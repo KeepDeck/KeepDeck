@@ -7,6 +7,7 @@ import type {
   GitChangedFile,
   GitHistory,
   GitStatus,
+  ViewInstance,
   WorkspaceSnapshot,
 } from "@keepdeck/plugin-api";
 import {
@@ -15,7 +16,7 @@ import {
 } from "@keepdeck/ui-kit/virtualGeometry.test-support";
 import { setRuntime, type GitPorts } from "../runtime";
 import { takePeekRequest } from "../peekRequests";
-import { GitTab } from "./GitTab";
+import { createGitView } from "./GitTab";
 import { GitDiffOverlay } from "./GitDiffOverlay";
 import { present } from "@keepdeck/plugin-api/testing";
 
@@ -124,7 +125,7 @@ export function makeCtx(git: ReturnType<typeof makeGit>): GitPorts {
     // The resident diff overlay tells the host when its peek covers the
     // deck; the fake takes the word and does nothing with it.
     ui: {
-      registerDockTab: vi.fn(() => ({ dispose: vi.fn() })),
+      registerView: vi.fn(() => ({ dispose: vi.fn() })),
       registerOverlay: vi.fn(() => ({ dispose: vi.fn() })),
       setOverlayCovers: vi.fn(),
     },
@@ -168,6 +169,9 @@ export interface GitHarness {
   render(selectedPaneId?: string | null, ws?: WorkspaceSnapshot): Promise<void>;
   /** The tab alone, with no consumer for what it opens. */
   renderTabOnly(selectedPaneId?: string | null): Promise<void>;
+  viewport(height: number): void;
+  /** Hide the list and optionally detach its renderer while leaving the overlay mounted. */
+  hide(detach?: boolean): Promise<void>;
   /** Flush the debounce timer AND the reads it schedules. */
   settle(ms: number): Promise<void>;
 }
@@ -177,6 +181,14 @@ export interface GitHarness {
 export function mountGitHarness(): GitHarness {
   let root: Root;
   let host: HTMLDivElement;
+  let view: ViewInstance | undefined;
+  let overlay = false;
+  function show(workspace: WorkspaceSnapshot, selectedPaneId: string | null) {
+    const facts = { place: "panel" as const, interactive: true, workspace, selectedPaneId };
+    if (view) view.update(facts);
+    else view = createGitView(facts);
+    return createElement(view.Component);
+  }
   let restoreViewport: () => void = () => {};
 
   beforeEach(() => {
@@ -192,9 +204,8 @@ export function mountGitHarness(): GitHarness {
   });
 
   afterEach(async () => {
-    // Unmounting is what closes the status feeds: the last surface to
-    // unsubscribe disposes the repo's feed and its watch. Nothing else has to
-    // reach into that module state, here or in production.
+    view?.dispose();
+    view = undefined;
     await act(async () => root.unmount());
     host.remove();
     restoreViewport();
@@ -209,21 +220,33 @@ export function mountGitHarness(): GitHarness {
     get host() {
       return host;
     },
+    viewport(height) {
+      restoreViewport();
+      restoreViewport = pinListViewport("git__list", height, 340, 24);
+    },
     async render(selectedPaneId: string | null = null, ws: WorkspaceSnapshot = workspace) {
+      overlay = true;
       await act(async () => {
         root.render(
           createElement(
             Fragment,
             null,
-            createElement(GitTab, { workspace: ws, selectedPaneId }),
+            show(ws, selectedPaneId),
             createElement(GitDiffOverlay),
           ),
         );
       });
     },
     async renderTabOnly(selectedPaneId: string | null = null) {
+      overlay = false;
       await act(async () => {
-        root.render(createElement(GitTab, { workspace, selectedPaneId }));
+        root.render(show(workspace, selectedPaneId));
+      });
+    },
+    async hide(detach) {
+      await act(async () => {
+        view?.update({ place: "hidden" });
+        if (detach) root.render(overlay ? createElement(Fragment, null, null, createElement(GitDiffOverlay)) : null);
       });
     },
     async settle(ms: number) {

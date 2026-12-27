@@ -223,16 +223,13 @@ export function createPaneActivation(
   selection: Pick<PaneSelectionPort, "selectWorkspace">,
   paneInputFocus: PaneInputFocusPort,
 ): PaneActivation {
-  /** The pane, once `written` in front of the person — its workspace on
-   * screen and the pane selected, by the write itself — taking the
-   * keyboard. Whether it was written. */
-  const inFront = (written: Promise<StageStep>, paneId: string) =>
-    onceWritten(written, () => paneInputFocus.requestFocus(paneId));
   return {
     async activateTeam(workspaceId, teamId) {
       await onceWritten(stage.enterTeam(workspaceId, teamId), () => selection.selectWorkspace(workspaceId));
     },
-    showPane: (workspaceId, paneId) => inFront(stage.show(workspaceId, paneId), paneId),
-    revealPane: (workspaceId, paneId) => inFront(stage.reveal(workspaceId, paneId), paneId),
+    showPane: (workspaceId, paneId) =>
+      onceWritten(stage.show(workspaceId, paneId), () => paneInputFocus.requestFocus(paneId, { workspaceId })),
+    revealPane: (workspaceId, paneId) =>
+      onceWritten(stage.reveal(workspaceId, paneId), () => paneInputFocus.requestFocus(paneId)),
   };
 }

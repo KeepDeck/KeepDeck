@@ -28,7 +28,7 @@ const manifest = (
   category: "deck",
   capabilities: [],
   // Declare the tab `registrar` registers — registration is manifest-gated.
-  contributes: { dockTabs: [{ id, label: id }] },
+  contributes: { views: [{ id, label: id }] },
   ...overrides,
 });
 
@@ -125,14 +125,14 @@ function fakeDeps() {
   return { deps, logger, events, isEnabled, onEnabledChanged };
 }
 
-/** A plugin whose `activate` contributes one dock tab tagged with its own id —
+/** A plugin whose `activate` contributes one view tagged with its own id —
  * enough to observe activation order and cascade cleanup. */
 const registrar = (deactivate = vi.fn()): KeepDeckPlugin => ({
   activate: vi.fn((ctx: PluginContext) => {
-    ctx.ui.registerDockTab({
+    ctx.ui.registerView({
       id: ctx.manifest.id,
       label: ctx.manifest.id,
-      Component: () => null,
+      create: () => ({ Component: () => null, update() {}, dispose() {} }),
     });
     ctx.events.onDeckChanged(() => {});
   }),
@@ -143,12 +143,12 @@ const statusOf = (host: PluginHost, id: string): PluginStatus | undefined =>
   host.getInstalled().find((p: InstalledPlugin) => p.manifest.id === id)
     ?.status;
 
-const tabOwners = (registries: ContributionRegistries): string[] =>
-  registries.dockTabs.list().map((c) => c.pluginId);
+const viewOwners = (registries: ContributionRegistries): string[] =>
+  registries.views.list().map((c) => c.pluginId);
 
 const allEmpty = (registries: ContributionRegistries): boolean =>
   [
-    registries.dockTabs,
+    registries.views,
     registries.topBarActions,
     registries.paneActions,
     registries.settingsSections,
@@ -166,7 +166,7 @@ describe("PluginHost", () => {
     host.install({ manifest: manifest("b1"), load: async () => registrar() }, "builtin");
     await host.activateAll();
 
-    expect(tabOwners(registries)).toEqual(["b2", "b1", "e1"]);
+    expect(viewOwners(registries)).toEqual(["b2", "b1", "e1"]);
     expect(statusOf(host, "e1")).toEqual({ kind: "active" });
   });
 
@@ -180,7 +180,7 @@ describe("PluginHost", () => {
     await host.activate("p");
     await host.activate("p");
     expect(load).toHaveBeenCalledTimes(1);
-    expect(tabOwners(registries)).toEqual(["p"]);
+    expect(viewOwners(registries)).toEqual(["p"]);
   });
 
   it("rejects a duplicate id — first install wins and the loader never runs", async () => {
@@ -245,7 +245,7 @@ describe("PluginHost", () => {
     const registries = createContributionRegistries();
     const host = new PluginHost(deps, registries);
     const activate = vi.fn((ctx: PluginContext) => {
-      ctx.ui.registerDockTab({ id: "d", label: "d", Component: () => null });
+      ctx.ui.registerView({ id: "d", label: "d", create: () => ({ Component: () => null, update() {}, dispose() {} }) });
       ctx.ui.registerTopBarAction({ id: "tb", title: "tb", run: () => {} });
       ctx.ui.registerPaneAction({ id: "pa", title: "pa", run: () => {} });
       ctx.settings.registerSection({ label: "s", fields: [] });
@@ -260,7 +260,7 @@ describe("PluginHost", () => {
         manifest: manifest("p", {
           capabilities: [{ kind: "exec", commands: ["x"] }],
           contributes: {
-            dockTabs: [{ id: "d", label: "d" }],
+            views: [{ id: "d", label: "d" }],
             topBarActions: [{ id: "tb", label: "tb" }],
             paneActions: [{ id: "pa", label: "pa" }],
             settings: true,
@@ -345,13 +345,46 @@ describe("PluginHost", () => {
     );
 
     await host.activate("p");
-    expect(tabOwners(registries)).toEqual(["p"]);
+    expect(viewOwners(registries)).toEqual(["p"]);
 
     await host.deactivate("p");
     expect(deactivate).toHaveBeenCalledTimes(1);
     expect(allEmpty(registries)).toBe(true);
     expect(events.onDeckChanged.mock.results[0].value.dispose).toHaveBeenCalledTimes(1);
     expect(statusOf(host, "p")).toEqual({ kind: "registered" });
+  });
+
+  it("revokes views before disable waits for deactivate and rejects late registrations", async () => {
+    const { deps } = fakeDeps();
+    const registries = createContributionRegistries();
+    const host = new PluginHost(deps, registries);
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => { finish = resolve; });
+    let register!: () => void;
+    host.install({
+      manifest: manifest("p"),
+      load: async () => ({
+        activate(ctx) {
+          register = () => {
+            ctx.ui.registerView({
+              id: "p", label: "p",
+              create: () => ({ Component: () => null, update() {}, dispose() {} }),
+            });
+          };
+          register();
+        },
+        deactivate: () => pending,
+      }),
+    }, "builtin");
+    await host.activate("p");
+    expect(viewOwners(registries)).toEqual(["p"]);
+    const disabling = host.setEnabled("p", false);
+    expect(viewOwners(registries)).toEqual([]);
+    register();
+    expect(viewOwners(registries)).toEqual([]);
+    finish();
+    await disabling;
+    expect(allEmpty(registries)).toBe(true);
   });
 
   it("a throwing deactivate hook still clears the plugin's contributions", async () => {
@@ -392,7 +425,7 @@ describe("PluginHost", () => {
 
     await host.setEnabled("p", true);
     expect(statusOf(host, "p")).toEqual({ kind: "active" });
-    expect(tabOwners(registries)).toEqual(["p"]);
+    expect(viewOwners(registries)).toEqual(["p"]);
     expect(onEnabledChanged).toHaveBeenCalledWith("p", true);
   });
 
@@ -467,7 +500,7 @@ describe("PluginHost", () => {
 
     // The reconcile after the flight settles must honor the re-enable.
     expect(statusOf(host, "p")).toEqual({ kind: "active" });
-    expect(tabOwners(registries)).toEqual(["p"]);
+    expect(viewOwners(registries)).toEqual(["p"]);
   });
 
   it("concurrent activations load once and register once", async () => {
@@ -485,7 +518,7 @@ describe("PluginHost", () => {
     await Promise.all([first, second]);
 
     expect(load).toHaveBeenCalledTimes(1);
-    expect(tabOwners(registries)).toEqual(["p"]);
+    expect(viewOwners(registries)).toEqual(["p"]);
     expect(statusOf(host, "p")).toEqual({ kind: "active" });
   });
   it("uninstall tears an active plugin down and forgets it", async () => {
@@ -536,7 +569,7 @@ describe("PluginHost", () => {
 
     expect(deactivate).toHaveBeenCalledTimes(1);
     expect(load).toHaveBeenCalledTimes(2);
-    expect(tabOwners(registries)).toEqual(["p"]);
+    expect(viewOwners(registries)).toEqual(["p"]);
     expect(statusOf(host, "p")).toEqual({ kind: "active" });
   });
 });
@@ -669,7 +702,7 @@ describe("agent availability gate", () => {
     await host.activateAll();
 
     expect(statusOf(host, "p")).toEqual({ kind: "active" });
-    expect(tabOwners(registries)).toEqual(["p"]);
+    expect(viewOwners(registries)).toEqual(["p"]);
   });
 
   it("disable → re-enable retries with a fresh detection", async () => {

@@ -5,8 +5,8 @@ import type { RunRuntime, RunViewPorts } from "./runtime";
 const unfaked = (what: string) => new Error(`${what}: not faked in this test`);
 
 /** A terminal view that draws a marker of what it was asked to show. */
-export function TerminalViewOf({ terminal, input, cwd }: TerminalViewProps) {
-  return createElement("div", { className: "terminal-view-of", "data-terminal": terminal, "data-input": String(input), "data-cwd": cwd });
+export function TerminalViewOf({ terminal, input, autoFocus, cwd }: TerminalViewProps) {
+  return createElement("div", { className: "terminal-view-of", "data-terminal": terminal, "data-input": String(input), "data-autofocus": String(autoFocus), "data-cwd": cwd });
 }
 
 /** Ports that do nothing: an empty storage slot, events nobody fires, no

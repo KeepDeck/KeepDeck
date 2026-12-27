@@ -40,7 +40,6 @@ fn chrome(gap: f64) -> Chrome {
         header: 28.0,
         border: 1.0,
         tray_row: 30.0,
-        dock: 341.0,
         strip: 58.0,
         bar: 30.0,
     }
@@ -189,9 +188,7 @@ async fn a_tile_s_first_size_is_counted_with_the_chrome_and_the_cell_published()
                 height: 600.0,
             },
             n: Some(1),
-            dock: false,
         }),
-        dock: false,
     };
     let not_yet = |missing| Ok(FirstSize::NotYet { missing });
     assert_eq!(arrangement.tile(&tile, Some(1)), not_yet(Missing::Cell));

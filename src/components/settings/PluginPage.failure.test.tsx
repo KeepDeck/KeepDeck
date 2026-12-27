@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { InstalledPlugin } from "../../plugins";
 import { PluginPage } from "./PluginPage";
+import { API_VERSION } from "@keepdeck/plugin-api";
 import { present } from "@keepdeck/plugin-api/testing";
 
 const setEnabled = vi.hoisted(() => vi.fn(async () => {}));
@@ -23,7 +24,7 @@ const FAILED_PLUGIN: InstalledPlugin = {
     id: "keepdeck.git",
     name: "Git",
     version: "1.4.0",
-    minApiVersion: 1,
+    minApiVersion: API_VERSION,
     category: "deck",
     capabilities: [],
     contributes: {},

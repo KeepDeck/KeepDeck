@@ -19,9 +19,9 @@ export interface PluginNotifyInput {
   /** Bind the entry to one exact workspace lifetime: clicking it activates
    * that workspace. */
   workspace?: WorkspaceRef;
-  /** Clicking the entry opens this dock tab of the plugin (an entry id from
-   * the manifest's `contributes.dockTabs`). */
-  dockTab?: string;
+  /** Clicking the entry opens this view of the plugin (an entry id from
+   * the manifest's `contributes.views`). */
+  viewId?: string;
   /** Replace-not-stack key (Web Notifications semantics), scoped to this
    * plugin: a new notification with the same tag replaces the previous one. */
   tag?: string;

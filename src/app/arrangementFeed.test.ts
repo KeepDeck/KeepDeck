@@ -27,7 +27,6 @@ const CHROME: Chrome = {
   header: 28,
   border: 1,
   trayRow: 30,
-  dock: 341,
   strip: 58,
   bar: 30,
 };
@@ -124,7 +123,7 @@ function settled<T>(promise: Promise<T>): () => { done: boolean; value: T | unde
 }
 
 describe("probeChrome", () => {
-  it("reads the stage's chrome off the app's styles: the fixture's grid and tray row, a pane's header and border, the dock, the strip and the deck's bar", () => {
+  it("reads the stage's chrome off the app's styles: the fixture's grid and tray row, a pane's header and border, the strip and the deck's bar", () => {
     const chrome = probeChrome(styledDocument());
     expect(chrome).toEqual(CHROME);
     expect({ gap: chrome?.gap, padding: chrome?.padding, trayRow: chrome?.trayRow }).toEqual(fixtureChrome());
@@ -151,10 +150,10 @@ describe("probeChrome", () => {
     const warn = vi.spyOn(log, "warn");
     const doc = styledDocument();
     for (const sheet of doc.querySelectorAll("style")) {
-      sheet.textContent = (sheet.textContent ?? "").replace(/^\.dock \{/m, ".dock-gone {");
+      sheet.textContent = (sheet.textContent ?? "").replace(/^\.strip \{/m, ".strip-gone {");
     }
     expect(probeChrome(doc)).toBeNull();
-    expect(warn).toHaveBeenCalledWith("web:arrangement", "chrome unread: dock");
+    expect(warn).toHaveBeenCalledWith("web:arrangement", "chrome unread: strip");
     warn.mockRestore();
   });
 });

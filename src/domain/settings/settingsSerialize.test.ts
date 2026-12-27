@@ -31,10 +31,10 @@ describe("serializeSettings", () => {
   });
 
   it("writes exactly the keys that were chosen", () => {
-    expect(saved(chose({ dockMode: "floating" }))).toEqual({
+    expect(saved(chose({ suspendedAgentPlacement: "tray" }))).toEqual({
       version: SETTINGS_VERSION,
       minVersion: 1,
-      dockMode: "floating",
+      suspendedAgentPlacement: "tray",
     });
   });
 
@@ -94,9 +94,9 @@ describe("a chosen value survives a change of default", () => {
   it("keeps a stored value that merely EQUALS today's default", () => {
     // The point of storing decisions rather than differences: sparse storage
     // cannot tell "never chosen" from "chosen, and it matches today's default".
-    const out = saved(restore('{"usageDisplay":"used","dockMode":"docked"}'));
+    const out = saved(restore('{"usageDisplay":"used","suspendedAgentPlacement":"pane"}'));
     expect(out.usageDisplay).toBe("used");
-    expect(out.dockMode).toBe("docked");
+    expect(out.suspendedAgentPlacement).toBe("pane");
   });
 
   it("survives repeated load→save cycles unchanged — a fixed point", () => {
@@ -104,32 +104,23 @@ describe("a chosen value survives a change of default", () => {
     // a file quietly shed the user's choices one launch at a time.
     const first = serializeSettings(
       restore(
-        '{"dockMode":"docked","notifications":{"enabled":true,"mode":"system-and-app","mutedPlugins":[]},"plugins":{"enabled":{},"values":{},"consented":{}}}',
+        '{"suspendedAgentPlacement":"pane","notifications":{"enabled":true,"mode":"system-and-app","mutedPlugins":[]},"plugins":{"enabled":{},"values":{},"consented":{}}}',
       ),
     );
     const second = serializeSettings(restore(first));
     expect(second).toBe(first);
     expect(JSON.parse(second)).toMatchObject({
-      dockMode: "docked",
+      suspendedAgentPlacement: "pane",
       notifications: { enabled: true, mode: "system-and-app", mutedPlugins: [] },
       plugins: { enabled: {}, values: {}, consented: {} },
     });
   });
 
-  it("a later build that flips the default does NOT override the user", () => {
-    // Simulate tomorrow's release: the file chose `docked`, and `docked` is
-    // today's default. If the save dropped it, a build defaulting to
-    // `floating` would silently change the user's deck.
-    const stored = serializeSettings(restore('{"dockMode":"docked"}'));
-    expect(JSON.parse(stored).dockMode).toBe("docked");
-    expect(restore(stored).settings.dockMode).toBe("docked");
-  });
-
   it("a value the file carried but we could not use is NOT written back", () => {
     // Re-writing garbage as a synthesized default would grow the file on every
     // load while recording no decision at all.
-    const out = serializeSettings(restore('{"dockMode":"sideways","artifacts":"yes"}'));
-    expect(out).not.toContain("dockMode");
+    const out = serializeSettings(restore('{"suspendedAgentPlacement":"sideways","artifacts":"yes"}'));
+    expect(out).not.toContain("suspendedAgentPlacement");
     expect(out).not.toContain("artifacts");
   });
 });

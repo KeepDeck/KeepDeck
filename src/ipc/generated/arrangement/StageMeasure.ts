@@ -2,9 +2,7 @@
 import type { StageArea } from "../terminal/StageArea";
 
 /**
- * The stage as the page measured it: its `area`, the settled window the
- * shell stood in the view of while it was measured (`n`) — none when it
- * stood in none — and whether the docked panel's column stood beside it
- * (`dock`).
+ * The measured stage area and the settled window the page showed when
+ * it measured that area (`n`), if any.
  */
-export type StageMeasure = { area: StageArea, n: number | null, dock: boolean, };
+export type StageMeasure = { area: StageArea, n: number | null, };

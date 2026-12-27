@@ -40,7 +40,7 @@ export function TerminalHole({ session, input, form, keyboard, cwd }: { session:
   const status = useHoleStatus(session);
   // The hole and its bar call on each other: the hole's Cmd+F and its
   // view's findings go to the bar, the bar's searches to the hole's view.
-  const hole = useTerminalHole(session, input, form, { ...links, find: () => bar.find(), found: (findings) => bar.found(findings), ...status.told });
+  const hole = useTerminalHole(session, input, form, { ...links, ...status.told, findBar: () => bar.root.current, find: () => bar.find(), found: (findings) => bar.found(findings) });
   const bar = useFindBar(hole.search, keyboard.field, keyboard.giveBack);
   return (
     <>

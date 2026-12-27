@@ -2,8 +2,8 @@ use keepdeck_lifecycle_api::{PaneId, TeamId};
 use keepdeck_terminal_api::{cells_in, CellFacts, CellMetrics, Fit, Grid, StageArea};
 
 use super::{
-    first_size, grids_at_reference, stage_of, FirstSize, Missing, Reference3, StageMeasure,
-    TileAsk, TileRefusal,
+    first_size, grids_at_reference, FirstSize, Missing, Reference3, StageMeasure, TileAsk,
+    TileRefusal,
 };
 use crate::domain::chrome::{Chrome, Padding, Reference};
 use crate::domain::frame::{frame, FrameAsk, StageView};
@@ -23,7 +23,6 @@ pub(crate) const CHROME: Chrome = Chrome {
     header: 28.0,
     border: 1.0,
     tray_row: 30.0,
-    dock: 341.0,
     strip: 58.0,
     bar: 30.0,
 };
@@ -58,19 +57,13 @@ fn view(hidden: &[u64], maximized: Option<u64>) -> StageView {
     }
 }
 
-/// The stage measured at [`AREA`] in the view of the settled window `n`,
-/// no dock's column beside it.
+/// The stage measured at [`AREA`] in the view of the settled window `n`.
 fn measured(n: Option<u32>) -> StageMeasure {
-    StageMeasure {
-        area: AREA,
-        n,
-        dock: false,
-    }
+    StageMeasure { area: AREA, n }
 }
 
 /// The ask for `pane`'s tile in the team of `members` shown in `view`, the
-/// stage measured in the view of the window settled now, in a workspace with
-/// no dock's column.
+/// stage measured in the view of the window settled now.
 fn ask(pane: u64, members: &[u64], view: StageView) -> TileAsk {
     TileAsk {
         team: TeamId("team-1".into()),
@@ -78,7 +71,6 @@ fn ask(pane: u64, members: &[u64], view: StageView) -> TileAsk {
         members: panes(members),
         view,
         stage: Some(measured(Some(N))),
-        dock: false,
     }
 }
 
@@ -279,71 +271,20 @@ fn a_hidden_tile_is_counted_in_its_own_place_the_others_staying_hidden() {
 }
 
 #[test]
-fn the_stage_stands_as_measured_to_the_bit_beside_the_same_column() {
-    // A width the column's width added and taken away again does not give
-    // back: 812.33 + 341 is past 1024, where an f64 holds fewer of its
-    // fractional bits.
-    let measure = |dock| StageMeasure {
-        area: StageArea {
-            width: 812.33,
-            height: 455.7,
-        },
-        n: Some(N),
-        dock,
-    };
-    for dock in [false, true] {
-        let area = stage_of(&measure(dock), dock, &CHROME);
-        assert_eq!(
-            [area.width.to_bits(), area.height.to_bits()],
-            [812.33_f64.to_bits(), 455.7_f64.to_bits()],
-            "dock {dock}"
-        );
-    }
-}
-
-#[test]
-fn the_stage_gains_the_dock_s_column_without_it_and_gives_it_up_with_it() {
-    let measure = |dock| StageMeasure {
-        area: StageArea {
-            width: 812.33,
-            height: 455.7,
-        },
-        n: Some(N),
-        dock,
-    };
-    assert_eq!(
-        stage_of(&measure(true), false, &CHROME),
-        StageArea {
-            width: 812.33 + 341.0,
-            height: 455.7,
-        },
-        "measured beside the column, asked for a workspace without it"
-    );
-    assert_eq!(
-        stage_of(&measure(false), true, &CHROME),
-        StageArea {
-            width: 812.33 - 341.0,
-            height: 455.7,
-        },
-        "measured without the column, asked for a workspace with it"
-    );
-    // And the tile is counted at the area of its workspace.
-    let asked = TileAsk {
-        stage: Some(StageMeasure {
-            dock: true,
-            ..measured(Some(N))
-        }),
-        ..ask(1, &[1, 2], view(&[], None))
-    };
-    let wider = StageArea {
-        width: AREA.width + CHROME.dock,
-        ..AREA
-    };
+fn an_older_page_s_dock_flags_do_not_change_a_hidden_workspace_s_first_size() {
+    let asked: TileAsk = serde_json::from_value(serde_json::json!({
+        "team": "team-1",
+        "pane": "pane-1",
+        "members": ["pane-1", "pane-2"],
+        "view": { "hidden": [], "maximized": null },
+        "stage": { "area": { "width": AREA.width, "height": AREA.height }, "n": N, "dock": false },
+        "dock": true
+    }))
+    .unwrap();
     assert_eq!(
         ready(&asked),
-        counted(1, &[1, 2], view(&[], None), wider).grid
+        counted(1, &[1, 2], view(&[], None), AREA).grid
     );
-    assert_ne!(ready(&asked), ready(&ask(1, &[1, 2], view(&[], None))));
 }
 
 #[test]
@@ -472,7 +413,6 @@ fn a_tile_s_grid_at_the_reference_is_its_first_size_at_the_reference_stage() {
                 stage: Some(StageMeasure {
                     area: AT.stage(),
                     n: Some(N),
-                    dock: false,
                 }),
                 ..ask(pane, &members, view(&[], None))
             };

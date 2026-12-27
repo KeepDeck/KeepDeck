@@ -9,7 +9,7 @@ import type {
 
 /** What the plugin needs from the host — the parts of its context it uses. */
 export interface FilesPorts {
-  ui: Pick<PluginUi, "registerDockTab" | "registerOverlay" | "setOverlayCovers">;
+  ui: Pick<PluginUi, "registerView" | "registerOverlay" | "setOverlayCovers">;
   settings: Pick<PluginSettings, "registerSection" | "read" | "onChange">;
   openers: PluginFileOpeners;
   services: { fs: PluginFs; opener: Pick<PluginOpener, "openUrl" | "openPath"> };

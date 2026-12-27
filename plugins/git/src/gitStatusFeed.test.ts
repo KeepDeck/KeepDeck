@@ -299,6 +299,33 @@ describe("gitStatusFeed", () => {
     expect(gitStatusSnapshot("/repo").status?.oid).toBe("/repo");
   });
 
+  it("publishes every slow read under continuous edits, skipping the old one only for a returning list", async () => {
+    const diff = vi.fn();
+    const list = vi.fn();
+    let release!: () => void;
+    const hold = () => git.holdStatus(new Promise<void>((resolve) => { release = resolve; }));
+    hold();
+    sub("/repo", diff);
+    open.push(subscribeGitStatus("/repo", list, true));
+    for (let read = 1; read <= 3; read++) {
+      git.fire("/repo");
+      await settle(400);
+      git.fire("/repo");
+      await settle(400);
+      const finish = release;
+      hold();
+      finish();
+      await settle();
+      expect(diff).toHaveBeenCalledTimes(read);
+      expect(list).toHaveBeenCalledTimes(read - 1);
+      expect(git.status).toHaveBeenCalledTimes(read + 1);
+    }
+    release();
+    await settle();
+    expect(diff).toHaveBeenCalledTimes(4);
+    expect(list).toHaveBeenCalledTimes(3);
+  });
+
   it("debounces a burst of watch events into one re-read", async () => {
     sub("/repo");
     await settle();

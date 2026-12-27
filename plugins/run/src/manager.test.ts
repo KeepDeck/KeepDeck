@@ -90,6 +90,51 @@ async function launched(): Promise<string> {
 }
 
 describe("launchRun", () => {
+  it("cancels launches waiting for a port on workspace replacement or close", async () => {
+    for (const cancel of [
+      () => manager.cancelPendingOutside({ ...WS1, instance: "replacement" }),
+      () => manager.stopWorkspaceRuns(WS1),
+    ]) {
+      let grant = () => {};
+      ports.allocate.mockImplementationOnce(() => new Promise<number>((resolve) => {
+        grant = () => resolve(17040);
+      }));
+      const pending = manager.launchRun(WS1, TARGET, DEV);
+      cancel();
+      grant();
+      await pending;
+      expect(host.spawnTerminal).not.toHaveBeenCalled();
+      expect(manager.getSessions()).toEqual([]);
+    }
+  });
+
+  it("leaves a live process alone on a switch but cancels a restart waiting for a port", async () => {
+    const id = await launched();
+    manager.cancelPendingOutside(WS2);
+    expect(host.said).toEqual(["open t1"]);
+    let grant = () => {};
+    ports.allocate.mockImplementationOnce(() => new Promise<number>((resolve) => {
+      grant = () => resolve(17041);
+    }));
+    const restarting = manager.restartRun(id);
+    await vi.waitFor(() => expect(ports.allocate).toHaveBeenCalledTimes(2));
+    manager.cancelPendingOutside(WS2);
+    grant();
+    await restarting;
+    expect(host.said).toEqual(["open t1", "stop t1", "release t1"]);
+    expect(manager.getSessions()).toEqual([]);
+  });
+
+  it("keeps a restarted process across a switch while the host is returning its handle", async () => {
+    const id = await launched();
+    const pending = heldSpawn();
+    await manager.restartRun(id);
+    manager.cancelPendingOutside(WS2);
+    pending.land();
+    await vi.waitFor(() => expect(manager.getSessions()[0]?.terminal).toBe("held"));
+    expect(pending.close).not.toHaveBeenCalled();
+  });
+
   it("allocates the port, spawns shell -c with the env contract in a terminal, snapshots running", async () => {
     const id = await manager.launchRun(WS1, TARGET, DEV);
 
@@ -223,6 +268,7 @@ describe("stop / restart / remove", () => {
     const restarting = manager.restartRun(id);
     manager.stopRun(id);
     await restarting;
+    manager.cancelPendingOutside(WS2);
     expect(host.said).toEqual(["open t1", "stop t1", "release t1"]);
     expect(manager.getSessions()[0].status.kind).toBe("exited");
   });

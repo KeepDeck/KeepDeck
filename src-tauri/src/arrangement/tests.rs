@@ -79,7 +79,6 @@ const CHROME: Chrome = Chrome {
     header: 28.0,
     border: 1.0,
     tray_row: 30.0,
-    dock: 341.0,
     strip: 58.0,
     bar: 30.0,
 };
@@ -379,7 +378,6 @@ fn a_tile_s_hole_comes_back_from_the_page_to_the_bit() {
         header: 26.4,
         border: 1.0,
         tray_row: 33.6,
-        dock: 341.0,
         strip: 58.0,
         bar: 30.0,
     };
@@ -417,8 +415,7 @@ const AREA: StageArea = StageArea {
 };
 
 /// The first size of pane 2's tile in the team of [`ask`], the stage
-/// measured at [`AREA`] in the view of the settled window `n`, if any, and
-/// no dock's column on either side.
+/// measured at [`AREA`] in the view of the settled window `n`, if any.
 fn tile_ask(n: Option<u32>) -> TileAsk {
     let team = ask();
     TileAsk {
@@ -426,12 +423,7 @@ fn tile_ask(n: Option<u32>) -> TileAsk {
         pane: PaneId(2),
         members: team.members,
         view: team.view,
-        stage: Some(StageMeasure {
-            area: AREA,
-            n,
-            dock: false,
-        }),
-        dock: false,
+        stage: Some(StageMeasure { area: AREA, n }),
     }
 }
 

@@ -100,15 +100,15 @@ describe("aloneOnGrid", () => {
 });
 
 describe("tileAskOf", () => {
-  const measure = { area: { width: 800, height: 500 }, n: 3, dock: true };
+  const measure = { area: { width: 800, height: 500 }, n: 3 };
 
-  it("asks for the pane's tile in its own team's frame, open or not, with the stage as measured and the dock's column as it stands", () => {
+  it("asks for the pane's tile in its own team's frame, open or not, with the stage as measured", () => {
     const ws = mixed();
     const pane = ws.panes.find(({ id }) => id === "pane-2");
     if (!pane) throw new Error("no pane-2");
     // team-1 is open; pane-2 is on team-2.
-    expect(tileAskOf(ws, open(), pane, measure, false)).toEqual({ ...teamAsk(ws, open(), "team-2"), pane: "pane-2", stage: measure, dock: false });
-    expect(tileAskOf(ws, open(), pane, null, true)).toMatchObject({ team: "team-2", stage: null, dock: true });
+    expect(tileAskOf(ws, open(), pane, measure)).toEqual({ ...teamAsk(ws, open(), "team-2"), pane: "pane-2", stage: measure });
+    expect(tileAskOf(ws, open(), pane, null)).toMatchObject({ team: "team-2", stage: null });
   });
 });
 

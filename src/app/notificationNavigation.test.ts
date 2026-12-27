@@ -1,8 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createWorkspaceInstance } from "../domain/workspaceInstance";
 import {
   settingsSectionForNotification,
-  shouldRevealPluginDock,
+  followPluginNotification,
   workspaceForNotification,
 } from "./notificationNavigation";
 
@@ -29,7 +29,7 @@ describe("settingsSectionForNotification", () => {
       settingsSectionForNotification({
         type: "plugin",
         pluginId: "keepdeck.git",
-        dockTab: "status",
+        viewId: "status",
       }),
     ).toBeNull();
     expect(
@@ -60,7 +60,7 @@ describe("settingsSectionForNotification", () => {
         {
           type: "plugin",
           pluginId: "keepdeck.git",
-          dockTab: "gone-tab",
+          viewId: "gone-tab",
         },
         false,
       ),
@@ -116,44 +116,21 @@ describe("workspaceForNotification", () => {
   });
 });
 
-describe("shouldRevealPluginDock", () => {
-  it("rejects a dock target bound to a stale workspace lifetime", () => {
-    expect(
-      shouldRevealPluginDock(
-        {
-          type: "plugin",
-          pluginId: "keepdeck.git",
-          workspace: {
-            id: "ws-3",
-            instance: createWorkspaceInstance(),
-          },
-          dockTab: "changes",
-        },
-        false,
-      ),
-    ).toBe(false);
-  });
-
-  it("allows resolved workspace targets and untargeted dock tabs", () => {
-    expect(
-      shouldRevealPluginDock(
-        {
-          type: "plugin",
-          pluginId: "keepdeck.git",
-          workspace: {
-            id: "ws-3",
-            instance: createWorkspaceInstance(),
-          },
-          dockTab: "changes",
-        },
-        true,
-      ),
-    ).toBe(true);
-    expect(
-      shouldRevealPluginDock(
-        { type: "plugin", pluginId: "keepdeck.git", dockTab: "changes" },
-        false,
-      ),
-    ).toBe(true);
+describe("followPluginNotification", () => {
+  it("uses the current workspace for an untargeted view and rejects stale targets", () => {
+    const ref = { id: "ws-3", instance: createWorkspaceInstance() };
+    const state = {
+      activeId: ref.id,
+      workspaces: [{ ...ref, name: "ws", cwd: "/", worktreeBaseDir: null, panes: [] }],
+    };
+    const reveal = vi.fn(() => true);
+    const select = vi.fn();
+    const source = { type: "plugin" as const, pluginId: "keepdeck.git", viewId: "changes" };
+    const stale = { ...ref, instance: createWorkspaceInstance() };
+    expect(followPluginNotification({ ...source, workspace: stale }, state, reveal, select)).toBe(false);
+    expect(reveal).not.toHaveBeenCalled();
+    expect(followPluginNotification(source, state, reveal, select)).toBe(true);
+    expect(reveal).toHaveBeenCalledExactlyOnceWith(ref, source.pluginId, source.viewId);
+    expect(select).not.toHaveBeenCalled();
   });
 });

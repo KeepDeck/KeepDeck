@@ -1,5 +1,6 @@
 import type { GitHistory } from "@keepdeck/plugin-api";
-import { VirtualList } from "@keepdeck/ui-kit/VirtualList";
+import { GitList } from "./GitList";
+import type { Bookmark } from "../gitView";
 import type { HistoryScope } from "../domain/history";
 import {
   historyList,
@@ -18,17 +19,21 @@ import { Trouble } from "./Trouble";
  * A single pane: clicking a commit (or the since-fork sweep) opens the
  * shared fullscreen peek straight away — its rail IS the commit's file
  * list, the standard file-viewing mode. Dumb: the history and its paging
- * come from the owner (`useGitHistory` in the tab), which keeps the window
+ * come from the owner (`createGitModel`), which keeps the window
  * across a collapse of the section.
  */
 export function HistoryView({
   history,
+  bookmark,
+  selected,
   error,
   hasMore,
   loadMore,
   onOpen,
 }: {
   history: GitHistory | null;
+  bookmark: Bookmark;
+  selected: HistoryScope | null;
   error: string | null;
   hasMore: boolean;
   loadMore: () => void;
@@ -44,7 +49,8 @@ export function HistoryView({
   return (
     <>
       {list.empty && <div className="git__empty">No commits yet.</div>}
-      <VirtualList
+      <GitList
+        bookmark={bookmark}
         items={list.rows}
         itemKey={historyRowKey}
         estimate={historyRowEstimate}
@@ -58,7 +64,8 @@ export function HistoryView({
           row.kind === "pin" ? (
             <button
               type="button"
-              className="git__row git__row--pin"
+              className={`git__row git__row--pin${selected?.kind === "fork" ? " git__row--on" : ""}`}
+              aria-current={selected?.kind === "fork" || undefined}
               onClick={() => onOpen(row.scope)}
               title={row.hint}
             >
@@ -79,7 +86,8 @@ export function HistoryView({
           ) : (
             <button
               type="button"
-              className="git__row"
+              className={`git__row${selected?.kind === "commit" && selected.sha === row.sha ? " git__row--on" : ""}`}
+              aria-current={(selected?.kind === "commit" && selected.sha === row.sha) || undefined}
               onClick={() => onOpen(row.scope)}
               title={row.hint}
             >

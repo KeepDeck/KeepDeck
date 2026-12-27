@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { ARM_CAPS, COMMAND_ERROR_CODES, readManifest } from "@keepdeck/plugin-api";
+import { API_VERSION, MIN_COMPATIBLE_API_VERSION, ARM_CAPS, COMMAND_ERROR_CODES, readManifest } from "@keepdeck/plugin-api";
 import {
   decodeAgentHistoryCall,
   isGitBlobAnswer,
@@ -28,6 +28,16 @@ describe("wire decoders", () => {
     expect(() =>
       decodeGuestMessage({ kind: "call", id: 1, path: 7, args: [] }),
     ).toThrow("malformed rpc call");
+  });
+
+  it("rejects a host that omits its revision or sends an incompatible manifest", () => {
+    const manifest = {
+      id: "dev.old", name: "Old", version: "1.0.0", minApiVersion: MIN_COMPATIBLE_API_VERSION - 1,
+      capabilities: [], contributes: {},
+    };
+    expect(() => decodeHostMessage({ kind: "init", manifest })).toThrow("host API revision");
+    expect(() => decodeHostMessage({ kind: "init", apiVersion: API_VERSION, manifest }))
+      .toThrow("incompatible API revision");
   });
 
   it("names a malformed host result", () => {
@@ -130,7 +140,7 @@ describe("wire decoders", () => {
 });
 
 describe("the shapes decoders used to pass unchecked (task-488)", () => {
-  const PLUGINS = ["claude", "codex", "files", "git", "kimi", "opencode", "run", "voice"];
+  const PLUGINS = ["claude", "codex", "files", "git", "kimi", "opencode", "opencode-native", "run", "voice"];
 
   it("decodes every bundled manifest, as the host read it, to the very object it was", () => {
     for (const id of PLUGINS) {
@@ -138,22 +148,22 @@ describe("the shapes decoders used to pass unchecked (task-488)", () => {
       const read = readManifest(raw);
       if (!read.ok) throw new Error(`${id}: ${read.errors.join("; ")}`);
       expect(decodeManifest(read.manifest, "init manifest")).toBe(read.manifest);
-      const message = decodeHostMessage({ kind: "init", manifest: read.manifest });
-      expect(message).toEqual({ kind: "init", manifest: read.manifest });
+      const message = decodeHostMessage({ kind: "init", apiVersion: API_VERSION, manifest: read.manifest });
+      expect(message).toEqual({ kind: "init", apiVersion: API_VERSION, manifest: read.manifest });
     }
   });
 
   it("refuses a manifest whose capabilities or contributions the host's reader would refuse, naming them", () => {
     const base = {
-      id: "dev.x", name: "X", version: "1.0.0", minApiVersion: 1, category: "deck",
+      id: "dev.x", name: "X", version: "1.0.0", minApiVersion: API_VERSION, category: "deck",
       capabilities: [], contributes: {},
     };
     expect(() => decodeManifest(base, "init manifest")).not.toThrow();
     expect(() => decodeManifest({ ...base, capabilities: [{ kind: "teleport" }] }, "init manifest"))
       .toThrow(/^malformed init manifest: .*capabilities/);
-    expect(() => decodeManifest({ ...base, contributes: { dockTabs: "not a list" } }, "init manifest"))
+    expect(() => decodeManifest({ ...base, contributes: { views: "not a list" } }, "init manifest"))
       .toThrow(/^malformed init manifest: .*contributes/);
-    expect(() => decodeHostMessage({ kind: "init", manifest: { ...base, capabilities: "all" } }))
+    expect(() => decodeHostMessage({ kind: "init", apiVersion: API_VERSION, manifest: { ...base, capabilities: "all" } }))
       .toThrow(/^malformed init manifest: /);
   });
 

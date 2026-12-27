@@ -9,8 +9,8 @@ const quiet: LayeringInput = {
   statsOpen: false,
   statsTab: null,
   tasksOpen: false,
-  dock: null,
-  overlayCovers: false,
+  dock: "hidden",
+  overlayOwners: [],
 };
 const at = (over: Partial<LayeringInput>) => layering({ ...quiet, ...over });
 
@@ -18,6 +18,7 @@ describe("layering", () => {
   it("counts nothing as up when nothing is", () => {
     expect(at({})).toEqual({
       modal: false,
+      previewOwner: null,
       dockCovers: false,
       panesInteractive: true,
       stats: { open: false, tab: null, covered: false },
@@ -28,8 +29,13 @@ describe("layering", () => {
   it("a plugin overlay that covers the window is a modal layer", () => {
     // A full-window peek: the deck's hotkeys must pause and a pane behind it
     // is not on screen — it used to be invisible to this decision entirely.
-    const peek = at({ overlayCovers: true });
+    const peek = at({ overlayOwners: ["files"] });
     expect(peek.modal).toBe(true);
+    expect(peek.previewOwner).toBe("files");
+    expect(at({ overlayOwners: ["files", "git"] }).previewOwner).toBeNull();
+    for (const block of [{ formOpen: true }, { dialogOpen: true }, { anyDialogOpen: true }]) {
+      expect(at({ overlayOwners: ["files"], ...block }).previewOwner).toBeNull();
+    }
     expect(peek.panesInteractive).toBe(false);
     // It does not paint over the stats dialog — that is a portaled layer of
     // its own; the peek's claim is about the deck.
@@ -41,12 +47,6 @@ describe("layering", () => {
     expect(create.modal).toBe(true);
     expect(create.stats.covered).toBe(true);
     expect(create.panesInteractive).toBe(false);
-  });
-
-  it("(в) the dock covers the panes only while it is drawn floating", () => {
-    expect(at({ dock: "floating" }).dockCovers).toBe(true);
-    expect(at({ dock: "docked" }).dockCovers).toBe(false);
-    expect(at({ dock: null }).dockCovers).toBe(false);
   });
 
   it("(г) the stats dialog is not covered by being open, nor by a router dialog — only by a transaction or the CREATE form", () => {
@@ -64,8 +64,10 @@ describe("layering", () => {
   it("(д) the panes lose keyboard focus to a modal and to a covering dock, separately", () => {
     expect(at({ dialogOpen: true }).panesInteractive).toBe(false);
     expect(at({ anyDialogOpen: true }).panesInteractive).toBe(false);
-    expect(at({ dock: "floating" }).panesInteractive).toBe(false);
-    expect(at({ dock: "floating" }).modal).toBe(false);
+    expect(at({ dock: "panel" }).panesInteractive).toBe(true);
+    expect(at({ dock: "panel" }).dockCovers).toBe(true);
+    expect(at({ dock: "expanded" }).panesInteractive).toBe(false);
+    expect(at({ dock: "expanded" }).modal).toBe(false);
   });
 
   it("(е) carries the stats tab through as it is, for the probe to match", () => {

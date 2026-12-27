@@ -1,3 +1,5 @@
+import { shortPath } from "./paths";
+
 /**
  * Which root a dock tab shows — the rule the Files, Git and Run tabs share.
  *
@@ -59,4 +61,21 @@ export function followRootSelection(
 
 function highlighted(input: RootSelectionInput): string | undefined {
   return input.panes.find((pane) => pane.id === input.selectedPaneId)?.cwd;
+}
+
+/** The folders offered by Files and Run in pane order, each once, with
+ * the workspace folder last even when a pane is running there. */
+export function workspaceRoots({ workspace, selectedPaneId }: {
+  workspace: { cwd: string; panes: ReadonlyArray<{ id: string; cwd?: string; branch?: string }> };
+  selectedPaneId: string | null;
+}) {
+  const labels = new Map<string, string>();
+  for (const { cwd, branch } of workspace.panes) {
+    if (cwd && cwd !== workspace.cwd) labels.set(cwd, branch ?? shortPath(cwd));
+  }
+  labels.set(workspace.cwd, "Workspace folder");
+  return {
+    targets: Array.from(labels, ([value, label]) => ({ value, label })),
+    input: { selectedPaneId, panes: workspace.panes, fallback: workspace.cwd, roots: Array.from(labels.keys()) },
+  };
 }

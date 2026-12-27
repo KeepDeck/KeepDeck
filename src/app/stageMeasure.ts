@@ -1,12 +1,9 @@
 /**
  * The stage as the page last measured it.
  *
- * The terminal surface measures the stage in every frame it lays out: its
- * area, the settled window the shell stood in the view of — by the window
- * phase's own fact, never by comparing the viewport — and whether the docked
- * panel's column stood beside it. This owner holds the last of them, for
- * whoever asks a tile's first size of it, and tells its listeners each time
- * it changes: a measure equal to the one held changes nothing.
+ * Each frame records the stage area and the settled window reported by
+ * the window phase. Listeners waiting for a tile's first size hear only
+ * changes to that measure.
  */
 import type { StageMeasure } from "../ipc/generated/arrangement/StageMeasure";
 
@@ -19,9 +16,9 @@ export interface StageMeasures {
   subscribe(listener: () => void): () => void;
 }
 
-/** Whether `a` and `b` are the same measure: the same area, window and column. */
+/** Whether `a` and `b` are the same measure: the same area and window. */
 function same(a: StageMeasure, b: StageMeasure): boolean {
-  return a.area.width === b.area.width && a.area.height === b.area.height && a.n === b.n && a.dock === b.dock;
+  return a.area.width === b.area.width && a.area.height === b.area.height && a.n === b.n;
 }
 
 export function createStageMeasure(): StageMeasures {

@@ -35,7 +35,7 @@ export const MAC_CODE = [
   {
     home: "src-tauri/", crate: "keepdeck",
     tests: [
-      "banners::", "bridge::http::", "fs_beneath::", "menu::", "plugins_fs_write::", "pointer::", "quit_signal::",
+      "banners::", "bridge::http::", "dock_window::", "fs_beneath::", "menu::", "plugins_fs_write::", "pointer::", "quit_signal::",
       "single::", "terminal_core::", "unix_door::", "voice::permission::", "window_frame::",
     ],
   },

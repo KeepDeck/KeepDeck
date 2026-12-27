@@ -1,7 +1,7 @@
 import "./styles.css";
 import type { KeepDeckPlugin } from "@keepdeck/plugin-api";
 import { createShellManager } from "./manager";
-import { TerminalTab } from "./TerminalTab";
+import { createTerminalView } from "./TerminalTab";
 
 let dispose: (() => void) | undefined;
 
@@ -13,12 +13,10 @@ const plugin: KeepDeckPlugin = {
     const manager = createShellManager(sessions.spawnTerminal.bind(sessions), ctx.log);
     dispose = manager.dispose;
     ctx.events.onWorkspaceClosed(({ workspace }) => manager.closeWorkspace(workspace));
-    ctx.ui.registerDockTab({
+    ctx.ui.registerView({
       id: "terminal",
       label: "Terminal",
-      Component: (props) => (
-        <TerminalTab key={props.workspace.instance} {...props} manager={manager} TerminalView={TerminalView} />
-      ),
+      create: (initial) => createTerminalView(initial, manager, TerminalView),
     });
   },
   deactivate() {

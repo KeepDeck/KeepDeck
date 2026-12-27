@@ -6,11 +6,12 @@ import { artifactsRegistryReads } from "./app/artifacts/registryRead";
 import { restartToUpdate } from "./app/updateManager";
 import { updateActionView } from "./app/updateAction";
 import { useAppController } from "./app/useAppController";
+import { useDockNavigation } from "./app/useDockNavigation";
 import { useStageFrame } from "./app/useStageFrame";
 import type { AppRuntime } from "./app/runtime";
 import { DeckBar } from "./components/deck/DeckBar";
 import { DeckStage } from "./components/DeckStage";
-import { DockPanel } from "./components/dock/DockPanel";
+import { DockRegion } from "./components/dock/DockRegion";
 import { HintHost } from "./components/HintHost";
 import { notificationCenter } from "./app/notificationCenter";
 import { PluginOverlays } from "./components/PluginOverlays";
@@ -64,6 +65,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
   // The frames the stage lays its teams in: the stage shows once the deck is
   // ready and they are in for it.
   const frames = useStageFrame(controller.ready);
+  useDockNavigation(runtime.paneInputFocus, controller.ready && frames.shows ? controller : null);
   const { spawnPlugins, tasks } = runtime;
   // The resume picker's advisory live-registry ask — handed to the dialog
   // READY-MADE (the same seam the session search uses; a view never
@@ -93,8 +95,12 @@ function App({ runtime }: { runtime: AppRuntime }) {
     workspacesWindow,
     deck,
     dismissAlert,
-    dock,
+    setDock,
+    dockBlocked,
+    dockWindow,
     dockTabs,
+    tools,
+    dockRequest,
     error,
     failedPanes,
     frozen,
@@ -565,13 +571,22 @@ function App({ runtime }: { runtime: AppRuntime }) {
             </ConfirmDialog>
           )}
         </div>
-        {dock !== null && active && (
-          <DockPanel
+        {dockControl && active && dockTabs && (
+          <DockRegion
+            control={{
+              pinned: activeView.dock ?? false,
+              togglePin: () => deck.toggleDock(active.id),
+              focusPane: () => { if (selectedPaneId) runtime.paneInputFocus.requestFocus(selectedPaneId); },
+            }}
+            tools={tools}
+            request={dockRequest}
+            blocked={dockBlocked}
+            popup={dockWindow}
+            onDisplay={setDock}
             key={active.instance}
             tabs={dockTabs}
             activeTab={activeView.dockTab ?? null}
             onSelectTab={(id) => deck.setDockTab(active.id, id)}
-            mode={dock}
           />
         )}
         <HintHost channel={runtime.hints} onUndo={hintHost.onUndo} />

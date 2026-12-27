@@ -582,10 +582,10 @@ describe("file-open handlers over the RPC seam", () => {
       notify: (input: unknown) => notified.push(input),
     });
     const dispatch = createHostDispatch(ctx, () => {});
-    // Raw junk stays raw — the port behind ctx.notify owns ALL validation, so
-    // the dispatch layer must not shape (or reject) the value.
-    await dispatch.call("notify", [{ title: "hi", junk: 1 }]);
-    expect(notified).toEqual([{ title: "hi", junk: 1 }]);
+    const input = { title: "hi", viewId: "panel", junk: 1 };
+    await dispatch.call("notify", [input]);
+    await expect(dispatch.call("notify", [{ ...input, viewId: 7 }])).rejects.toThrow("notification");
+    expect(notified).toEqual([input]);
     dispatch.dispose();
   });
 });

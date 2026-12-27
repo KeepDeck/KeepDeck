@@ -2,8 +2,8 @@ import "./styles.css";
 import type { KeepDeckPlugin } from "@keepdeck/plugin-api";
 import { DEFAULT_OPEN_APPS, OPEN_APPS_KEY } from "./domain";
 import { createRunManager } from "./manager";
-import { RunRuntimeContext, type RunRuntime } from "./runtime";
-import { RunTab } from "./components/RunTab";
+import type { RunRuntime } from "./runtime";
+import { createRunView } from "./components/RunTab";
 
 let dispose: (() => void) | undefined;
 
@@ -25,14 +25,10 @@ const activate: KeepDeckPlugin["activate"] = (ctx) => {
     },
   };
 
-  ctx.ui.registerDockTab({
+  ctx.ui.registerView({
     id: "run",
     label: "Run",
-    Component: (props) => (
-      <RunRuntimeContext.Provider value={runtime}>
-        <RunTab {...props} />
-      </RunRuntimeContext.Provider>
-    ),
+    create: (initial) => createRunView(initial, runtime),
   });
 
   // The tab's "Open in" applications — a user-managed list, host-rendered.
@@ -51,6 +47,7 @@ const activate: KeepDeckPlugin["activate"] = (ctx) => {
 
   // A workspace closing takes its runs with it — nothing may leak. (The
   // subscription auto-disposes at deactivation, per the context contract.)
+  ctx.events.onPaneSelected(({ workspace }) => manager.cancelPendingOutside(workspace));
   ctx.events.onWorkspaceClosed(({ workspace }) =>
     manager.stopWorkspaceRuns(workspace),
   );

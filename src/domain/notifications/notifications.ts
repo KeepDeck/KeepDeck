@@ -29,7 +29,7 @@ export type NotificationSource =
       type: "plugin";
       pluginId: string;
       workspace?: NotificationWorkspace;
-      dockTab?: string;
+      viewId?: string;
     }
   | { type: "app" }
   /** Opens the Statistics dialog, optionally on a named tab — achievement

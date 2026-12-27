@@ -1,4 +1,5 @@
 import { createContext, useContext, type ReactNode } from "react";
+import type { TerminalRetention } from "./terminalRetention";
 import type { AppRuntime } from "./runtime";
 
 /**
@@ -11,6 +12,9 @@ import type { AppRuntime } from "./runtime";
  * the whole runtime made every test build half of it and cast the rest.
  */
 export type RuntimeParts = Partial<AppRuntime>;
+
+/** Only plugin renderers have a lifetime independent of a mounted hole. */
+export const TerminalRetentionContext = createContext<TerminalRetention | null>(null);
 
 const RuntimeContext = createContext<RuntimeParts | null>(null);
 

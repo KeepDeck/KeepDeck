@@ -2,6 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { vi } from "vitest";
+import { API_VERSION } from "@keepdeck/plugin-api";
 
 /**
  * What the two SettingsDialog suites share: the mocked host the dialog is
@@ -68,7 +69,7 @@ const plugins = vi.hoisted(() => {
 // The three built-in cli agents the dialog lists, and the installed plugin
 // that declares them: an agent's features come from its manifest, so the
 // registered agents need one to be startable.
-const { TEST_AGENTS, AGENTS_PLUGIN } = vi.hoisted(() => {
+const { TEST_AGENTS, TEST_PLUGIN_ID } = vi.hoisted(() => {
   const TEST_AGENTS = [
     { id: "claude", label: "Claude Code" },
     { id: "codex", label: "Codex" },
@@ -76,27 +77,29 @@ const { TEST_AGENTS, AGENTS_PLUGIN } = vi.hoisted(() => {
   ];
   return {
     TEST_AGENTS,
-    AGENTS_PLUGIN: {
-      manifest: {
-        id: "test-plugin",
-        name: "Test agents",
-        version: "1.0.0",
-        minApiVersion: 30,
-        category: "cli",
-        capabilities: [],
-        contributes: {
-          agents: TEST_AGENTS.map(({ id, label }) => ({
-            id,
-            label,
-            bin: id,
-            features: [{ id: "session.new", label: "New sessions" }],
-          })),
-        },
-      },
-      status: { kind: "active" },
-    },
+    TEST_PLUGIN_ID: "test-plugin",
   };
 });
+
+const AGENTS_PLUGIN = {
+  manifest: {
+    id: TEST_PLUGIN_ID,
+    name: "Test agents",
+    version: "1.0.0",
+    minApiVersion: API_VERSION,
+    category: "cli",
+    capabilities: [],
+    contributes: {
+      agents: TEST_AGENTS.map(({ id, label }) => ({
+        id,
+        label,
+        bin: id,
+        features: [{ id: "session.new", label: "New sessions" }],
+      })),
+    },
+  },
+  status: { kind: "active" },
+};
 
 const runtime = vi.hoisted(() => ({
   registries: undefined as
@@ -113,7 +116,7 @@ vi.mock("../../app/runtimeContext", async () => {
   const registries = createContributionRegistries();
   runtime.registries = registries;
   for (const { id, label } of TEST_AGENTS) {
-    registries.agents.add(AGENTS_PLUGIN.manifest.id, {
+    registries.agents.add(TEST_PLUGIN_ID, {
       id,
       label,
       detect: { bin: id },

@@ -930,18 +930,24 @@ fn a_view_let_go_is_forgotten_by_the_terminal_it_was_moved_from_too() {
     assert_eq!(ears.expect(A).said, wrote(b"\x1b[I"));
     assert!(matches!(ears.expect(A).said, Said::Out(Out::Caret { .. })));
     let _ = ears.frame(C);
-    // View 3 moves to B: A keeps its row, hidden, and the focus with it.
+    // View 3 moves to B. A retains the hidden row, but its program loses
+    // focus as soon as the view stops taking input.
     lay(&terminals, &[on(B)]);
     let _ = ears.frame(C);
-    ears.nothing_more(&terminals, A);
-    // The page lets view 3 go, routed to B: A forgets it too, and its
-    // program hears the focus lost.
+    assert_eq!(ears.all_said(&terminals, A), [wrote(b"\x1b[O")]);
+    // The page lets view 3 go while routed to B. No second focus loss.
     let mut layout = holes(&[]);
     layout.gone = vec![ViewId(C.0)];
     terminals.layout(layout, &[]);
     assert_eq!(ears.expect(C).said, Said::Forgot);
-    assert_eq!(ears.expect(A).said, wrote(b"\x1b[O"), "A forgot view 3");
+    ears.nothing_more(&terminals, A);
     ears.nothing_more(&terminals, B);
+
+    // The routes reject a retired id. Probe A's feeder directly: if A
+    // missed Gone, listing its old row would restore the program's focus.
+    let listed = super::views::Event::Laid(vec![on(A).listed()]);
+    assert_eq!(terminals.take(A, super::Inbound::View(listed)), Took::Taken);
+    ears.nothing_more(&terminals, A);
 }
 
 #[test]

@@ -4,7 +4,7 @@ import { createBindingsStore } from "./bindingsStore";
 import { HotkeysSection } from "./components/HotkeysSection";
 import { ModelsSection } from "./components/ModelsSection";
 import { VoiceOverlay } from "./components/VoiceOverlay";
-import { VoiceTab } from "./components/VoiceTab";
+import { createVoiceView } from "./components/VoiceTab";
 import { createVoiceController } from "./controller";
 import { createModelDownloads } from "./downloads";
 import { installPttHotkeys } from "./hotkeys";
@@ -57,7 +57,7 @@ export function startVoiceFeature(ctx: PluginContext): VoiceFeature {
   const bindings = createBindingsStore(ctx);
   setRuntime({ ctx, controller, downloads, models, bindings, recordingLatch });
 
-  ctx.ui.registerDockTab({ id: "voice", label: "Voice", Component: VoiceTab });
+  ctx.ui.registerView({ id: "voice", label: "Voice", create: createVoiceView });
   ctx.ui.registerOverlay({ id: "pill", Component: VoiceOverlay });
 
   const uninstallHotkeys = installPttHotkeys(

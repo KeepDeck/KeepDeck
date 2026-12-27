@@ -33,6 +33,39 @@ function listRow(subject: string) {
 }
 
 describe("opening a working-tree change", () => {
+  it("keeps just the diff live while hidden and releases it on close", async () => {
+    const git = makeGit();
+    const repo = "/repo";
+    git.statuses.set(repo, cleanStatus({ entries: [
+      { path: "app.unknown", origPath: null, staged: ".", unstaged: "M", untracked: false, conflicted: false },
+    ] }));
+    git.histories.set(repo, { forkSha: null, ahead: null, commits: [] });
+    setRuntime(makeCtx(git));
+    await rig.render();
+    await openHistory();
+    await act(async () => listRow("app.unknown").click());
+    for (const detach of [false, true]) {
+      await rig.hide(detach);
+      expect(git.watcherCount(repo)).toBe(1);
+      expect(rig.host.querySelector(".git__sections")).toBeNull();
+      const reads = git.history.mock.calls.length;
+      const diffs = git.diffFile.mock.calls.length;
+      vi.useFakeTimers();
+      git.fireChange(repo);
+      await rig.settle(300);
+      vi.useRealTimers();
+      expect(git.history).toHaveBeenCalledTimes(reads);
+      expect(git.diffFile).toHaveBeenCalledTimes(diffs + 1);
+      await rig.render();
+      expect(git.watch).toHaveBeenCalledTimes(1);
+      expect(git.history).toHaveBeenCalledTimes(reads + 1);
+      expect(listRow("app.unknown").getAttribute("aria-current")).toBe("true");
+    }
+    await rig.hide(true);
+    await act(async () => present(rig.host.querySelector<HTMLElement>(".peek"), "peek").click());
+    expect(git.watcherCount(repo)).toBe(0);
+  });
+
   it("clicking a row opens the diff peek with the parsed hunk", async () => {
     const git = makeGit();
     git.statuses.set("/repo", cleanStatus({

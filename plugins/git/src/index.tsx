@@ -4,7 +4,7 @@ import "./styles.css";
 import type { KeepDeckPlugin } from "@keepdeck/plugin-api";
 import { setRuntime, type GitPorts } from "./runtime";
 import { takePeekRequest } from "./peekRequests";
-import { GitTab } from "./components/GitTab";
+import { createGitView } from "./components/GitTab";
 import { GitDiffOverlay } from "./components/GitDiffOverlay";
 
 /** The Git built-in plugin: one dock tab — a worktree's changes and its
@@ -12,7 +12,7 @@ import { GitDiffOverlay } from "./components/GitDiffOverlay";
  * a resident overlay for the diffs, on the plugin API's git service. */
 export function registerGit(ctx: GitPorts): void {
   setRuntime(ctx);
-  ctx.ui.registerDockTab({ id: "git", label: "Git", Component: GitTab });
+  ctx.ui.registerView({ id: "git", label: "Git", create: createGitView, detachable: true });
   // The diff is a RESIDENT overlay, not part of the tab: a full-window peek
   // outlives the panel it was opened from, so switching dock tabs must not
   // hide it and closing the dock must not destroy it. Registered

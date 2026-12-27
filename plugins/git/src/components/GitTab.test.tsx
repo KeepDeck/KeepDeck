@@ -186,6 +186,64 @@ describe("GitTab", () => {
     });
   });
 
+  it("keeps the selected path across staging and drops it on confirmed removal", async () => {
+    const git = makeGit();
+    const entry = {
+      path: "app.unknown", origPath: null, staged: ".", unstaged: "M", untracked: false, conflicted: false,
+    };
+    git.statuses.set("/repo", cleanStatus({ entries: [entry] }));
+    setRuntime(makeCtx(git));
+    await rig.renderTabOnly();
+    await act(async () => findButton(rig.host, "button.git__row", entry.path).click());
+    await rig.hide(true);
+    git.statuses.set("/repo", cleanStatus({ entries: [{ ...entry, staged: "M", unstaged: "." }] }));
+    await rig.renderTabOnly();
+    expect(findButton(rig.host, "button.git__row", entry.path).getAttribute("aria-current")).toBe("true");
+    await rig.hide();
+    git.statuses.set("/repo", cleanStatus());
+    await rig.renderTabOnly();
+    await rig.hide();
+    git.statuses.set("/repo", cleanStatus({ entries: [entry] }));
+    await rig.renderTabOnly();
+    expect(findButton(rig.host, "button.git__row", entry.path).hasAttribute("aria-current")).toBe(false);
+  });
+
+  it("ignores late watch, status and history callbacks after hiding and picks the latest pane first", async () => {
+    const git = makeGit();
+    const ctx = makeCtx(git);
+    setRuntime(ctx);
+    const repo = "/repo";
+    git.statuses.set(repo, cleanStatus());
+    git.statuses.set("/wt/one", cleanStatus());
+    git.histories.set("/wt/one", { forkSha: null, ahead: null, commits: [] });
+    let failHistory!: (error: Error) => void;
+    git.history.mockImplementationOnce(() => new Promise((_, reject) => { failHistory = reject; }));
+    await rig.render();
+    await act(async () => findButton(rig.host, "button.git__sechdr", "History").click());
+    const change = git.watch.mock.calls[0][1];
+    vi.useFakeTimers();
+    change();
+    await rig.hide(true);
+    change();
+    await rig.settle(301);
+    expect(git.status).toHaveBeenCalledTimes(1);
+    expect(git.watcherCount(repo)).toBe(0);
+    vi.useRealTimers();
+    let failStatus!: (error: Error) => void;
+    git.status.mockImplementationOnce(() => new Promise((_, reject) => { failStatus = reject; }));
+    await rig.render();
+    await rig.hide();
+    await rig.render("p1");
+    await act(async () => {
+      failStatus(new Error("late status"));
+      failHistory(new Error("late history"));
+    });
+    expect(git.status.mock.calls).toEqual([[repo], [repo], ["/wt/one"]]);
+    expect(git.history.mock.calls).toEqual([[repo, { limit: 50 }], ["/wt/one", { limit: 50 }]]);
+    expect(ctx.log.warn).not.toHaveBeenCalled();
+    expect(git.watcherCount("/wt/one")).toBe(1);
+  });
+
   it("tears down the repo watcher when the root switches", async () => {
     const git = makeGit();
     git.statuses.set("/repo", cleanStatus());

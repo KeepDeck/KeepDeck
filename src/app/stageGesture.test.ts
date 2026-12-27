@@ -90,7 +90,7 @@ function rig({ measured = true } = {}) {
   const areas: (StageArea | undefined)[] = [];
   const shapes = stageOf();
   const measure = createStageMeasure();
-  if (measured) measure.set({ area: AREA, n: 1, dock: false });
+  if (measured) measure.set({ area: AREA, n: 1 });
   const gesture = createStageGesture({
     track: tracks.door,
     frame: (asks, area) => {
@@ -292,7 +292,7 @@ describe("a divider's gesture over the stage", () => {
 
   it("pins the picture of the kind the track door answers: a corner's for a corner's tracks, whatever was pressed", async () => {
     const measure = createStageMeasure();
-    measure.set({ area: AREA, n: 1, dock: false });
+    measure.set({ area: AREA, n: 1 });
     const frames = frameDoor();
     const gesture = createStageGesture({
       track: () => Promise.resolve({ kind: "answered", track: cornerAt(1) }),

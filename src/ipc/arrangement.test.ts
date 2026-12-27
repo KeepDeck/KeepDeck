@@ -29,8 +29,7 @@ describe("arrangement ipc", () => {
     pane: "pane-2",
     members: ["pane-1", "pane-2"],
     view: { hidden: [], maximized: null },
-    stage: { area: { width: 1000, height: 600 }, n: 3, dock: false },
-    dock: false,
+    stage: { area: { width: 1000, height: 600 }, n: 3 },
   };
 
   it("arrangementTile invokes arrangement_tile with the ask and passes the first size through", async () => {

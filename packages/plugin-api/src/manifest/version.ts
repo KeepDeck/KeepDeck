@@ -6,7 +6,10 @@
  * not move it — such a refusal is recorded below instead, so an author
  * meeting it finds out why.
  *
- * Revisions a loadable plugin can target (older ones: this file's history):
+ * Revision history:
+ *   100 — Views have per-workspace instances, visibility updates and explicit
+ *        cleanup. Notifications use viewId. External bridges negotiate the
+ *        revision before activation. Earlier revisions are incompatible.
  *   99 — Launch hooks receive an optional pane role. A plan or shared
  *        client can report where it installed those instructions.
  *        `releasedSince` checks CLI support for a versioned flag.
@@ -33,10 +36,10 @@
  * The team.create and team.add commands now require an explicit agentType
  * for each new member. Their argument specs are available from the registry.
  */
-export const API_VERSION = 99;
+export const API_VERSION = 100;
 
 /** Oldest contract the current host can execute. Raise only for a breaking change. */
-export const MIN_COMPATIBLE_API_VERSION = 98;
+export const MIN_COMPATIBLE_API_VERSION = 100;
 
 /**
  * Whether a manifest's floor falls inside the host's compatibility window.

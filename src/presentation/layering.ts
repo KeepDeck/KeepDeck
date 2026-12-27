@@ -22,10 +22,8 @@
  *   it on top. Deliberately NOT `modal`: that contains the stats dialog
  *   itself and would make its own branch always false. And NOT the
  *   welcome screen, which sits UNDER the portaled dialog.
- * - A floating dock covers the panes only while it is drawn floating
- *   (`dockShown`).
  */
-import type { DockMode } from "../domain/settings";
+export type DockDisplay = "hidden" | "panel" | "expanded";
 
 export interface LayeringInput {
   /** The CREATE form is on screen over the deck ([`deckPresence`]). The
@@ -40,21 +38,22 @@ export interface LayeringInput {
   statsOpen: boolean;
   statsTab: string | null;
   tasksOpen: boolean;
-  /** How the dock is drawn: beside the stage, over it, or not at all
-   * (`dockShown`). */
-  dock: DockMode | null;
+  /** The dock is visible over the stage. */
+  dock: DockDisplay;
   /** A plugin overlay says it is painted over the whole window — a
    * full-window peek (`ui.setOverlayCovers`). */
-  overlayCovers: boolean;
+  overlayOwners: readonly string[];
 }
 
 export interface WindowLayering {
   /** A modal layer is up: the CREATE form, a transaction, a router dialog,
    * or a plugin overlay covering the window. */
   modal: boolean;
+  /** A detached tool can drive its own preview only when nothing else blocks input. */
+  previewOwner: string | null;
   /** The floating dock is over the panes. */
   dockCovers: boolean;
-  /** The panes may take keyboard focus: nothing modal, nothing docked over them. */
+  /** The panes may take keyboard focus: nothing modal, the dock does not fill the stage. */
   panesInteractive: boolean;
   stats: {
     open: boolean;
@@ -96,16 +95,17 @@ export function layering(input: LayeringInput): WindowLayering {
   // pause, the doors close, a pane behind it is not on screen. It used to be
   // invisible here — a full-window diff had ⌘-hotkeys firing through it and
   // banners for the panes under it suppressed as if they were visible.
-  const modal =
-    input.formOpen || input.dialogOpen || input.anyDialogOpen || input.overlayCovers;
+  const dialog = input.formOpen || input.dialogOpen || input.anyDialogOpen;
+  const modal = dialog || input.overlayOwners.length > 0;
   // What paints over a router dialog: a transaction, or the CREATE form
   // (see the z-order note) — never the router dialog itself.
   const dialogCovered = input.dialogOpen || input.formOpen;
-  const dockCovers = input.dock === "floating";
+  const dockCovers = input.dock !== "hidden";
   return {
     modal,
+    previewOwner: !dialog && input.overlayOwners.length === 1 ? input.overlayOwners[0] : null,
     dockCovers,
-    panesInteractive: !modal && !dockCovers,
+    panesInteractive: !modal && input.dock !== "expanded",
     stats: {
       open: input.statsOpen,
       tab: input.statsTab,

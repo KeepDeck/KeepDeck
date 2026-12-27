@@ -38,14 +38,14 @@ describe("RunLog", () => {
 
   const render = (session: RunSession) => act(() => root.render(
     <RunRuntimeContext.Provider value={runtime}>
-      <RunLog session={session} />
+      <RunLog session={session} interactive />
     </RunRuntimeContext.Provider>,
   ));
   const view = () => host.querySelector<HTMLElement>(".run__log > .terminal-view-of");
 
   it("shows the run's terminal through the host's view, its links opening from the run's worktree", () => {
     render(run());
-    expect(view()?.dataset).toMatchObject({ terminal: "12", input: "true", cwd: "/wt/1" });
+    expect(view()?.dataset).toMatchObject({ terminal: "12", input: "true", autofocus: "false", cwd: "/wt/1" });
     expect(host.querySelector(".run__logfail")).toBeNull();
   });
 

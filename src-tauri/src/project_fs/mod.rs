@@ -15,8 +15,7 @@
 //! state and passes them in with every call; this module enforces containment.
 //!
 //! Enforcement is [`crate::containment::resolve_within`] (shared with the
-//! other project-facing service backends), the same canonicalize-then-`starts_with`
-//! model [`crate::plugins_fs::safe_lookup`] uses: resolving `..` and symlinks
+//! other project-facing service backends). Resolving `..` and symlinks
 //! ON DISK is the only reliable escape guard, so a `../../etc/passwd`, an
 //! absolute path outside the roots, or a symlink pointing out all resolve to a
 //! real location the containment check then rejects. `everywhere` skips the

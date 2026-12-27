@@ -1,18 +1,21 @@
-import { useState } from "react";
 import { noAutoCorrect } from "@keepdeck/ui-kit/inputProps";
-import type { RunPreset } from "../domain";
+import type { RunSnapshot } from "../runView";
+
+type Draft = NonNullable<RunSnapshot["draft"]>;
 
 interface RunCommandFormProps {
-  preset?: RunPreset;
+  draft: Draft;
+  change(draft: Draft): void;
+  autoFocus: boolean;
+  ready: boolean;
   save(name: string, command: string): void;
   cancel(): void;
 }
 
-export function RunCommandForm({ preset, save, cancel }: RunCommandFormProps) {
-  const [command, setCommand] = useState(preset?.command ?? "");
-  const [name, setName] = useState(preset?.name ?? "");
+export function RunCommandForm({ draft, change, autoFocus, ready, save, cancel }: RunCommandFormProps) {
+  const { command, name } = draft;
   function submit() {
-    if (command.trim()) save(name, command);
+    if (ready && command.trim()) save(name, command);
   }
 
   return (
@@ -22,8 +25,8 @@ export function RunCommandForm({ preset, save, cancel }: RunCommandFormProps) {
         className="form__input run__command"
         value={command}
         rows={3}
-        autoFocus
-        onChange={(event) => setCommand(event.target.value)}
+        autoFocus={autoFocus}
+        onChange={(event) => change({ ...draft, command: event.target.value })}
         onKeyDown={(event) => {
           if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
             event.preventDefault();
@@ -37,7 +40,7 @@ export function RunCommandForm({ preset, save, cancel }: RunCommandFormProps) {
         {...noAutoCorrect}
         className="form__input run__save-name"
         value={name}
-        onChange={(event) => setName(event.target.value)}
+        onChange={(event) => change({ ...draft, name: event.target.value })}
         placeholder="Name (optional)"
         aria-label="Preset name"
       />
@@ -46,11 +49,11 @@ export function RunCommandForm({ preset, save, cancel }: RunCommandFormProps) {
         <button
           type="button"
           className="form__create run__go"
-          disabled={!command.trim()}
+          disabled={!ready || !command.trim()}
           onClick={submit}
           title={command.trim() ? "Save the command" : "Type a command first"}
         >
-          {preset ? "Save" : "Add"}
+          {draft.presetId !== null ? "Save" : "Add"}
         </button>
       </div>
     </div>

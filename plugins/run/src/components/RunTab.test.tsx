@@ -3,11 +3,10 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { pickerNamed } from "@keepdeck/ui-kit/dropdown.test-support";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { WorkspaceSnapshot } from "@keepdeck/plugin-api";
+import type { ViewInstance, VisibleView, WorkspaceSnapshot } from "@keepdeck/plugin-api";
 import type { RunPreset, RunSession } from "../domain";
-import { RunRuntimeContext } from "../runtime";
 import { inertViewPorts } from "../runPorts.test-support";
-import { RunTab } from "./RunTab";
+import { createRunView } from "./RunTab";
 import { present } from "@keepdeck/plugin-api/testing";
 
 const workspace: WorkspaceSnapshot = {
@@ -21,6 +20,11 @@ const workspace: WorkspaceSnapshot = {
   ],
   teams: [],
 };
+
+const panel = (selectedPaneId = "pane-2"): VisibleView => ({
+  place: "panel", interactive: true, workspace, selectedPaneId,
+});
+let view: ViewInstance | undefined;
 
 const PRESETS: RunPreset[] = [
   { id: "run-1", name: "Dev", command: "pnpm dev" },
@@ -104,17 +108,17 @@ beforeEach(() => {
   root = createRoot(host);
   renderTab = async (selectedPaneId = "pane-2") => {
     await act(async () => {
-      root.render(
-        <RunRuntimeContext.Provider value={runtime}>
-          <RunTab workspace={workspace} selectedPaneId={selectedPaneId} />
-        </RunRuntimeContext.Provider>,
-      );
+      if (view) view.update(panel(selectedPaneId));
+      else view = createRunView(panel(selectedPaneId), runtime);
+      root.render(<view.Component />);
     });
   };
 });
 
 afterEach(() => {
   act(() => root.unmount());
+  view?.dispose();
+  view = undefined;
   host.remove();
 });
 
@@ -215,7 +219,8 @@ describe("RunTab — the merged Commands list", () => {
     expect(document.querySelector(".run__logbox")).toBeNull();
 
     act(() => present(document.querySelector<HTMLElement>(".run__cmd"), "the .run__cmd element").click());
-    expect(document.querySelector(".run__logbox")).not.toBeNull();
+    expect(host.querySelector<HTMLElement>(".terminal-view-of")?.dataset)
+      .toMatchObject({ terminal: "12", input: "true", autofocus: "false" });
   });
 
   it("an orphan session (its command was deleted) keeps a row with Remove only", async () => {
@@ -276,6 +281,76 @@ describe("RunTab — the merged Commands list", () => {
     await act(async () => present(button("Restart Dev"), "Restart Dev").click());
     expect(manager.restartRun).toHaveBeenCalledWith("s1", PRESETS[0]);
     expect(manager.launchRun).not.toHaveBeenCalled();
+  });
+
+  it("restores the draft and the picked live terminal without taking focus", async () => {
+    manager.sessions = [running(), running({ id: "s2", terminal: "13", name: "Tests", presetId: "run-2" })];
+    await mount(PRESETS);
+    const instance = present(view, "the Run view");
+    const log = () => present(host.querySelector<HTMLElement>(".terminal-view-of"), "the log");
+    const command = () => present(host.querySelector<HTMLTextAreaElement>(".run__command"), "the draft");
+    act(() => present(host.querySelector<HTMLElement>(".run__cmd"), "Dev").click());
+    act(() => present(button("Add command"), "add").click());
+    type(command(), "cargo check");
+    act(() => present(button("Expand log"), "expand").click());
+    const first = log();
+    expect(first.dataset).toMatchObject({ terminal: "12", input: "true", autofocus: "false" });
+    await act(async () => {
+      instance.update({ place: "hidden" });
+      instance.update(panel());
+    });
+    expect(log()).not.toBe(first);
+    act(() => present(button("Show list"), "return to list").click());
+    expect(log().dataset).toMatchObject({ terminal: "12", input: "true", autofocus: "false" });
+    expect(command().value).toBe("cargo check");
+    expect(document.activeElement).not.toBe(command());
+    act(() => instance.update({ place: "hidden" }));
+    expect(host.querySelector(".terminal-view-of")).toBeNull();
+    act(() => root.render(null));
+    await mount(PRESETS);
+    expect(log().dataset).toMatchObject({ terminal: "12", input: "true", autofocus: "false" });
+    expect(command().value).toBe("cargo check");
+    expect(manager.launchRun).not.toHaveBeenCalled();
+    expect(manager.restartRun).not.toHaveBeenCalled();
+    expect(manager.stopRun).not.toHaveBeenCalled();
+  });
+
+  it("suspends input behind a modal and restores it without taking focus, including after restart", async () => {
+    manager.sessions = [running()];
+    await mount(PRESETS);
+    const instance = present(view, "the Run view");
+    const log = () => present(host.querySelector<HTMLElement>(".terminal-view-of"), "the log").dataset;
+    act(() => instance.update({ ...panel(), interactive: false }));
+    expect(log()).toMatchObject({ terminal: "12", input: "false", autofocus: "false" });
+    act(() => instance.update(panel()));
+    expect(log()).toMatchObject({ terminal: "12", input: "true", autofocus: "false" });
+
+    act(() => present(button("Restart Dev"), "restart").click());
+    manager.sessions = [running({ terminal: null })];
+    await renderTab();
+    expect(host.querySelector(".terminal-view-of")).toBeNull();
+    manager.sessions = [running({ terminal: "14" })];
+    await renderTab();
+    expect(log()).toMatchObject({ terminal: "14", input: "true", autofocus: "false" });
+  });
+
+  it("waits for presets before saving a restored draft or restarting a run", async () => {
+    manager.sessions = [running()];
+    await mount(PRESETS);
+    act(() => present(button("Add command"), "add").click());
+    type(present(host.querySelector("textarea"), "draft"), "make");
+    act(() => present(view, "Run view").update({ place: "hidden" }));
+    let load = () => {};
+    const pending = new Promise<RunPreset[]>((resolve) => { load = () => resolve(PRESETS); });
+    kv.get.mockImplementation((key: string) => key === "presets" ? pending : Promise.resolve(undefined));
+    await renderTab();
+    expect(present(byText("Add"), "save draft").disabled).toBe(true);
+    expect(button("Restart Dev")).toBeNull();
+    expect(kv.set).not.toHaveBeenCalled();
+    await act(async () => load());
+    expect(button("Restart Dev")).not.toBeNull();
+    act(() => present(byText("Add"), "save draft").click());
+    expect(kv.set).toHaveBeenCalledWith("presets", [...PRESETS, { id: "run-3", name: "make", command: "make" }]);
   });
 
   it("the header + opens the form ABOVE the list; Add saves without launching", async () => {
@@ -356,6 +431,7 @@ describe("RunTab — target follows the highlighted pane", () => {
         .click(),
     );
     expect(target().textContent).toBe("Workspace folder");
+    act(() => present(view, "the Run view").update({ place: "hidden" }));
     await renderTab("pane-1"); // same highlight → the manual pick holds
     expect(target().textContent).toBe("Workspace folder");
   });

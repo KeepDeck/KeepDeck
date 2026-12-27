@@ -49,13 +49,13 @@ describe("SettingsDialog", () => {
 
   it("opens on General; the nav switches which panel is visible", async () => {
     await mount();
-    expect(panelOf(button("Docked")).hasAttribute("hidden")).toBe(false);
+    expect(panelOf(button("Keep pane")).hasAttribute("hidden")).toBe(false);
     expect(panelOf(present(scrollbackInput(), "terminal scrollback input")).hasAttribute("hidden")).toBe(true);
     expect(button("General").className).toContain("settings__nav-item--active");
 
     toTerminal();
     expect(panelOf(present(scrollbackInput(), "terminal scrollback input")).hasAttribute("hidden")).toBe(false);
-    expect(panelOf(button("Docked")).hasAttribute("hidden")).toBe(true);
+    expect(panelOf(button("Keep pane")).hasAttribute("hidden")).toBe(true);
     expect(button("Terminal").className).toContain(
       "settings__nav-item--active",
     );
@@ -92,7 +92,7 @@ describe("SettingsDialog", () => {
 
   it("leaves agent selection to the member dialog", async () => {
     await mount();
-    const general = panelOf(button("Docked"));
+    const general = panelOf(button("Keep pane"));
     expect(general.textContent).not.toContain("Default agent");
     expect(general.querySelector('[aria-label="Default agent"]')).toBeNull();
   });

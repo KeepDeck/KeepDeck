@@ -45,7 +45,7 @@ export interface PluginSessionsBackend {
   releaseWorkspace(workspace: string): Promise<boolean>;
   /** The session of `pluginId`'s terminal `terminal`, until it is closed;
    * none for another plugin's. */
-  terminalOf(pluginId: string, terminal: string): SessionId | null;
+  terminalOf(pluginId: string, terminal: string, workspace?: string): SessionId | null;
   /** Whose terminal `session` is, and the workspace it was started in, until
    * its close ends; none for a session that is no plugin's terminal. */
   ownerOf(session: SessionId): { pluginId: string; workspace: string } | null;
@@ -70,12 +70,15 @@ export function pluginLaunch(pluginId: string, workspace: string, cwd: string | 
   return { kind: "launch", workspace, owner: { kind: "plugin", plugin: pluginId, workspace }, dir: cwd };
 }
 
-export function createPluginSessions(deps: PluginSessionsDeps): PluginSessionsBackend {
+export function createPluginSessions(
+  deps: PluginSessionsDeps,
+  releaseView?: (session: SessionId) => void,
+): PluginSessionsBackend {
   /** The plugins' terminals whose close has not ended, by terminal id. */
   const terminals = new Map<string, PluginTerminal>();
-  /** The workspaces the lifecycle forgot: one is never opened again, so a
-   * terminal that opens in one is closed at once. */
-  const released = new Set<string>();
+  // Forget only openings already under way. A new workspace instance may
+  // reuse the same public id after the lifecycle has forgotten the old one.
+  const opening = new Set<{ workspace: string; forgotten: boolean }>();
 
   /** The workspace on screen, which a plugin's process is started in. */
   function workspaceOnScreen(): WorkspaceRef {
@@ -123,12 +126,18 @@ export function createPluginSessions(deps: PluginSessionsDeps): PluginSessionsBa
       if (expected && (expected.id !== workspace.id || expected.instance !== workspace.instance)) {
         throw new Error(terminalWorkspaceChanged);
       }
-      await deps.claimed();
-      // The output goes to the window's terminals, never to the page: what
-      // the session's channel tells is its exit alone.
-      const session = await launch(pluginId, workspace, opts, "pane", (event) => {
-        if (event.type === "exit") onExit(event.code);
-      });
+      const pending = { workspace: workspace.id, forgotten: false };
+      opening.add(pending);
+      let session: Session;
+      try {
+        await deps.claimed();
+        if (pending.forgotten) throw new Error("workspace closed before terminal launch");
+        session = await launch(pluginId, workspace, opts, "pane", (event) => {
+          if (event.type === "exit") onExit(event.code);
+        });
+      } finally {
+        opening.delete(pending);
+      }
       const id = String(session.id);
       let closing: Promise<void> | null = null;
       // Kept until its close ends, whoever began it: a release of its
@@ -141,6 +150,7 @@ export function createPluginSessions(deps: PluginSessionsDeps): PluginSessionsBa
         close: () =>
           (closing ??= (async () => {
             terminal.closing = true;
+            releaseView?.(session.id);
             try {
               await session.stop().catch((thrown: unknown) => {
                 // Usually "already gone": nothing is left to stop.
@@ -155,19 +165,20 @@ export function createPluginSessions(deps: PluginSessionsDeps): PluginSessionsBa
       terminals.set(id, terminal);
       // Its workspace was forgotten while it opened: it goes as if it had
       // been there, and the plugin's handle is spent.
-      if (released.has(workspace.id)) await terminal.close();
+      if (pending.forgotten) await terminal.close();
       return { id, stop: () => session.stop().then(() => {}), close: terminal.close };
     },
     async releaseWorkspace(workspace) {
-      released.add(workspace);
+      for (const pending of opening) if (pending.workspace === workspace) pending.forgotten = true;
       const kept = [...terminals.values()].filter((terminal) => terminal.workspace.id === workspace);
       const closed = await Promise.allSettled(kept.map((terminal) => terminal.close()));
       const failed = closed.find((result): result is PromiseRejectedResult => result.status === "rejected");
       if (failed) throw new Error(errorMessage(failed.reason));
       return kept.length > 0;
     },
-    terminalOf(pluginId, terminal) {
+    terminalOf(pluginId, terminal, workspace) {
       const kept = terminals.get(terminal);
+      if (workspace !== undefined && kept?.workspace.instance !== workspace) return null;
       return kept?.pluginId === pluginId && !kept.closing ? kept.session : null;
     },
     ownerOf(session) {

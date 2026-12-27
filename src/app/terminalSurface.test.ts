@@ -54,6 +54,7 @@ import { createStageGesture, type StageGesture } from "./stageGesture";
 import { PRESS } from "./stageGesture.test-support";
 import { createStageMeasure, type StageMeasures } from "./stageMeasure";
 import { startTerminalSurface, type Hole, type HoleCalls, type PersonHeard, type StageMeasuring, type TerminalSurface } from "./terminalSurface";
+import { createTerminalRetention } from "./terminalRetention";
 import { NO_CALLS } from "./terminalSurface.test-support";
 import type { TerminalWindow } from "./terminalWindow";
 import { createWindowPhase, SHELL_HEIGHT, SHELL_WIDTH, type WindowPhaseOnPage } from "./windowPhase";
@@ -88,7 +89,7 @@ function windowTold(answer: Promise<Claim | null> = new Promise(() => {})) {
  * start until it is called off. */
 function gestureOf(): StageGesture {
   const measured = createStageMeasure();
-  measured.set({ area: { width: 1000, height: 700 }, n: null, dock: false });
+  measured.set({ area: { width: 1000, height: 700 }, n: null });
   const never = () => new Promise<never>(() => {});
   return createStageGesture({ track: never, frame: never, zones: never, stage: { shape: never }, measure: measured });
 }
@@ -680,6 +681,105 @@ describe("the terminal surface's frame", () => {
     expect(gone()).toEqual([[], [], [], [2], [1]]);
   });
 
+  it("detaches a plugin log without Gone, rejects stale input and releases its view once", async () => {
+    const owner = createTerminalRetention("workspace", true);
+    const open = vi.fn();
+    const log = () => {
+      const row = holeElement();
+      row.element.style.visibility = "visible";
+      row.element.getBoundingClientRect = () => DOMRect.fromRect({ x: 600, y: 50, width: 400, height: 200 });
+      return { ...row, hole: surface.hole(row.element, 8, { ...NO_CALLS, open }, owner) };
+    };
+    const first = log();
+    first.hole.input(true);
+    frame();
+    told.tell({ kind: "selected", view: 2, has: true });
+    told.tell({ kind: "hover", view: 2, cursor: "pointer", link: true });
+    core.link = { kind: "url", target: "https://a.b/c" };
+    core.asked.splice(0);
+    first.element.dispatchEvent(new MouseEvent("mousedown", { button: 0, buttons: 1, detail: 1, metaKey: true }));
+    expect(core.asked[0]).toMatchObject(["link", 8, 2, expect.anything()]);
+    first.hole.search({ kind: "find", query: "a", options: { matchCase: false, regex: false, wholeWord: true }, offered: true, asked: 1 });
+    first.input.dispatchEvent(composition("compositionstart", "a"));
+    typeInto(first.input, "late");
+    first.input.dispatchEvent(composition("compositionend", "late"));
+    owner.hide();
+    expect(core.asked[core.asked.length - 1]).toEqual(["search", 8, 2, { kind: "end" }]);
+    told.tell({ kind: "selected", view: 2, has: false });
+    expect(document.activeElement).not.toBe(first.input);
+    frame();
+    owner.update(true);
+    const next = log();
+    first.hole.release();
+    first.hole.input(true);
+    first.hole.search({ kind: "older" });
+    core.sent.splice(0);
+    for (const field of [first.input, next.input]) {
+      field.dispatchEvent(keyed("keydown", { key: "Enter", keyCode: 13 }));
+      typeInto(field, "no");
+      field.dispatchEvent(new Event("paste", { cancelable: true }));
+      field.dispatchEvent(composition("compositionstart", "no"));
+      field.dispatchEvent(composition("compositionend", "no"));
+    }
+    await Promise.resolve();
+    expect(open).not.toHaveBeenCalled();
+    expect(core.sent).toEqual([]);
+    next.input.dispatchEvent(new Event("copy", { cancelable: true }));
+    expect(core.asked.slice(3)).toEqual([]);
+    told.tell({ kind: "selected", view: 2, has: true });
+    next.input.dispatchEvent(new Event("copy", { cancelable: true }));
+    expect(core.asked.slice(3)).toEqual([["copy", 8, 2]]);
+    frame();
+    expect(laid()).toEqual([[[1, true]], [[1, true], [2, true]], [[1, true]], [[1, true], [2, false]]]);
+    next.hole.input(true);
+    typeInto(next.input, "yes");
+    expect(core.sent).toMatchObject([{ session: 8, input: { kind: "text", text: "yes", view: 2 } }]);
+    owner.update(false);
+    typeInto(next.input, "revoked");
+    expect(core.sent).toHaveLength(1);
+    next.hole.release();
+    owner.release(8);
+    owner.dispose();
+    frame();
+    expect(core.layouts.flatMap(({ gone }) => gone)).toEqual([2]);
+    core.link = null;
+  });
+
+  it("revokes a covered find field and keeps a visible neighbor interactive", () => {
+    const stage = document.body.appendChild(document.createElement("main"));
+    stage.className = "deck__stage";
+    stage.getBoundingClientRect = () => DOMRect.fromRect({ x: 0, y: 0, width: 900, height: 600 });
+    const dock = document.body.appendChild(document.createElement("aside"));
+    dock.className = "dock--floating";
+    const slide = (x: number) => {
+      dock.getBoundingClientRect = () => DOMRect.fromRect({ x, y: 0, width: 900 - x, height: 600 });
+      window.dispatchEvent(new Event("resize"));
+      frame();
+    };
+    stage.append(hole.element);
+    const right = holeElement();
+    stage.append(right.element);
+    right.element.style.visibility = "visible";
+    right.element.getBoundingClientRect = () => DOMRect.fromRect({ x: 560, y: 50, width: 300, height: 200 });
+    const bar = stage.appendChild(document.createElement("div"));
+    const field = bar.appendChild(document.createElement("input"));
+    const other = surface.hole(right.element, 8, { ...NO_CALLS, findBar: () => bar });
+    field.focus();
+    slide(520);
+    expect(document.activeElement === field).toBe(false);
+    expect(bar.hasAttribute("inert")).toBe(true);
+    expect(right.element.hasAttribute("inert")).toBe(true);
+    expect(hole.element.hasAttribute("inert")).toBe(false);
+    expect(laid().slice(-1)[0]).toEqual([[1, true]]);
+    slide(890);
+    expect(document.activeElement === field).toBe(true);
+    slide(520);
+    hole.input.focus();
+    slide(890);
+    expect(document.activeElement === hole.input).toBe(true);
+    other.release();
+  });
+
   it("tells a hole each time its view could not be taken where it was sent, of its own terminal alone, while it is shown and that terminal lasts", () => {
     const other = holeElement();
     other.element.style.visibility = "visible";
@@ -739,6 +839,42 @@ describe("the terminal surface's frame", () => {
       [1, true],
       [2, true],
     ]);
+    // A hover may hide the whole pane. Give its keyboard back when it
+    // returns, unless the user has moved on to another control.
+    const slide = (x: number) => {
+      at(dock, { x, y: 0, width: 1000 - x, height: 800 });
+      window.dispatchEvent(new Event("resize"));
+      frame();
+    };
+    hole.input.focus();
+    slide(500);
+    expect(document.activeElement === hole.input).toBe(false);
+    slide(660);
+    expect(document.activeElement === hole.input).toBe(true);
+    slide(500);
+    docked.input.focus();
+    slide(660);
+    expect(document.activeElement === docked.input).toBe(true);
+    // A pane selected under the dock had no focus for the cover to save.
+    // The control that sent the request can still own focus until it lands.
+    slide(500);
+    const opener = document.body.appendChild(document.createElement("button"));
+    opener.focus();
+    surface.coveredFocus?.(hole.input, "take");
+    slide(660);
+    expect(document.activeElement === hole.input).toBe(true);
+    slide(500);
+    surface.coveredFocus?.(hole.input, "take");
+    surface.coveredFocus?.(hole.input, "release");
+    slide(660);
+    expect(document.activeElement === hole.input).toBe(false);
+    // A newer owner cancels the request even if it leaves before the frame.
+    slide(500);
+    surface.coveredFocus?.(hole.input, "take");
+    docked.input.focus();
+    docked.input.blur();
+    slide(660);
+    expect(document.activeElement === hole.input).toBe(false);
     // Its terminal gone, the floor is whole again.
     second.release();
     frame();
@@ -835,8 +971,8 @@ describe("the terminal surface's measure of the stage", () => {
   /** The settled window `n`, its view `width` × `height`. */
   const settled = (n: number, width: number, height: number): WindowPhase => ({ settled: true, n, view: { width, height } });
   /** The stage measured `width` × `height`, in the view of the settled
-   * window `n`, the docked column beside it or not. */
-  const measured = (width: number, height: number, n: number | null, dock: boolean) => ({ area: { width, height }, n, dock });
+   * window `n`. */
+  const measured = (width: number, height: number, n: number | null) => ({ area: { width, height }, n });
 
   beforeEach(async () => {
     core.layouts.splice(0);
@@ -876,25 +1012,25 @@ describe("the terminal surface's measure of the stage", () => {
   });
 
   it("marks the measure with the settled window the phase's fact names as it measures, and none without the fact", () => {
-    expect(measures.current(), "no phase heard: no fact").toEqual(measured(1000, 700, null, false));
+    expect(measures.current(), "no phase heard: no fact").toEqual(measured(1000, 700, null));
 
     tell(settled(3, 1280, 800));
     frame();
-    expect(measures.current()).toEqual(measured(1000, 700, 3, false));
+    expect(measures.current()).toEqual(measured(1000, 700, 3));
 
     tell({ settled: false, n: 3, view: { width: 1280, height: 800 } });
     frame();
-    expect(measures.current()).toEqual(measured(1000, 700, null, false));
+    expect(measures.current()).toEqual(measured(1000, 700, null));
 
     // The fact as it stands when the frame measures, not as it stood when
     // the frame was asked for.
     tell(settled(4, 1280, 800));
     tell({ settled: false, n: 4, view: { width: 1280, height: 800 } });
     frame();
-    expect(measures.current()).toEqual(measured(1000, 700, null, false));
+    expect(measures.current()).toEqual(measured(1000, 700, null));
     tell(settled(5, 1280, 800));
     frame();
-    expect(measures.current()).toEqual(measured(1000, 700, 5, false));
+    expect(measures.current()).toEqual(measured(1000, 700, 5));
   });
 
   it("gives no mark for a viewport that came to the view while the phase's fact says none: it never compares them itself", () => {
@@ -903,7 +1039,7 @@ describe("the terminal surface's measure of the stage", () => {
     // Settled a px away from the viewport: the shell follows the viewport.
     tell(settled(6, 1280, 800));
     frame();
-    expect(measures.current()).toEqual(measured(1000, 700, null, false));
+    expect(measures.current()).toEqual(measured(1000, 700, null));
 
     // The viewport reads the view now, but the phase has not laid the shell
     // anew: the stage measured in this frame stands in no settled window.
@@ -911,47 +1047,24 @@ describe("the terminal surface's measure of the stage", () => {
     at(stage, { x: 0, y: 40, width: 1001, height: 700 });
     resized(stage);
     frame();
-    expect(measures.current()).toEqual(measured(1001, 700, null, false));
+    expect(measures.current()).toEqual(measured(1001, 700, null));
 
     // The resize told, the phase lays the shell in the view: the fact, and
     // the mark with it.
     window.dispatchEvent(new Event("resize"));
     frame();
-    expect(measures.current()).toEqual(measured(1001, 700, 6, false));
-  });
-
-  it("says whether the docked dock's column stands in the page in the frame it measures", () => {
-    const dock = document.body.appendChild(document.createElement("aside"));
-    dock.className = "dock";
-    dock.appendChild(document.createElement("div")).className = "dock__floor";
-    at(stage, { x: 0, y: 40, width: 660, height: 700 });
-    resized(stage);
-    frame();
-    expect(measures.current()).toEqual(measured(660, 700, null, true));
-
-    // Floating, it stands over the stage: no column.
-    dock.className = "dock dock--floating";
-    at(stage, { x: 0, y: 40, width: 1000, height: 700 });
-    resized(stage);
-    frame();
-    expect(measures.current()).toEqual(measured(1000, 700, null, false));
-
-    dock.className = "dock";
-    resized(stage);
-    frame();
-    expect(measures.current()).toEqual(measured(1000, 700, null, true));
-    dock.remove();
-    resized(stage);
-    frame();
-    expect(measures.current()).toEqual(measured(1000, 700, null, false));
+    expect(measures.current()).toEqual(measured(1001, 700, 6));
   });
 
   it("asks a frame when the stage resizes — the stage the page holds now — and lays out the area it measured", () => {
+    // The setup replaced the stage. Flush the mutation frames before
+    // isolating the frame requested by this ResizeObserver notification.
+    frame();
     core.layouts.splice(0);
     at(stage, { x: 0, y: 40, width: 900, height: 650 });
     resized(stage);
     frame();
-    expect(measures.current()).toEqual(measured(900, 650, null, false));
+    expect(measures.current()).toEqual(measured(900, 650, null));
     expect(core.layouts.map((layout) => layout.stage)).toEqual([{ width: 900, height: 650 }]);
 
     // The stage made anew: the frame that finds it watches it, and lets
@@ -962,20 +1075,20 @@ describe("the terminal surface's measure of the stage", () => {
     at(next, { x: 0, y: 40, width: 800, height: 600 });
     window.dispatchEvent(new Event("resize"));
     frame();
-    expect(measures.current()).toEqual(measured(800, 600, null, false));
+    expect(measures.current()).toEqual(measured(800, 600, null));
     at(next, { x: 0, y: 40, width: 820, height: 600 });
     resized(stage);
     frame();
-    expect(measures.current(), "the stage gone asks no frame").toEqual(measured(800, 600, null, false));
+    expect(measures.current(), "the stage gone asks no frame").toEqual(measured(800, 600, null));
     resized(next);
     frame();
-    expect(measures.current()).toEqual(measured(820, 600, null, false));
+    expect(measures.current()).toEqual(measured(820, 600, null));
   });
 
   it("asks a frame each time the window's phase lays the shell anew", () => {
     tell(settled(7, 1280, 800));
     expect(frames.length, "the phase heard asks a frame").toBeGreaterThan(0);
     frame();
-    expect(measures.current()).toEqual(measured(1000, 700, 7, false));
+    expect(measures.current()).toEqual(measured(1000, 700, 7));
   });
 });

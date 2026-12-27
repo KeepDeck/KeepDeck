@@ -1,9 +1,15 @@
-import { useCallback, useContext, useEffect, useRef, type RefCallback } from "react";
+import { useCallback, useContext, useLayoutEffect, useRef, type RefCallback } from "react";
 import type { SessionId } from "../ipc/generated/lifecycle/SessionId";
 import type { HoleForm } from "../ipc/generated/terminal/HoleForm";
 import type { Search } from "../ipc/generated/terminal/Search";
 import type { Hole, HoleCalls, TerminalSurface } from "./terminalSurface";
+import { TerminalRetentionContext } from "./runtimeContext";
 import { TerminalSurfaceContext } from "./terminalSurfaceContext";
+
+/** An agent can start before it has a session and a mounted hole. */
+export function useCoveredFocus() {
+  return useContext(TerminalSurfaceContext)?.coveredFocus;
+}
 
 function useTerminalSurface(): TerminalSurface {
   const surface = useContext(TerminalSurfaceContext);
@@ -26,6 +32,7 @@ export function useTerminalHole(
   calls: HoleCalls,
 ): { ref: RefCallback<HTMLElement>; search(search: Search): void } {
   const surface = useTerminalSurface();
+  const retention = useContext(TerminalRetentionContext);
   const latest = useRef(calls);
   latest.current = calls;
   const takes = useRef(input);
@@ -40,13 +47,14 @@ export function useTerminalHole(
         open: (link, at) => latest.current.open(link, at),
         hint: (at) => latest.current.hint(at),
         find: () => latest.current.find(),
+        findBar: () => latest.current.findBar?.() ?? null,
         found: (findings) => latest.current.found(findings),
         late: (late) => latest.current.late(late),
         unreadable: (unreadable) => latest.current.unreadable(unreadable),
         unreached: () => latest.current.unreached(),
         lost: (lost) => latest.current.lost(lost),
         copied: (refused) => latest.current.copied(refused),
-      });
+      }, retention);
       hole.input(takes.current);
       hole.form(formed.current);
       held.current = hole;
@@ -55,12 +63,14 @@ export function useTerminalHole(
         hole.release();
       };
     },
-    [surface, session],
+    [surface, session, retention],
   );
-  useEffect(() => {
+  // The host can revoke input between renders. A batched block and
+  // unblock may leave the same prop, so reconcile it on every commit.
+  useLayoutEffect(() => {
     held.current?.input(input);
-  }, [input]);
-  useEffect(() => {
+  });
+  useLayoutEffect(() => {
     held.current?.form(form);
   }, [form]);
   const search = useCallback((search: Search) => held.current?.search(search), []);

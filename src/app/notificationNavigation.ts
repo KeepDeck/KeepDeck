@@ -1,4 +1,5 @@
-import { findWorkspaceByRef, type Workspace } from "../domain/deck";
+import type { PluginManager } from "./pluginManager";
+import { findWorkspace, findWorkspaceByRef, type DeckState, type Workspace } from "../domain/deck";
 import type {
   NotificationSource,
   NotificationWorkspace,
@@ -12,20 +13,23 @@ export function workspaceForNotification(
   return findWorkspaceByRef(workspaces, ref) ?? null;
 }
 
-/** A workspace-bound dock target is valid only after that exact workspace
- * lifetime resolved. Untargeted plugin notifications may reveal a global dock
- * tab directly. */
-export function shouldRevealPluginDock(
-  source: NotificationSource,
-  preciseTargetResolved: boolean,
-): source is Extract<NotificationSource, { type: "plugin" }> & {
-  dockTab: string;
-} {
-  return (
-    source.type === "plugin" &&
-    source.dockTab !== undefined &&
-    (source.workspace === undefined || preciseTargetResolved)
-  );
+/** A view command validates the complete destination before bringing its
+ * workspace forward. Workspace-only notifications keep their direct path. */
+export function followPluginNotification(
+  source: Extract<NotificationSource, { type: "plugin" }>,
+  state: Pick<DeckState, "workspaces" | "activeId">,
+  reveal: PluginManager["revealPluginView"],
+  select: (id: string) => void,
+): boolean {
+  const target = source.workspace
+    ? workspaceForNotification(state.workspaces, source.workspace)
+    : findWorkspace(state.workspaces, state.activeId);
+  if (!target || target.archived) return false;
+  if (source.viewId !== undefined) {
+    return reveal({ id: target.id, instance: target.instance }, source.pluginId, source.viewId);
+  }
+  if (source.workspace) select(target.id);
+  return true;
 }
 
 /** Resolve only Settings destinations. More precise pane, workspace and dock
@@ -38,7 +42,7 @@ export function settingsSectionForNotification(
   if (source.type === "app") return "updates";
   if (
     source.type === "plugin" &&
-    ((source.workspace === undefined && source.dockTab === undefined) ||
+    ((source.workspace === undefined && source.viewId === undefined) ||
       !preciseTargetResolved)
   ) {
     return `plugin:${source.pluginId}`;

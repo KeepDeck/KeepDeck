@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { SettingsSectionContribution } from "@keepdeck/plugin-api";
+import { satisfiesApiFloor, type SettingsSectionContribution } from "@keepdeck/plugin-api";
 import { RefreshIcon } from "@keepdeck/ui-kit/icons";
 import { Button } from "../../ui/Button";
 import { useRuntimePart } from "../../app/runtimeContext";
@@ -30,6 +30,7 @@ export function PluginPage({
   featureCatalog: readonly AgentFeature[];
 }) {
   const { externalPluginInfo, pluginHost, restartPlugin } = useRuntimePart("plugins");
+  const compatible = satisfiesApiFloor(plugin.manifest.minApiVersion);
   const external = externalPluginInfo(plugin.manifest.id);
   const notificationPrefs =
     useSettings()?.notifications ?? DEFAULT_SETTINGS.notifications;
@@ -44,7 +45,8 @@ export function PluginPage({
         <label className="settings__toggle">
           <input
             type="checkbox"
-            checked={plugin.status.kind !== "disabled"}
+            disabled={!compatible}
+            checked={compatible && plugin.status.kind !== "disabled"}
             onChange={(e) =>
               void pluginHost.setEnabled(plugin.manifest.id, e.target.checked)
             }

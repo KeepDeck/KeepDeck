@@ -57,7 +57,7 @@ export const STUB_PLUGIN_ID = "keepdeck.test-stub";
  * holds it as `<plugin id>.ping`. */
 export const STUB_COMMAND = "ping";
 /** The dock tab the stub plugin contributes, when told to. */
-const STUB_DOCK_TAB = "stub-tab";
+const STUB_VIEW = "stub-tab";
 
 /** One plan a hook of the stub plugin was asked for, as the page asked it —
  * and whether the folder it is for stood when it was asked. */
@@ -165,7 +165,7 @@ export interface StubAgentControl {
   /** The plugin contributes a tab of its own to the dock, as a plugin
    * contributes one: the dock has something to show, docked beside the
    * stage or floating over it. Read when the plugin is installed. */
-  dockTab: boolean;
+  dockView: boolean;
 }
 
 /** What a stub's status report or record says: an edge by its own name and,
@@ -360,7 +360,7 @@ export function stubPlugin(control: StubAgentControl): PluginInstall {
     ],
     contributes: {
       commands: [{ id: STUB_COMMAND, label: "Ping" }],
-      ...(control.dockTab && { dockTabs: [{ id: STUB_DOCK_TAB, label: "Stub" }] }),
+      ...(control.dockView && { views: [{ id: STUB_VIEW, label: "Stub" }] }),
       agents: [
         {
           id: STUB_AGENT,
@@ -416,8 +416,11 @@ export function stubPlugin(control: StubAgentControl): PluginInstall {
       control.commands = ctx.commands;
       // A command of its own, as a plugin registers one: the person's.
       ctx.commands.register({ id: STUB_COMMAND, title: "Answer pong", args: [], run: () => "pong" });
-      // Its dock tab, when it contributes one: a page of its own bundle.
-      if (control.dockTab) ctx.ui.registerDockTab({ id: STUB_DOCK_TAB, label: "Stub", iframe: "dock.html" });
+      if (control.dockView) ctx.ui.registerView({
+        id: STUB_VIEW,
+        label: "Stub",
+        create: () => ({ Component: () => "Stub", update() {}, dispose() {} }),
+      });
       // What this activation says a turn starts with, and whether it speaks
       // of its turns at all: read once, as a plugin's version is.
       const turnStart = control.turnStartWord;

@@ -48,6 +48,8 @@ const KNOWN_KEYS: ReadonlySet<string> = new Set([
   "defaultAgent",
   // Revision 29 took the task board's switch away: the board is always there.
   "tasks",
+  // Revision 31 retired the column layout. The dock overlays the stage.
+  "dockMode",
   ...settingsCodecs().map(([key]) => key),
 ]);
 

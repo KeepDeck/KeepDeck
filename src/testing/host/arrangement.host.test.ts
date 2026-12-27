@@ -41,7 +41,7 @@ describe("a tile's size, on the host", () => {
 
   /** The stage measured at `STAGE`, marked by the settled window the shell
    *  stands in the view of now — as the page's surface measures it. */
-  const measured = (d: Deck): StageMeasure => ({ area: STAGE, n: d.runtime.windowPhase.inView(), dock: false });
+  const measured = (d: Deck): StageMeasure => ({ area: STAGE, n: d.runtime.windowPhase.inView() });
 
   /** The pane each call of the tile door from `mark` on asked about, in
    *  their order — of those answered only, with `answered`. */
@@ -61,13 +61,12 @@ describe("a tile's size, on the host", () => {
     );
 
   /** The grid the tile door gives `paneId`'s tile now, as the page asks it:
-   *  in its team's frame, at the stage as last measured — the docked dock's
-   *  column standing in its workspace, with `dock`. */
-  async function doorGrid(d: Deck, paneId: string, dock = false): Promise<Grid> {
+   *  in its team's frame, at the stage as last measured. */
+  async function doorGrid(d: Deck, paneId: string): Promise<Grid> {
     const { workspaces, viewByWs } = d.runtime.deckStore.getSnapshot();
     const ws = workspaces.find((candidate) => candidate.panes.some((pane) => pane.id === paneId));
     if (!ws) throw new Error(`no workspace holds ${paneId}`);
-    const answer = await arrangementTile(tileAskOf(ws, viewByWs[ws.id], d.pane(paneId), d.runtime.stageMeasure.current(), dock));
+    const answer = await arrangementTile(tileAskOf(ws, viewByWs[ws.id], d.pane(paneId), d.runtime.stageMeasure.current()));
     if (answer.kind !== "answered" || answer.size.kind !== "ready") throw new Error(`the tile door gave no size: ${JSON.stringify(answer)}`);
     return answer.size.grid;
   }
@@ -77,9 +76,9 @@ describe("a tile's size, on the host", () => {
    *  spoke: its launch was given a size, so every fact the door waits on is
    *  in by then — asked before, it may not be yet (a claim let go a moment
    *  ago need not have reached the arrangement's machine). */
-  async function startedInItsTile(d: Deck, paneId: string, dock = false): Promise<void> {
+  async function startedInItsTile(d: Deck, paneId: string): Promise<void> {
     await host().until(`${paneId}'s program said the size it started in`, () => d.ptySize(paneId) !== null, 15_000);
-    const grid = await doorGrid(d, paneId, dock);
+    const grid = await doorGrid(d, paneId);
     expect(d.ptySize(paneId)).toEqual({ grid, resized: 0 });
   }
 
@@ -123,8 +122,8 @@ describe("a tile's size, on the host", () => {
    *  program started in — the tile door's — and that the program heard no
    *  other size: the view sizes its terminal as it is, so nothing waits to
    *  reach the PTY. */
-  async function shownInItsTile(d: Deck, paneId: string, dock = false): Promise<void> {
-    const grid = await doorGrid(d, paneId, dock);
+  async function shownInItsTile(d: Deck, paneId: string): Promise<void> {
+    const grid = await doorGrid(d, paneId);
     expect(await viewGrid(d, paneId)).toEqual(grid);
     expect(d.ptySize(paneId)).toEqual({ grid, resized: 0 });
   }
@@ -168,7 +167,7 @@ describe("a tile's size, on the host", () => {
     const d = (deck = await startDeck(host(), { sizes: true }, { stage: STAGE, lay: "tiles" }));
     const phase = d.windowPhase();
     expect(phase?.settled).toBe(true);
-    expect(d.runtime.stageMeasure.current()).toEqual({ area: STAGE, n: phase?.n, dock: false });
+    expect(d.runtime.stageMeasure.current()).toEqual({ area: STAGE, n: phase?.n });
 
     const mark = host().tape.length;
     const ws = await d.workspaceUp();
@@ -188,7 +187,7 @@ describe("a tile's size, on the host", () => {
 
     // The tile door counts the lead's first size from the same form at the
     // same stage: the size its view gives its terminal.
-    const answer = await arrangementTile({ ...shown.ask, pane: lead, stage: d.runtime.stageMeasure.current(), dock: false });
+    const answer = await arrangementTile({ ...shown.ask, pane: lead, stage: d.runtime.stageMeasure.current() });
     const grid: Grid | null = answer.kind === "answered" && answer.size.kind === "ready" ? answer.size.grid : null;
     if (grid === null) throw new Error(`the tile door gave no size: ${JSON.stringify(answer)}`);
     const heard = () => d.ptySize(lead)?.grid;
@@ -616,40 +615,34 @@ describe("a tile's size, on the host", () => {
     expect(view()).toMatchObject({ minimized: [other, lead, byAgent], select: byPerson });
   });
 
-  it("starts an agent of a workspace not on screen beside its own workspace's dock column, and its program hears no other size once its workspace is shown", async () => {
-    const d = (deck = await startDeck(host(), { sizes: true, dockTab: true }, { stage: STAGE, lay: "tiles" }));
+  it("resumes a hidden workspace's agent at the full stage size even with its dock open", async () => {
+    const d = (deck = await startDeck(host(), { sizes: true, dockView: true }, { stage: STAGE, lay: "tiles" }));
     const one = await d.workspaceUp();
     const two = await d.anotherWorkspace("two", host().trees);
-    /** `ws` put on screen, and the stage measured there: beside its dock's
-     *  column, with `dock`. */
-    const onScreen = async (ws: WorkspaceRef, dock: boolean) => {
+    const onScreen = async (ws: WorkspaceRef) => {
       d.runtime.deckStore.dispatch({ type: "selectWorkspace", id: ws.id });
-      await host().until(`${ws.id} is on screen, its stage measured`, () => d.runtime.deckStore.getSnapshot().activeId === ws.id && d.runtime.stageMeasure.current()?.dock === dock);
+      await host().until(`${ws.id} is on screen`, () => d.runtime.deckStore.getSnapshot().activeId === ws.id);
     };
-    // The lead of the second workspace up and stopped while no dock stands
-    // there.
-    await onScreen(two, false);
+    await onScreen(two);
     const [lead] = await teamOf(d, 1, two);
     await enterTeamOf(d, two, lead);
     await d.upAndBound(lead);
     const first = d.session(lead);
     expect(await d.runtime.orchestrator.suspend(two.id, lead)).toMatchObject({ kind: "suspending" });
     await host().until("the lead is suspended", () => d.phase(lead) === "suspended" && d.settled(), 15_000);
-    // Its dock opened: its column stands beside the stage there.
     d.runtime.deckStore.dispatch({ type: "toggleDock", wsId: two.id });
-    await host().until("the stage is measured beside the dock", () => d.runtime.stageMeasure.current()?.dock === true);
+    await host().until("the second workspace's dock is open", () => d.runtime.deckStore.getSnapshot().viewByWs[two.id]?.dock === true);
+    expect(d.runtime.stageMeasure.current()?.area).toEqual(STAGE);
 
-    // On screen now: the first workspace, with no dock. The lead asked back
-    // starts in its tile's size in its own workspace — beside its dock.
-    await onScreen(one, false);
+    await onScreen(one);
     expect(await d.runtime.orchestrator.resume(two.id, lead)).toMatchObject({ kind: "resuming" });
     await host().until("the lead runs again", () => d.session(lead) !== null && d.session(lead) !== first, 15_000);
-    await startedInItsTile(d, lead, true);
+    await startedInItsTile(d, lead);
 
     // Its workspace shown: the first layout gives its terminal the size it
     // started in.
-    await onScreen(two, true);
-    await shownInItsTile(d, lead, true);
+    await onScreen(two);
+    await shownInItsTile(d, lead);
   });
 });
 

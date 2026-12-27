@@ -2,7 +2,7 @@ import type {
   AgentContribution,
   CommandArgs,
   CommandResult,
-  DockTabContribution,
+  ViewContribution,
   FileOpenHandler,
   HostSettingsSnapshot,
   OverlayContribution,
@@ -35,7 +35,7 @@ export interface FakeHost {
   ctx: PluginContext;
   /** Live recorded registrations — the synthesized `run` on an action is real,
    * so a test can fire it to exercise the action push path. */
-  dockTabs: DockTabContribution[];
+  views: ViewContribution[];
   topBarActions: TopBarActionContribution[];
   paneActions: PaneActionContribution[];
   fileOpeners: FileOpenHandler[];
@@ -122,7 +122,7 @@ export function createFakeHost(
     manifest?: PluginManifest;
   } = {},
 ): FakeHost {
-  const dockTabs: DockTabContribution[] = [];
+  const views: ViewContribution[] = [];
   const topBarActions: TopBarActionContribution[] = [];
   const paneActions: PaneActionContribution[] = [];
   const fileOpeners: FileOpenHandler[] = [];
@@ -179,7 +179,7 @@ export function createFakeHost(
   const ctx: PluginContext = {
     manifest: ctxManifest,
     ui: {
-      registerDockTab: (tab) => record(dockTabs, tab),
+      registerView: (view) => record(views, view),
       registerTopBarAction: (action) => record(topBarActions, action),
       registerPaneAction: (action) => record(paneActions, action),
       registerOverlay: (overlay) => record(overlays, overlay),
@@ -409,7 +409,7 @@ export function createFakeHost(
 
   return {
     ctx,
-    dockTabs,
+    views,
     topBarActions,
     paneActions,
     fileOpeners,

@@ -12,3 +12,4 @@
 export { bootstrapPluginRealm } from "./bootstrap";
 export { connectPluginGuest } from "./connect";
 export * from "./protocol";
+export { bootstrapPluginView, type PluginView } from "./view";

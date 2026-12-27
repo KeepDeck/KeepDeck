@@ -11,6 +11,7 @@ import {
   type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
+import { isEventNode } from "./useAwayClose";
 
 export const FLOATING_LISTBOX_GAP = 4;
 export const FLOATING_LISTBOX_VIEWPORT_MARGIN = 8;
@@ -203,10 +204,10 @@ export function anchorOutOfView(anchor: FloatingListboxAnchorRect & { bottom: nu
 }
 
 /** The boxes of the scrolling containers `element` sits in, nearest first. */
-function clippingBoxes(element: HTMLElement): DOMRect[] {
+function clippingBoxes(element: HTMLElement, view: Window): DOMRect[] {
   const boxes: DOMRect[] = [];
-  for (let parent = element.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
-    const style = getComputedStyle(parent);
+  for (let parent = element.parentElement; parent && parent !== element.ownerDocument.body; parent = parent.parentElement) {
+    const style = view.getComputedStyle(parent);
     if (/(auto|scroll|hidden|clip)/.test(`${style.overflowY} ${style.overflowX}`)) boxes.push(parent.getBoundingClientRect());
   }
   return boxes;
@@ -263,6 +264,9 @@ function Floating<Box extends HTMLElement>({
     align?: FloatingListboxPlacementInput["align"];
   }) {
   const Element = element as ElementType;
+  // A portal can put the anchor in a different window from the React root.
+  const doc = anchorRef.current?.ownerDocument ?? document;
+  const view = doc.defaultView ?? window;
   const hiddenRef = useRef(onAnchorHidden);
   hiddenRef.current = onAnchorHidden;
   const shownRef = useRef(onShown);
@@ -308,7 +312,7 @@ function Floating<Box extends HTMLElement>({
     if (!anchor || !list) return;
 
     const anchorRect = anchor.getBoundingClientRect();
-    if (hiddenRef.current && anchorOutOfView(anchorRect, clippingBoxes(anchor))) {
+    if (hiddenRef.current && anchorOutOfView(anchorRect, clippingBoxes(anchor, view))) {
       hiddenRef.current();
       return;
     }
@@ -321,7 +325,7 @@ function Floating<Box extends HTMLElement>({
       contentWidth = list.getBoundingClientRect().width;
     }
     const viewportWidth =
-      document.documentElement.clientWidth || window.innerWidth;
+      doc.documentElement.clientWidth || view.innerWidth;
     // Width affects wrapping and therefore scrollHeight, so the list is
     // measured at the width it will actually be drawn at — the SAME rule the
     // placement will apply, not an un-clamped stand-in for it.
@@ -337,12 +341,12 @@ function Floating<Box extends HTMLElement>({
       contentWidth,
       viewportWidth,
       viewportHeight:
-        document.documentElement.clientHeight || window.innerHeight,
+        doc.documentElement.clientHeight || view.innerHeight,
       maxHeight,
       align,
     });
     setPlacement((current) => (samePlacement(current, next) ? current : next));
-  }, [anchorRef, widthFrom, maxHeight, align]);
+  }, [anchorRef, widthFrom, maxHeight, align, doc, view]);
 
   useLayoutEffect(() => {
     const anchor = anchorRef.current;
@@ -352,21 +356,21 @@ function Floating<Box extends HTMLElement>({
     recompute();
     // Scroll does not bubble, so capture is what lets one listener follow an
     // anchor inside any nested scrolling container.
-    window.addEventListener("scroll", recompute, true);
-    window.addEventListener("resize", recompute);
+    view.addEventListener("scroll", recompute, true);
+    view.addEventListener("resize", recompute);
 
-    const observer = window.ResizeObserver
-      ? new window.ResizeObserver(recompute)
+    const observer = view.ResizeObserver
+      ? new view.ResizeObserver(recompute)
       : null;
     observer?.observe(anchor);
     observer?.observe(list);
 
     return () => {
-      window.removeEventListener("scroll", recompute, true);
-      window.removeEventListener("resize", recompute);
+      view.removeEventListener("scroll", recompute, true);
+      view.removeEventListener("resize", recompute);
       observer?.disconnect();
     };
-  }, [anchorRef, recompute]);
+  }, [anchorRef, recompute, view]);
 
   const placed = placement !== null;
   useEffect(() => {
@@ -380,15 +384,15 @@ function Floating<Box extends HTMLElement>({
     const list = ownListRef.current;
     if (!list) return;
     const hold = (event: FocusEvent) => {
-      heldRef.current = event.target instanceof Node ? event.target : null;
+      heldRef.current = isEventNode(event.target) ? event.target : null;
     };
     list.addEventListener("focusin", hold);
     return () => list.removeEventListener("focusin", hold);
-  }, []);
+  }, [view]);
   useEffect(() => {
     if (!heldRef.current || heldRef.current.isConnected) return;
     heldRef.current = null;
-    if (document.activeElement === null || document.activeElement === document.body) shownRef.current?.();
+    if (doc.activeElement === null || doc.activeElement === doc.body) shownRef.current?.();
   });
 
   // A menu opened inside an existing modal/peek belongs to that overlay's
@@ -397,8 +401,7 @@ function Floating<Box extends HTMLElement>({
   const overlayRoot = anchorRef.current?.closest<HTMLElement>(
     ".modal-overlay, .peek",
   );
-  const portalRoot =
-    overlayRoot ?? anchorRef.current?.ownerDocument.body ?? document.body;
+  const portalRoot = overlayRoot ?? doc.body;
 
   return createPortal(
     <div

@@ -21,6 +21,10 @@ export interface MenuActions {
   minimizeAgent(): void;
   /** View → Tasks (⇧⌘T), in the menu while the task board is on. */
   openTasks(): void;
+  /** View → Toggle Tools (⌘J). */
+  toggleTools(): void;
+  /** View → Pin/Unpin Tools (⇧⌘J). */
+  toggleToolsPin(): void;
   /** Settings… (⌘,) — the app submenu on macOS, File elsewhere ([F6]). */
   openSettings(): void;
 }
@@ -43,6 +47,10 @@ function perform(action: MenuAction, actions: MenuActions): void {
       return actions.minimizeAgent();
     case "openTasks":
       return actions.openTasks();
+    case "toggleTools":
+      return actions.toggleTools();
+    case "toggleToolsPin":
+      return actions.toggleToolsPin();
     case "openSettings":
       return actions.openSettings();
     default: {

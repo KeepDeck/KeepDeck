@@ -1,8 +1,6 @@
 #!/usr/bin/env node
-// Packs an external-plugin folder into a `.kdplugin` container — the ONLY
-// blessed writer of the format, and therefore its reference implementation
-// (docs/plugin-container.md is the prose spec; disagreements resolve in favor
-// of this file). Usage:
+// Reference writer for the external plugin format.
+// See docs/dev/plugins-v2.md#external-plugins for the entry points and protocol.
 //
 //   node scripts/pack-plugin.mjs <plugin-dir> [-o <out.kdplugin>]
 //
@@ -16,7 +14,7 @@
 // Validation happens before a single byte is written, and mirrors what the
 // app's reader enforces: a container that packs here loads there.
 
-import { readManifest } from "@keepdeck/plugin-api";
+import { readManifest, satisfiesApiFloor } from "@keepdeck/plugin-api";
 import { lstatSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { isEntryPoint } from "./lib/entry.mjs";
@@ -68,11 +66,12 @@ export function validatePluginDir(dir) {
     }
   }
 
-  // Every declared dock tab must ship its document — a tab that 404s at
-  // runtime is an authoring error this tool exists to catch early.
-  for (const tab of manifest?.contributes.dockTabs ?? []) {
-    if (!files.some((f) => f.rel === `${tab.id}.html`)) {
-      problems.push(`contributes.dockTabs["${tab.id}"]: missing ${tab.id}.html`);
+  if (manifest && !satisfiesApiFloor(manifest.minApiVersion)) {
+    problems.push(`manifest.json: incompatible minApiVersion ${manifest.minApiVersion}`);
+  }
+  for (const view of manifest?.contributes.views ?? []) {
+    if (!files.some((f) => f.rel === `${view.id}.html`)) {
+      problems.push(`contributes.views["${view.id}"]: missing ${view.id}.html`);
     }
   }
   // Every plugin is code: its entry is `main.js` at the root (fixed
@@ -168,7 +167,8 @@ export async function run(argv = process.argv.slice(2)) {
     console.log(
       "Usage: node scripts/pack-plugin.mjs <plugin-dir> [-o <out.kdplugin>]\n" +
         "Validates the tree and writes a .kdplugin container.\n" +
-        "Format spec + authoring guide: docs/plugin-container.md",
+        "Include manifest.json, main.js and <view.id>.html for each declared view.\n" +
+        "See docs/dev/plugins-v2.md#external-plugins for the format and protocol.",
     );
     return null;
   }

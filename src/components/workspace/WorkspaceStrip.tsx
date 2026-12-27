@@ -13,7 +13,7 @@ import {
 import { dropPlace, markAtY, type WorkspacePlace } from "../../domain/deck";
 import { STRIP_WORDS, type StripView, type WorkspaceMark } from "../../presentation/stripView";
 import { stripGroupView } from "../../presentation/stripExpand";
-import { useStripReveal } from "./useStripReveal";
+import { useEdgeReveal } from "../useEdgeReveal";
 import { stripTeamsId, useStripTeams } from "./useStripTeams";
 import { STRIP_MOTION_MS } from "../../ui/stripTeamsMotion";
 import { useKeepActiveInView } from "./useKeepActiveInView";
@@ -77,7 +77,7 @@ interface DragGhost {
  * The left strip: a column of workspace marks — «+» pinned on top, the
  * marks under it (press-and-hold one to drag it to a new place), the build
  * at the foot. Resting the pointer on it opens it over the stage — the
- * stage does not move (`useStripReveal`) — as the team switcher: each
+ * stage does not move (`useEdgeReveal`) — as the team switcher: each
  * workspace's full name beside its mark, and the teams of every workspace
  * whose list is open under it (`useStripTeams`). A mark goes to its
  * workspace (the team it last had open, or its cards screen); a chevron
@@ -99,7 +99,7 @@ export function WorkspaceStrip({
   /** The mark whose right-click menu is open, and where the pointer was. */
   const [markMenu, setMarkMenu] = useState<{ mark: WorkspaceMark; at: { x: number; y: number } } | null>(null);
   const colRef = useRef<HTMLDivElement>(null);
-  const reveal = useStripReveal(colRef, ghost !== null);
+  const reveal = useEdgeReveal(colRef, ghost !== null);
 
   const listRef = useRef<HTMLUListElement>(null);
   const teams = useStripTeams(reveal.open, ghost?.mark.id ?? null, view, listRef);

@@ -1,0 +1,162 @@
+// @vitest-environment happy-dom
+import { afterEach, expect, it, vi } from "vitest";
+import { API_VERSION, type PluginManifest } from "@keepdeck/plugin-api";
+import { connectPluginGuest } from "../../packages/plugin-guest/src/connect";
+import { createWorkspaceInstance } from "../domain/workspaceInstance";
+import { DEFAULT_SETTINGS } from "../domain/settings";
+import * as agents from "../ipc/agents";
+import * as permissions from "../ipc/permissions";
+import * as plugins from "../ipc/plugins";
+import * as downloads from "../ipc/downloads";
+import { NO_PERMISSIONS } from "../plugins/capabilities";
+import { capabilityFingerprint } from "../plugins/external/consent";
+import { domRealm } from "../plugins/external/realmPlugin";
+import { commands } from "./commandRegistry";
+import { DownloadManager, tauriDownloadBackend } from "./downloadManager";
+import { createPluginManager } from "./pluginManager";
+import * as settings from "./settingsManager";
+
+vi.mock("../ipc/log", () => ({ log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
+vi.mock("./notificationCenter", () => ({ notify: vi.fn() }));
+afterEach(() => vi.restoreAllMocks());
+
+it("quarantines an incompatible package and rechecks consent when a supported build returns", async () => {
+  const id = "dev.sample";
+  const manifest: PluginManifest = {
+    id, name: "Sample", version: "1.0.0", minApiVersion: API_VERSION,
+    category: "deck", capabilities: [], contributes: {},
+  };
+  const sibling = { ...manifest, id: "dev.other" };
+  const prefs = {
+    ...DEFAULT_SETTINGS,
+    plugins: {
+      enabled: { [id]: true, [sibling.id]: true }, values: { [id]: { draft: "kept" } },
+      consented: {
+        [id]: capabilityFingerprint(manifest, NO_PERMISSIONS),
+        [sibling.id]: capabilityFingerprint(sibling, NO_PERMISSIONS),
+      },
+    },
+    notifications: { ...DEFAULT_SETTINGS.notifications, mutedPlugins: [id] },
+  };
+  const before = structuredClone(prefs);
+  vi.spyOn(settings, "initSettings").mockResolvedValue();
+  vi.spyOn(settings, "getSettings").mockReturnValue(prefs);
+  const write = vi.spyOn(settings, "updateSettings").mockImplementation(() => {});
+  const detect = vi.spyOn(agents, "detectBins").mockResolvedValue([]);
+  const grant = vi.spyOn(permissions, "resolvePluginPermissions").mockResolvedValue(NO_PERMISSIONS);
+  const forget = vi.spyOn(permissions, "forgetPluginPermissions").mockResolvedValue();
+  const migrate = vi.spyOn(downloads, "adoptPluginDownloads").mockResolvedValue(undefined);
+  const scan = vi.spyOn(plugins, "scanPlugins");
+  function next(generation: string, changes: Partial<PluginManifest> = {}) {
+    scan.mockResolvedValueOnce([{
+      dirName: "Sample", source: "dev", generation,
+      manifestJson: JSON.stringify({ ...manifest, ...changes }),
+    }]);
+  }
+  const close = vi.fn();
+  const open = vi.spyOn(domRealm, "openRealm").mockImplementation(async () => ({
+    post: (port) => connectPluginGuest(port, { activate() {} }), close,
+  }));
+  const manager = createPluginManager(
+    new DownloadManager(tauriDownloadBackend),
+    { lease: vi.fn(), workspace: () => null, claimed: vi.fn() }, commands,
+    async () => [{
+      manifest: {
+        ...manifest, id: "dev.old", category: "cli", minApiVersion: API_VERSION - 1,
+        contributes: {
+          agents: ["owner", "alias"].map((agent) => ({
+            id: agent, label: agent, bin: "legacy",
+            features: [{ id: "session.history", label: "History", parameters: { storeId: "owner" } }],
+          })),
+        },
+        capabilities: [{ kind: "legacyDownloads", migrations: [{ source: "old", target: "new", stripSingleRoots: true }] }],
+      },
+      load: async () => { throw new Error("old package loaded"); },
+    }],
+  );
+  const host = manager.pluginHost;
+  const uninstall = vi.spyOn(host, "uninstall");
+  const status = () => host.getInstalled().find((item) => item.manifest.id === id)?.status.kind;
+  next("first");
+  await manager.bootstrapPlugins();
+  expect(status()).toBe("active");
+  expect(migrate).not.toHaveBeenCalled();
+  expect(detect).toHaveBeenCalledExactlyOnceWith([]);
+  expect(manager.historyStores().storeId("alias")).toBe("alias");
+  expect(grant).toHaveBeenCalledExactlyOnceWith(id, []);
+  next("old", { minApiVersion: API_VERSION - 1 });
+  await manager.rescanPlugins();
+  expect(status()).toBe("failed");
+  expect(close).toHaveBeenCalledOnce();
+  expect(forget).toHaveBeenCalledWith(id);
+  expect(grant).toHaveBeenCalledOnce();
+  await host.setEnabled(id, false);
+  next("changed", { capabilities: [{ kind: "notifications" }] });
+  await manager.rescanPlugins();
+  expect(status()).toBe("disabled");
+  expect(open).toHaveBeenCalledOnce();
+  next("restored");
+  await manager.rescanPlugins();
+  expect(status()).toBe("active");
+  expect(open).toHaveBeenLastCalledWith("kdplugin://dev.sample/restored/__main__.html");
+  expect(uninstall).not.toHaveBeenCalled();
+  expect(write).not.toHaveBeenCalled();
+  expect(prefs).toEqual(before);
+  const other = { dirName: "Other", generation: "live", source: "dev" as const, manifestJson: JSON.stringify(sibling) };
+  const current = { ...other, dirName: "Sample", generation: "restored", manifestJson: JSON.stringify(manifest) };
+  scan.mockResolvedValueOnce([current, other]);
+  await manager.rescanPlugins();
+  const running = manager.externalPluginInfo(sibling.id);
+  expect(running?.generation).toBe("live");
+  close.mockClear();
+  scan.mockResolvedValueOnce([current, { ...other, generation: "new" }]);
+  await manager.restartPlugin(id);
+  expect(scan).toHaveBeenLastCalledWith(["dev.old"], id);
+  expect(close).toHaveBeenCalledOnce();
+  expect(manager.externalPluginInfo(sibling.id)).toEqual(running);
+  scan.mockRejectedValueOnce(new Error("root unavailable"));
+  await manager.rescanPlugins();
+  expect(close).toHaveBeenCalledOnce();
+  expect(uninstall).not.toHaveBeenCalled();
+  await host.deactivate(id);
+  await host.deactivate(sibling.id);
+});
+
+it("validates the workspace lifetime and view registration before submitting a reveal", () => {
+  const manager = createPluginManager(
+    new DownloadManager(tauriDownloadBackend),
+    { lease: vi.fn(), workspace: () => null, claimed: vi.fn() }, commands, async () => [],
+  );
+  const ref = { id: "ws", instance: createWorkspaceInstance() };
+  manager.wireDeckAccess({
+    workspaces: () => [{ ...ref, cwd: "/", name: "ws", worktreeBaseDir: null, panes: [] }],
+    setPluginSlot: vi.fn(),
+  });
+  const reveal = vi.fn();
+  const unwire = manager.wireDeckUi({ reveal });
+  const { views } = manager.pluginRegistries;
+  const handle = views.add("p", {
+    id: "one", label: "One",
+    create: () => { throw new Error("a command must not create a renderer"); },
+  });
+  expect(manager.revealPluginView({ ...ref, instance: createWorkspaceInstance() }, "p", "one")).toBe(false);
+  expect(manager.revealPluginView(ref, "q", "one")).toBe(false);
+  expect(manager.revealPluginView(ref, "p", "gone")).toBe(false);
+  expect(reveal).not.toHaveBeenCalled();
+  expect(manager.revealPluginView(ref, "p", "one")).toBe(true);
+  expect(reveal).toHaveBeenCalledExactlyOnceWith(ref, views.list()[0]);
+  manager.pluginViews.present({
+    registration: views.list()[0],
+    facts: {
+      place: "panel", interactive: true, selectedPaneId: null,
+      workspace: { ...ref, cwd: "/", name: "ws", panes: [], teams: [] },
+    },
+    onOpenPreview: vi.fn(),
+  });
+  expect(manager.revealPluginView(ref, "p", "one")).toBe(false);
+  expect(reveal).toHaveBeenCalledOnce();
+  handle.dispose();
+  expect(manager.revealPluginView(ref, "p", "one")).toBe(false);
+  expect(reveal).toHaveBeenCalledOnce();
+  unwire();
+});

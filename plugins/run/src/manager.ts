@@ -31,6 +31,7 @@ export interface RunManager {
   removeRun(id: string): void;
   removeDeadRunsFor(workspace: WorkspaceRef, presetId: string): void;
   stopWorkspaceRuns(workspace: WorkspaceRef): void;
+  cancelPendingOutside(workspace: WorkspaceRef): void;
   /** Deactivation: kill and forget every session (NEW vs the legacy host
    * manager, which lived for the app's whole lifetime). */
   stopAll(): void;
@@ -45,6 +46,9 @@ interface Entry {
   /** The current spawn, or the restart that will make it: an exit or a
    * handle of any earlier one is stale, and an earlier restart gives way. */
   attempt: number;
+  /** Waiting to open. Once spawnTerminal has captured the workspace,
+   * switching projects must leave this process alone. */
+  pending: boolean;
   /** The releases of the terminals the run let go, until they are over. */
   releasing: Promise<void>;
   /** A live attempt may have a process before the host returns its handle. */
@@ -97,10 +101,13 @@ export function createRunManager(
     });
     if (!current()) return;
     if (entry.session.status.kind === "stopping") {
+      entry.pending = false;
       update(entry, { status: { kind: "exited", code: null } });
       return;
     }
     update(entry, { port });
+    if (!current()) return;
+    entry.pending = false;
     log.info(`${id}: launch "${entry.session.command}" in ${worktree} (port ${port ?? "-"})`);
     entry.opening = openPluginTerminal(services.spawnTerminal, workspace, runSpawnOptions(entry.session), {
       current,
@@ -125,6 +132,7 @@ export function createRunManager(
     const entry = entries.get(id);
     if (!entry) return;
     const mine = ++entry.attempt;
+    entry.pending = true;
     const old = entry.handle;
     const opening = entry.session.status.kind === "exited" ? undefined : entry.opening;
     entry.handle = null;
@@ -186,6 +194,7 @@ export function createRunManager(
       },
       handle: null,
       attempt: 0,
+      pending: true,
       releasing: Promise.resolve(),
       removed: false,
     };
@@ -261,6 +270,13 @@ export function createRunManager(
     removeRun,
     removeDeadRunsFor,
     stopWorkspaceRuns,
+    cancelPendingOutside(workspace) {
+      // The host chooses the active workspace when spawnTerminal is called.
+      // An earlier attempt awaiting its port cannot cross that boundary.
+      for (const entry of entries.values()) {
+        if (entry.pending && !sameWorkspace(entry.session.workspace, workspace)) removeRun(entry.session.id);
+      }
+    },
     stopAll,
     getSessions: () => snapshot,
     subscribe: (listener: () => void) => {

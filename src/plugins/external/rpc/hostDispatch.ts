@@ -42,7 +42,6 @@ import {
   isAgentRegistration,
   isCommandArgs,
   isDeckChannel,
-  isDockTab,
   isNotifyInput,
   isOpenerEntry,
   isOverlayEntry,
@@ -251,8 +250,6 @@ export function createHostDispatch(
     "commands.list": () => ctx.commands.list(),
 
     // ---- ui: register the ENTRY MINUS functions; synthesise the run push ----
-    "ui.registerDockTab": ([regId, entry]) =>
-      retain(num(regId, "ui.registerDockTab regId"), ctx.ui.registerDockTab(decodeWith(entry, isDockTab, "dock tab"))),
     "ui.registerTopBarAction": ([regId, entry]) => {
       const { id, title } = decodeWith(entry, isActionEntry, "top bar action");
       retain(

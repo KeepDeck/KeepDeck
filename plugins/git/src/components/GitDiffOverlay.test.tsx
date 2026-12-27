@@ -6,6 +6,7 @@ import type {
   GitChangedFile,
   GitStatus,
   WorkspaceRef,
+  ViewInstance,
   WorkspaceSnapshot,
 } from "@keepdeck/plugin-api";
 import {
@@ -16,7 +17,7 @@ import { setRuntime, type GitPorts } from "../runtime";
 import { inertPorts } from "../gitPorts.test-support";
 import { requestPeek, takePeekRequest } from "../peekRequests";
 import { GitDiffOverlay } from "./GitDiffOverlay";
-import { GitTab } from "./GitTab";
+import { createGitView } from "./GitTab";
 import type { ChangeRow } from "../domain/status";
 import { elementOf, present } from "@keepdeck/plugin-api/testing";
 
@@ -133,6 +134,7 @@ function makeCtx(over: Partial<GitStatus> | null = null): GitPorts {
 let tabHost: HTMLDivElement;
 let overlayHost: HTMLDivElement;
 let tabRoot: Root;
+let view: ViewInstance | undefined;
 let overlayRoot: Root;
 
 let restoreViewport: () => void = () => {};
@@ -154,6 +156,8 @@ afterEach(async () => {
     tabRoot.unmount();
     overlayRoot.unmount();
   });
+  view?.dispose();
+  view = undefined;
   tabHost.remove();
   overlayHost.remove();
   restoreViewport();
@@ -170,9 +174,8 @@ async function mountOverlay() {
 
 async function mountTab() {
   await act(async () => {
-    tabRoot.render(
-      createElement(GitTab, { workspace, selectedPaneId: null }),
-    );
+    view = createGitView({ place: "panel", interactive: true, workspace, selectedPaneId: null });
+    tabRoot.render(createElement(view.Component));
   });
 }
 
@@ -243,7 +246,10 @@ describe("GitDiffOverlay", () => {
     expect(overlayHost.querySelector(".peek")).toBeTruthy();
 
     // The dock closes: the host unmounts the panel, and with it the tab.
-    await act(async () => tabRoot.unmount());
+    await act(async () => {
+      view?.update({ place: "hidden" });
+      tabRoot.unmount();
+    });
 
     // The diff is still on screen, still showing its file. This is the whole
     // reason it is a resident overlay rather than part of the tab.

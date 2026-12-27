@@ -30,7 +30,6 @@
     "./inputProps": "./src/inputProps.ts",
     "./paths": "./src/paths.ts",
     "./rootSelection": "./src/rootSelection.ts",
-    "./useRootSelection": "./src/useRootSelection.ts",
     "./Markdown": "./src/Markdown.tsx",
     "./VirtualList": "./src/VirtualList.tsx",
     "./listHeading": "./src/listHeading.ts",

@@ -7,9 +7,8 @@ import type { WorkspaceRef, WorkspaceSnapshot } from "./snapshots.ts";
  * a plugin without UI never imports it.
  */
 export interface PluginUi {
-  /** Contribute a tab to the right dock. The dock itself is host chrome —
-   * it exists only while at least one tab is registered. */
-  registerDockTab(tab: DockTabContribution): Disposable;
+  /** Publish metadata. The host calls create on first display per workspace. */
+  registerView(view: ViewContribution): Disposable;
   /** Contribute a RESIDENT overlay: the host keeps it mounted for the whole
    * time the plugin is active, independent of any dock or panel state —
    * invisible until it renders something. This is how plugin functionality
@@ -39,7 +38,7 @@ export interface PluginUi {
    * host — a plausible pane-header contribution awaiting its first consumer. */
   registerPaneAction(action: PaneActionContribution): Disposable;
   /** The host's terminal view: shows one of this plugin's terminals
-   * (`sessions.spawnTerminal`) where it is rendered in a dock tab, as the
+   * (`sessions.spawnTerminal`) where it is rendered in a panel, as the
    * host shows an agent's — selection, copy, find, links, scrolling are the
    * host's. The host draws the terminal below the page, through the view's
    * box: nothing between the view and the dock (its ancestors in the tab)
@@ -66,34 +65,31 @@ export interface TerminalViewProps {
   cwd: string;
 }
 
-/** A dock tab, in one of two forms — by TIER, not by author choice:
- * built-in plugins (compiled with the app, trusted) contribute a React
- * component rendered in the host tree; external plugins contribute a
- * document path inside their own bundle, rendered as a sandboxed iframe
- * under the plugin's origin. The host renders whichever variant it finds. */
-export type DockTabContribution =
-  | {
-      id: string;
-      label: string;
-      /** Built-in tier: rendered in the host React tree, fed `DockTabProps`. */
-      Component: ComponentType<DockTabProps>;
-    }
-  | {
-      id: string;
-      label: string;
-      /** External tier: a document path relative to the plugin's install
-       * folder (e.g. `"ui/panel.html"`), served from the plugin's own origin
-       * and shown in a sandboxed iframe. */
-      iframe: string;
-    };
-
-/** What every dock tab receives — snapshots, not live state. */
-export interface DockTabProps {
+/** Initial facts are always visible, even when a modal holds input. */
+export interface VisibleView {
+  place: "panel" | "window";
+  interactive: boolean;
   workspace: WorkspaceSnapshot;
   selectedPaneId: string | null;
 }
 
-/** A resident overlay, in one of two forms — by TIER, like dock tabs:
+export type ViewFacts = VisibleView | { place: "hidden" };
+
+/** Working state survives document detachment. Disposal ends this instance. */
+export interface ViewInstance extends Disposable {
+  readonly Component: ComponentType;
+  update(facts: ViewFacts): void;
+}
+
+export interface ViewContribution {
+  id: string;
+  label: string;
+  /** The component supports moving between documents. */
+  detachable?: boolean;
+  create(initial: VisibleView, host?: { onOpenPreview(): void }): ViewInstance;
+}
+
+/** A resident overlay, in one of two forms —
  * built-in plugins contribute a React component rendered in the host tree
  * (no props — it reads its own plugin-internal state and renders nothing
  * while idle); external plugins contribute a document path inside their own

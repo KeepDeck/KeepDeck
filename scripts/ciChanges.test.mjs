@@ -25,7 +25,7 @@ describe("what a changed file needs", () => {
     ["src/domain/deck.test.ts", "checks"],
     ["scripts/workflows.test.mjs", "checks"],
     ["src/styles/deck.css", "web"],
-    ["plugins/git/src/index.tsx", "web"],
+    ["plugins/git/src/index.tsx", "native"],
     ["src/app/deck.ts", "native"],
     ["src/testing/host/move.host.test.ts", "native"],
     ["plugins/run/src/manager.ts", "native"],
@@ -143,11 +143,17 @@ describe("the rules against what the checks really load", () => {
       platform: "node", format: "esm", logLevel: "error", loader: { ".css": "empty" },
       plugins: [{
         name: "repository-only",
-        setup: ({ onResolve }) => onResolve({ filter: /^[^./]/ }, ({ path, kind }) =>
-          kind === "entry-point" || path.startsWith("@keepdeck") ? undefined : { path, external: true }),
+        setup({ onResolve, onLoad }) {
+          onResolve({ filter: /^[^./]/ }, ({ path, kind }) =>
+            kind === "entry-point" || path.startsWith("@keepdeck") ? undefined : { path, external: true });
+          // Vite supplies the constructor. Keep the worker's own imports in the graph.
+          onLoad({ filter: /\.ts$/ }, ({ path, suffix }) => suffix === "?worker&inline"
+            ? { contents: readFileSync(path, "utf8") + "\nexport default Worker;", loader: "ts" }
+            : undefined);
+        },
       }],
     });
-    const imported = Object.keys(metafile.inputs);
+    const imported = Object.keys(metafile.inputs).map((file) => file.replace(/\?worker&inline$/, ""));
     expect(imported).toEqual(expect.arrayContaining(["plugins/codex/src/service.ts", "src/testing/host/host.ts"]));
     const named = imported.flatMap((file) => [...read(file).matchAll(/["'`]((?:plugins|packages|resources)\/[^"'`\s$]+)["'`]/g)])
       .map(([, path]) => path).filter((path) => existsSync(join(root, path)));

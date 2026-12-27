@@ -10,7 +10,7 @@ import {
 } from "./capabilities.ts";
 import { isCommandPattern } from "./commandIds.ts";
 import { hasUnsafeText } from "./text.ts";
-import { isApiVersion, parseVersion } from "./version.ts";
+import { isApiVersion, parseVersion, satisfiesApiFloor } from "./version.ts";
 
 /**
  * The plugin manifest — the static half of a plugin, read BEFORE any of its
@@ -51,7 +51,7 @@ export interface PluginManifest {
    * `{id, label}` shape: `label` is what a user sees in lists and consent —
    * runtime contributions carry their own richer fields. */
   contributes: {
-    dockTabs?: ContributionSummary[];
+    views?: ContributionSummary[];
     topBarActions?: ContributionSummary[];
     paneActions?: ContributionSummary[];
     /** File-open handlers: the plugin claims the host's "open this file"
@@ -194,13 +194,13 @@ export function execCovers(
 
 /** Plugin categories. `cli` teaches KeepDeck a coding agent — it may
  * contribute `agents` (plus a settings section) and nothing visual; `deck`
- * extends the deck's own chrome (dock tabs, actions, settings) and may not
+ * extends the deck's own chrome (views, actions, settings) and may not
  * contribute agents. Grouping in the Plugins UI follows this field. */
 export type PluginCategory = "cli" | "deck";
 
 /** Contribution kinds a `cli` plugin may NOT declare (they're deck chrome). */
 const DECK_ONLY_KINDS = [
-  "dockTabs",
+  "views",
   "topBarActions",
   "paneActions",
   "fileOpeners",
@@ -288,6 +288,15 @@ export function readManifest(value: unknown): ManifestResult {
 
   const capabilities = readCapabilities(value.capabilities, errors);
   const contributes = readContributes(value.contributes, errors);
+  // Older manifests remain readable for installation diagnostics.
+  if (satisfiesApiFloor(minApiVersion)) {
+    if (isJsonRecord(value.contributes) && "dockTabs" in value.contributes) {
+      errors.push("contributes.dockTabs: use contributes.views");
+    }
+    if (contributes.views?.some((view) => view.id === "__main__")) {
+      errors.push('contributes.views: "__main__" is reserved for the plugin logic document');
+    }
+  }
   const category = readCategory(value.category, errors);
 
   // The category bounds the contribution surface — a manifest crossing the
@@ -718,8 +727,13 @@ function readContributes(
     return {};
   }
   const out: PluginManifest["contributes"] = {};
-  const dockTabs = readSummaries(value.dockTabs, "dockTabs", errors);
-  if (dockTabs) out.dockTabs = dockTabs;
+  const views = readSummaries(value.views, "views", errors);
+  if (views) {
+    if (new Set(views.map((view) => view.id)).size !== views.length) {
+      errors.push("contributes.views: duplicate view id");
+    }
+    out.views = views;
+  }
   const topBarActions = readSummaries(
     value.topBarActions,
     "topBarActions",
@@ -766,7 +780,7 @@ function readSummaries(
 
 /** Validate one summary entry's base `{id, label}`; null (with the error
  * recorded) when invalid. The SINGLE source of the id rule — a contribution
- * id is used as a URL path component (an external dock tab's `<id>.html`
+ * id is used as a URL path component (an external view's `<id>.html`
  * document) and as a registry key, so it must be a plain token; kind-specific
  * readers (agents add `bin`) build on this so the rule can never drift
  * between contribution kinds. */

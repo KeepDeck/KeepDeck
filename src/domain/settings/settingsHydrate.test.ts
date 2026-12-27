@@ -39,7 +39,6 @@ describe("hydrateSettings", () => {
       defaultYolo: true,
       scrollback: 50_000,
       suspendedAgentPlacement: "tray",
-      dockMode: "floating",
       plugins: {
         enabled: { git: true },
         values: { git: { remote: "origin" } },
@@ -55,7 +54,6 @@ describe("hydrateSettings", () => {
       defaultYolo: true,
       scrollback: 50_000,
       suspendedAgentPlacement: "tray",
-      dockMode: "floating",
       plugins: { enabled: { git: true }, values: { git: { remote: "origin" } }, consented: {} },
       notifications: { enabled: false, mode: "system", mutedPlugins: [] },
       usageDisplay: "left",
@@ -102,7 +100,7 @@ describe("hydrateSettings", () => {
         const stored = {
           ...(version === undefined ? {} : { version }),
           ...(old === undefined ? {} : { scrollback: old }),
-          dockMode: "floating",
+          defaultYolo: true,
         };
         const hydrated = hydrateSettings(JSON.stringify(stored));
         expect(hydrated).not.toBeNull();
@@ -112,13 +110,13 @@ describe("hydrateSettings", () => {
         );
         expect(doc.settings.scrollback).toBe(100_000);
         expect(doc.chosen).not.toHaveProperty("scrollback");
-        expect(doc.settings.dockMode).toBe("floating");
-        expect(doc.chosen.dockMode).toBe("floating");
+        expect(doc.settings.defaultYolo).toBe(true);
+        expect(doc.chosen.defaultYolo).toBe(true);
         expect(report(JSON.stringify(stored)).degraded).toEqual([]);
         const saved = JSON.parse(serializeSettings(doc));
         expect(saved.version).toBe(SETTINGS_VERSION);
         expect(saved).not.toHaveProperty("scrollback");
-        expect(saved.dockMode).toBe("floating");
+        expect(saved.defaultYolo).toBe(true);
       }
     }
   });
@@ -150,17 +148,6 @@ describe("hydrateSettings", () => {
         restore(JSON.stringify({ suspendedAgentPlacement: bad })).settings
           .suspendedAgentPlacement,
       ).toBe("pane");
-    }
-  });
-
-  it("accepts each known dockMode, and falls back to docked otherwise", () => {
-    for (const mode of ["docked", "floating"]) {
-      expect(restore(JSON.stringify({ dockMode: mode })).settings.dockMode).toBe(mode);
-    }
-    // Absent, misspelled, or the wrong type — each lands on the mode the dock
-    // had before the setting existed, without touching its neighbours.
-    for (const bad of [undefined, "float", "right", true, 1]) {
-      expect(restore(JSON.stringify({ dockMode: bad })).settings.dockMode).toBe("docked");
     }
   });
 
@@ -324,6 +311,8 @@ describe("hydrateSettings — the plugins bag", () => {
     ["defaultAgent", ["codex", null, 7]],
     // v29: the task board lost its switch.
     ["tasks", [true, false, "yes"]],
+    // v30: tools always overlay the terminal grid.
+    ["dockMode", ["docked", "floating", "sideways"]],
   ] as const) {
     it(`retired ${key} is consumed, whatever it said`, () => {
       for (const value of values) {

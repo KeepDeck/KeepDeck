@@ -7,8 +7,8 @@
    paints over the terminal. */
 
 .dock {
-  position: relative;
-  width: 340px;
+  box-sizing: border-box;
+  width: clamp(min(420px, 100%), var(--dock-width, 39%), 100%);
   flex: none;
   display: flex;
   flex-direction: column;
@@ -27,40 +27,149 @@
   pointer-events: none;
 }
 
-/* The floating mode (settings → Dock): the same panel at the same edge and the
-   same width, but OUT OF FLOW, so the grid keeps its full width and no longer
-   re-tiles — with sixteen terminals on screen, opening the dock stopped being
-   a resize of every one of them.
-
-   A modifier on the element the docked mode already renders, never a second
-   element or a portal: the tab bodies hold plugin iframes and terminal holes,
-   and both are destroyed by a re-parent. Absolute against `.deck__body`.
-
-   Deliberately NO z-index. It paints over the deck by document order alone —
-   it is the stage's later sibling — which works because `.deck__stage` isolates
-   its own stacking (deck.css), so the pane chrome inside it cannot outrank a
-   sibling that takes no z-index. Giving the dock one would make it a stacking
-   context, and a plugin's peek, opened from inside a tab and declaring the
-   window-level 100, would be trapped at the dock's level with the voice pill
-   and the dropdown layer painting over it. */
+/* Keep the grid at full width. The stage isolates its stacking context,
+   so the dock paints above it in document order. A z-index here would
+   trap plugin overlays under other window chrome. */
 .dock--floating {
   position: absolute;
   inset: 0 0 0 auto;
-  /* Depth the docked mode gets from the layout itself: with the grid running
-     on underneath, only the shadow says which surface is in front. */
   box-shadow: var(--kd-shadow-float);
+  transition: translate 180ms ease-out, visibility 180ms, width 180ms ease-out;
+}
+
+.dock:has(.dock__resize:active) {
+  transition: none;
+}
+
+.dock-region { display: contents; }
+.dock-trigger { display: inline-flex; }
+
+.dock-edge {
+  position: absolute;
+  right: 0;
+  top: calc(100% / 6);
+  height: calc(100% * 2 / 3);
+  width: 10px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.dock-edge::before {
+  content: "";
+  position: absolute;
+  inset: 0 1px 0 auto;
+  width: 4px;
+  border-radius: var(--kd-radius-mark);
+  background: var(--kd-text-4);
+}
+
+.dock-edge:hover::before,
+.dock-edge:focus-visible::before { background: var(--kd-ok); }
+
+.dock[data-open="false"] {
+  translate: 100% 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition-timing-function: ease-in;
+}
+
+@starting-style {
+  .dock[data-open="true"] { translate: 100% 0; }
+}
+
+.dock[data-expanded="true"] { width: 100%; }
+
+.dock__resize {
+  position: absolute;
+  inset: 0 auto 0 -7px;
+  width: 12px;
+  cursor: ew-resize;
+  touch-action: none;
+}
+.dock__resize::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  translate: -50% -50%;
+  width: 4px;
+  height: 34px;
+  border-radius: var(--kd-radius-mark);
+  background: var(--kd-text-3);
+  box-shadow: 0 0 0 1px var(--kd-canvas);
+  pointer-events: none;
+}
+.dock__resize:is(:hover, :active)::before { background: var(--kd-ok); }
+
+@media (prefers-reduced-motion: reduce) {
+  .dock--floating { transition: none; }
+}
+
+.dock__bar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 42px;
+  gap: 6px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--kd-seam);
+}
+
+.dock__actions {
+  display: flex;
+  gap: 4px;
+  flex: none;
+}
+
+.dock__actions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 0 6px;
+  height: 26px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--kd-radius-control);
+  color: var(--kd-text-2);
+  font: inherit;
+  font-size: var(--kd-font-small);
+  cursor: pointer;
+}
+
+.dock__actions button:hover {
+  color: var(--kd-text);
+  background: var(--kd-seam);
+}
+
+.dock__actions .dock__pin {
+  min-width: 72px;
+  border-color: var(--kd-seam-strong);
+}
+.dock__pin[aria-pressed="false"] svg { transform: rotate(30deg); }
+
+.dock__actions .dock__pin[aria-pressed="true"] {
+  color: var(--kd-ok-strong);
+  border-color: var(--kd-ok-line);
+  background: var(--kd-ok-fill);
 }
 
 .dock__tabs {
   position: relative;
   display: flex;
   gap: 2px;
-  padding: 8px 8px 0;
-  border-bottom: 1px solid var(--kd-seam);
+  min-width: 0;
+  align-self: stretch;
+  overflow-x: auto;
+  scrollbar-width: thin;
 }
 
 .dock__tab {
-  padding: 6px 12px;
+  padding: 6px 8px;
+  white-space: nowrap;
   border: 0;
   border-bottom: 2px solid transparent;
   background: transparent;
@@ -173,4 +282,13 @@
 .plugin-failure__actions {
   display: flex;
   gap: 8px;
+}
+
+.dock__content { display: contents; }
+
+.dock--window {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: var(--kd-float);
 }

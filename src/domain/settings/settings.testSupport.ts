@@ -38,7 +38,6 @@ export const NON_DEFAULT: { [K in SettingsKey]: Settings[K] } = {
   defaultYolo: true,
   scrollback: 42_000,
   suspendedAgentPlacement: "tray",
-  dockMode: "floating",
   plugins: {
     enabled: { "keepdeck.git": true },
     values: { "keepdeck.git": { remote: "origin" } },

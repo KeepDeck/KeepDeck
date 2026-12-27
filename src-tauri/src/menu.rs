@@ -4,10 +4,10 @@
 //! workspace, ⌘T spawns an agent, ⌘W closes the selected one (an empty
 //! workspace: the workspace itself), ⇧⌘W suspends it, ⇧⌘M toggles its
 //! maximize, View → Minimize Agent (no chord) minimizes it, ⇧⌘T opens Tasks,
-//! and ⌘, opens Settings. The default menu binds ⌘W
-//! to "Close Window", and macOS resolves menu accelerators before the
-//! webview ever sees the key — so the deck can only own these chords by
-//! owning the menu.
+//! ⌘J toggles Tools, ⇧⌘J pins or unpins it, and ⌘, opens Settings.
+//! The default menu binds ⌘W to "Close Window", and macOS resolves menu
+//! accelerators before the webview ever sees the key — so the deck can
+//! only own these chords by owning the menu.
 //! The custom items don't act here: each is told to the webview as the one
 //! menu event, its action the payload, and the React side — which knows
 //! what's open, selected, or at cap — acts on it.
@@ -37,6 +37,10 @@ pub enum MenuAction {
     MinimizeAgent,
     /// View → Tasks (⇧⌘T).
     OpenTasks,
+    /// View → Toggle Tools (⌘J).
+    ToggleTools,
+    /// View → Pin/Unpin Tools (⇧⌘J).
+    ToggleToolsPin,
     /// Settings… (⌘,) — the app submenu on macOS, File elsewhere.
     OpenSettings,
 }
@@ -49,7 +53,7 @@ impl MenuAction {
     /// Every action: the list an item is heard by (`event_for`). A test holds
     /// it to the page's generated `MenuAction`, which names every variant, so
     /// an action left out of it fails that test rather than going unheard.
-    const ALL: [MenuAction; 8] = [
+    const ALL: [MenuAction; 10] = [
         MenuAction::NewWorkspace,
         MenuAction::NewAgent,
         MenuAction::CloseAgent,
@@ -57,6 +61,8 @@ impl MenuAction {
         MenuAction::ToggleMaximize,
         MenuAction::MinimizeAgent,
         MenuAction::OpenTasks,
+        MenuAction::ToggleTools,
+        MenuAction::ToggleToolsPin,
         MenuAction::OpenSettings,
     ];
 
@@ -70,6 +76,8 @@ impl MenuAction {
             MenuAction::ToggleMaximize => "toggle-maximize",
             MenuAction::MinimizeAgent => "minimize-agent",
             MenuAction::OpenTasks => "tasks",
+            MenuAction::ToggleTools => "toggle-tools",
+            MenuAction::ToggleToolsPin => "toggle-tools-pin",
             MenuAction::OpenSettings => "settings",
         }
     }
@@ -91,14 +99,22 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         .build(app)?;
     // One modifier away from Close Agent, and next to it in the menu: same
     // object, softer verb. No window role claims ⇧⌘W here (the Window submenu
-    // registers only minimize/maximize), and this app is
-    // single-window and already owns ⌘W for a pane rather than the window.
+    // registers only minimize/maximize). The focused window owns ⌘W.
     let suspend_agent = MenuItemBuilder::with_id(MenuAction::SuspendAgent.id(), "Suspend Agent")
         .accelerator("CmdOrCtrl+Shift+W")
         .build(app)?;
     let tasks = MenuItemBuilder::with_id(MenuAction::OpenTasks.id(), "Tasks")
         .accelerator("CmdOrCtrl+Shift+T")
         .build(app)?;
+    // Leave Ctrl+J to the terminal on every platform.
+    let tools = MenuItemBuilder::with_id(MenuAction::ToggleTools.id(), "Toggle Tools");
+    let tools_pin = MenuItemBuilder::with_id(MenuAction::ToggleToolsPin.id(), "Pin/Unpin Tools");
+    #[cfg(target_os = "macos")]
+    let tools = tools.accelerator("Cmd+J");
+    #[cfg(target_os = "macos")]
+    let tools_pin = tools_pin.accelerator("Cmd+Shift+J");
+    let tools = tools.build(app)?;
+    let tools_pin = tools_pin.build(app)?;
     let toggle_maximize =
         MenuItemBuilder::with_id(MenuAction::ToggleMaximize.id(), "Toggle Maximize Agent")
             .accelerator("CmdOrCtrl+Shift+M")
@@ -155,6 +171,9 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     menu.append(
         &SubmenuBuilder::new(app, "View")
             .item(&tasks)
+            .item(&tools)
+            .item(&tools_pin)
+            .separator()
             .item(&toggle_maximize)
             .item(&minimize_agent)
             .separator()
@@ -180,10 +199,24 @@ fn event_for(id: &str) -> Option<MenuAction> {
 /// its action the payload. Predefined items (copy, quit, …) act natively and
 /// never reach it.
 pub fn handle_event<R: Runtime>(app: &AppHandle<R>, id: &str) {
+    route_event(app, id, tauri::WebviewWindow::is_focused);
+}
+
+pub(crate) fn route_event<R: Runtime>(
+    app: &AppHandle<R>,
+    id: &str,
+    is_focused: impl Fn(&tauri::WebviewWindow<R>) -> tauri::Result<bool>,
+) {
     if let Some(action) = event_for(id) {
-        if let Err(e) = app.emit(MENU_EVENT, action) {
-            log::warn!("menu: emitting {action:?} failed: {e}");
+        if crate::dock_window::forward_menu(app, action == MenuAction::CloseAgent, is_focused) {
+            forward(app, action);
         }
+    }
+}
+
+fn forward<R: Runtime>(app: &AppHandle<R>, action: MenuAction) {
+    if let Err(e) = app.emit_to(crate::window_frame::MAIN, MENU_EVENT, action) {
+        log::warn!("menu: emitting {action:?} failed: {e}");
     }
 }
 
@@ -249,7 +282,7 @@ mod tests {
                 .expect("the menu event was heard")
         };
         for action in MenuAction::ALL {
-            handle_event(app.handle(), action.id());
+            forward(app.handle(), action);
             assert_eq!(
                 next(),
                 serde_json::to_string(&action).unwrap(),
@@ -259,7 +292,7 @@ mod tests {
         // An item not ours is told nothing: the next event heard is the
         // next item of ours.
         handle_event(app.handle(), "copy");
-        handle_event(app.handle(), MenuAction::NewAgent.id());
+        forward(app.handle(), MenuAction::NewAgent);
         assert_eq!(next(), "\"newAgent\"");
         assert!(told.try_recv().is_err(), "one item told once");
     }

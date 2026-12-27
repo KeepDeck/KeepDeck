@@ -51,7 +51,7 @@ export function fakePluginContext(fake: PluginContextFake = {}): PluginContext {
       ...fake.manifest,
     },
     ui: {
-      registerDockTab: unfaked("ui.registerDockTab"),
+      registerView: unfaked("ui.registerView"),
       registerOverlay: unfaked("ui.registerOverlay"),
       setOverlayVisible: unfaked("ui.setOverlayVisible"),
       setOverlayCovers: unfaked("ui.setOverlayCovers"),

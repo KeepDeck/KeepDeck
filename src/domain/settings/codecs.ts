@@ -1,5 +1,4 @@
 import {
-  DOCK_MODES,
   NOTIFICATION_MODES,
   SCROLLBACK_MAX,
   SCROLLBACK_MIN,
@@ -48,7 +47,7 @@ const DEFAULT_NOTIFICATIONS = freezeBag<Settings["notifications"]>({
 const DEFAULT_TASKS_BOARD: Settings["tasksBoard"] = Object.freeze({ list: Object.freeze({}) });
 
 /** Where a discarded stored value is reported, so a load can say what it
- * dropped: a key (`"dockMode"`) or a path inside one (`"plugins.enabled.foo"`).
+ * dropped: a key (`"suspendedAgentPlacement"`) or a path inside one (`"plugins.enabled.foo"`).
  * Readers call it; the persistence layer collects. */
 export type Discard = (path: string) => void;
 
@@ -222,7 +221,6 @@ const SETTINGS_CODECS: { [K in SettingsKey]: SettingCodec<Settings[K]> } = {
     default: "pane",
     read: readOneOf(SUSPENDED_AGENT_PLACEMENTS),
   },
-  dockMode: { default: "docked", read: readOneOf(DOCK_MODES) },
   plugins: { default: DEFAULT_PLUGINS, read: readPlugins },
   notifications: { default: DEFAULT_NOTIFICATIONS, read: readNotifications },
   usageDisplay: { default: "used", read: readOneOf(USAGE_DISPLAYS) },
@@ -239,7 +237,6 @@ const SETTINGS_KEY_LIST = keyList<typeof SETTINGS_CODECS>()([
   "defaultYolo",
   "scrollback",
   "suspendedAgentPlacement",
-  "dockMode",
   "plugins",
   "notifications",
   "usageDisplay",

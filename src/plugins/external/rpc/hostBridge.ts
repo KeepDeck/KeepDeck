@@ -1,4 +1,4 @@
-import { errorMessage, type PluginContext } from "@keepdeck/plugin-api";
+import { API_VERSION, errorMessage, type PluginContext } from "@keepdeck/plugin-api";
 
 import { createHostDispatch } from "./hostDispatch";
 import { decodeGuestMessage } from "./decode";
@@ -25,6 +25,7 @@ import { decodeGuestMessage } from "./decode";
  */
 export interface HostBridge {
   dispose(): void;
+  openView(): MessagePort;
   /** Resolves when the guest reports `activated`, rejects on `failed`. */
   activated: Promise<void>;
 }
@@ -72,7 +73,17 @@ export function createHostBridge(
     try {
       message = decodeGuestMessage(event.data);
     } catch (error) {
+      if (!inited) {
+        port.onmessage = null;
+        settleActivated({ status: "rejected", reason: error });
+        return;
+      }
       ctx.log.warn(`external plugin bridge: ${errorMessage(error)}`);
+      return;
+    }
+    if (!inited && message.kind !== "ready") {
+      port.onmessage = null;
+      settleActivated({ status: "rejected", reason: new Error("expected guest API revision before RPC") });
       return;
     }
     switch (message.kind) {
@@ -80,7 +91,7 @@ export function createHostBridge(
         // The guest is up; hand it the manifest it activates against — once.
         if (inited) return;
         inited = true;
-        port.postMessage({ kind: "init", manifest: ctx.manifest });
+        port.postMessage({ kind: "init", apiVersion: API_VERSION, manifest: ctx.manifest });
         return;
       case "call":
         void handleCall(message.id, message.path, message.args);
@@ -95,6 +106,12 @@ export function createHostBridge(
   };
 
   return {
+    openView() {
+      if (!inited || disposed) throw new Error("plugin bridge unavailable");
+      const channel = new MessageChannel();
+      port.postMessage({ kind: "view" }, [channel.port2]);
+      return channel.port1;
+    },
     dispose() {
       if (disposed) return;
       disposed = true;

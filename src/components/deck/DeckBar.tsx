@@ -264,15 +264,18 @@ export function DeckBar({
         {(dock || pluginShown.length > 0 || pluginOverflow.length > 0) && (
           <div className="bar__group">
             {dock && (
-              <TipButton
-                variant="ghost"
-                size="sm"
-                tip={dock.open ? "Hide the dock" : "Show the dock"}
-                label="Toggle dock panel"
-                onClick={dock.onToggle}
-              >
-                <DockIcon />
-              </TipButton>
+              <span className="dock-trigger">
+                <TipButton
+                  variant="ghost"
+                  size="sm"
+                  tip={dock.open ? "Hide tools · ⌘J" : "Tools · ⌘J"}
+                  label="Toggle dock panel"
+                  expanded={dock.open}
+                  onClick={dock.onToggle}
+                >
+                  <DockIcon />
+                </TipButton>
+              </span>
             )}
             {pluginShown.map((contribution) => (
               <TipButton

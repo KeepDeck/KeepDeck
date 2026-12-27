@@ -15,6 +15,7 @@ import {
   resetSettingsManager,
   type Settings,
 } from "./testSupport";
+import { API_VERSION, MIN_COMPATIBLE_API_VERSION } from "@keepdeck/plugin-api";
 import { present } from "@keepdeck/plugin-api/testing";
 
 /** An installed, active Files plugin — enough manifest for a PluginPage. */
@@ -23,7 +24,7 @@ const FILES_PLUGIN = {
     id: "keepdeck.files",
     name: "Files",
     version: "0.1.0",
-    minApiVersion: 1,
+    minApiVersion: API_VERSION,
     category: "deck",
     capabilities: [],
     contributes: { settings: true },
@@ -36,7 +37,7 @@ const CLI_PLUGIN = {
     id: "example.cli",
     name: "Example CLI",
     version: "1.0.0",
-    minApiVersion: 30,
+    minApiVersion: API_VERSION,
     category: "cli",
     capabilities: [],
     contributes: {
@@ -157,6 +158,8 @@ describe("SettingsDialog — plugin sections", () => {
         'input[aria-label="Open terminal file links in KeepDeck"]',
       ), "element 'input[aria-label=\"Open terminal file links in KeepDeck\"]'");
       // Everything about the plugin lives on ITS page.
+      expect(enable.disabled).toBe(false);
+      expect(enable.checked).toBe(true);
       expect(panelOf(enable).hasAttribute("hidden")).toBe(false);
       expect(panelOf(feature).hasAttribute("hidden")).toBe(false);
       expect(feature.checked).toBe(true); // the schema default, no stored value
@@ -170,7 +173,7 @@ describe("SettingsDialog — plugin sections", () => {
         ),
       ).toBe(false);
     } finally {
-      section.dispose();
+      act(() => section.dispose());
     }
   });
 
@@ -244,6 +247,24 @@ describe("SettingsDialog — plugin sections", () => {
     expect(features.textContent).toContain("Second Agent");
   });
 
+  it("keeps an incompatible installation visible with its toggle disabled", async () => {
+    const minApiVersion = MIN_COMPATIBLE_API_VERSION - 1;
+    const reason = `needs plugin API ${minApiVersion}, host supports ${MIN_COMPATIBLE_API_VERSION}..${API_VERSION}`;
+    pluginStore.set([{
+      ...FILES_PLUGIN,
+      manifest: { ...FILES_PLUGIN.manifest, minApiVersion },
+      status: { kind: "failed", reason },
+    }]);
+    await mount();
+    act(() => button("Files").click());
+    const enable = present(document.querySelector<HTMLInputElement>(
+      'input[aria-label="Enable plugin Files"]',
+    ), "the incompatible plugin toggle");
+    expect(enable.disabled).toBe(true);
+    expect(enable.checked).toBe(false);
+    expect(panelOf(enable).textContent).toContain(reason);
+  });
+
   it("reads the same feature declaration while a CLI plugin is disabled", async () => {
     pluginStore.set([
       {
@@ -254,9 +275,14 @@ describe("SettingsDialog — plugin sections", () => {
     await mount();
     act(() => button("Example CLI").click());
 
+    const enable = present(document.querySelector<HTMLInputElement>(
+      'input[aria-label="Enable plugin Example CLI"]',
+    ), "the disabled plugin toggle");
+    expect(enable.disabled).toBe(false);
+    expect(enable.checked).toBe(false);
     const features = present(document.querySelector(
       '[aria-label="Example CLI features"]',
-    ), "element '[aria-label=\"Example CLI features\"]'");
+    ), "the CLI features");
     expect(features.textContent).not.toContain(
       "the plugin is disabled",
     );
@@ -359,6 +385,6 @@ describe("SettingsDialog — plugin sections", () => {
     // A rescan/uninstall removes the plugin while its page is open.
     act(() => pluginStore.set([agentsPlugin]));
     expect(button("General").className).toContain("settings__nav-item--active");
-    expect(panelOf(button("Docked")).hasAttribute("hidden")).toBe(false);
+    expect(panelOf(button("Keep pane")).hasAttribute("hidden")).toBe(false);
   });
 });

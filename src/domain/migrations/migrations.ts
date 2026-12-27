@@ -326,6 +326,7 @@ const DECK_MIGRATIONS: Record<number, Migration> = {
  *       a pre-30 document's stored `scrollback` is consumed (not degraded)
  *       whatever its value, so the new default applies until the person
  *       chooses again at revision 30. Other settings are untouched.
+ * 31 — − dockMode. The dock always overlays the stage.
  *
  * No ladder: the document is per-key tolerant (independent facts,
  * hand-editable), which IS its migration mechanism while changes stay
@@ -333,7 +334,7 @@ const DECK_MIGRATIONS: Record<number, Migration> = {
  * step that changes a field's meaning gets a `migrateSettingsFromV*toV*`
  * here, a ladder like the deck's, and a raised floor.
  */
-export const SETTINGS_VERSION = 30;
+export const SETTINGS_VERSION = 31;
 export const SETTINGS_MIN_READER = 1;
 
 /** The revision that first wrote the 10 000..1 000 000 scrollback range; a

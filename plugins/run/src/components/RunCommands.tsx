@@ -6,6 +6,7 @@ import {
   addPreset, commandRows, removePreset, updatePreset,
   type RunPreset, type RunSession,
 } from "../domain";
+import type { RunModel, RunSnapshot } from "../runView";
 import { useRunRuntime } from "../runtime";
 import { RunCommandForm } from "./RunCommandForm";
 import { RunCommandRow } from "./RunCommandRow";
@@ -17,22 +18,31 @@ interface RunCommandsProps {
   savePresets(next: RunPreset[]): void;
   sessions: RunSession[];
   shownId?: string;
-  pick(id: string): void;
+  model: RunModel;
+  draft: RunSnapshot["draft"];
+  ready: boolean;
 }
 
-export function RunCommands({ workspace, target, presets, savePresets, sessions, shownId, pick }: RunCommandsProps) {
+export function RunCommands({ workspace, target, presets, savePresets, sessions, shownId, model, draft, ready }: RunCommandsProps) {
   const { manager } = useRunRuntime();
-  const [draft, setDraft] = useState<RunPreset | "new" | null>(null);
-  const rows = commandRows(presets, sessions, target);
+  const { setDraft, pick } = model;
+  const [focusDraft, setFocusDraft] = useState(false);
+  // Until presets arrive we cannot tell an orphan from a saved command.
+  const rows = ready ? commandRows(presets, sessions, target) : [];
+
+  function openDraft(preset?: RunPreset) {
+    setFocusDraft(true);
+    setDraft({ presetId: preset?.id ?? null, name: preset?.name ?? "", command: preset?.command ?? "" });
+  }
 
   function save(name: string, command: string) {
-    if (!draft) return;
-    if (draft === "new") {
+    if (!ready || !draft) return;
+    if (draft.presetId === null) {
       // A deleted preset's id can still belong to a live command.
       const reserved = sessions.flatMap((session) => session.presetId ? [session.presetId] : []);
       savePresets(addPreset(presets, name, command, reserved));
     } else {
-      savePresets(updatePreset(presets, draft.id, name, command));
+      savePresets(updatePreset(presets, draft.presetId, name, command));
     }
     setDraft(null);
   }
@@ -40,7 +50,7 @@ export function RunCommands({ workspace, target, presets, savePresets, sessions,
   function remove(preset: RunPreset) {
     savePresets(removePreset(presets, preset.id));
     manager.removeDeadRunsFor(workspace, preset.id);
-    if (draft && draft !== "new" && draft.id === preset.id) setDraft(null);
+    if (draft?.presetId === preset.id) setDraft(null);
   }
 
   function launch(preset: RunPreset, elsewhere?: RunSession) {
@@ -50,7 +60,7 @@ export function RunCommands({ workspace, target, presets, savePresets, sessions,
       workspace,
       { worktree, ...(branch && { branch }) },
       { presetId: preset.id, name: preset.name, command: preset.command },
-    ).then(pick);
+    ).then(model.afterLaunch());
   }
 
   return (
@@ -60,7 +70,7 @@ export function RunCommands({ workspace, target, presets, savePresets, sessions,
         <button
           type="button"
           className="run__sect-add"
-          onClick={() => setDraft(draft ? null : "new")}
+          onClick={() => draft ? setDraft(null) : openDraft()}
           title="Add command"
           aria-label="Add command"
           aria-expanded={draft !== null}
@@ -70,13 +80,16 @@ export function RunCommands({ workspace, target, presets, savePresets, sessions,
       </div>
       {draft && (
         <RunCommandForm
-          key={draft === "new" ? "new" : draft.id}
-          preset={draft === "new" ? undefined : draft}
+          key={draft.presetId ?? "new"}
+          draft={draft}
+          change={setDraft}
+          autoFocus={focusDraft}
+          ready={ready}
           save={save}
           cancel={() => setDraft(null)}
         />
       )}
-      {!rows.length && !draft && (
+      {ready && !rows.length && !draft && (
         <div className="run__empty">
           <span className="run__empty-title">No run commands yet</span>
           <span className="run__empty-sub">
@@ -100,7 +113,7 @@ export function RunCommands({ workspace, target, presets, savePresets, sessions,
                 {preset ? (
                   <>
                     <button type="button" className="run__act" title={`Edit "${name}"`}
-                      aria-label={`Edit preset ${name}`} onClick={() => setDraft(preset)}>
+                      aria-label={`Edit preset ${name}`} onClick={() => openDraft(preset)}>
                       <EditIcon />
                     </button>
                     <button type="button" className="run__act" title={`Delete "${name}"`}

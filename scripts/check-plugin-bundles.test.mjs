@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { API_VERSION } from "@keepdeck/plugin-api";
 import { checkLayout } from "./check-plugin-bundles.mjs";
 
 const CHECKER = new URL("./check-plugin-bundles.mjs", import.meta.url).href;
@@ -34,7 +35,7 @@ function write(path, text) {
 
 /** @param {string} id */
 const manifest = (id) =>
-  JSON.stringify({ id, name: id, version: "0.0.1", minApiVersion: 1, capabilities: [] });
+  JSON.stringify({ id, name: id, version: "0.0.1", minApiVersion: API_VERSION, capabilities: [] });
 const ALPHA = { id: "fixture.alpha", dir: "plugins/fixture.alpha", css: true };
 const BETA = { id: "fixture.beta", dir: "plugins/fixture.beta" };
 /** @param {import("./check-plugin-bundles.mjs").IndexEntry[]} plugins */

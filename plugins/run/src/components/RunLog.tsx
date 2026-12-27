@@ -7,12 +7,13 @@ import { useRunRuntime } from "../runtime";
 interface RunLogHeaderProps {
   session: RunSession;
   expanded: boolean;
+  ready: boolean;
   toggle(): void;
   restart(): void;
   hide(): void;
 }
 
-export function RunLogHeader({ session, expanded, toggle, restart, hide }: RunLogHeaderProps) {
+export function RunLogHeader({ session, expanded, toggle, ready, restart, hide }: RunLogHeaderProps) {
   const { manager } = useRunRuntime();
   const note = sessionNote(session) || "running";
   return (
@@ -25,9 +26,11 @@ export function RunLogHeader({ session, expanded, toggle, restart, hide }: RunLo
       expandLabel="Expand log"
       toggle={toggle}
     >
-      <TerminalAction title="Restart" label={`Restart ${session.name}`} onClick={restart}>
-        <RefreshIcon />
-      </TerminalAction>
+      {ready && (
+        <TerminalAction title="Restart" label={`Restart ${session.name}`} onClick={restart}>
+          <RefreshIcon />
+        </TerminalAction>
+      )}
       {session.status.kind === "running" && (
         <TerminalAction title="Stop" label={`Stop ${session.name}`} onClick={() => manager.stopRun(session.id)}>
           <StopFillIcon />
@@ -40,7 +43,7 @@ export function RunLogHeader({ session, expanded, toggle, restart, hide }: RunLo
 
 /** The terminal stays readable after exit. Showing a live log must leave
  * the keyboard with the person editing a command or using another pane. */
-export function RunLog({ session }: { session: RunSession }) {
+export function RunLog({ session, interactive }: { session: RunSession; interactive: boolean }) {
   const { TerminalView } = useRunRuntime().ctx.ui;
   const log = logOf(session);
   return (
@@ -48,7 +51,7 @@ export function RunLog({ session }: { session: RunSession }) {
       {log.kind === "terminal" && (
         <TerminalView
           terminal={log.terminal}
-          input={session.status.kind === "running"}
+          input={interactive && session.status.kind === "running"}
           autoFocus={false}
           cwd={session.worktree}
         />

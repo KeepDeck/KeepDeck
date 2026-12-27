@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
-import type { PluginSessions, WorkspaceSnapshot } from "@keepdeck/plugin-api";
+import type { PluginSessions, ViewInstance, WorkspaceSnapshot } from "@keepdeck/plugin-api";
 import { present } from "@keepdeck/plugin-api/testing";
 import { createFakeHost, fakeManifest } from "../../../packages/plugin-guest/src/fakeHost";
 import plugin from "./index";
@@ -37,14 +37,27 @@ function mount() {
     <div data-terminal={terminal} data-cwd={cwd} data-input={input} data-focus={autoFocus} />
   );
   void plugin.activate(host.ctx);
-  const tab = host.dockTabs[0];
-  if (!("Component" in tab)) throw new Error("Missing built-in tab");
+  const tab = host.views[0];
   const root = createRoot(document.body.appendChild(document.createElement("div")));
-  const render = (ws = workspace, pane: string | null = "p") =>
-    act(() => root.render(<tab.Component workspace={ws} selectedPaneId={pane} />));
-  cleanup = () => act(() => root.unmount());
+  const views = new Map<string, ViewInstance>();
+  let current: ViewInstance | undefined;
+  const hide = () => current?.update({ place: "hidden" });
+  const render = (ws = workspace, pane: string | null = "p", interactive = true) => act(() => {
+    const facts = { place: "panel" as const, workspace: ws, selectedPaneId: pane, interactive };
+    const previous = views.get(ws.instance);
+    if (previous !== current) hide();
+    const view = previous ?? tab.create(facts);
+    if (previous) view.update(facts);
+    current = view;
+    views.set(ws.instance, view);
+    root.render(<view.Component />);
+  });
+  cleanup = () => act(() => {
+    root.unmount();
+    for (const view of views.values()) view.dispose();
+  });
   render();
-  return { host, spawn, closed, render };
+  return { host, spawn, closed, render, hide };
 }
 
 let cleanup: () => void;
@@ -76,6 +89,27 @@ it("starts on demand, pins each starting folder and keeps the selected terminal 
   expect(view()?.dataset).toMatchObject({ terminal: "1", focus: "false" });
   expect(closed).toEqual([]);
   expect(spawn).toHaveBeenCalledTimes(3);
+});
+
+it("retains the shell and layout without restoring focus on reveal or modal dismissal", async () => {
+  const { spawn, render, closed, hide } = mount();
+  await click("New Terminal");
+  await click("Expand session");
+  act(hide);
+  expect(view()).toBeNull();
+  render();
+  expect(view()?.dataset).toMatchObject({ terminal: "1", input: "true", focus: "false" });
+  expect(document.querySelector<HTMLElement>(".shells__controls")?.hidden).toBe(true);
+  const restored = view();
+  await click("Close terminal");
+  render(workspace, "p", false);
+  expect(view()?.dataset.input).toBe("false");
+  render();
+  expect(view()).toBe(restored);
+  expect(document.querySelector(".shells__confirm")).toBeNull();
+  expect(view()?.dataset).toMatchObject({ input: "true", focus: "false" });
+  expect(spawn).toHaveBeenCalledOnce();
+  expect(closed).toEqual([]);
 });
 
 it.each(["leave", "cancel", "expanded", "neighbor"])("does not steal focus when a shell opens after %s", async (action) => {

@@ -860,7 +860,7 @@ describe("DeckStage — a divider's handles on the open team's stage", () => {
     vi.stubGlobal("requestAnimationFrame", (run: FrameRequestCallback) => frames.push(run));
     vi.stubGlobal("cancelAnimationFrame", () => {});
     const measure = createStageMeasure();
-    measure.set({ area: { width: 1440, height: 860 }, n: 1, dock: false });
+    measure.set({ area: { width: 1440, height: 860 }, n: 1 });
     const gesture = createStageGesture({
       track: trackDoor().door,
       frame: frameDoor().door,
@@ -892,7 +892,7 @@ describe("DeckStage — a divider's handles on the open team's stage", () => {
 
   it("holds on its grid the lines its press's picture rides by a share of the gesture's way, over the frame's own, while the picture is pinned there", async () => {
     const measure = createStageMeasure();
-    measure.set({ area: { width: 1440, height: 860 }, n: 1, dock: false });
+    measure.set({ area: { width: 1440, height: 860 }, n: 1 });
     // pane-2's far edge goes half the boundary's way, as an edge inside a
     // part that moves does.
     const doors = trackDoor();
@@ -1010,7 +1010,7 @@ describe("DeckStage — a corner's handles on the open team's stage", () => {
     vi.stubGlobal("requestAnimationFrame", () => 1);
     vi.stubGlobal("cancelAnimationFrame", () => {});
     const measure = createStageMeasure();
-    measure.set({ area: { width: 1440, height: 860 }, n: 1, dock: false });
+    measure.set({ area: { width: 1440, height: 860 }, n: 1 });
     const doors = trackDoor();
     const shapes: ShapeAsk[] = [];
     const gesture = createStageGesture({
@@ -1105,7 +1105,7 @@ describe("DeckStage — a tile moved by its header on the open team's stage", ()
     vi.stubGlobal("requestAnimationFrame", (run: FrameRequestCallback) => frames.push(run));
     vi.stubGlobal("cancelAnimationFrame", () => {});
     const measure = createStageMeasure();
-    measure.set({ area: { width: 1440, height: 860 }, n: 1, dock: false });
+    measure.set({ area: { width: 1440, height: 860 }, n: 1 });
     zones = zonesDoor();
     shapes = [];
     gesture = createStageGesture({

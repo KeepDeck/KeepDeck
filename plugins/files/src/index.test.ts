@@ -24,7 +24,7 @@ function makeCtx(values: Record<string, unknown> = {}) {
   const disposable = () => ({ dispose: vi.fn() });
   const ctx = inertPorts({
     ui: {
-      registerDockTab: vi.fn(disposable),
+      registerView: vi.fn(disposable),
       registerOverlay,
       setOverlayCovers: vi.fn(),
     },

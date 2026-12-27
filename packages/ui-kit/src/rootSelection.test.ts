@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   followRootSelection,
   initialRootSelection,
+  workspaceRoots,
   type RootSelectionInput,
 } from "./rootSelection";
 
@@ -19,6 +20,23 @@ const input = (over: Partial<RootSelectionInput>): RootSelectionInput => ({
 });
 
 describe("rootSelection", () => {
+  it("offers each pane folder once, labels branches and paths, and puts the workspace last", () => {
+    const { targets, input } = workspaceRoots({
+      workspace: { cwd: "/repo", panes: [
+        { id: "main", cwd: "/repo", branch: "main" },
+        ...panes,
+        { id: "shared", cwd: "/wt/one", branch: "topic" },
+      ] },
+      selectedPaneId: "shared",
+    });
+    expect(targets).toEqual([
+      { value: "/wt/one", label: "topic" },
+      { value: "/wt/two", label: "wt/two" },
+      { value: "/repo", label: "Workspace folder" },
+    ]);
+    expect(initialRootSelection(input).target).toBe("/wt/one");
+  });
+
   it("starts on the highlight's directory, or the workspace folder", () => {
     expect(initialRootSelection(input({ selectedPaneId: "p1" }))).toEqual({
       target: "/wt/one",

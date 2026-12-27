@@ -27,14 +27,14 @@ const parsed = readManifest(
   JSON.parse(readFileSync(join(HERE, "..", "manifest.json"), "utf8")),
 );
 
-function declaredIds(kind: "dockTabs" | "overlays"): string[] {
+function declaredIds(kind: "views" | "overlays"): string[] {
   if (!parsed.ok) return [];
   return (parsed.manifest.contributes[kind] ?? []).map((entry) => entry.id);
 }
 
 /** Activate against a context that RECORDS what each surface registers. */
 function activateAndRecord() {
-  const registered: Record<string, string[]> = { dockTabs: [], overlays: [] };
+  const registered: Record<string, string[]> = { views: [], overlays: [] };
   registerGit(
     inertPorts({
       services: {
@@ -53,8 +53,8 @@ function activateAndRecord() {
         fs: inertPorts().services.fs,
       },
       ui: {
-        registerDockTab: (tab) => {
-          registered.dockTabs.push(tab.id);
+        registerView: (tab) => {
+          registered.views.push(tab.id);
           return { dispose: vi.fn() };
         },
         registerOverlay: (overlay) => {
@@ -83,7 +83,7 @@ describe("git plugin manifest", () => {
     // Both directions: registering an undeclared id throws in the host and
     // fails the plugin, while a declaration nobody registers is a dead
     // promise to the user about what this plugin contributes.
-    for (const kind of ["dockTabs", "overlays"] as const) {
+    for (const kind of ["views", "overlays"] as const) {
       expect(declaredIds(kind).sort()).toEqual(registered[kind].sort());
     }
   });
@@ -95,7 +95,7 @@ describe("git plugin manifest", () => {
     // The peek must outlive the dock: a tab body is hidden on a tab switch
     // and unmounted when the dock closes, and the diff belongs to neither.
     expect(registered.overlays).toContain("diff");
-    expect(registered.dockTabs).toEqual(["git"]);
+    expect(registered.views).toEqual(["git"]);
   });
 });
 

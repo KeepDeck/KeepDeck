@@ -47,7 +47,7 @@ describe("voice plugin activation", () => {
     expect(section.fields.map((f) => f.key)).not.toContain(MIC_KEY);
     expect(section.stored).toEqual([MIC_KEY]);
     // The dock tab and pill are wired too.
-    expect(h.dockTabs.map((t) => t.id)).toContain("voice");
+    expect(h.views.map((t) => t.id)).toContain("voice");
     expect(h.overlays.map((o) => o.id)).toContain("pill");
   });
 

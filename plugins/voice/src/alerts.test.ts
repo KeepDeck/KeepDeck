@@ -16,7 +16,7 @@ describe("createVoiceAlerts", () => {
       body: undefined,
       severity: "warning",
       tag: "mic-missing",
-      dockTab: "voice",
+      viewId: "voice",
     });
   });
 

@@ -1,15 +1,89 @@
 import { useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentType } from "react";
-import type { DockTabProps, TerminalViewProps } from "@keepdeck/plugin-api";
+import type { TerminalViewProps, ViewInstance, VisibleView } from "@keepdeck/plugin-api";
 import { Button } from "@keepdeck/ui-kit/Button";
 import { Dropdown } from "@keepdeck/ui-kit/Dropdown";
 import { CloseIcon, PlusIcon } from "@keepdeck/ui-kit/icons";
 import { TerminalAction, TerminalCaption } from "@keepdeck/ui-kit/TerminalCaption";
-import { useTerminalTarget } from "@keepdeck/ui-kit/useRootSelection";
+import { followRootSelection, initialRootSelection, workspaceRoots } from "@keepdeck/ui-kit/rootSelection";
 import type { Shell, ShellManager } from "./manager";
 
-interface Props extends DockTabProps {
+interface Panel {
+  facts: VisibleView;
+  visit: number;
+  interaction: number;
+  expanded: boolean;
+  targets: ReturnType<typeof workspaceRoots>["targets"];
+  target: string;
+}
+
+/** Keep folder and layout choices with the workspace. A new visit gets
+ * fresh focus and confirmation state, even for a batched hide and show. */
+export function createTerminalView(
+  initial: VisibleView,
+  manager: ShellManager,
+  TerminalView: ComponentType<TerminalViewProps>,
+): ViewInstance {
+  const listeners = new Set<() => void>();
+  let roots = workspaceRoots(initial);
+  let selection = initialRootSelection(roots.input);
+  let expanded = false;
+  let visit = 0;
+  let interaction = 0;
+  let disposed = false;
+  function panel(facts: VisibleView): Panel {
+    return { facts, visit, interaction, expanded, targets: roots.targets, target: selection.target };
+  }
+  let current: Panel | null = panel(initial);
+  const read = () => current;
+  function subscribe(listener: () => void) {
+    listeners.add(listener);
+    return () => { listeners.delete(listener); };
+  }
+  function publish(next: Panel | null) {
+    current = next;
+    for (const listener of listeners) listener();
+  }
+  function setTarget(target: string) {
+    if (!current?.facts.interactive || !roots.input.roots.includes(target)) return;
+    selection = { ...selection, target };
+    publish(panel(current.facts));
+  }
+  function setExpanded(value: boolean) {
+    if (!current?.facts.interactive) return;
+    expanded = value;
+    publish(panel(current.facts));
+  }
+  return {
+    Component: function ShellView() {
+      const state = useSyncExternalStore(subscribe, read, read);
+      return state && <TerminalTab key={state.visit} {...state} manager={manager}
+        TerminalView={TerminalView} setTarget={setTarget} setExpanded={setExpanded} />;
+    },
+    update(facts) {
+      if (disposed) return;
+      if (facts.place === "hidden") {
+        visit++;
+        publish(null);
+        return;
+      }
+      if (current?.facts.interactive && !facts.interactive) interaction++;
+      roots = workspaceRoots(facts);
+      selection = followRootSelection(selection, roots.input);
+      publish(panel(facts));
+    },
+    dispose() {
+      disposed = true;
+      publish(null);
+      listeners.clear();
+    },
+  };
+}
+
+interface Props extends Panel {
   manager: ShellManager;
   TerminalView: ComponentType<TerminalViewProps>;
+  setTarget(target: string): void;
+  setExpanded(value: boolean): void;
 }
 
 function outcome({ status }: Shell) {
@@ -21,13 +95,20 @@ function outcome({ status }: Shell) {
   }
 }
 
-export function TerminalTab({ manager, workspace, selectedPaneId, TerminalView }: Props) {
-  const { targets, target, setTarget } = useTerminalTarget(workspace, selectedPaneId);
+function TerminalTab({ manager, facts, interaction, TerminalView, targets, target, setTarget, expanded, setExpanded }: Props) {
+  const { workspace, interactive } = facts;
   const { shells, selected } = useSyncExternalStore(manager.subscribe, () => manager.read(workspace));
   const shown = shells.find((shell) => shell.id === selected);
-  const [expanded, setExpanded] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const [focus, setFocus] = useState<number>();
+  // Blocking input cancels a pending action, but leaves the terminal and
+  // its find field mounted even if React batches the two modal updates.
+  const [previous, setPrevious] = useState(interaction);
+  if (previous !== interaction) {
+    setPrevious(interaction);
+    setFocus(undefined);
+    setConfirm(false);
+  }
   const restoreFocus = useRef(false);
   const closeAction = useRef<HTMLButtonElement>(null);
   const row = useRef<HTMLButtonElement>(null);
@@ -70,7 +151,7 @@ export function TerminalTab({ manager, workspace, selectedPaneId, TerminalView }
   }
 
   return (
-    <div className="shells" onBlurCapture={() => setFocus(undefined)}>
+    <div className="shells" inert={!interactive} onBlurCapture={() => setFocus(undefined)}>
       <div className="shells__controls" hidden={expanded && !!shown}>
         <span className="form__label">Start in</span>
         <div className="shells__start">
@@ -126,8 +207,8 @@ export function TerminalTab({ manager, workspace, selectedPaneId, TerminalView }
               key={shown.terminal}
               terminal={shown.terminal}
               cwd={shown.cwd}
-              input={shown.status.kind === "running"}
-              autoFocus={focus === shown.id && !confirm}
+              input={interactive && shown.status.kind === "running"}
+              autoFocus={interactive && focus === shown.id && !confirm}
             />
           )}
           {shown.status.kind === "failed" && (

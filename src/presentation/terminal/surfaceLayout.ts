@@ -57,6 +57,8 @@ export interface SurfaceLayout {
   key: string;
   gone: readonly ViewId[];
   docked: CssRect[];
+  /** Visible stage holes completely occluded by the dock. */
+  covered: ReadonlySet<ViewId>;
 }
 
 /**
@@ -79,18 +81,22 @@ export function layoutOf(holes: readonly MeasuredHole[], covers: Covers, stage: 
   const shown: Placed[] = [];
   const terminals: ViewTerminal[] = [];
   const docked: CssRect[] = [];
+  const covered = new Set<ViewId>();
   const { blur, cut } = covers;
   const { held } = stage;
   const area: StageArea | null = stage.box === null ? null : { width: stage.box.width, height: stage.box.height };
   for (const hole of holes) {
     if (hole.visibility !== "visible") continue;
     const clip = hole.staged && cut !== null ? holeCut(hole.rect, cut) : null;
-    if (clip === "hidden") continue;
+    if (clip === "hidden") {
+      if (cut?.clipPath) covered.add(hole.view);
+      continue;
+    }
     shown.push({ view: hole.view, rect: hole.rect, clip });
     terminals.push({ view: hole.view, session: hole.session, form: hole.form, input: hole.input });
     if (hole.docked) docked.push(hole.rect);
   }
-  return { shown, terminals, blur, held, stage: area, key: JSON.stringify([shown, terminals, blur, held, area]), gone, docked };
+  return { shown, terminals, blur, held, stage: area, key: JSON.stringify([shown, terminals, blur, held, area]), gone, docked, covered };
 }
 
 /** Whether `layout` is sent, the layout sent last keyed `sent`: when it

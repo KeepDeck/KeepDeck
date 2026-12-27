@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { API_VERSION } from "@keepdeck/plugin-api";
 import type { PluginContext, PluginManifest, SpeechLevel } from "@keepdeck/plugin-api";
 import { createHostBridge } from "./hostBridge";
 import { decodeHostMessage } from "./decode";
@@ -21,7 +22,7 @@ const manifest: PluginManifest = {
   id: "dev.example",
   name: "Example",
   version: "1.0.0",
-  minApiVersion: 1,
+  minApiVersion: API_VERSION,
   category: "deck",
   capabilities: [],
   contributes: {},
@@ -35,7 +36,7 @@ function makeStub(): { ctx: PluginContext; infos: string[] } {
   const ctx: PluginContext = {
     manifest,
     ui: {
-      registerDockTab: () => disposable,
+      registerView: () => disposable,
       registerTopBarAction: () => disposable,
       registerPaneAction: () => disposable,
       registerOverlay: () => disposable,
@@ -173,7 +174,7 @@ async function flush(times = 4): Promise<void> {
   for (let i = 0; i < times; i++) await tick();
 }
 
-function driver(ctx: PluginContext) {
+function driver(ctx: PluginContext, handshake = true) {
   const channel = new MessageChannel();
   openPorts.push(channel.port1, channel.port2);
   const bridge = createHostBridge(channel.port1, ctx);
@@ -181,24 +182,29 @@ function driver(ctx: PluginContext) {
   channel.port2.onmessage = (event) => inbox.push(decodeHostMessage(event.data));
   const send = (message: GuestToHostMessage) => channel.port2.postMessage(message);
   const results = () => inbox.filter((m): m is RpcResult => m.kind === "result");
-  return { bridge, inbox, send, results };
+  if (handshake) send({ kind: "ready", apiVersion: API_VERSION });
+  return { bridge, inbox, send, results, port: channel.port2 };
 }
 
 describe("createHostBridge", () => {
-  it("answers `ready` with `init` carrying the manifest", async () => {
+  it("answers ready only once with the negotiated revision and manifest", async () => {
     const { inbox, send } = driver(makeStub().ctx);
-    send({ kind: "ready" });
+    send({ kind: "ready", apiVersion: API_VERSION });
     await flush();
-    expect(inbox).toEqual([{ kind: "init", manifest }]);
+    expect(inbox).toEqual([{ kind: "init", apiVersion: API_VERSION, manifest }]);
   });
 
-  it("answers a second `ready` with nothing — init happens once", async () => {
-    const { inbox, send } = driver(makeStub().ctx);
-    send({ kind: "ready" });
-    send({ kind: "ready" });
-    await flush();
-    // Exactly one init: a re-driven guest can't multiply its registrations.
-    expect(inbox.filter((m) => m.kind === "init")).toHaveLength(1);
+  it.each([
+    { kind: "ready" },
+    { kind: "ready", apiVersion: API_VERSION - 1 },
+    { kind: "activated" },
+    { kind: "call", id: 1, path: "log.info", args: ["early"] },
+  ])("rejects an invalid first message before dispatching RPC ($kind)", async (first) => {
+    const { ctx, infos } = makeStub();
+    const { port, bridge } = driver(ctx, false);
+    port.postMessage(first);
+    await expect(bridge.activated).rejects.toThrow("API revision");
+    expect(infos).toEqual([]);
   });
 
   it("rejects an Object.prototype path — the unknown-method guard holds", async () => {

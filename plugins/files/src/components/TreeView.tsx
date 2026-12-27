@@ -1,4 +1,5 @@
 import { ChevronDownIcon } from "@keepdeck/ui-kit/icons";
+import type { ListPlace } from "@keepdeck/ui-kit/useListPlace";
 import { VirtualList } from "@keepdeck/ui-kit/VirtualList";
 import { TREE_ROW_ESTIMATE_PX } from "../presentation/treeLayout";
 import type { TreeNode, TreeRow } from "../domain/tree";
@@ -18,12 +19,16 @@ import { FileIcon, FolderIcon, SymlinkIcon } from "../icons";
 export function TreeView({
   rows,
   cursorPath,
+  onPlace,
+  goTo,
   onToggle,
   onSelect,
   onOpen,
 }: {
   rows: TreeRow[];
   cursorPath: string | null;
+  onPlace: (place: ListPlace) => void;
+  goTo: ListPlace | null;
   onToggle: (path: string) => void;
   onSelect: (node: TreeNode) => void;
   onOpen: (node: TreeNode) => void;
@@ -35,6 +40,8 @@ export function TreeView({
       estimate={TREE_ROW_ESTIMATE_PX}
       className="files__scroll"
       revealKey={cursorPath}
+      onPlace={onPlace}
+      goTo={goTo}
       render={({ node, depth }) => (
         <TreeRowItem
           node={node}

@@ -4,7 +4,7 @@ import { sortEntries } from "./entries";
 /**
  * The pure, lazy file-tree model. All state lives in a flat `path -> node` map
  * so every operation is an immutable transform testable without React or the
- * filesystem — the hook (`useFileTree`) is the only place that awaits
+ * filesystem — the view model (`createFileTree`) is the only place that awaits
  * `services.fs` and feeds results back through these functions.
  *
  * Lazy: a directory's `children` are empty until `setChildren` lands them, and
@@ -13,6 +13,8 @@ import { sortEntries } from "./entries";
  */
 export interface TreeNode {
   path: string;
+  /** The listing that supplied the entry. Its path may be an alias. */
+  parent?: string;
   name: string;
   kind: FsEntryKind;
   /** Byte size of a regular file; absent for a directory or symlink. */
@@ -83,10 +85,9 @@ export function setChildren(
   if (!parent) return state;
 
   const sorted = sortEntries(entries);
-  // No-op guard: a watch-driven re-read of an UNCHANGED directory returns the
-  // SAME state, so nothing re-renders. This keeps auto-refresh quiet when a
-  // coarse fs event fires but the listing didn't actually change.
-  if (parent.loaded && sameListing(parent, sorted, state.nodes)) return state;
+  if (parent.loaded && sameListing(parent, sorted, state.nodes)) {
+    return parent.loading || parent.error ? patch(state, path, { loading: false, error: undefined }) : state;
+  }
   const nextChildren = sorted.map((entry) => entry.path);
   const nextSet = new Set(nextChildren);
   const nodes = { ...state.nodes };
@@ -98,10 +99,11 @@ export function setChildren(
 
   // Create fresh child nodes; preserve an existing child's UI state on refresh.
   for (const entry of sorted) {
+    if (nodes[entry.path] && nodes[entry.path].kind !== entry.kind) pruneSubtree(nodes, entry.path);
     const existing = nodes[entry.path];
     nodes[entry.path] = existing
       ? { ...existing, name: entry.name, kind: entry.kind, size: entry.size }
-      : leafNode(entry);
+      : { ...leafNode(entry), parent: path };
   }
 
   nodes[path] = {
@@ -147,14 +149,14 @@ export function visibleRows(state: TreeState): TreeRow[] {
 
 /**
  * The directories a refresh should re-read: the root plus every currently
- * VISIBLE, loaded directory, parent-first (so a merge preserves child state).
+ * VISIBLE, loaded or expanded directory, parent-first (so a merge preserves child state).
  * A collapsed subtree is skipped — nothing is showing it, so re-reading it
  * would be wasted work.
  */
 export function refreshTargets(state: TreeState): string[] {
   const targets = [state.rootPath];
   for (const { node } of visibleRows(state)) {
-    if (node.kind === "dir" && node.loaded) targets.push(node.path);
+    if (node.kind === "dir" && (node.loaded || node.expanded)) targets.push(node.path);
   }
   return targets;
 }

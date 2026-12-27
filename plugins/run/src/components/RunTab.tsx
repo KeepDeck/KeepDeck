@@ -1,41 +1,47 @@
-import { useState } from "react";
-import type { DockTabProps } from "@keepdeck/plugin-api";
+import { useSyncExternalStore } from "react";
+import type { ViewInstance, VisibleView } from "@keepdeck/plugin-api";
 import { Dropdown } from "@keepdeck/ui-kit/Dropdown";
-import { useTerminalTarget } from "@keepdeck/ui-kit/useRootSelection";
+import { createRunModel, type RunModel, type RunSnapshot } from "../runView";
 import { sameWorkspace } from "../domain";
-import { useRunRuntime } from "../runtime";
+import { RunRuntimeContext, useRunRuntime, type RunRuntime } from "../runtime";
 import { RunCommands } from "./RunCommands";
 import { RunLog, RunLogHeader } from "./RunLog";
 import { RunOpenIn } from "./RunOpenIn";
 import { usePresets } from "./usePresets";
 import { useRunSessions } from "./useRunSessions";
 
-export function RunTab(props: DockTabProps) {
-  return <WorkspaceRuns key={props.workspace.instance} {...props} />;
+export function createRunView(initial: VisibleView, runtime: RunRuntime): ViewInstance {
+  const model = createRunModel(initial);
+  return {
+    Component() {
+      const snapshot = useSyncExternalStore(model.subscribe, model.getSnapshot, model.getSnapshot);
+      // A batched hide and return needs a fresh terminal attachment too.
+      return snapshot && (
+        <RunRuntimeContext.Provider value={runtime}>
+          <RunTab key={snapshot.visit} model={model} snapshot={snapshot} />
+        </RunRuntimeContext.Provider>
+      );
+    },
+    update: model.update,
+    dispose: model.dispose,
+  };
 }
 
-function WorkspaceRuns({ workspace, selectedPaneId }: DockTabProps) {
+function RunTab({ model, snapshot }: { model: RunModel; snapshot: RunSnapshot }) {
+  const { workspace, targets, target, draft, picked, logOpen, interactive } = snapshot;
   const { manager } = useRunRuntime();
-  const { targets, target, setTarget } = useTerminalTarget(workspace, selectedPaneId);
-  const [presets, savePresets] = usePresets(workspace);
+  const [presets, savePresets, ready] = usePresets(workspace);
   const sessions = useRunSessions().filter((session) => sameWorkspace(session.workspace, workspace));
-  const [picked, setPicked] = useState<string | null>(null);
-  const [layout, setLayout] = useState<"split" | "expanded" | "hidden">("split");
-  const shown = layout === "hidden" ? undefined
+  const shown = !logOpen ? undefined
     : sessions.find((session) => session.id === picked) ?? sessions[sessions.length - 1];
-  const expanded = !!shown && layout === "expanded";
-
-  function pick(id: string) {
-    setPicked(id);
-    setLayout("split");
-  }
+  const expanded = !!shown && snapshot.expanded;
 
   return (
-    <div className="run">
+    <div className="run" inert={!interactive}>
       {/* Keep the draft, list position and terminal view across expansion. */}
       <div className="run__config" hidden={expanded}>
         <span className="form__label">Run in</span>
-        <Dropdown className="run__target" options={targets} value={target} onChange={setTarget} ariaLabel="Run in" />
+        <Dropdown className="run__target" options={targets} value={target} onChange={model.setTarget} ariaLabel="Run in" />
         <RunOpenIn workspace={workspace} target={target} />
         <RunCommands
           workspace={workspace}
@@ -44,7 +50,9 @@ function WorkspaceRuns({ workspace, selectedPaneId }: DockTabProps) {
           savePresets={savePresets}
           sessions={sessions}
           shownId={shown?.id}
-          pick={pick}
+          model={model}
+          draft={draft}
+          ready={ready}
         />
       </div>
       {shown && (
@@ -52,11 +60,12 @@ function WorkspaceRuns({ workspace, selectedPaneId }: DockTabProps) {
           <RunLogHeader
             session={shown}
             expanded={expanded}
-            toggle={() => setLayout(expanded ? "split" : "expanded")}
+            toggle={model.toggleExpanded}
+            ready={ready}
             restart={() => void manager.restartRun(shown.id, presets.find((p) => p.id === shown.presetId))}
-            hide={() => setLayout("hidden")}
+            hide={model.hideLog}
           />
-          <RunLog key={shown.id} session={shown} />
+          <RunLog key={shown.id} session={shown} interactive={interactive} />
         </div>
       )}
     </div>

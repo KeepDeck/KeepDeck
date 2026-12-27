@@ -1,4 +1,4 @@
-import { COMMAND_ARG_TYPES, COMMAND_ERROR_CODES, fitsArmCaps, isAgentPresentation, isJsonValue, readManifest } from "@keepdeck/plugin-api";
+import { API_VERSION, satisfiesApiFloor, COMMAND_ARG_TYPES, COMMAND_ERROR_CODES, fitsArmCaps, isAgentPresentation, isJsonValue, readManifest } from "@keepdeck/plugin-api";
 import { isObjectLike } from "../../../domain/json";
 import type {
   AgentPresentation,
@@ -11,7 +11,6 @@ import type {
   DownloadRequest,
   DownloadState,
   DownloadTarget,
-  DockTabContribution,
   FsCopyOptions,
   FsEntry,
   FsFile,
@@ -241,6 +240,7 @@ export function decodeSessionEvent(value: unknown): WireSessionEvent {
 function assertManifest(value: unknown, what: string): asserts value is PluginManifest {
   const read = readManifest(value);
   if (!read.ok) throw malformed(what, read.errors.join("; "));
+  if (!satisfiesApiFloor(read.manifest.minApiVersion)) throw malformed(what, "incompatible API revision");
 }
 
 export function decodeManifest(value: unknown, what: string): PluginManifest {
@@ -252,7 +252,8 @@ export function decodeGuestMessage(value: unknown): GuestToHostMessage {
   const v = record(value, "guest message");
   switch (v.kind) {
     case "ready":
-      return { kind: "ready" };
+      if (v.apiVersion !== API_VERSION) throw malformed("guest API revision");
+      return { kind: "ready", apiVersion: API_VERSION };
     case "activated":
       return { kind: "activated" };
     case "failed":
@@ -271,7 +272,10 @@ export function decodeHostMessage(value: unknown): HostToGuestMessage {
   const v = record(value, "host message");
   switch (v.kind) {
     case "init":
-      return { kind: "init", manifest: decodeManifest(v.manifest, "init manifest") };
+      if (v.apiVersion !== API_VERSION) throw malformed("host API revision");
+      return { kind: "init", apiVersion: API_VERSION, manifest: decodeManifest(v.manifest, "init manifest") };
+    case "view":
+      return { kind: "view" };
     case "result":
       if (!isNumber(v.id)) throw malformed("rpc result id");
       if (v.ok === true) return { kind: "result", id: v.id, ok: true, value: v.value };
@@ -499,16 +503,12 @@ export function isSettingsSection(value: unknown): value is SettingsSectionContr
   });
 }
 
-export function isDockTab(value: unknown): value is DockTabContribution {
-  return isObjectLike(value) && isString(value.id) && isString(value.label) && isString(value.iframe);
-}
-
 export function isNotifyInput(value: unknown): value is PluginNotifyInput {
   if (!isObjectLike(value) || !isString(value.title)) return false;
   if (value.body !== undefined && !isString(value.body)) return false;
   if (value.severity !== undefined && value.severity !== "info" && value.severity !== "warning" && value.severity !== "error") return false;
   if (value.workspace !== undefined && !isWorkspaceRef(value.workspace)) return false;
-  if (value.dockTab !== undefined && !isString(value.dockTab)) return false;
+  if (value.viewId !== undefined && !isString(value.viewId)) return false;
   if (value.tag !== undefined && !isString(value.tag)) return false;
   return true;
 }

@@ -67,6 +67,7 @@ describe("reading the stored document", () => {
       minVersion: 1,
       scrollback: 200_000,
       dockMode: "floating",
+      defaultYolo: true,
     });
     const first = managerOver({
       loadSettings: vi.fn<() => Promise<string | null>>(() => Promise.resolve(old)),
@@ -75,17 +76,18 @@ describe("reading the stored document", () => {
     expect(first.manager.get()).toEqual({
       ...DEFAULT_SETTINGS,
       scrollback: 100_000,
-      dockMode: "floating",
+      defaultYolo: true,
     });
     expect(first.ports.saveSettings).not.toHaveBeenCalled();
 
     first.manager.update({ scrollback: 10_000 });
     await first.manager.flush();
     const saved = savedBy(first.ports.saveSettings.mock.calls)[0];
+    expect(saved).not.toHaveProperty("dockMode");
     expect(saved).toMatchObject({
       version: SETTINGS_VERSION,
       scrollback: 10_000,
-      dockMode: "floating",
+      defaultYolo: true,
     });
 
     const second = managerOver({
@@ -95,7 +97,7 @@ describe("reading the stored document", () => {
     });
     await second.manager.init();
     expect(second.manager.get()?.scrollback).toBe(10_000);
-    second.manager.update({ dockMode: "docked" });
+    second.manager.update({ defaultYolo: false });
     await second.manager.flush();
     expect(savedBy(second.ports.saveSettings.mock.calls)[0].scrollback).toBe(10_000);
   });
@@ -186,11 +188,11 @@ describe("writing", () => {
     const { manager, ports } = managerOver();
     await manager.init();
 
-    manager.update({ dockMode: "floating" });
-    expect(manager.get()?.dockMode).toBe("floating");
+    manager.update({ suspendedAgentPlacement: "tray" });
+    expect(manager.get()?.suspendedAgentPlacement).toBe("tray");
     await manager.flush();
     expect(savedBy(ports.saveSettings.mock.calls)).toEqual([
-      { version: SETTINGS_VERSION, minVersion: 1, dockMode: "floating" },
+      { version: SETTINGS_VERSION, minVersion: 1, suspendedAgentPlacement: "tray" },
     ]);
   });
 

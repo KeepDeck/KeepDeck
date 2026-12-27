@@ -405,7 +405,7 @@ describe("createVoiceController", () => {
       await controller.cancel();
     }
     expect(host.notifications).toEqual([
-      { title: "Microphone not connected", body: undefined, severity: "warning", tag: "mic-missing", dockTab: "voice" },
+      { title: "Microphone not connected", body: undefined, severity: "warning", tag: "mic-missing", viewId: "voice" },
     ]);
     expect(controller.snapshot().history.filter((e) => e.text === "Microphone not connected").length).toBeGreaterThan(0);
   });

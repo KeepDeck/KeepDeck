@@ -102,7 +102,6 @@ fn chrome(gap: f64, top: f64, right: f64, bottom: f64, left: f64) -> Chrome {
         header: 28.0,
         border: 1.0,
         tray_row: 30.0,
-        dock: 341.0,
         strip: 58.0,
         bar: 30.0,
     }
@@ -477,12 +476,7 @@ fn each_tile_at_an_area_holds_the_cells_the_tile_door_sizes_it_by() {
                 pane: tile.pane,
                 members: ask.members.clone(),
                 view: ask.view.clone(),
-                stage: Some(StageMeasure {
-                    area,
-                    n: Some(1),
-                    dock: false,
-                }),
-                dock: false,
+                stage: Some(StageMeasure { area, n: Some(1) }),
             };
             assert_eq!(
                 first_size(&door, Some(1), &state),

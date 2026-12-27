@@ -64,7 +64,7 @@ describe("useStageFrame", () => {
     // A divider's gesture over doors of its own, on a stage measured: its
     // track and frames answered at once.
     const measure = createStageMeasure();
-    measure.set({ area: { width: 1200, height: 800 }, n: null, dock: false });
+    measure.set({ area: { width: 1200, height: 800 }, n: null });
     gesture = createStageGesture({ track: trackDoor().door, frame: frameDoor().door, zones: zonesDoor().door, stage: { shape: () => new Promise(() => {}) }, measure });
     await flush();
   });

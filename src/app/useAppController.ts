@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -12,6 +13,8 @@ import { useArrangementSnapshot } from "./useArrangementSnapshot";
 import type { AppRuntime } from "./runtime";
 import { useAppCloseFlow, useApplicationUiBinding } from "./useApplicationUi";
 import { useContributions, useInstalledPlugins, unavailableAgentReasons } from "../plugins";
+import { dockCloseFailure, type DockControls } from "../presentation/dock";
+import { useDockRequest, useDockWindow } from "./useDockWindow";
 import { useDeck } from "./useDeck";
 import { useDragDrop } from "./useDragDrop";
 import { useGitHead } from "./useGitHead";
@@ -35,7 +38,7 @@ import { useSettings } from "./useSettings";
 import { useSpawnContext } from "./useSpawnContext";
 import { suspendResultText } from "../presentation/suspendWords";
 import { useUpdate } from "./useUpdate";
-import { buildDockTabs } from "../components/dock/useDockTabs";
+import { toWorkspaceSnapshot } from "./pluginSnapshots";
 import { DEFAULT_SETTINGS } from "../domain/settings";
 import { artifactsDoorOpen } from "./artifacts/door";
 import { tasksDoorsOf } from "./tasks/tasksDoors";
@@ -56,15 +59,13 @@ import type { SessionRecord } from "../domain/journal";
 import type { AppInfo } from "../ipc/app";
 import { previewIntent } from "../ipc/lifecycle";
 import { readAppInfo } from "./appInfo";
-import { layering, statsDeepLinkOnScreen, tasksBoardOnScreen } from "../presentation/layering";
+import { type DockDisplay, layering, statsDeepLinkOnScreen, tasksBoardOnScreen } from "../presentation/layering";
 import type { ShapeAsk } from "../presentation/stage/afterShape";
-import { dockFactsOf, dockShown } from "../presentation/stage/dockColumn";
 import { maximizeHotkeyTarget, paneHotkeyTarget } from "../presentation/stage/hotkeyTargets";
 import { paneInFront, resolveSelectedPaneId } from "../presentation/stage/onStage";
-import { anyOverlayCovers, subscribeOverlayCover } from "./overlayCover";
+import { overlayOwners, subscribeOverlayCover } from "./overlayCover";
 import { log } from "../ipc/log";
 import { pluginCrashes, subscribePluginCrashes } from "./pluginHealth";
-import { usePluginSurfaces } from "./usePluginSurfaces";
 import { addTeamDoorOpen, bellDoorOpen, dockDoorOpen, memberDoor } from "./doors";
 import { BAR_WORDS, type BarLevel } from "../presentation/barView";
 import { agentMark, type MarkOf } from "../presentation/agentMark";
@@ -215,40 +216,34 @@ export function useAppController(runtime: AppRuntime) {
     requestDisbandTeam: closeFlow.requestDisbandTeam,
     setCreating,
   });
-  const pluginDockTabs = useContributions(pluginRegistries.dockTabs);
+  const pluginDockTabs = useContributions(pluginRegistries.views);
   const pluginTopBarActions = useContributions(pluginRegistries.topBarActions);
   const crashes = useSyncExternalStore(subscribePluginCrashes, pluginCrashes);
-  const pluginSurfaces = usePluginSurfaces();
   // A plugin's full-window peek, by the plugin's own word (`ui.setOverlayCovers`).
-  const overlayCovers = useSyncExternalStore(subscribeOverlayCover, anyOverlayCovers);
+  const covers = useSyncExternalStore(subscribeOverlayCover, overlayOwners);
   const focusDroppedPane = (paneId: string) =>
     deck.selectPane(deck.activeId, paneId);
   useDragDrop(focusDroppedPane);
   usePaneDrag(focusDroppedPane);
   const active = findWorkspace(deck.workspaces, deck.activeId) ?? null;
   const activeView = deck.viewOf(deck.activeId);
-  // The active workspace's dock, read as whoever asks of a workspace's
-  // dock reads it (`dockFactsOf`): its tabs are the ones plugins
-  // contribute.
-  const dockFacts = dockFactsOf(activeView, pluginDockTabs.length, settings);
-  const dockOpen = dockFacts.open;
+  const dockWindow = useDockWindow(pluginDockTabs.length ? active?.instance : undefined, covers.length > 0,
+    (empty) => {
+      const failure = dockCloseFailure(empty);
+      pushAlert(failure.title, failure.message);
+    });
+  const dockRequest = useDockRequest(runtime.plugins, dockWindow, active?.instance, runtime.application.selectWorkspace);
   const showForm = presence.formOpen;
   // Resolved over the stage's slice: a highlight is only ever on a pane of
   // the open team.
   const selectedPaneId =
     (active && resolveSelectedPaneId(stagePanes(active, activeView), activeView)) ?? null;
-  const dockTabs = buildDockTabs({
-    host: pluginSurfaces,
-    logger: runtime.logger,
-    contributions: pluginDockTabs,
-    crashes,
-    workspace: active,
-    selectedPaneId,
-    open: dockOpen,
-  });
-  // How the active workspace's dock is drawn — beside the stage, over it, or
-  // not at all — for the render and for `layering` alike.
-  const dock = dockShown(dockFacts);
+  const [dock, setDock] = useState<DockDisplay>("hidden");
+  const owner = runtime.plugins.pluginViews;
+  useLayoutEffect(() => {
+    if (!active) owner.present(null);
+  }, [active, owner]);
+  const tools = useRef<DockControls>(null);
   const activeCount = active?.panes.length ?? 0;
   // The team in front of the person, or none at the team cards.
   const openTeam = active ? openTeamOf(active, activeView) : undefined;
@@ -264,8 +259,18 @@ export function useAppController(runtime: AppRuntime) {
     statsTab: modal.statsTab,
     tasksOpen: modal.tasksOpen,
     dock,
-    overlayCovers,
+    overlayOwners: covers,
   });
+  const dockTabs = useMemo(() => active && ({
+    owner,
+    previewOwner: windows.previewOwner,
+    contributions: pluginDockTabs,
+    onOpenPreview: dockWindow.requestPreview,
+    crashes,
+    instance: active.instance,
+    snapshot: () => toWorkspaceSnapshot(active),
+    selectedPaneId,
+  }), [owner, windows.previewOwner, active, pluginDockTabs, dockWindow.requestPreview, crashes, selectedPaneId]);
   const goTo = useGoTo({ deck, openTeamId: openTeam?.id ?? null, markOf, modal, blocked: windows.modal, doors: runtime.application, pushAlert });
   // The one door to another member, for the bar, ⌘T and the cards alike.
   const openMemberDoor = (ws: Workspace, teamId: string) =>
@@ -343,6 +348,8 @@ export function useAppController(runtime: AppRuntime) {
       runtime.application.showPane(row.wsId, row.paneId),
   };
   useMenuHotkeys({
+    toggleTools: () => tools.current?.shortcut(),
+    toggleToolsPin: () => tools.current?.pin(),
     openTasks: tasksDoors.open,
     newWorkspace: () => {
       if (windows.modal) return;
@@ -565,9 +572,12 @@ export function useAppController(runtime: AppRuntime) {
     },
     deck,
     dismissAlert,
-    dock,
-    dockOpen,
+    setDock,
+    dockBlocked: windows.modal,
+    dockWindow,
     dockTabs,
+    tools,
+    dockRequest,
     error,
     failedPanes,
     frozen,
@@ -610,13 +620,9 @@ export function useAppController(runtime: AppRuntime) {
     openArtifacts: artifactsDoorOpen(settings)
       ? () => void modal.openArtifacts()
       : null,
-    dockControl:
-      dockDoorOpen(pluginDockTabs.length)
-        ? {
-            open: dockOpen,
-            onToggle: () => active && deck.toggleDock(active.id),
-          }
-        : null,
+    dockControl: active && dockDoorOpen(pluginDockTabs.length)
+      ? { open: dock !== "hidden", onToggle: () => tools.current?.toggle() }
+      : null,
     closeArtifacts: modal.closeArtifacts,
     /** The Tasks door, gated like the artifacts one: null while the
      * feature is off, so the bar shows no way into a refusal. */

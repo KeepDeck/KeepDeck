@@ -27,7 +27,7 @@ import {
   takeOpenRequest,
 } from "./openRequests";
 import { baseName, parentDir } from "./domain/tree";
-import { FilesTab } from "./components/FilesTab";
+import { createFilesView } from "./components/FilesTab";
 import { FilesOverlay } from "./components/FilesOverlay";
 
 /** The settings key behind "Open terminal file links in KeepDeck". */
@@ -79,7 +79,12 @@ function peekOpener(ctx: PeekPorts): FileOpenHandler {
 
 export async function registerFiles(ctx: FilesPorts): Promise<void> {
   setRuntime(ctx);
-  ctx.ui.registerDockTab({ id: "files", label: "Files", Component: FilesTab });
+  ctx.ui.registerView({
+    id: "files",
+    label: "Files",
+    detachable: true,
+    create: (initial, host) => createFilesView(initial, ctx, host?.onOpenPreview),
+  });
   // The viewer is a RESIDENT overlay, not part of the tab: the tree's own
   // opens need it with the dock in any state, and terminal links need it
   // with the dock closed. Registered unconditionally — it renders nothing

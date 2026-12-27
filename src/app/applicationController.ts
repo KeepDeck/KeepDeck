@@ -16,7 +16,7 @@ import type { SkillsLibrary } from "./skillsLibrary";
 import { openArtifactFromNotification } from "./artifacts/entryPoints";
 import {
   settingsSectionForNotification,
-  shouldRevealPluginDock,
+  followPluginNotification,
   workspaceForNotification,
 } from "./notificationNavigation";
 import type { AgentOrchestrator } from "./agentOrchestrator";
@@ -31,10 +31,10 @@ import type { StageActions } from "./stageActions";
 import { typeIntoPane, type PaneTook } from "./typeIntoPane";
 
 /** The plugin side the controller drives: the one bootstrap at start, and
- * a plugin's dock tab revealed for its notification. */
+ * a plugin's view revealed for its notification. */
 export type ApplicationPlugins = Pick<
   ReturnType<typeof createPluginManager>,
-  "bootstrapPlugins" | "revealPluginDockTab"
+  "bootstrapPlugins" | "revealPluginView"
 >;
 /** The landings the controller and its commands go through. */
 export type ApplicationOrchestrator = Pick<
@@ -251,22 +251,9 @@ export function createApplicationController({
       }
       case "plugin": {
         const source = notification.source;
-        let preciseTargetResolved = true;
-        if (source.workspace !== undefined) {
-          const target = workspaceForNotification(
-            deck.getSnapshot().workspaces,
-            source.workspace,
-          );
-          if (target) selectWorkspace(target.id);
-          else preciseTargetResolved = false;
-        }
-        if (shouldRevealPluginDock(source, preciseTargetResolved)) {
-          preciseTargetResolved =
-            plugins.revealPluginDockTab(
-              source.pluginId,
-              source.dockTab,
-            ) && preciseTargetResolved;
-        }
+        const preciseTargetResolved = followPluginNotification(
+          source, deck.getSnapshot(), plugins.revealPluginView, selectWorkspace,
+        );
         const section = settingsSectionForNotification(
           source,
           preciseTargetResolved,

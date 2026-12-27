@@ -1,9 +1,11 @@
+import type { WorkspaceRef } from "../domain/workspaceInstance";
+import { createPluginViews, type ViewRegistration } from "./pluginViews";
 import { historyStores } from "./historyStores";
 import { invoke } from "@tauri-apps/api/core";
 import { execRunOnce } from "../ipc/exec";
 import { pluginRpcRequest, pluginRpcStop } from "../ipc/rpc";
 import { pluginsSqliteQuery } from "../ipc/history";
-import { workspaceDirectories } from "../domain/deck";
+import { findWorkspaceByRef, workspaceDirectories } from "../domain/deck";
 import {
   pluginsFsWriteAppend,
   pluginsFsWriteCopy,
@@ -22,6 +24,7 @@ import {
   declaredAgentBins,
   mergeSectionValues,
   readManifest,
+  satisfiesApiFloor,
   type DownloadRequest,
   type DownloadTarget,
   type Disposable,
@@ -105,7 +108,7 @@ import {
   setOverlayVisibility,
 } from "./overlayVisibility";
 import { clearOverlayCover, setOverlayCover } from "./overlayCover";
-import { clearPluginCrashes } from "./pluginHealth";
+import { clearPluginCrashes, pluginCrashes } from "./pluginHealth";
 import type { DownloadManager } from "./downloadManager";
 import {
   applyBuiltinDownloadMigrations,
@@ -124,7 +127,7 @@ import {
  */
 
 export interface DeckUiAccess {
-  revealDockTab(tabId: string): void;
+  reveal(workspace: WorkspaceRef, registration: ViewRegistration): void;
 }
 
 /** Build a path-watch fan-out over one backend watcher family. Each call owns
@@ -270,8 +273,15 @@ export function createPluginManager(
     setPluginSlot: () => {},
   };
 
+  const pluginViews = createPluginViews(
+    pluginRegistries.views,
+    (instance) => deckAccess.workspaces().some((ws) => ws.instance === instance),
+    (id, message) => loggerFor(id).error(message),
+  );
+
   function wireDeckAccess(access: DeckAccess): void {
     deckAccess = access;
+    pluginViews.removeStale();
   }
 
   // The indirection keeps KV instances valid across re-wires.
@@ -291,21 +301,25 @@ export function createPluginManager(
   /** The deck's UI actions, late-bound like `DeckAccess` but a SEPARATE port:
    * the KV factories consume DeckAccess as a storage port and must not be
    * handed UI powers they never use. */
-  let deckUi: DeckUiAccess = { revealDockTab: () => {} };
+  let deckUi: DeckUiAccess | null = null;
 
-  function wireDeckUi(ui: DeckUiAccess): void {
+  function wireDeckUi(ui: DeckUiAccess): () => void {
     deckUi = ui;
+    return () => { if (deckUi === ui) deckUi = null; };
   }
 
-  function revealPluginDockTab(pluginId: string, entryId: string): boolean {
-    const registered = pluginRegistries.dockTabs
-      .list()
-      .some(
-        (contribution) =>
-          contribution.pluginId === pluginId && contribution.entry.id === entryId,
-      );
-    if (!registered) return false;
-    deckUi.revealDockTab(`${pluginId}:${entryId}`);
+  function canReveal(workspace: WorkspaceRef, registration: ViewRegistration): boolean {
+    const target = findWorkspaceByRef(deckAccess.workspaces(), workspace);
+    return !!target && !target.archived && pluginRegistries.views.list().includes(registration) &&
+      !pluginViews.stateFor(registration, target.instance, pluginCrashes()).failed;
+  }
+
+  function revealPluginView(workspace: WorkspaceRef, pluginId: string, viewId: string): boolean {
+    const registration = pluginRegistries.views.list().find(
+      (c) => c.pluginId === pluginId && c.entry.id === viewId,
+    );
+    if (!deckUi || !registration || !canReveal(workspace, registration)) return false;
+    deckUi.reveal({ id: workspace.id, instance: workspace.instance }, registration);
     return true;
   }
 
@@ -334,7 +348,7 @@ export function createPluginManager(
   /** The plugins' own processes. A terminal a plugin keeps goes with the
    * workspace it was started in, whatever the plugin does, once the
    * lifecycle forgets that workspace (`releasePluginTerminals`). */
-  const pluginSessions = createPluginSessions({ ...launches, open: openSession });
+  const pluginSessions = createPluginSessions({ ...launches, open: openSession }, pluginViews.releaseTerminal);
   const paneSelected = channel<{
     workspace: PluginWorkspaceRef;
     paneId: string | null;
@@ -344,8 +358,10 @@ export function createPluginManager(
   /** Fired by the app-owned deck bridge — not exported to
    * plugins; they subscribe through their context, which tracks disposal. */
   const pluginDeckEvents = {
-    emitWorkspaceClosed: (e: { workspace: PluginWorkspaceRef }) =>
-      workspaceClosed.emit(e),
+    emitWorkspaceClosed: (e: { workspace: PluginWorkspaceRef }) => {
+      pluginViews.removeStale();
+      workspaceClosed.emit(e);
+    },
     emitPaneSelected: (e: {
       workspace: PluginWorkspaceRef;
       paneId: string | null;
@@ -563,45 +579,47 @@ export function createPluginManager(
           commandRegistry,
           loggerFor(manifest.id),
         ),
-      resources: (manifest, source) => ({
-        async path(relative: string) {
-          // Plain /-separated segments only — a resource name, not a path
-          // expression. (The dev candidate's own ../ prefix is OURS, below.)
-          const segments = relative.split("/");
-          if (
-            segments.some((seg) => seg === "" || seg === "." || seg === "..") ||
-            relative.startsWith("/")
-          ) {
-            loggerFor(manifest.id).warn(
-              `resources.path: rejected "${relative}"`,
-            );
-            return null;
-          }
-          if (source === "external") {
-            // Resolved inside the plugin's install folder (dev folders in
-            // place; archive entries materialized to disk) with the same
-            // source resolution as its file serving.
-            return invoke<string | null>("plugin_external_resource_path", {
-              id: manifest.id,
-              relative,
+      resources: (manifest, source) => {
+        const generation = externalPlugins.get(manifest.id)?.generation;
+        return {
+          async path(relative: string) {
+            // Plain /-separated segments only — a resource name, not a path
+            // expression. (The dev candidate's own ../ prefix is OURS, below.)
+            const segments = relative.split("/");
+            if (
+              segments.some((seg) => seg === "" || seg === "." || seg === "..") ||
+              relative.startsWith("/")
+            ) {
+              loggerFor(manifest.id).warn(
+                `resources.path: rejected "${relative}"`,
+              );
+              return null;
+            }
+            if (source === "external") {
+              if (!generation) return null;
+              return invoke<string | null>("plugin_external_resource_path", {
+                id: manifest.id,
+                generation,
+                relative,
+              }).catch(() => null);
+            }
+            // Built-in: the built plugin dirs ship as real files under the
+            // app's Resource dir — in a bundle AND in dev (tauri copies the
+            // configured resources next to the debug binary at dev start, so
+            // this path resolves identically in both modes; a dev copy is a
+            // snapshot of dist/, refreshed by `pnpm build`).
+            return invoke<string | null>("plugin_resource_path", {
+              path: `plugins/${manifest.id}/resources/${relative}`,
             }).catch(() => null);
-          }
-          // Built-in: the built plugin dirs ship as real files under the
-          // app's Resource dir — in a bundle AND in dev (tauri copies the
-          // configured resources next to the debug binary at dev start, so
-          // this path resolves identically in both modes; a dev copy is a
-          // snapshot of dist/, refreshed by `pnpm build`).
-          return invoke<string | null>("plugin_resource_path", {
-            path: `plugins/${manifest.id}/resources/${relative}`,
-          }).catch(() => null);
-        },
-      }),
+          },
+        };
+      },
       terminalView: (pluginId) => pluginTerminalView(pluginId, pluginSessions.terminalOf),
       ui: {
         setOverlayVisible: (pluginId, entryId, visible) =>
           setOverlayVisibility(`${pluginId}:${entryId}`, visible),
         setOverlayCovers: (pluginId, entryId, covers) =>
-          setOverlayCover(`${pluginId}:${entryId}`, covers),
+          setOverlayCover(pluginId, entryId, covers),
       },
       notifications: (manifest, source) =>
         createPluginNotifyPort(manifest, {
@@ -618,7 +636,7 @@ export function createPluginManager(
               source: pluginNotificationSource(
                 composed.source.pluginId,
                 delivery.workspace,
-                composed.source.dockTab,
+                composed.source.viewId,
               ),
             });
           },
@@ -780,7 +798,7 @@ export function createPluginManager(
    * in lockstep with what's installed as external. */
   const externalPlugins = new Map<
     string,
-    { manifest: PluginManifest; dev: boolean; sig: string }
+    { manifest: PluginManifest; dev: boolean; generation: string }
   >();
 
   /** External-plugin facts the settings UI needs: whether an id is external
@@ -788,9 +806,9 @@ export function createPluginManager(
    * badge). `undefined` for a built-in. */
   function externalPluginInfo(
     pluginId: string,
-  ): { dev: boolean; permissions: ResolvedPermissions } | undefined {
+  ): { dev: boolean; generation: string; permissions: ResolvedPermissions } | undefined {
     const entry = externalPlugins.get(pluginId);
-    return entry ? { dev: entry.dev, permissions: permissionsOf(pluginId) } : undefined;
+    return entry ? { dev: entry.dev, generation: entry.generation, permissions: permissionsOf(pluginId) } : undefined;
   }
 
   const grants = createPluginGrants({
@@ -883,11 +901,16 @@ export function createPluginManager(
       // default policy before the file was read.
       await initSettings();
       const builtins = await discovery;
+      const compatible = builtins.filter(({ manifest }) => satisfiesApiFloor(manifest.minApiVersion));
       // Resolve identity before activation. A missing binary does not
       // revoke its old history or make the remaining client a new store.
-      stores = historyStores(builtins.flatMap(({ manifest }) => manifest.contributes.agents ?? []));
+      stores = historyStores(compatible.flatMap(({ manifest }) => manifest.contributes.agents ?? []));
       for (const install of builtins) {
         builtinCategories.set(install.manifest.id, install.manifest.category);
+        if (!satisfiesApiFloor(install.manifest.minApiVersion)) {
+          pluginHost.install(install, "builtin");
+          continue;
+        }
         await applyBuiltinDownloadMigrations(
           install.manifest,
           loggerFor(install.manifest.id),
@@ -915,65 +938,55 @@ export function createPluginManager(
     return boot;
   }
 
-  /**
-   * Re-read the plugins folder and reconcile the installed external plugins to
-   * what's on disk — the manual "Rescan" (KeepDeck does not watch the folder,
-   * by decision). A container that appeared installs (disabled until consent, or
-   * activating if already consented); one that vanished is uninstalled (its
-   * realms and sessions die, its stored data survives); one whose manifest
-   * changed reloads (new code, and new capabilities re-gate consent). Unchanged
-   * plugins keep their CODE untouched — but the gesture then re-detects agent
-   * binaries and re-activates anyway: `unavailable` plugins whose CLI just
-   * appeared recover, and `failed` plugins retry (Rescan is the manual retry
-   * gesture, same as disable→re-enable). Live active/disabled plugins are
-   * untouched (`activate` no-ops on them). Built-ins are untouched.
-   */
-  async function rescanPlugins(): Promise<void> {
-    await syncExternalPlugins();
-    // Always re-detect and re-activate, even when the folder didn't change —
-    // gating this on a folder diff would leave a built-in agent plugin stuck
-    // `unavailable` (CLI missing at boot, installed since) with no feedback.
-    await detectInstalledBins();
-    await pluginHost.activateAll();
+  // Boot, rescan and restart share one source selection. A late scan cannot
+  // publish an obsolete grant after the next generation has been installed.
+  let pendingScan = Promise.resolve();
+  function rescanPlugins(restart?: string): Promise<void> {
+    const run = pendingScan.then(async () => {
+      await bootstrapPlugins();
+      if (!await syncExternalPlugins(restart)) return;
+      if (restart !== undefined) {
+        const selected = externalPlugins.get(restart);
+        if (!selected) return;
+        if (satisfiesApiFloor(selected.manifest.minApiVersion)) {
+          await agentBins.detect(declaredAgentBins(selected.manifest));
+        }
+        await pluginHost.activate(restart);
+        return;
+      }
+      await detectInstalledBins();
+      await pluginHost.activateAll();
+    });
+    pendingScan = run.catch(() => {});
+    return run;
   }
 
-  /** Restart one installed plugin (Settings → a plugin's page, or the failure
-   * panel). External plugins reload their code; built-ins restart their state.
-   * Crash reports clear FIRST: the restarted plugin starts visibly clean, and
-   * a crash during the restart itself reports fresh. */
   async function restartPlugin(pluginId: string): Promise<void> {
+    if (externalPlugins.has(pluginId)) return rescanPlugins(pluginId);
     clearPluginCrashes(pluginId);
     clearOverlayVisibility(pluginId);
     await pluginHost.restart(pluginId);
   }
 
-  /**
-   * Reconcile installed external plugins to the scan by DIFF — uninstall the
-   * gone, install the new, reload only those whose manifest changed, and touch
-   * nothing else. Idempotent; both boot and Rescan call it.
-   *
-   * A dev plugin whose CODE changed but whose manifest didn't is deliberately
-   * not reloaded here (the signature is the manifest) — use its Restart for
-   * that; a folder rescan shouldn't restart every dev plugin on every click.
-   */
-  async function syncExternalPlugins(): Promise<void> {
+  async function syncExternalPlugins(restart?: string): Promise<boolean> {
     let records: Awaited<ReturnType<typeof scanPlugins>>;
     try {
-      records = await scanPlugins();
+      records = await scanPlugins([...builtinCategories.keys()], restart);
     } catch (e) {
       log.warn("web:plugins", `plugin scan failed: ${errorMessage(e)}`);
-      return;
+      return false;
     }
 
-    // What's on disk now, first-id-wins (dev over archive is the scan's order).
+    // Same-priority conflicts were removed by the native scan.
     const scanned = new Map<
       string,
-      { manifest: PluginManifest; dev: boolean; sig: string }
+      { manifest: PluginManifest; dev: boolean; generation: string }
     >();
     for (const record of records) {
       const manifest = validate(record.dirName, safeJson(record.manifestJson));
-      if (!manifest || scanned.has(manifest.id)) continue;
-      if (hasBuiltinOnlyDownloadMigrations(manifest)) {
+      if (!manifest || builtinCategories.has(manifest.id) || !record.generation) continue;
+      if (restart !== undefined && manifest.id !== restart) continue;
+      if (satisfiesApiFloor(manifest.minApiVersion) && hasBuiltinOnlyDownloadMigrations(manifest)) {
         loggerFor(manifest.id).error(
           "legacyDownloads migrations are reserved for bundled plugins",
         );
@@ -982,40 +995,43 @@ export function createPluginManager(
       scanned.set(manifest.id, {
         manifest,
         dev: record.source === "dev",
-        sig: JSON.stringify(manifest),
+        generation: record.generation,
       });
     }
 
-    // Gone: installed external ids no longer on disk. Their runtime residue
-    // (crash reports, overlay visibility) goes with them — a later reinstall
-    // under the same id must start clean.
     for (const id of [...externalPlugins.keys()]) {
-      if (!scanned.has(id)) {
-        externalPlugins.delete(id);
-        await grants.drop(id);
-        await pluginHost.uninstall(id);
-        clearPluginCrashes(id);
-        clearOverlayVisibility(id);
-      }
+      if ((restart !== undefined && id !== restart) || scanned.has(id)) continue;
+      await pluginHost.uninstall(id);
+      externalPlugins.delete(id);
+      await grants.drop(id);
+      clearRuntime(id);
     }
 
-    // New or changed: install fresh, reload on a manifest change, skip unchanged.
     for (const [id, next] of scanned) {
       const current = externalPlugins.get(id);
-      if (current && current.sig === next.sig) continue; // unchanged — leave it
-      if (current) await pluginHost.uninstall(id); // changed — reload its code
-      externalPlugins.set(id, next);
-      pluginHost.install(
-        await grants.prepare(
-          {
-            manifest: next.manifest,
-            load: async () => makeExternalPlugin(next.manifest),
-          },
-          "external",
-        ),
-        "external",
-      );
+      if (restart !== id && current?.generation === next.generation) continue;
+      await pluginHost.replaceExternal(id, async () => {
+        if (current) {
+          clearRuntime(id);
+          if (grants.resolved(id)) await grants.drop(id);
+        }
+        externalPlugins.set(id, next);
+        const install = {
+          manifest: next.manifest,
+          load: async () => makeExternalPlugin(next.manifest, next.generation),
+        };
+        return satisfiesApiFloor(next.manifest.minApiVersion)
+          ? grants.prepare(install, "external")
+          : install;
+      });
     }
+    return true;
+  }
+
+  function clearRuntime(id: string) {
+    clearPluginCrashes(id);
+    clearOverlayVisibility(id);
+    clearOverlayCover(id);
   }
 
   function safeJson(text: string): unknown {
@@ -1109,7 +1125,12 @@ export function createPluginManager(
   }
 
   function validate(source: string, raw: unknown): PluginManifest | null {
-    const result = readManifest(raw);
+    // An older schema may contain fields this reader no longer knows.
+    // Read its identity for diagnostics without trusting any declarations.
+    const result = readManifest(isJsonRecord(raw) && !satisfiesApiFloor(raw.minApiVersion)
+      ? { id: raw.id, name: raw.name, version: raw.version, minApiVersion: raw.minApiVersion,
+          category: raw.category, capabilities: [], contributes: {} }
+      : raw);
     if (result.ok) return result.manifest;
     log.error(
       "web:plugins",
@@ -1134,10 +1155,12 @@ export function createPluginManager(
 
   return {
     pluginRegistries,
+    pluginViews,
     historyStores: () => stores,
     wireDeckAccess,
     wireDeckUi,
-    revealPluginDockTab,
+    revealPluginView,
+    canReveal,
     pluginDeckEvents,
     /** Let go of every terminal a plugin kept in a workspace the lifecycle
      * forgot — the plugins' owner of the machine's commands carries it. */

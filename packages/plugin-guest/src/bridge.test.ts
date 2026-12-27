@@ -68,7 +68,6 @@ describe("external plugin bridge", () => {
   it("activates over the handshake and lands every registration in the host", async () => {
     const plugin: KeepDeckPlugin = {
       activate(ctx) {
-        ctx.ui.registerDockTab({ id: "tab", label: "Tab", iframe: "ui/panel.html" });
         ctx.ui.registerTopBarAction({ id: "bar", title: "Bar", run: () => {} });
         ctx.ui.registerPaneAction({ id: "pane", title: "Pane", run: () => {} });
         ctx.settings.registerSection({ label: "Sec", fields: [] });
@@ -84,9 +83,6 @@ describe("external plugin bridge", () => {
 
     await bridge.activated;
 
-    expect(host.dockTabs).toEqual([
-      { id: "tab", label: "Tab", iframe: "ui/panel.html" },
-    ]);
     expect(host.topBarActions.map((a) => ({ id: a.id, title: a.title }))).toEqual([
       { id: "bar", title: "Bar" },
     ]);
@@ -99,16 +95,16 @@ describe("external plugin bridge", () => {
     ]);
   });
 
-  it("reports `failed` when activation registers a Component dock tab", async () => {
+  it("reports `failed` when a guest attempts a second view registration", async () => {
     const plugin: KeepDeckPlugin = {
       activate(ctx) {
-        ctx.ui.registerDockTab({ id: "t", label: "T", Component: () => null });
+        ctx.ui.registerView({ id: "t", label: "T", create() { throw new Error("unreachable"); } });
       },
     };
     const { host, bridge } = wire(plugin);
 
-    await expect(bridge.activated).rejects.toThrow(/iframe/);
-    expect(host.dockTabs).toHaveLength(0);
+    await expect(bridge.activated).rejects.toThrow("contributes.views");
+    expect(host.views).toHaveLength(0);
   });
 
   it("round-trips storage values with nesting intact, at both scopes", async () => {

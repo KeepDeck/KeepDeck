@@ -301,8 +301,10 @@ export {
   type SkillFileRename,
 } from "./skill.ts";
 export type {
-  DockTabContribution,
-  DockTabProps,
+  ViewContribution,
+  ViewFacts,
+  ViewInstance,
+  VisibleView,
   OverlayContribution,
   PaneActionContribution,
   PluginUi,

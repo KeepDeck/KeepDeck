@@ -1,74 +1,60 @@
-import { useEffect, useRef, useState } from "react";
-import type { DockTabProps } from "@keepdeck/plugin-api";
+import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import type { ViewInstance, VisibleView } from "@keepdeck/plugin-api";
+import type { FilesPorts } from "../runtime";
 import { Dropdown } from "@keepdeck/ui-kit/Dropdown";
 import { RefreshIcon } from "@keepdeck/ui-kit/icons";
-import { shortPath } from "@keepdeck/ui-kit/paths";
-import { useRootSelection } from "@keepdeck/ui-kit/useRootSelection";
 import { useWarmHighlighter } from "@keepdeck/code-kit";
-import { useFileTree } from "./useFileTree";
+import { createFileTree, type FileTree } from "../fileTree";
 import { requestOpen } from "../openRequests";
 import { loadedFiles, visibleRows, type TreeNode } from "../domain/tree";
 import { navigate, type ArrowKey } from "../domain/navigate";
 import { rowsPerPage } from "../presentation/treeLayout";
 import { TreeView } from "./TreeView";
 
-/**
- * The Files tab: a lazy tree of the chosen root — the NAVIGATOR half; the
- * peek itself lives in the resident `FilesOverlay` (a 340px rail can't read
- * code, and the viewer must outlive the dock), reached through the shared
- * open-request bus. The root is a pane's worktree or the workspace folder,
- * defaulting to the highlighted pane's worktree — "browse what I'm looking
- * at" — and following the highlight like the Run tab's target; a manual pick
- * holds until the next pane click. Everything reads through the fs
- * capability's scope, so only the workspace and its worktrees are reachable.
- *
- * `cursor` is the keyboard-focused row; arrows move it (and expand/collapse).
- * Enter or a DOUBLE click asks the overlay to open the focused file — a
- * single click only selects the row (aim, drag, keyboard handoff); the tree
- * keeps its cursor and scroll through the whole round trip.
- */
-export function FilesTab({ workspace, selectedPaneId }: DockTabProps) {
-  // Distinct roots: each pane worktree once, the workspace folder last (a
-  // pane attached to the main repo can't duplicate it).
-  const targets = [
-    ...[
-      ...new Map(
-        workspace.panes
-          .flatMap((pane) =>
-            pane.cwd && pane.cwd !== workspace.cwd ? [[pane.cwd, pane.branch ?? shortPath(pane.cwd)] as const] : [],
-          ),
-      ).entries(),
-    ].map(([value, label]) => ({ value, label })),
-    { value: workspace.cwd, label: "Workspace folder" },
-  ];
-  // Follows the highlighted pane, holds a hand pick, leaves a vanished root
-  // — the one rule the dock tabs share.
-  const [target, setTarget] = useRootSelection({
-    selectedPaneId,
-    panes: workspace.panes,
-    fallback: workspace.cwd,
-    roots: targets.map((option) => option.value),
-  });
+export function createFilesView(initial: VisibleView, ctx: FilesPorts, onOpenPreview?: () => void): ViewInstance {
+  const tree = createFileTree(initial, ctx);
+  return {
+    Component: function FilesView() {
+      const snapshot = useSyncExternalStore(tree.subscribe, tree.getSnapshot, tree.getSnapshot);
+      return snapshot && (
+        <FilesTab key={snapshot.state.rootPath} model={tree} snapshot={snapshot} onOpenPreview={onOpenPreview} />
+      );
+    },
+    update: tree.update,
+    dispose: tree.dispose,
+  };
+}
 
-  const { state, toggle, refresh } = useFileTree(target);
-  // The viewer opens what the tree shows: its languages compile ahead.
-  useWarmHighlighter(loadedFiles(state));
-  const [cursor, setCursor] = useState<string | null>(null);
+function FilesTab({ model, snapshot, onOpenPreview }: {
+  model: FileTree;
+  snapshot: NonNullable<ReturnType<FileTree["getSnapshot"]>>;
+  onOpenPreview?: () => void;
+}) {
+  const { state, targets, cursor, goTo, interactive } = snapshot;
+  const target = state.rootPath;
+  const { toggle, refresh, select: setCursor, pick: setTarget } = model;
   const treeRef = useRef<HTMLDivElement>(null);
-
-  // A new root starts fresh — drop the keyboard cursor. Guarded by the
-  // PREVIOUS target, not "every invocation": StrictMode runs mount effects
-  // twice, and a reset must never fire for a mere re-invocation.
-  const prevTargetRef = useRef(target);
-  useEffect(() => {
-    if (prevTargetRef.current === target) return;
-    prevTargetRef.current = target;
-    setCursor(null);
-  }, [target]);
-
+  // A transfer can mount a new renderer while the model stays visible.
+  const [origin] = useState(() => ({ goTo, place: model.currentPlace() }));
+  useWarmHighlighter(loadedFiles(state));
   const rows = visibleRows(state);
-
-  const focusTree = () => treeRef.current?.focus();
+  const focusTree = () => {
+    const current = model.getSnapshot();
+    if (current?.interactive && current.state.rootPath === target) treeRef.current?.focus();
+  };
+  // The host can still be processing the overlay close. Only the same
+  // mounted renderer may take focus when it becomes interactive again.
+  const refocus = useRef(false);
+  useLayoutEffect(() => {
+    if (!interactive || !refocus.current) return;
+    refocus.current = false;
+    const doc = treeRef.current?.ownerDocument;
+    if (doc && (!doc.activeElement || doc.activeElement === doc.body)) treeRef.current?.focus();
+  }, [interactive]);
+  const afterPreview = () => {
+    if (model.getSnapshot()?.interactive) focusTree();
+    else refocus.current = true;
+  };
   const openDir = (path: string) => {
     setCursor(path);
     focusTree();
@@ -86,7 +72,8 @@ export function FilesTab({ workspace, selectedPaneId }: DockTabProps) {
   const openFile = (node: TreeNode) => {
     setCursor(node.path);
     focusTree();
-    requestOpen({ path: node.path, root: target, onClose: focusTree });
+    onOpenPreview?.();
+    requestOpen({ path: node.path, root: target, onClose: afterPreview });
   };
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
@@ -111,7 +98,7 @@ export function FilesTab({ workspace, selectedPaneId }: DockTabProps) {
   };
 
   return (
-    <div className="files">
+    <div className="files" inert={!interactive}>
       <div className="files__bar">
         <Dropdown
           className="files__root"
@@ -155,6 +142,8 @@ export function FilesTab({ workspace, selectedPaneId }: DockTabProps) {
           <TreeView
             rows={rows}
             cursorPath={cursor}
+            onPlace={model.onPlace}
+            goTo={origin.goTo === goTo ? origin.place : goTo}
             onToggle={openDir}
             onSelect={focusFile}
             onOpen={openFile}

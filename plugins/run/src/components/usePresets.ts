@@ -5,8 +5,8 @@ import { useWorkspaceValue } from "./useWorkspaceValue";
 
 export function usePresets(
   workspace: WorkspaceRef,
-): [RunPreset[], (next: RunPreset[]) => void] {
-  const [stored, save] = useWorkspaceValue<unknown[]>(workspace, "presets", Array.isArray);
+): [RunPreset[], (next: RunPreset[]) => void, boolean] {
+  const [stored, save, ready] = useWorkspaceValue<unknown[]>(workspace, "presets", Array.isArray);
   const presets = useMemo(() => stored?.filter(isRunPreset) ?? [], [stored]);
-  return [presets, save];
+  return [presets, save, ready];
 }

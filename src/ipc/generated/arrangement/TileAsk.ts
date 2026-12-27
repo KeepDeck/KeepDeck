@@ -5,9 +5,7 @@ import type { StageMeasure } from "./StageMeasure";
 import type { StageView } from "./StageView";
 
 /**
- * What a tile's first size is asked for: the `pane`, its `team` with its
- * `members` in the deck's order and the `view` the stage shows them in, the
- * stage as last measured, if it was (`stage`), and whether the docked
- * panel's column stands in the team's workspace (`dock`).
+ * A pane's first size uses its team's members in deck order, the team's
+ * view and the last stage measurement, if available.
  */
-export type TileAsk = { team: TeamId, pane: PaneId, members: Array<PaneId>, view: StageView, stage: StageMeasure | null, dock: boolean, };
+export type TileAsk = { team: TeamId, pane: PaneId, members: Array<PaneId>, view: StageView, stage: StageMeasure | null, };

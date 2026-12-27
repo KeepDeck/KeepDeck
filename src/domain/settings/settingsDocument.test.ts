@@ -16,9 +16,9 @@ import { restore } from "./settings.testSupport";
 
 describe("withSettings", () => {
   it("records the patched key as chosen and resolves the value", () => {
-    const doc = withSettings(defaultSettingsDocument(), { dockMode: "floating" });
-    expect(doc.chosen).toEqual({ dockMode: "floating" });
-    expect(doc.settings.dockMode).toBe("floating");
+    const doc = withSettings(defaultSettingsDocument(), { suspendedAgentPlacement: "tray" });
+    expect(doc.chosen).toEqual({ suspendedAgentPlacement: "tray" });
+    expect(doc.settings.suspendedAgentPlacement).toBe("tray");
     // Everything else still resolves to its default, and stays unchosen.
     expect(doc.settings.usageDisplay).toBe(DEFAULT_SETTINGS.usageDisplay);
     expect(serializeSettings(doc)).not.toContain("usageDisplay");
@@ -33,8 +33,8 @@ describe("withSettings", () => {
   it("accumulates decisions and never mutates its input", () => {
     const base = defaultSettingsDocument();
     const once = withSettings(base, { defaultYolo: true });
-    const twice = withSettings(once, { dockMode: "floating" });
-    expect(twice.chosen).toEqual({ defaultYolo: true, dockMode: "floating" });
+    const twice = withSettings(once, { suspendedAgentPlacement: "tray" });
+    expect(twice.chosen).toEqual({ defaultYolo: true, suspendedAgentPlacement: "tray" });
     expect(once.chosen).toEqual({ defaultYolo: true });
     expect(base.chosen).toEqual({});
   });
@@ -52,23 +52,23 @@ describe("withSettings", () => {
     // erased at the same time.
     const doc = withSettings(defaultSettingsDocument(), {
       artifacts: undefined,
-      dockMode: "floating",
+      suspendedAgentPlacement: "tray",
     });
-    expect(doc.chosen).toEqual({ dockMode: "floating" });
+    expect(doc.chosen).toEqual({ suspendedAgentPlacement: "tray" });
     expect(doc.settings.artifacts).toBe(false);
   });
 
   it("drops a key the settings table does not know", () => {
     // A wider object is a Partial<Settings> to the compiler — the way a stray
     // key reaches a patch in typed code.
-    const patch = { dockMode: "floating" as const, bogus: 1 };
+    const patch = { suspendedAgentPlacement: "tray" as const, bogus: 1 };
     const doc = withSettings(defaultSettingsDocument(), patch);
-    expect(doc.chosen).toEqual({ dockMode: "floating" });
+    expect(doc.chosen).toEqual({ suspendedAgentPlacement: "tray" });
     expect(serializeSettings(doc)).not.toContain("bogus");
   });
 
   it("the resolved settings always equal the defaults overlaid with the decisions", () => {
-    const doc = withSettings(restore('{"scrollback":20000}'), { dockMode: "floating" });
+    const doc = withSettings(restore('{"scrollback":20000}'), { suspendedAgentPlacement: "tray" });
     expect(doc.settings).toEqual({ ...DEFAULT_SETTINGS, ...doc.chosen });
   });
 });

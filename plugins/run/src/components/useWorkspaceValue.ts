@@ -8,7 +8,7 @@ export function useWorkspaceValue<T>(
   { id, instance }: WorkspaceRef,
   key: string,
   accepts: (value: unknown) => value is T,
-): [T | undefined, (next: T) => void] {
+): [T | undefined, (next: T) => void, boolean] {
   const { ctx } = useRunRuntime();
   const source = useMemo(
     () => ({ slot: ctx.storage.workspace({ id, instance }), key }),
@@ -39,5 +39,5 @@ export function useWorkspaceValue<T>(
     setStored({ source, value });
   }, [source]);
 
-  return [stored?.source === source ? stored.value : undefined, save];
+  return [stored?.source === source ? stored.value : undefined, save, stored?.source === source];
 }
