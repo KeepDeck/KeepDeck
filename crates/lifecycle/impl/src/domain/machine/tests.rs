@@ -8297,6 +8297,30 @@ fn the_starts_are_shown_once_the_handshake_brings_facts_and_an_older_snapshot_re
 }
 
 #[test]
+fn only_teams_with_a_running_member_are_shown_as_running_even_off_screen() {
+    let mut sim = Sim::starting(start_facts());
+    let running = |sim: &Sim| snapshot(&sim.state).starts.expect("shown").running_teams;
+    assert!(running(&sim).is_empty());
+    let first = sim.appear(own(1), None, Some("/wt/kd-app-1"));
+    let second = sim.appear(own(2), None, Some("/wt/kd-app-1"));
+    let slot = |op, session| Slot::Live { open: CommandId { op: OpId(op), index: 0 }, session };
+    sim.facts(|facts| {
+        facts.panes.get_mut(&PaneId(1)).unwrap().slot = slot(90, first);
+        facts.panes.get_mut(&PaneId(2)).unwrap().slot = slot(91, second);
+        facts.panes.get_mut(&PaneId(3)).unwrap().slot = Slot::Starting { open: CommandId { op: OpId(92), index: 0 } };
+    });
+    assert_eq!(running(&sim), BTreeMap::from([(team("1"), vec![PaneId(1), PaneId(2)])]));
+    sim.send(Event::SessionEnded { session: first });
+    assert_eq!(running(&sim), BTreeMap::from([(team("1"), vec![PaneId(2)])]));
+    let third = sim.appear(own(3), None, Some("/repo"));
+    sim.pane_facts(3, |pane| pane.slot = slot(92, third));
+    assert_eq!(running(&sim), BTreeMap::from([(team("1"), vec![PaneId(2)]), (team("r"), vec![PaneId(3)])]));
+    sim.send(Event::SessionEnded { session: third });
+    sim.intent(Intent::Suspend { workspace: ws(), pane: PaneId(2) });
+    assert!(running(&sim).is_empty(), "suspending the last running member hides its team before the slot clears");
+}
+
+#[test]
 fn a_pane_reads_as_reachable_by_what_takes_it_down_first_then_by_its_slot_then_by_why_it_waits() {
     // Off screen: owed nothing and empty, its workspace closed; running
     // there, running.
@@ -8439,6 +8463,21 @@ fn a_pane_held_down_shows_what_the_person_needs_to_act_on_it() {
     let (sim, _, _) = fresh_and_running();
     let shown = view(&sim, 1).expect("shown");
     assert_eq!((shown.reach, shown.permit), (AgentReach::Running, None));
+}
+
+#[test]
+fn the_last_live_slot_does_not_outvote_an_exit_or_a_lost_session_watcher() {
+    let (mut sim, _, session) = fresh_and_running();
+    sim.send(Event::SessionEnded { session: SessionId(session.0 + 1) });
+    assert_eq!(reach_of(&sim, 1), Some(AgentReach::Running));
+    sim.send(Event::SessionEnded { session });
+    assert_eq!(shown_as(&sim, 1), Some((down(AgentDown::Exited), Cause::Exited)));
+    assert_eq!(view(&sim, 1).unwrap().suspend_block, Some(start::SuspendBlock::Stopped));
+
+    let (mut sim, _, _) = fresh_and_running();
+    sim.send(Event::SessionsGone);
+    assert_eq!(reach_of(&sim, 1), Some(down(AgentDown::Unconfirmed)));
+    assert!(snapshot(&sim.state).starts.unwrap().running_teams.is_empty());
 }
 
 #[test]

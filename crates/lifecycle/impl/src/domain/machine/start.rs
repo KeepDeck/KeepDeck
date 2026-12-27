@@ -565,7 +565,7 @@ fn judge(state: &State, pane: PaneId, row: Option<&StartRow>) -> Decision {
     if let Some(cause) = row.and_then(|row| for_the_person(row, fact)) {
         return wait(cause);
     }
-    if let Some(cause) = shown(&fact.slot) {
+    if let Some(cause) = shown(state, &fact.slot) {
         return wait(cause);
     }
     if launch::pane_busy(state, &LaunchOwner::Pane { pane }) {
@@ -584,6 +584,9 @@ fn judge(state: &State, pane: PaneId, row: Option<&StartRow>) -> Decision {
 #[ts(export, export_to = "lifecycle/")]
 pub struct StartProjection {
     pub seq: u32,
+    /// Teams with a member confirmed running in this snapshot, including
+    /// workspaces off screen. Activity and previous turns have no say.
+    pub running_teams: BTreeMap<TeamId, Vec<PaneId>>,
     pub panes: BTreeMap<PaneId, StartView>,
 }
 
@@ -658,6 +661,8 @@ pub enum AgentDown {
     /// Its workspace is not on screen, and nothing runs or is owed there.
     WorkspaceClosed,
     WorkspaceArchived,
+    /// The session watcher is gone. There is no confirmed process status.
+    Unconfirmed,
     /// Its process ended.
     Exited,
     /// Its launch, or the plan for it, failed.
@@ -672,12 +677,18 @@ pub enum AgentDown {
 pub fn projection(state: &State) -> Option<StartProjection> {
     let facts = state.starts.facts.as_ref()?;
     let known: BTreeSet<PaneId> = state.world.panes.keys().chain(facts.panes.keys()).copied().collect();
+    let mut running_teams = BTreeMap::<TeamId, Vec<PaneId>>::new();
     let panes = known
         .into_iter()
         .filter(|&pane| !gone(state, facts, pane))
         .filter_map(|pane| {
             let cause = decide(state, pane).cause;
             let reach = reach(state, pane, cause)?;
+            if reach == AgentReach::Running {
+                if let Some(owner) = state.world.panes.get(&pane) {
+                    running_teams.entry(owner.team.clone()).or_default().push(pane);
+                }
+            }
             let row = state.starts.rows.get(&pane);
             let held = row.and_then(|row| match &row.stage {
                 Stage::Held { cause } => Some(cause),
@@ -710,7 +721,7 @@ pub fn projection(state: &State) -> Option<StartProjection> {
             Some((pane, view))
         })
         .collect();
-    Some(StartProjection { seq: facts.seq, panes })
+    Some(StartProjection { seq: facts.seq, running_teams, panes })
 }
 
 /// Whether the pane's agent can be reached: what the lifecycle does to it
@@ -742,13 +753,7 @@ pub(super) fn reach(state: &State, pane: PaneId, cause: Cause) -> Option<AgentRe
             StartIdle::Ready | StartIdle::Waking { .. } => {}
         }
     }
-    match fact.map(|fact| &fact.slot) {
-        Some(Slot::Live { .. }) => Some(AgentReach::Running),
-        Some(Slot::Starting { .. }) => Some(AgentReach::Starting),
-        Some(Slot::Exited { .. }) => reached(Cause::Exited),
-        Some(Slot::Failed { .. }) => reached(Cause::Failed),
-        Some(Slot::Empty) | None => reached(cause),
-    }
+    reached(fact.and_then(|fact| shown(state, &fact.slot)).unwrap_or(cause))
 }
 
 /// Whether a pane held by `cause` can be reached.
@@ -769,10 +774,10 @@ fn reached(cause: Cause) -> Option<AgentReach> {
         Cause::Exited | Cause::Occupied => down(AgentDown::Exited),
         Cause::Failed | Cause::WakeFailed | Cause::PutBackRefused | Cause::PlanFailed | Cause::Choose => down(AgentDown::FailedToStart),
         Cause::Running => Some(AgentReach::Running),
+        Cause::SessionsDown => down(AgentDown::Unconfirmed),
         // Not known yet, or on its way up by itself.
         Cause::Disabled
         | Cause::Barrier
-        | Cause::SessionsDown
         | Cause::Facts
         | Cause::Active
         | Cause::Context
@@ -832,7 +837,7 @@ fn held_down(state: &State, pane: PaneId) -> Option<Cause> {
 /// launch's too: its registry asked, its slot let go of — see
 /// [`releasing`].
 fn launching(state: &State, pane: PaneId, row: &StartRow, fact: Option<&StartPane>) -> Option<Decision> {
-    let cause = fact.and_then(|fact| shown(&fact.slot)).unwrap_or(Cause::Starting);
+    let cause = fact.and_then(|fact| shown(state, &fact.slot)).unwrap_or(Cause::Starting);
     let another = fact.is_some_and(|fact| row.target.as_ref().is_some_and(|target| target.workspace != fact.workspace || target.instance != fact.instance));
     match &row.stage {
         Stage::Opening { handed: true, .. } | Stage::Started { .. } | Stage::Registry { .. } | Stage::Releasing { .. } if another => {
@@ -896,7 +901,7 @@ fn stands(row: &StartRow, fact: &StartPane) -> bool {
 /// conversation once more. See [`stands`] for what it is bound to.
 fn releasing(state: &State, pane: PaneId, fact: &StartPane, row: &StartRow) -> Decision {
     let Stage::Releasing { next, retired, released, .. } = &row.stage else { unreachable!("read for a launch replaced") };
-    let cause = shown(&fact.slot).unwrap_or(Cause::Starting);
+    let cause = shown(state, &fact.slot).unwrap_or(Cause::Starting);
     if !retired {
         return then(cause, NextStart::Retire);
     }
@@ -924,10 +929,13 @@ fn source_of(launch: &Launch) -> Option<&SessionKey> {
 }
 
 /// What the pane's slot shows of a launch, if it holds one.
-fn shown(slot: &Slot) -> Option<Cause> {
+fn shown(state: &State, slot: &Slot) -> Option<Cause> {
     match slot {
         Slot::Empty => None,
         Slot::Starting { .. } => Some(Cause::Starting),
+        // The native exit may arrive before the page replaces its Live slot.
+        Slot::Live { .. } if state.sessions_down => Some(Cause::SessionsDown),
+        Slot::Live { session, .. } if state.sessions.get(session).is_some_and(|row| row.ended) => Some(Cause::Exited),
         Slot::Live { .. } => Some(Cause::Running),
         Slot::Exited { .. } => Some(Cause::Exited),
         Slot::Failed { .. } => Some(Cause::Failed),

@@ -1,6 +1,6 @@
 import type { AgentRestartMode } from "../../domain/agents";
 import type { CwdArmAsk, McpAccessAsk, SpawnPlan } from "../spawnSpecs";
-import type { AgentReach, Pane, SpawnConfig, TeamActs, UnheldRemovalRequest, Workspace, WorkspacePatch, WorkspaceUpdateResult } from "../../domain/deck";
+import type { AgentReach, Pane, RunningTeams, SpawnConfig, TeamActs, UnheldRemovalRequest, Workspace, WorkspacePatch, WorkspaceUpdateResult } from "../../domain/deck";
 import type { AgentDraft, Consent, IntentOutcome, MemberAnswer, MemberAsker, ResumeOutcome, Site, SuspendResult } from "../../domain/lifecycle";
 import type { SessionHandle } from "../../domain/journal";
 import type { WorkspaceRef } from "../../domain/workspaceInstance";
@@ -128,6 +128,8 @@ export interface FailedPlan {
 }
 
 export interface AgentRunView {
+  /** Teams with at least one running agent across all workspaces. */
+  runningTeams: RunningTeams;
   /** paneId → missing directory. */
   blocked: Record<string, string>;
   /** paneId → why a start the person asked for failed: a wake the machine

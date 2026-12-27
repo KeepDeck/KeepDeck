@@ -20,6 +20,7 @@ import { wakeFailedText } from "../../presentation/lifecycleWords";
 import type { AgentRunView, FailedPlan, OccupiedNote, StartupNote } from ".";
 
 const EMPTY_VIEW: AgentRunView = {
+  runningTeams: {},
   blocked: {},
   wakeFailed: {},
   wakeRefused: new Set(),
@@ -89,7 +90,8 @@ export function createRunViewStore(deck: DeckStore, starts: () => StartProjectio
     const wakeFailed: Record<string, string> = {};
     const wakeRefused = new Set<string>();
     const occupied: Record<string, OccupiedNote> = {};
-    const views = starts()?.panes ?? {};
+    const projection = starts();
+    const views = projection?.panes ?? {};
     for (const ws of deck.getSnapshot().workspaces) {
       for (const pane of ws.panes) {
         const spec = peekPaneSpawnSpec(pane.id);
@@ -112,6 +114,7 @@ export function createRunViewStore(deck: DeckStore, starts: () => StartProjectio
       }
     }
     view = {
+      runningTeams: projection?.runningTeams ?? {},
       blocked,
       // A refusal is the person's newest ask: it speaks over the machine's.
       wakeFailed: { ...wakeFailed, ...Object.fromEntries(refused) },

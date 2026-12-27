@@ -4,11 +4,23 @@ import { createDeckStore } from "../deckStore";
 import { createRunViewStore } from "./view";
 
 describe("the run view's notes", () => {
+  it("replaces the running team filter on each publication, including disconnect", () => {
+    const store = createDeckStore(deckState({ workspaces: [teamedWorkspace("ws-1", ["pane-1"])], activeId: "ws-1" }));
+    let ready = true;
+    const view = createRunViewStore(store, () => ready ? { seq: 1, runningTeams: { "team-1": ["pane-1"] }, panes: {} } : null);
+    view.publish();
+    expect(view.get().runningTeams["team-1"]).toEqual(["pane-1"]);
+    ready = false;
+    view.publish();
+    expect(view.get().runningTeams).toEqual({});
+  });
+
   it("only explains a failed start with a reason from that attempt", () => {
     const store = createDeckStore(deckState({ workspaces: [teamedWorkspace("ws-1", ["pane-1"])], activeId: "ws-1" }));
     let run = 4;
     const view = createRunViewStore(store, () => ({
       seq: 1,
+      runningTeams: {},
       panes: {
         "pane-1": {
           run, reach: { kind: "down", why: "failed-to-start" }, cause: "planFailed",

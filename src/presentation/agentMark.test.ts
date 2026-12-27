@@ -18,6 +18,15 @@ describe("an agent's mark", () => {
     for (const why of ["suspended", "exited", "failed-to-start"] as const) expect(agentMark(down(why), undefined)).toBe("stopped");
   });
 
+  it("shows a turn only while lifecycle confirms a running process", () => {
+    for (const state of ["working", "waiting", "failed", "done"] as const) {
+      expect(agentMark(UP, { state })).toBe(state);
+      expect(agentMark(STARTING, { state })).toBe("starting");
+      expect(agentMark(null, { state })).toBe("starting");
+      expect(agentMark(down("suspended"), { state })).toBe("stopped");
+    }
+  });
+
   it("says what an agent that is up does, and of one that is down only that, whatever it said last", () => {
     expect(agentMark(UP, WAITING)).toBe("waiting");
     expect(agentMark(down("suspended"), WAITING)).toBe("stopped");

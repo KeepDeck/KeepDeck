@@ -16,7 +16,8 @@ import type { Resolved } from "../../ipc/generated/roles/Resolved";
 import type { Sender } from "../../ipc/generated/roles/Sender";
 import { sendRefusalWords, unresolvedWords } from "../../presentation/mailWords";
 import { addressBook } from "./addressFacts";
-import { registerMailCommands, unreachableText } from "./mailCommands";
+import { registerMailCommands } from "./mailCommands";
+import { unreachableText } from "../../presentation/agentDownWords";
 import { createMailManager } from "./mailManager";
 import { recordsOf, recordOf, stringOf } from "../../testing/values.test-support";
 
@@ -303,6 +304,7 @@ describe("mail.send", () => {
       "exited",
       "failed-to-start",
       "suspending",
+      "unconfirmed",
       "leaving",
     ];
     const texts = reasons.map((why) => unreachableText("analyst-1", why));

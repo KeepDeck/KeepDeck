@@ -24,9 +24,9 @@ export type MarkOf = (paneId: string) => AgentMark;
  * up and free is said only of an agent known to run. */
 export function agentMark(reach: AgentReach | null, activity: Pick<PaneActivity, "state"> | undefined): AgentMark {
   if (reach?.kind === "down") return "stopped";
+  if (reach?.kind !== "running") return "starting";
   const frame = foldFrame([activity?.state]);
-  if (frame !== "none") return frame;
-  return reach?.kind === "running" ? "idle" : "starting";
+  return frame === "none" ? "idle" : frame;
 }
 
 /** The mark of several together: the loudest thing any of them does, else

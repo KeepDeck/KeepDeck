@@ -691,6 +691,7 @@ export const dues: Due[] = [
       "panes": [
         "pane-1"
       ],
+      "park": [],
       "workspace": "ws-a"
     },
     "id": {
@@ -1246,6 +1247,11 @@ export const starts: StartProjection = {
       "suspendBlock": "stopped",
       "wakeFailed": null
     }
+  },
+  "runningTeams": {
+    "team-1": [
+      "pane-2"
+    ]
   },
   "seq": 2
 };

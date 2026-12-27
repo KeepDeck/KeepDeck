@@ -56,6 +56,9 @@ function headerStatus(
   unconnected: UnconnectedLaunch | undefined,
   now: number,
 ): PaneHeaderView["status"] {
+  if (reach?.kind === "down" && reach.why === "unconfirmed") {
+    return { tone: "stopped", label: "Unknown", tooltip: "Process status is unconfirmed" };
+  }
   if (reach?.kind === "down") {
     return { tone: "stopped", label: "Stopped", tooltip: `Stopped — this agent ${AGENT_DOWN_WORDS[reach.why]}` };
   }
@@ -77,7 +80,7 @@ export function paneHeaderView(input: PaneHeaderInput): PaneHeaderView {
   const { activity, reach, unconnected, now, ctxPct, paneLive, team, showTeamName } = input;
   return {
     status: headerStatus(activity, reach, unconnected, now),
-    stateWord: activity && reach?.kind !== "down" && needsPerson(activity.tone) ? activity.label : null,
+    stateWord: activity && reach?.kind === "running" && needsPerson(activity.tone) ? activity.label : null,
     role: team
       ? {
           text: showTeamName ? `${team.role} · ${team.name}` : team.role,

@@ -1,5 +1,8 @@
 import type { PaneStopped } from "./panes";
 
+/** Running members by team id, as projected by lifecycle. */
+export type RunningTeams = Readonly<Record<string, readonly string[] | undefined>>;
+
 /**
  * Whether an agent would read something sent to it now — the lifecycle
  * machine's start view of its pane, met with what its process is actually
@@ -23,8 +26,7 @@ export type AgentReach =
 
 /** Why an agent is down — each a different thing for somebody to do. */
 export type AgentDown =
-  /** Down by a decision: the user's (alone or with its team), or the launch
-   * policy's. */
+  /** Paused in this run or stopped until explicitly started. */
   | PaneStopped["reason"]
   /** Its team's directory could not be created; the create waits for Retry. */
   | "provisioning-failed"
@@ -39,6 +41,8 @@ export type AgentDown =
   | "workspace-archived"
   /** Its process ended. */
   | "exited"
+  /** The session watcher is gone. */
+  | "unconfirmed"
   /** Its spawn, or the plan for it, failed. */
   | "failed-to-start"
   /** The lifecycle is taking it down. */

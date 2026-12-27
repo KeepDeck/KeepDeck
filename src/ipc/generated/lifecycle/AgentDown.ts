@@ -3,4 +3,4 @@
 /**
  * Why an agent is down: each a different thing for somebody to do.
  */
-export type AgentDown = "parked" | "suspended" | "provisioning-failed" | "agent-unavailable" | "worktree-missing" | "workspace-closed" | "workspace-archived" | "exited" | "failed-to-start" | "leaving" | "suspending";
+export type AgentDown = "parked" | "suspended" | "provisioning-failed" | "agent-unavailable" | "worktree-missing" | "workspace-closed" | "workspace-archived" | "unconfirmed" | "exited" | "failed-to-start" | "leaving" | "suspending";
