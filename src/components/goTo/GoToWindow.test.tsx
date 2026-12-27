@@ -159,6 +159,29 @@ describe("GoToWindow", () => {
     expect(document.querySelector("output")?.textContent).toBe(task.id);
   });
 
+  it("preserves a parked title when a separate scoped search starts a different task", () => {
+    board(boardRig());
+    key("Tab");
+    click("New task…");
+    type("Draft 1");
+    key("Tab");
+    type("web");
+    key("Enter", { metaKey: true });
+    click("Manage team…");
+    click("Show tasks");
+    type("search");
+    click("New task “search”…");
+    expect(field()?.value).toBe("search");
+    type("Draft 2");
+    key("Tab");
+    key("Tab");
+    expect([field()?.placeholder, field()?.value]).toEqual(["Task title…", "Draft 2"]);
+    key("Escape");
+    key("Escape");
+    key("Tab");
+    expect([field()?.placeholder, field()?.value]).toEqual(["Task title…", "Draft 1"]);
+  });
+
   it("keeps a new title while searching and looking inside a team in Go to", () => {
     board(boardRig());
     key("Tab");
