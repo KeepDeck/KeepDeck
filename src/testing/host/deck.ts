@@ -1061,7 +1061,9 @@ export async function startDeck(
       }),
     upAndBound,
     async resumeParked(paneId) {
-      await host.until(`${paneId} parked on the latest facts`, () => decided() && startCause(paneId) === "parked", 15_000);
+      // Parked can arrive while a recovered worktree still holds the pane.
+      await host.until(`${paneId} accepts Resume`, () =>
+        decided() && startCause(paneId) === "parked" && !runtime.orchestrator.getView().wakeRefused.has(paneId), 15_000);
       const ws = runtime.deckStore.getSnapshot().workspaces.find((candidate) => candidate.panes.some((p) => p.id === paneId));
       if (!ws) throw new Error(`no pane ${paneId} on the deck`);
       const result = await runtime.orchestrator.resume(ws.id, paneId);

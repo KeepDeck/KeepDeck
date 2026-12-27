@@ -249,6 +249,10 @@ describe("usage and limits kept, on the host", { timeout: 60_000 }, () => {
       });
       expect(d.usage.spent(session)).toEqual({ calls: 2, output: 200 });
 
+      // Follow the file as in the original run. An unfollowed file waits
+      // for the ledger's one-minute grace period before repair can start.
+      await d.resumeParked(paneId);
+      expect(await d.upAndBound(paneId)).toBe(session);
       const known = () => d.runtime.usageRepair.getSnapshot();
       await until("the double count is found, with no screen open", () => known().repairs?.offered.length === 1);
       expect(known().repairs?.offered[0]).toMatchObject({ session: { id: session }, tokens: { output: 30 }, run: { calls: 1 }, booked: { output: 70 } });
@@ -264,6 +268,8 @@ describe("usage and limits kept, on the host", { timeout: 60_000 }, () => {
       await d.runtime.usageRepair.undo((known().repairs?.decided ?? []).map(({ id }) => id));
       await until("it is back in the figures", () => d.usage.spent(session).output === 200);
       d = await again(d, "crash");
+      await d.resumeParked(paneId);
+      expect(await d.upAndBound(paneId)).toBe(session);
       await until("the sessions were looked through", () => known().repairs?.checking === false);
       expect(known().repairs).toMatchObject({ offered: [], decided: [{ decision: "undone" }] });
       expect(d.usage.spent(session)).toEqual({ calls: 2, output: 200 });
