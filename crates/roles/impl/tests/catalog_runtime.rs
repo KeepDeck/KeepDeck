@@ -296,15 +296,24 @@ async fn a_command_s_create_is_read_before_it_is_asked_then_judged_as_its_caller
     // A form that reads is asked as its caller: a working role makes none.
     let worker = Caller::Agent { seat: Seat::at("impl-1"), held: Vec::new() };
     let refused = Asked::Refused { refusal: Refusal::Power(PowerRefusal::MayNot { power: Capability::CreateRoles }) };
-    assert_eq!(catalog.create(worker, command("Deep Reviewer", Some("reviewer"), None, None)).await, CommandAsked::Asked { asked: refused });
+    assert_eq!(catalog.create(worker, command("Deep Reviewer", Some("reviewer"), None, None)).await, CommandAsked::Asked { asked: refused, revision: None });
     // A lead makes it, at the pseudonym it implements, granting what it names.
-    let made = catalog.create(lead, command("Deep Reviewer", Some("reviewer"), None, Some("manageBoard"))).await;
-    assert_eq!(made, CommandAsked::Asked { asked: done("deep-reviewer") });
+    let form = command("Deep Reviewer", Some("reviewer"), None, Some("manageBoard"));
+    let made = catalog.create(lead.clone(), form.clone()).await;
+    assert_eq!(made, CommandAsked::Asked { asked: done("deep-reviewer"), revision: Some(1) });
     let shown = told_until(&mut told, |catalog| catalog.roles.iter().any(|role| role.id == "deep-reviewer")).await;
+    assert_eq!(shown.revision, 1);
     let role = shown.roles.iter().find(|role| role.id == "deep-reviewer").unwrap();
     assert_eq!(role.texts.charter, ["You READ."]);
     assert_eq!(role.texts.core_lines, 1);
     assert_eq!((role.pseudonym.as_str(), role.grants.iter().collect::<Vec<_>>()), ("reviewer", vec![Capability::ManageBoard]));
+
+    // Reusing the id and even the exact contents still needs a newer snapshot.
+    assert_eq!(catalog.ask(Caller::Person, ChangeForm::Remove { id: role.id.clone() }).await, done(&role.id));
+    let remade = catalog.create(lead, form).await;
+    assert_eq!(remade, CommandAsked::Asked { asked: done(&role.id), revision: Some(3) });
+    let again = told_until(&mut told, |catalog| catalog.roles == shown.roles && catalog.revision > shown.revision).await;
+    assert_eq!(again.revision, 3);
 }
 
 #[tokio::test(start_paused = true)]
@@ -372,7 +381,7 @@ async fn a_catalog_the_page_is_told_no_more_takes_no_change() {
     // the arguments', said all the same; a form that reads is not sent.
     let both = catalog.create(agent.clone(), command("Zeta", Some("reviewer"), Some("peer"), None)).await;
     assert_eq!(both, CommandAsked::BadForm { fault: FormFault::BothPlaces });
-    assert_eq!(catalog.create(agent, command("Zeta", None, None, None)).await, CommandAsked::Asked { asked: Asked::NotSent });
+    assert_eq!(catalog.create(agent, command("Zeta", None, None, None)).await, CommandAsked::Asked { asked: Asked::NotSent, revision: None });
     assert_eq!(drained(&mut heard), [Call::Read, Call::Put("docs".into()), Call::Read], "nothing is written past it");
 }
 
@@ -399,7 +408,7 @@ async fn a_create_preserves_and_reads_a_role_file_added_after_the_catalog_loaded
         let lead = Caller::Agent { seat: Seat::at("lead"), held: Vec::new() };
         let answer = catalog.create(lead, command("Docs", None, None, None)).await;
         assert_eq!(std::fs::read_to_string(path).unwrap(), original);
-        assert_eq!(answer, CommandAsked::Asked { asked: Asked::Refused { refusal: Refusal::Taken } });
+        assert_eq!(answer, CommandAsked::Asked { asked: Asked::Refused { refusal: Refusal::Taken }, revision: Some(1) });
         let visible = catalog.judge(|roles| roles.iter().any(|role| role.id == "docs" && role.texts.summary == "reviews docs")).await;
         assert!(visible.verdict, "{name} must be visible when the refusal arrives");
     }

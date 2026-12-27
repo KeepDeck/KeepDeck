@@ -6,4 +6,9 @@ import type { FormFault } from "./FormFault";
  * What a command hears of a role it asked to make: the catalog's answer,
  * or why its arguments made no ask at all.
  */
-export type CommandAsked = { "kind": "asked", asked: Asked, } | { "kind": "badForm", fault: FormFault, };
+export type CommandAsked = { "kind": "asked", asked: Asked, 
+/**
+ * The page waits for this catalog revision or a later one before
+ * returning a create or name collision to its caller.
+ */
+revision?: number, } | { "kind": "badForm", fault: FormFault, };

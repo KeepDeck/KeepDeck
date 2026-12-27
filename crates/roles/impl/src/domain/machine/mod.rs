@@ -114,6 +114,9 @@ pub struct Writing {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct State {
     pub folder: Folder,
+    /// Counts completed refreshes in this run, even when the roles return
+    /// to the same contents between snapshots.
+    pub revision: u32,
     /// Asks not judged yet, oldest first.
     pub waiting: VecDeque<Ask>,
     pub writing: Option<Writing>,
@@ -121,7 +124,7 @@ pub struct State {
 
 impl Default for State {
     fn default() -> State {
-        State { folder: Folder::Unread, waiting: VecDeque::new(), writing: None }
+        State { folder: Folder::Unread, revision: 0, waiting: VecDeque::new(), writing: None }
     }
 }
 
@@ -209,6 +212,7 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
                     }
                 }
             }
+            next.revision += 1;
             next.writing = None;
             effects.push(Effect::Answer { request, outcome });
         }

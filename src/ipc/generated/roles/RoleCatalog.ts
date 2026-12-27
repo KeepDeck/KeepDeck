@@ -10,7 +10,11 @@ import type { Section } from "./Section";
  * The catalog, once the folder was read or could not be: what every reader
  * of roles reads, and what the Settings form shows.
  */
-export type RoleCatalog = { roles: Array<Role>, problems: Array<Problem>, 
+export type RoleCatalog = { 
+/**
+ * The latest refresh included in this snapshot, within one run.
+ */
+revision: number, roles: Array<Role>, problems: Array<Problem>, 
 /**
  * A change can be asked: false when the folder could not be read.
  */

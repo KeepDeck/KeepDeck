@@ -23,6 +23,8 @@ use crate::domain::sections::{sections_of, sections_without_role, Section};
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "roles/")]
 pub struct RoleCatalog {
+    /// The latest refresh included in this snapshot, within one run.
+    pub revision: u32,
     pub roles: Vec<Role>,
     pub problems: Vec<Problem>,
     /// A change can be asked: false when the folder could not be read.
@@ -49,11 +51,12 @@ pub struct RoleCatalog {
 impl RoleCatalog {
     /// `roles` and what they make: their name, what an empty team takes, and
     /// what each one's holder is told.
-    pub(crate) fn of(roles: Vec<Role>, problems: Vec<Problem>, writable: bool) -> RoleCatalog {
+    pub(crate) fn of(roles: Vec<Role>, problems: Vec<Problem>, writable: bool, revision: u32) -> RoleCatalog {
         let fingerprint = Fingerprint::of(&roles);
         let open_to_new = open_to(&roles, &[]);
         let sections = roles.iter().map(|role| (role.id.clone(), sections_of(&role.grants))).collect();
         RoleCatalog {
+            revision,
             roles,
             problems,
             writable,
@@ -89,7 +92,7 @@ impl State {
     pub fn snapshot(&self) -> Option<RoleCatalog> {
         let catalog = self.catalog()?;
         let writable = !matches!(self.folder, Folder::Unreadable { .. });
-        Some(RoleCatalog::of(catalog.roles, catalog.problems, writable))
+        Some(RoleCatalog::of(catalog.roles, catalog.problems, writable, self.revision))
     }
 
     /// What a create of a role under `label` at `place` would come to, by
@@ -118,12 +121,10 @@ impl RoleCatalog {
     /// waiting for a first catalog, still gets one — said stopped, taking no
     /// change, since a change made now would never show.
     pub fn stopped(last: Option<RoleCatalog>) -> RoleCatalog {
-        let (roles, mut problems) = match last {
-            Some(last) => (last.roles, last.problems),
-            None => (merge(&BTreeMap::new()).roles, Vec::new()),
-        };
-        problems.push(Problem::CatalogStopped);
-        RoleCatalog::of(roles, problems, false)
+        let mut catalog = last.unwrap_or_else(|| RoleCatalog::of(merge(&BTreeMap::new()).roles, Vec::new(), false, 0));
+        catalog.problems.push(Problem::CatalogStopped);
+        catalog.writable = false;
+        catalog
     }
 }
 

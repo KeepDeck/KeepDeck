@@ -121,6 +121,35 @@ describe("createRoleCatalogManager", () => {
 
     afterEach(() => vi.useRealTimers());
 
+    it("waits for the recreated role even while the old role with the same id is still visible", async () => {
+      vi.useFakeTimers();
+      const { manager, tell } = await holdingShipped({ kind: "asked", asked: { kind: "done", id: "docs" }, revision: 3 });
+      tell({ ...withDocs, revision: 1 });
+      const answered = settled(manager.create(lead, held, { ...form, summary: "reviews" }));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(answered()).toBe(false);
+      tell({ ...shipped, revision: 2 });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(answered()).toBe(false);
+      // The publisher can coalesce the create with a later change.
+      tell({ ...withDocs, revision: 4, roles: withDocs.roles.map((role) => role.id === "docs" ? { ...role, summary: "reviews" } : role) });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(answered()).toBe(true);
+      expect(roleById("docs")?.summary).toBe("reviews");
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("waits for a collision refresh before returning the refusal", async () => {
+      vi.useFakeTimers();
+      const { manager, tell } = await holdingShipped({ kind: "asked", asked: { kind: "refused", refusal: { kind: "taken" } }, revision: 1 });
+      const answered = settled(manager.create(lead, held, form));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(answered()).toBe(false);
+      tell({ ...withDocs, revision: 1 });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(answered()).toBe(true);
+    });
+
     it("is answered once the catalog this page holds has the role made, so a reader asked next finds it", async () => {
       vi.useFakeTimers();
       const { manager, fake, tell } = await holdingShipped();
