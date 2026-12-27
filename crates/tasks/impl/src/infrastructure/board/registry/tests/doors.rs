@@ -215,7 +215,11 @@ async fn a_team_leaving_before_commit_cannot_release_work_but_the_other_writer_l
     let release = submit(lead(), Op::ReleaseTeam { id: "task-1".into(), expected_assignment_v: 0 });
     let other = submit(agent("lead", true, "team-2"), make("team-2", "Second", "uid-b"));
     states.wait_for(|at| matches!(&at.value.stage, Stage::Ready(held) if held.rev == 4)).await.unwrap();
+    let list = AgentRead::List { filters: Filters::default(), scope: None };
+    let snapshot = read(&registry, &impl1(), list).await;
     allow.send(true).unwrap();
+    assert!(matches!(snapshot, Ok((_, None, AgentAnswer::List { tasks, cursor: None })) if tasks.is_empty()),
+        "a provisional departure must not be resumable if the write is rejected");
     assert!(matches!(pending.await.unwrap(), Asked::Applied { store_rev: 2, .. }));
 
     // Team 1 now appears only in the writers of the frozen batch.

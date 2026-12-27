@@ -85,8 +85,8 @@ impl From<Result<Response<Answer>, Off>> for Asked {
 }
 
 /// A read's answer: what was read, of which life, at which state version,
-/// and the store's revision of the board — none while the store holds no
-/// row of it.
+/// and the store's revision of the board — none before its first write
+/// or for a live list with changes still to be saved.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
 #[ts(export, export_to = "tasks/")]
 pub struct Answered<T> {
@@ -238,7 +238,12 @@ impl Registry {
                 let answer = match ask {
                     AgentRead::List { filters, scope } => {
                         let scope = scope.unwrap_or_default();
-                        read::list(board, actor, roster, team, filters, scope).map(|tasks| AgentAnswer::List { tasks, cursor: scope.cursor(confirmed, team) })
+                        let tasks = read::list(board, actor, roster, team, filters, scope)?;
+                        let base = reading.held.list_base();
+                        let cursor = base.and_then(|saved| scope.cursor(saved, team));
+                        let mut list = Answered::of(&reading, AgentAnswer::List { tasks, cursor });
+                        list.rev = base.and(list.rev);
+                        return Ok(list);
                     }
                     AgentRead::Get { id } => read::visible(board, id).map(|task| AgentAnswer::Get { task: Box::new(read::full(board, actor, task)) }),
                     AgentRead::History { id, past } => read::history(board, id, past.clone()).map(|past| AgentAnswer::History { past }),

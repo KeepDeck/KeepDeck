@@ -191,6 +191,12 @@ pub struct Held {
 }
 
 impl Held {
+    /// A rejected write leaves no trace in task.since. A list that
+    /// includes provisional changes must not offer a resumption point.
+    pub fn list_base(&self) -> Option<&Confirmed> {
+        (!self.owes()).then_some(&self.confirmed)
+    }
+
     /// Whether it owes the store what was asked of it: an intent not yet
     /// written, a system release pending or a replaced file to fill.
     pub fn owes(&self) -> bool {
