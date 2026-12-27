@@ -121,6 +121,7 @@ describe("following a pane's file, on the host", () => {
       // The new process says nothing at start: no binding names its file —
       // as a CLI whose start hook was missed. It writes the same file.
       d.stub.unbound = true;
+      await d.restartReady(paneId);
       const opening = host().hold({ request: "pty_open" });
       const restarted = mark();
       expect((await d.runtime.orchestrator.restart(ws.id, paneId, "resume")).kind).toBe("accepted");
@@ -191,6 +192,7 @@ describe("following a pane's file, on the host", () => {
       await d.resumeParked(paneId);
       await until("its plugin searches", () => d.stub.lookups > 0);
       await until("its process runs", () => d.slot(paneId) === "live");
+      await d.restartReady(paneId);
       expect((await d.runtime.orchestrator.restart(d.workspace().id, paneId, "resume")).kind).toBe("accepted");
       // This launch's second process: the explicit resume, then the restart.
       const opened = () => callsOf(host(), "pty_open", host().launchedAt()).filter((args) => JSON.stringify(field(args, "owner")).includes(`"${paneId}"`)).length;
@@ -306,6 +308,7 @@ describe("following a pane's file, on the host", () => {
       expect(await d.report(paneId, hello)).toBe(204);
       await until("it is narrowed", () => narrowings(host(), paneId).length > 0);
       // The companion left with its process; the new one has said nothing.
+      await d.restartReady(paneId);
       const rising = host().hold({ request: "pty_open" });
       const restarted = mark();
       expect((await d.runtime.orchestrator.restart(ws.id, paneId, "resume")).kind).toBe("accepted");

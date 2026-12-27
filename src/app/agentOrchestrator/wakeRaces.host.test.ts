@@ -170,6 +170,7 @@ describe("wakes and the requests that overtake them, on the host", () => {
       const { two, paneId, launched } = await offScreen(d);
       await d.runtime.orchestrator.resume(two.id, paneId);
       await host().until("up off screen", () => d.launches(paneId).length === launched + 1 && d.slot(paneId) === "live", 15_000);
+      await d.restartReady(paneId);
       expect((await d.runtime.orchestrator.restart(two.id, paneId, "fresh")).kind).toBe("accepted");
       await host().until("restarted off screen", () => d.launches(paneId).length === launched + 2 && d.slot(paneId) === "live", 15_000);
       expect(lastArgs(d, paneId)).not.toContain("--resume");

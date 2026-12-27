@@ -365,12 +365,16 @@ describe("a plan that failed to build, on the host", () => {
     expect(d.launches(paneId)).toHaveLength(1);
   });
 
-  it("offers Retry for a restart into a conversation its agent cannot carry on, and starts nothing in its place", async () => {
+  it("keeps the original agent running when its plugin cannot resume", async () => {
     const d = (deck = await startDeck(host(), { resumes: false }));
-    const { ws, paneId } = await d.agentUp();
-    expect((await d.runtime.orchestrator.restart(ws.id, paneId, "resume")).kind).toBe("accepted");
-    await host().until("its plan failed, its card offering Retry", () => d.runtime.orchestrator.getView().planFailed[paneId] !== undefined && d.slot(paneId) === "none" && d.settled(), 15_000);
-    await host().until("the machine holds it for its plan", () => d.decided() && d.cause(paneId) === "planFailed", 15_000);
+    const { ws, paneId, session } = await d.agentUp();
+    await d.restartReady(paneId);
+    expect(await d.runtime.orchestrator.restart(ws.id, paneId, "resume")).toEqual({
+      kind: "refused", refusal: { kind: "agentUnavailable" },
+    });
+    expect(d.slot(paneId)).toBe("live");
+    expect(d.pane(paneId).session?.id).toBe(session);
+    expect(d.intents().some((intent) => intent.kind === "restart")).toBe(false);
     expect(d.launches(paneId)).toHaveLength(1);
   });
 });

@@ -136,6 +136,7 @@ describe("an agent's operations on the host", () => {
     const d = await open();
     const { ws, paneId, session } = await d.agentUp();
     const before = epoch(d, paneId);
+    await d.restartReady(paneId);
     expect((await d.runtime.orchestrator.restart(ws.id, paneId, "fresh")).kind).toBe("accepted");
     await host().until("a new process, a new conversation", () => backUp(d, paneId, 2)() && d.pane(paneId).session?.id !== session);
     expect(lastArgs(d, paneId)).not.toContain("--resume");
@@ -148,6 +149,7 @@ describe("an agent's operations on the host", () => {
     const { ws, paneId, session } = await d.agentUp();
     // The machine's clearing of the conversation is held on its way.
     const clearing = host().hold({ heard: '"edit":"clearConversation"' });
+    await d.restartReady(paneId);
     expect((await d.runtime.orchestrator.restart(ws.id, paneId, "fresh")).kind).toBe("accepted");
     await clearing.caught;
     // Taken, its old process on its way out: still in its conversation —
@@ -163,6 +165,7 @@ describe("an agent's operations on the host", () => {
   it("keeps a fresh restart's new conversation, however late the restart's answer reaches the page", async () => {
     const d = await open();
     const { ws, paneId, session } = await d.agentUp();
+    await d.restartReady(paneId);
     const answer = host().hold({ reply: "lifecycle_intent" });
     const restarted = d.runtime.orchestrator.restart(ws.id, paneId, "fresh");
     await answer.caught;
@@ -185,6 +188,7 @@ describe("an agent's operations on the host", () => {
     // nothing new starts.
     const measuring = host().hold({ heard: '"pass":{"kind":"after"' });
     const before = epoch(d, paneId);
+    await d.restartReady(paneId);
     expect((await d.runtime.orchestrator.restart(ws.id, paneId, "fresh")).kind).toBe("accepted");
     // The remount belongs to the letting go, not to the launch: the card is
     // freed with nothing started yet.
@@ -216,13 +220,14 @@ describe("an agent's operations on the host", () => {
   it("restarts an agent into the conversation it was in", async () => {
     const d = await open();
     const { ws, paneId, session } = await d.agentUp();
+    await d.restartReady(paneId);
     expect((await d.runtime.orchestrator.restart(ws.id, paneId, "resume")).kind).toBe("accepted");
     await host().until("a new process", backUp(d, paneId, 2));
     expect(lastArgs(d, paneId)).toEqual(expect.arrayContaining(["--resume", session]));
     expect(d.pane(paneId).session?.id).toBe(session);
   });
 
-  it("brings an agent back when it is restarted while its resume is still being prepared", async () => {
+  it("refuses a restart while preparing a resume and launches the original resume once", async () => {
     const d = await open();
     const { ws, paneId, session } = await d.agentUp();
     await d.runtime.orchestrator.suspend(ws.id, paneId);
@@ -231,13 +236,12 @@ describe("an agent's operations on the host", () => {
     const building = host().hold({ request: "bridge_pane_dir" });
     await d.runtime.orchestrator.resume(ws.id, paneId);
     await building.caught;
-    // …so they restart it, and the machine lets go of it for that.
     const before = epoch(d, paneId);
-    expect((await d.runtime.orchestrator.restart(ws.id, paneId, "resume")).kind).toBe("accepted");
-    await host().until("let go of for the restart", () => epoch(d, paneId) > before);
-    // The resume's build ends after that: the restart is what the pane does now.
+    const result = await d.runtime.orchestrator.restart(ws.id, paneId, "resume");
     building.release();
-    await host().until("it is back, in its conversation", () => d.slot(paneId) === "live", 15_000);
+    expect(result).toEqual({ kind: "refused", refusal: { kind: "busy" } });
+    await host().until("the original resume finished", () => backUp(d, paneId, 2)() && d.settled(), 15_000);
+    expect(epoch(d, paneId)).toBe(before);
     expect(lastArgs(d, paneId)).toEqual(expect.arrayContaining(["--resume", session]));
   });
 
@@ -291,11 +295,11 @@ describe("an agent's operations on the host", () => {
     await host().until("the fork is over", () => d.settled());
   });
 
-  it("restarts a fork's agent whose first launch is not up: the restart ends, and the fork is finished by the relaunch", async () => {
+  it("refuses a fresh restart during a fork and lets its first launch finish once", async () => {
     const d = await open();
     const { ws, paneId, session } = await d.agentUp();
     const teamId = d.pane(paneId).team.teamId;
-    // The fork's first process is not opened: its pane is never bound by it.
+    // Hold the fork before its first process opens.
     const starting = host().hold({ request: "pty_open" });
     const mark = host().tape.length;
     const forked = await d.runtime.orchestrator.forkSession(ws.id, { agent: "stub", sessionId: session, cwd: host().work }, { role: "impl-1", team: teamId, asker: "agent" });
@@ -303,10 +307,12 @@ describe("an agent's operations on the host", () => {
     const fork = forked.minted.panes[0];
     if (!fork) throw new Error("the fork minted no pane");
     await starting.caught;
-    expect((await d.runtime.orchestrator.restart(ws.id, fork, "fresh")).kind).toBe("accepted");
+    const result = await d.runtime.orchestrator.restart(ws.id, fork, "fresh");
     starting.release();
+    expect(result).toEqual({ kind: "refused", refusal: { kind: "busy" } });
     await d.upAndBound(fork);
-    await host().until("nothing holds the pane: the restart and the fork are over", () => d.over(mark), 15_000);
+    await host().until("the fork is over", () => d.over(mark), 15_000);
+    expect(d.launches(fork)).toHaveLength(1);
     // Nothing refuses a close of it afterwards.
     await d.closeAgent(fork);
   });
@@ -449,6 +455,7 @@ describe("an agent that ignores the polite stop, on the host", () => {
     d.stub.deaf = true;
     const { ws, paneId, session } = await d.agentUp();
     d.stub.deaf = false;
+    await d.restartReady(paneId);
     expect((await d.runtime.orchestrator.restart(ws.id, paneId, "resume")).kind).toBe("accepted");
     await host().until("a new process", backUp(d, paneId, 2), 15_000);
     expect(lastArgs(d, paneId)).toEqual(expect.arrayContaining(["--resume", session]));

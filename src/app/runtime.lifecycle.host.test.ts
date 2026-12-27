@@ -88,6 +88,7 @@ describe("the runtime and the lifecycle machine, on the host", () => {
     it("releases a restarted pane's terminal once its process has stopped, before the next one opens", async () => {
       const d = await open();
       const { ws, paneId } = await d.agentUp();
+      await d.restartReady(paneId);
       expect((await d.runtime.orchestrator.restart(ws.id, paneId, "fresh")).kind).toBe("accepted");
       await host().until("restarted", () => opens(host(), paneId).length === 2 && d.slot(paneId) === "live", 15_000);
       const [old, next] = opens(host(), paneId);

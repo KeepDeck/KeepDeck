@@ -286,6 +286,8 @@ export interface Deck {
   /** Wait for the pane to be up, its process live and its conversation
    * bound, and for the machine to be `settled`; its conversation. */
   upAndBound(paneId: string): Promise<string>;
+  /** Wait until the machine offers Restart for the current live conversation. */
+  restartReady(paneId: string): Promise<void>;
   /** Wait until the machine sees a restored pane parked and ask it to
    * resume. The scenario observes how the attempt ends. */
   resumeParked(paneId: string): Promise<void>;
@@ -1060,6 +1062,12 @@ export async function startDeck(
         return isIntent(intent) ? [intent] : [];
       }),
     upAndBound,
+    async restartReady(paneId) {
+      await host.until(`Restart is offered for ${paneId}`, () => {
+        const target = runtime.orchestrator.getView().paneActions[paneId]?.restart;
+        return target?.slot.kind === "live" && target.conversation?.session === pane(paneId).session?.id;
+      }, 15_000);
+    },
     async resumeParked(paneId) {
       // Parked can arrive while a recovered worktree still holds the pane.
       await host.until(`${paneId} accepts Resume`, () =>
