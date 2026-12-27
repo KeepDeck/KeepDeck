@@ -259,6 +259,7 @@ fn may_plant(state: &State, command: CommandId, workspace: &WorkspaceId, dir: &D
         && row.target.as_ref() == Some(target)
         && &target.workspace == workspace
         && super::start::owns_target(state, target, row, fact)
+        && !super::start::moving(state, pane)
         && !fact.remote
         && fact.cwd.as_ref() == Some(dir)
         && plan.is_none_or(|plan| fact.plan == Some(plan))

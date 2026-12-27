@@ -151,3 +151,21 @@ fn a_missing_pane_cannot_reclaim_its_old_open_after_handoff() {
     ));
     assert!(sim.state.attempts.is_empty() && sim.steps(1).is_empty());
 }
+
+#[test]
+fn a_move_blocks_admission_while_unanswered_and_revokes_the_old_placement_on_arrival() {
+    for pending in [true, false] {
+        let (mut sim, _, permit, _) = opening_on_screen();
+        sim.apply(|cmd| is_open(cmd) && for_pane(cmd, 1));
+        let ask = sim.intent(relocate(1));
+        assert!(sim.state.permits.contains_key(&permit));
+        if !pending {
+            sim.apply(is_move);
+            assert!(matches!(sim.answer(ask), Some(Answer::Accepted { .. })));
+            assert_eq!(sim.state.world.panes[&PaneId(1)].team, team("r"));
+            assert!(!sim.state.permits.contains_key(&permit));
+        }
+        assert!(matches!(admit(&mut sim, permit, 1, FOLDER), Answer::Refused { .. }));
+        assert!(sim.state.attempts.is_empty() && sim.steps(1).is_empty());
+    }
+}

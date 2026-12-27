@@ -998,7 +998,6 @@ pub(super) fn owns_target(state: &State, target: &StartTarget, row: &StartRow, f
         && owner.remote == fact.remote
         && team.workspace == fact.workspace
         && matches!(&team.at, TeamAt::Attached { cwd, .. } if fact.cwd.as_ref() == Some(cwd))
-        && !moving(state, target.pane)
 }
 
 fn owns_launch(state: &State, pane: PaneId, row: &StartRow, fact: &StartPane, launch: &Launch, permit: PermitId) -> bool {
@@ -1069,7 +1068,9 @@ pub fn can_admit(state: &State, permit: PermitId, owner: &LaunchOwner) -> bool {
     let Some(row) = state.starts.rows.get(&pane) else { return false };
     let Stage::Opening { launch, permit: Some(held), handed } = &row.stage else { return false };
     let fact = state.starts.facts.as_ref().and_then(|facts| facts.panes.get(&pane));
-    if *held != permit {
+    // An unanswered move may still leave the placement unchanged. Keep
+    // the permit while waiting, but never spend it during the move.
+    if *held != permit || moving(state, pane) {
         return false;
     }
     if *handed {
@@ -2116,7 +2117,7 @@ pub fn relocated(state: &mut State, pane: PaneId, resume: Option<RunId>, by: OpI
 
 /// A move the person asked for the pane is not answered yet, nor outrun: it
 /// may begin the pane anew.
-fn moving(state: &State, pane: PaneId) -> bool {
+pub(super) fn moving(state: &State, pane: PaneId) -> bool {
     state.ops.values().any(|op| op.ask.is_some() && matches!(&op.kind, Kind::Relocate(relocate) if relocate.pane == pane && !relocate.outrun))
 }
 
