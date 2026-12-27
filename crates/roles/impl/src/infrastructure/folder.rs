@@ -42,7 +42,7 @@ impl RoleFolder for RoleDir {
     fn put(&self, id: &str, content: &str, mode: PutMode) -> Result<WriteStatus, String> {
         let path = self.file(id)?;
         match mode {
-            PutMode::Create => create(&self.root, &path, content.as_bytes()),
+            PutMode::Create => create(&self.root, id, &path, content.as_bytes()),
             PutMode::Edit => write_atomic(&path, content.as_bytes()).map(|()| WriteStatus::Applied),
         }
         .map_err(|e| e.to_string())
@@ -58,11 +58,16 @@ impl RoleFolder for RoleDir {
 
 /// The catalog's last read cannot reserve the name. Publish a complete
 /// file in one no-replace operation, even if another writer got there first.
-fn create(root: &Path, path: &Path, bytes: &[u8]) -> io::Result<WriteStatus> {
+fn create(root: &Path, id: &str, path: &Path, bytes: &[u8]) -> io::Result<WriteStatus> {
     fs::create_dir_all(root)?;
     let mut pending = NamedTempFile::new_in(root)?;
     pending.write_all(bytes)?;
     pending.as_file().sync_all()?;
+    // On a case-sensitive disk a late docs.JSON would be shadowed by
+    // docs.json. The exact destination still needs the atomic check below.
+    if role_files(root)?.iter().any(|(other, found)| other != path && found.id.eq_ignore_ascii_case(id)) {
+        return Ok(WriteStatus::AlreadyExists);
+    }
     match pending.persist_noclobber(path) {
         Ok(_) => Ok(WriteStatus::Applied),
         Err(e) if e.error.kind() == ErrorKind::AlreadyExists => Ok(WriteStatus::AlreadyExists),

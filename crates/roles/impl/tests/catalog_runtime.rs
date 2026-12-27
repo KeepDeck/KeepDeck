@@ -386,19 +386,23 @@ async fn a_page_that_subscribes_after_the_read_is_told_the_catalog_at_once() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_create_leaves_a_role_file_added_after_the_catalog_loaded_untouched() {
-    let tmp = tempfile::tempdir().unwrap();
-    let catalog = Catalog::start_at(tmp.path());
-    let mut told = subscribed(&catalog);
-    told_until(&mut told, |_| true).await;
+async fn a_create_preserves_and_reads_a_role_file_added_after_the_catalog_loaded() {
+    for name in ["docs.json", "docs.JSON"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let catalog = Catalog::start_at(tmp.path());
+        let mut told = subscribed(&catalog);
+        told_until(&mut told, |_| true).await;
 
-    let path = tmp.path().join("docs.json");
-    let original = r#"{"label":"Docs","summary":"reviews docs","charter":["Review the docs."]}"#;
-    std::fs::write(&path, original).unwrap();
-    let lead = Caller::Agent { seat: Seat::at("lead"), held: Vec::new() };
-    let answer = catalog.create(lead, command("Docs", None, None, None)).await;
-    assert_eq!(std::fs::read_to_string(path).unwrap(), original);
-    assert_eq!(answer, CommandAsked::Asked { asked: Asked::Refused { refusal: Refusal::Taken } });
+        let path = tmp.path().join(name);
+        let original = r#"{"label":"Docs","summary":"reviews docs","charter":["Review the docs."]}"#;
+        std::fs::write(&path, original).unwrap();
+        let lead = Caller::Agent { seat: Seat::at("lead"), held: Vec::new() };
+        let answer = catalog.create(lead, command("Docs", None, None, None)).await;
+        assert_eq!(std::fs::read_to_string(path).unwrap(), original);
+        assert_eq!(answer, CommandAsked::Asked { asked: Asked::Refused { refusal: Refusal::Taken } });
+        let visible = catalog.judge(|roles| roles.iter().any(|role| role.id == "docs" && role.texts.summary == "reviews docs")).await;
+        assert!(visible.verdict, "{name} must be visible when the refusal arrives");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

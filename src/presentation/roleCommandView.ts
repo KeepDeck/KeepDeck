@@ -65,7 +65,7 @@ export function roleCatalogWarning(catalog: RoleCatalog, id?: string): string | 
       : "The role catalog stopped. Results may be stale and changes are disabled.";
   }
   if (problems.some((problem) => problem.kind === "notReadBack")) {
-    return "KeepDeck could not refresh the role catalog after a write. Results may be incomplete.";
+    return "KeepDeck could not refresh the role catalog. Results may be incomplete.";
   }
   if (problems.some((problem) => "id" in problem && (id === undefined || typedRoleId(problem.id) === id))) {
     return "KeepDeck could not apply all saved role settings. Check Team roles in Settings.";

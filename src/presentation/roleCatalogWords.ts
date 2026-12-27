@@ -181,7 +181,7 @@ export function roleProblemWords(problem: Problem): string {
     case "coreIgnored":
       return `${problem.id}: coreLines must be a whole number, no more than the charter has paragraphs — the role works with its whole charter as details, and saving it drops the mark`;
     case "notReadBack":
-      return "the role folder could not be re-read after a write — showing the last known records plus that write; the next successful change refreshes this";
+      return "the role folder could not be re-read. Showing the last known records with successful changes applied.";
     case "folderUnreadable":
       return `the stored role files could not be read (${folderFaultWords(problem.fault)}) — running on the built-in roles, and NOT saving role edits this session: a save could overwrite records that were never seen. Restart to try again.`;
     case "catalogStopped":

@@ -113,7 +113,7 @@ pub(super) fn advance(state: &mut State, effects: &mut Vec<Effect>) {
         };
         match verdict {
             Verdict::Answer(outcome) => effects.push(Effect::Answer { request, outcome }),
-            Verdict::Write(write) => state.writing = Some(Writing { request, write, written: false }),
+            Verdict::Write(write) => state.writing = Some(Writing { request, write, status: None }),
         }
     }
 }

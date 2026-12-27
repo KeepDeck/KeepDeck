@@ -14,8 +14,8 @@
 //!   agent only creates, within what its own role grants.
 //! - A WRITE IS ANSWERED ONCE IT IS READ BACK. A read back that fails leaves
 //!   the files as last read with the write applied, and says so; the write
-//!   landed, and is not reported as failed. A write that fails is answered
-//!   so, and is not tried again.
+//!   landed, and is not reported as failed. A name collision also refreshes
+//!   the folder, but the refused write never applies.
 
 mod judge;
 mod port;
@@ -73,8 +73,8 @@ pub enum Folder {
     Known {
         /// Every file, by the id its name carries.
         entries: BTreeMap<String, Entry>,
-        /// The last write was not read back: `entries` are the files as
-        /// read before it, with the write applied.
+        /// The last refresh failed. Only successful writes have been
+        /// applied to the previous entries.
         reread_failed: bool,
     },
     /// The read at boot failed, and why: the built-ins stand alone, and
@@ -107,8 +107,8 @@ pub struct Ask {
 pub struct Writing {
     pub request: RequestId,
     pub write: Write,
-    /// The folder took the write; it is being read back.
-    pub written: bool,
+    /// Once the folder reports a write or collision, the next step is a reread.
+    pub status: Option<WriteStatus>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -176,15 +176,11 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
         }
         Event::Asked(ask) => next.waiting.push_back(ask),
         Event::Wrote { request, result } => {
-            let Some(writing) = state.writing.as_ref().filter(|writing| writing.request == request && !writing.written) else {
+            let Some(writing) = next.writing.as_mut().filter(|writing| writing.request == request && writing.status.is_none()) else {
                 return stay();
             };
             match result {
-                Ok(WriteStatus::Applied) => next.writing = Some(Writing { written: true, ..writing.clone() }),
-                Ok(WriteStatus::AlreadyExists) => {
-                    next.writing = None;
-                    effects.push(Effect::Answer { request, outcome: Err(Refusal::Taken) });
-                }
+                Ok(status) => writing.status = Some(status),
                 Err(fault) => {
                     next.writing = None;
                     effects.push(Effect::Answer { request, outcome: Err(Refusal::WriteFailed { fault }) });
@@ -192,8 +188,12 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
             }
         }
         Event::Reread { request, files } => {
-            let Some(writing) = state.writing.as_ref().filter(|writing| writing.request == request && writing.written) else {
+            let Some(Writing { write, status: Some(status), .. }) = state.writing.as_ref().filter(|writing| writing.request == request) else {
                 return stay();
+            };
+            let outcome = match status {
+                WriteStatus::Applied => Ok(write.id().to_string()),
+                WriteStatus::AlreadyExists => Err(Refusal::Taken),
             };
             if let Folder::Known { entries, reread_failed, .. } = &mut next.folder {
                 match files {
@@ -202,13 +202,15 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
                         *reread_failed = false;
                     }
                     Err(_) => {
-                        writing.write.apply(entries);
+                        if outcome.is_ok() {
+                            write.apply(entries);
+                        }
                         *reread_failed = true;
                     }
                 }
             }
             next.writing = None;
-            effects.push(Effect::Answer { request, outcome: Ok(writing.write.id().to_string()) });
+            effects.push(Effect::Answer { request, outcome });
         }
     }
     judge::advance(&mut next, &mut effects);
@@ -221,7 +223,7 @@ pub fn work(state: &State) -> Owed<Effect, Event> {
     }
     match &state.writing {
         None => Owed::nothing(),
-        Some(writing) if !writing.written => Owed::nothing().run(Effect::Write { request: writing.request, write: writing.write.clone() }),
+        Some(writing) if writing.status.is_none() => Owed::nothing().run(Effect::Write { request: writing.request, write: writing.write.clone() }),
         Some(writing) => Owed::nothing().run(Effect::Reread { request: writing.request }),
     }
 }

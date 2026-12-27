@@ -333,6 +333,19 @@ fn a_write_that_failed_is_answered_so_and_the_next_ask_is_judged() {
 }
 
 #[test]
+fn a_failed_refresh_after_a_collision_never_installs_the_refused_role() {
+    let (writing, _) = step(&known(&[own("other", Shape::DEFAULT)]), ask(R1, create("docs")));
+    let (refreshing, effects) = step(&writing, Event::Wrote { request: R1, result: Ok(WriteStatus::AlreadyExists) });
+    assert_eq!(effects, []);
+    assert_eq!(work(&refreshing), Owed::nothing().run(Effect::Reread { request: R1 }));
+    let (kept, effects) = step(&refreshing, Event::Reread { request: R1, files: Err(failed("busy")) });
+    assert_eq!(effects, [answer(R1, Err(Refusal::Taken))]);
+    let Folder::Known { entries, reread_failed } = kept.folder else { panic!("expected the previous catalog") };
+    assert!(reread_failed);
+    assert_eq!(entries.keys().collect::<Vec<_>>(), ["other"]);
+}
+
+#[test]
 fn a_read_back_that_failed_keeps_the_write_and_says_so() {
     let (writing, _) = step(&known(&[file("blob", "[]")]), ask(R1, create("docs")));
     let (wrote, _) = step(&writing, Event::Wrote { request: R1, result: Ok(WriteStatus::Applied) });
