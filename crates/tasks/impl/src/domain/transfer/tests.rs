@@ -4,7 +4,7 @@ use crate::domain::model::TaskStatus;
 use std::collections::BTreeSet;
 
 #[test]
-fn release_survives_reload_in_every_status_without_losing_the_graph() {
+fn repeated_release_preserves_every_status_and_the_graph() {
     for status in TaskStatus::ALL {
         let work = Task { assignee: Some("impl-1".into()), ..in_status("task-2", status) };
         let mut b = board(vec![task("task-1"), work, task("task-3")],
