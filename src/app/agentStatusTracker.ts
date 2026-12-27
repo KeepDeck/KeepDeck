@@ -282,15 +282,15 @@ export function createAgentStatusTracker(): AgentStatusTracker {
   /**
    * A reconcile — the tail's replay of a store's latest turn boundaries —
    * may only END the turn the pane shows running (`reconcileVerdict`). Its
-   * decoding is read against the current checkpoint and then let go: a
-   * replay of the file's last records is no reading to resume from. Nor
-   * does it open a new epoch: it starts nothing.
+   * replay never opens an epoch or replaces live state. The adapter may
+   * confirm the current request from a matching prompt left in the file.
    */
   function reconcile(
     paneId: string,
     previous: PaneStatus | null,
     events: readonly AgentStatusEvent[],
     cause: string,
+    confirm: () => void,
   ) {
     const verdict = reconcileVerdict(previous, events);
     if (verdict?.kind === "skip") {
@@ -302,7 +302,10 @@ export function createAgentStatusTracker(): AgentStatusTracker {
       activity: preview?.activity ?? null,
       compacted: false,
       finish() {
-        if (ending && statuses.get(paneId) === previous) apply(paneId, [ending], cause);
+        if (statuses.get(paneId) !== previous) return;
+        if (ending) apply(paneId, [ending], cause);
+        else if (previous?.activity.state === "working" || previous?.activity.state === "waiting" ||
+          (previous?.activity.state === "failed" && previous.activity.error === "unknown")) confirm();
       },
     };
   }
@@ -327,13 +330,20 @@ export function createAgentStatusTracker(): AgentStatusTracker {
     };
     const normalizeAll = (reply?: string) => normalizeStatusBatch(
       normalize, payloads, at, stateNow(), reply, payload.contextOnly === true,
-      conversation === undefined ? undefined : { conversation, previous: statuses.get(paneId) ?? null },
+      conversation === undefined ? undefined : {
+        conversation, previous: statuses.get(paneId) ?? null, reconcile: payload.reconcile === true,
+      },
     );
     const label = () => statusPayloadLabel(payload, eventNamers.get(agent)?.(payload) ?? null);
     const initial = normalizeAll();
     if (initial.unmatched) log.info("web:status", `${paneId}: unmatched turn failure (${label()})`);
     if (payload.reconcile === true) {
-      return reconcile(paneId, previous, initial.events, label());
+      const checkpoint = stateNow();
+      return reconcile(paneId, previous, initial.events, label(), () => {
+        if (initial.confirmed !== undefined && normalizers.get(agent) === normalize && stateNow() === checkpoint) {
+          decoderStates.set(paneId, { normalize, state: initial.confirmed });
+        }
+      });
     }
     const edges = initial.events;
     if (edges.length === 0 && initial.state === stateNow()) return ignored;

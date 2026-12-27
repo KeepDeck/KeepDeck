@@ -255,7 +255,16 @@ function reduceKimi(
   const state = result.state === before?.questions && goal === before?.goal &&
     program === before?.program && wirePromptAt === before?.wirePromptAt
     ? before : new KimiFacts(result.state, goal, program, wirePromptAt);
-  return { kind: "status-reduction", state, events: result.events };
+  const reduction: StatusReduction = { kind: "status-reduction", state, events: result.events };
+  if (record?.type !== "turn.prompt" || at === null) return reduction;
+  return {
+    ...reduction,
+    confirmTurn(live) {
+      const current = live instanceof KimiFacts ? live : undefined;
+      if (current?.wirePromptAt !== undefined && current.wirePromptAt >= at) return live;
+      return new KimiFacts(current?.questions, current?.goal, current?.program, at);
+    },
+  };
 }
 
 export const normalizeKimiStatus: StatusNormalizer = (payload, at, context) => {

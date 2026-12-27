@@ -157,6 +157,10 @@ export interface StatusReduction {
   readonly state: unknown;
   readonly events: readonly AgentStatusEvent[];
   readonly diagnostic?: "unmatched-failure";
+  /** A main request seen in the initial store drain can confirm a live
+   * prompt. Merge only that fact into the live checkpoint, never replay
+   * questions, goals or activity from the file. */
+  readonly confirmTurn?: (live: unknown) => unknown;
 }
 
 /** No checkpoint change or activity from a failure without a matching turn. */

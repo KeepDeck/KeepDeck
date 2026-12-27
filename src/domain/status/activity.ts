@@ -92,6 +92,9 @@ function failedActivity(event: TurnFailure, at = event.at): PaneActivity {
  * filtered view of one.
  */
 export interface PaneStatus {
+  /** Lower bound for evidence arriving after the terminal already ended
+   * this turn. A wait or resume only changes the phase clock. */
+  readonly turnStartedAt?: number;
   readonly activity: PaneActivity;
   /** Agent turns open right now, by the CLI's own agent id. */
   readonly openAgentTurns: ReadonlySet<string>;
@@ -283,7 +286,8 @@ export function reduceStatus(
   // The terminal can report a generic error before the adapter identifies
   // the failed request. Keep the original ending and all bracket bookkeeping.
   if (event.kind === "turn-failed" && event.error !== "unknown" &&
-      current?.activity.state === "failed" && current.activity.error === "unknown") {
+      current?.activity.state === "failed" && current.activity.error === "unknown" &&
+      current.turnStartedAt !== undefined && event.at >= current.turnStartedAt) {
     return { ...current, activity: failedActivity(event, current.activity.at) };
   }
   if (current !== null && isCalm(current.activity)) {
@@ -395,7 +399,9 @@ export function reduceStatus(
   ) {
     return current;
   }
-  return { activity, openAgentTurns: open, heldEnd };
+  const turnStartedAt = event.kind === "turn-start" || event.kind === "turn-observed"
+    ? event.at : current?.turnStartedAt;
+  return { activity, openAgentTurns: open, heldEnd, turnStartedAt };
 }
 
 /**
@@ -731,7 +737,8 @@ export function reconcileVerdict(
   }
   if (ending === null) return null;
   const state = current?.activity.state;
-  if (state !== "working" && state !== "waiting") return { kind: "skip", reason: "pane-not-running" };
+  const refines = state === "failed" && ending.kind === "turn-failed" && reduceStatus(current, ending) !== current;
+  if (!refines && state !== "working" && state !== "waiting") return { kind: "skip", reason: "pane-not-running" };
   if (startedAfter) return { kind: "skip", reason: "started-after" };
   return { kind: "end", edge: ending };
 }
