@@ -494,6 +494,9 @@ fn judge(state: &State, pane: PaneId, row: Option<&StartRow>) -> Decision {
     // insertion the facts have not shown, or one the world has not taken.
     let unseen = world.is_some() != fact.is_some() && !gone(state, facts, pane);
     if unseen || row.is_some_and(|row| row.ahead_of(facts, pane)) {
+        if let Some(Stage::Opening { launch, permit: Some(_), handed }) = row.map(|row| &row.stage) {
+            return then(Cause::Facts, NextStart::Move(Stage::Opening { launch: launch.clone(), permit: None, handed: *handed }));
+        }
         return wait(Cause::Facts);
     }
     if let Some(decision) = row.and_then(|row| launching(state, pane, row, fact).or_else(|| unheld(state, pane, row, fact))) {
@@ -863,7 +866,13 @@ fn launching(state: &State, pane: PaneId, row: &StartRow, fact: Option<&StartPan
             if !handed && fact.and_then(|fact| fact.slot.open()) == Some(launch.open) {
                 return Some(then(cause, NextStart::Move(Stage::Opening { launch: launch.clone(), permit: *permit, handed: true })));
             }
-            let lapsed = permit.is_some_and(|permit| !handed && !admissible(state, pane, row, fact, launch, permit));
+            let lapsed = permit.is_some_and(|permit| {
+                if *handed {
+                    !fact.is_some_and(|fact| owns_launch(state, pane, row, fact, launch, permit))
+                } else {
+                    !admissible(state, pane, row, fact, launch, permit)
+                }
+            });
             Some(if lapsed { then(cause, NextStart::Move(Stage::Opening { launch: launch.clone(), permit: None, handed: *handed })) } else { wait(held_down(state, pane).unwrap_or(cause)) })
         }
         // What the lifecycle does to it shows over its process.
@@ -975,17 +984,37 @@ fn free_for(slot: &Slot, launch: &Launch) -> bool {
     *slot == Slot::Empty || *slot == Slot::Starting { open: launch.open }
 }
 
+/// A command still names this attempt and the same placement in both
+/// the page's facts and the machine's deck. Shared by writing and opening.
+pub(super) fn owns_target(state: &State, target: &StartTarget, row: &StartRow, fact: &StartPane) -> bool {
+    let Some(owner) = state.world.panes.get(&target.pane) else { return false };
+    let Some(team) = state.world.teams.get(&owner.team) else { return false };
+    row.run == target.run
+        && target.workspace == fact.workspace
+        && target.instance == fact.instance
+        && target.input == fact.input
+        && owner.workspace == fact.workspace
+        && owner.team == fact.team
+        && owner.remote == fact.remote
+        && team.workspace == fact.workspace
+        && matches!(&team.at, TeamAt::Attached { cwd, .. } if fact.cwd.as_ref() == Some(cwd))
+        && !moving(state, target.pane)
+}
+
+fn owns_launch(state: &State, pane: PaneId, row: &StartRow, fact: &StartPane, launch: &Launch, permit: PermitId) -> bool {
+    row.target.as_ref().is_some_and(|target| target.pane == pane && owns_target(state, target, row, fact))
+        && holds(state, permit, pane, fact)
+        && fact.plan == Some(launch.plan)
+}
+
 /// The pane is still the one the launch was opened for, and would still be
 /// brought up now: live, as its start named it, on screen or asked for,
 /// holding its plan, at the size its open was measured at, its slot free
 /// for it — and let in by `permit` where it runs now.
 fn admissible(state: &State, pane: PaneId, row: &StartRow, fact: Option<&StartPane>, launch: &Launch, permit: PermitId) -> bool {
     let (Some(facts), Some(fact)) = (state.starts.facts.as_ref(), fact) else { return false };
-    let named = row.target.as_ref().is_some_and(|target| target.workspace == fact.workspace && target.instance == fact.instance && target.input == fact.input);
-    named
-        && holds(state, permit, pane, fact)
+    owns_launch(state, pane, row, fact, launch, permit)
         && free_for(&fact.slot, launch)
-        && fact.plan == Some(launch.plan)
         && fact.size_epoch == launch.epoch
         && !inactive(facts, Some(row), fact)
         && pane_phase(state, &pane) == Some(PanePhase::Live)
@@ -1033,8 +1062,8 @@ fn holds(state: &State, permit: PermitId, pane: PaneId, fact: &StartPane) -> boo
 /// start hands over: under the permit the start holds for it, its slot
 /// free for it, the pane live — and, before the page is known to have it,
 /// the pane still one it would bring up, as it was opened for, where the
-/// permit lets it in. Once the page has it, the facts moving on take
-/// nothing back.
+/// permit lets it in. Once handed off, visibility and size may change,
+/// but the launch still needs its own plan, assignment and folder.
 pub fn can_admit(state: &State, permit: PermitId, owner: &LaunchOwner) -> bool {
     let Some(pane) = owner.pane() else { return true };
     let Some(row) = state.starts.rows.get(&pane) else { return false };
@@ -1044,8 +1073,8 @@ pub fn can_admit(state: &State, permit: PermitId, owner: &LaunchOwner) -> bool {
         return false;
     }
     if *handed {
-        let slot = fact.is_none_or(|fact| free_for(&fact.slot, launch));
-        return slot && pane_phase(state, &pane) == Some(PanePhase::Live);
+        return fact.is_some_and(|fact| owns_launch(state, pane, row, fact, launch, permit) && free_for(&fact.slot, launch))
+            && pane_phase(state, &pane) == Some(PanePhase::Live);
     }
     admissible(state, pane, row, fact, launch, permit)
 }

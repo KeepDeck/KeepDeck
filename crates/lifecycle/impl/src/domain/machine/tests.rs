@@ -4842,6 +4842,8 @@ fn a_creation_git_refused_is_failed_with_retry_and_the_retry_makes_it() {
     assert_eq!(snapshot(&sim.state).teams[&team("n")], TeamPhase::Live);
 }
 
+mod planting;
+
 #[test]
 fn a_planting_lease_is_granted_on_a_live_folder_and_refused_on_one_a_close_holds() {
     let mut sim = Sim::booted();
@@ -7284,6 +7286,7 @@ fn a_pane_written_before_its_binding_was_told_reads_as_bound_to_none() {
 /// first size asked.
 fn built_on_screen(remote: bool) -> (Sim, CommandId) {
     let mut sim = Sim::starting(start_facts());
+    sim.state.world.panes.get_mut(&PaneId(1)).expect("pane 1").remote = remote;
     sim.facts(|facts| {
         on_screen(facts);
         facts.panes.get_mut(&PaneId(1)).expect("pane 1").remote = remote;
@@ -7705,8 +7708,8 @@ fn a_second_measure_is_not_waited_out_once_its_permit_lapses_or_its_size_moves()
 }
 
 #[test]
-fn a_launch_not_handed_over_yet_is_not_let_in_once_its_pane_moved_and_one_handed_over_is() {
-    for case in ["size", "screen", "remote", "folder"] {
+fn handoff_survives_layout_changes_but_never_a_change_of_launch_owner() {
+    for case in ["size", "screen", "remote", "folder", "plan", "assignment", "team"] {
       for handed in [false, true] {
         let (mut sim, _, permit, open) = opening_on_screen();
         if handed {
@@ -7716,9 +7719,16 @@ fn a_launch_not_handed_over_yet_is_not_let_in_once_its_pane_moved_and_one_handed
             "size" => sim.pane_facts(1, |pane| pane.size_epoch = 2),
             "screen" => sim.facts(|facts| facts.active = Some(elsewhere())),
             "remote" => sim.pane_facts(1, |pane| pane.remote = true),
+            "assignment" => sim.pane_facts(1, |pane| pane.input += 1),
+            "team" => sim.pane_facts(1, |pane| pane.team = team("r")),
+            "plan" => sim.pane_facts(1, |pane| pane.plan = None),
             _ => sim.pane_facts(1, |pane| pane.cwd = Some(Dir::new("/wt/kd-app-2"))),
         }
-        if handed {
+        if handed && !matches!(case, "screen" | "size") {
+            assert!(sim.state.permits.is_empty(), "{case}: owner lost");
+            assert!(matches!(admit(&mut sim, permit, 1, "/wt/kd-app-1"), Answer::Refused { .. }));
+            assert!(sim.state.attempts.is_empty() && sim.steps(1).is_empty(), "{case}: no second start");
+        } else if handed {
             assert!(matches!(sim.stage(1), Some(Stage::Opening { permit: Some(held), handed: true, .. }) if *held == permit), "{case}: the page has it: {:?}", sim.stage(1));
             assert!(matches!(admit(&mut sim, permit, 1, "/wt/kd-app-1"), Answer::Admitted { .. }), "{case}: let in as it was handed over");
         } else {

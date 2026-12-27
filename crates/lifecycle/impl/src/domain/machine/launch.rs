@@ -9,8 +9,9 @@
 
 use super::snapshot::{self, PanePhase, TeamPhase};
 use super::{capture, create, Effect, Event, Fx, State, Timer, PERMIT_LIFE};
+use crate::domain::command::{Cmd, Pass};
 use crate::domain::dir::Dir;
-use crate::domain::ids::{AskId, AttemptId, OpId, PaneId, PermitId, TeamId, WorkspaceId};
+use crate::domain::ids::{AskId, AttemptId, CommandId, OpId, PaneId, PermitId, TeamId, WorkspaceId};
 use crate::domain::model::{Answer, Refusal};
 use keepdeck_fsm::Owed;
 use keepdeck_lifecycle_api::SessionId;
@@ -126,6 +127,9 @@ fn blocked(state: &State, workspace: &WorkspaceId, owner: Option<&LaunchOwner>, 
     if dir.is_some_and(|dir| capture::folder_leaving(state, dir)) {
         return Some(Refusal::TargetLeaving);
     }
+    if matches!(owner, Some(LaunchOwner::Plugin { workspace: own, .. }) if own != workspace) {
+        return Some(Refusal::NotFound);
+    }
     owner.and_then(LaunchOwner::pane).and_then(|pane| pane_blocked(state, &pane))
 }
 
@@ -233,6 +237,51 @@ pub fn lease(state: &mut State, ask: AskId, lease: LeaseAsk, fx: &mut Fx) {
 /// start that held it.
 pub(super) fn release(state: &mut State, permit: PermitId) {
     state.permits.remove(&permit);
+}
+
+/// The command still owns this pane in this folder. A continuation builds
+/// before it has a seat, so its files are delivered on its first measure,
+/// when the machine can check the landing just like an ordinary build.
+fn may_plant(state: &State, command: CommandId, workspace: &WorkspaceId, dir: &Dir) -> bool {
+    let Some(sent) = state.ops.get(&command.op).and_then(|op| op.sent.get(command.index as usize)) else { return false };
+    if sent.answered() {
+        return false;
+    }
+    let (target, plan) = match &sent.cmd {
+        Cmd::PreparePlan { target, cwd, .. } if cwd == dir => (target, None),
+        Cmd::Measure { target, plan, pass: Pass::Before, .. } => (target, Some(*plan)),
+        _ => return false,
+    };
+    let pane = target.pane;
+    let Some(row) = state.starts.rows.get(&pane) else { return false };
+    let Some(fact) = state.starts.facts.as_ref().and_then(|facts| facts.panes.get(&pane)) else { return false };
+    row.step == Some(command.op)
+        && row.target.as_ref() == Some(target)
+        && &target.workspace == workspace
+        && super::start::owns_target(state, target, row, fact)
+        && !fact.remote
+        && fact.cwd.as_ref() == Some(dir)
+        && plan.is_none_or(|plan| fact.plan == Some(plan))
+        && snapshot::pane_phase(state, &pane) == Some(PanePhase::Live)
+        && team_blocked(state, &fact.team).is_none()
+}
+
+/// Spend once. Neither an expired lease nor a late page release can let a
+/// checkout go while its writer is still in the filesystem.
+pub fn begin_arm(state: &mut State, ask: AskId, permit: PermitId, command: CommandId, workspace: WorkspaceId, dir: Dir, fx: &mut Fx) {
+    let Some(given) = state.permits.get(&permit) else { return refused(fx, ask, Refusal::NotFound) };
+    if given.owner.is_some() || given.workspace != workspace || given.dir.as_ref() != Some(&dir) {
+        return refused(fx, ask, Refusal::NotFound);
+    }
+    let given = state.permits.remove(&permit).expect("the planting permit");
+    if let Some(reason) = blocked(state, &workspace, None, Some(&dir)) {
+        return refused(fx, ask, reason);
+    }
+    if !may_plant(state, command, &workspace, &dir) {
+        return refused(fx, ask, Refusal::TargetLeaving);
+    }
+    state.plantings.insert(permit, given);
+    fx.answer(ask, Answer::Leased { permit });
 }
 
 pub fn admit(state: &mut State, ask: AskId, permit: PermitId, owner: LaunchOwner, dir: Option<Dir>, fx: &mut Fx) {

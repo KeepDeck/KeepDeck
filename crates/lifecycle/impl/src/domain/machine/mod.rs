@@ -252,6 +252,9 @@ pub struct State {
     pub ops: BTreeMap<OpId, Op>,
     pub forgotten: Forgotten,
     pub permits: BTreeMap<PermitId, Permit>,
+    /// Native writes that spent a planting permit. Only the writer releases these.
+    #[serde(default)]
+    pub plantings: BTreeMap<PermitId, Permit>,
     pub attempts: BTreeMap<AttemptId, Attempt>,
     pub sessions: BTreeMap<SessionId, Session>,
     /// An index into sessions, so the cost of judging a pane does not
@@ -303,6 +306,9 @@ pub enum Event {
     Lease { ask: AskId, lease: LeaseAsk },
     /// A planting lease handed back, or a launch that did not start.
     Release { permit: PermitId },
+    /// Under the planting lock, immediately before the first write.
+    BeginArm { ask: AskId, permit: PermitId, command: CommandId, workspace: WorkspaceId, dir: Dir },
+    ArmEnded { permit: PermitId },
     /// The spawn door spends a permit, just before the launch.
     Admit { ask: AskId, permit: PermitId, owner: LaunchOwner, dir: Option<Dir> },
     /// The spawn door: this admitted launch did not start.
@@ -428,6 +434,7 @@ impl State {
             ops: BTreeMap::new(),
             forgotten,
             permits: BTreeMap::new(),
+            plantings: BTreeMap::new(),
             attempts: BTreeMap::new(),
             sessions: BTreeMap::new(),
             open_by_pane: BTreeMap::new(),
@@ -495,6 +502,10 @@ fn step(state: &mut State, event: Event, fx: &mut Fx) {
         Event::Intent { ask, intent } => capture::intent(state, ask, intent, fx),
         Event::Lease { ask, lease } => launch::lease(state, ask, lease, fx),
         Event::Release { permit } => launch::release(state, permit),
+        Event::BeginArm { ask, permit, command, workspace, dir } => launch::begin_arm(state, ask, permit, command, workspace, dir, fx),
+        Event::ArmEnded { permit } => {
+            state.plantings.remove(&permit);
+        }
         Event::Admit { ask, permit, owner, dir } => launch::admit(state, ask, permit, owner, dir, fx),
         Event::NotStarted { attempt } => {
             state.attempts.remove(&attempt);
