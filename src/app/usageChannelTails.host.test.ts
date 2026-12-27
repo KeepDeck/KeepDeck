@@ -168,6 +168,7 @@ describe("following a pane's file, on the host", () => {
       // holds; the search is still out when the resumed process binds.
       deck = await startDeck(host(), { lookupMisses: true, lookupHeld: new Promise<void>((resolve) => (finish = resolve)) });
       const d = deck;
+      await d.resumeParked(paneId);
       await until("its plugin searches", () => d.stub.lookups > 0);
       // Answered too: a let-go would wait its turn behind the follow.
       await until("the binding's file is followed", () => followed(host(), paneId, host().launchedAt()));
@@ -187,10 +188,11 @@ describe("following a pane's file, on the host", () => {
       // The search is out while the pane is restarted under a new plan.
       deck = await startDeck(host(), { unbound: true, lookupHeld: new Promise<void>((resolve) => (finish = resolve)) });
       const d = deck;
+      await d.resumeParked(paneId);
       await until("its plugin searches", () => d.stub.lookups > 0);
       await until("its process runs", () => d.slot(paneId) === "live");
       expect((await d.runtime.orchestrator.restart(d.workspace().id, paneId, "resume")).kind).toBe("accepted");
-      // This launch's second process: the boot's resume, then the restart's.
+      // This launch's second process: the explicit resume, then the restart.
       const opened = () => callsOf(host(), "pty_open", host().launchedAt()).filter((args) => JSON.stringify(field(args, "owner")).includes(`"${paneId}"`)).length;
       await until("its new process runs", () => opened() === 2 && d.slot(paneId) === "live");
       finish();

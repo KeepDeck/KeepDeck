@@ -129,6 +129,7 @@ describe("usage and limits kept, on the host", { timeout: 60_000 }, () => {
       await writes(d, paneId, line([{ id: "b", tokens: { cacheRead: 40, output: 2 } }]));
       await until("both calls are counted", () => d.usage.spent(session).calls === 2);
       const next = await again(d, how, () => appendFileSync(fileOf(session), `${line([{ id: "c", tokens: { input: 5, output: 3 } }])}\n`));
+      await next.resumeParked(paneId);
       expect(await next.upAndBound(paneId)).toBe(session);
       await until("the file is read again", () => next.usage.spent(session).calls > 2);
       await hasSpent(next, paneId, session, { calls: 3, input: 105, cacheRead: 40, output: 25 });
@@ -183,6 +184,7 @@ describe("usage and limits kept, on the host", { timeout: 60_000 }, () => {
       await until("both are handed over", () => ["a", "b"].every((id) => JSON.stringify(callsOf(host(), "usage_book_calls", mark)).includes(`"id":"${id}"`)));
       expect(d.usage.spent(session)).toEqual({ calls: 0 });
       const next = await again(d, "crash", letGo);
+      await next.resumeParked(paneId);
       expect(await next.upAndBound(paneId)).toBe(session);
       await until("the file is read again", () => next.usage.spent(session).calls > 1);
       await hasSpent(next, paneId, session, { calls: 2, input: 100, cacheRead: 40, output: 22 });
@@ -202,6 +204,7 @@ describe("usage and limits kept, on the host", { timeout: 60_000 }, () => {
       // While the app is down, one more call and a total that holds it, and
       // 6 in that no call shows.
       const next = await again(d, "quit", () => appendFileSync(fileOf(session), `${line([{ id: "b", tokens: { input: 10, output: 1 } }])}\n${line([total(146, 25)])}\n`));
+      await next.resumeParked(paneId);
       expect(await next.upAndBound(paneId)).toBe(session);
       await until("the file is read again", () => next.usage.spent(session).calls > 1);
       await hasSpent(next, paneId, session, { calls: 2, input: 146, output: 25 });
@@ -216,6 +219,7 @@ describe("usage and limits kept, on the host", { timeout: 60_000 }, () => {
       const minute = (n: number) => start + n * 60_000;
       const began = start + 1;
       d = await again(d, "quit", () => seeEarlier(host().home, session, start));
+      await d.resumeParked(paneId);
       expect(await d.upAndBound(paneId)).toBe(session);
       await until("its file is followed", () => followed(host(), paneId));
       const spends = async (id: string, at: number, output: number, spent: Spent) => {
@@ -412,6 +416,7 @@ describe("usage and limits kept, on the host", { timeout: 60_000 }, () => {
       const next = await again(d, "quit", () => rmSync(join(host().home, "usage-cache.json")));
       // Nothing is said of a window before its account is known again.
       expect(next.usage.window(STUB_AGENT, fiveHours)).toBeNull();
+      await next.resumeParked(paneId);
       await next.upAndBound(paneId);
       await reports(next, paneId, { usedPct: 40, resetsAt, windowMinutes: FIVE_HOURS });
       const run = next.usage.window(STUB_AGENT, fiveHours)?.run;

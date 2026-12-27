@@ -203,7 +203,8 @@ describe("the usage channel, on the host", () => {
       const path = join(host().home, "stub-store", `${session}.jsonl`);
       const pageStarted = Date.now();
       deck = await startDeck(host(), { unbound: true });
-      // The deck it booted from is what asks.
+      // The saved binding is enough for the search once a new plan supplies the token.
+      await deck.resumeParked(paneId);
       await until("the found file is followed", () => follows(paneId, path, host().launchedAt()));
       beforeTheTimer(pageStarted);
       expect(tailsOf(paneId, host().launchedAt()).find((tail) => field(tail, "path") === path)).toMatchObject({ agent: "stub", session });
