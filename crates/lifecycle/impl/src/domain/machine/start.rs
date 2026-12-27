@@ -532,7 +532,7 @@ fn judge(state: &State, pane: PaneId, row: Option<&StartRow>) -> Decision {
     let Some(TeamAt::Attached { cwd, .. }) = state.world.teams.get(&world.team).map(|team| &team.at) else {
         return wait(Cause::Placement);
     };
-    if fact.workspace != world.workspace || fact.team != world.team || fact.cwd.as_ref() != Some(cwd) {
+    if fact.workspace != world.workspace || fact.team != world.team || fact.remote != world.remote || fact.cwd.as_ref() != Some(cwd) {
         return wait(Cause::Placement);
     }
     if let Some(decision) = continued(state, pane, row, fact) {
@@ -871,6 +871,14 @@ fn launching(state: &State, pane: PaneId, row: &StartRow, fact: Option<&StartPan
         Stage::Opening { launch, permit, handed } => {
             if !handed && fact.and_then(|fact| fact.slot.open()) == Some(launch.open) {
                 return Some(then(cause, NextStart::Move(Stage::Opening { launch: launch.clone(), permit: *permit, handed: true })));
+            }
+            // The page can report failure after the host refused this
+            // open. No admitted attempt will finish it. A different slot
+            // or an outstanding process cannot settle this launch.
+            if *handed && permit.is_none() && row.step.is_none() && fact.is_some_and(|fact| {
+                fact.slot == Slot::Failed { open: launch.open } && !launch::pane_busy(state, &launch_owner(pane, fact))
+            }) {
+                return Some(then(Cause::Failed, NextStart::Move(Stage::Held { cause: Hold::OpenFailed })));
             }
             let lapsed = permit.is_some_and(|permit| {
                 if *handed {

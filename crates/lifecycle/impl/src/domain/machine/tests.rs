@@ -5998,6 +5998,7 @@ fn a_remote_pane_runs_only_where_its_team_has_its_folder() {
         pane.cwd = None;
     });
     assert_eq!(sim.cause(1), Cause::Placement);
+    sim.state.world.panes.get_mut(&PaneId(1)).expect("pane 1").remote = true;
     sim.facts(|facts| {
         on_screen(facts);
         facts.panes.get_mut(&PaneId(1)).expect("pane 1").cwd = Some(Dir::new("/wt/kd-app-1"));
@@ -6039,6 +6040,7 @@ fn a_pane_down_on_screen_is_prepared_fresh_and_the_plan_the_page_shows_ends_its_
 #[test]
 fn a_waking_pane_here_has_its_folder_looked_at_first_and_one_on_a_server_starts_there_anew() {
     let mut sim = Sim::starting(start_facts());
+    sim.state.world.panes.get_mut(&PaneId(3)).expect("pane 3").remote = true;
     owe_launch(&mut sim, vec![PaneId(1), PaneId(3)]);
     sim.facts(|facts| {
         on_screen(facts);
@@ -6077,6 +6079,7 @@ fn a_waking_pane_here_has_its_folder_looked_at_first_and_one_on_a_server_starts_
 #[test]
 fn a_pane_on_a_server_restarted_to_its_conversation_starts_there_anew() {
     let mut sim = Sim::starting(start_facts());
+    sim.state.world.panes.get_mut(&PaneId(3)).expect("pane 3").remote = true;
     sim.pane_facts(3, |pane| {
         pane.remote = true;
         pane.conversation = Some(conversation());
@@ -6954,6 +6957,7 @@ fn a_plan_made_again_carries_on_only_a_conversation_the_pane_still_has_here() {
         sim.pane_facts(1, |pane| pane.plan = Some(plan));
         assert_eq!(sim.stage(1), Some(&Stage::Built { plan, mode: resumed_by(WakeOrigin::Manual) }), "{case}");
         let other = SessionKey { agent: "cli-a".into(), session: "s-2".into() };
+        sim.state.world.panes.get_mut(&PaneId(1)).expect("pane 1").remote = case != "conversation";
         sim.pane_facts(1, |pane| {
             pane.input = 2;
             match case {
@@ -7257,6 +7261,7 @@ fn a_fresh_restart_clears_the_conversation_first_and_its_write_stays_out_until_t
 fn a_pane_on_a_server_lets_go_of_a_binding_it_was_left_with_before_it_starts_anew() {
     for mode in [RestartMode::Fresh, RestartMode::Resume] {
         let mut sim = Sim::starting(start_facts());
+        sim.state.world.panes.get_mut(&PaneId(3)).expect("pane 3").remote = true;
         // Bound on the deck, to a conversation no resume of a remote pane
         // takes: it would come back to none.
         sim.pane_facts(3, |pane| {
@@ -7503,7 +7508,11 @@ fn a_launch_whose_plan_or_owner_changed_under_its_permit_gives_the_permit_back()
         match case {
             "plan" => assert!(matches!(&next[..], [due] if is_plan(&due.cmd)), "{case}: made again: {next:?}"),
             "remote" => {
-                assert!(matches!(&next[..], [due] if matches!(due.cmd, Cmd::Measure { pass: Pass::Before, .. })), "{case}: {next:?}");
+                assert!(next.is_empty());
+                assert_eq!(sim.cause(1), Cause::Placement);
+                sim.state.world.panes.get_mut(&PaneId(1)).expect("pane 1").remote = true;
+                sim.facts(|_| {});
+                assert!(matches!(&sim.steps(1)[..], [due] if matches!(due.cmd, Cmd::Measure { pass: Pass::Before, .. })));
                 sim.apply(|cmd| is_measure(cmd) && for_pane(cmd, 1));
                 let remote = Permit { workspace: ws(), owner: Some(LaunchOwner::Remote { pane: PaneId(1) }), dir: None };
                 assert_eq!(sim.state.permits.values().collect::<Vec<_>>(), vec![&remote], "{case}: let in anew as the launch it is now");
@@ -7745,6 +7754,23 @@ fn handoff_survives_layout_changes_but_never_a_change_of_launch_owner() {
 }
 
 #[test]
+fn only_a_failure_of_the_refused_open_frees_the_pane_for_reassignment() {
+    let (mut sim, _, permit, open) = opening_on_screen();
+    sim.apply(|cmd| is_open(cmd) && for_pane(cmd, 1));
+    sim.pane_facts(1, |pane| pane.input += 1);
+    assert!(matches!(admit(&mut sim, permit, 1, "/wt/kd-app-1"), Answer::Refused { .. }));
+    sim.pane_facts(1, |pane| pane.slot = Slot::Failed { open: CommandId { index: open.id.index + 1, ..open.id } });
+    assert!(matches!(sim.stage(1), Some(Stage::Opening { .. })));
+    sim.pane_facts(1, |pane| pane.slot = Slot::Failed { open: open.id });
+    assert!(matches!(sim.stage(1), Some(Stage::Held { cause: Hold::OpenFailed })));
+    assert_eq!(status_of(&sim, 1), Some(AgentLifecycle::FailedToStart));
+    assert!(sim.steps(1).is_empty() && sim.state.attempts.is_empty());
+    let ask = sim.intent(assign(None));
+    sim.drive_leaving(&assigning);
+    assert_eq!(sim.pending_matching(assigning).len(), 1, "{:?}", sim.answer(ask));
+}
+
+#[test]
 fn a_launch_turned_away_at_its_door_is_not_let_in_by_the_same_permit_later() {
     // A session of its own still alive when its launch knocks.
     let (mut sim, _, permit, open) = opening_on_screen();
@@ -7754,7 +7780,9 @@ fn a_launch_turned_away_at_its_door_is_not_let_in_by_the_same_permit_later() {
     assert!(sim.state.permits.is_empty() && permit_timers(&sim).is_empty(), "its permit spent at the first knock");
     assert!(matches!(sim.stage(1), Some(Stage::Opening { permit: None, handed: true, .. })), "{:?}", sim.stage(1));
     sim.pane_facts(1, |pane| pane.slot = Slot::Failed { open: open.id });
+    assert!(matches!(sim.stage(1), Some(Stage::Opening { .. })));
     sim.send(Event::SessionEnded { session });
+    assert!(matches!(sim.stage(1), Some(Stage::Held { cause: Hold::OpenFailed })));
     assert!(matches!(admit(&mut sim, permit, 1, "/wt/kd-app-1"), Answer::Refused { refusal: Refusal::NotFound }), "a knock later finds none");
     assert!(sim.state.attempts.is_empty());
     // Its slot failed already: not let in, its permit spent.
