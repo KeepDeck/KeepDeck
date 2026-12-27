@@ -295,6 +295,14 @@ fn restore(state: &mut State, entry: &Entry, journal: &[Entry], closing: &Closin
             Kind::Create(Box::new(create))
         }
         Work::Fork { pane, source, team, ticket, discard } => {
+            // A restored fork only rolls back what made it onto disk.
+            // Replaying its unconfirmed additions would create new rows
+            // outside the rollback's capture, possibly in a deleted folder.
+            for sent in &mut sent {
+                if matches!(sent.cmd, Cmd::AddPane { .. } | Cmd::AddTeam { .. } | Cmd::SettleTeam { .. } | Cmd::FailTeam { .. }) {
+                    sent.lapsed = true;
+                }
+            }
             // A build before this one let others land on a team its fork had
             // not bound. Standing in its folder with one of them, the team is
             // theirs now: the fork gives it up — its checkout and branch with
@@ -356,7 +364,7 @@ fn restore(state: &mut State, entry: &Entry, journal: &[Entry], closing: &Closin
 /// other than the fork's own `pane`. A fork asks nothing else of either.
 fn asks_of_others(cmd: &Cmd, pane: PaneId) -> bool {
     match cmd {
-        Cmd::AddTeam { .. } | Cmd::SettleTeam { .. } | Cmd::FailTeam { .. } | Cmd::RemoveTeam { .. } => true,
+        Cmd::RemoveTeam { .. } => true,
         Cmd::AddPane { pane: asked, .. } | Cmd::RemovePane { pane: asked, .. } | Cmd::Retire { pane: asked, .. } | Cmd::Release { pane: asked, .. } => *asked != pane,
         _ => false,
     }

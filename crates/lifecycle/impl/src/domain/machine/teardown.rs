@@ -749,7 +749,11 @@ fn clean(state: &mut State, id: OpId, fx: &mut Fx) {
 /// was taking KeepDeck's files out of folders back in use once restored —
 /// and one that keeps failing must not keep the workspace away for good.
 pub fn owed_archive(op: &Op) -> bool {
-    op.owed && op.teardown().is_some_and(|teardown| teardown.kind == model::Teardown::Archive && teardown.phase == TearPhase::Cleaning)
+    // If removing the abandoned archive's entry failed, a fresh Restore
+    // can try that removal again without repeating any cleanup.
+    op.owed && op.teardown().is_some_and(|t| {
+        t.kind == model::Teardown::Archive && matches!(t.phase, TearPhase::Cleaning | TearPhase::Abandoned)
+    })
 }
 
 /// Once its deck commands are on disk, the machine's world follows.

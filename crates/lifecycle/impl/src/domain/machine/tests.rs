@@ -2983,6 +2983,28 @@ fn an_open_fork_at_boot_is_rolled_back_by_both_discard_lists() {
     assert!(sim.disk.is_empty());
 }
 
+#[test]
+fn a_fork_rolled_back_at_boot_never_replays_an_unconfirmed_addition() {
+    let (mut pane, _, _) = forked_up_to_its_binding();
+    pane.flush_journals();
+    let (mut team, _, _, _) = forked_into_its_own_worktree();
+    team.flush_journals();
+    let addition = |cmd: &Cmd| matches!(cmd, Cmd::AddTeam { .. } | Cmd::AddPane { .. });
+    for mut entry in [pane, team].map(|sim| sim.disk.into_values().next().unwrap()) {
+        assert!(entry.commands.iter().any(|sent| addition(&sent.command.cmd)));
+        for sent in &mut entry.commands {
+            if addition(&sent.command.cmd) {
+                sent.settled = false;
+            }
+        }
+        let mut sim = Sim::booted_with(deck(), vec![entry]);
+        assert!(sim.pending_matching(addition).is_empty());
+        sim.drive();
+        assert!(!sim.carried.iter().any(addition));
+        assert!(sim.disk.is_empty());
+    }
+}
+
 /// A plan is built for the launch that asked for it. A fork whose hook was
 /// asked and never answered before the launch ended is taken back at boot
 /// without asking the hook again: its plan was for a run that is gone, and
@@ -4589,6 +4611,18 @@ fn a_restore_cannot_leave_behind_a_journal_that_would_archive_the_workspace_agai
     assert!(sim.state.world.workspaces[&ws()].archived);
     assert!(!sim.carried.iter().any(|cmd| matches!(cmd, Cmd::ClearArchived { .. })));
     assert!(sim.disk.contains_key(&op));
+    assert_eq!(snapshot(&sim.state).workspaces[&ws()], WorkspacePhase::Archived);
+
+    let retry = sim.intent(Intent::Restore { workspace: ws() });
+    let Some(Effect::RemoveJournal { attempt: next, .. }) = sim.owed().into_iter().find(|e| matches!(e, Effect::RemoveJournal { .. })) else { panic!() };
+    assert!(next > attempt);
+    sim.send(Event::JournalRemoved { op, attempt, result: Ok(()) });
+    assert!(sim.answer(retry).is_none());
+    assert!(sim.pending_matching(|cmd| matches!(cmd, Cmd::ClearArchived { .. })).is_empty());
+    sim.keep_entries = false;
+    sim.drive();
+    sim.accepted_op(retry);
+    assert!(sim.disk.is_empty() && !sim.state.world.workspaces[&ws()].archived);
 }
 
 /// The deck said an archive was under way and no entry is left of it: the
