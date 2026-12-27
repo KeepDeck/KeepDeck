@@ -112,7 +112,7 @@ export function createLifecycleSnapshot(deps: LifecycleSnapshotDeps): LifecycleS
   const sending = new Map<string, ReturnType<typeof setTimeout>>();
   let disposed = false;
 
-  const due = (name: string) => held?.snapshot.commands.some((command) => nameOf(command.id) === name) ?? false;
+  const due = (name: string) => !disposed && held?.snapshot.commands.some((command) => nameOf(command.id) === name) === true;
 
   function send(id: CommandId, outcome: Outcome, waitMs: number): void {
     if (disposed) return;

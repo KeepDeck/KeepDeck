@@ -157,7 +157,9 @@ describe("the lifecycle snapshot", () => {
     let finish: (outcome: Outcome) => void = () => {};
     const { store, carried, answer } = rig(() => new Promise((resolve) => (finish = resolve)));
     store.receive(at(1, [removePane]));
+    expect(store.due(removePane.id)).toBe(true);
     store.dispose();
+    expect(store.due(removePane.id)).toBe(false);
     finish(APPLIED);
     await vi.advanceTimersByTimeAsync(BACKOFF.maxMs * 4);
     expect(answer).not.toHaveBeenCalled();
