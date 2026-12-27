@@ -110,7 +110,6 @@ export interface StartFactsSources {
   agents(): ReadonlySet<string>;
   /** The launch context plans are built in is known. */
   contextReady(): boolean;
-  parkOnLaunch(): boolean;
   /** What of `agent`'s plugin a plan is built from besides the deck, as a
    * value that moves when it does. */
   planInputs(agent: string): unknown;
@@ -229,7 +228,6 @@ export function createStartFacts(sources: StartFactsSources): StartFactsOwner {
       active: deck.activeId || null,
       catalogReady: sources.catalogReady(),
       contextReady: sources.contextReady(),
-      parkOnLaunch: sources.parkOnLaunch(),
       panes,
     };
     // Compared as the set it is: its panes in any order, its number aside.

@@ -252,11 +252,6 @@ export interface AgentCatalogPort {
 
 export type WorktreeProbePort = (dir: string) => Promise<{ exists: boolean }>;
 
-export interface LaunchPolicyPort {
-  parkOnLaunch(): boolean;
-  subscribe(listener: () => void): () => void;
-}
-
 export interface SessionRegistryPort {
   subscribe(listener: () => void): () => void;
   state(paneId: string): PaneSessionState;
@@ -341,7 +336,6 @@ export interface AgentOrchestratorDeps {
   deck: DeckStore;
   spawnContext: SpawnContextSource;
   agents: AgentCatalogPort;
-  launchPolicy: LaunchPolicyPort;
   sessions: SessionRegistryPort;
   plugins: SpawnPluginAccess;
   probe: WorktreeProbePort;

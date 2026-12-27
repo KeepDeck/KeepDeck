@@ -63,7 +63,6 @@ function rig() {
   const world = {
     catalogReady: true,
     contextReady: true,
-    parkOnLaunch: false,
     agents: new Set(["claude"]),
     pluginInputs: new Map<string, unknown>(),
     sizes: new Map<string, string>(),
@@ -76,7 +75,6 @@ function rig() {
     catalogReady: () => world.catalogReady,
     agents: () => world.agents,
     contextReady: () => world.contextReady,
-    parkOnLaunch: () => world.parkOnLaunch,
     planInputs: (agent) => world.pluginInputs.get(agent),
     sizeKey: (_ws: Workspace, p: Pane) => world.sizes.get(p.id) ?? "",
     planOf: (id) => world.plans.get(id) ?? null,
@@ -98,7 +96,7 @@ describe("the page's start facts", () => {
   it("makes one whole set of every pane the deck holds, numbered anew only when what it holds moves", () => {
     const { store, world, facts, one } = rig();
     const first = facts.current();
-    expect(first).toMatchObject({ seq: 1, deckRev: store.revision(), active: "ws-1", catalogReady: true, contextReady: true, parkOnLaunch: false });
+    expect(first).toMatchObject({ seq: 1, deckRev: store.revision(), active: "ws-1", catalogReady: true, contextReady: true });
     expect(Object.keys(first.panes)).toEqual(["pane-1", "pane-2"]);
     expect(one()).toMatchObject({
       workspace: "ws-1",
@@ -126,8 +124,6 @@ describe("the page's start facts", () => {
     const next = facts.current();
     expect(next.seq).toBe(2);
     expect(next.panes["pane-1"]).toMatchObject({ available: false, plan: PLAN, slot: { kind: "starting", open: OPEN } });
-    world.parkOnLaunch = true;
-    expect(facts.current().seq).toBe(3);
   });
 
   it("moves a pane's input with what its plan is built from — not with its marker, its slot or its plan", () => {
@@ -270,7 +266,7 @@ describe("sending the start facts", () => {
       return Promise.resolve();
     });
     const handle = createStartFactsSender({
-      facts: { current: (): StartFacts => ({ seq: made.seq, deckRev: 0, active: null, catalogReady: true, contextReady: true, parkOnLaunch: false, panes: {} }) },
+      facts: { current: (): StartFacts => ({ seq: made.seq, deckRev: 0, active: null, catalogReady: true, contextReady: true, panes: {} }) },
       send,
       taken: () => machine.taken,
       subscribe(listener) {

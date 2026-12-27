@@ -43,7 +43,7 @@ import { intentOutcomeText } from "../../presentation/lifecycleWords";
  * a person's ask goes through.
  */
 export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): AgentOrchestrator {
-  const { deck, spawnContext, agents, launchPolicy, sessions, plugins, probe, machine, mcpAccess, armCwd, firstSize } = deps;
+  const { deck, spawnContext, agents, sessions, plugins, probe, machine, mcpAccess, armCwd, firstSize } = deps;
   const actions: DeckActions = createDeckActions(deck);
   /** The machine's start view of a pane, the newest — none before it names
    * it. */
@@ -156,7 +156,6 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
     catalogReady: () => booted,
     agents: () => new Set(agents.commands().keys()),
     contextReady: () => spawnContext.get() !== null,
-    parkOnLaunch: () => launchPolicy.parkOnLaunch(),
     planInputs: (agent) => deps.planInputs.of(agent),
     sizeKey: (ws, pane) => firstSize.key(ws, pane),
     planOf: (pane) => askedPlanOf(pane)?.command ?? null,
@@ -167,7 +166,6 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
         deck.subscribe(listener),
         agents.subscribe(listener),
         spawnContext.subscribe(listener),
-        launchPolicy.subscribe(listener),
         deps.planInputs.subscribe(listener),
         sessions.subscribe(listener),
         subscribeSpawnSpecs(listener),

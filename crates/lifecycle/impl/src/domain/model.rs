@@ -140,7 +140,7 @@ pub enum WakeFrom {
 #[ts(export, export_to = "lifecycle/")]
 pub enum StartIdle {
     Ready,
-    /// Held down by the launch policy, or put back after a wake that failed.
+    /// Stopped at launch or put back after a failed wake.
     Parked,
     Suspended { at: String },
     Waking { origin: WakeOrigin, from: Option<WakeFrom> },

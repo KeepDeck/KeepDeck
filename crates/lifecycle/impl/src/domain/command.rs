@@ -70,7 +70,7 @@ pub enum WakeEdit {
     /// Asked for by the person: on its way up by request, what it rose from
     /// kept.
     BeginManual,
-    /// Held down by the launch policy: parked.
+    /// Retire an automatic restore marker from an older page.
     Park,
     /// Brought up: its plan is ready, the marker of its way up goes.
     ClearIdle,

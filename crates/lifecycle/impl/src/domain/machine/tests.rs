@@ -5085,7 +5085,6 @@ fn start_facts() -> StartFacts {
         active: Some(elsewhere()),
         catalog_ready: true,
         context_ready: true,
-        park_on_launch: false,
         panes: BTreeMap::from([
             (PaneId(1), start_pane("1", "/wt/kd-app-1")),
             (PaneId(2), start_pane("1", "/wt/kd-app-1")),
@@ -5178,9 +5177,17 @@ fn prepared(result: PlanResult) -> Outcome {
     Outcome::Start { result: StartResult::Prepared { result } }
 }
 
+// These recovery tests exercise an already requested launch, including
+// the older restore protocol. A marker alone can no longer request one.
+fn owe_launch(sim: &mut Sim, panes: Vec<PaneId>) {
+    let by = sim.state.mint_op();
+    start::seated(&mut sim.state, by, panes, None);
+}
+
 /// Pane 1 coming back on screen by a restore, to its conversation.
 fn restoring_on_screen() -> Sim {
     let mut sim = Sim::starting(start_facts());
+    owe_launch(&mut sim, vec![PaneId(1)]);
     sim.facts(|facts| {
         on_screen(facts);
         let pane = facts.panes.get_mut(&PaneId(1)).expect("pane 1");
@@ -5414,10 +5421,9 @@ fn no_agent_is_unavailable_before_the_catalog_is_read() {
 }
 
 #[test]
-fn the_policy_puts_down_a_pane_a_launch_brings_back_and_the_same_facts_ask_nothing_twice() {
+fn an_old_restore_marker_is_parked_without_starting_even_when_the_workspace_opens() {
     let mut sim = Sim::starting(start_facts());
     sim.facts(|facts| {
-        facts.park_on_launch = true;
         facts.panes.get_mut(&PaneId(1)).expect("pane 1").idle = restoring();
     });
     let wakes = sim.pending_matching(is_wake);
@@ -5436,15 +5442,17 @@ fn the_policy_puts_down_a_pane_a_launch_brings_back_and_the_same_facts_ask_nothi
     sim.pane_facts(1, |pane| pane.idle = StartIdle::Parked);
     assert_eq!(sim.cause(1), Cause::Parked);
     assert_eq!(sim.row(1), None, "nothing left once the facts show it");
+    sim.facts(on_screen);
+    assert_eq!(sim.cause(1), Cause::Parked);
+    assert!(sim.steps(1).is_empty());
     assert!(!sim.warnings().contains(&Warning::NotSettled { rounds: 64 }));
 }
 
 #[test]
-fn a_pane_asked_for_by_name_is_marked_asked_for_once_and_rises_off_screen_past_the_policy() {
+fn a_pane_asked_for_by_name_is_marked_asked_for_once_and_rises_off_screen() {
     let mut sim = Sim::starting(start_facts());
     sim.facts(|facts| {
         facts.active = Some(elsewhere());
-        facts.park_on_launch = true;
         facts.panes.get_mut(&PaneId(1)).expect("pane 1").idle = StartIdle::Parked;
     });
     assert_eq!(sim.cause(1), Cause::Parked);
@@ -5461,17 +5469,19 @@ fn a_pane_asked_for_by_name_is_marked_asked_for_once_and_rises_off_screen_past_t
     sim.pane_facts(1, |pane| pane.idle = StartIdle::Waking { origin: WakeOrigin::Manual, from: Some(WakeFrom::Parked) });
     assert!(matches!(&sim.steps(1)[..], [due] if is_probe(&due.cmd)), "it rises: its folder is looked at");
     assert_eq!(sim.row(1).and_then(|row| row.debt), Some(Debt::Manual));
-    assert!(sim.pending_matching(is_wake).is_empty(), "the policy puts down nothing asked for");
+    assert!(sim.pending_matching(is_wake).is_empty(), "an explicit start stays requested");
 }
 
 #[test]
-fn a_wake_on_a_pane_coming_back_by_a_restore_marks_it_asked_for() {
+fn a_wake_after_a_legacy_restore_was_parked_marks_it_asked_for() {
     let mut sim = Sim::starting(start_facts());
     sim.pane_facts(1, |pane| pane.idle = restoring());
-    assert_eq!(sim.cause(1), Cause::Inactive, "off screen, a restore owed nothing waits");
+    sim.apply(is_wake);
+    sim.pane_facts(1, |pane| pane.idle = StartIdle::Parked);
+    assert_eq!(sim.cause(1), Cause::Parked);
     let ask = sim.intent(wake(1));
     let step = sim.accepted_op(ask);
-    assert!(matches!(&sim.state.ops[&step].sent[0].cmd, Cmd::SetWake { edit: WakeEdit::BeginManual, expected, .. } if *expected == restoring()));
+    assert!(matches!(&sim.state.ops[&step].sent[0].cmd, Cmd::SetWake { edit: WakeEdit::BeginManual, expected, .. } if *expected == StartIdle::Parked));
 }
 
 #[test]
@@ -5638,10 +5648,9 @@ fn a_restart_accepted_owes_its_pane_the_start_back_and_one_refused_owes_nothing(
 }
 
 #[test]
-fn a_restart_takes_back_the_step_of_the_attempt_it_replaces_and_brings_up_the_pane_the_policy_held() {
+fn a_restart_takes_back_the_step_of_the_attempt_it_replaces_and_brings_up_a_restored_pane() {
     let mut sim = Sim::starting(start_facts());
     sim.facts(|facts| {
-        facts.park_on_launch = true;
         facts.panes.get_mut(&PaneId(1)).expect("pane 1").idle = restoring();
     });
     let old = sim.pending_matching(is_wake).remove(0).id.op;
@@ -5650,7 +5659,7 @@ fn a_restart_takes_back_the_step_of_the_attempt_it_replaces_and_brings_up_the_pa
     assert!(!sim.state.ops.contains_key(&old) && sim.pending_matching(is_wake).is_empty(), "the old step is taken back");
     sim.drive_leaving(&is_wake);
     let wakes = sim.pending_matching(is_wake);
-    assert!(matches!(&wakes[..], [due] if matches!(due.cmd, Cmd::SetWake { edit: WakeEdit::BeginManual, .. })), "not put down by the policy, marked asked for: {wakes:?}");
+    assert!(matches!(&wakes[..], [due] if matches!(due.cmd, Cmd::SetWake { edit: WakeEdit::BeginManual, .. })), "marked asked for: {wakes:?}");
     assert_eq!(sim.row(1).map(|row| (row.run, row.debt)), Some((RunId(by), Some(Debt::Restart { by, mode: RestartMode::Resume }))));
 }
 
@@ -5658,7 +5667,6 @@ fn a_restart_takes_back_the_step_of_the_attempt_it_replaces_and_brings_up_the_pa
 fn a_wake_that_joined_a_refused_put_down_asks_anew_when_asked_again() {
     let mut sim = Sim::starting(start_facts());
     sim.facts(|facts| {
-        facts.park_on_launch = true;
         facts.panes.get_mut(&PaneId(1)).expect("pane 1").idle = restoring();
     });
     let park = sim.pending_matching(is_wake).remove(0).id.op;
@@ -5677,7 +5685,6 @@ fn a_wake_that_joined_a_refused_put_down_asks_anew_when_asked_again() {
 fn a_refused_step_waits_only_for_the_set_after_the_one_it_was_decided_on() {
     let mut sim = Sim::starting(start_facts());
     sim.facts(|facts| {
-        facts.park_on_launch = true;
         facts.panes.get_mut(&PaneId(1)).expect("pane 1").idle = restoring();
     });
     assert_eq!(sim.pending_matching(is_wake).len(), 1);
@@ -5785,6 +5792,7 @@ fn a_pane_down_on_screen_is_prepared_fresh_and_the_plan_the_page_shows_ends_its_
 #[test]
 fn a_waking_pane_here_has_its_folder_looked_at_first_and_one_on_a_server_starts_there_anew() {
     let mut sim = Sim::starting(start_facts());
+    owe_launch(&mut sim, vec![PaneId(1), PaneId(3)]);
     sim.facts(|facts| {
         on_screen(facts);
         for n in [1, 3] {
@@ -5857,6 +5865,7 @@ fn is_clear(cmd: &Cmd) -> bool {
 /// its folder found gone.
 fn held_for_its_folder(pane: u64) -> Sim {
     let mut sim = Sim::starting(start_facts());
+    owe_launch(&mut sim, vec![PaneId(pane)]);
     sim.facts(|facts| {
         on_screen(facts);
         let fact = facts.panes.get_mut(&PaneId(pane)).expect("the pane");
@@ -6090,6 +6099,7 @@ fn a_start_fresh_asked_once_a_launch_is_out_leaves_that_launch_be_unless_it_is_r
             sim.apply(|cmd| is_wake(cmd) && for_pane(cmd, 3));
             sim.pane_facts(3, |fact| fact.idle = StartIdle::Waking { origin: WakeOrigin::Manual, from: None });
         } else {
+            owe_launch(&mut sim, vec![PaneId(3)]);
             sim.facts(|facts| {
                 on_screen(facts);
                 for (&pane, fact) in facts.panes.iter_mut() {
@@ -6935,7 +6945,6 @@ fn a_plan_that_failed_is_built_again_only_when_asked_and_once_however_often() {
 fn a_restart_over_a_pane_put_down_marks_it_asked_for_and_resumes_it_its_way() {
     let mut sim = Sim::starting(start_facts());
     sim.facts(|facts| {
-        facts.park_on_launch = true;
         let pane = facts.panes.get_mut(&PaneId(1)).expect("pane 1");
         pane.idle = StartIdle::Parked;
         pane.conversation = Some(conversation());
@@ -7576,6 +7585,7 @@ fn run_up(sim: &mut Sim) -> (Launch, SessionId) {
 /// person — its launch running.
 fn resumed_and_running(origin: WakeOrigin) -> (Sim, Launch, SessionId) {
     let mut sim = Sim::starting(start_facts());
+    owe_launch(&mut sim, vec![PaneId(1)]);
     sim.facts(|facts| {
         on_screen(facts);
         let pane = facts.panes.get_mut(&PaneId(1)).expect("pane 1");

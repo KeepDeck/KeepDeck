@@ -36,8 +36,6 @@ pub struct StartFacts {
     pub catalog_ready: bool,
     /// What a plan's build needs of the app is there.
     pub context_ready: bool,
-    /// The launch policy: a pane coming back by a launch's restore stays down.
-    pub park_on_launch: bool,
     pub panes: BTreeMap<PaneId, StartPane>,
 }
 
@@ -330,8 +328,6 @@ pub enum Cause {
     PreparedPlan,
     AgentUnavailable,
     Parked,
-    /// Coming back by a launch's restore, which the policy holds down.
-    PolicyPark,
     MissingDir,
     WakeFailed,
     PutBackRefused,
@@ -544,16 +540,19 @@ fn judge(state: &State, pane: PaneId, row: Option<&StartRow>) -> Decision {
     }
     let debt = row.and_then(|row| row.debt);
     let person = matches!(debt, Some(Debt::Manual | Debt::Restart { .. }));
-    // Its marker allows only the write that fits it: asked for — by name, or
-    // by a restart — a pane put down or rising on its own is marked asked
-    // for; rising on its own under the policy, and owed nothing, it is put
-    // down.
+    // An old page can still report an automatic restore. Without a launch
+    // owed by an operation, turn that marker into an ordinary stopped pane.
+    // An explicit wake or restart takes precedence.
     let edit = match &fact.idle {
         StartIdle::Parked if person => Some((Cause::Parked, WakeEdit::BeginManual)),
         StartIdle::Waking { origin: WakeOrigin::Restore, .. } if person => Some((Cause::Ready, WakeEdit::BeginManual)),
         StartIdle::Parked => return wait(Cause::Parked),
         StartIdle::Suspended { .. } => return wait(Cause::Suspended),
-        StartIdle::Waking { origin: WakeOrigin::Restore, .. } if facts.park_on_launch && debt.is_none() => Some((Cause::PolicyPark, WakeEdit::Park)),
+        StartIdle::Waking { origin: WakeOrigin::Restore, .. }
+            if fact.slot == Slot::Empty && debt.is_none() && row.is_none_or(|r| r.stage == Stage::Check) =>
+        {
+            Some((Cause::Parked, WakeEdit::Park))
+        }
         StartIdle::Ready | StartIdle::Waking { .. } => None,
     };
     let in_flight = row.is_some_and(|row| row.step.is_some());
@@ -647,7 +646,7 @@ pub enum AgentReach {
 #[serde(rename_all = "kebab-case")]
 #[ts(export, export_to = "lifecycle/")]
 pub enum AgentDown {
-    /// Put down: by the person, or by the launch policy.
+    /// Stopped until explicitly requested.
     Parked,
     Suspended,
     /// Its team's folder could not be made.
@@ -763,7 +762,7 @@ fn reached(cause: Cause) -> Option<AgentReach> {
         Cause::Suspended => down(AgentDown::Suspended),
         Cause::ProvisionFailed => down(AgentDown::ProvisioningFailed),
         Cause::AgentUnavailable => down(AgentDown::AgentUnavailable),
-        Cause::Parked | Cause::PolicyPark => down(AgentDown::Parked),
+        Cause::Parked => down(AgentDown::Parked),
         Cause::MissingDir => down(AgentDown::WorktreeMissing),
         // Owed nothing off screen: see `inactive`.
         Cause::Inactive => down(AgentDown::WorkspaceClosed),

@@ -45,7 +45,6 @@ function rig(toTray = false) {
     catalogReady: () => true,
     agents: () => new Set(["claude"]),
     contextReady: () => true,
-    parkOnLaunch: () => false,
     planInputs: () => null,
     sizeKey: () => "",
     planOf: () => null,

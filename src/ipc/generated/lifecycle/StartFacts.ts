@@ -24,8 +24,4 @@ catalogReady: boolean,
 /**
  * What a plan's build needs of the app is there.
  */
-contextReady: boolean, 
-/**
- * The launch policy: a pane coming back by a launch's restore stays down.
- */
-parkOnLaunch: boolean, panes: { [key in PaneId]: StartPane }, };
+contextReady: boolean, panes: { [key in PaneId]: StartPane }, };
