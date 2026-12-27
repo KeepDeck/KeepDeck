@@ -200,7 +200,10 @@ describe("the page over the terminals", () => {
     expect([at(".dock__tabs").position, at(".dock__body").position]).toEqual(["relative", "relative"]);
   });
 
-  it("clips a dock tab's body without making it scrollable, so a terminal's hole in it never moves off the terminal", () => {
+  it("keeps the stage and terminal holes stationary when focus enters a sliding dock", () => {
+    // The moving panel extends beyond the right edge. Its controls can
+    // receive focus before it settles, while the bar is outside the stage.
+    expect(styleOf(".deck__body").overflowX).toBe("clip");
     // `hidden` clips too, but leaves a scroll container: a terminal's input
     // stands at its caret, and typing there past the body's edge would
     // scroll the body, and the hole with it. Only `clip` clips without
