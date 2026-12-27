@@ -570,7 +570,7 @@ describe("AgentPane — activity badge", () => {
     act(() => statusTracker.clear("ws:1"));
     const idle: PaneIdle = { reason: "suspended", at: "2026-08-01T00:00:00Z" };
     act(() =>
-      root.render(createElement(PaneUnderTest, { ...baseProps, idle, reach: { kind: "down", why: "suspended" } })),
+      root.render(createElement(PaneUnderTest, { ...baseProps, idle, reach: { kind: "suspended" } })),
     );
     expect(dot()).toBe("pane__status pane__status--stopped");
     expect(document.querySelector(".pane--frame-working")).toBeNull();

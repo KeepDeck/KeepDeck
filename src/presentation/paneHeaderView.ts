@@ -1,6 +1,6 @@
 import { needsPerson } from "../domain/status";
 import type { UnconnectedLaunch } from "../domain/agents";
-import type { AgentReach } from "../domain/deck";
+import { isAgentDown, type AgentLifecycle } from "../domain/deck";
 import type { ActivityBadge, ActivityTone } from "./activityBadge";
 import { AGENT_DOWN_WORDS } from "./agentDownWords";
 import { agentMark } from "./agentMark";
@@ -33,7 +33,7 @@ export interface PaneHeaderView {
 export interface PaneHeaderInput {
   activity: ActivityBadge | null;
   /** Where the agent stands; null for a pane the machine does not show. */
-  reach: AgentReach | null;
+  reach: AgentLifecycle | null;
   /** Why the deck cannot hear the pane's agent, when it cannot; absent for
    * a connected one. */
   unconnected?: UnconnectedLaunch;
@@ -52,15 +52,19 @@ export interface PaneHeaderInput {
  * first, being the fresher fact. */
 function headerStatus(
   activity: ActivityBadge | null,
-  reach: AgentReach | null,
+  reach: AgentLifecycle | null,
   unconnected: UnconnectedLaunch | undefined,
   now: number,
 ): PaneHeaderView["status"] {
-  if (reach?.kind === "down" && reach.why === "unconfirmed") {
+  if (reach?.kind === "unconfirmed") {
     return { tone: "stopped", label: "Unknown", tooltip: "Process status is unconfirmed" };
   }
-  if (reach?.kind === "down") {
-    return { tone: "stopped", label: "Stopped", tooltip: `Stopped — this agent ${AGENT_DOWN_WORDS[reach.why]}` };
+  if (reach?.kind === "restarting") return { tone: "starting", label: "Restarting", tooltip: "Restarting" };
+  if (reach?.kind === "suspending") return { tone: "stopped", label: "Suspending", tooltip: "Suspending" };
+  if (reach?.kind === "closing") return { tone: "stopped", label: "Closing", tooltip: "Closing" };
+  if (reach?.kind === "suspended") return { tone: "stopped", label: "Suspended", tooltip: "Suspended" };
+  if (isAgentDown(reach)) {
+    return { tone: "stopped", label: "Stopped", tooltip: `Stopped — this agent ${AGENT_DOWN_WORDS[reach.kind]}` };
   }
   const mark = agentMark(reach, activity ? { state: activity.tone } : undefined);
   if (mark === "starting") return { tone: "starting", label: "Starting", tooltip: "Starting" };

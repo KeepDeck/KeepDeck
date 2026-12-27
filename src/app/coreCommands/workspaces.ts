@@ -5,8 +5,7 @@ import {
   membersOf,
   paneDisplayTitle,
   teamsOf,
-  type AgentDown,
-  type AgentReach,
+  type AgentLifecycle,
   type Team,
   type WorkspacePatch,
   type WorkspaceUpdateRefusal,
@@ -42,11 +41,11 @@ function updateRefusalText(refusal: WorkspaceUpdateRefusal, name: string): strin
  * (said it is at its prompt). Null: a running agent the deck has no status
  * voice for. */
 export function rosterActivity(
-  reach: AgentReach | null,
+  reach: AgentLifecycle | null,
   activity: PaneActivity | undefined,
-): PaneActivity | { state: "starting" | AgentDown } | null {
-  if (reach?.kind === "down") return { state: reach.why };
-  if (reach?.kind === "starting") return { state: "starting" };
+): PaneActivity | { state: Exclude<AgentLifecycle["kind"], "running"> } | null {
+  if (!reach) return null;
+  if (reach.kind !== "running") return { state: reach.kind };
   return activity ?? null;
 }
 

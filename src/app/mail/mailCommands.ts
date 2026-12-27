@@ -24,7 +24,8 @@ import {
   findTeamInDeck,
   findWorkspaceOfPane,
   teamOfPane,
-  type AgentReach,
+  isAgentDown,
+  type AgentLifecycle,
   type Pane,
   type Workspace,
 } from "../../domain/deck";
@@ -73,7 +74,7 @@ export interface MailCommandDeps {
   reassign: DeckOwner["reassign"];
   /** Whether a pane's agent would read something sent to it now — the
    * orchestrator's answer, which owns that question. */
-  reachOf(paneId: string): AgentReach | null;
+  reachOf(paneId: string): AgentLifecycle | null;
   /** Whether the lifecycle has forgotten what a write is for — a close of
    * its pane, team or workspace under way. */
   forgotten(source: WriteSource): boolean;
@@ -256,7 +257,7 @@ export function registerMailCommands(
         // the suspended team nobody noticed (task-557). Refused, so the sender
         // knows now and decides what to do.
         const reach = deps.reachOf(toPaneId);
-        if (reach?.kind === "down") throw new Error(unreachableText(to, reach.why));
+        if (isAgentDown(reach)) throw new Error(unreachableText(to, reach.kind));
         // The lifecycle's fence: a pane it has forgotten — its close under
         // way — neither writes mail nor is written to; what it had goes
         // with the close's cleanup.
@@ -267,9 +268,9 @@ export function registerMailCommands(
         // door answered is gone, as one closing is.
         const recipientWs = findWorkspaceOfPane(deps.workspaces(), toPaneId);
         const recipient = recipientWs?.panes.find((candidate) => candidate.id === toPaneId);
-        if (!recipientWs || !recipient) throw new Error(unreachableText(to, "leaving"));
+        if (!recipientWs || !recipient) throw new Error(unreachableText(to, "closing"));
         if (deps.forgotten({ workspace: recipientWs.id, team: teamOf(recipientWs, recipient).id, pane: toPaneId })) {
-          throw new Error(unreachableText(to, "leaving"));
+          throw new Error(unreachableText(to, "closing"));
         }
         // The registry has refused a missing or wrong-typed body already.
         const body = args.body;

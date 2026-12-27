@@ -216,7 +216,7 @@ describe("workspace commands", () => {
     activityOf.mockImplementation(() => ({ state: "done", at: 1, interrupted: false }));
     reachOf.mockImplementation((paneId) =>
       paneId === "p1"
-        ? { kind: "down", why: "suspended" }
+        ? { kind: "suspended" }
         : paneId === "p2"
           ? { kind: "starting" }
           : { kind: "running" },

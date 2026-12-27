@@ -8,7 +8,7 @@ import {
   idleReadsAsStopped,
   paneIsStuck,
   paneResumeSessionId,
-  type AgentReach,
+  type AgentLifecycle,
   type GitPosition,
   type Pane,
   type TeamActs,
@@ -98,7 +98,7 @@ interface DeckStageProps {
   markOf: MarkOf;
   /** Where a pane's agent stands now; null for one the machine does not
    * show. */
-  reachOf(paneId: string): AgentReach | null;
+  reachOf(paneId: string): AgentLifecycle | null;
   /** Runtime git HEAD observations, keyed by pane execution cwd. */
   gitHeads: ReadonlyMap<string, GitPosition>;
   /** The session journal's folded records — an empty team's sessions. */

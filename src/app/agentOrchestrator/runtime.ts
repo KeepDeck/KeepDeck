@@ -1,6 +1,6 @@
 import { seatOf } from "../../domain/mail";
 import { matchesPlannedRole } from "../spawnSpecs/role";
-import { findTeam, findWorkspace, teamActsOf, type AgentReach, type Pane, type TeamActFacts, type TeamActs, type Workspace } from "../../domain/deck";
+import { findTeam, findWorkspace, teamActsOf, type AgentLifecycle, type Pane, type TeamActFacts, type TeamActs, type Workspace } from "../../domain/deck";
 import type { ExitReport } from "../../ipc/generated/lifecycle/ExitReport";
 import type { Intent } from "../../ipc/generated/lifecycle/Intent";
 import type { Reply } from "../../ipc/generated/lifecycle/Reply";
@@ -70,8 +70,8 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
 
   /** Whether the pane's agent would read something sent to it now — the
    * machine's word on it, or null for a pane it does not show. */
-  function reachOf(paneId: string): AgentReach | null {
-    return startView(paneId)?.reach ?? null;
+  function reachOf(paneId: string): AgentLifecycle | null {
+    return startView(paneId)?.status ?? null;
   }
 
   /** What a team act reads beyond the deck: whether a pane's folder is gone

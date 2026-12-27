@@ -17,7 +17,7 @@ import {
   teamIdsOf,
   teamNameTaken,
   updateWorkspace,
-  type AgentReach,
+  type AgentLifecycle,
   type TeamLocation,
   type Workspace,
 } from "../../domain/deck";
@@ -286,7 +286,7 @@ export function setup(workspaces: Workspace[]) {
     () => undefined,
   );
   /** Every agent running unless a test says otherwise. */
-  const reachOf = vi.fn<(paneId: string) => AgentReach | null>(() => ({ kind: "running" }));
+  const reachOf = vi.fn<(paneId: string) => AgentLifecycle | null>(() => ({ kind: "running" }));
   /** The role catalog as the page holds it — the shipped one — and a create
    * as Rust answers it. What a create comes to is the catalog's, tested in
    * `keepdeck-roles`, so no answer is made up here: by default none is

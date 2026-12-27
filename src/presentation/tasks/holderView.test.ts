@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
-import type { AgentReach } from "../../domain/deck";
+import type { AgentDown, AgentLifecycle } from "../../domain/deck";
 import type { PaneActivity } from "../../domain/status";
 import type { TaskFacts } from "../../ipc/generated/tasks/TaskFacts";
 import { task } from "./madeBoard.test-support";
@@ -10,7 +10,7 @@ const FACTS = { underWay: ["in-progress", "blocked", "review"] as TaskStatus[], 
 const NONE_UNDER: Record<TaskStatus, number> = { backlog: 0, todo: 0, "in-progress": 0, blocked: 0, review: 0, done: 1, cancelled: 0 };
 const WORKING: PaneActivity = { state: "working", since: 1 };
 const WAITING: PaneActivity = { state: "waiting", since: 1, reason: "permission" };
-const UP: AgentReach = { kind: "running" };
+const UP: AgentLifecycle = { kind: "running" };
 const member = (id: string, role: string) => ({ id, team: { teamId: "team-1", role, roleId: role } });
 
 describe("the agent a task shows", () => {
@@ -58,7 +58,7 @@ describe("the dot in words", () => {
   });
 
   it("says how an agent that is down stands, as every other place does, whatever it said last", () => {
-    const down = (why: Extract<AgentReach, { kind: "down" }>["why"]) => holderDotView(at, { kind: "down", why }, WAITING);
+    const down = (why: AgentDown) => holderDotView(at, { kind: why }, WAITING);
     expect(down("suspended")).toMatchObject({ className: "team-dot team-dot--stopped", state: "is suspended", words: "impl-1's agent is suspended", go: { paneId: "pane-2" } });
     expect(down("exited")).toMatchObject({ className: "team-dot team-dot--stopped", state: "has exited" });
     expect(down("worktree-missing").state).toBe("has lost its directory");
@@ -66,7 +66,7 @@ describe("the dot in words", () => {
 
   it("names the way by the word that is seen, whatever the agent does", () => {
     const does: (PaneActivity | undefined)[] = [WORKING, WAITING, { state: "failed", at: 1, error: "overloaded" }, undefined];
-    const views = [...does.map((activity) => holderDotView(at, UP, activity)), holderDotView(at, { kind: "down", why: "parked" }, WORKING)];
+    const views = [...does.map((activity) => holderDotView(at, UP, activity)), holderDotView(at, { kind: "stopped" }, WORKING)];
     for (const { state, go } of views) expect(go?.name).toContain(state);
   });
 

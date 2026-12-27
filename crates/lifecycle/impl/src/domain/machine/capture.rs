@@ -677,8 +677,8 @@ fn pause(state: &mut State, ask: AskId, workspace: WorkspaceId, pane: PaneId, te
         if teardown.kind != model::Teardown::Suspend {
             return None;
         }
-        let reach = start::reach(state, pane, start::decide(state, pane).cause);
-        suspend_block(state, pane, reach).map(|why| match why {
+        let status = start::status(state, pane, start::decide(state, pane).cause);
+        suspend_block(state, pane, status).map(|why| match why {
             start::SuspendBlock::Provisioning => Refusal::Provisioning,
             start::SuspendBlock::InFlight | start::SuspendBlock::Busy => Refusal::Busy,
             start::SuspendBlock::Remote | start::SuspendBlock::Stopped => Refusal::CannotSuspend,
@@ -701,10 +701,10 @@ fn pause(state: &mut State, ask: AskId, workspace: WorkspaceId, pane: PaneId, te
 
 /// Only an explicit Suspend needs a live process or a cancellable start.
 /// Restoring the previous marker after a failed wake is a separate operation.
-pub(super) fn suspend_block(state: &State, pane: PaneId, reach: Option<start::AgentReach>) -> Option<start::SuspendBlock> {
-    use start::{AgentDown, AgentReach, SuspendBlock};
+pub(super) fn suspend_block(state: &State, pane: PaneId, status: Option<start::AgentLifecycle>) -> Option<start::SuspendBlock> {
+    use start::{AgentLifecycle, SuspendBlock};
     let Some(world) = state.world.panes.get(&pane) else { return Some(SuspendBlock::Busy) };
-    if matches!(reach, Some(AgentReach::Down { why: AgentDown::Suspending })) {
+    if matches!(status, Some(AgentLifecycle::Suspending)) {
         return Some(SuspendBlock::InFlight);
     }
     if world.suspended {
@@ -724,16 +724,16 @@ pub(super) fn suspend_block(state: &State, pane: PaneId, reach: Option<start::Ag
     }
     // With the legacy handshake the page owns starts. After the handshake
     // switches to machine-owned starts, a missing view grants no permission.
-    let Some(reach) = reach else { return state.starts.facts.is_some().then_some(SuspendBlock::Busy) };
-    match reach {
-        AgentReach::Running | AgentReach::Starting => None,
+    let Some(status) = status else { return state.starts.facts.is_some().then_some(SuspendBlock::Busy) };
+    match status {
+        AgentLifecycle::Running | AgentLifecycle::Starting => None,
         // The page can still show the marker the accepted wake is clearing,
         // or the missing directory a Start Fresh is moving the pane out of.
-        AgentReach::Down { why: AgentDown::Parked | AgentDown::Suspended } if start::asked(state, pane).is_some() => None,
-        AgentReach::Down { why: AgentDown::WorktreeMissing } if state.ops.values().any(|op| {
+        AgentLifecycle::Stopped | AgentLifecycle::Suspended if start::asked(state, pane).is_some() => None,
+        AgentLifecycle::WorktreeMissing if state.ops.values().any(|op| {
             matches!(&op.kind, Kind::Relocate(moving) if moving.pane == pane && !moving.outrun)
         }) => None,
-        AgentReach::Down { .. } => Some(SuspendBlock::Stopped),
+        _ => Some(SuspendBlock::Stopped),
     }
 }
 

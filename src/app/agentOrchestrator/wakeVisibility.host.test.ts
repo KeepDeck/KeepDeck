@@ -282,9 +282,9 @@ describe("which agents rise, and when, on the host", () => {
       await host().until("the open one rises", () => d.slot(here) === "live" && d.factsTaken(), 15_000);
       expect(reach(d, here)).toEqual({ kind: "running" });
       // The member of a suspended team: the case that started this.
-      expect(reach(d, sleeper)).toEqual({ kind: "down", why: "suspended" });
-      expect(reach(d, orphan)).toEqual({ kind: "down", why: "agent-unavailable" });
-      expect(reach(d, there)).toEqual({ kind: "down", why: "parked" });
+      expect(reach(d, sleeper)).toEqual({ kind: "suspended" });
+      expect(reach(d, orphan)).toEqual({ kind: "agent-unavailable" });
+      expect(reach(d, there)).toEqual({ kind: "stopped" });
       expect(reach(d, "pane-999")).toBeNull();
     });
 
@@ -300,10 +300,10 @@ describe("which agents rise, and when, on the host", () => {
       const d = await open({}, { waitForPlugins: false });
       await loading.caught;
       await host().until("the machine sees the pane before the catalog", () => d.decided() && d.cause(orphan) === "catalog", 15_000);
-      expect(reach(d, orphan)).toEqual({ kind: "down", why: "parked" });
+      expect(reach(d, orphan)).toEqual({ kind: "stopped" });
       loading.release();
       await host().until("then it is", () => d.decided() && d.cause(orphan) === "agentUnavailable", 15_000);
-      expect(reach(d, orphan)).toEqual({ kind: "down", why: "agent-unavailable" });
+      expect(reach(d, orphan)).toEqual({ kind: "agent-unavailable" });
     });
   });
 
@@ -321,7 +321,7 @@ describe("which agents rise, and when, on the host", () => {
       const idle = d.pane(there).idle;
       expect(await d.runtime.orchestrator.resume(two.id, there)).toEqual({ kind: "refused", refusal: { kind: "archived" } });
       expect(d.pane(there).idle).toEqual(idle);
-      expect(reach(d, there)).toEqual({ kind: "down", why: "workspace-archived" });
+      expect(reach(d, there)).toEqual({ kind: "workspace-archived" });
       await raisedBeside(d, here);
       expect(d.launches(there)).toHaveLength(launched);
       // No plan is built there again: a plan's delivery arms the folder.
@@ -338,7 +338,7 @@ describe("which agents rise, and when, on the host", () => {
       expect((await d.runtime.orchestrator.archive(ws)).kind).toBe("accepted");
       await host().until("marked archived", () => d.workspace().archived !== undefined);
       expect(d.slot(paneId)).toBe("live");
-      expect(reach(d, paneId)).toEqual({ kind: "down", why: "workspace-archived" });
+      expect(reach(d, paneId)).toEqual({ kind: "workspace-archived" });
     });
   });
 });

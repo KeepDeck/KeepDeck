@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import type { AgentReach } from "../../domain/deck";
+import type { AgentDown, AgentLifecycle } from "../../domain/deck";
 import type { PaneActivity } from "../../domain/status";
 import { tellText, tellView } from "./tellView";
 
-const UP: AgentReach = { kind: "running" };
+const UP: AgentLifecycle = { kind: "running" };
 const WORKING: PaneActivity = { state: "working", since: 1 };
 const waits = (reason: "permission" | "question"): PaneActivity => ({ state: "waiting", since: 1, reason });
 
@@ -27,7 +27,7 @@ describe("telling whoever runs the board", () => {
   });
 
   it("is off with their agent down, and says how it stands — not by what it said last", () => {
-    const down = (why: Extract<AgentReach, { kind: "down" }>["why"]) => tellView("lead", { kind: "down", why }, waits("question"), false);
+    const down = (why: AgentDown) => tellView("lead", { kind: why }, waits("question"), false);
     expect(down("suspended")).toMatchObject({ refused: true, tip: "lead is suspended" });
     expect(down("exited")).toMatchObject({ refused: true, tip: "lead has exited" });
     expect(tellView("lead", null, undefined, false)).toMatchObject({ refused: true, tip: "lead's agent is not running" });

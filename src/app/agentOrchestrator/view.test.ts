@@ -23,7 +23,7 @@ describe("the run view's notes", () => {
       runningTeams: {},
       panes: {
         "pane-1": {
-          run, reach: { kind: "down", why: "failed-to-start" }, cause: "planFailed",
+          run, status: { kind: "failed-to-start" }, cause: "planFailed",
           canWake: false, suspendBlock: "stopped", missingDir: null, failedBuild: { op: 9, index: 0 },
           wakeFailed: null, occupied: null, permit: null,
         },

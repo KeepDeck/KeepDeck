@@ -41,13 +41,13 @@ describe("paneHeaderView", () => {
 
   it("says that an agent is on its way up, or does not run and why, whatever it said last", () => {
     expect(paneHeaderView(input({ reach: { kind: "starting" } })).status).toEqual({ tone: "starting", label: "Starting", tooltip: "Starting" });
-    const restarting = paneHeaderView(input({ reach: { kind: "starting" }, activity: badge("failed", "Old error") }));
-    expect(restarting.status.label).toBe("Starting");
+    const restarting = paneHeaderView(input({ reach: { kind: "restarting" }, activity: badge("failed", "Old error") }));
+    expect(restarting.status.label).toBe("Restarting");
     expect(restarting.stateWord).toBeNull();
-    const unknown = paneHeaderView(input({ reach: { kind: "down", why: "unconfirmed" }, activity: badge("failed", "Old error") }));
+    const unknown = paneHeaderView(input({ reach: { kind: "unconfirmed" }, activity: badge("failed", "Old error") }));
     expect(unknown.status.label).toBe("Unknown");
     expect(unknown.stateWord).toBeNull();
-    const down = paneHeaderView(input({ reach: { kind: "down", why: "exited" }, activity: badge("waiting", "Needs approval") }));
+    const down = paneHeaderView(input({ reach: { kind: "exited" }, activity: badge("waiting", "Needs approval") }));
     expect(down.status).toEqual({ tone: "stopped", label: "Stopped", tooltip: "Stopped — this agent has exited" });
     expect(down.stateWord).toBeNull();
   });

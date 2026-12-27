@@ -598,7 +598,7 @@ pub struct StartProjection {
 pub struct StartView {
     /// Its attempt: what a retry of its plan names.
     pub run: Option<RunId>,
-    pub reach: AgentReach,
+    pub status: AgentLifecycle,
     /// Why it is not starting now.
     pub cause: Cause,
     /// A wake asked for by name would be taken.
@@ -633,24 +633,17 @@ pub enum SuspendBlock {
     Busy,
 }
 
-/// Whether an agent can be reached: running, on its way up by itself, or
-/// down.
+/// The one current status of a pane. Derived from the operation, start
+/// and host evidence on each read. A removed pane has no entry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(tag = "kind", rename_all = "camelCase")]
+#[serde(tag = "kind", rename_all = "kebab-case")]
 #[ts(export, export_to = "lifecycle/")]
-pub enum AgentReach {
+pub enum AgentLifecycle {
     Running,
     Starting,
-    Down { why: AgentDown },
-}
-
-/// Why an agent is down: each a different thing for somebody to do.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export, export_to = "lifecycle/")]
-pub enum AgentDown {
+    Restarting,
     /// Stopped until explicitly requested.
-    Parked,
+    Stopped,
     Suspended,
     /// Its team's folder could not be made.
     ProvisioningFailed,
@@ -668,7 +661,7 @@ pub enum AgentDown {
     /// Its launch, or the plan for it, failed.
     FailedToStart,
     /// The lifecycle is taking it down.
-    Leaving,
+    Closing,
     Suspending,
 }
 
@@ -683,8 +676,8 @@ pub fn projection(state: &State) -> Option<StartProjection> {
         .filter(|&pane| !gone(state, facts, pane))
         .filter_map(|pane| {
             let cause = decide(state, pane).cause;
-            let reach = reach(state, pane, cause)?;
-            if reach == AgentReach::Running {
+            let status = status(state, pane, cause)?;
+            if status == AgentLifecycle::Running {
                 if let Some(owner) = state.world.panes.get(&pane) {
                     running_teams.entry(owner.team.clone()).or_default().push(pane);
                 }
@@ -696,10 +689,10 @@ pub fn projection(state: &State) -> Option<StartProjection> {
             });
             let view = StartView {
                 run: row.map(|row| row.run),
-                reach,
+                status,
                 cause,
                 can_wake: state.open() && state.world.panes.get(&pane).is_some_and(|world| super::capture::wake_blocked(state, &world.workspace, pane).is_none()),
-                suspend_block: super::capture::suspend_block(state, pane, Some(reach)),
+                suspend_block: super::capture::suspend_block(state, pane, Some(status)),
                 missing_dir: match held {
                     Some(Hold::MissingDir { dir }) => Some(dir.clone()),
                     _ => None,
@@ -729,55 +722,56 @@ pub fn projection(state: &State) -> Option<StartProjection> {
 /// what holds its agent itself down — gone from the catalog, its folder
 /// gone, put down or suspended — then what its slot holds, then why it is
 /// not starting. None once it is gone.
-pub(super) fn reach(state: &State, pane: PaneId, cause: Cause) -> Option<AgentReach> {
+pub(super) fn status(state: &State, pane: PaneId, cause: Cause) -> Option<AgentLifecycle> {
     if cause == Cause::Gone {
         return None;
     }
-    if let Some(held) = held_down(state, pane) {
-        return reached(held);
-    }
+    // The operation retains its goal, but an unknown exit takes
+    // precedence over its progress until the host supplies evidence.
     if super::launch::unconfirmed(state, pane) {
-        return reached(Cause::SessionsDown);
+        return Some(AgentLifecycle::Unconfirmed);
+    }
+    if let Some(held) = held_down(state, pane) {
+        return status_for(held);
     }
     let facts = state.starts.facts.as_ref()?;
     let fact = facts.panes.get(&pane);
     let missing = state.starts.rows.get(&pane).is_some_and(|row| matches!(row.stage, Stage::Held { cause: Hold::MissingDir { .. } }));
-    let down = |why| Some(AgentReach::Down { why });
     if let Some(fact) = fact {
         if facts.catalog_ready && !fact.available {
-            return down(AgentDown::AgentUnavailable);
+            return Some(AgentLifecycle::AgentUnavailable);
         }
         if missing {
-            return down(AgentDown::WorktreeMissing);
+            return Some(AgentLifecycle::WorktreeMissing);
         }
         match fact.idle {
-            StartIdle::Parked => return down(AgentDown::Parked),
-            StartIdle::Suspended { .. } => return down(AgentDown::Suspended),
+            StartIdle::Parked => return Some(AgentLifecycle::Stopped),
+            StartIdle::Suspended { .. } => return Some(AgentLifecycle::Suspended),
             StartIdle::Ready | StartIdle::Waking { .. } => {}
         }
     }
-    reached(fact.and_then(|fact| shown(state, pane, fact)).unwrap_or(cause))
+    status_for(fact.and_then(|fact| shown(state, pane, fact)).unwrap_or(cause))
 }
 
-/// Whether a pane held by `cause` can be reached.
-fn reached(cause: Cause) -> Option<AgentReach> {
-    let down = |why| Some(AgentReach::Down { why });
+/// The status implied by the decision in the absence of stronger evidence.
+fn status_for(cause: Cause) -> Option<AgentLifecycle> {
     match cause {
         Cause::Gone => None,
-        Cause::Archived => down(AgentDown::WorkspaceArchived),
-        Cause::Leaving => down(AgentDown::Leaving),
-        Cause::Suspending => down(AgentDown::Suspending),
-        Cause::Suspended => down(AgentDown::Suspended),
-        Cause::ProvisionFailed => down(AgentDown::ProvisioningFailed),
-        Cause::AgentUnavailable => down(AgentDown::AgentUnavailable),
-        Cause::Parked => down(AgentDown::Parked),
-        Cause::MissingDir => down(AgentDown::WorktreeMissing),
+        Cause::Archived => Some(AgentLifecycle::WorkspaceArchived),
+        Cause::Leaving => Some(AgentLifecycle::Closing),
+        Cause::Suspending => Some(AgentLifecycle::Suspending),
+        Cause::Suspended => Some(AgentLifecycle::Suspended),
+        Cause::ProvisionFailed => Some(AgentLifecycle::ProvisioningFailed),
+        Cause::AgentUnavailable => Some(AgentLifecycle::AgentUnavailable),
+        Cause::Parked => Some(AgentLifecycle::Stopped),
+        Cause::MissingDir => Some(AgentLifecycle::WorktreeMissing),
         // Owed nothing off screen: see `inactive`.
-        Cause::Inactive => down(AgentDown::WorkspaceClosed),
-        Cause::Exited | Cause::Occupied => down(AgentDown::Exited),
-        Cause::Failed | Cause::WakeFailed | Cause::PutBackRefused | Cause::PlanFailed | Cause::Choose => down(AgentDown::FailedToStart),
-        Cause::Running => Some(AgentReach::Running),
-        Cause::SessionsDown => down(AgentDown::Unconfirmed),
+        Cause::Inactive => Some(AgentLifecycle::WorkspaceClosed),
+        Cause::Exited | Cause::Occupied => Some(AgentLifecycle::Exited),
+        Cause::Failed | Cause::WakeFailed | Cause::PutBackRefused | Cause::PlanFailed | Cause::Choose => Some(AgentLifecycle::FailedToStart),
+        Cause::Running => Some(AgentLifecycle::Running),
+        Cause::Restarting => Some(AgentLifecycle::Restarting),
+        Cause::SessionsDown => Some(AgentLifecycle::Unconfirmed),
         // Not known yet, or on its way up by itself.
         Cause::Disabled
         | Cause::Barrier
@@ -785,7 +779,6 @@ fn reached(cause: Cause) -> Option<AgentReach> {
         | Cause::Active
         | Cause::Context
         | Cause::Catalog
-        | Cause::Restarting
         | Cause::Restoring
         | Cause::Creating
         | Cause::Placement
@@ -797,7 +790,7 @@ fn reached(cause: Cause) -> Option<AgentReach> {
         | Cause::InFlight
         | Cause::Size
         | Cause::Lease
-        | Cause::Ready => Some(AgentReach::Starting),
+        | Cause::Ready => Some(AgentLifecycle::Starting),
     }
 }
 
@@ -2229,8 +2222,8 @@ pub(super) fn woken(state: &State, pane: PaneId) -> Result<Woken, Refusal> {
     if fact.idle == StartIdle::Ready {
         return Err(match held_down(state, pane) {
             Some(cause @ (Cause::Creating | Cause::ProvisionFailed)) => refusal_of(cause),
-            _ => match reach(state, pane, decide(state, pane).cause) {
-                Some(AgentReach::Down { why: AgentDown::Exited | AgentDown::FailedToStart }) => Refusal::RestartRequired,
+            _ => match status(state, pane, decide(state, pane).cause) {
+                Some(AgentLifecycle::Exited | AgentLifecycle::FailedToStart) => Refusal::RestartRequired,
                 _ => Refusal::AlreadyUp,
             },
         });

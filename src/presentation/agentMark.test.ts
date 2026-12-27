@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
-import type { AgentReach } from "../domain/deck";
+import type { AgentDown, AgentLifecycle } from "../domain/deck";
 import type { PaneActivity } from "../domain/status";
 import { agentMark, foldMarks } from "./agentMark";
 
-const UP: AgentReach = { kind: "running" };
-const STARTING: AgentReach = { kind: "starting" };
-const down = (why: Extract<AgentReach, { kind: "down" }>["why"]): AgentReach => ({ kind: "down", why });
+const UP: AgentLifecycle = { kind: "running" };
+const STARTING: AgentLifecycle = { kind: "starting" };
+const down = (why: AgentDown): AgentLifecycle => ({ kind: why });
 const READY: PaneActivity = { state: "ready", since: 1 };
 const WAITING: PaneActivity = { state: "waiting", since: 1, reason: "permission" };
 

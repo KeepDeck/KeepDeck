@@ -50,8 +50,8 @@ vi.mock("../../ipc/clipboard", () => ({ writeText }));
 const mentioned = vi.hoisted((): { now: SessionMention[] } => ({ now: [] }));
 vi.mock("../../ipc/history", async (original) => ({ ...(await original<typeof import("../../ipc/history")>()), indexMentions: async () => mentioned.now }));
 const machine = vi.hoisted(() => ({ down: null as string | null }));
-vi.mock("../../app/useAgentReach", () => ({
-  useAgentReach: (pane: string | null) => (pane === null ? null : pane === machine.down ? { kind: "down", why: "exited" } : { kind: "running" }),
+vi.mock("../../app/useAgentLifecycle", () => ({
+  useAgentLifecycle: (pane: string | null) => (pane === null ? null : pane === machine.down ? { kind: "exited" } : { kind: "running" }),
 }));
 
 /** What the workspace published, or a store that refuses or never answers. */

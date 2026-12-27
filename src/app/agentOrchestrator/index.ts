@@ -1,6 +1,6 @@
 import type { AgentRestartMode } from "../../domain/agents";
 import type { CwdArmAsk, McpAccessAsk, SpawnPlan } from "../spawnSpecs";
-import type { AgentReach, Pane, RunningTeams, SpawnConfig, TeamActs, UnheldRemovalRequest, Workspace, WorkspacePatch, WorkspaceUpdateResult } from "../../domain/deck";
+import type { AgentLifecycle, Pane, RunningTeams, SpawnConfig, TeamActs, UnheldRemovalRequest, Workspace, WorkspacePatch, WorkspaceUpdateResult } from "../../domain/deck";
 import type { AgentDraft, Consent, IntentOutcome, MemberAnswer, MemberAsker, ResumeOutcome, Site, SuspendResult } from "../../domain/lifecycle";
 import type { SessionHandle } from "../../domain/journal";
 import type { WorkspaceRef } from "../../domain/workspaceInstance";
@@ -41,7 +41,7 @@ export interface AgentOrchestrator {
   /** Whether this pane's agent would read something sent to it now — the
    * machine's start view of it — or null for a pane the machine does not
    * show. */
-  reachOf(paneId: string): AgentReach | null;
+  reachOf(paneId: string): AgentLifecycle | null;
   canSuspend(paneId: string): boolean;
   /** Seat a new agent on the team it names. */
   createPane(request: CreatePaneRequest): Promise<IntentOutcome>;

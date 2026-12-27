@@ -1197,11 +1197,10 @@ export const starts: StartProjection = {
       "missingDir": null,
       "occupied": null,
       "permit": null,
-      "reach": {
-        "kind": "down",
-        "why": "workspace-closed"
-      },
       "run": null,
+      "status": {
+        "kind": "workspace-closed"
+      },
       "suspendBlock": "stopped",
       "wakeFailed": null
     },
@@ -1212,10 +1211,10 @@ export const starts: StartProjection = {
       "missingDir": null,
       "occupied": null,
       "permit": null,
-      "reach": {
+      "run": null,
+      "status": {
         "kind": "running"
       },
-      "run": null,
       "suspendBlock": null,
       "wakeFailed": null
     },
@@ -1226,11 +1225,10 @@ export const starts: StartProjection = {
       "missingDir": null,
       "occupied": null,
       "permit": null,
-      "reach": {
-        "kind": "down",
-        "why": "workspace-closed"
-      },
       "run": null,
+      "status": {
+        "kind": "workspace-closed"
+      },
       "suspendBlock": "stopped",
       "wakeFailed": null
     }

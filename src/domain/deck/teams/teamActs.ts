@@ -18,7 +18,7 @@ import {
   type PaneResumeBlock,
   type PaneSuspendRefusal,
 } from "../panes";
-import type { AgentReach } from "../agentReach";
+import type { AgentLifecycle } from "../agentLifecycle";
 import type { TeamGates } from "../../lifecycle";
 import type { Workspace } from "../workspaces";
 import { findTeam, membersOf } from "./collection";
@@ -49,7 +49,7 @@ export interface TeamActFacts {
   agentAvailable(agentType: string): boolean;
   suspendBlock(paneId: string): PaneSuspendRefusal | null;
   /** Where the pane's agent stands; null for a pane nothing is known of. */
-  reach(paneId: string): AgentReach | null;
+  reach(paneId: string): AgentLifecycle | null;
   /** Whether the machine would take a wake of the pane by name now. */
   canWake(paneId: string): boolean;
   gates(teamId: string): TeamGates | null;
@@ -72,9 +72,9 @@ export type TeamResumeSkip = PaneResumeBlock | "waking" | "remote" | "blocked" |
 /** Whether an agent is between two states: on its way up by itself — a
  * process starting, a restart — or being suspended or taken down. Down for
  * any other reason is a state, not a way to one. */
-function between(reach: AgentReach | null): boolean {
+function between(reach: AgentLifecycle | null): boolean {
   if (reach === null) return false;
-  return reach.kind === "starting" || (reach.kind === "down" && (reach.why === "suspending" || reach.why === "leaving"));
+  return reach.kind === "starting" || reach.kind === "restarting" || reach.kind === "suspending" || reach.kind === "closing";
 }
 
 /** Whether a team act has to wait: some member is still on its way up or

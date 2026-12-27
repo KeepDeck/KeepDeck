@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createWorkspaceInstance } from "../../workspaceInstance";
 import type { Pane } from "../panes";
-import type { AgentReach } from "../agentReach";
+import type { AgentLifecycle } from "../agentLifecycle";
 import type { Workspace } from "../workspaces";
 import type { TeamLocation } from "./model";
 import { stillTaken, teamActsOf, teamResumeCohort, teamSuspendCohort, type TeamActFacts } from "./teamActs";
@@ -132,7 +132,7 @@ describe("a team act waits for the whole team to settle", () => {
       panes: [on("team-3", { id: "up" }), on("team-3", { id: "down", idle: { reason: "suspended", at: AT } })],
     });
   /** The facts with `down` standing where `reach` says, and `up` running. */
-  const standing = (reach: AgentReach): TeamActFacts => ({
+  const standing = (reach: AgentLifecycle): TeamActFacts => ({
     ...facts,
     reach: (paneId) => (paneId === "down" ? reach : { kind: "running" }),
   });
@@ -142,18 +142,19 @@ describe("a team act waits for the whole team to settle", () => {
   };
   const waiting = { take: [], skip: ["settling", "settling"] };
 
-  it.each<[string, AgentReach]>([
-    ["its stop has not ended", { kind: "down", why: "suspending" }],
-    ["it is being taken down", { kind: "down", why: "leaving" }],
+  it.each<[string, AgentLifecycle]>([
+    ["its stop has not ended", { kind: "suspending" }],
+    ["it is being taken down", { kind: "closing" }],
     ["it is on its way up", { kind: "starting" }],
+    ["it is restarting", { kind: "restarting" }],
   ])("takes nobody while a member is between two states — %s — and leaves every one to wait", (_, reach) => {
     expect(both(pair(), standing(reach))).toEqual({ suspend: waiting, resume: waiting });
   });
 
-  it.each<[string, AgentReach]>([
-    ["suspended", { kind: "down", why: "suspended" }],
-    ["its process ended", { kind: "down", why: "exited" }],
-    ["its workspace is not open", { kind: "down", why: "workspace-closed" }],
+  it.each<[string, AgentLifecycle]>([
+    ["suspended", { kind: "suspended" }],
+    ["its process ended", { kind: "exited" }],
+    ["its workspace is not open", { kind: "workspace-closed" }],
   ])("goes on once every member is up or down for good — %s", (_, reach) => {
     expect(both(pair(), standing(reach))).toEqual({
       suspend: { take: ["up"], skip: ["stopped"] },

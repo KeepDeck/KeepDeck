@@ -8201,7 +8201,7 @@ fn a_pane_stopped_restarted_or_moved_while_its_registry_is_read_is_not_replaced(
                 let held = Stage::Held { cause: Hold::Choose { mode: resumed_by(WakeOrigin::Restore) } };
                 assert_eq!(sim.stage(1), Some(&held), "{how}: the person's to bring back");
                 if how == "another launch" {
-                    assert_eq!(shown_as(&sim, 1), Some((AgentReach::Starting, Cause::Choose)), "the new launch shown, not the old one's registry");
+                    assert_eq!(shown_as(&sim, 1), Some((AgentLifecycle::Starting, Cause::Choose)), "the new launch shown, not the old one's registry");
                 }
                 assert!(owed_to_one(&sim).is_empty(), "{how}: {:?}", owed_to_one(&sim));
                 unmoved(&mut sim, |sim| sim.facts(|_| {}));
@@ -8478,7 +8478,7 @@ fn closing_the_offer_for_a_conversation_in_use_elsewhere_launches_nothing() {
     let closed = sim.intent(Intent::DismissOccupied { workspace: ws(), pane: PaneId(1), run });
     assert!(matches!(sim.answer(closed), Some(Answer::Accepted { .. })), "{:?}", sim.answer(closed));
     let shown = view(&sim, 1).expect("shown");
-    assert_eq!((shown.reach, shown.cause, shown.occupied), (down(AgentDown::Exited), Cause::Exited, None));
+    assert_eq!((shown.status, shown.cause, shown.occupied), (AgentLifecycle::Exited, Cause::Exited, None));
     let again = sim.intent(Intent::DismissOccupied { workspace: ws(), pane: PaneId(1), run });
     assert!(matches!(sim.answer(again), Some(Answer::Accepted { .. })), "closed again: as it was");
     // The slot let go of by the page: still the person's to choose.
@@ -8494,23 +8494,19 @@ fn closing_the_offer_for_a_conversation_in_use_elsewhere_launches_nothing() {
 
 // ------------------------------------------------------- what the page is shown of the starts
 
-use super::start::{AgentDown, AgentReach, StartView};
+use super::start::{AgentLifecycle, StartView};
 
 /// Pane `pane` as the page is shown it.
 fn view(sim: &Sim, pane: u64) -> Option<StartView> {
     snapshot(&sim.state).starts.and_then(|starts| starts.panes.get(&PaneId(pane)).cloned())
 }
 
-fn down(why: AgentDown) -> AgentReach {
-    AgentReach::Down { why }
+fn status_of(sim: &Sim, pane: u64) -> Option<AgentLifecycle> {
+    view(sim, pane).map(|view| view.status)
 }
 
-fn reach_of(sim: &Sim, pane: u64) -> Option<AgentReach> {
-    view(sim, pane).map(|view| view.reach)
-}
-
-fn shown_as(sim: &Sim, pane: u64) -> Option<(AgentReach, Cause)> {
-    view(sim, pane).map(|view| (view.reach, view.cause))
+fn shown_as(sim: &Sim, pane: u64) -> Option<(AgentLifecycle, Cause)> {
+    view(sim, pane).map(|view| (view.status, view.cause))
 }
 
 fn live(sim: &mut Sim, pane: u64) -> Slot {
@@ -8552,17 +8548,17 @@ fn running_requires_the_current_launch_and_a_matching_host_session_in_either_ord
         let host = |sim: &mut Sim| sim.send(Event::SessionAppeared { session, attempt: Some(attempt), owner: own(1), dir: Some(Dir::new("/wt/kd-app-1")) });
         if page_first { page(&mut sim) } else { host(&mut sim) }
         assert!(running(&sim).is_empty());
-        assert_ne!(reach_of(&sim, 1), Some(AgentReach::Running));
+        assert_ne!(status_of(&sim, 1), Some(AgentLifecycle::Running));
         if page_first { host(&mut sim) } else { page(&mut sim) }
         assert_eq!(running(&sim), BTreeMap::from([(team("1"), vec![PaneId(1)])]));
         sim.pane_facts(2, |fact| fact.slot = Slot::Live { open, session });
-        assert_ne!(reach_of(&sim, 2), Some(AgentReach::Running));
+        assert_ne!(status_of(&sim, 2), Some(AgentLifecycle::Running));
         sim.pane_facts(1, |fact| fact.slot = Slot::Live { open: CommandId { op: OpId(999), index: 0 }, session });
         assert!(running(&sim).is_empty());
         page(&mut sim);
-        assert_eq!(reach_of(&sim, 1), Some(AgentReach::Running));
+        assert_eq!(status_of(&sim, 1), Some(AgentLifecycle::Running));
         sim.pane_facts(1, |fact| fact.instance = "replacement".into());
-        assert_ne!(reach_of(&sim, 1), Some(AgentReach::Running));
+        assert_ne!(status_of(&sim, 1), Some(AgentLifecycle::Running));
         let stale = sim.appear(own(1), Some(AttemptId(99)), Some("/wt/kd-app-1"));
         sim.pane_facts(1, |fact| fact.slot = Slot::Live { open, session: stale });
         assert!(running(&sim).is_empty());
@@ -8600,17 +8596,17 @@ fn a_pane_reads_as_reachable_by_what_takes_it_down_first_then_by_its_slot_then_b
     let mut sim = Sim::starting(start_facts());
     let slot = live(&mut sim, 2);
     sim.pane_facts(2, |pane| pane.slot = slot);
-    assert_eq!(shown_as(&sim, 1), Some((down(AgentDown::WorkspaceClosed), Cause::Inactive)));
-    assert_eq!(reach_of(&sim, 2), Some(AgentReach::Running));
+    assert_eq!(shown_as(&sim, 1), Some((AgentLifecycle::WorkspaceClosed, Cause::Inactive)));
+    assert_eq!(status_of(&sim, 2), Some(AgentLifecycle::Running));
     // Its slot over why it waits.
     sim.facts(|facts| {
         facts.panes.get_mut(&PaneId(1)).expect("pane 1").slot = Slot::Exited { open: CommandId { op: OpId(91), index: 0 }, session: None };
         facts.panes.get_mut(&PaneId(2)).expect("pane 2").slot = Slot::Failed { open: CommandId { op: OpId(90), index: 0 } };
         facts.panes.get_mut(&PaneId(3)).expect("pane 3").slot = Slot::Starting { open: CommandId { op: OpId(92), index: 0 } };
     });
-    assert_eq!(reach_of(&sim, 1), Some(down(AgentDown::Exited)));
-    assert_eq!(reach_of(&sim, 2), Some(down(AgentDown::FailedToStart)));
-    assert_eq!(reach_of(&sim, 3), Some(AgentReach::Starting));
+    assert_eq!(status_of(&sim, 1), Some(AgentLifecycle::Exited));
+    assert_eq!(status_of(&sim, 2), Some(AgentLifecycle::FailedToStart));
+    assert_eq!(status_of(&sim, 3), Some(AgentLifecycle::Starting));
     // What holds its agent itself shows over its slot: gone from the
     // catalog while it runs, put down over its last exit.
     let mut sim = Sim::starting(start_facts());
@@ -8623,26 +8619,26 @@ fn a_pane_reads_as_reachable_by_what_takes_it_down_first_then_by_its_slot_then_b
         pane.slot = Slot::Exited { open: CommandId { op: OpId(91), index: 0 }, session: None };
         pane.idle = StartIdle::Parked;
     });
-    assert_eq!(reach_of(&sim, 2), Some(down(AgentDown::AgentUnavailable)));
-    assert_eq!(reach_of(&sim, 1), Some(down(AgentDown::Parked)));
+    assert_eq!(status_of(&sim, 2), Some(AgentLifecycle::AgentUnavailable));
+    assert_eq!(status_of(&sim, 1), Some(AgentLifecycle::Stopped));
     sim.facts(|facts| facts.catalog_ready = false);
-    assert_eq!(reach_of(&sim, 2), Some(AgentReach::Running), "not said gone before the catalog is read");
+    assert_eq!(status_of(&sim, 2), Some(AgentLifecycle::Running), "not said gone before the catalog is read");
     // No agent is unavailable before the catalog is read.
     let mut sim = Sim::starting(start_facts());
     sim.facts(|facts| {
         facts.catalog_ready = false;
         facts.panes.get_mut(&PaneId(1)).expect("pane 1").available = false;
     });
-    assert_eq!(shown_as(&sim, 1), Some((AgentReach::Starting, Cause::Catalog)));
+    assert_eq!(shown_as(&sim, 1), Some((AgentLifecycle::Starting, Cause::Catalog)));
     sim.facts(|facts| facts.catalog_ready = true);
-    assert_eq!(shown_as(&sim, 1), Some((down(AgentDown::AgentUnavailable), Cause::AgentUnavailable)));
+    assert_eq!(shown_as(&sim, 1), Some((AgentLifecycle::AgentUnavailable, Cause::AgentUnavailable)));
     // Put down.
     let mut sim = Sim::starting(start_facts());
     sim.facts(|facts| {
         on_screen(facts);
         facts.panes.get_mut(&PaneId(1)).expect("pane 1").idle = StartIdle::Parked;
     });
-    assert_eq!(shown_as(&sim, 1), Some((down(AgentDown::Parked), Cause::Parked)));
+    assert_eq!(shown_as(&sim, 1), Some((AgentLifecycle::Stopped, Cause::Parked)));
     // An archive known shows over a process still running, before its
     // panes are marked.
     let mut sim = Sim::starting(start_facts());
@@ -8650,24 +8646,24 @@ fn a_pane_reads_as_reachable_by_what_takes_it_down_first_then_by_its_slot_then_b
     sim.pane_facts(2, |pane| pane.slot = slot);
     sim.intent(Intent::Archive { workspace: ws() });
     assert!(sim.pending_matching(|cmd| matches!(cmd, Cmd::MarkArchived { .. })).is_empty());
-    assert_eq!(shown_as(&sim, 2), Some((down(AgentDown::WorkspaceArchived), Cause::Archived)));
+    assert_eq!(shown_as(&sim, 2), Some((AgentLifecycle::WorkspaceArchived, Cause::Archived)));
     // ...and over what every pane waits on: why a wake is not offered.
     sim.facts(|facts| facts.catalog_ready = false);
     let shown = view(&sim, 2).expect("shown");
-    assert_eq!((shown.reach, shown.cause, shown.can_wake), (down(AgentDown::WorkspaceArchived), Cause::Archived, false));
+    assert_eq!((shown.status, shown.cause, shown.can_wake), (AgentLifecycle::WorkspaceArchived, Cause::Archived, false));
     // ...and over a launch of its own still running, before the archive is
     // journaled.
     let (mut sim, _, _) = fresh_and_running();
     sim.intent(Intent::Archive { workspace: ws() });
     sim.facts(|facts| facts.catalog_ready = false);
     let shown = view(&sim, 1).expect("shown");
-    assert_eq!((shown.reach, shown.cause, shown.can_wake), (down(AgentDown::WorkspaceArchived), Cause::Archived, false));
+    assert_eq!((shown.status, shown.cause, shown.can_wake), (AgentLifecycle::WorkspaceArchived, Cause::Archived, false));
     // Taken down while its process still runs.
     let mut sim = Sim::starting(start_facts());
     let slot = live(&mut sim, 2);
     sim.pane_facts(2, |pane| pane.slot = slot);
     sim.close(close_agent(2));
-    assert_eq!(reach_of(&sim, 2), Some(down(AgentDown::Leaving)));
+    assert_eq!(status_of(&sim, 2), Some(AgentLifecycle::Closing));
     // Gone with its workspace — the one on screen, a process still shown
     // running: no entry, whatever the facts still say.
     let mut sim = Sim::starting(start_facts());
@@ -8698,13 +8694,13 @@ fn a_pane_held_down_shows_what_the_person_needs_to_act_on_it() {
     let mut sim = restoring_on_screen();
     sim.reply(|cmd| is_probe(cmd) && for_pane(cmd, 1), probed(ProbeResult::Missing));
     let shown = view(&sim, 1).expect("shown");
-    assert_eq!((shown.reach, shown.cause, shown.missing_dir), (down(AgentDown::WorktreeMissing), Cause::MissingDir, Some(Dir::new("/wt/kd-app-1"))));
+    assert_eq!((shown.status, shown.cause, shown.missing_dir), (AgentLifecycle::WorktreeMissing, Cause::MissingDir, Some(Dir::new("/wt/kd-app-1"))));
     // Its plan failed: the attempt a retry names.
     let mut sim = Sim::starting(start_facts());
     sim.facts(on_screen);
     sim.reply(|cmd| is_plan(cmd) && for_pane(cmd, 1), prepared(PlanResult::Failed));
     let shown = view(&sim, 1).expect("shown");
-    assert_eq!((shown.reach, shown.cause, shown.wake_failed), (down(AgentDown::FailedToStart), Cause::PlanFailed, None));
+    assert_eq!((shown.status, shown.cause, shown.wake_failed), (AgentLifecycle::FailedToStart, Cause::PlanFailed, None));
     // Not offered while its slot is held: the retry would be refused.
     sim.pane_facts(1, |pane| pane.slot = Slot::Exited { open: CommandId { op: OpId(93), index: 0 }, session: None });
     assert_eq!(view(&sim, 1).map(|view| view.cause), Some(Cause::Exited));
@@ -8720,10 +8716,10 @@ fn a_pane_held_down_shows_what_the_person_needs_to_act_on_it() {
     assert_eq!(exit(&mut sim, &launch, Some(1), 0, 0), ExitAction::Handled);
     sim.reply(lets_go, Outcome::Rejected { why: why("not its launch") });
     let shown = view(&sim, 1).expect("shown");
-    assert_eq!((shown.reach, shown.cause), (down(AgentDown::Exited), Cause::Choose), "over its last exit");
+    assert_eq!((shown.status, shown.cause), (AgentLifecycle::Exited, Cause::Choose), "over its last exit");
     sim.pane_facts(1, |pane| pane.slot = Slot::Empty);
     let shown = view(&sim, 1).expect("shown");
-    assert_eq!((shown.reach, shown.cause), (down(AgentDown::FailedToStart), Cause::Choose));
+    assert_eq!((shown.status, shown.cause), (AgentLifecycle::FailedToStart, Cause::Choose));
     let retry = sim.intent(retry_of(&sim, 1, shown.run.expect("its attempt")));
     assert_eq!(sim.refusal(retry), Some(Refusal::NotFound));
     // Its conversation may be in use elsewhere: what the registry said.
@@ -8732,7 +8728,7 @@ fn a_pane_held_down_shows_what_the_person_needs_to_act_on_it() {
     assert_eq!(exit(&mut sim, &launch, Some(0), 0, 0), ExitAction::Handled);
     sim.reply(is_registry, registry(RegistryResult::Unknown));
     let shown = view(&sim, 1).expect("shown");
-    assert_eq!((shown.reach, shown.cause, shown.occupied), (down(AgentDown::Exited), Cause::Occupied, Some(RegistryResult::Unknown)));
+    assert_eq!((shown.status, shown.cause, shown.occupied), (AgentLifecycle::Exited, Cause::Occupied, Some(RegistryResult::Unknown)));
     // Let in: the permit its open carries, until the page has it.
     let (sim, _, permit) = leased_on_screen();
     assert_eq!(view(&sim, 1).and_then(|view| view.permit), Some(permit));
@@ -8740,7 +8736,20 @@ fn a_pane_held_down_shows_what_the_person_needs_to_act_on_it() {
     assert_eq!(view(&sim, 1).and_then(|view| view.permit), Some(permit));
     let (sim, _, _) = fresh_and_running();
     let shown = view(&sim, 1).expect("shown");
-    assert_eq!((shown.reach, shown.permit), (AgentReach::Running, None));
+    assert_eq!((shown.status, shown.permit), (AgentLifecycle::Running, None));
+}
+
+#[test]
+fn a_restart_keeps_its_claim_when_the_session_becomes_uncertain() {
+    let (mut sim, _, session) = fresh_and_running();
+    let restart = sim.intent(Intent::Restart { workspace: ws(), pane: PaneId(1), mode: RestartMode::Fresh });
+    let op = sim.accepted_op(restart);
+    assert_eq!(status_of(&sim, 1), Some(AgentLifecycle::Restarting));
+    sim.send(Event::SessionUnconfirmed { session });
+    assert_eq!(status_of(&sim, 1), Some(AgentLifecycle::Unconfirmed));
+    assert!(sim.state.ops.contains_key(&op));
+    sim.send(Event::SessionEnded { session });
+    assert_eq!(status_of(&sim, 1), Some(AgentLifecycle::Restarting));
 }
 
 #[test]
@@ -8751,7 +8760,7 @@ fn a_confirmed_exit_stays_known_after_restart_until_the_page_clears_the_old_slot
     let op = sim.accepted_op(restart);
     assert!(!sim.state.ops.contains_key(&op));
     assert!(sim.state.sessions[&session].ended());
-    assert_eq!(reach_of(&sim, 1), Some(down(AgentDown::Exited)));
+    assert_eq!(status_of(&sim, 1), Some(AgentLifecycle::Exited));
     assert!(snapshot(&sim.state).starts.unwrap().running_teams.is_empty());
 }
 
@@ -8759,14 +8768,14 @@ fn a_confirmed_exit_stays_known_after_restart_until_the_page_clears_the_old_slot
 fn the_last_live_slot_does_not_outvote_an_exit_or_a_lost_session_watcher() {
     let (mut sim, _, session) = fresh_and_running();
     sim.send(Event::SessionEnded { session: SessionId(session.0 + 1) });
-    assert_eq!(reach_of(&sim, 1), Some(AgentReach::Running));
+    assert_eq!(status_of(&sim, 1), Some(AgentLifecycle::Running));
     sim.send(Event::SessionEnded { session });
-    assert_eq!(shown_as(&sim, 1), Some((down(AgentDown::Exited), Cause::Exited)));
+    assert_eq!(shown_as(&sim, 1), Some((AgentLifecycle::Exited, Cause::Exited)));
     assert_eq!(view(&sim, 1).unwrap().suspend_block, Some(start::SuspendBlock::Stopped));
 
     let (mut sim, _, _) = fresh_and_running();
     sim.send(Event::SessionsGone);
-    assert_eq!(reach_of(&sim, 1), Some(down(AgentDown::Unconfirmed)));
+    assert_eq!(status_of(&sim, 1), Some(AgentLifecycle::Unconfirmed));
     assert!(snapshot(&sim.state).starts.unwrap().running_teams.is_empty());
 }
 
@@ -8801,15 +8810,15 @@ fn a_late_exit_releases_only_its_own_claim_even_if_another_is_still_unconfirmed(
 fn a_lost_process_is_unconfirmed_even_if_the_page_reports_exit_until_the_host_confirms() {
     let (mut sim, launch, session) = fresh_and_running();
     sim.send(Event::SessionUnconfirmed { session });
-    assert_eq!(reach_of(&sim, 1), Some(down(AgentDown::Unconfirmed)));
+    assert_eq!(status_of(&sim, 1), Some(AgentLifecycle::Unconfirmed));
     assert!(snapshot(&sim.state).starts.unwrap().running_teams.is_empty());
     assert!(view(&sim, 1).unwrap().suspend_block.is_some());
     assert!(!view(&sim, 1).unwrap().can_wake);
     sim.pane_facts(1, |pane| pane.slot = Slot::Exited { open: launch.open, session: Some(session) });
-    assert_eq!(reach_of(&sim, 1), Some(down(AgentDown::Unconfirmed)));
+    assert_eq!(status_of(&sim, 1), Some(AgentLifecycle::Unconfirmed));
     sim.send(Event::SessionEnded { session });
     sim.send(Event::SessionUnconfirmed { session });
-    assert_eq!(reach_of(&sim, 1), Some(down(AgentDown::Exited)));
+    assert_eq!(status_of(&sim, 1), Some(AgentLifecycle::Exited));
     assert!(sim.state.sessions[&session].ended());
 }
 
@@ -8818,13 +8827,13 @@ fn an_ended_process_cannot_be_suspended_or_mistaken_for_a_running_one() {
     let (mut sim, launch, session) = fresh_and_running();
     ended(&mut sim, &launch, session);
     assert_eq!(exit(&mut sim, &launch, Some(0), 0, 0), ExitAction::Leave);
-    assert_eq!(reach_of(&sim, 1), Some(down(AgentDown::Exited)));
+    assert_eq!(status_of(&sim, 1), Some(AgentLifecycle::Exited));
     let ask = sim.intent(Intent::Suspend { workspace: ws(), pane: PaneId(1) });
     assert_eq!(sim.refusal(ask), Some(Refusal::CannotSuspend));
     assert_eq!(view(&sim, 1).unwrap().suspend_block, Some(start::SuspendBlock::Stopped));
     let ask = sim.intent(wake(1));
     assert_eq!(sim.refusal(ask), Some(Refusal::RestartRequired));
-    assert_eq!(reach_of(&sim, 1), Some(down(AgentDown::Exited)));
+    assert_eq!(status_of(&sim, 1), Some(AgentLifecycle::Exited));
 }
 
 #[test]

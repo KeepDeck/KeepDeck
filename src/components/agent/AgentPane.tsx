@@ -5,7 +5,7 @@ import type { AgentRestartMode, UnconnectedLaunch } from "../../domain/agents";
 import type { IntentOutcome } from "../../domain/lifecycle";
 import {
   idleReadsAsStopped,
-  type AgentReach,
+  type AgentLifecycle,
   type PaneBody,
   type PaneIdle,
   type TeamProvisioning,
@@ -55,7 +55,7 @@ export interface AgentPaneProps {
   failureLabels?: Readonly<Record<string, string>>;
   /** Where the agent stands — running, on its way up or down; null for a
    * pane the machine does not show. */
-  reach: AgentReach | null;
+  reach: AgentLifecycle | null;
   /** Why the pane's agent runs without KeepDeck's setup, from its plan. */
   unconnected?: UnconnectedLaunch;
   /** The pane's working directory, which a path link in its terminal opens

@@ -14,7 +14,7 @@ export * from "./paneVisibility";
 export * from "./persist";
 export * from "./stripDnd";
 export * from "./reducer";
-export * from "./agentReach";
+export * from "./agentLifecycle";
 export * from "./spotlights";
 export * from "./stage";
 export * from "./teams";

@@ -1,9 +1,9 @@
-import type { AgentDown } from "../domain/deck/agentReach";
+import type { AgentDown } from "../domain/deck/agentLifecycle";
 
 /** How an agent that is down stands, said after its name. */
 export const AGENT_DOWN_WORDS: Record<AgentDown, string> = {
   suspended: "is suspended",
-  parked: "was restored without starting",
+  stopped: "is stopped",
   "provisioning-failed": "has no directory — its team's could not be created",
   "agent-unavailable": "runs an agent no installed plugin provides",
   "worktree-missing": "has lost its directory",
@@ -13,7 +13,7 @@ export const AGENT_DOWN_WORDS: Record<AgentDown, string> = {
   unconfirmed: "has an unconfirmed process status",
   "failed-to-start": "could not be started",
   suspending: "is being suspended",
-  leaving: "is being closed",
+  closing: "is being closed",
 };
 
 /** Why a message to `to` was not sent: its agent is down, and what would
@@ -27,7 +27,7 @@ export function unreachableText(to: string, why: AgentDown): string {
     switch (why) {
       case "suspended":
         return "ask your user to resume it";
-      case "parked":
+      case "stopped":
         return "ask your user to start it";
       case "provisioning-failed":
         return "ask your user to retry it on the team's card";
@@ -45,7 +45,7 @@ export function unreachableText(to: string, why: AgentDown): string {
         return "ask your user to retry it";
       case "suspending":
         return "ask your user to resume it once it has stopped";
-      case "leaving":
+      case "closing":
         return "it is going away";
     }
   })();

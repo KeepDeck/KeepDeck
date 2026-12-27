@@ -1,7 +1,7 @@
 import type { AgentInfo } from "../../domain/agents";
 import type { CommandRegistry } from "../../domain/commands";
 import type { PaneActivity } from "../../domain/status";
-import type { AgentReach, WorkspacePatch, WorkspaceUpdateResult } from "../../domain/deck";
+import type { AgentLifecycle, WorkspacePatch, WorkspaceUpdateResult } from "../../domain/deck";
 import type { WorkspaceRef } from "../../domain/workspaceInstance";
 import type { IntentOutcome, ResumeOutcome, SuspendResult } from "../../domain/lifecycle";
 import type { Seat } from "../../ipc/generated/roles/Seat";
@@ -51,7 +51,7 @@ export interface CoreCommandDeps {
   /** Whether a pane's agent is running at all — the orchestrator's answer.
    * `activityOf` speaks only for a running one; a pane whose agent is down
    * reported nothing, and the roster said nothing about why. */
-  reachOf(paneId: string): AgentReach | null;
+  reachOf(paneId: string): AgentLifecycle | null;
   /** Show a pane to the person, select it and hand keyboard input to its
    * live terminal — the person's "show", the one a tray chip makes: for a
    * call the person makes through a plugin (the voice). */

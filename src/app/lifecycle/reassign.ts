@@ -1,3 +1,4 @@
+import { isAgentDown } from "../../domain/deck";
 import type { PaneActivity } from "../../domain/status";
 import type { Intent } from "../../ipc/generated/lifecycle/Intent";
 import type { Reply } from "../../ipc/generated/lifecycle/Reply";
@@ -59,9 +60,9 @@ export function createAssignmentPort(ports: Ports): AssignmentPort {
           check = () => {
             const view = ports.view(pane);
             if (view?.run !== run) return;
-            if (view.reach.kind === "down" && view.cause !== "restarting") return resolve("failed");
+            if (isAgentDown(view.status)) return resolve("failed");
             const state = ports.state(pane);
-            if (view.reach.kind === "running" && state.kind === "live" && state.session === bound) resolve("running");
+            if (view.status.kind === "running" && state.kind === "live" && state.session === bound) resolve("running");
           };
           unsubscribe = ports.subscribe(check);
           // Some agents identify a session only on the first user turn.
