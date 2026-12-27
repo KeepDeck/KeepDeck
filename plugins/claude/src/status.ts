@@ -324,13 +324,17 @@ export const normalizeClaudeStatus: StatusNormalizer = (payload, at, context) =>
     if (name === "StopFailure") {
       if (event.agent_id) return null;
       if ((id && id !== promptId) || (context?.conversation !== undefined &&
-        (!session || session !== context.conversation || promptId === undefined || decoded.reduced))) {
+        (!session || session !== context.conversation || promptId === undefined ||
+          (promptId !== null && id !== promptId) || decoded.reduced))) {
         return unmatchedFailure(before);
       }
     }
     if (foreign) return null;
     if (name === "UserPromptSubmit") {
       if (event.agent_id) return null;
+      // A settled root still refers to the previous prompt. Its next
+      // working report can arrive on either side of this submission.
+      if (program?.phase === "settled") program = undefined;
       // Null records an unnumbered main prompt. Undefined means none seen.
       promptId = context?.conversation === undefined ? id ?? undefined
         : session && session === context.conversation ? id ?? null : undefined;
