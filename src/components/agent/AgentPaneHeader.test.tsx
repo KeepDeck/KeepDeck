@@ -312,6 +312,25 @@ describe("AgentPaneHeader", () => {
       expect(items().map((item) => item.textContent)).toEqual(["Maximize", "Minimize", "Close"]);
     });
 
+    it("keeps Restart addressed to the run the menu opened for", () => {
+      const first = vi.fn();
+      const next = vi.fn();
+      render({ onRestartRunning: first });
+      rightClick();
+      render({ onRestartRunning: next });
+      const restart = items().find((item) => item.textContent === "Restart agent");
+      act(() => present(restart ?? null, "Restart agent").click());
+      expect(first).toHaveBeenCalledOnce();
+      expect(next).not.toHaveBeenCalled();
+    });
+
+    it("withdraws Restart from an open menu when it becomes unavailable", () => {
+      render({ onRestartRunning: vi.fn() });
+      rightClick();
+      render();
+      expect(items().map((item) => item.textContent)).not.toContain("Restart agent");
+    });
+
     it("offers Stop separately from Close when the machine allows it", () => {
       const onStop = vi.fn();
       const onClose = vi.fn();

@@ -55,6 +55,7 @@ import { paneYoloStart } from "../presentation/paneYolo";
 import { TeamSessions } from "./deck/TeamSessions";
 import type { IntentOutcome } from "../domain/lifecycle";
 import type { Snapshot } from "../ipc/generated/arrangement/Snapshot";
+import type { RestartTarget } from "../ipc/generated/lifecycle/RestartTarget";
 import type { RunId } from "../ipc/generated/lifecycle/RunId";
 
 /** No catalog yet: no labels to give. */
@@ -209,6 +210,7 @@ interface DeckStageProps {
     wsId: string,
     paneId: string,
     mode: AgentRestartMode,
+    target: RestartTarget | null,
   ): Promise<IntentOutcome>;
   /** Bumped after the old PTY entry is retired to remount the same pane. */
   restartEpochs: Record<string, number>;
@@ -468,6 +470,7 @@ export function DeckStage({
           // The attempt each offer is shown for: its click names that one,
           // never a newer one published since.
           const actions = paneActions[pane.id];
+          const restart = actions?.restart ?? null;
           const retry: FailedPlan | undefined = failedPanes[pane.id];
           const offer = occupiedPanes[pane.id] ?? null;
           // One question, one answer — the conjunction used to be spelled
@@ -538,6 +541,9 @@ export function DeckStage({
                 idleBlocked[pane.id] ? startFreshRolesOf(carried.get(pane.id), roles) : null
               }
               onStartFresh={(role) => onStartFresh(ws.id, pane.id, role)}
+              onRestartRunning={restart?.canResume ? () => {
+                void onRestartAgent(ws.id, pane.id, "resume", restart);
+              } : undefined}
               onStop={actions?.canStop ? () => onStopAgent(ws, pane.id) : undefined}
               onResume={actions?.canWake ? () => onResumeAgent(ws.id, pane.id) : undefined}
               onRetryProvision={() => {
@@ -550,10 +556,10 @@ export function DeckStage({
               }
               resumeSessionId={paneResumeSessionId(pane)}
               canStart={actions?.canWake === true}
-              onRestart={actions?.canWake || actions?.canRestart ? (mode) => mode === "start"
+              onRestart={actions?.canWake || restart ? (mode) => mode === "start"
                 ? onStartAgent(ws.id, pane.id)
-                : onRestartAgent(ws.id, pane.id, "fresh") : undefined}
-              canStartFresh={actions?.canRestart === true}
+                : onRestartAgent(ws.id, pane.id, "fresh", restart) : undefined}
+              canStartFresh={restart !== null}
             />
           );
         };

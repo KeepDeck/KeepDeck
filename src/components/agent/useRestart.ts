@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { StartAfterExit } from "../../presentation/paneExitView";
 import type { IntentOutcome } from "../../domain/lifecycle";
-import { intentOutcomeText } from "../../presentation/lifecycleWords";
+import { intentOutcomeText, restartOutcomeText } from "../../presentation/lifecycleWords";
 
 /**
  * The restart card's own state machine.
@@ -78,7 +78,7 @@ export function useRestart(
       if (outcome.kind === "unanswered") return recover();
       inFlight.current = null;
       setRestarting(false);
-      setRefusal(intentOutcomeText(outcome));
+      setRefusal(mode === "fresh" ? restartOutcomeText(outcome, mode) : intentOutcomeText(outcome));
     };
     try {
       void Promise.resolve(onRestart(mode)).then(settle, recover);

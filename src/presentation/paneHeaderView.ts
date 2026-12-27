@@ -128,6 +128,7 @@ export interface PaneControlsView {
 /** What a pane's window controls and its header's menu are decided from. */
 export interface PaneWindowInput {
   canStop?: boolean;
+  canResumeOnRestart?: boolean;
   title: string;
   /** Maximized: shown alone. */
   focused: boolean;
@@ -145,7 +146,7 @@ export interface PaneWindowInput {
 }
 
 /** What a line of the header's menu does. */
-export type PaneAct = "openTask" | "maximize" | "minimize" | "stop" | "close";
+export type PaneAct = "openTask" | "maximize" | "minimize" | "stop" | "restart" | "close";
 
 /** A line of the header's menu: its act, its words, and — when it is
  * greyed — why. */
@@ -210,6 +211,7 @@ export function paneWindowView(input: PaneWindowInput): PaneWindowView {
       ...(task === null ? [] : [{ act: "openTask" as const, label: `Open ${task}`, refusal: null }]),
       { act: "maximize", label: spotlight, refusal: solo ? WINDOW_WORDS.fills : null },
       { act: "minimize", label: WINDOW_WORDS.minimize, refusal: minimize === null ? null : minimizeRefusalText(minimize) },
+      ...(input.canResumeOnRestart ? [{ act: "restart" as const, label: "Restart agent", refusal: null }] : []),
       ...(input.canStop ? [{ act: "stop" as const, label: "Stop agent", refusal: null }] : []),
       { act: "close", label: WINDOW_WORDS.close, refusal: null },
     ],

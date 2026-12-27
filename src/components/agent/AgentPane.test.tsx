@@ -1258,7 +1258,7 @@ describe("AgentPane — manual restart after exit", () => {
     expect(onSpawnFailed).toHaveBeenCalledWith("ENOENT");
   });
 
-  it("starts fresh from the primary action when no session can be resumed", () => {
+  it("uses Start when the machine offers only Wake", () => {
     const onRestart = vi.fn(async (): Promise<IntentOutcome> => RESTART_ACCEPTED);
     mount({ onRestart });
     reportExit(0);
@@ -1275,7 +1275,7 @@ describe("AgentPane — manual restart after exit", () => {
 
   it("resumes from the primary action and offers an explicit fresh alternative", () => {
     const onRestart = vi.fn(async (): Promise<IntentOutcome> => RESTART_ACCEPTED);
-    mount({ resumeSessionId: "sess-abc", onRestart });
+    mount({ resumeSessionId: "sess-abc", canStartFresh: true, onRestart });
     reportExit(2);
 
     const buttons = actionButtons();
@@ -1289,9 +1289,9 @@ describe("AgentPane — manual restart after exit", () => {
     expect(onRestart).toHaveBeenCalledWith("start");
   });
 
-  it("uses fresh mode from the secondary action", () => {
+  it("offers a new session even without a resume binding when the machine allows it", () => {
     const onRestart = vi.fn(async (): Promise<IntentOutcome> => RESTART_ACCEPTED);
-    mount({ resumeSessionId: "sess-abc", onRestart });
+    mount({ canStartFresh: true, onRestart });
     reportExit(2);
 
     act(() => actionButtons()[1].click());
@@ -1303,7 +1303,7 @@ describe("AgentPane — manual restart after exit", () => {
   it("guards an in-flight restart from repeated clicks", () => {
     const pending = new Promise<IntentOutcome>(() => {});
     const onRestart = vi.fn(() => pending);
-    mount({ resumeSessionId: "sess-abc", onRestart });
+    mount({ resumeSessionId: "sess-abc", canStartFresh: true, onRestart });
     reportExit(0);
 
     const primary = actionButtons()[0];
@@ -1323,7 +1323,7 @@ describe("AgentPane — manual restart after exit", () => {
       rejectRestart = reject;
     });
     const onRestart = vi.fn(() => pending);
-    mount({ resumeSessionId: "sess-abc", onRestart });
+    mount({ resumeSessionId: "sess-abc", canStartFresh: true, onRestart });
     reportExit(1);
 
     act(() => actionButtons()[0].click());

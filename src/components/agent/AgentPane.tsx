@@ -166,6 +166,7 @@ export interface AgentPaneProps {
   /** Minimize this agent out of the grid. The session keeps running — the
    * pane stays mounted, hidden, until it is shown again. */
   onStop?(): void;
+  onRestartRunning?(): void;
   onMinimize(): void;
   /** On loan to the maximize the stage shows (`onShownLoan`): shown into
    * it with its reason kept — its header offers Keep on the stage. */
@@ -256,6 +257,7 @@ export function AgentPane({
   onToggleFocus,
   minimize,
   onStop,
+  onRestartRunning,
   onMinimize,
   keep,
   onKeep,
@@ -271,7 +273,7 @@ export function AgentPane({
   startup,
   onForkStalled,
   canStart = true,
-  canStartFresh = true,
+  canStartFresh = false,
   onRestart,
   onStartFresh,
   startFreshRoles,
@@ -318,7 +320,7 @@ export function AgentPane({
     unavailable: !!unavailableAgent,
     needsChoice,
     canStart,
-    canStartFresh: canStartFresh && (!!resumeSessionId || !canStart),
+    canStartFresh,
     restart: onRestart ? { restarting, failed: restartFailed, refusal: restartRefusal } : null,
     canLeave: !!onDismissOccupied,
   });
@@ -416,6 +418,7 @@ export function AgentPane({
         keep={keep}
         onRename={onRename}
         onStop={onStop}
+        onRestartRunning={onRestartRunning}
         onMinimize={onMinimize}
         onKeep={onKeep}
         onToggleFocus={onToggleFocus}

@@ -18,7 +18,7 @@ const VIEW: Pick<PaneWindowView, "menu" | "menuLabel"> = {
 
 describe("PaneHeaderMenu", () => {
   let root: Root;
-  const acts = { openTask: vi.fn(), maximize: vi.fn(), minimize: vi.fn(), stop: vi.fn(), close: vi.fn() };
+  const acts = { openTask: vi.fn(), maximize: vi.fn(), minimize: vi.fn(), stop: vi.fn(), restart: vi.fn(), close: vi.fn() };
   const onClose = vi.fn();
 
   beforeEach(() => {

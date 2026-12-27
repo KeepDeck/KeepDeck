@@ -34,7 +34,7 @@ import {
 } from "./domain/deck";
 import { pickFolder } from "./ipc/dialogs";
 import { inspectRepo, listBranches, listWorktrees, probeWorktree } from "./ipc/worktree";
-import { intentOutcomeText } from "./presentation/lifecycleWords";
+import { intentOutcomeText, restartOutcomeText } from "./presentation/lifecycleWords";
 import { claimsOn } from "./ipc/lifecycle";
 import {
   notifyAgentCrashed,
@@ -312,7 +312,15 @@ function App({ runtime }: { runtime: AppRuntime }) {
                 )
               }
               onStartAgent={orchestrator.start}
-              onRestartAgent={orchestrator.restart}
+              onRestartAgent={async (wsId, paneId, mode, target) => {
+                const outcome = await orchestrator.restart(wsId, paneId, mode, target);
+                // The exit card reports its own refusals inline.
+                if (mode === "resume") {
+                  const refused = restartOutcomeText(outcome, mode);
+                  if (refused) pushAlert("Can't restart this agent", refused);
+                }
+                return outcome;
+              }}
               restartEpochs={runView.epochs}
               onRetryPlanBuild={orchestrator.retryPlanBuild}
             />
