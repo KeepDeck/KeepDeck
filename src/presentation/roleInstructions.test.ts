@@ -53,6 +53,8 @@ describe("what a role is told", () => {
   it("explains board writes without asking agents for assignment versions", () => {
     const text = told("lead");
     for (const command of ["task.update", "task.comment", "task.transfer"]) expect(text).toContain(command);
+    expect(text).toContain("take it with task.transfer to=<your teamId>");
+    expect(told("impl")).not.toContain("plan open tasks without a team");
     expect(text).not.toMatch(/assignmentV/i);
   });
 

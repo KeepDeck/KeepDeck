@@ -135,6 +135,22 @@ fn a_member_can_make_nested_tasks_under_its_teams_open_work() {
 }
 
 #[test]
+fn planning_a_project_parent_does_not_expand_delegation_or_copy_rights() {
+    let parent = Task { team_id: None, ..task("task-1") };
+    let mut b = board(vec![parent], vec![]);
+    let own = NewTask { parent: Some("task-1".into()), ..titled("Kernel") };
+    assert_eq!(make(&mut b, own.clone(), &impl1()), Err(TaskRefusal::CrossTeamEpic { id: "task-1".into() }));
+    let foreign = NewTask { team_id: Some("team-2".into()), ..own.clone() };
+    assert_eq!(make(&mut b, foreign, &lead()), Err(TaskRefusal::NotOnTeam));
+    let child = make(&mut b, own, &lead()).unwrap();
+    assert_eq!(b.epic_of(&child).unwrap().id, "task-1");
+    assert_eq!(copy_plan(&b, &child, &lead()).leaves_epic.as_deref(), Some("task-1"));
+    let source = Arc::clone(b.find("task-1").unwrap());
+    let ctx = Context { roster: &roster(), at: AT };
+    assert!(matches!(duplicate_task(&mut b, &source, &lead(), ctx, "uid-copy"), Err(TaskRefusal::NotOnTeam)));
+}
+
+#[test]
 fn a_manager_can_make_unassigned_work_under_its_own_parent_with_a_foreign_blocker() {
     let mut b = family();
     let input = NewTask {

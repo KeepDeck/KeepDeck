@@ -219,9 +219,16 @@ function taskRefusalWords(refusal: TaskRefusal, reader: Reader): string {
   switch (refusal.kind) {
     case "no-team-named":
       return "this action needs a team. Check the task assignment";
+    case "team-required":
+      if (reader.kind === "agent" && !reader.runners.includes(reader.address)) {
+        return `only board managers can plan open tasks without a team. This includes edits and comments — ${byWhoRuns(reader, "help with this task")}`;
+      }
+      return forAgent
+        ? "this task has no team. A board manager must take it with task.transfer using their own team ID before starting work or assigning a role. Until then, the only direct moves are backlog ↔ todo and cancellation"
+        : "assign this task to a team before starting work or assigning a role";
     case "not-on-team":
       if (reader.kind === "agent" && reader.creating) {
-        return "only board managers can create tasks for another team, and they must omit assignee. Check that you can edit any task named in parent or blocks";
+        return "only board managers can create tasks for another team. Omit assignee and check that you can edit any task named in parent or blocks. A subtask for another team cannot go under a parent with no team";
       }
       return "this task is outside your team. Check the current assignment";
     case "assignment-changed": {
@@ -307,12 +314,14 @@ function taskRefusalWords(refusal: TaskRefusal, reader: Reader): string {
     case "counter-exhausted":
       return "this board's id counter is exhausted — start a new workspace board";
     case "transfer-closed":
-      return `reopen this ${inside(refusal.status)} task before changing its team`;
+      return forAgent
+        ? `this ${inside(refusal.status)} task must be open to change teams. Board managers can reopen tasks on their own team only`
+        : `reopen this ${inside(refusal.status)} task before changing its team`;
     case "transfer-same-team":
       return "that team already has this task";
     case "not-yours-to-transfer":
       if (reader.kind === "agent" && reader.runners.includes(reader.address)) {
-        return "check teamId with task.get. You can transfer your team's tasks or take a task without a team using only your own team ID";
+        return "check teamId with task.get. You can transfer open tasks on your team or take open tasks with no team using only your own team ID";
       }
       return `changing a task's team is for ${runs} — ${askThem(reader, "ask them")}`;
     case "unknown-epic":
@@ -320,7 +329,9 @@ function taskRefusalWords(refusal: TaskRefusal, reader: Reader): string {
     case "cross-team-epic":
       return `changing the subtasks of ${refusal.id} requires permission to edit that parent`;
     case "closed-epic":
-      return `${refusal.id} is closed; ${byWhoRuns(reader, "reopen it first")}`;
+      return forAgent
+        ? `${refusal.id} is closed. If it belongs to your team, ${byWhoRuns(reader, "reopen it first")}`
+        : `${refusal.id} is closed; reopen it first`;
     case "cyclic-epic": {
       if (refusal.ids.includes(refusal.id)) return `${refusal.id} cannot be both the parent and a blocker — a task cannot wait on its own parent`;
       // The task to go under it, or one it is to wait on: which of the two

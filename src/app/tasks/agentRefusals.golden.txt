@@ -414,7 +414,7 @@ refused: changing the subtasks of task-7 requires permission to edit that parent
 }
 
 ## lead: task.create {"title":"Too late","parent":"task-9"}
-refused: task-9 is closed; reopen it first
+refused: task-9 is closed. If it belongs to your team, reopen it first
 
 ## lead: task.update {"id":"task-2","parent":""}
 refused: parent is empty — name a task, or "none" to take this one out from under its parent
@@ -873,7 +873,7 @@ refused: field is for kind=log, not for comments
 }
 
 ## lead: task.transfer {"id":"task-1","to":"project"}
-refused: reopen this cancelled task before changing its team
+refused: this cancelled task must be open to change teams. Board managers can reopen tasks on their own team only
 
 ## lead: task.create {"title":"Shared","parent":"task-5","assignment":"none"}
 {
@@ -884,7 +884,7 @@ refused: reopen this cancelled task before changing its team
   "teamId": null,
   "assignee": null,
   "saved": true,
-  "note": "no team assigned. A board manager can take it with task.transfer using their own teamId. Use mail.send to suggest it",
+  "note": "no team assigned. Board managers can plan it now. Before starting work or assigning a role, take it with task.transfer to=<your teamId>. Use mail.send to suggest it",
   "more": {
     "comments": 0,
     "history": 0,
@@ -913,7 +913,7 @@ refused: reopen this cancelled task before changing its team
 }
 
 ## lead: task.transfer {"id":"task-2","to":"<team-2>"}
-refused: check teamId with task.get. You can transfer your team's tasks or take a task without a team using only your own team ID
+refused: check teamId with task.get. You can transfer open tasks on your team or take open tasks with no team using only your own team ID
 
 ## their lead: task.transfer {"id":"task-2","to":"<team-2>"}
 {

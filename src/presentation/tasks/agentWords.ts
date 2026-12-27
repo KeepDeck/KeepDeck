@@ -14,7 +14,7 @@ import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 /** A task made, as its answer to `asker`, an address on its team, says where
  * it went and who is told. */
 export function placedNote(task: { teamId: string | null; assignee: string | null; status: TaskStatus }, asker: string): string {
-  if (task.teamId === null) return "no team assigned. A board manager can take it with task.transfer using their own teamId. Use mail.send to suggest it";
+  if (task.teamId === null) return "no team assigned. Board managers can plan it now. Before starting work or assigning a role, take it with task.transfer to=<your teamId>. Use mail.send to suggest it";
   if (task.assignee === null) return `${task.status === "backlog" ? "in the backlog, unassigned" : "in the pool"}; nobody is told`;
   return task.assignee === asker ? "assigned to you" : `assigned to ${task.assignee}; they are not told, use mail.send`;
 }
@@ -46,7 +46,7 @@ export function notCarriedText(left: readonly NotCarried[]): string | null {
       case "labels":
         return `labels (${item.was}) — only those who manage tasks can set them in the pool`;
       case "parent":
-        return `the parent ${item.was} — the copy needs an open parent your team can edit`;
+        return `the parent ${item.was} — a copy keeps only an open parent on your team`;
     }
   });
   return `not carried over: ${said.join("; ")}`;
@@ -116,17 +116,17 @@ export function toolWords(rules: ToolRules, searchLimit: number) {
         labels: `At most ${caps.labels}, comma-separated: lowercase words joined by dashes, ≤${caps.label} characters each`,
         status: "todo (default) | backlog. In backlog it waits until moved to todo; its subtasks do not",
         kind: "Leave out: a task with subtasks is an epic",
-        parent: "An open task (task-N) you can add subtasks to",
+        parent: "An open parent (task-N) on your team. For an open parent with no team, board managers can create a subtask on their team or use to=project",
       },
     },
     duplicate: {
-      title: "Copy a task under the same title and parent: brief, priority, labels, artifacts and open blockers, unassigned, in todo (backlog if parked). Not its comments, log or subtasks",
+      title: "Copy a task on your team with its title, brief, priority, labels, artifacts and open blockers. Keep the parent only if open and on your team. The copy starts unassigned in todo (backlog if parked), without comments, log or subtasks",
       args: {
         id: "The task to copy (task-N)",
       },
     },
     transfer: {
-      title: "Board managers can transfer one open task from their team or take a task without a team. Clears the role and keeps status, links and history. Notify the receiving team with mail.send",
+      title: "Board managers can transfer an open task from their team or take an open task without a team. Clears the role and keeps status, links and history. Notify the receiving team with mail.send",
       args: {
         id,
         to: `${destination}. If teamId is null, use only your own team ID`,
@@ -169,11 +169,11 @@ export function toolWords(rules: ToolRules, searchLimit: number) {
       title: "Summarize your team's open tasks, pending decisions and labels. Requires board management rights",
     },
     update: {
-      title: "Change a task on your team. Members can attach artifacts and comment. Assignees can also move their tasks and set labels. Other changes require board management rights",
+      title: "On your team, members can attach artifacts and comment. Assignees can also move their tasks and set labels. Board managers can edit other fields too. On open tasks without a team in this project, they can edit the title, brief, priority, labels, blockers and artifacts, and comment",
       args: {
         id,
-        status: `${rules.statuses.join(" | ")}. Your own task: ${stepsWords(rules.steps)}. Starting a pool task takes it. Whoever runs the board also moves between open statuses (back in todo or backlog a task is unassigned), accepts (review → done), reopens and cancels. A task starts once its blockers and its parents' are closed, and closes once its subtasks are. Starting it starts its parents too`,
-        assignee: `A role on your team, or "${rules.pool}" to remove just the role`,
+        status: `${rules.statuses.join(" | ")}. Your own task: ${stepsWords(rules.steps)}. Starting a team pool task takes it. On their team, board managers can move between open statuses, accept (review → done), reopen and cancel. Returning to todo or backlog clears the role. For open tasks with no team, managers can move backlog ↔ todo or cancel. Use task.transfer to=<your teamId> before other moves. Starting a task requires closing its blockers and its parents' blockers, and advances its parents too. Close subtasks before closing their parent`,
+        assignee: `A role on your team, or "${rules.pool}" to remove just the role. If teamId is null, omit assignee until you take the task with task.transfer`,
         priority: priorities,
         title: "A new title",
         body: "A new brief",
@@ -181,13 +181,13 @@ export function toolWords(rules: ToolRules, searchLimit: number) {
         expectedBlockers: 'When replacing blockedBy, pass its original ids, comma-separated. Use "" if it was empty',
         artifacts: `Artifact ids, ${comma}`,
         labels: `Labels, ${comma}`,
-        parent: 'New parent (task-N) or "none" to detach. Also pass expectedParent',
+        parent: 'New parent (task-N) or "none" to detach. Also pass expectedParent. Board managers must be able to edit the task and both parents. Each can be on their team or open with no team',
         expectedParent: 'Current parent (task-N) or "none" if there is no parent',
         comment: `A comment to add with the change (≤${caps.comment} characters)`,
       },
     },
     comment: {
-      title: "Add a comment to a task on your team",
+      title: "Comment on a task on your team. Board managers can also comment on open tasks without a team in this project",
       args: {
         id,
         body: `The comment (≤${caps.comment} characters)`,

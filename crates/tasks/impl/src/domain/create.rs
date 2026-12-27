@@ -157,7 +157,7 @@ pub fn create_task(board: &mut Board, input: &NewTask, actor: &Actor, ctx: Conte
         None => None,
         Some(parent) => {
             if let Some(parent) = board.find(parent) {
-                edit_parent(actor, parent)?;
+                edit_parent(actor, parent, team_id.as_deref())?;
             }
             let joining = Joining { status, uid: None };
             if let Some(problem) = parent_problem(board, joining, parent, &blocker_uids) {
@@ -241,7 +241,9 @@ pub fn copy_plan(board: &Board, source: &Task, actor: &Actor) -> CopyPlan {
     let lands = if source.status == TaskStatus::Backlog { TaskStatus::Backlog } else { TaskStatus::Todo };
     let joining = Joining { status: lands, uid: None };
     let (epic, leaves_epic) = match board.epic_of(source) {
-        Some(parent) if edit_parent(actor, parent).is_ok() && parent_problem(board, joining, &parent.id, &[]).is_none() => (Some(parent.id.clone()), None),
+        // Copying keeps only parents on the caller's team, even when the
+        // manager could explicitly link the copy to a project parent later.
+        Some(parent) if on_team(actor, parent.team_id.as_deref()).is_ok() && parent_problem(board, joining, &parent.id, &[]).is_none() => (Some(parent.id.clone()), None),
         left => (None, left.map(|parent| parent.id.clone())),
     };
     CopyPlan { lands, epic, leaves_epic }

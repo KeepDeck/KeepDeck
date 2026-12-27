@@ -15,6 +15,7 @@ type OfKind<R extends { kind: string }> = { [K in R["kind"]]: Extract<R, { kind:
 // One of every kind: a kind the board adds is given here before it compiles.
 const RULES: OfKind<TaskRefusal> = {
   "no-team-named": { kind: "no-team-named" },
+  "team-required": { kind: "team-required" },
   "assignment-changed": { kind: "assignment-changed", teamId: "team-2", assignmentV: 4 },
   "parent-changed": { kind: "parent-changed" },
   "blockers-changed": { kind: "blockers-changed" },
@@ -151,9 +152,23 @@ describe("a refusal, said to its reader", () => {
     expect(blocked).toEqual(["ask lead to unblock it", "unblock it", "tell your user to unblock it"]);
   });
 
-  it("sends one whose parent is closed to whoever may reopen it", () => {
+  it("explains the planning restriction to members and directs only managers to take work without a team", () => {
+    const member = refusalWords(RULES["team-required"], AGENT);
+    expect(member).toContain("only board managers can plan open tasks without a team");
+    expect(member).toContain("edits and comments");
+    expect(member).toContain("ask lead");
+    expect(member).not.toContain("task.transfer");
+    const manager = { ...AGENT, address: "lead" };
+    const take = refusalWords(RULES["team-required"], manager);
+    expect(take).toContain("task.transfer");
+    expect(take).toContain("own team ID");
+    expect(refusalWords(RULES["not-on-team"], manager)).not.toContain("task.transfer");
+    expect(refusalWords(RULES["transfer-closed"], manager)).toContain("their own team only");
+  });
+
+  it("sends one whose parent is closed to whoever may reopen it on their team", () => {
     const told = (reader: Partial<typeof AGENT>) => refusalWords(RULES["closed-epic"], { ...AGENT, ...reader });
-    expect([{}, { address: "lead" }, { runners: [] }].map(told)).toEqual(["ask lead to ", "", "tell your user to "].map((who) => `task-6 is closed; ${who}reopen it first`));
+    expect([{}, { address: "lead" }, { runners: [] }].map(told)).toEqual(["ask lead to ", "", "tell your user to "].map((who) => `task-6 is closed. If it belongs to your team, ${who}reopen it first`));
   });
 
   it("sends an agent with a parent the board has not to a search, and to no list of everything", () => {
