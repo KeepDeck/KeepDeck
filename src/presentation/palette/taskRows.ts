@@ -4,12 +4,13 @@ import { matching } from "../rowSearch";
 import { taskByKey, type HeldBoard } from "../tasks/boardView";
 import { foundPickOf } from "../tasks/foundActs";
 import { shownRows } from "../tasks/palette";
-import type { TypedLabel } from "../tasks/picks";
+import { newTaskTeams, type TypedLabel } from "../tasks/picks";
 import { NO_QUERY } from "../tasks/queryView";
 import { spotlightView, SPOTLIGHT_WORDS, type SpotlightRow } from "../tasks/spotlightView";
 import { directValues, taskActs } from "../tasks/taskActs";
 import { taskDetailViewOf } from "../tasks/taskDetailView";
-import { EVERY_TEAM, teamsShown } from "../tasks/teamOnScreen";
+import { teamNameIn } from "../tasks/words";
+import { assignmentOf, EVERY_TEAM, teamsShown } from "../tasks/teamOnScreen";
 import { keyIn } from "../tasks/taskKeys";
 import { group, option, step, unavailable, type PageView, type PaletteContext, type Row } from "./rows";
 import type { Choice, Field, Scope } from "./session";
@@ -113,9 +114,9 @@ export function taskRows(ctx: PaletteContext, now: number): PageView {
     sections.splice(1, 0, group("Change " + exact.head.id, fields(details(exact, board, workspace, now), exact.head.uid, life)));
   }
   if (!tracker && mode === "Tasks") {
-    const candidates = scope ? teams.filter((team) => team.id === scope.teamId) : teams;
-    const items = candidates.map(({ id, name }): Row => ({
-      ...option(SPOTLIGHT_WORDS.newTask(text.trim()), step({ kind: "create", scope: scope ?? { wsId: workspace.id, teamId: id } }, text.trim()), name, "new:" + id),
+    const candidates = scope ? teams.filter((team) => team.id === scope.teamId) : newTaskTeams(teams);
+    const items = candidates.map(({ id }): Row => ({
+      ...option(SPOTLIGHT_WORDS.newTask(text.trim()), step({ kind: "create", scope: scope ?? { wsId: workspace.id, teamId: id } }, text.trim()), teamNameIn(teams, assignmentOf(id)), "new:" + id),
       makes: true,
     }));
     sections.push(group("Create", items));

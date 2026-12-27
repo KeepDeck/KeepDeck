@@ -173,6 +173,24 @@ describe("GoToWindow", () => {
     expect([field()?.placeholder, field()?.value]).toEqual(["Task title…", "Keep this draft"]);
   });
 
+  it("creates a project task from the deck even before a team exists", async () => {
+    const rig = boardRig({ intent: async () => ({ kind: "not-sent" }) });
+    const [workspace] = teamedWorkspaces();
+    board(rig, [{ ...workspace, teams: [], panes: [] }]);
+    key("Tab");
+    click("New task…");
+    expect(document.querySelector(".palette__crumb")?.textContent).toBe("No team");
+    type("Plan the project");
+    key("Enter");
+    await act(async () => {});
+    const [op] = rig.intents;
+    expect(op).toMatchObject({ kind: "create", task: { title: "Plan the project", assignment: "none" } });
+    if (op.kind === "create") {
+      expect(op.task.teamId).toBeUndefined();
+      expect(op.task.assignee).toBeUndefined();
+    }
+  });
+
   it("sends a new task once and keeps its title after refusal", async () => {
     const rig = boardRig({ intent: async () => ({ kind: "not-sent" }) });
     board(rig);

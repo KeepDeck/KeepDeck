@@ -4,6 +4,7 @@ import { matching, type RowSection } from "../rowSearch";
 import { group, option, step, unavailable, type PageView, type PaletteContext, type Row } from "./rows";
 import type { Scope } from "./session";
 import type { Shortcut } from "./shortcuts";
+import { NO_TEAM } from "../tasks/teamOnScreen";
 import { inScope, taskRows } from "./taskRows";
 
 export function goToActions(hidden: boolean, toggle: () => void): Shortcut[] {
@@ -86,7 +87,7 @@ export function teamStep(ctx: PaletteContext): PageView {
   const { frame: { page, text }, board, workspace } = ctx;
   if (!("scope" in page) || !workspace) return unavailable();
   const { scope } = page;
-  const team = findTeam(workspace, scope.teamId);
+  const team = page.kind === "create" && scope.teamId === NO_TEAM.id ? NO_TEAM : findTeam(workspace, scope.teamId);
   const members = membersOf(workspace, scope.teamId);
   const agent = scope.role && members.find((p) => p.team.role === scope.role);
   if (!team || (scope.role && !agent) || !visibleWorkspaces([workspace]).length) return unavailable();
@@ -100,7 +101,7 @@ export function teamStep(ctx: PaletteContext): PageView {
   }
   if (page.kind === "create") {
     const item = option(q ? "Create “" + q + "”" : "New task…", { kind: "create", scope }, scope.role);
-    return { placeholder: "Task title…", crumbs, sections: [group("Create in " + team.name, [{ ...item, makes: true, busy: !board || !q }])] };
+    return { placeholder: "Task title…", crumbs, sections: [group(team.id === NO_TEAM.id ? team.name : "Create in " + team.name, [{ ...item, makes: true, busy: !board || !q }])] };
   }
   const own = Object.values(board?.tasks ?? {}).filter((task) => task.head.teamId === team.id);
   if (page.kind === "assign" && agent) {

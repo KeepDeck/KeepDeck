@@ -7,6 +7,8 @@ import { paletteView, sections, words } from "../presentation/palette/view";
 import { heldBoard } from "../presentation/tasks/boardView";
 import { changeRequest, pickedChange } from "../presentation/tasks/changes";
 import { emptyDraft, newTaskOf } from "../presentation/tasks/formDraft";
+import { teamNameIn } from "../presentation/tasks/words";
+import { assignmentOf } from "../presentation/tasks/teamOnScreen";
 import { NO_LABEL_TYPED } from "../presentation/tasks/picks";
 import type { BoardAccess, BoardDialog } from "./tasks/useBoardDialog";
 import { personIntent } from "./tasks/personIntent";
@@ -155,7 +157,7 @@ export function useWorkspacePalette({ navigation, tasks, recent, tracker, onClos
         if (!board || !text.trim()) return;
         const draft = tasks.memory.newTask(ws);
         if (draft.sending()) return say(words.busy);
-        const task = newTaskOf({ ...emptyDraft(board.facts.defaultPriority), title: text.trim(), assignee: pick.scope.role ?? "" }, pick.scope.teamId);
+        const task = newTaskOf({ ...emptyDraft(board.facts.defaultPriority), title: text.trim(), assignee: pick.scope.role ?? "" }, assignmentOf(pick.scope.teamId));
         wait(true);
         void draft.send(async () => {
           result(await personIntent(tasks, workspace, { kind: "create", task, uid: mintTaskUid() }, { life, uid: null }));
@@ -179,7 +181,7 @@ export function useWorkspacePalette({ navigation, tasks, recent, tracker, onClos
   const loading = missing && unavailable !== ws && !failed && (!snapshot || snapshot.stage.kind === "loading");
   return {
     frame, view, glances, choose,
-    scope: [workspace?.name, scope && teamsOf({ teams: roster }).find((team) => team.id === scope.teamId)?.name, scope?.role].filter(Boolean).join(" · "),
+    scope: [workspace?.name, scope && teamNameIn(teamsOf({ teams: roster }), assignmentOf(scope.teamId)), scope?.role].filter(Boolean).join(" · "),
     pending: loading || !!view.pending,
     waiting: sending ? "all" as const : mode === "Tasks" && (loading || view.pending) ? "first" as const : null,
     note: sending ? words.busy : notice ?? view.note ?? (missing ? (loading ? words.loading : words.unavailable) : null),
