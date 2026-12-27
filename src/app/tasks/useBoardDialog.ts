@@ -179,9 +179,9 @@ export interface BoardDoors {
   /** What the page reads of task `id` on the board of `ws`; refused with a
    * `NotRead`. */
   task(ws: string, id: string, read: PageRead): Promise<Answered<PageAnswer>>;
-  /** What a task made now on `team`, under `parent` or none, could wait on;
+  /** What a task made now under `parent` or none, could wait on;
    * refused with a `NotRead`. */
-  newBlockers(ws: string, team: string | null, parent: string | null): Promise<Answered<string[]>>;
+  newBlockers(ws: string, parent: string | null): Promise<Answered<string[]>>;
   /** A person's search of the tasks of `ws`, every team's; refused with a
    * `NotRead`. */
   search(ws: string, query: string): Promise<Answered<Matches>>;
@@ -674,13 +674,13 @@ export function useBoardDialog(
     async (parent: string | null): Promise<readonly string[] | null> => {
       if (workspaceId === null) return null;
       try {
-        return (await doors.newBlockers(workspaceId, formTeamId, parent)).answer;
+        return (await doors.newBlockers(workspaceId, parent)).answer;
       } catch (error: unknown) {
-        if (!isNotRead(error)) access.warn(`tasks: what a new task of ${formTeamId} could wait on was not read — ${errorMessage(error)}`);
+        if (!isNotRead(error)) access.warn(`tasks: what a new task in ${workspaceId} could wait on was not read — ${errorMessage(error)}`);
         return null;
       }
     },
-    [access, doors, workspaceId, formTeamId],
+    [access, doors, workspaceId],
   );
 
   /** The task `id` as the board on screen holds it. */

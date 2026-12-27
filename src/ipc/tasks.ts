@@ -107,10 +107,10 @@ export function tasksTask(workspace: string, id: string, read: PageRead): Promis
   return invoke<Answered<PageAnswer>>("tasks_task", { workspace, id, read });
 }
 
-/** The keys a task the person makes now on `team`, under `epic` or none,
+/** The keys a task the person makes now under `epic` or none,
  * could wait on: what the create would take. Refused with a `NotRead`. */
-export function tasksNewBlockers(workspace: string, team: string | null, epic: string | null): Promise<Answered<string[]>> {
-  return invoke<Answered<string[]>>("tasks_new_blockers", { workspace, team, epic });
+export function tasksNewBlockers(workspace: string, epic: string | null): Promise<Answered<string[]>> {
+  return invoke<Answered<string[]>>("tasks_new_blockers", { workspace, epic });
 }
 
 /** A capped field as it is typed: kept length, cap, and what it would be

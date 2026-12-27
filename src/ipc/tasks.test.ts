@@ -75,8 +75,8 @@ describe("the boards' doors", () => {
     expect(tauri.invoke).toHaveBeenLastCalledWith("tasks_search", { workspace: "ws-1", query: "word" });
     await tasksTask("ws-1", "task-1", { kind: "details" });
     expect(tauri.invoke).toHaveBeenLastCalledWith("tasks_task", { workspace: "ws-1", id: "task-1", read: { kind: "details" } });
-    await tasksNewBlockers("ws-1", "team-1", "task-6");
-    expect(tauri.invoke).toHaveBeenLastCalledWith("tasks_new_blockers", { workspace: "ws-1", team: "team-1", epic: "task-6" });
+    await tasksNewBlockers("ws-1", "task-6");
+    expect(tauri.invoke).toHaveBeenLastCalledWith("tasks_new_blockers", { workspace: "ws-1", epic: "task-6" });
     await tasksOpen("ws-1");
     expect(tauri.invoke).toHaveBeenLastCalledWith("tasks_open", { workspace: "ws-1" });
     await tasksMeasure("title", "A title");

@@ -58,7 +58,7 @@ const applied = (made?: string): Asked => ({
   storeRev: 1,
   unsaved: null,
   retrying: true,
-  tasks: made === undefined ? [] : [{ task: touched(made), changed: [], heldBy: null }],
+  tasks: made === undefined ? [] : [{ task: touched(made), changed: [] }],
   notCarried: [],
 });
 

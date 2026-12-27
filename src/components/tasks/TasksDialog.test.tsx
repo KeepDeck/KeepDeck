@@ -1552,7 +1552,7 @@ describe("TasksDialog", () => {
     const held = () => ["Parent", "Labels", "Blocked by", "Artifacts"].map(said);
     const whole = ["task-6 · Ship the docs", "docs, copy-edit", "task-4 · Another's task", "KeepDeck Tasks"];
     expect(held()).toEqual(whole);
-    expect([asked, rig.intents]).toEqual([[["ws-1", "team-1", "task-6"]], []]);
+    expect([asked, rig.intents]).toEqual([[["ws-1", "task-6"]], []]);
     act(() => button("Create task").click());
     await flush();
     expect(rig.intents).toEqual([

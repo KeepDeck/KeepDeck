@@ -67,7 +67,7 @@ const applied = (tasks: Task[] = [task], extra: Partial<Extract<Asked, { kind: "
   storeRev: 9,
   unsaved: null,
   retrying: true,
-  tasks: tasks.map((one) => ({ task: one, changed: ["status"], heldBy: "impl-1" })),
+  tasks: tasks.map((one) => ({ task: one, changed: ["status"] })),
   notCarried: [],
   ...extra,
 });
