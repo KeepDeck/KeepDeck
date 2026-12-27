@@ -33,7 +33,7 @@ use super::role::{Grants, RoleTexts, Shape};
 use super::roster::Seat;
 
 pub use judge::{Refusal, Write};
-pub use port::RoleFolder;
+pub use port::{PutMode, RoleFolder, WriteStatus};
 pub use wire::{ChangeForm, CommandForm, FormFault, Preview, RoleCatalog};
 
 /// A caller's ask, by the id its requester minted: what an answer names.
@@ -146,7 +146,7 @@ pub enum Event {
     Loaded { files: Result<Vec<RoleFile>, FolderFault> },
     Asked(Ask),
     /// The folder's answer to the write of `request`.
-    Wrote { request: RequestId, result: Result<(), FolderFault> },
+    Wrote { request: RequestId, result: Result<WriteStatus, FolderFault> },
     /// The folder read back after the write of `request`.
     Reread { request: RequestId, files: Result<Vec<RoleFile>, FolderFault> },
 }
@@ -180,7 +180,11 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
                 return stay();
             };
             match result {
-                Ok(()) => next.writing = Some(Writing { written: true, ..writing.clone() }),
+                Ok(WriteStatus::Applied) => next.writing = Some(Writing { written: true, ..writing.clone() }),
+                Ok(WriteStatus::AlreadyExists) => {
+                    next.writing = None;
+                    effects.push(Effect::Answer { request, outcome: Err(Refusal::Taken) });
+                }
                 Err(fault) => {
                     next.writing = None;
                     effects.push(Effect::Answer { request, outcome: Err(Refusal::WriteFailed { fault }) });

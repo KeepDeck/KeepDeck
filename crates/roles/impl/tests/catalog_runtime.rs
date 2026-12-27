@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use keepdeck_roles::domain::catalog::{Fingerprint, Problem};
 use keepdeck_roles::domain::file::{content_of, FolderFault, RoleFile};
-use keepdeck_roles::domain::machine::{Caller, ChangeForm, CommandForm, FormFault, Refusal, RoleCatalog, RoleFolder};
+use keepdeck_roles::domain::machine::{Caller, ChangeForm, CommandForm, FormFault, PutMode, Refusal, RoleCatalog, RoleFolder, WriteStatus};
 use keepdeck_roles::domain::role::{Capability, DeclaredStanding, Place, PowerRefusal, RoleTexts, Shape};
 use keepdeck_roles::domain::roster::{self, Seat};
 use keepdeck_roles::infrastructure::handler::LOAD_LIMIT;
@@ -71,15 +71,18 @@ impl RoleFolder for Fake {
         Ok(self.files.lock().unwrap().clone())
     }
 
-    fn put(&self, id: &str, content: &str) -> Result<(), String> {
+    fn put(&self, id: &str, content: &str, mode: PutMode) -> Result<WriteStatus, String> {
         self.heard(Call::Put(id.into()));
         if self.refuses.lock().unwrap().as_ref() == Some(&Call::Put(id.into())) {
             return Err("disk full".into());
         }
         let mut files = self.files.lock().unwrap();
+        if mode == PutMode::Create && files.iter().any(|file| file.id == id) {
+            return Ok(WriteStatus::AlreadyExists);
+        }
         files.retain(|file| file.id != id);
         files.push(RoleFile { id: id.into(), bytes: content.as_bytes().to_vec() });
-        Ok(())
+        Ok(WriteStatus::Applied)
     }
 
     fn delete(&self, id: &str) -> Result<(), String> {
@@ -380,6 +383,22 @@ async fn a_page_that_subscribes_after_the_read_is_told_the_catalog_at_once() {
     assert_eq!(catalog.ask(Caller::Person, ChangeForm::Remove { id: "nothing".into() }).await, done("nothing"));
     let told = subscribed(&catalog);
     assert!(told.borrow().as_ref().is_some_and(|catalog| catalog.writable));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_create_leaves_a_role_file_added_after_the_catalog_loaded_untouched() {
+    let tmp = tempfile::tempdir().unwrap();
+    let catalog = Catalog::start_at(tmp.path());
+    let mut told = subscribed(&catalog);
+    told_until(&mut told, |_| true).await;
+
+    let path = tmp.path().join("docs.json");
+    let original = r#"{"label":"Docs","summary":"reviews docs","charter":["Review the docs."]}"#;
+    std::fs::write(&path, original).unwrap();
+    let lead = Caller::Agent { seat: Seat::at("lead"), held: Vec::new() };
+    let answer = catalog.create(lead, command("Docs", None, None, None)).await;
+    assert_eq!(std::fs::read_to_string(path).unwrap(), original);
+    assert_eq!(answer, CommandAsked::Asked { asked: Asked::Refused { refusal: Refusal::Taken } });
 }
 
 #[tokio::test(flavor = "multi_thread")]

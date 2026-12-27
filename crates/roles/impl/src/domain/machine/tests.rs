@@ -107,7 +107,7 @@ fn written(state: &State) -> Write {
 /// `state` with the write of `request` taken by the folder and read back as
 /// `files`.
 fn landed(state: &State, request: RequestId, files: &[RoleFile]) -> (State, Vec<Effect>) {
-    let (wrote, effects) = step(state, Event::Wrote { request, result: Ok(()) });
+    let (wrote, effects) = step(state, Event::Wrote { request, result: Ok(WriteStatus::Applied) });
     assert_eq!(effects, []);
     step(&wrote, Event::Reread { request, files: Ok(files.to_vec()) })
 }
@@ -146,10 +146,10 @@ fn a_create_is_written_and_answered_once_it_is_read_back() {
     let state = known(&[]);
     let (writing, effects) = step(&state, ask(R1, create("Docs")));
     assert_eq!(effects, []);
-    let write = Write::Put { id: "docs".into(), content: content_of(&texts("Docs"), Some(&Shape::DEFAULT)) };
+    let write = Write::Put { id: "docs".into(), mode: PutMode::Create, content: content_of(&texts("Docs"), Some(&Shape::DEFAULT)) };
     assert_eq!(written(&writing), write);
     assert_eq!(work(&writing), Owed::nothing().run(Effect::Write { request: R1, write }));
-    let (wrote, effects) = step(&writing, Event::Wrote { request: R1, result: Ok(()) });
+    let (wrote, effects) = step(&writing, Event::Wrote { request: R1, result: Ok(WriteStatus::Applied) });
     assert_eq!(effects, [], "answered once read back");
     assert_eq!(work(&wrote), Owed::nothing().run(Effect::Reread { request: R1 }));
     let files = [own("docs", Shape::DEFAULT)];
@@ -162,7 +162,7 @@ fn a_create_is_written_and_answered_once_it_is_read_back() {
 #[test]
 fn a_create_takes_its_id_from_its_label() {
     let (writing, _) = step(&known(&[]), ask(R1, create(" Deep  Reviewer ")));
-    assert_eq!(written(&writing), Write::Put { id: "deep-reviewer".into(), content: content_of(&texts("Deep  Reviewer"), Some(&Shape::DEFAULT)) }, "the label as typed, tidied");
+    assert_eq!(written(&writing), Write::Put { id: "deep-reviewer".into(), mode: PutMode::Create, content: content_of(&texts("Deep  Reviewer"), Some(&Shape::DEFAULT)) }, "the label as typed, tidied");
 }
 
 #[test]
@@ -296,7 +296,7 @@ fn a_summary_of_more_than_one_line_is_refused_on_a_write_and_read_from_a_file() 
     refused(&state, Change::Edit { id: "lead".into(), texts: RoleTexts { summary: "leads\rand more".into(), ..texts("Lead") }, grants: None }, Refusal::BadSummary);
     // A break at either end is whitespace around it, tidied away.
     let (writing, _) = step(&known(&[]), ask(R1, Change::Create { texts: RoleTexts { summary: "does it\n".into(), ..texts("Docs") }, shape: Shape::DEFAULT }));
-    assert_eq!(written(&writing), Write::Put { id: "docs".into(), content: content_of(&texts("Docs"), Some(&Shape::DEFAULT)) });
+    assert_eq!(written(&writing), Write::Put { id: "docs".into(), mode: PutMode::Create, content: content_of(&texts("Docs"), Some(&Shape::DEFAULT)) });
     // A file written by hand still briefs as it says.
     let kept = known(&[file("docs", r#"{"label":"Docs","summary":"writes\ndocs","charter":["You WRITE."]}"#)]);
     let catalog = kept.catalog().unwrap();
@@ -308,7 +308,7 @@ fn a_summary_of_more_than_one_line_is_refused_on_a_write_and_read_from_a_file() 
 fn texts_are_written_tidied() {
     let spaced = RoleTexts { label: " Docs ".into(), summary: " does it ".into(), charter: vec![" You DO. ".into()], core_lines: 0 };
     let (writing, _) = step(&known(&[]), ask(R1, Change::Create { texts: spaced, shape: Shape::DEFAULT }));
-    assert_eq!(written(&writing), Write::Put { id: "docs".into(), content: content_of(&texts("Docs"), Some(&Shape::DEFAULT)) });
+    assert_eq!(written(&writing), Write::Put { id: "docs".into(), mode: PutMode::Create, content: content_of(&texts("Docs"), Some(&Shape::DEFAULT)) });
 }
 
 #[test]
@@ -335,7 +335,7 @@ fn a_write_that_failed_is_answered_so_and_the_next_ask_is_judged() {
 #[test]
 fn a_read_back_that_failed_keeps_the_write_and_says_so() {
     let (writing, _) = step(&known(&[file("blob", "[]")]), ask(R1, create("docs")));
-    let (wrote, _) = step(&writing, Event::Wrote { request: R1, result: Ok(()) });
+    let (wrote, _) = step(&writing, Event::Wrote { request: R1, result: Ok(WriteStatus::Applied) });
     let (kept, effects) = step(&wrote, Event::Reread { request: R1, files: Err(failed("busy")) });
     assert_eq!(effects, [answer(R1, Ok("docs".into()))], "the write landed");
     let Folder::Known { entries, reread_failed, .. } = &kept.folder else { panic!("{:?}", kept.folder) };
@@ -346,7 +346,7 @@ fn a_read_back_that_failed_keeps_the_write_and_says_so() {
     assert_eq!(catalog.problems.last(), Some(&Problem::NotReadBack), "said to the person reading the problems");
 
     let (removing, _) = step(&kept, ask(R2, Change::Remove { id: "blob".into() }));
-    let (wrote, _) = step(&removing, Event::Wrote { request: R2, result: Ok(()) });
+    let (wrote, _) = step(&removing, Event::Wrote { request: R2, result: Ok(WriteStatus::Applied) });
     let (kept, _) = step(&wrote, Event::Reread { request: R2, files: Err(failed("busy")) });
     let Folder::Known { entries, .. } = &kept.folder else { panic!("{:?}", kept.folder) };
     assert_eq!(entries.keys().collect::<Vec<_>>(), ["docs"], "a delete applied too");
@@ -360,12 +360,12 @@ fn a_read_back_that_failed_keeps_the_write_and_says_so() {
 #[test]
 fn a_result_for_another_ask_or_another_step_changes_nothing() {
     let (writing, _) = step(&known(&[]), ask(R1, create("docs")));
-    stays(&writing, Event::Wrote { request: R2, result: Ok(()) });
+    stays(&writing, Event::Wrote { request: R2, result: Ok(WriteStatus::Applied) });
     stays(&writing, Event::Reread { request: R1, files: Ok(vec![]) });
-    let (wrote, _) = step(&writing, Event::Wrote { request: R1, result: Ok(()) });
+    let (wrote, _) = step(&writing, Event::Wrote { request: R1, result: Ok(WriteStatus::Applied) });
     stays(&wrote, Event::Wrote { request: R1, result: Err(FolderFault::NoAnswer) });
     stays(&wrote, Event::Reread { request: R2, files: Ok(vec![]) });
-    stays(&known(&[]), Event::Wrote { request: R1, result: Ok(()) });
+    stays(&known(&[]), Event::Wrote { request: R1, result: Ok(WriteStatus::Applied) });
     stays(&known(&[]), Event::Loaded { files: Ok(vec![own("docs", Shape::DEFAULT)]) });
 }
 
@@ -373,10 +373,10 @@ fn a_result_for_another_ask_or_another_step_changes_nothing() {
 fn a_role_is_made_at_a_built_in_s_pseudonym_or_its_own_in_the_code_its_file_would_be_read_in() {
     let head = Shape { place: Place::Implements { pseudonym: "lead".into() }, grants: Grants::NONE };
     let (writing, _) = step(&known(&[]), ask(R1, Change::Create { texts: texts("Chief"), shape: head.clone() }));
-    assert_eq!(written(&writing), Write::Put { id: "chief".into(), content: content_of(&texts("Chief"), Some(&head)) });
+    assert_eq!(written(&writing), Write::Put { id: "chief".into(), mode: PutMode::Create, content: content_of(&texts("Chief"), Some(&head)) });
     let deep = Shape { place: Place::Implements { pseudonym: "reviewer".into() }, grants: Grants::NONE };
     let (writing, _) = step(&known(&[]), ask(R1, Change::Create { texts: texts("Deep Reviewer"), shape: deep.clone() }));
-    assert_eq!(written(&writing), Write::Put { id: "deep-reviewer".into(), content: content_of(&texts("Deep Reviewer"), Some(&deep)) });
+    assert_eq!(written(&writing), Write::Put { id: "deep-reviewer".into(), mode: PutMode::Create, content: content_of(&texts("Deep Reviewer"), Some(&deep)) });
     // Only a built-in's is implemented — a role of one's own is no pseudonym
     // to sit at, and the role's own id is not one before it is made.
     let state = known(&[own("docs", Shape::DEFAULT)]);
@@ -394,7 +394,7 @@ fn a_role_is_made_at_a_built_in_s_pseudonym_or_its_own_in_the_code_its_file_woul
 fn an_edit_of_a_built_in_writes_its_texts_alone() {
     let state = known(&[]);
     let (writing, _) = step(&state, ask(R1, Change::Edit { id: "lead".into(), texts: texts("Chief"), grants: None }));
-    assert_eq!(written(&writing), Write::Put { id: "lead".into(), content: content_of(&texts("Chief"), None) });
+    assert_eq!(written(&writing), Write::Put { id: "lead".into(), mode: PutMode::Edit, content: content_of(&texts("Chief"), None) });
     refused(&state, Change::Edit { id: "lead".into(), texts: texts("Chief"), grants: Some(Grants::NONE) }, Refusal::BuiltInShape);
 }
 
@@ -402,9 +402,9 @@ fn an_edit_of_a_built_in_writes_its_texts_alone() {
 fn an_edit_takes_its_id_as_an_address_is_typed() {
     let state = known(&[own("docs", Shape::DEFAULT)]);
     let (built_in, _) = step(&state, ask(R1, Change::Edit { id: " Lead ".into(), texts: texts("Chief"), grants: None }));
-    assert_eq!(written(&built_in), Write::Put { id: "lead".into(), content: content_of(&texts("Chief"), None) });
+    assert_eq!(written(&built_in), Write::Put { id: "lead".into(), mode: PutMode::Edit, content: content_of(&texts("Chief"), None) });
     let (own, _) = step(&state, ask(R1, Change::Edit { id: "DOCS".into(), texts: texts("Docs"), grants: None }));
-    assert_eq!(written(&own), Write::Put { id: "docs".into(), content: content_of(&texts("Docs"), Some(&Shape::DEFAULT)) });
+    assert_eq!(written(&own), Write::Put { id: "docs".into(), mode: PutMode::Edit, content: content_of(&texts("Docs"), Some(&Shape::DEFAULT)) });
 }
 
 #[test]
@@ -418,7 +418,7 @@ fn an_edit_beside_a_file_of_another_spelling_waits_for_that_file_to_go() {
 #[test]
 fn an_edit_of_a_built_in_whose_file_briefs_nobody_rewrites_it() {
     let (writing, _) = step(&known(&[file("reviewer", "not json")]), ask(R1, Change::Edit { id: "reviewer".into(), texts: texts("Critic"), grants: None }));
-    assert_eq!(written(&writing), Write::Put { id: "reviewer".into(), content: content_of(&texts("Critic"), None) });
+    assert_eq!(written(&writing), Write::Put { id: "reviewer".into(), mode: PutMode::Edit, content: content_of(&texts("Critic"), None) });
 }
 
 #[test]
@@ -428,11 +428,11 @@ fn an_edit_of_one_s_own_keeps_its_place_and_its_grants_unless_given_them() {
     let state = known(&[own("pair", pair.clone()), own("deep", deep.clone())]);
     for (id, shape) in [("pair", &pair), ("deep", &deep)] {
         let (kept, _) = step(&state, ask(R1, Change::Edit { id: id.into(), texts: texts("Docs"), grants: None }));
-        assert_eq!(written(&kept), Write::Put { id: id.into(), content: content_of(&texts("Docs"), Some(shape)) }, "{id}: its grants too");
+        assert_eq!(written(&kept), Write::Put { id: id.into(), mode: PutMode::Edit, content: content_of(&texts("Docs"), Some(shape)) }, "{id}: its grants too");
         // New grants move no address: the place stays as the file has it.
         let (given, _) = step(&state, ask(R1, Change::Edit { id: id.into(), texts: texts("Docs"), grants: Some(Grants::NONE) }));
         let moved = Shape { grants: Grants::NONE, ..shape.clone() };
-        assert_eq!(written(&given), Write::Put { id: id.into(), content: content_of(&texts("Docs"), Some(&moved)) }, "{id}");
+        assert_eq!(written(&given), Write::Put { id: id.into(), mode: PutMode::Edit, content: content_of(&texts("Docs"), Some(&moved)) }, "{id}");
     }
 }
 
@@ -489,7 +489,7 @@ fn the_person_composes_any_role() {
     let pair = Shape { place: Place::Declares { standing: DeclaredStanding::Peer, repeatable: false }, grants: grants(&ALL) };
     let change = Change::Create { texts: texts("Pair"), shape: pair.clone() };
     let (writing, _) = step(&state, ask(R1, change));
-    assert_eq!(written(&writing), Write::Put { id: "pair".into(), content: content_of(&texts("Pair"), Some(&pair)) });
+    assert_eq!(written(&writing), Write::Put { id: "pair".into(), mode: PutMode::Create, content: content_of(&texts("Pair"), Some(&pair)) });
     let (done, _) = landed(&writing, R1, &[file("pair", &content_of(&texts("Pair"), Some(&pair)))]);
     let made = done.catalog().unwrap().roles.into_iter().find(|role| role.id == "pair").unwrap();
     assert_eq!((made.standing, made.grants), (Standing::Peer, grants(&ALL)));
@@ -526,7 +526,7 @@ fn an_agent_grants_no_more_than_its_own_role_does() {
     refused_by(&state, agent("maker-1"), granting("Docs", &[Capability::ManageBoard, Capability::SpawnAgents]), beyond_own(&[Capability::SpawnAgents]));
     refused_by(&state, agent("maker-1"), granting("Docs", &ALL), beyond_own(&[Capability::AssignWork, Capability::ManageRoster, Capability::SpawnAgents]));
     // What passes is written with the grants asked, not fewer.
-    let put = |capabilities: &[Capability]| Write::Put { id: "docs".into(), content: content_of(&texts("Docs"), Some(&Shape { grants: grants(capabilities), ..Shape::DEFAULT })) };
+    let put = |capabilities: &[Capability]| Write::Put { id: "docs".into(), mode: PutMode::Create, content: content_of(&texts("Docs"), Some(&Shape { grants: grants(capabilities), ..Shape::DEFAULT })) };
     let (within, _) = step(&state, ask_by(agent("maker-1"), R1, granting("Docs", &[Capability::ManageBoard])));
     assert_eq!(written(&within), put(&[Capability::ManageBoard]));
     let (all, _) = step(&state, ask_by(agent("lead"), R1, granting("Docs", &ALL)));
