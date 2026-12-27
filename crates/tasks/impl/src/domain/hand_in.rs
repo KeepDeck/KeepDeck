@@ -7,7 +7,7 @@ use ts_rs::TS;
 
 use super::ladder::MoveKind;
 use super::log::LogAuthor;
-use super::model::{LogField, LogLink, Task};
+use super::model::{LogField, LogLink, Task, TaskField};
 use super::moves::{holder_before, kind_at};
 
 /// The last time a task was handed in for review.
@@ -68,10 +68,16 @@ fn comment_with(task: &Task, index: usize, ended: Option<i64>) -> Option<u64> {
     let handed_in = &task.log[index];
     let holder = holder_before(task, index);
     let since = (0..index).rev().find(|&at| kind_at(task, at).is_some()).map(|at| task.log[at].at);
+    // A person also signs without a team. Old, unsigned reports can
+    // belong only to the assignment before the first recorded team change.
+    let unsigned = handed_in.author_team_id.is_none() && !task.log[..index].iter().any(|entry| entry.field == LogField::Field(TaskField::Team));
     let theirs = || {
         task.comments.iter().filter(|comment| {
             let sender = !handed_in.system && comment.from == handed_in.from && comment.author_team_id == handed_in.author_team_id;
-            sender || holder.is_some_and(|holder| holder.matches(&comment.from, comment.author_team_id.as_deref()))
+            sender || holder.is_some_and(|holder| match comment.author_team_id.as_deref() {
+                None => unsigned && holder.same_address(&comment.from),
+                team => holder.matches(&comment.from, team),
+            })
         })
     };
     let before = theirs().rfind(|comment| comment.at <= handed_in.at && since.is_none_or(|since| comment.at > since));

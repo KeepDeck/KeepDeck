@@ -52,6 +52,11 @@ impl Holder<'_> {
     pub(super) fn matches(self, address: &str, team_id: Option<&str>) -> bool {
         self.address == address && Some(self.team_id) == team_id
     }
+
+    /// Only for historical records from before team signatures.
+    pub(super) fn same_address(self, address: &str) -> bool {
+        self.address == address
+    }
 }
 
 /// Undo changes to both parts of the assignment, including changes in the
@@ -89,7 +94,7 @@ pub fn kind_at(task: &Task, index: usize) -> Option<MoveKind> {
     // address alone distinguished the holder. Never use it to route a message.
     let own = !entry.system && holder_before(task, index).is_some_and(|holder| match entry.author_team_id.as_deref() {
         Some(id) => holder.matches(&entry.from, Some(id)),
-        None => holder.address == entry.from,
+        None => holder.same_address(&entry.from),
     });
     Some(move_kind(was, now, own))
 }

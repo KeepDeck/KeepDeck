@@ -143,6 +143,12 @@ fn its_comment_may_be_its_sender_s_or_its_holder_s_at_that_moment() {
     says(&mut board, 15, &impl1());
     moves(&mut board, 20, &lead(), Review);
     assert_eq!((hand_in(&board).unwrap().by, comment(&board)), (role("lead"), Some(1)));
+    let mut legacy = board.tasks()[0].as_ref().clone();
+    legacy.comments[0].author_team_id = None;
+    for entry in &mut legacy.log {
+        entry.author_team_id = None;
+    }
+    assert_eq!(hand_in_of(&legacy).unwrap().comment, Some(1), "before team signatures, the holder's address identified the report");
     says(&mut board, 21, &lead());
     assert_eq!(comment(&board), Some(1));
     // Given to another in review: what the new holder says is not it.
@@ -152,6 +158,19 @@ fn its_comment_may_be_its_sender_s_or_its_holder_s_at_that_moment() {
     assert_eq!(comment(&board), None);
     says(&mut board, 26, &impl1());
     assert_eq!(comment(&board), Some(2));
+}
+
+#[test]
+fn a_person_handing_in_after_a_transfer_does_not_inherit_the_previous_teams_unsigned_report() {
+    let mut b = begun();
+    says(&mut b, 15, &impl1());
+    let mut task = b.tasks()[0].as_ref().clone();
+    task.comments[0].author_team_id = None;
+    assign(&mut task, Some("team-2".into()), Some(&Actor::User), 16);
+    b.replace_task(std::sync::Arc::new(task));
+    apply(&mut b, 17, &Actor::User, TaskChange::Assign { assignee: Some("impl-1".into()) });
+    moves(&mut b, 20, &Actor::User, Review);
+    assert_eq!(comment(&b), None);
 }
 
 #[test]
