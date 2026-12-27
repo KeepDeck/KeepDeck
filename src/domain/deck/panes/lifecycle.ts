@@ -34,29 +34,12 @@ export function paneHasProcess(ws: PlacementOwner, pane: Pane): boolean {
   return !pane.idle && panePlacement(ws, pane).kind !== "provisioning";
 }
 
-/** Whether this pane can be suspended right now — the boolean form of
- *  [`paneSuspendBlock`], which is what every UI surface calls, because each
- *  of them has to SAY why it refuses. This form is for the caller that only
- *  needs the verdict: the reducer's own guard on `suspendPane`.
- *
- *  Excluded: a pane that is already idle (nothing to stop); one whose worktree
- *  create is still in flight (no process yet, and its create must not be
- *  stranded); and a REMOTE pane, whose conversation lives on the server with
- *  no local session to resume — stopping its thin client and reattaching
- *  would quietly start a different conversation. An EXITED pane qualifies:
- *  parking a dead agent is meaningful (its card becomes the honest "stopped"
- *  one, and resuming rebuilds its resume plan), and the exit is runtime state
- *  this durable model deliberately doesn't carry. */
+/** Last check on the deck mutation. Only lifecycle knows whether the
+ * process has exited or a suspend is already in flight. */
 export function paneCanSuspend(ws: PlacementOwner, pane: Pane, blocked: boolean): boolean {
   return paneSuspendBlock(ws, pane, blocked) === null;
 }
 
-/** WHY a pane can't be suspended, or null when it can. A reason rather than a
- *  bare `false` because three surfaces have to explain the refusal — the
- *  hotkey, the command and the close dialog — and a boolean forces each to
- *  guess, which is how one of them came to tell a remote pane's user that
- *  their running agent "has no session to stop". Mirrors the `ResumeBlock`
- *  shape the session picker already uses for the same job. */
 export type PaneSuspendBlock = "stopped" | "provisioning" | "remote";
 
 /** What a suspend request did. Not a boolean: three surfaces have to explain
@@ -105,24 +88,8 @@ export function paneSuspendBlock(
   return panePlacement(ws, pane).kind === "provisioning" ? "provisioning" : null;
 }
 
-/** Why a Suspend refuses a pane right now: its block, or — FIRST — a
- *  suspend still reaping its process. The pane may be rising again by then
- *  (asked back mid-reap), so its block alone would let it be stopped twice.
- *  The one decision a single Suspend and a team's both ask of a pane. */
-export type PaneSuspendRefusal = PaneSuspendBlock | "in-flight";
-
-export function paneSuspendRefusal(
-  ws: PlacementOwner,
-  pane: Pane,
-  facts: {
-    /** The sweep's folder verdict — as [`paneSuspendBlock`] takes it. */
-    blocked: boolean;
-    /** Whether a suspend is still reaping this pane's process. */
-    suspending: boolean;
-  },
-): PaneSuspendRefusal | null {
-  return facts.suspending ? "in-flight" : paneSuspendBlock(ws, pane, facts.blocked);
-}
+/** The suspension gate in the machine's start view. */
+export type PaneSuspendRefusal = PaneSuspendBlock | "in-flight" | "busy";
 
 /** Why a pane cannot be asked back now — every [`ResumeRequest`] but the two
  *  that are not about the pane itself. */

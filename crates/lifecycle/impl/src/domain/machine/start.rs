@@ -601,6 +601,9 @@ pub struct StartView {
     pub cause: Cause,
     /// A wake asked for by name would be taken.
     pub can_wake: bool,
+    /// Why an explicit Suspend would be refused, absent when allowed.
+    #[serde(default)]
+    pub suspend_block: Option<SuspendBlock>,
     /// The folder it would wake in, gone.
     pub missing_dir: Option<Dir>,
     /// The build whose failure a retry of its plan names, while that retry
@@ -614,6 +617,18 @@ pub struct StartView {
     pub occupied: Option<RegistryResult>,
     /// The permit its launch is let in under, before the page has it.
     pub permit: Option<PermitId>,
+}
+
+/// The reason a pane cannot take Suspend, shared by single and team actions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export, export_to = "lifecycle/")]
+pub enum SuspendBlock {
+    Stopped,
+    Remote,
+    Provisioning,
+    InFlight,
+    Busy,
 }
 
 /// Whether an agent can be reached: running, on its way up by itself, or
@@ -674,6 +689,7 @@ pub fn projection(state: &State) -> Option<StartProjection> {
                 reach,
                 cause,
                 can_wake: state.open() && state.world.panes.get(&pane).is_some_and(|world| super::capture::wake_blocked(state, &world.workspace, pane).is_none()),
+                suspend_block: super::capture::suspend_block(state, pane, Some(reach)),
                 missing_dir: match held {
                     Some(Hold::MissingDir { dir }) => Some(dir.clone()),
                     _ => None,
@@ -703,7 +719,7 @@ pub fn projection(state: &State) -> Option<StartProjection> {
 /// what holds its agent itself down — gone from the catalog, its folder
 /// gone, put down or suspended — then what its slot holds, then why it is
 /// not starting. None once it is gone.
-fn reach(state: &State, pane: PaneId, cause: Cause) -> Option<AgentReach> {
+pub(super) fn reach(state: &State, pane: PaneId, cause: Cause) -> Option<AgentReach> {
     if cause == Cause::Gone {
         return None;
     }
@@ -2179,7 +2195,10 @@ pub(super) fn woken(state: &State, pane: PaneId) -> Result<Woken, Refusal> {
     if fact.idle == StartIdle::Ready {
         return Err(match held_down(state, pane) {
             Some(cause @ (Cause::Creating | Cause::ProvisionFailed)) => refusal_of(cause),
-            _ => Refusal::AlreadyUp,
+            _ => match reach(state, pane, decide(state, pane).cause) {
+                Some(AgentReach::Down { why: AgentDown::Exited | AgentDown::FailedToStart }) => Refusal::RestartRequired,
+                _ => Refusal::AlreadyUp,
+            },
         });
     }
     let written = matches!(fact.idle, StartIdle::Waking { origin: WakeOrigin::Manual, .. });

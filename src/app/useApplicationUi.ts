@@ -31,6 +31,7 @@ export function useAppCloseFlow(
     onSuspendRefused: (message) => pushAlert("Can't suspend this agent", message),
     preview: previewIntent,
     blockedPanes,
+    canSuspend: runtime.orchestrator.canSuspend,
     suspendAgent: runtime.orchestrator.suspend,
     closeAgents: runtime.orchestrator.close,
     // The registry ask the close sentence needs — batched (one query per

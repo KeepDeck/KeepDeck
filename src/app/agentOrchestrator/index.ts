@@ -42,6 +42,7 @@ export interface AgentOrchestrator {
    * machine's start view of it — or null for a pane the machine does not
    * show. */
   reachOf(paneId: string): AgentReach | null;
+  canSuspend(paneId: string): boolean;
   /** Seat a new agent on the team it names. */
   createPane(request: CreatePaneRequest): Promise<IntentOutcome>;
   /** Make a team that holds a place — with its first member, or nobody yet

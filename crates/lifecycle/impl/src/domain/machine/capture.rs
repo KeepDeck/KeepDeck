@@ -664,7 +664,18 @@ pub(super) fn wake_moved(state: &mut State, workspace: &WorkspaceId, relocate: &
 /// A restart or a suspend: the pane's exact session stopped quickly, its
 /// launch state retired; a suspend also marks the pane.
 fn pause(state: &mut State, ask: AskId, workspace: WorkspaceId, pane: PaneId, teardown: Teardown, fx: &mut Fx) {
-    match pause_refusal(state, &workspace, pane, teardown.kind) {
+    let refusal = pause_refusal(state, &workspace, pane, teardown.kind).or_else(|| {
+        if teardown.kind != model::Teardown::Suspend {
+            return None;
+        }
+        let reach = start::reach(state, pane, start::decide(state, pane).cause);
+        suspend_block(state, pane, reach).map(|why| match why {
+            start::SuspendBlock::Provisioning => Refusal::Provisioning,
+            start::SuspendBlock::InFlight | start::SuspendBlock::Busy => Refusal::Busy,
+            start::SuspendBlock::Remote | start::SuspendBlock::Stopped => Refusal::CannotSuspend,
+        })
+    });
+    match refusal {
         Some(refusal) => refuse(fx, ask, refusal),
         None => {
             open_teardown(state, Some(ask), workspace, teardown, Vec::new(), false);
@@ -676,6 +687,41 @@ fn pause(state: &mut State, ask: AskId, workspace: WorkspaceId, pane: PaneId, te
                 }
             }
         }
+    }
+}
+
+/// Only an explicit Suspend needs a live process or a cancellable start.
+/// Restoring the previous marker after a failed wake is a separate operation.
+pub(super) fn suspend_block(state: &State, pane: PaneId, reach: Option<start::AgentReach>) -> Option<start::SuspendBlock> {
+    use start::{AgentDown, AgentReach, SuspendBlock};
+    let Some(world) = state.world.panes.get(&pane) else { return Some(SuspendBlock::Busy) };
+    if matches!(reach, Some(AgentReach::Down { why: AgentDown::Suspending })) {
+        return Some(SuspendBlock::InFlight);
+    }
+    if world.remote || state.starts.facts.as_ref().and_then(|facts| facts.panes.get(&pane)).is_some_and(|fact| fact.remote) {
+        return Some(SuspendBlock::Remote);
+    }
+    if matches!(snapshot::team_phase(state, &world.team), Some(TeamPhase::Creating | TeamPhase::Failed)) {
+        return Some(SuspendBlock::Provisioning);
+    }
+    if !state.open() || state.sessions_down || pane_refusal(state, &world.workspace, pane).is_some() {
+        return Some(SuspendBlock::Busy);
+    }
+    if state.ops.values().any(|op| matches!(&op.kind, Kind::Fork(fork) if fork.pane == pane && fork.stage != create::ForkStage::Finishing)) {
+        return Some(SuspendBlock::Busy);
+    }
+    // With the legacy handshake the page owns starts. After the handshake
+    // switches to machine-owned starts, a missing view grants no permission.
+    let Some(reach) = reach else { return state.starts.facts.is_some().then_some(SuspendBlock::Busy) };
+    match reach {
+        AgentReach::Running | AgentReach::Starting => None,
+        // The page can still show the marker the accepted wake is clearing,
+        // or the missing directory a Start Fresh is moving the pane out of.
+        AgentReach::Down { why: AgentDown::Parked | AgentDown::Suspended } if start::asked(state, pane).is_some() => None,
+        AgentReach::Down { why: AgentDown::WorktreeMissing } if state.ops.values().any(|op| {
+            matches!(&op.kind, Kind::Relocate(moving) if moving.pane == pane && !moving.outrun)
+        }) => None,
+        AgentReach::Down { .. } => Some(SuspendBlock::Stopped),
     }
 }
 

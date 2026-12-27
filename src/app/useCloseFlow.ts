@@ -52,6 +52,7 @@ export function useCloseFlow(
      * a gone folder has no process; without this the dialog would promise to
      * end a session that isn't there and offer to suspend a dead pane. */
     blockedPanes: Record<string, string>;
+    canSuspend(paneId: string): boolean;
     /** What the machine would do with a close: what it ends, what it may
      * delete, or why it would refuse it now. */
     preview(intent: Intent): Promise<Preview>;
@@ -167,6 +168,7 @@ export function useCloseFlow(
             findWorkspace(deckRef.current.workspaces, wsId),
             findPane(deckRef.current.workspaces, wsId, paneId),
             paneId in blockedRef.current,
+            deps.canSuspend(paneId),
           ),
           last: lastOf && team ? { teamId: team.id, name: team.name, ...offerOf(lastOf[1]) } : null,
         };

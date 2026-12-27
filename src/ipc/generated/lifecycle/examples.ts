@@ -103,6 +103,12 @@ export const refusals: Refusal[] = [
     "kind": "alreadyUp"
   },
   {
+    "kind": "restartRequired"
+  },
+  {
+    "kind": "cannotSuspend"
+  },
+  {
     "kind": "agentUnavailable"
   },
   {
@@ -279,6 +285,24 @@ export const replies: Reply[] = [
     "answer": {
       "kind": "refused",
       "refusal": {
+        "kind": "restartRequired"
+      }
+    },
+    "kind": "answered"
+  },
+  {
+    "answer": {
+      "kind": "refused",
+      "refusal": {
+        "kind": "cannotSuspend"
+      }
+    },
+    "kind": "answered"
+  },
+  {
+    "answer": {
+      "kind": "refused",
+      "refusal": {
         "kind": "agentUnavailable"
       }
     },
@@ -371,6 +395,7 @@ export const outcomes: Outcome[] = [
       "pane-4",
       "pane-6"
     ],
+    "remote": [],
     "revision": 5
   },
   {
@@ -1189,6 +1214,7 @@ export const starts: StartProjection = {
         "why": "workspace-closed"
       },
       "run": null,
+      "suspendBlock": "stopped",
       "wakeFailed": null
     },
     "pane-2": {
@@ -1202,6 +1228,7 @@ export const starts: StartProjection = {
         "kind": "running"
       },
       "run": null,
+      "suspendBlock": null,
       "wakeFailed": null
     },
     "pane-3": {
@@ -1216,6 +1243,7 @@ export const starts: StartProjection = {
         "why": "workspace-closed"
       },
       "run": null,
+      "suspendBlock": "stopped",
       "wakeFailed": null
     }
   },

@@ -3,7 +3,7 @@
  *
  * A team's Suspend and Resume are not new rules about panes: each member is
  * judged by the very decision a single Suspend or Resume asks of it
- * (`paneSuspendRefusal`, `paneResumeBlock`), so a team act can never
+ * (the Suspend gate and `paneResumeBlock`), so a team act can never
  * disagree with a single one about any pane. What is the team's own is only
  * the cohort: which members, and the reasons the rest are left out — the
  * reasons the menu's refusal is made from — and that a team act waits for
@@ -13,7 +13,6 @@
 import {
   idleReadsAsStopped,
   paneResumeBlock,
-  paneSuspendRefusal,
   remoteEndpointOf,
   type Pane,
   type PaneResumeBlock,
@@ -43,12 +42,12 @@ export interface TeamActs {
 
 /** What the act cannot know from the deck alone: the sweep's verdict that a
  * pane's directory is gone, whether a plugin provides an agent, whether
- * a suspend is still reaping a pane's process, where each agent stands —
+ * the machine would take a Suspend, where each agent stands —
  * running, on its way up, or down and why — and the machine's gates. */
 export interface TeamActFacts {
   blocked(paneId: string): boolean;
   agentAvailable(agentType: string): boolean;
-  suspending(paneId: string): boolean;
+  suspendBlock(paneId: string): PaneSuspendRefusal | null;
   /** Where the pane's agent stands; null for a pane nothing is known of. */
   reach(paneId: string): AgentReach | null;
   /** Whether the machine would take a wake of the pane by name now. */
@@ -112,11 +111,9 @@ function cohort<Skip>(
 export function teamSuspendCohort(
   ws: Workspace,
   teamId: string,
-  facts: Pick<TeamActFacts, "blocked" | "suspending" | "reach">,
+  facts: Pick<TeamActFacts, "suspendBlock" | "reach">,
 ): TeamCohort<TeamSuspendSkip> {
-  return cohort(ws, teamId, facts, (pane) =>
-    paneSuspendRefusal(ws, pane, { blocked: facts.blocked(pane.id), suspending: facts.suspending(pane.id) }),
-  );
+  return cohort(ws, teamId, facts, (pane) => facts.suspendBlock(pane.id));
 }
 
 /** Whom an act asked about `named` members takes now: those of them it

@@ -81,7 +81,10 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
   const teamFacts: TeamActFacts = {
     blocked: (paneId) => (startView(paneId)?.missingDir ?? null) !== null,
     agentAvailable: (agentType) => agents.commands().has(agentType),
-    suspending: (paneId) => machine.snapshot()?.panes[paneId] === "suspending",
+    suspendBlock: (paneId) => {
+      const view = startView(paneId);
+      return view ? view.suspendBlock : "busy";
+    },
     reach: reachOf,
     canWake: (paneId) => startView(paneId)?.canWake ?? false,
     gates: (teamId) => machine.snapshot()?.gates[teamId] ?? null,
@@ -338,6 +341,7 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
     getView: runView.get,
     subscribe: runView.subscribe,
     reachOf,
+    canSuspend: (paneId) => teamFacts.suspendBlock(paneId) === null,
     ...doors,
     exitObserved(_wsId, paneId, code) {
       // Read as it ends: by the time the ends before it are decided, its

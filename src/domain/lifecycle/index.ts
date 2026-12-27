@@ -29,6 +29,8 @@ export type Refusal =
   | { kind: "archived" }
   /** The pane is not down: there is nothing to bring back. */
   | { kind: "alreadyUp" }
+  | { kind: "restartRequired" }
+  | { kind: "cannotSuspend" }
   /** No installed plugin provides its agent. */
   | { kind: "agentUnavailable" }
   /** Its team's folder is not there: being made, or its making failed and

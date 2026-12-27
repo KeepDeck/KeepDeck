@@ -13,7 +13,7 @@ const change = {
 function setup() {
   let binding = (_event: AcceptedBinding) => {};
   const view: StartView = {
-    run: 42, reach: { kind: "running" }, cause: "running", canWake: false, missingDir: null,
+    run: 42, reach: { kind: "running" }, cause: "running", canWake: false, suspendBlock: null, missingDir: null,
     failedBuild: null, wakeFailed: null, occupied: null, permit: null,
   };
   const facts: { process: PaneSessionState; activity?: PaneActivity } = {

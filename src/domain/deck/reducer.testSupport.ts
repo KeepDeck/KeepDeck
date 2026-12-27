@@ -1,3 +1,4 @@
+import { paneSuspendBlock } from "./panes";
 import { createWorkspaceInstance } from "../workspaceInstance";
 import { initialDeckState, type DeckState } from "./reducer";
 import { findTeam, teamActsOf, type Team, type TeamActFacts, type TeamActs } from "./teams";
@@ -47,14 +48,18 @@ export const deckState = (partial: Partial<DeckState>): DeckState => ({
  * nothing known of any agent's process, every wake by name taken and no
  * word from the machine yet, unless `facts` says otherwise. */
 export const teamActsIn =
-  (workspaces: readonly Workspace[], facts: Partial<TeamActFacts> = {}) =>
+  (workspaces: readonly Workspace[], facts: Partial<TeamActFacts> & { suspending?(id: string): boolean } = {}) =>
   (wsId: string, teamId: string): TeamActs | null => {
     const ws = workspaces.find((candidate) => candidate.id === wsId);
     return ws && findTeam(ws, teamId)
       ? teamActsOf(ws, teamId, {
           blocked: () => false,
           agentAvailable: () => true,
-          suspending: () => false,
+          suspendBlock(id) {
+            if (facts.suspending?.(id)) return "in-flight";
+            const pane = ws.panes.find((pane) => pane.id === id);
+            return pane ? paneSuspendBlock(ws, pane, facts.blocked?.(id) ?? false) : "busy";
+          },
           reach: () => null,
           canWake: () => true,
           gates: () => null,

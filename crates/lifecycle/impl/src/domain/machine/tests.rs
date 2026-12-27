@@ -4784,6 +4784,8 @@ fn every_refusal() -> Vec<Refusal> {
         Refusal::TargetLeaving,
         Refusal::Archived,
         Refusal::AlreadyUp,
+        Refusal::RestartRequired,
+        Refusal::CannotSuspend,
         Refusal::AgentUnavailable,
         Refusal::Provisioning,
         Refusal::SessionsDown,
@@ -4805,6 +4807,8 @@ fn every_refusal() -> Vec<Refusal> {
             | Refusal::TargetLeaving
             | Refusal::Archived
             | Refusal::AlreadyUp
+            | Refusal::RestartRequired
+            | Refusal::CannotSuspend
             | Refusal::AgentUnavailable
             | Refusal::Provisioning
             | Refusal::SessionsDown
@@ -5353,8 +5357,7 @@ fn a_seat_answered_with_a_stranger_a_double_or_no_seat_at_all_owes_no_start() {
 
 #[test]
 fn a_seats_answer_to_a_command_that_seats_nobody_is_taken_for_a_refusal() {
-    let mut sim = Sim::starting(start_facts());
-    sim.intent(Intent::Suspend { workspace: ws(), pane: PaneId(1) });
+    let mut sim = suspending_one();
     sim.drive();
     sim.intent(Intent::Resume { workspace: ws(), pane: PaneId(1) });
     sim.reply(|cmd| matches!(cmd, Cmd::ClearSuspended { .. }), Outcome::Seated { revision: Some(Revision(9)), panes: vec![], remote: vec![] });
@@ -5540,8 +5543,7 @@ fn a_wake_asks_back_only_a_pane_that_is_down() {
 
 #[test]
 fn a_pane_being_suspended_waits_until_the_mark_is_on_disk_then_reads_suspended() {
-    let mut sim = Sim::starting(start_facts());
-    sim.intent(Intent::Suspend { workspace: ws(), pane: PaneId(1) });
+    let mut sim = suspending_one();
     assert_eq!(sim.cause(1), Cause::Suspending);
     let marked = |cmd: &Cmd| matches!(cmd, Cmd::MarkSuspended { .. });
     sim.drive_leaving(&marked);
@@ -5589,8 +5591,7 @@ fn a_wake_of_a_suspended_pane_restarted_since_resumes_it_and_joins_no_restart() 
 #[test]
 fn a_suspended_pane_asked_for_by_name_is_resumed_as_its_attempt_and_a_refused_resume_drops_it() {
     for refused in [false, true] {
-        let mut sim = Sim::starting(start_facts());
-        sim.intent(Intent::Suspend { workspace: ws(), pane: PaneId(1) });
+        let mut sim = suspending_one();
         sim.drive();
         sim.pane_facts(1, |pane| pane.idle = StartIdle::Suspended { at: "2026-12-01T10:00:00Z".into() });
         let ask = sim.intent(wake(1));
@@ -5630,8 +5631,7 @@ fn a_restart_accepted_owes_its_pane_the_start_back_and_one_refused_owes_nothing(
         sim.stage(1)
     );
 
-    let mut held = Sim::starting(start_facts());
-    held.intent(Intent::Suspend { workspace: ws(), pane: PaneId(1) });
+    let mut held = suspending_one();
     let ask = held.intent(Intent::Restart { workspace: ws(), pane: PaneId(1), mode: RestartMode::Resume });
     assert!(held.refusal(ask).is_some());
     assert_eq!(held.row(1), None);
@@ -5868,10 +5868,20 @@ fn held_for_its_folder(pane: u64) -> Sim {
     sim
 }
 
+/// Suspend a live pane and report that the page released its process.
+fn suspending_one() -> Sim {
+    let mut sim = Sim::starting(start_facts());
+    sim.pane_facts(1, |pane| pane.slot = live(90));
+    assert_eq!(view(&sim, 1).unwrap().suspend_block, None);
+    let ask = sim.intent(Intent::Suspend { workspace: ws(), pane: PaneId(1) });
+    sim.accepted_op(ask);
+    sim.pane_facts(1, |pane| pane.slot = Slot::Empty);
+    sim
+}
+
 /// Pane 1 suspended, as the facts have it.
 fn suspended_one() -> Sim {
-    let mut sim = Sim::starting(start_facts());
-    sim.intent(Intent::Suspend { workspace: ws(), pane: PaneId(1) });
+    let mut sim = suspending_one();
     sim.drive();
     sim.pane_facts(1, |pane| pane.idle = StartIdle::Suspended { at: "2026-12-01T10:00:00Z".into() });
     sim
@@ -6332,8 +6342,7 @@ fn a_wake_asked_while_a_restore_looks_or_builds_joins_that_step_and_carries_it_o
 fn a_pane_woken_from_a_suspension_into_a_folder_gone_is_suspended_again_as_it_was_and_never_started_fresh() {
     let marked = |cmd: &Cmd| matches!(cmd, Cmd::MarkSuspended { .. });
     for refused in [false, true] {
-        let mut sim = Sim::starting(start_facts());
-        sim.intent(Intent::Suspend { workspace: ws(), pane: PaneId(1) });
+        let mut sim = suspending_one();
         sim.drive();
         let at = "2026-12-01T10:00:00Z";
         sim.pane_facts(1, |pane| pane.idle = StartIdle::Suspended { at: at.into() });
@@ -8416,6 +8425,20 @@ fn a_pane_held_down_shows_what_the_person_needs_to_act_on_it() {
 }
 
 #[test]
+fn an_ended_process_cannot_be_suspended_or_mistaken_for_a_running_one() {
+    let (mut sim, launch, session) = fresh_and_running();
+    ended(&mut sim, &launch, session);
+    assert_eq!(exit(&mut sim, &launch, Some(0), 0, 0), ExitAction::Leave);
+    assert_eq!(reach_of(&sim, 1), Some(down(AgentDown::Exited)));
+    let ask = sim.intent(Intent::Suspend { workspace: ws(), pane: PaneId(1) });
+    assert_eq!(sim.refusal(ask), Some(Refusal::CannotSuspend));
+    assert_eq!(view(&sim, 1).unwrap().suspend_block, Some(start::SuspendBlock::Stopped));
+    let ask = sim.intent(wake(1));
+    assert_eq!(sim.refusal(ask), Some(Refusal::RestartRequired));
+    assert_eq!(reach_of(&sim, 1), Some(down(AgentDown::Exited)));
+}
+
+#[test]
 fn a_wake_is_offered_exactly_when_asking_for_it_would_be_taken() {
     let parked = |sim: &mut Sim, screen: bool| {
         sim.facts(|facts| {
@@ -8458,8 +8481,7 @@ fn a_wake_is_offered_exactly_when_asking_for_it_would_be_taken() {
                 sim.close(close_agent(1));
             }
             "suspended" | "suspended, its agent not installed" => {
-                sim.intent(Intent::Suspend { workspace: ws(), pane: PaneId(1) });
-                sim.drive();
+                sim = suspended_one();
                 sim.pane_facts(1, |pane| {
                     pane.idle = StartIdle::Suspended { at: "2026-12-01T10:00:00Z".into() };
                     pane.available = case == "suspended";

@@ -15,7 +15,6 @@ import {
   findWorkspace,
   findWorkspaceByRef,
   nextAutoTeamName,
-  paneSuspendRefusal,
   sessionClaimant,
   teamIdsOf,
   teamWorkingIn,
@@ -57,10 +56,8 @@ export interface LifecycleDoorsDeps {
   continuations: Pick<ContinuationPlans, "expect">;
   transcripts: TranscriptLocatorPort;
   teamActs(wsId: string, teamId: string): TeamActs | null;
-  /** What a pane's Suspend and Resume read beyond the deck — the ones a
-   * team's acts read: whether the machine found its folder gone, the
-   * catalog, and whether the machine is suspending it. */
-  facts: TeamActFacts;
+  /** The same gate a team reads for each member. */
+  facts: Pick<TeamActFacts, "suspendBlock">;
   /** Panes the person asked back: the page's old notes about them go. */
   askedBack(paneIds: readonly string[]): void;
   /** A start fresh that did not go ahead: the pane keeps what it had, and
@@ -222,17 +219,12 @@ export function createLifecycleDoors(deps: LifecycleDoorsDeps): LifecycleDoors {
       });
     },
     retryProvisioning: (wsId, teamId) => ask({ kind: "retry", workspace: wsId, team: teamId }),
-    /** Stop one pane and keep it. What the page can tell refuses it now —
-     * the same refusal a team's Suspend reads for each member — is said in
-     * the deck's own terms; the rest is the machine's to decide. */
+    /** The machine rechecks its offer when it takes the intent. */
     async suspend(wsId, paneId) {
       const ws = findWorkspace(workspaces(), wsId);
       const pane = ws?.panes.find((candidate) => candidate.id === paneId);
       if (!ws || !pane) return { kind: "blocked", why: "gone" };
-      const refusal = paneSuspendRefusal(ws, pane, {
-        blocked: deps.facts.blocked(paneId),
-        suspending: deps.facts.suspending(paneId),
-      });
+      const refusal = deps.facts.suspendBlock(paneId);
       if (refusal) return { kind: "blocked", why: refusal };
       return suspendResultOf(await ask({ kind: "suspend", workspace: wsId, pane: paneId }));
     },

@@ -12,7 +12,7 @@ describe("the run view's notes", () => {
       panes: {
         "pane-1": {
           run, reach: { kind: "down", why: "failed-to-start" }, cause: "planFailed",
-          canWake: false, missingDir: null, failedBuild: { op: 9, index: 0 },
+          canWake: false, suspendBlock: "stopped", missingDir: null, failedBuild: { op: 9, index: 0 },
           wakeFailed: null, occupied: null, permit: null,
         },
       },

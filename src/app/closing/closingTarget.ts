@@ -8,7 +8,6 @@
  */
 import {
   idleReadsAsStopped,
-  paneSuspendBlock,
   paneWakesAutomatically,
   teamOfPane,
   type Pane,
@@ -85,13 +84,14 @@ export function paneFactsOf(
   ws: Workspace | undefined,
   pane: Pane | undefined,
   blocked: boolean,
+  canSuspend: boolean,
 ): ClosingPaneFacts {
   const placed = ws && pane;
   return {
     provisioning: !!placed && teamOfPane(ws, pane).location.kind === "provisioning",
     rising: !!pane && paneWakesAutomatically(pane),
     stopped: !!pane && idleReadsAsStopped(pane.idle, blocked),
-    canSuspend: !!placed && paneSuspendBlock(ws, pane, blocked) === null,
+    canSuspend: !!placed && canSuspend,
   };
 }
 

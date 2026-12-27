@@ -6,7 +6,6 @@ import {
   paneHasProcess,
   idleReadsAsStopped,
   paneSuspendBlock,
-  paneSuspendRefusal,
   paneResumeBlock,
   paneResumeSessionId,
   paneSessionHandle,
@@ -59,35 +58,8 @@ describe("paneHasProcess", () => {
   });
 });
 
-describe("paneSuspendRefusal — the one decision a single and a team's Suspend ask", () => {
-  const live: Pane = { id: "p", agentType: "claude", team: ON_ROOT };
-  const parked: Pane = { ...live, idle: { reason: "parked" } };
-  const remote: Pane = { ...live, location: { kind: "remote", endpoint: "ssh://box" } };
-  const reaping = { blocked: false, suspending: true };
-  const free = { blocked: false, suspending: false };
-
-  it("refuses a pane another suspend is still reaping BEFORE any block — it may be rising again", () => {
-    expect(paneSuspendRefusal(root,{ ...live, idle: { reason: "waking", origin: "manual" } }, reaping)).toBe("in-flight");
-    expect(paneSuspendRefusal(root,parked, reaping)).toBe("in-flight");
-    expect(paneSuspendRefusal(root,remote, reaping)).toBe("in-flight");
-    expect(paneSuspendRefusal(creating, creatingMember, reaping)).toBe("in-flight");
-  });
-
-  it("is otherwise the pane's own block, or nothing", () => {
-    expect(paneSuspendRefusal(root,parked, free)).toBe("stopped");
-    // The sweep's folder verdict on a pane it was waking: going nowhere.
-    expect(paneSuspendRefusal(root,{ ...live, idle: { reason: "waking", origin: "restore" } }, { blocked: true, suspending: false })).toBe("stopped");
-    expect(paneSuspendRefusal(root,remote, free)).toBe("remote");
-    expect(paneSuspendRefusal(creating, creatingMember, free)).toBe("provisioning");
-    expect(paneSuspendRefusal(root,live, free)).toBeNull();
-  });
-});
-
 describe("paneCanSuspend", () => {
-  it("true for a running pane, and for one whose process already exited", () => {
-    // Exit is runtime state the durable model doesn't carry, so an exited pane
-    // is indistinguishable here — deliberately: parking a dead agent is
-    // meaningful, its card just becomes the honest stopped one.
+  it("allows the deck write with or without a conversation", () => {
     expect(paneCanSuspend(root, { id: "p", agentType: "claude", team: ON_ROOT }, false)).toBe(true);
     expect(
       paneCanSuspend(root, { id: "p", agentType: "claude", team: ON_ROOT, session: { id: "s", boundAt: "t" } }, false),

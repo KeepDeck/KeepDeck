@@ -402,6 +402,10 @@ pub enum Refusal {
     Archived,
     /// The pane is not down: there is nothing to bring back.
     AlreadyUp,
+    /// Its last process ended or could not start. A wake cannot replace it.
+    RestartRequired,
+    /// The pane cannot be suspended in its current state.
+    CannotSuspend,
     /// No installed plugin provides its agent.
     AgentUnavailable,
     /// Its team's folder is not there: being made, or its making failed and

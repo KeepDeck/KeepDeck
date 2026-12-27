@@ -6,6 +6,7 @@ import type { Dir } from "./Dir";
 import type { PermitId } from "./PermitId";
 import type { RegistryResult } from "./RegistryResult";
 import type { RunId } from "./RunId";
+import type { SuspendBlock } from "./SuspendBlock";
 import type { WakeFailure } from "./WakeFailure";
 
 /**
@@ -25,6 +26,10 @@ cause: Cause,
  * A wake asked for by name would be taken.
  */
 canWake: boolean, 
+/**
+ * Why an explicit Suspend would be refused, absent when allowed.
+ */
+suspendBlock: SuspendBlock | null, 
 /**
  * The folder it would wake in, gone.
  */

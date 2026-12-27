@@ -34,6 +34,10 @@ export function refusalText(refusal: Refusal): string {
       return "Its workspace is archived.";
     case "alreadyUp":
       return "It is already running.";
+    case "restartRequired":
+      return "The agent is no longer running. Use Restart to try again.";
+    case "cannotSuspend":
+      return "This agent cannot be suspended in its current state.";
     case "agentUnavailable":
       return "No installed agent can start it.";
     case "provisioning":

@@ -147,7 +147,7 @@ function suspendRefusal(acts: TeamActs["suspend"]): string | null {
   if (whys.length === 0) return TEAM_MENU_WORDS.noAgents;
   if (whys.includes("settling")) return TEAM_MENU_WORDS.settling;
   // A reason the whole team shares first, then one only some hold.
-  const reason = (["provisioning", "in-flight", "remote"] as const).find((why) => whys.includes(why)) ?? "stopped";
+  const reason = (["provisioning", "in-flight", "busy", "remote"] as const).find((why) => whys.includes(why)) ?? "stopped";
   return teamSuspendRefusalText(reason);
 }
 

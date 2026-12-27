@@ -49,7 +49,12 @@ const deck = (extra: Partial<Workspace> = {}): Workspace => ({
 const facts: TeamActFacts = {
   blocked: (paneId) => paneId === "folder-gone",
   agentAvailable: (agentType) => agentType === "claude",
-  suspending: (paneId) => paneId === "reaping",
+  suspendBlock(id) {
+    if (id === "reaping") return "in-flight";
+    if (id === "creating") return "provisioning";
+    if (id === "remote-live") return "remote";
+    return ["live", "rising", "up"].includes(id) ? null : "stopped";
+  },
   // Nothing known of any process: each member is judged on its own.
   reach: () => null,
   canWake: () => true,
@@ -158,7 +163,10 @@ describe("a team act waits for the whole team to settle", () => {
 
   it("lets a team still creating its worktree say so, not that it waits", () => {
     const creating = pair({ kind: "provisioning", intent: { repo: "/repo", path: "/wt/three", index: 3 } });
-    const acts = both(creating, standing({ kind: "starting" }));
+    const acts = both(creating, {
+      ...standing({ kind: "starting" }),
+      suspendBlock: (id) => id === "up" ? "provisioning" : "stopped",
+    });
     expect(acts.suspend.skip).toEqual(["provisioning", "stopped"]);
     expect(acts.resume.skip).toEqual(["provisioning", "provisioning"]);
   });
