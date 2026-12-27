@@ -575,6 +575,8 @@ export type Lay = "rects" | "tiles";
  * panes' terminals are laid out in rects, unless `lay` says otherwise. */
 export interface DeckStart {
   plugins?: import("../../plugins/host/host").PluginInstall[];
+  /** A scenario holding the settled window event can ask for a start first. */
+  waitForWindow?: boolean;
   waitForOpen?: boolean;
   waitForPlugins?: boolean;
   stage?: StageArea;
@@ -595,7 +597,7 @@ let mcpCalls = 0;
 export async function startDeck(
   host: Host,
   told: Partial<StubAgentControl> = {},
-  { plugins = [], waitForOpen = true, waitForPlugins = true, stage, measured = true, lay = "rects" }: DeckStart = {},
+  { plugins = [], waitForWindow = true, waitForOpen = true, waitForPlugins = true, stage, measured = true, lay = "rects" }: DeckStart = {},
 ): Promise<Deck> {
   vi.resetModules();
   const { createAppRuntime } = await import("../../app/runtime");
@@ -805,14 +807,16 @@ export async function startDeck(
   // The page's own word: the window it heard is settled, the shell stands in
   // that window's view, and the stage is measured there — if the harness
   // measures it.
-  await host.until(
-    "the shell stands in the settled window's view, the stage measured in it",
-    () => {
-      const phase = windowPhase;
-      return phase?.settled === true && runtime.windowPhase.inView() === phase.n && (!measured || runtime.stageMeasure.current()?.n === phase.n);
-    },
-    15_000,
-  );
+  if (waitForWindow) {
+    await host.until(
+      "the shell stands in the settled window's view, the stage measured in it",
+      () => {
+        const phase = windowPhase;
+        return phase?.settled === true && runtime.windowPhase.inView() === phase.n && (!measured || runtime.stageMeasure.current()?.n === phase.n);
+      },
+      15_000,
+    );
+  }
   if (waitForOpen) await host.until("the machine opened its barrier", () => heardOpen(host), 15_000);
   // A page is up once its plugins are: a plan asked before the stub's
   // activation finds no agent to build it.

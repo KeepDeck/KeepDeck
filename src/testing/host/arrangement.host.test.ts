@@ -321,11 +321,11 @@ describe("a tile's size, on the host", () => {
     const launched = before.launches(lead).length;
     await quitWhenSaved(before, [lead]);
 
-    // As the app starts: the boot resumes the lead before the display says
-    // its cell — the window's terminals are not claimed yet.
+    // Request Resume before the display reports its cell.
     const claiming = host().hold({ request: "term_claim" });
     const mark = host().tape.length;
     const d = (deck = await startDeck(host(), { sizes: true }, { stage: STAGE, lay: "tiles" }));
+    await d.resumeParked(lead);
     // The door's word, once the stage is measured: the size waits for the
     // cell. No size was given, and nothing started.
     const waitsForCell = { kind: "notYet", missing: { kind: "cell" } };
@@ -349,7 +349,8 @@ describe("a tile's size, on the host", () => {
     // page has not heard that it is.
     const settling = host().hold({ heard: '"settled":true' });
     const mark = host().tape.length;
-    const starting = startDeck(host(), { sizes: true }, { stage: STAGE, lay: "tiles" });
+    const d = (deck = await startDeck(host(), { sizes: true }, { stage: STAGE, lay: "tiles", waitForWindow: false }));
+    await d.resumeParked(lead);
     const sizes = () => answersTo(host(), "arrangement_tile", mark);
     await host().until("the tile door answered for the lead", () => sizes().length > 0, 15_000);
     await roundTrip();
@@ -358,7 +359,6 @@ describe("a tile's size, on the host", () => {
     expect(callsOf(host(), "pty_open", mark)).toEqual([]);
 
     settling.release();
-    const d = (deck = await starting);
     await startedInItsTile(d, lead);
   });
 
@@ -391,6 +391,7 @@ describe("a tile's size, on the host", () => {
     await quitWhenSaved(before, panes);
 
     const d = (deck = await startDeck(host(), { sizes: true }, { stage, lay: "tiles" }));
+    await Promise.all(panes.map((paneId) => d.resumeParked(paneId)));
     for (const paneId of panes) await startedInItsTile(d, paneId);
     for (const paneId of panes) await shownInItsTile(d, paneId);
   });
@@ -756,6 +757,7 @@ describe("a team's shape, on the host", () => {
    *  it is on disk — the arrangement told of its arrival in the step that
    *  seated it, and nothing of the team's members since. */
   async function forked(d: Deck, { team, top }: Team): Promise<string> {
+    await d.resumeParked(top);
     const sessionId = await d.upAndBound(top);
     const mark = host().tape.length;
     const rosters = host().hold({ request: "arrangement_feed", carrying: '"kind":"roster"' });
