@@ -3,10 +3,10 @@ import type { AgentLifecycle } from "./AgentLifecycle";
 import type { Cause } from "./Cause";
 import type { CommandId } from "./CommandId";
 import type { Dir } from "./Dir";
+import type { PaneActions } from "./PaneActions";
 import type { PermitId } from "./PermitId";
 import type { RegistryResult } from "./RegistryResult";
 import type { RunId } from "./RunId";
-import type { SuspendBlock } from "./SuspendBlock";
 import type { WakeFailure } from "./WakeFailure";
 
 /**
@@ -21,15 +21,7 @@ run: RunId | null, status: AgentLifecycle,
 /**
  * Why it is not starting now.
  */
-cause: Cause, 
-/**
- * A wake asked for by name would be taken.
- */
-canWake: boolean, 
-/**
- * Why an explicit Suspend would be refused, absent when allowed.
- */
-suspendBlock: SuspendBlock | null, 
+cause: Cause, actions: PaneActions, 
 /**
  * The folder it would wake in, gone.
  */

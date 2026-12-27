@@ -326,6 +326,14 @@ describe("DeckStage — exited agents across layouts", () => {
     expect(paneProps("pane-2").onDismissOccupied).toBeUndefined();
   });
 
+  it("withdraws restart when the machine blocks it or has no decision yet", () => {
+    render();
+    expect(paneProps("pane-1").onRestart).toBeDefined();
+    render({ paneActions: { "pane-1": { canWake: false, canRestart: false, suspendBlock: "busy" } } });
+    expect(paneProps("pane-1").onRestart).toBeUndefined();
+    expect(paneProps("pane-2").onRestart).toBeUndefined();
+  });
+
   it("gives each terminal pane its working directory, which its path links open relative to", () => {
     render();
 

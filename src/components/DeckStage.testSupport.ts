@@ -116,7 +116,10 @@ export const deckStageProps = <Case extends DeckStageCase>(
   reachOf: () => null,
   idleBlocked: {},
   wakeFailed: {},
-  wakeRefused: new Set<string>(),
+  paneActions: {
+    "pane-1": { canWake: true, canRestart: true, suspendBlock: null },
+    "pane-2": { canWake: true, canRestart: true, suspendBlock: null },
+  },
   occupiedPanes: {},
   onForkOccupied: () => {},
   startupPanes: {},

@@ -670,6 +670,20 @@ pub(super) fn wake_moved(state: &mut State, workspace: &WorkspaceId, relocate: &
     start::relocated(state, pane, resume.map(RunId), by, revision);
 }
 
+/// The process controls for the same pane as its status. Close has a
+/// separate preview because it also offers disband for the last member.
+pub(super) fn pane_actions(state: &State, pane: PaneId, status: start::AgentLifecycle) -> start::PaneActions {
+    let owner = state.world.panes.get(&pane).filter(|row| state.open() && state.world.workspaces.contains_key(&row.workspace));
+    start::PaneActions {
+        can_wake: owner.is_some_and(|row| wake_blocked(state, &row.workspace, pane).is_none()),
+        can_restart: owner.is_some_and(|row| pause_refusal(state, &row.workspace, pane, model::Teardown::Restart).is_none()),
+        suspend_block: match owner {
+            Some(_) => suspend_block(state, pane, Some(status)),
+            None => Some(start::SuspendBlock::Busy),
+        },
+    }
+}
+
 /// A restart or a suspend: the pane's exact session stopped quickly, its
 /// launch state retired; a suspend also marks the pane.
 fn pause(state: &mut State, ask: AskId, workspace: WorkspaceId, pane: PaneId, teardown: Teardown, fx: &mut Fx) {
@@ -701,7 +715,7 @@ fn pause(state: &mut State, ask: AskId, workspace: WorkspaceId, pane: PaneId, te
 
 /// Only an explicit Suspend needs a live process or a cancellable start.
 /// Restoring the previous marker after a failed wake is a separate operation.
-pub(super) fn suspend_block(state: &State, pane: PaneId, status: Option<start::AgentLifecycle>) -> Option<start::SuspendBlock> {
+fn suspend_block(state: &State, pane: PaneId, status: Option<start::AgentLifecycle>) -> Option<start::SuspendBlock> {
     use start::{AgentLifecycle, SuspendBlock};
     let Some(world) = state.world.panes.get(&pane) else { return Some(SuspendBlock::Busy) };
     if matches!(status, Some(AgentLifecycle::Suspending)) {
@@ -716,7 +730,7 @@ pub(super) fn suspend_block(state: &State, pane: PaneId, status: Option<start::A
     if matches!(snapshot::team_phase(state, &world.team), Some(TeamPhase::Creating | TeamPhase::Failed)) {
         return Some(SuspendBlock::Provisioning);
     }
-    if !state.open() || process_block(state, pane).is_some() || pane_refusal(state, &world.workspace, pane).is_some() {
+    if !state.open() || pause_refusal(state, &world.workspace, pane, model::Teardown::Suspend).is_some() {
         return Some(SuspendBlock::Busy);
     }
     if state.ops.values().any(|op| matches!(&op.kind, Kind::Fork(fork) if fork.pane == pane && fork.stage != create::ForkStage::Finishing)) {

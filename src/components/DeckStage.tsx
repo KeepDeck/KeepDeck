@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import type { AgentInfo, AgentRestartMode } from "../domain/agents";
 import type { SpawnPlan } from "../app/spawnSpecs";
-import type { FailedPlan } from "../app/agentOrchestrator";
+import type { AgentRunView, FailedPlan } from "../app/agentOrchestrator";
 import {
   paneDisplayTitle,
   paneExecutionCwd,
@@ -164,9 +164,7 @@ interface DeckStageProps {
    * They stayed stopped; their cards explain instead of coming up as a
    * different conversation. */
   wakeFailed: Record<string, string>;
-  /** Panes the machine would refuse a wake by name for now: their cards
-   * offer none. */
-  wakeRefused: ReadonlySet<string>;
+  paneActions: AgentRunView["paneActions"];
   /** Panes whose refused resume holds a LIVE outside session: paneId → the
    * note their cards offer a choice on (fork a copy, leave it). The binding
    * is intact; nothing was erased. */
@@ -286,7 +284,7 @@ export function DeckStage({
   onPaneTitle,
   idleBlocked,
   wakeFailed,
-  wakeRefused,
+  paneActions,
   occupiedPanes,
   onForkOccupied,
   startupPanes,
@@ -466,6 +464,7 @@ export function DeckStage({
               : null;
           // The attempt each offer is shown for: its click names that one,
           // never a newer one published since.
+          const actions = paneActions[pane.id];
           const retry: FailedPlan | undefined = failedPanes[pane.id];
           const offer = occupiedPanes[pane.id] ?? null;
           // One question, one answer — the conjunction used to be spelled
@@ -536,7 +535,7 @@ export function DeckStage({
                 idleBlocked[pane.id] ? startFreshRolesOf(carried.get(pane.id), roles) : null
               }
               onStartFresh={(role) => onStartFresh(ws.id, pane.id, role)}
-              onResume={wakeRefused.has(pane.id) ? undefined : () => onResumeAgent(ws.id, pane.id)}
+              onResume={actions?.canWake ? () => onResumeAgent(ws.id, pane.id) : undefined}
               onRetryProvision={() => {
                 // The card, and its Retry, are the team's.
                 onRetryProvision(ws.id, pane.team.teamId);
@@ -546,7 +545,7 @@ export function DeckStage({
                 onAgentSpawnFailed(ws.id, pane.id, message)
               }
               resumeSessionId={paneResumeSessionId(pane)}
-              onRestart={(mode) => onRestartAgent(ws.id, pane.id, mode)}
+              onRestart={actions?.canRestart ? (mode) => onRestartAgent(ws.id, pane.id, mode) : undefined}
             />
           );
         };

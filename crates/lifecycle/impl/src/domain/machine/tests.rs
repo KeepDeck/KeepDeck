@@ -5773,7 +5773,7 @@ fn a_wake_of_a_pane_whose_team_has_no_folder_is_refused_as_that() {
         sim.drive();
         assert_eq!(snapshot(&sim.state).teams[&team("p")], TeamPhase::Failed, "{idle:?}: its making, cut short, waits for a Retry");
         assert_eq!(sim.cause(4), Cause::ProvisionFailed, "{idle:?}");
-        assert!(!view(&sim, 4).expect("shown").can_wake, "{idle:?}");
+        assert!(!view(&sim, 4).expect("shown").actions.can_wake, "{idle:?}");
         let ask = sim.intent(wake(4));
         assert_eq!(sim.refusal(ask), Some(Refusal::Provisioning), "{idle:?}");
     }
@@ -5854,7 +5854,7 @@ fn a_suspended_pane_asked_for_by_name_is_resumed_as_its_attempt_and_a_refused_re
         assert_eq!(sim.row(1).map(|row| (row.run, row.debt)), Some((RunId(resume), Some(Debt::Manual))));
         let again = sim.intent(wake(1));
         assert_eq!(sim.accepted_op(again), resume, "asked again, it joins the resume");
-        assert_eq!(view(&sim, 1).unwrap().suspend_block, Some(start::SuspendBlock::Busy));
+        assert_eq!(view(&sim, 1).unwrap().actions.suspend_block, Some(start::SuspendBlock::Busy));
         let suspend = sim.intent(Intent::Suspend { workspace: ws(), pane: PaneId(1) });
         assert_eq!(sim.refusal(suspend), Some(Refusal::Busy));
         let cleared = |cmd: &Cmd| matches!(cmd, Cmd::ClearSuspended { .. });
@@ -6130,7 +6130,7 @@ fn suspending_one() -> Sim {
     let slot = live(&mut sim, 1);
     let Slot::Live { session, .. } = slot else { unreachable!() };
     sim.pane_facts(1, |pane| pane.slot = slot);
-    assert_eq!(view(&sim, 1).unwrap().suspend_block, None);
+    assert_eq!(view(&sim, 1).unwrap().actions.suspend_block, None);
     let ask = sim.intent(Intent::Suspend { workspace: ws(), pane: PaneId(1) });
     sim.accepted_op(ask);
     sim.send(Event::SessionEnded { session });
@@ -8660,14 +8660,14 @@ fn a_pane_reads_as_reachable_by_what_takes_it_down_first_then_by_its_slot_then_b
     // ...and over what every pane waits on: why a wake is not offered.
     sim.facts(|facts| facts.catalog_ready = false);
     let shown = view(&sim, 2).expect("shown");
-    assert_eq!((shown.status, shown.cause, shown.can_wake), (AgentLifecycle::WorkspaceArchived, Cause::Archived, false));
+    assert_eq!((shown.status, shown.cause, shown.actions.can_wake), (AgentLifecycle::WorkspaceArchived, Cause::Archived, false));
     // ...and over a launch of its own still running, before the archive is
     // journaled.
     let (mut sim, _, _) = fresh_and_running();
     sim.intent(Intent::Archive { workspace: ws() });
     sim.facts(|facts| facts.catalog_ready = false);
     let shown = view(&sim, 1).expect("shown");
-    assert_eq!((shown.status, shown.cause, shown.can_wake), (AgentLifecycle::WorkspaceArchived, Cause::Archived, false));
+    assert_eq!((shown.status, shown.cause, shown.actions.can_wake), (AgentLifecycle::WorkspaceArchived, Cause::Archived, false));
     // Taken down while its process still runs.
     let mut sim = Sim::starting(start_facts());
     let slot = live(&mut sim, 2);
@@ -8750,6 +8750,40 @@ fn a_pane_held_down_shows_what_the_person_needs_to_act_on_it() {
 }
 
 #[test]
+fn the_controls_shown_for_a_pane_match_what_its_machine_accepts() {
+    let restart = || Intent::Restart { workspace: ws(), pane: PaneId(1), mode: RestartMode::Fresh };
+    for case in ["running", "unconfirmed", "exited", "restarting", "closing", "suspending", "suspended", "sessions down", "remote"] {
+        for intent in [restart(), Intent::Suspend { workspace: ws(), pane: PaneId(1) }, wake(1)] {
+            let (mut sim, _, session) = fresh_and_running();
+            match case {
+                "unconfirmed" => sim.send(Event::SessionUnconfirmed { session }),
+                "exited" => sim.send(Event::SessionEnded { session }),
+                "restarting" => {
+                    sim.intent(restart());
+                }
+                "closing" => {
+                    sim.close(close_agent(1));
+                }
+                "suspending" => sim = suspending_one(),
+                "suspended" => sim = suspended_one(),
+                "sessions down" => sim.send(Event::SessionsGone),
+                "remote" => sim.pane_facts(1, |pane| pane.remote = true),
+                _ => {}
+            }
+            let actions = view(&sim, 1).expect("shown").actions;
+            let offered = match intent {
+                Intent::Restart { .. } => actions.can_restart,
+                Intent::Suspend { .. } => actions.suspend_block.is_none(),
+                Intent::Wake { .. } => actions.can_wake,
+                _ => unreachable!(),
+            };
+            let ask = sim.intent(intent.clone());
+            assert_eq!(matches!(sim.answer(ask), Some(Answer::Accepted { .. })), offered, "{case} {intent:?}: {:?}", sim.answer(ask));
+        }
+    }
+}
+
+#[test]
 fn a_restart_keeps_its_claim_when_the_session_becomes_uncertain() {
     let (mut sim, _, session) = fresh_and_running();
     let restart = sim.intent(Intent::Restart { workspace: ws(), pane: PaneId(1), mode: RestartMode::Fresh });
@@ -8781,7 +8815,7 @@ fn the_last_live_slot_does_not_outvote_an_exit_or_a_lost_session_watcher() {
     assert_eq!(status_of(&sim, 1), Some(AgentLifecycle::Running));
     sim.send(Event::SessionEnded { session });
     assert_eq!(shown_as(&sim, 1), Some((AgentLifecycle::Exited, Cause::Exited)));
-    assert_eq!(view(&sim, 1).unwrap().suspend_block, Some(start::SuspendBlock::Stopped));
+    assert_eq!(view(&sim, 1).unwrap().actions.suspend_block, Some(start::SuspendBlock::Stopped));
 
     let (mut sim, _, _) = fresh_and_running();
     sim.send(Event::SessionsGone);
@@ -8822,8 +8856,8 @@ fn a_lost_process_is_unconfirmed_even_if_the_page_reports_exit_until_the_host_co
     sim.send(Event::SessionUnconfirmed { session });
     assert_eq!(status_of(&sim, 1), Some(AgentLifecycle::Unconfirmed));
     assert!(snapshot(&sim.state).starts.unwrap().running_teams.is_empty());
-    assert!(view(&sim, 1).unwrap().suspend_block.is_some());
-    assert!(!view(&sim, 1).unwrap().can_wake);
+    assert!(view(&sim, 1).unwrap().actions.suspend_block.is_some());
+    assert!(!view(&sim, 1).unwrap().actions.can_wake);
     sim.pane_facts(1, |pane| pane.slot = Slot::Exited { open: launch.open, session: Some(session) });
     assert_eq!(status_of(&sim, 1), Some(AgentLifecycle::Unconfirmed));
     sim.send(Event::SessionEnded { session });
@@ -8840,7 +8874,7 @@ fn an_ended_process_cannot_be_suspended_or_mistaken_for_a_running_one() {
     assert_eq!(status_of(&sim, 1), Some(AgentLifecycle::Exited));
     let ask = sim.intent(Intent::Suspend { workspace: ws(), pane: PaneId(1) });
     assert_eq!(sim.refusal(ask), Some(Refusal::CannotSuspend));
-    assert_eq!(view(&sim, 1).unwrap().suspend_block, Some(start::SuspendBlock::Stopped));
+    assert_eq!(view(&sim, 1).unwrap().actions.suspend_block, Some(start::SuspendBlock::Stopped));
     let ask = sim.intent(wake(1));
     assert_eq!(sim.refusal(ask), Some(Refusal::RestartRequired));
     assert_eq!(status_of(&sim, 1), Some(AgentLifecycle::Exited));
@@ -8898,7 +8932,7 @@ fn a_wake_is_offered_exactly_when_asking_for_it_would_be_taken() {
             "ready, coming up by itself" => sim.facts(on_screen),
             _ => {}
         }
-        let shown = view(&sim, 1).expect("shown").can_wake;
+        let shown = view(&sim, 1).expect("shown").actions.can_wake;
         assert_eq!(shown, offered, "{case}");
         let ask = sim.intent(wake(1));
         assert_eq!(matches!(sim.answer(ask), Some(Answer::Accepted { .. })), shown, "{case}: {:?}", sim.answer(ask));

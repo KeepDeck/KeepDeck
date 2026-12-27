@@ -24,7 +24,7 @@ describe("the run view's notes", () => {
       panes: {
         "pane-1": {
           run, status: { kind: "failed-to-start" }, cause: "planFailed",
-          canWake: false, suspendBlock: "stopped", missingDir: null, failedBuild: { op: 9, index: 0 },
+          actions: { canWake: false, suspendBlock: "stopped", canRestart: true }, missingDir: null, failedBuild: { op: 9, index: 0 },
           wakeFailed: null, occupied: null, permit: null,
         },
       },

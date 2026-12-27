@@ -1191,7 +1191,11 @@ export const versioned: Versioned = {
 export const starts: StartProjection = {
   "panes": {
     "pane-1": {
-      "canWake": false,
+      "actions": {
+        "canRestart": true,
+        "canWake": false,
+        "suspendBlock": "stopped"
+      },
       "cause": "inactive",
       "failedBuild": null,
       "missingDir": null,
@@ -1201,11 +1205,14 @@ export const starts: StartProjection = {
       "status": {
         "kind": "workspace-closed"
       },
-      "suspendBlock": "stopped",
       "wakeFailed": null
     },
     "pane-2": {
-      "canWake": false,
+      "actions": {
+        "canRestart": true,
+        "canWake": false,
+        "suspendBlock": null
+      },
       "cause": "running",
       "failedBuild": null,
       "missingDir": null,
@@ -1215,11 +1222,14 @@ export const starts: StartProjection = {
       "status": {
         "kind": "running"
       },
-      "suspendBlock": null,
       "wakeFailed": null
     },
     "pane-3": {
-      "canWake": false,
+      "actions": {
+        "canRestart": true,
+        "canWake": false,
+        "suspendBlock": "stopped"
+      },
       "cause": "inactive",
       "failedBuild": null,
       "missingDir": null,
@@ -1229,7 +1239,6 @@ export const starts: StartProjection = {
       "status": {
         "kind": "workspace-closed"
       },
-      "suspendBlock": "stopped",
       "wakeFailed": null
     }
   },

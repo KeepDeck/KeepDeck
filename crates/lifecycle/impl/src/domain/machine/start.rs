@@ -604,11 +604,7 @@ pub struct StartView {
     pub status: AgentLifecycle,
     /// Why it is not starting now.
     pub cause: Cause,
-    /// A wake asked for by name would be taken.
-    pub can_wake: bool,
-    /// Why an explicit Suspend would be refused, absent when allowed.
-    #[serde(default)]
-    pub suspend_block: Option<SuspendBlock>,
+    pub actions: PaneActions,
     /// The folder it would wake in, gone.
     pub missing_dir: Option<Dir>,
     /// The build whose failure a retry of its plan names, while that retry
@@ -622,6 +618,17 @@ pub struct StartView {
     pub occupied: Option<RegistryResult>,
     /// The permit its launch is let in under, before the page has it.
     pub permit: Option<PermitId>,
+}
+
+/// Process intents the machine would take now. Each is checked again
+/// against current facts when it arrives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "lifecycle/")]
+pub struct PaneActions {
+    pub can_wake: bool,
+    pub can_restart: bool,
+    pub suspend_block: Option<SuspendBlock>,
 }
 
 /// The reason a pane cannot take Suspend, shared by single and team actions.
@@ -694,8 +701,7 @@ pub fn projection(state: &State) -> Option<StartProjection> {
                 run: row.map(|row| row.run),
                 status,
                 cause,
-                can_wake: state.open() && state.world.panes.get(&pane).is_some_and(|world| super::capture::wake_blocked(state, &world.workspace, pane).is_none()),
-                suspend_block: super::capture::suspend_block(state, pane, Some(status)),
+                actions: super::capture::pane_actions(state, pane, status),
                 missing_dir: match held {
                     Some(Hold::MissingDir { dir }) => Some(dir.clone()),
                     _ => None,

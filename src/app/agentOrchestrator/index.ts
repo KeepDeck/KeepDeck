@@ -8,6 +8,7 @@ import type { TileAnswer } from "../../ipc/arrangement";
 import type { CommandId } from "../../ipc/generated/lifecycle/CommandId";
 import type { Intent } from "../../ipc/generated/lifecycle/Intent";
 import type { Reply } from "../../ipc/generated/lifecycle/Reply";
+import type { PaneActions } from "../../ipc/generated/lifecycle/PaneActions";
 import type { RunId } from "../../ipc/generated/lifecycle/RunId";
 import type { Snapshot } from "../../ipc/generated/lifecycle/Snapshot";
 import type { DeckStore } from "../deckStore";
@@ -135,9 +136,8 @@ export interface AgentRunView {
   /** paneId → why a start the person asked for failed: a wake the machine
    * holds as failed, in its attempt's words, or a start refused. */
   wakeFailed: Record<string, string>;
-  /** Panes a wake by name would be refused for now, as the machine says:
-   * their cards offer none. */
-  wakeRefused: ReadonlySet<string>;
+  /** A missing decision offers no process actions. */
+  paneActions: Readonly<Record<string, PaneActions | undefined>>;
   /** paneId → the live-outside note whose choice the pane's card offers. */
   occupied: Record<string, OccupiedNote>;
   /** paneId → the wait a continuation's start is in. */

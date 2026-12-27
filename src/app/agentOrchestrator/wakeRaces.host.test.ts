@@ -245,7 +245,7 @@ describe("wakes and the requests that overtake them, on the host", () => {
     expect(before).toEqual({ reason: "parked" });
     // The machine knows its catalog, and so that nothing provides the agent.
     await host().until("the machine has the catalog", () => d.runtime.orchestrator.startFacts.current().catalogReady && d.factsTaken() && d.settled(), 15_000);
-    expect(view(d).wakeRefused.has(paneId)).toBe(true);
+    expect(view(d).paneActions[paneId]?.canWake).toBe(false);
     expect(await d.runtime.orchestrator.resume(d.workspace().id, paneId)).toEqual({ kind: "refused", refusal: { kind: "agentUnavailable" } });
     expect(d.pane(paneId).idle).toEqual(before);
   });

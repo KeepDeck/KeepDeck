@@ -15,6 +15,7 @@ import type { SpawnPlan } from "../spawnSpecs";
 import { peekPaneSpawnSpec } from "../spawnSpecs";
 import type { DeckStore } from "../deckStore";
 import type { RunId } from "../../ipc/generated/lifecycle/RunId";
+import type { PaneActions } from "../../ipc/generated/lifecycle/PaneActions";
 import type { StartProjection } from "../../ipc/generated/lifecycle/StartProjection";
 import { wakeFailedText } from "../../presentation/lifecycleWords";
 import type { AgentRunView, FailedPlan, OccupiedNote, StartupNote } from ".";
@@ -23,7 +24,7 @@ const EMPTY_VIEW: AgentRunView = {
   runningTeams: {},
   blocked: {},
   wakeFailed: {},
-  wakeRefused: new Set(),
+  paneActions: {},
   occupied: {},
   startup: {},
   specs: {},
@@ -88,7 +89,7 @@ export function createRunViewStore(deck: DeckStore, starts: () => StartProjectio
     const planFailed: Record<string, FailedPlan> = {};
     const blocked: Record<string, string> = {};
     const wakeFailed: Record<string, string> = {};
-    const wakeRefused = new Set<string>();
+    const paneActions: Record<string, PaneActions> = {};
     const occupied: Record<string, OccupiedNote> = {};
     const projection = starts();
     const views = projection?.panes ?? {};
@@ -98,8 +99,7 @@ export function createRunViewStore(deck: DeckStore, starts: () => StartProjectio
         if (spec) specs[pane.id] = spec;
         const start = views[pane.id];
         if (start?.missingDir) blocked[pane.id] = start.missingDir;
-        // None offered before the machine says it would take one.
-        if (!start?.canWake) wakeRefused.add(pane.id);
+        if (start) paneActions[pane.id] = start.actions;
         const failure = failures.get(pane.id);
         const why = failure && failure.run === start?.run ? failure.why : null;
         // A retry and its explanation both name the held attempt.
@@ -118,7 +118,7 @@ export function createRunViewStore(deck: DeckStore, starts: () => StartProjectio
       blocked,
       // A refusal is the person's newest ask: it speaks over the machine's.
       wakeFailed: { ...wakeFailed, ...Object.fromEntries(refused) },
-      wakeRefused,
+      paneActions,
       occupied,
       startup: Object.fromEntries(startup),
       specs,

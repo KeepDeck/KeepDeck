@@ -269,7 +269,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
               onPaneTitle={deck.setPaneAutoTitle}
               idleBlocked={runView.blocked}
               wakeFailed={runView.wakeFailed}
-              wakeRefused={runView.wakeRefused}
+              paneActions={runView.paneActions}
               occupiedPanes={runView.occupied}
               onForkOccupied={agentFlow.forkPaneSession}
               onDismissOccupied={orchestrator.dismissOccupied}

@@ -85,10 +85,10 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
     agentAvailable: (agentType) => agents.commands().has(agentType),
     suspendBlock: (paneId) => {
       const view = startView(paneId);
-      return view ? view.suspendBlock : "busy";
+      return view ? view.actions.suspendBlock : "busy";
     },
     reach: reachOf,
-    canWake: (paneId) => startView(paneId)?.canWake ?? false,
+    canWake: (paneId) => startView(paneId)?.actions.canWake ?? false,
     gates: (teamId) => machine.snapshot()?.gates[teamId] ?? null,
   };
 
