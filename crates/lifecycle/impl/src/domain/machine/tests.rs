@@ -8684,6 +8684,33 @@ fn the_last_live_slot_does_not_outvote_an_exit_or_a_lost_session_watcher() {
 }
 
 #[test]
+fn a_late_exit_releases_only_its_own_claim_even_if_another_is_still_unconfirmed() {
+    let mut sim = Sim::booted();
+    let owner = LaunchOwner::Pane { pane: PaneId(2) };
+    let a = sim.appear(owner.clone(), None, Some("/wt/kd-app-1"));
+    let b = sim.appear(owner.clone(), None, Some("/wt/kd-app-1"));
+    for session in [a, b] {
+        sim.send(Event::SessionUnconfirmed { session });
+    }
+    sim.send(Event::SessionEnded { session: a });
+    sim.send(Event::SessionEnded { session: a });
+    assert!(launch::unconfirmed(&sim.state, PaneId(2)) && launch::pane_busy(&sim.state, &owner));
+    let ask = sim.intent(Intent::Restart { workspace: ws(), pane: PaneId(2), mode: RestartMode::Resume });
+    assert_eq!(sim.refusal(ask), Some(Refusal::Busy));
+    sim.send(Event::SessionEnded { session: b });
+    assert!(!launch::unconfirmed(&sim.state, PaneId(2)) && !launch::pane_busy(&sim.state, &owner));
+    sim.send(Event::SessionsGone);
+    for intent in [
+        Intent::Restart { workspace: ws(), pane: PaneId(2), mode: RestartMode::Resume },
+        Intent::Resume { workspace: ws(), pane: PaneId(2) },
+        Intent::Wake { workspace: ws(), pane: PaneId(2) },
+    ] {
+        let ask = sim.intent(intent);
+        assert_eq!(sim.refusal(ask), Some(Refusal::SessionsDown));
+    }
+}
+
+#[test]
 fn a_lost_process_is_unconfirmed_even_if_the_page_reports_exit_until_the_host_confirms() {
     let (mut sim, launch, session) = fresh_and_running();
     sim.send(Event::SessionUnconfirmed { session });

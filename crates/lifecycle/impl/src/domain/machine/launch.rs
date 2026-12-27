@@ -101,7 +101,7 @@ impl Session {
 }
 
 pub(super) fn unconfirmed(state: &State, pane: PaneId) -> bool {
-    state.sessions.values().any(|row| row.state == SessionState::Unconfirmed && row.owner.pane() == Some(pane))
+    state.open_by_pane.get(&pane).is_some_and(|ids| ids.iter().any(|id| state.sessions[id].state == SessionState::Unconfirmed))
 }
 
 fn refused(fx: &mut Fx, ask: AskId, refusal: Refusal) {
@@ -188,8 +188,7 @@ fn unseen_blocked(state: &State, pane: &PaneId) -> Option<Refusal> {
 /// Read at the lease and again at the admission.
 pub(super) fn pane_busy(state: &State, owner: &LaunchOwner) -> bool {
     let Some(pane) = owner.pane() else { return false };
-    state.sessions.values().any(|row| !row.ended() && row.owner.pane() == Some(pane))
-        || state.attempts.values().any(|attempt| attempt.owner.pane() == Some(pane))
+    state.open_by_pane.contains_key(&pane) || state.attempts.values().any(|attempt| attempt.owner.pane() == Some(pane))
 }
 
 /// Why a lease for this target would be refused now, if it would: where
@@ -275,7 +274,22 @@ pub fn appeared(state: &mut State, session: SessionId, attempt: Option<AttemptId
         LaunchOwner::Pane { pane } | LaunchOwner::Remote { pane } => state.world.panes.get(pane).map(|row| row.workspace.clone()),
     });
     let status = if state.sessions_down { SessionState::Unconfirmed } else { SessionState::Live };
+    if let Some(pane) = owner.pane() {
+        state.open_by_pane.entry(pane).or_default().insert(session);
+    }
     state.sessions.insert(session, Session { owner, workspace, dir, attempt: matched, state: status });
+}
+
+pub(super) fn ended(state: &mut State, session: SessionId) {
+    let Some(row) = state.sessions.get_mut(&session) else { return };
+    row.state = SessionState::Ended;
+    let Some(pane) = row.owner.pane() else { return };
+    if let Some(ids) = state.open_by_pane.get_mut(&pane) {
+        ids.remove(&session);
+        if ids.is_empty() {
+            state.open_by_pane.remove(&pane);
+        }
+    }
 }
 
 /// Revoke expired permits and stop sessions whose target was forgotten.

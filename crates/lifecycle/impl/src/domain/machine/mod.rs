@@ -254,6 +254,9 @@ pub struct State {
     pub permits: BTreeMap<PermitId, Permit>,
     pub attempts: BTreeMap<AttemptId, Attempt>,
     pub sessions: BTreeMap<SessionId, Session>,
+    /// An index into sessions, so the cost of judging a pane does not
+    /// grow with the number of processes that have already exited.
+    open_by_pane: BTreeMap<PaneId, BTreeSet<SessionId>>,
     /// The highest deck revision reported saved.
     pub saved: Option<Revision>,
     pub next: Counters,
@@ -427,6 +430,7 @@ impl State {
             permits: BTreeMap::new(),
             attempts: BTreeMap::new(),
             sessions: BTreeMap::new(),
+            open_by_pane: BTreeMap::new(),
             saved: None,
             next,
             starts: start::Starts::default(),
@@ -518,11 +522,7 @@ fn step(state: &mut State, event: Event, fx: &mut Fx) {
                 row.unconfirm();
             }
         }
-        Event::SessionEnded { session } => {
-            if let Some(row) = state.sessions.get_mut(&session) {
-                row.state = SessionState::Ended;
-            }
-        }
+        Event::SessionEnded { session } => launch::ended(state, session),
         Event::SessionsGone => {
             state.sessions_down = true;
             for row in state.sessions.values_mut() {

@@ -512,7 +512,7 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, fx: &mut Fx) {
         }
         Intent::Suspend { workspace, pane } => pause(state, ask, workspace, pane, Teardown::of_pane(model::Teardown::Suspend, pane), fx),
         Intent::Resume { workspace, pane } => {
-            if let Some(refusal) = pane_refusal(state, &workspace, pane).or_else(|| (!suspended(state, pane)).then_some(Refusal::NotFound)) {
+            if let Some(refusal) = pane_refusal(state, &workspace, pane).or_else(|| process_block(state, pane)).or_else(|| (!suspended(state, pane)).then_some(Refusal::NotFound)) {
                 return refuse(fx, ask, refusal);
             }
             resume(state, Some(ask), workspace, pane, fx);
@@ -577,6 +577,15 @@ fn pane_refusal(state: &State, workspace: &WorkspaceId, pane: PaneId) -> Option<
     conflict(state, &state.holders_of_pane(&pane))
 }
 
+/// No launch or replacement can proceed until the host accounts for
+/// the old process. A close can still take ownership and await its exit.
+fn process_block(state: &State, pane: PaneId) -> Option<Refusal> {
+    if state.sessions_down {
+        return Some(Refusal::SessionsDown);
+    }
+    super::launch::unconfirmed(state, pane).then_some(Refusal::Busy)
+}
+
 /// Why a wake of the pane by name would be refused now, if it would — past
 /// the barrier: the intent's own rules, so the page's offer of it and its
 /// answer cannot disagree.
@@ -584,11 +593,8 @@ pub fn wake_blocked(state: &State, workspace: &WorkspaceId, pane: PaneId) -> Opt
     if let Some(refusal) = pane_refusal(state, workspace, pane) {
         return Some(refusal);
     }
-    if state.sessions_down {
-        return Some(Refusal::SessionsDown);
-    }
-    if super::launch::unconfirmed(state, pane) {
-        return Some(Refusal::Busy);
+    if let Some(refusal) = process_block(state, pane) {
+        return Some(refusal);
     }
     // Joined: taken.
     if joined(state, pane).is_some() {
@@ -710,7 +716,7 @@ pub(super) fn suspend_block(state: &State, pane: PaneId, reach: Option<start::Ag
     if matches!(snapshot::team_phase(state, &world.team), Some(TeamPhase::Creating | TeamPhase::Failed)) {
         return Some(SuspendBlock::Provisioning);
     }
-    if !state.open() || state.sessions_down || super::launch::unconfirmed(state, pane) || pane_refusal(state, &world.workspace, pane).is_some() {
+    if !state.open() || process_block(state, pane).is_some() || pane_refusal(state, &world.workspace, pane).is_some() {
         return Some(SuspendBlock::Busy);
     }
     if state.ops.values().any(|op| matches!(&op.kind, Kind::Fork(fork) if fork.pane == pane && fork.stage != create::ForkStage::Finishing)) {
@@ -738,6 +744,9 @@ fn pause_refusal(state: &State, workspace: &WorkspaceId, pane: PaneId, kind: mod
     };
     if put_away(state, workspace) {
         return Some(Refusal::Archived);
+    }
+    if let Some(refusal) = process_block(state, pane) {
+        return Some(refusal);
     }
     if kind == model::Teardown::Suspend && row.suspended {
         return Some(if resume_of(state, pane).is_some() { Refusal::Busy } else { Refusal::NotFound });
