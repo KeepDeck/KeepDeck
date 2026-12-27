@@ -43,10 +43,8 @@ export interface RoleCatalogManager {
   subscribe(listener: () => void): () => void;
   /** A change as the person typed it. */
   change(change: ChangeForm): Promise<Asked>;
-  /** A role made as a command's arguments say it, asked by `asker` beside
-   * `held`: answered once a role made is in the catalog this page holds —
-   * so a reader asked next finds it — or the page was told the catalog
-   * stopped, or `TOLD_PATIENCE_MS` passed; it was made all the same. */
+  /** Answer a create or name collision once the page has caught up with
+   * the catalog, the catalog stopped, or `TOLD_PATIENCE_MS` passed. */
   create(asker: Asker, held: readonly Seat[], form: CommandForm): Promise<CommandAsked>;
   /** What a role made under `label` at `place` would come to, as the
    * catalog judges it now — asked before the save, which is judged again. */
@@ -70,21 +68,14 @@ export function createRoleCatalogManager(ports: RoleCatalogPorts): RoleCatalogMa
     for (const listener of [...listeners]) listener();
   }
 
-  /** Whether the catalog held has role `id` in it, or says it stopped —
-   * the last it will be told. */
-  function told(id: string): boolean {
-    return current !== null && (current.roles.some((role) => role.id === id) || current.problems.some((problem) => problem.kind === "catalogStopped"));
-  }
-
-  /** Until the catalog held has role `id`, says it stopped, or
-   * `TOLD_PATIENCE_MS` passed — looking at the one held first: the catalog
-   * travels apart from a create's answer, and may come first. */
-  function holding(id: string): Promise<void> {
-    if (told(id)) return Promise.resolve();
+  /** A snapshot can arrive before the reply, or skip over its revision. */
+  function holding(ready: (catalog: RoleCatalog) => boolean): Promise<void> {
+    const told = (): boolean => current !== null && (ready(current) || current.problems.some((problem) => problem.kind === "catalogStopped"));
+    if (told()) return Promise.resolve();
     return new Promise((resolve) => {
       let timer: ReturnType<typeof setTimeout> | undefined;
       const check = (): void => {
-        if (!told(id)) return;
+        if (!told()) return;
         listeners.delete(check);
         clearTimeout(timer);
         resolve();
@@ -120,7 +111,12 @@ export function createRoleCatalogManager(ports: RoleCatalogPorts): RoleCatalogMa
 
     async create(asker, held, form) {
       const answer = await ports.create(asker, held, form);
-      if (answer.kind === "asked" && answer.asked.kind === "done") await holding(answer.asked.id);
+      if (answer.kind === "asked") {
+        const { asked, revision } = answer;
+        if (revision !== undefined) await holding((catalog) => catalog.revision >= revision);
+        // Replies from older hosts name only the id.
+        else if (asked.kind === "done") await holding((catalog) => catalog.roles.some((role) => role.id === asked.id));
+      }
       return answer;
     },
 

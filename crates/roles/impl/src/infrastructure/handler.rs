@@ -11,7 +11,7 @@ use keepdeck_fsm_runtime::{supervised, within, Effects, Events};
 
 use super::PendingReplies;
 use crate::domain::file::FolderFault;
-use crate::domain::machine::{Effect, Event, RoleFolder, Write};
+use crate::domain::machine::{Effect, Event, RoleFolder, Write, WriteStatus};
 
 /// How long the boot read may take before it is counted as not had. Every
 /// reader of roles waits for the first catalog, so a folder that does not
@@ -74,8 +74,8 @@ impl Effects<Effect, Event> for Handler {
                 events.spawn(async move {
                     let result = supervised(move || {
                         Ok(match &write {
-                            Write::Put { id, content } => folder.put(id, content),
-                            Write::Delete { id } => folder.delete(id),
+                            Write::Put { id, content, mode } => folder.put(id, content, *mode),
+                            Write::Delete { id } => folder.delete(id).map(|()| WriteStatus::Applied),
                         })
                     })
                     .await;

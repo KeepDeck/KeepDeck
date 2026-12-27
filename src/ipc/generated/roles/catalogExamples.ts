@@ -4,6 +4,7 @@ import type { RoleCatalog } from "./RoleCatalog";
 
 /** The catalog with no role files: the built-ins, as the page receives them. */
 export const shipped: RoleCatalog = {
+  "revision": 0,
   "roles": [
     {
       "id": "lead",

@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Serialize;
 use ts_rs::TS;
 
-use super::{Ask, Caller, Change, Effect, Folder, Outcome, State, Writing};
+use super::{Ask, Caller, Change, Effect, Folder, Outcome, PutMode, State, Writing};
 use crate::domain::builtin::built_in;
 use crate::domain::catalog::{merge, own_role, pseudonym_of, Pseudonym};
 use crate::domain::check::{id_of, id_problem, label_fits, summary_fits, texts_problem, IdProblem, TextProblem};
@@ -70,7 +70,7 @@ pub enum Refusal {
 /// The write an ask that passed comes to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Write {
-    Put { id: String, content: String },
+    Put { id: String, content: String, mode: PutMode },
     Delete { id: String },
 }
 
@@ -86,7 +86,7 @@ impl Write {
     /// would find.
     pub(super) fn apply(&self, entries: &mut BTreeMap<String, Entry>) {
         match self {
-            Write::Put { id, content } => {
+            Write::Put { id, content, .. } => {
                 entries.insert(id.clone(), read_entry(content.as_bytes()));
             }
             Write::Delete { id } => {
@@ -113,7 +113,7 @@ pub(super) fn advance(state: &mut State, effects: &mut Vec<Effect>) {
         };
         match verdict {
             Verdict::Answer(outcome) => effects.push(Effect::Answer { request, outcome }),
-            Verdict::Write(write) => state.writing = Some(Writing { request, write, written: false }),
+            Verdict::Write(write) => state.writing = Some(Writing { request, write, status: None }),
         }
     }
 }
@@ -162,7 +162,7 @@ fn judge(entries: &BTreeMap<String, Entry>, caller: &Caller, change: &Change) ->
                     return Verdict::Answer(Err(Refusal::Power(refusal)));
                 }
             }
-            put(id, &texts, Some(shape))
+            put(id, &texts, Some(shape), PutMode::Create)
         }
         Change::Edit { id, texts, grants } => {
             let id = address(id);
@@ -185,7 +185,7 @@ fn judge(entries: &BTreeMap<String, Entry>, caller: &Caller, change: &Change) ->
             if let Some(refusal) = label_refusal(&texts.label) {
                 return Verdict::Answer(Err(refusal));
             }
-            put(id, &texts, shape.as_ref())
+            put(id, &texts, shape.as_ref(), PutMode::Edit)
         }
         Change::Remove { id } => {
             // As its name is spelled — the one way a file named by hand is
@@ -257,14 +257,14 @@ pub(super) fn name_role(entries: &BTreeMap<String, Entry>, label: &str, place: &
 /// could not be read back: texts that cannot brief anyone; or why it may
 /// not be written: a summary of more than one line. Its place is one the
 /// catalog resolves: a create's was named, an edit's is its file's.
-fn put(id: String, texts: &RoleTexts, shape: Option<&Shape>) -> Verdict {
+fn put(id: String, texts: &RoleTexts, shape: Option<&Shape>, mode: PutMode) -> Verdict {
     if let Some(problem) = texts_problem(texts) {
         return Verdict::Answer(Err(Refusal::BadTexts(problem)));
     }
     if !summary_fits(&texts.summary) {
         return Verdict::Answer(Err(Refusal::BadSummary));
     }
-    Verdict::Write(Write::Put { id, content: content_of(texts, shape) })
+    Verdict::Write(Write::Put { id, content: content_of(texts, shape), mode })
 }
 
 /// The name of a file in the folder under another spelling of `id` — one a

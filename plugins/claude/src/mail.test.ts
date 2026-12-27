@@ -180,12 +180,23 @@ describe("Claude role hooks", () => {
     expect(claudeRoleContext({ hook_event_name: "Stop", session_id: "s" })).toBeNull();
   });
 
-  it("drops the optional count at the limit and refuses an oversized role alone", () => {
+  it("drops the optional count at the limit and keeps oversized instructions intact for Claude's saved output", () => {
     const input = { event: { hook_event_name: "PostToolBatch" }, messages: [], waiting: 1, cliVersion: null };
     const role = "🌿".repeat(5000);
     const answer = present(renderClaudeMail({ ...input, role }), "exactly at the limit");
     expect(JSON.parse(answer).hookSpecificOutput.additionalContext).toBe(role);
-    expect(renderClaudeMail({ ...input, role: role + "x" })).toBeNull();
+    expect(JSON.parse(answer).systemMessage).toBeUndefined();
+    const oversized = role + "x";
+    for (const hook_event_name of ["SessionStart", "UserPromptSubmit", "PostToolBatch"]) {
+      const request = { ...input, event: { hook_event_name }, role: oversized };
+      expect(renderClaudeMail({ ...request, messages: MESSAGES })).toBeNull();
+      const reply = JSON.parse(present(renderClaudeMail(request), "role alone"));
+      expect(reply.systemMessage).toContain("KeepDeck");
+      expect(reply.hookSpecificOutput.hookEventName).toBe(hook_event_name);
+      const context: string = reply.hookSpecificOutput.additionalContext;
+      expect(context.slice(0, 2000)).toMatch(/read.*file/i);
+      expect(context.endsWith(oversized)).toBe(true);
+    }
   });
 
   it("keeps the role before mail and refuses a combined answer that would spill to disk", () => {

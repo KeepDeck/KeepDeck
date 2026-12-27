@@ -137,7 +137,7 @@ describe("roleCatalogWords", () => {
 
   it("says the label grammar the same under the field and in a refusal", () => {
     const grammar = roleRefusalWords({ kind: "badLabel" });
-    expect(grammar).toBe("a label is written in Latin letters, digits, spaces and hyphens");
+    expect(grammar).toContain("A–Z");
     expect(NEW_ROLE_LABEL_HINT).toContain(grammar);
   });
 

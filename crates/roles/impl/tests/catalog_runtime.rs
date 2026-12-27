@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use keepdeck_roles::domain::catalog::{Fingerprint, Problem};
 use keepdeck_roles::domain::file::{content_of, FolderFault, RoleFile};
-use keepdeck_roles::domain::machine::{Caller, ChangeForm, CommandForm, FormFault, Refusal, RoleCatalog, RoleFolder};
+use keepdeck_roles::domain::machine::{Caller, ChangeForm, CommandForm, FormFault, PutMode, Refusal, RoleCatalog, RoleFolder, WriteStatus};
 use keepdeck_roles::domain::role::{Capability, DeclaredStanding, Place, PowerRefusal, RoleTexts, Shape};
 use keepdeck_roles::domain::roster::{self, Seat};
 use keepdeck_roles::infrastructure::handler::LOAD_LIMIT;
@@ -71,15 +71,18 @@ impl RoleFolder for Fake {
         Ok(self.files.lock().unwrap().clone())
     }
 
-    fn put(&self, id: &str, content: &str) -> Result<(), String> {
+    fn put(&self, id: &str, content: &str, mode: PutMode) -> Result<WriteStatus, String> {
         self.heard(Call::Put(id.into()));
         if self.refuses.lock().unwrap().as_ref() == Some(&Call::Put(id.into())) {
             return Err("disk full".into());
         }
         let mut files = self.files.lock().unwrap();
+        if mode == PutMode::Create && files.iter().any(|file| file.id == id) {
+            return Ok(WriteStatus::AlreadyExists);
+        }
         files.retain(|file| file.id != id);
         files.push(RoleFile { id: id.into(), bytes: content.as_bytes().to_vec() });
-        Ok(())
+        Ok(WriteStatus::Applied)
     }
 
     fn delete(&self, id: &str) -> Result<(), String> {
@@ -270,7 +273,8 @@ fn command(label: &str, implements: Option<&str>, standing: Option<&str>, grants
     CommandForm {
         label: label.into(),
         summary: "reads deeply".into(),
-        charter: "You READ.".into(),
+        core: Some("You READ.".into()),
+        charter: String::new(),
         implements: implements.map(str::to_string),
         standing: standing.map(str::to_string),
         repeatable: None,
@@ -292,13 +296,24 @@ async fn a_command_s_create_is_read_before_it_is_asked_then_judged_as_its_caller
     // A form that reads is asked as its caller: a working role makes none.
     let worker = Caller::Agent { seat: Seat::at("impl-1"), held: Vec::new() };
     let refused = Asked::Refused { refusal: Refusal::Power(PowerRefusal::MayNot { power: Capability::CreateRoles }) };
-    assert_eq!(catalog.create(worker, command("Deep Reviewer", Some("reviewer"), None, None)).await, CommandAsked::Asked { asked: refused });
+    assert_eq!(catalog.create(worker, command("Deep Reviewer", Some("reviewer"), None, None)).await, CommandAsked::Asked { asked: refused, revision: None });
     // A lead makes it, at the pseudonym it implements, granting what it names.
-    let made = catalog.create(lead, command("Deep Reviewer", Some("reviewer"), None, Some("manageBoard"))).await;
-    assert_eq!(made, CommandAsked::Asked { asked: done("deep-reviewer") });
+    let form = command("Deep Reviewer", Some("reviewer"), None, Some("manageBoard"));
+    let made = catalog.create(lead.clone(), form.clone()).await;
+    assert_eq!(made, CommandAsked::Asked { asked: done("deep-reviewer"), revision: Some(1) });
     let shown = told_until(&mut told, |catalog| catalog.roles.iter().any(|role| role.id == "deep-reviewer")).await;
+    assert_eq!(shown.revision, 1);
     let role = shown.roles.iter().find(|role| role.id == "deep-reviewer").unwrap();
+    assert_eq!(role.texts.charter, ["You READ."]);
+    assert_eq!(role.texts.core_lines, 1);
     assert_eq!((role.pseudonym.as_str(), role.grants.iter().collect::<Vec<_>>()), ("reviewer", vec![Capability::ManageBoard]));
+
+    // Reusing the id and even the exact contents still needs a newer snapshot.
+    assert_eq!(catalog.ask(Caller::Person, ChangeForm::Remove { id: role.id.clone() }).await, done(&role.id));
+    let remade = catalog.create(lead, form).await;
+    assert_eq!(remade, CommandAsked::Asked { asked: done(&role.id), revision: Some(3) });
+    let again = told_until(&mut told, |catalog| catalog.roles == shown.roles && catalog.revision > shown.revision).await;
+    assert_eq!(again.revision, 3);
 }
 
 #[tokio::test(start_paused = true)]
@@ -366,7 +381,7 @@ async fn a_catalog_the_page_is_told_no_more_takes_no_change() {
     // the arguments', said all the same; a form that reads is not sent.
     let both = catalog.create(agent.clone(), command("Zeta", Some("reviewer"), Some("peer"), None)).await;
     assert_eq!(both, CommandAsked::BadForm { fault: FormFault::BothPlaces });
-    assert_eq!(catalog.create(agent, command("Zeta", None, None, None)).await, CommandAsked::Asked { asked: Asked::NotSent });
+    assert_eq!(catalog.create(agent, command("Zeta", None, None, None)).await, CommandAsked::Asked { asked: Asked::NotSent, revision: None });
     assert_eq!(drained(&mut heard), [Call::Read, Call::Put("docs".into()), Call::Read], "nothing is written past it");
 }
 
@@ -377,6 +392,26 @@ async fn a_page_that_subscribes_after_the_read_is_told_the_catalog_at_once() {
     assert_eq!(catalog.ask(Caller::Person, ChangeForm::Remove { id: "nothing".into() }).await, done("nothing"));
     let told = subscribed(&catalog);
     assert!(told.borrow().as_ref().is_some_and(|catalog| catalog.writable));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_create_preserves_and_reads_a_role_file_added_after_the_catalog_loaded() {
+    for name in ["docs.json", "docs.JSON"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let catalog = Catalog::start_at(tmp.path());
+        let mut told = subscribed(&catalog);
+        told_until(&mut told, |_| true).await;
+
+        let path = tmp.path().join(name);
+        let original = r#"{"label":"Docs","summary":"reviews docs","charter":["Review the docs."]}"#;
+        std::fs::write(&path, original).unwrap();
+        let lead = Caller::Agent { seat: Seat::at("lead"), held: Vec::new() };
+        let answer = catalog.create(lead, command("Docs", None, None, None)).await;
+        assert_eq!(std::fs::read_to_string(path).unwrap(), original);
+        assert_eq!(answer, CommandAsked::Asked { asked: Asked::Refused { refusal: Refusal::Taken }, revision: Some(1) });
+        let visible = catalog.judge(|roles| roles.iter().any(|role| role.id == "docs" && role.texts.summary == "reviews docs")).await;
+        assert!(visible.verdict, "{name} must be visible when the refusal arrives");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -5,8 +5,8 @@
  * command takes its arguments. Where its holders sit is a built-in's
  * pseudonym to implement, or a standing and a numbering of its own, each
  * as the default when not said; its powers are their names as a role file
- * spells them, comma separated, none when not said. Its charter is one
- * text, all of it details. Read into a create by [`CommandForm::create`] —
- * before anything is judged.
+ * spells them, comma separated, none when not said. The optional `core`
+ * comes first. The required `charter` holds the remaining details, or the
+ * whole text for callers that omit `core`.
  */
-export type CommandForm = { label: string, summary: string, charter: string, implements: string | null, standing: string | null, repeatable: boolean | null, grants: string | null, };
+export type CommandForm = { label: string, summary: string, core: string | null, charter: string, implements: string | null, standing: string | null, repeatable: boolean | null, grants: string | null, };
