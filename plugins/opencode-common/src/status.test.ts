@@ -4,7 +4,7 @@ import { attributeOpencodeEvent, normalizeOpencodeStatus } from "./status";
 /** One bus event as the reporter forwards it: type and properties, verbatim. */
 const wrap = (type: string, properties: Record<string, unknown> = {}) => ({
   agent: "opencode",
-  event: { type, properties },
+  event: { type, properties: { sessionID: "ses_root", ...properties } },
 });
 
 /** A finished assistant message, optionally carrying an error name. */
@@ -82,6 +82,22 @@ describe("normalizeOpencodeStatus", () => {
           500,
         ),
       ).toBeNull();
+    });
+
+    it("keeps a numeric request status and ignores process-wide and foreign errors", () => {
+      const start = normalizeOpencodeStatus(wrap("session.status", { status: "busy" }), 100, { conversation: "ses_root" });
+      if (start?.kind !== "status-reduction") throw new Error("Missing session");
+      const failure = (statusCode: unknown, sessionID?: string) => normalizeOpencodeStatus(wrap("session.error", {
+        sessionID, error: { name: "APIError", data: { statusCode, message: "usage_limit_exceeded" } },
+      }), 500, { conversation: "ses_root", state: start.state });
+      expect(failure(429)).toMatchObject({ diagnostic: "unmatched-failure", events: [] });
+      expect(failure(429, "other")).toMatchObject({ diagnostic: "unmatched-failure", events: [] });
+      expect(failure(429, "ses_root")).toEqual({
+        kind: "turn-failed", at: 500, error: "APIError", detail: "usage_limit_exceeded", httpStatus: 429,
+      });
+      for (const status of ["429", undefined, 429.5, 600]) {
+        expect(failure(status, "ses_root")).not.toHaveProperty("httpStatus");
+      }
     });
 
     it("fails the turn on a real breakdown, carrying the name and the prose", () => {
@@ -242,6 +258,17 @@ describe("normalizeOpencodeStatus on opencode 2.x", () => {
       .toEqual({ kind: "turn-end", at: 2 });
   });
 
+  it("requires a matching execution start when the host verifies the conversation", () => {
+    const conversation = "ses_root";
+    const failure = wrap("session.execution.failed", { error: { type: "provider_error", message: "429" } });
+    expect(normalizeOpencodeStatus(failure, 1, { conversation }))
+      .toMatchObject({ diagnostic: "unmatched-failure", events: [] });
+    const start = normalizeOpencodeStatus(wrap("session.execution.started"), 2, { conversation });
+    if (start?.kind !== "status-reduction") throw new Error("Missing execution");
+    expect(normalizeOpencodeStatus(failure, 3, { conversation, state: start.state }))
+      .toEqual({ kind: "turn-failed", at: 3, error: "provider_error", detail: "429" });
+  });
+
   it("reads a failure from its structured error", () => {
     expect(
       normalizeOpencodeStatus(
@@ -250,7 +277,7 @@ describe("normalizeOpencodeStatus on opencode 2.x", () => {
         }),
         3,
       ),
-    ).toMatchObject({ kind: "turn-failed", at: 3 });
+    ).toMatchObject({ kind: "turn-failed", at: 3, error: "provider_error" });
   });
 
   it("reads an interrupt as one, unless a newer prompt superseded the turn", () => {
