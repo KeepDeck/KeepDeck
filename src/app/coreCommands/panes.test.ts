@@ -115,6 +115,25 @@ describe("agent.focus / agent.close / pane.write", () => {
     });
   });
 
+  it("defaults agent.restart to resume and never retries a refusal as fresh", async () => {
+    const { registry, restartAgent } = setup([twoPanes()]);
+    restartAgent.mockResolvedValueOnce({ kind: "refused", refusal: { kind: "agentUnavailable" } });
+    expect(await registry.execute("agent.restart", { agent: "reviewer" }, FROM_AGENT)).toMatchObject({
+      ok: false, error: { message: expect.stringContaining("cannot resume") },
+    });
+    expect(restartAgent).toHaveBeenCalledExactlyOnceWith("ws-1", "p2", "resume");
+    expect(await registry.execute("agent.restart", { agent: "reviewer", mode: "fresh" }, FROM_AGENT)).toEqual({
+      ok: true, value: { workspaceId: "ws-1", paneId: "p2" },
+    });
+    expect(restartAgent).toHaveBeenLastCalledWith("ws-1", "p2", "fresh");
+  });
+
+  it.each(["", "new", "resum"])("rejects restart mode %j before acting", async (mode) => {
+    const { registry, restartAgent } = setup([twoPanes()]);
+    expect((await registry.execute("agent.restart", { agent: "reviewer", mode }, FROM_AGENT)).ok).toBe(false);
+    expect(restartAgent).not.toHaveBeenCalled();
+  });
+
   it("suspends the addressed pane without the confirm dialog", async () => {
     const { registry, suspendAgent, requestCloseAgent } = setup([twoPanes()]);
     const result = await registry.execute("agent.suspend", { agent: "reviewer" }, PERSON);
@@ -191,7 +210,7 @@ describe("agent.focus / agent.close / pane.write", () => {
         panes: [{ id: "p9", agentType: "claude", idle: { reason: "suspended", at: "2026-11-16T00:00:00.000Z" } }],
       }),
     ]);
-    for (const id of ["agent.resume", "agent.stop", "agent.suspend", "agent.close", "agent.focus"]) {
+    for (const id of ["agent.resume", "agent.stop", "agent.restart", "agent.suspend", "agent.close", "agent.focus"]) {
       const result = await registry.execute(id, { workspace: "old", agent: "p9" }, PERSON);
       expect(result, id).toEqual({ ok: false, error: { code: "failed", message: workspaceArchivedMessage({ name: "old" }) } });
     }

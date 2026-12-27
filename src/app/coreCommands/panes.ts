@@ -2,7 +2,7 @@ import type { ArgSpec, CommandRegistry, CommandSource } from "../../domain/comma
 import { paneDisplayTitle, teamOfPane } from "../../domain/deck";
 import { commandAsker } from "../asker";
 import { typeIntoPane } from "../typeIntoPane";
-import { agentIntentOutcomeText, refusalText } from "../../presentation/lifecycleWords";
+import { agentIntentOutcomeText, refusalText, restartOutcomeText } from "../../presentation/lifecycleWords";
 import { resumeOutcomeText } from "../../presentation/resumeWords";
 import { personAsked } from "../../presentation/stage/landing";
 import { suspendResultText } from "../../presentation/suspendWords";
@@ -17,7 +17,7 @@ import { targetPane, targetWorkspace } from "./targets";
  */
 export function registerPaneCommands(
   registry: CommandRegistry,
-  deps: Pick<CoreCommandDeps, "deck" | "agents" | "showPane" | "revealPane" | "requestCloseAgent" | "stopAgent" | "suspendAgent" | "resumeAgent" | "reachOf">,
+  deps: Pick<CoreCommandDeps, "deck" | "agents" | "showPane" | "revealPane" | "requestCloseAgent" | "stopAgent" | "restartAgent" | "suspendAgent" | "resumeAgent" | "reachOf">,
 ): (() => void)[] {
   /** A pane brought in front of the person as its caller asks: the
    * person's call — through a plugin, the voice — shows it, as a tray chip
@@ -110,6 +110,27 @@ export function registerPaneCommands(
         const label = paneDisplayTitle(pane, ws.panes.indexOf(pane), agents);
         const refused = agentIntentOutcomeText(await deps.stopAgent(ws, pane.id), label);
         if (refused !== null) throw new Error(refused);
+        return { workspaceId: ws.id, paneId: pane.id };
+      },
+    }),
+    registry.register({
+      id: "agent.restart",
+      title: "Restart an agent in its current conversation or explicitly start a new session",
+      args: [...paneArgs, {
+        name: "mode",
+        type: "string",
+        description: 'Use "resume" (default) to keep the current conversation or "fresh" to start a new session',
+      }],
+      run: async (args) => {
+        const mode = args.mode === undefined ? "resume" : requiredStr(args, "mode");
+        if (mode !== "resume" && mode !== "fresh") throw new Error('Expected mode "resume" or "fresh".');
+        const deck = deps.deck();
+        const agents = deps.agents();
+        const ws = targetWorkspace(deck, str(args, "workspace"));
+        const pane = targetPane(deck, agents, ws, str(args, "agent"));
+        const label = paneDisplayTitle(pane, ws.panes.indexOf(pane), agents);
+        const refused = restartOutcomeText(await deps.restartAgent(ws.id, pane.id, mode), mode);
+        if (refused !== null) throw new Error(`${label} — ${refused}`);
         return { workspaceId: ws.id, paneId: pane.id };
       },
     }),

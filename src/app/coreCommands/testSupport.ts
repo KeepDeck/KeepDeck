@@ -193,6 +193,7 @@ export function setup(workspaces: Workspace[]) {
     async (_wsId: string, _teamId: string): Promise<IntentOutcome> => ({ kind: "accepted", op: 0, minted: { workspace: null, team: null, panes: [] } }),
   );
   const stopAgent = vi.fn(async (_ws: Pick<Workspace, "id" | "instance">, _paneId: string): Promise<IntentOutcome> => accepted({}));
+  const restartAgent = vi.fn<CoreCommandDeps["restartAgent"]>(async () => accepted({}));
   const suspendAgent = vi.fn(async (_wsId: string, _paneId: string): Promise<SuspendResult> => ({ kind: "suspending" }));
   const resumeAgent = vi.fn(async (_wsId: string, _paneId: string): Promise<ResumeOutcome> => ({ kind: "resuming" }));
   const lifetime = (ref: CreatePaneRequest["workspace"]) =>
@@ -307,6 +308,7 @@ export function setup(workspaces: Workspace[]) {
     revealPane,
     requestCloseAgent,
     stopAgent,
+    restartAgent,
     suspendAgent,
     resumeAgent,
     updateWorkspace,
@@ -337,6 +339,7 @@ export function setup(workspaces: Workspace[]) {
     revealPane,
     requestCloseAgent,
     stopAgent,
+    restartAgent,
     suspendAgent,
     resumeAgent,
     updateWorkspace,

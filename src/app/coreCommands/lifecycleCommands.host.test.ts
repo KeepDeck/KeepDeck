@@ -661,6 +661,24 @@ describe("the agents' lifecycle commands, on the host", () => {
     expect(await d.upAndBound(paneId)).toBe(session);
   });
 
+  it("agent.restart resumes the addressed conversation unless fresh is explicit", async () => {
+    const d = await open();
+    const { ws, paneId, session } = await d.agentUp();
+    const ask = await driver(d);
+    const target = { workspace: ws.id, agent: paneId };
+    await d.restartReady(paneId);
+    const selected = d.runtime.orchestrator.getView().paneActions[paneId]?.restart;
+    expect(answered(await ask("agent.restart", target))).toEqual({ workspaceId: ws.id, paneId });
+    expect(d.intents()).toContainEqual({ kind: "restart", workspace: ws.id, pane: paneId, mode: "resume", target: selected });
+    await until("the resumed agent runs", () => d.slot(paneId) === "live" && d.launches(paneId).length === 2);
+    expect(await d.upAndBound(paneId)).toBe(session);
+    await d.restartReady(paneId);
+    answered(await ask("agent.restart", { ...target, mode: "fresh" }));
+    await until("the new session runs", () => d.slot(paneId) === "live" && d.launches(paneId).length === 3);
+    expect(await d.upAndBound(paneId)).not.toBe(session);
+    expect(d.launches(paneId)[2]?.args).not.toContain("--resume");
+  });
+
   it("agent.suspend stops the agent and keeps its pane; agent.resume brings the same conversation back", async () => {
     const d = await open();
     const { ws, paneId, session } = await d.agentUp();

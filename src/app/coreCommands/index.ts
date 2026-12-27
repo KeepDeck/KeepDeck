@@ -66,6 +66,7 @@ export interface CoreCommandDeps {
   /** Stop an agent, keeping its pane — the same flow as ⇧⌘W. Resolves to
    * whether it is being suspended, or why not. */
   stopAgent(workspace: WorkspaceRef, paneId: string): Promise<IntentOutcome>;
+  restartAgent: AgentOrchestrator["restart"];
   suspendAgent(wsId: string, paneId: string): Promise<SuspendResult>;
   /** Ask for a stopped agent back — the same gesture as its card's Resume,
    * reporting what it did. */

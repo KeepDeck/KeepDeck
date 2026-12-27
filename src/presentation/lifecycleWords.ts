@@ -7,6 +7,7 @@
  * neighbour that merely sounds close.
  */
 import { TEAM_FULL_MESSAGE } from "../domain/deck";
+import type { AgentRestartMode } from "../domain/agents";
 import { ownerRefusalOf, type IntentOutcome, type NoAnswer, type OwnerRefusal, type Refusal, type Standing } from "../domain/lifecycle";
 import { sessionHeldText } from "./resumeWords";
 import { roleRefusalWords } from "./rosterWords";
@@ -106,6 +107,22 @@ export function intentOutcomeText(outcome: IntentOutcome): string | null {
     case "unanswered":
       return noAnswerText(outcome.reply);
   }
+}
+
+export function restartOutcomeText(outcome: IntentOutcome, mode: AgentRestartMode): string | null {
+  if (outcome.kind === "refused") {
+    switch (outcome.refusal.kind) {
+      case "agentUnavailable":
+        return mode === "resume"
+          ? "This agent cannot resume the selected conversation."
+          : "This agent is unavailable to start a new session.";
+      case "changed":
+        return "The agent or conversation changed. Check the pane before trying again.";
+      case "provisioning":
+        return "KeepDeck couldn’t verify the team folder. Check that the folder exists and is accessible.";
+    }
+  }
+  return intentOutcomeText(outcome);
 }
 
 export function agentIntentOutcomeText(outcome: IntentOutcome, label: string): string | null {

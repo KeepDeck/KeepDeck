@@ -44,6 +44,7 @@ function dependencies() {
   const accepted: IntentOutcome = { kind: "accepted", op: 1, minted: { workspace: null, team: "team-1", panes: [] } };
   const orchestrator = {
     stop: vi.fn<ApplicationOrchestrator["stop"]>(),
+    restart: vi.fn<ApplicationOrchestrator["restart"]>(),
     suspend: vi.fn<ApplicationOrchestrator["suspend"]>(async () => ({ kind: "suspending" })),
     resume: vi.fn<ApplicationOrchestrator["resume"]>(async () => ({ kind: "resuming" })),
     resumeTeam: vi.fn<ApplicationOrchestrator["resumeTeam"]>(async () => []),
