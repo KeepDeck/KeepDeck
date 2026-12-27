@@ -632,11 +632,7 @@ fn plan_steps(state: &mut State, id: OpId) {
     let mut forget = Vec::new();
     match strategy.forget {
         Forget::Nothing => {}
-        Forget::PaneMail => {
-            forget.extend(teardown.panes.iter().map(|&pane| Cmd::ForgetPaneMail { workspace: workspace.clone(), pane }));
-        }
-        Forget::Team => {
-            forget.extend(teardown.teams.iter().map(|team| Cmd::DeleteTeamTasks { workspace: workspace.clone(), team: team.clone() }));
+        Forget::PaneMail | Forget::Team => {
             forget.extend(teardown.panes.iter().map(|&pane| Cmd::ForgetPaneMail { workspace: workspace.clone(), pane }));
         }
         Forget::Workspace => {

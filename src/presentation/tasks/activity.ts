@@ -63,6 +63,7 @@ export interface Run<E extends Entry> {
 export interface ChangeNames {
   /** An attached artifact's title, or its slug when nothing knows it. */
   artifact(slug: string): string;
+  team?(id: string): string;
 }
 
 /** The text of the brief's version `v`; undefined for one not kept. */
@@ -94,13 +95,13 @@ export function foldRuns<E extends Entry>(entries: readonly E[]): (E | Run<E>)[]
  * around them, whether this build knows their values or not. */
 function standsAlone(change: Change): boolean {
   const kind = change.kind === "unread" ? change.field : change.kind;
-  return kind === "status" || kind === "transferred";
+  return kind === "status" || kind === "transferred" || kind === "team";
 }
 
 /** The lines of `task`'s activity. A task made as a copy begins its log with
  * the mark of it, at the moment it was made: one act, one line. */
 export function activityLines(
-  task: Pick<TaskHead, "author" | "created">,
+  task: Pick<TaskHead, "author" | "authorTeamId" | "created">,
   log: readonly LogChange[],
   names: ChangeNames,
   briefText: BriefText,
@@ -112,7 +113,7 @@ export function activityLines(
   const entries = [
     {
       key: "created",
-      who: shownName(task.author, person),
+      who: shownName(task.author, person, task.authorTeamId && (names.team?.(task.authorTeamId) ?? task.authorTeamId)),
       text: first === null ? "created the task" : `created it as a copy of ${first.id}`,
       at: task.created,
       brief: null,
@@ -120,7 +121,7 @@ export function activityLines(
     },
     ...(first === null ? log : log.slice(1)).map((entry) => ({
       key: keyOf(entry),
-      who: authorName(entry.by),
+      who: authorName(entry.by, names.team),
       text: entryWords(entry, names),
       at: entry.at,
       brief: briefEditOf(entry.change, briefText),
@@ -193,6 +194,11 @@ export function changeWords(change: Change, names: ChangeNames): string {
       return `copied it from ${change.id}`;
     case "copiedTo":
       return `copied it to ${change.id}`;
+    case "team": {
+      const team = (id: string) => names.team?.(id) ?? id;
+      if (change.now === null) return change.was === null ? "returned it to the project" : `returned it from ${team(change.was)} to the project`;
+      return change.was === null ? `assigned it to ${team(change.now)}` : `reassigned it from ${team(change.was)} to ${team(change.now)}`;
+    }
     case "transferred":
       return `moved it from ${change.from} to ${change.to}`;
     case "unread":

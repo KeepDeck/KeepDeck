@@ -72,7 +72,7 @@ The [API revision history](../../packages/plugin-api/src/manifest/version.ts) an
 
 The sample checks that the server refuses an anonymous request and accepts the authenticated client. It compares all `tools/list` names with a direct terminal while the task board is enabled. All six built-in roles see the same catalog and the same server PID across two teams. The server survives intermediate closes and exits after the final pane closes.
 
-The lead can assign a task to the lead. Implementer, reviewer, tester and analyst can assign to themselves and are denied assignment to the lead. A peer can set a high priority on its own team's board after the other team's lead closes. These checks exercise representative commands through the real MCP socket. They do not execute every tool or cover custom roles.
+The lead can assign a task to the lead. Implementer, reviewer, tester and analyst can assign to themselves and are denied assignment to the lead. A peer can set a high priority for work assigned to its team on the project board after the other team's lead closes. These checks exercise representative commands through the real MCP socket. They do not execute every tool or cover custom roles.
 
 Run the sample with `pnpm test:host integration/sharedPlugin.host.test.ts`. It uses temporary profiles, Node and the host harness. It needs no agent installation, account or model.
 

@@ -61,7 +61,7 @@ async fn run(root: &Path, name: &str, at: i64, ops: &[(&str, Value)]) {
     let hub = Arc::new(Hub::default());
     hub.subscribe(Arc::new(Page));
     let teams = BTreeSet::from(["team-1".to_string(), "team-2".to_string()]);
-    let teams = Teams(watch::Sender::new(WorkspaceFacts { teams: Some(teams), forgotten: false }));
+    let teams = Teams(watch::Sender::new(WorkspaceFacts { teams: Some(teams), leaving: BTreeSet::new(), forgotten: false }));
     let registry = Registry::new(Base::new(root, Arc::new(Run(Mutex::new(Some(open))))), name, Arc::new(Open), hub, Arc::new(teams));
     registry.enable().await.unwrap();
     for ws in ["ws-1", "ws-2"] {
@@ -77,7 +77,7 @@ async fn run(root: &Path, name: &str, at: i64, ops: &[(&str, Value)]) {
 }
 
 fn change(id: &str, change: Value) -> Value {
-    json!({ "kind": "change", "id": id, "changes": [change] })
+    json!({ "kind": "change", "id": id, "expectedAssignmentV": 0, "changes": [change] })
 }
 
 fn create(uid: &str, rest: Value) -> Value {
@@ -114,7 +114,7 @@ async fn seeded(root: &Path) {
     let mut conn = SqliteConnection::establish(&root.join("tasks.db").to_string_lossy()).unwrap();
     conn.batch_execute(
         "UPDATE tasks SET kind = 'epic' WHERE uid = 'goal';
-         INSERT INTO relations VALUES ('blocks', 'under', 'other', 1000, NULL);
+         INSERT INTO relations (kind, from_uid, to_uid, at) VALUES ('blocks', 'under', 'other', 1000);
          INSERT INTO task_keys VALUES ('gone', 'task-9', 'other', 0);",
     )
     .unwrap();
@@ -250,32 +250,7 @@ async fn a_start_under_parents_not_begun_writes_the_task_and_its_parents_and_the
 }
 
 #[tokio::test]
-async fn a_linked_task_handed_over_writes_the_ones_that_move_and_the_one_that_loses_a_link() {
-    let op = json!({
-        "kind": "transfer",
-        "id": "task-1",
-        "teams": { "from": { "id": "team-1", "name": "one" }, "to": { "id": "team-2", "name": "two" } },
-        "agreed": { "blockers": [{ "member": "task-4", "other": "task-5" }], "dependants": [{ "member": "task-3", "other": "task-6" }] },
-    });
-    // `alone`, which only held one of them, is written nothing; the link of
-    // `beside` to `step`, which go together, stays. `later` was not worked
-    // on: when it was last updated stays too.
-    assert_eq!(
-        written_by(op).await,
-        [
-            "relations blocks alone beside: gone",
-            "relations blocks step later: gone",
-            "task_log beside blockedBy: new",
-            "task_log beside transferred: new",
-            "task_log goal transferred: new",
-            "task_log later blockedBy: new",
-            "task_log stage transferred: new",
-            "task_log step transferred: new",
-            "tasks beside: rev team_id updated",
-            "tasks goal: rev team_id updated",
-            "tasks later: rev",
-            "tasks stage: rev team_id updated",
-            "tasks step: rev team_id updated",
-        ]
-    );
+async fn reassigning_a_linked_task_keeps_its_parent_and_dependencies_in_place() {
+    let op = json!({ "kind": "reassignTeam", "id": "task-4", "to": "team-2", "expectedAssignmentV": 0 });
+    assert_eq!(written_by(op).await, ["task_log beside team: new", "tasks beside: assignment_v rev team_id updated"]);
 }

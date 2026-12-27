@@ -56,6 +56,8 @@ export function createTerminalWindow(deps: TerminalWindowDeps): TerminalWindow {
   const answer = new Promise<Claim | null>((resolve) => (answered = resolve));
   const listeners = new Set<(fact: TerminalFact) => void>();
   let sentHistory: number | null = null;
+  let sendingHistory = false;
+  let historyChanged = false;
   let stopHistory: () => void = () => {};
 
   function hear(fact: TerminalFact): void {
@@ -71,9 +73,27 @@ export function createTerminalWindow(deps: TerminalWindowDeps): TerminalWindow {
 
   function sendHistory(): void {
     const rows = deps.scrollback.current();
-    if (disposed || rows === null || rows === sentHistory) return;
-    sentHistory = rows;
-    deps.history(rows).catch((thrown: unknown) => log.warn("web:terminal", `history: ${errorMessage(thrown)}`));
+    if (disposed) return;
+    if (sendingHistory) {
+      historyChanged = true;
+      return;
+    }
+    if (rows === null || rows === sentHistory) return;
+    sendingHistory = true;
+    historyChanged = false;
+    void deps.history(rows).then(
+      () => finishHistory(rows),
+      (thrown: unknown) => {
+        log.warn("web:terminal", `history: ${errorMessage(thrown)}`);
+        finishHistory(null);
+      },
+    );
+  }
+
+  function finishHistory(confirmed: number | null): void {
+    sentHistory = confirmed;
+    sendingHistory = false;
+    if (historyChanged) sendHistory();
   }
 
   async function claimOnce(): Promise<Claim | null> {

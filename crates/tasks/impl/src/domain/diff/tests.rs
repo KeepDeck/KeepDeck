@@ -92,13 +92,14 @@ fn a_new_task_is_written_whole_with_its_key() {
 }
 
 #[test]
-fn the_tasks_a_disbanded_team_took_with_it_are_removed() {
-    let mixed = board(vec![task("task-1"), Task { team_id: "team-2".into(), ..task("task-2") }], vec![]);
+fn only_the_released_task_is_written_on_disband() {
+    let mixed = board(vec![task("task-1"), Task { team_id: Some("team-2".into()), ..task("task-2") }], vec![]);
     let mut kept = mixed.clone();
-    kept.keep_teams(&BTreeSet::from(["team-1"]));
+    kept.reconcile_assignments(&BTreeSet::from(["team-1"]), 3_000);
     let diff = board_diff(&mixed, &kept).unwrap().unwrap();
-    assert_eq!(diff.removed, ["uid-task-2"]);
-    assert!(diff.tasks.is_empty());
+    assert!(diff.removed.is_empty());
+    assert_eq!(uids(&diff), ["uid-task-2"]);
+    assert_eq!(diff.tasks[0].task.team_id, None);
 }
 
 #[test]
@@ -126,6 +127,10 @@ fn a_link_put_back_with_new_metadata_is_written_and_one_taken_away_is_removed() 
 
 #[test]
 fn a_link_whose_time_alone_or_author_alone_changed_is_written() {
+    let original = linked(100, "lead");
+    let new_author = TaskRelation { by_team_id: Some("other-team".into()), ..original.relations()[0].clone() };
+    let changed = Board::new(original.next_id(), original.tasks().to_vec(), vec![new_author]);
+    assert_eq!(board_diff(&original, &changed).unwrap().unwrap().relations_put, changed.relations());
     assert_eq!(board_diff(&linked(100, "lead"), &linked(500, "lead")).unwrap().unwrap().relations_put[0].at, 500);
     assert_eq!(board_diff(&linked(100, "lead"), &linked(100, "user")).unwrap().unwrap().relations_put[0].by.as_deref(), Some("user"));
 }

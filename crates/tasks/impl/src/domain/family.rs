@@ -1,5 +1,5 @@
 //! A parent's family: the tasks under a task, at any depth, and the rules
-//! that keep it whole — a task stands under one of its own team, open work
+//! that keep it whole — a task stands under a project task, open work
 //! only under an open parent, and no loop runs through a parent's close: none
 //! stands under its own descendant. Each of these asks of the direct link
 //! alone, and so holds at every depth. And a parent is under way while work
@@ -12,24 +12,23 @@ use std::sync::Arc;
 
 use super::board::{keys, Board};
 use super::change::{entry, logged};
-use super::model::{Task, TaskField, TaskStatus};
+use super::model::{Actor, Task, TaskField, TaskStatus};
 use super::offer::Offer;
 use super::order::Order;
 use super::refusal::TaskRefusal;
 
-/// What the family rule reads of a task to put under a parent: its team and
+/// What the family rule reads of a task to put under a parent: its
 /// status, and its uid once it is on the board — a task being made has
 /// none yet.
 #[derive(Clone, Copy, Debug)]
 pub struct Joining<'a> {
-    pub team_id: &'a str,
     pub status: TaskStatus,
     pub uid: Option<&'a str>,
 }
 
 impl<'a> From<&'a Task> for Joining<'a> {
     fn from(task: &'a Task) -> Joining<'a> {
-        Joining { team_id: &task.team_id, status: task.status, uid: Some(&task.uid) }
+        Joining { status: task.status, uid: Some(&task.uid) }
     }
 }
 
@@ -55,7 +54,7 @@ impl Board {
 
 /// What is wrong with putting `task` under the task `id`, or nothing — the
 /// rule the create, the `parent` change and every picker ask. The parent is on
-/// the board, of the task's team; open work enters no closed one; and no loop
+/// the board; open work enters no closed one; and no loop
 /// forms ([`Order`]). `blockers` are the uids a task being made will wait on:
 /// its parent closes after it, and so must close before none of them.
 pub fn parent_problem(board: &Board, task: Joining<'_>, id: &str, blockers: &[&str]) -> Option<TaskRefusal> {
@@ -113,13 +112,10 @@ impl<'a> Mover<'a> {
 /// the rule that reads the two tasks alone. A picker asks it of each task and
 /// walks the board once for the loops of them all.
 fn unfit(task: Joining<'_>, epic: &Task) -> Option<TaskRefusal> {
-    if epic.team_id != task.team_id {
-        return Some(TaskRefusal::CrossTeamEpic { id: epic.id.clone() });
-    }
     (task.status.is_open() && !admits_open_work(epic)).then(|| TaskRefusal::ClosedEpic { id: epic.id.clone() })
 }
 
-/// The tasks a picker shows of those `task` could be put under: its team's but
+/// The tasks a picker shows of those `task` could be put under: the project's except
 /// the task itself and the one it is under, in board order, each as the parent
 /// rule takes it or not. A closed task takes no open one, so of an open task
 /// they are the open ones; a closed one refused is left out too.
@@ -129,7 +125,7 @@ pub fn epic_candidates<'a>(board: &'a Board, task: Joining<'_>) -> Offer<'a> {
     // One being made closes no loop: nothing waits on it, nor it on anything.
     let mover = own.map(|task| Mover::of(board, task));
     let problem = |epic: &Task| unfit(task, epic).or_else(|| mover.as_ref()?.problem(epic));
-    let shown = board.tasks_of_team(task.team_id).filter(|epic| {
+    let shown = board.tasks().iter().filter(|epic| {
         Some(epic.uid.as_str()) != task.uid && current.is_none_or(|current| current.uid != epic.uid) && (epic.status.is_open() || problem(epic).is_none())
     });
     Offer::of(shown, problem)
@@ -151,7 +147,7 @@ pub fn epic_task_candidates<'a>(board: &'a Board, epic: &'a Task) -> Offer<'a> {
     let before = order.with_parents(order.before(waited_on));
     let suspect = |task: &Task| after.contains(task.uid.as_str()) || before.contains(task.uid.as_str());
     let shown = board
-        .tasks_of_team(&epic.team_id)
+        .tasks().iter()
         .filter(|task| task.status.is_open() && task.uid != epic.uid && board.epic_of(task).is_none_or(|parent| parent.uid != epic.uid));
     Offer::of(shown, |task| unfit(Joining::from(task), epic).or_else(|| if suspect(task) { Mover::of(board, task).problem(epic) } else { None }))
 }
@@ -186,7 +182,7 @@ fn brings_work(board: &Board, stood: &Stood, now: &Task) -> bool {
 /// ([`super::moves::raised_by`]). It is nobody's own move, so it asks nothing
 /// of the parents and leaves their holders. A parent in progress does not end
 /// the way up: a stored board may have one not begun over it.
-pub(super) fn raise_parents(board: &mut Board, stood: &Stood, task: &Task, by: &str, at: i64) {
+pub(super) fn raise_parents(board: &mut Board, stood: &Stood, task: &Task, by: &Actor, at: i64) {
     if !brings_work(board, stood, task) {
         return;
     }
@@ -210,16 +206,16 @@ mod tests {
     use super::super::support::{blocks, board, epic, families, in_status, relation, task, under};
     use super::*;
 
-    /// An epic, two tasks under it, a task under none, another team's epic,
-    /// a closed epic.
+    /// An epic with an unassigned child and a closed child, a standalone
+    /// task, another team's epic and a closed epic.
     fn family(epic_status: TaskStatus, under_status: TaskStatus) -> Board {
         board(
             vec![
                 Task { status: epic_status, ..epic("task-1") },
-                in_status("task-2", under_status),
+                Task { team_id: None, ..in_status("task-2", under_status) },
                 in_status("task-3", TaskStatus::Done),
                 task("task-4"),
-                Task { team_id: "team-2".into(), ..epic("task-5") },
+                Task { team_id: Some("team-2".into()), ..epic("task-5") },
                 Task { status: TaskStatus::Done, ..epic("task-6") },
             ],
             vec![relation(RelationKind::ChildOf, "task-2", "task-1"), relation(RelationKind::ChildOf, "task-3", "task-1")],
@@ -231,13 +227,13 @@ mod tests {
     }
 
     #[test]
-    fn a_task_goes_under_any_open_task_of_its_team_an_epic_under_one_too() {
+    fn any_open_project_task_can_be_a_parent_even_for_an_epic() {
         let b = family(TaskStatus::InProgress, TaskStatus::Todo);
         let work = Joining::from(at(&b, "task-4"));
         assert_eq!(parent_problem(&b, work, "task-1", &[]), None);
         assert_eq!(parent_problem(&b, work, "task-9", &[]), Some(TaskRefusal::UnknownEpic { id: "task-9".into() }));
         assert_eq!(parent_problem(&b, work, "task-2", &[]), None, "one that is under another");
-        assert_eq!(parent_problem(&b, work, "task-5", &[]), Some(TaskRefusal::CrossTeamEpic { id: "task-5".into() }));
+        assert_eq!(parent_problem(&b, work, "task-5", &[]), None, "a parent on another team");
         assert_eq!(parent_problem(&b, work, "task-6", &[]), Some(TaskRefusal::ClosedEpic { id: "task-6".into() }));
         // Closed work may go under a closed epic: it brings nothing open.
         assert_eq!(parent_problem(&b, Joining::from(at(&b, "task-3")), "task-6", &[]), None);
@@ -248,13 +244,13 @@ mod tests {
     fn a_picker_offers_the_tasks_a_task_could_go_under_now() {
         let b = family(TaskStatus::InProgress, TaskStatus::Todo);
         let ids = |id: &str| epic_candidates(&b, Joining::from(at(&b, id))).taken.iter().map(|epic| epic.id.clone()).collect::<Vec<_>>();
-        assert_eq!(ids("task-4"), ["task-1", "task-2"]);
-        assert_eq!(ids("task-2"), ["task-4"], "not the one it is under");
-        assert_eq!(ids("task-3"), ["task-2", "task-4", "task-6"], "a closed task under a closed one too");
-        assert_eq!(ids("task-1"), ["task-4"], "not one under itself");
+        assert_eq!(ids("task-4"), ["task-1", "task-2", "task-5"]);
+        assert_eq!(ids("task-2"), ["task-4", "task-5"], "not the one it is under");
+        assert_eq!(ids("task-3"), ["task-2", "task-4", "task-5", "task-6"], "a closed task under a closed one too");
+        assert_eq!(ids("task-1"), ["task-4", "task-5"], "not one under itself");
         // A task being made is under none yet.
-        let made = Joining { team_id: "team-1", status: TaskStatus::Todo, uid: None };
-        assert_eq!(keys_of(epic_candidates(&b, made).taken), ["task-1", "task-2", "task-4"]);
+        let made = Joining { status: TaskStatus::Todo, uid: None };
+        assert_eq!(keys_of(epic_candidates(&b, made).taken), ["task-1", "task-2", "task-4", "task-5"]);
     }
 
     #[test]
@@ -310,7 +306,7 @@ mod tests {
             said
         };
         for task in b.tasks() {
-            let mates = || b.tasks_of_team(&task.team_id).filter(|other| other.uid != task.uid);
+            let mates = || b.tasks().iter().filter(|other| other.uid != task.uid);
             let is_under = |child: &Task, parent: &Task| b.epic_of(child).is_some_and(|epic| epic.uid == parent.uid);
             let over = mates().filter(|other| !is_under(task, other)).map(|other| (other.id.clone(), parent_problem(&b, Joining::from(&**task), &other.id, &[])));
             // A closed parent is said nothing of.
@@ -325,14 +321,13 @@ mod tests {
     #[test]
     fn a_parent_s_picker_offers_the_open_tasks_that_could_go_under_it_now() {
         let b = family(TaskStatus::InProgress, TaskStatus::Todo);
-        // Not task-2 or task-3, already under it; not the closed task-6; not
-        // another team's; nor itself.
+        // The open tasks outside this parent include another team's epic.
         let shown = epic_task_candidates(&b, at(&b, "task-1"));
-        assert_eq!((keys_of(shown.taken), shown.refused), (vec!["task-4".to_string()], vec![]));
+        assert_eq!((keys_of(shown.taken), shown.refused), (vec!["task-4".to_string(), "task-5".to_string()], vec![]));
         // Open work enters no closed one: each says so.
         let shown = epic_task_candidates(&b, at(&b, "task-6"));
         assert!(shown.taken.is_empty() && shown.refused.iter().all(|(_, refusal)| *refusal == TaskRefusal::ClosedEpic { id: "task-6".into() }));
-        assert_eq!(shown.refused.len(), 3);
+        assert_eq!(shown.refused.iter().map(|(task, _)| task.id.as_str()).collect::<Vec<_>>(), ["task-1", "task-2", "task-4", "task-5"]);
         // A task under another parent may leave it; one over the parent is refused.
         let other = board(vec![task("task-1"), task("task-2"), task("task-3")], vec![relation(RelationKind::ChildOf, "task-3", "task-2")]);
         assert_eq!(keys_of(epic_task_candidates(&other, at(&other, "task-1")).taken), ["task-2", "task-3"]);
@@ -364,7 +359,7 @@ mod tests {
         assert_eq!(parent_problem(&b, Joining::from(at(&b, "task-3")), "task-1", &[]), cyclic);
         assert_eq!(keys_of(epic_candidates(&b, Joining::from(at(&b, "task-3"))).taken), ["task-4"], "task-2 closes before it too");
         // A task being made that will wait on task-3 is under the same rule.
-        let made = Joining { team_id: "team-1", status: TaskStatus::Todo, uid: None };
+        let made = Joining { status: TaskStatus::Todo, uid: None };
         assert_eq!(parent_problem(&b, made, "task-1", &["uid-task-3"]), cyclic);
         // Work waiting on an epic it is not under is no loop.
         assert_eq!(parent_problem(&b, Joining::from(at(&b, "task-4")), "task-1", &[]), None);

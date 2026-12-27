@@ -9,6 +9,7 @@ import { NO_QUERY } from "../tasks/queryView";
 import { spotlightView, SPOTLIGHT_WORDS, type SpotlightRow } from "../tasks/spotlightView";
 import { directValues, taskActs } from "../tasks/taskActs";
 import { taskDetailViewOf } from "../tasks/taskDetailView";
+import { EVERY_TEAM, teamsShown } from "../tasks/teamOnScreen";
 import { keyIn } from "../tasks/taskKeys";
 import { group, option, step, unavailable, type PageView, type PaletteContext, type Row } from "./rows";
 import type { Choice, Field, Scope } from "./session";
@@ -18,7 +19,7 @@ import type { Choice, Field, Scope } from "./session";
 function details(task: TaskView, board: HeldBoard, ws: Workspace, now: number) {
   return taskDetailViewOf(task, {
     details: null, links: null, mentions: null, refused: null, candidates: {}, plan: null,
-  }, board, membersOf(ws, task.head.teamId).map((pane) => pane.team.role), now, { kind: "off" }, false, teamsOf(ws));
+  }, board, task.head.teamId === null ? [] : membersOf(ws, task.head.teamId).map((pane) => pane.team.role), now, { kind: "off" }, false, teamsOf(ws));
 }
 
 function isField(id: string): id is Field {
@@ -27,15 +28,15 @@ function isField(id: string): id is Field {
 
 function fields(view: ReturnType<typeof details>, uid: string, life: number): Row[] {
   return taskActs(view).flatMap(({ id, label, now }) => isField(id)
-    ? [option(label, step({ kind: "field", uid, life, field: id }), now ?? undefined, uid + ":" + id)] : []);
+    ? [option(label, step({ kind: "field", uid, life, assignmentV: view.assignmentV, field: id }), now ?? undefined, uid + ":" + id)] : []);
 }
 
 export function taskStep(ctx: PaletteContext, typed: TypedLabel, now: number): PageView {
   const { board, workspace, frame: { page, text }, life } = ctx;
   if (!workspace || !board || !("uid" in page) || page.life !== life) return unavailable();
   const task = board.tasks[page.uid];
-  if (!task) return unavailable();
-  const { uid, id, title } = task.head;
+  if (!task || page.assignmentV !== task.head.assignmentV) return unavailable();
+  const { uid, id, title, assignmentV } = task.head;
   const open = option("Open", { kind: "open", uid }, id);
   const crumbs = [id];
   const placeholder = "Find an action…";
@@ -59,7 +60,7 @@ export function taskStep(ctx: PaletteContext, typed: TypedLabel, now: number): P
       const choice = foundPickOf(card, item.value);
       const field = choice?.kind === "layer" && choice.layer.kind === "palette" ? choice.layer.palette : null;
       const pick: Choice = field && isField(field)
-        ? step({ kind: "field", uid, life, field }) : { kind: "found", value: item.value };
+        ? step({ kind: "field", uid, life, assignmentV, field }) : { kind: "found", value: item.value };
       return { ...item, pick };
     })));
     return { crumbs, placeholder: acts.placeholder, sections, empty: acts.empty(text) };
@@ -68,7 +69,7 @@ export function taskStep(ctx: PaletteContext, typed: TypedLabel, now: number): P
     ...option(label, { kind: "write", uid, field, value, chosen: false }, now),
     refusal: refusal ?? undefined, sure: whole,
   }));
-  const items = [open, ...fields(detail, uid, life), option("Preview", step({ kind: "preview", uid, life }))];
+  const items = [open, ...fields(detail, uid, life), option("Preview", step({ kind: "preview", uid, life, assignmentV }))];
   return { crumbs, placeholder, sections: [group("Set on " + id, direct), ...matching([group(title, items)], text)] };
 }
 
@@ -87,9 +88,9 @@ export function taskRows(ctx: PaletteContext, now: number): PageView {
   const recent = ctx.recent.filter(belongs);
   const words = text.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const view = tracker ? tracker(text, answer) : spotlightView({
-    text, board, shown: teams, teams, answer, openId: null, values: () => [], acts: [],
+    text, board, shown: teamsShown(teams, EVERY_TEAM, board.teams), teams, answer, listAnswer: null, openId: null, values: () => [], acts: [],
     query: NO_QUERY, labels: 0, people: [], writing: null,
-    recent: !scope && recent.length ? recent : Object.keys(board.tasks).reverse().filter(belongs),
+    recent: words.length ? [] : !scope && recent.length ? recent : Object.keys(board.tasks).reverse().filter(belongs),
     scoped: !!scope,
   });
   const convert = (row: SpotlightRow): Row[] => {
@@ -98,7 +99,7 @@ export function taskRows(ctx: PaletteContext, now: number): PageView {
       if (!belongs(uid)) return [];
       const pick: Choice = { kind: "open", uid };
       const more = tracker && row.more ? { label: "manage", pick: { kind: "tracker" as const, pick: row.more } }
-        : { label: "manage", pick: step({ kind: "task", uid, life }) };
+        : { label: "manage", pick: step({ kind: "task", uid, life, assignmentV: board.tasks[uid].head.assignmentV }) };
       const labels = !row.under && words.length ? board.tasks[uid]?.head.labels.filter((label) =>
         words.some((word) => label.toLowerCase().includes(word))) : null;
       return [{ ...row, pick, more, matchingLabels: labels?.join(" · ") }];

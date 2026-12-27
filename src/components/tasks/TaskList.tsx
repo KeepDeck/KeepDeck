@@ -90,7 +90,7 @@ interface TaskListProps {
   /** A label clicked on a row: narrow the view to it. */
   onLabel(label: string): void;
   /** Where a role of a row's team works. */
-  agentAt(role: string, teamId: string): AgentAt;
+  agentAt(role: string, teamId: string | null): AgentAt;
   /** The parent a work's heading names, at a glance. */
   glances: GlanceSource;
   /** What the list is called, for a reader. */
@@ -369,7 +369,7 @@ export function TaskRowLine({
   };
   onLabel?(label: string): void;
   onOpen?: TaskListProps["onOpen"];
-  agentAt(role: string, teamId: string): AgentAt;
+  agentAt(role: string, teamId: string | null): AgentAt;
   /** Its labels and signs lie under a panel. */
   covered?: boolean;
 }) {

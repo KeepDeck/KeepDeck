@@ -3,6 +3,7 @@ import {
   DEFAULT_SETTINGS,
   SCROLLBACK_MAX,
   SCROLLBACK_MIN,
+  SETTINGS_VERSION,
   hydrateSettings,
   serializeSettings,
 } from ".";
@@ -34,7 +35,7 @@ describe("hydrateSettings", () => {
 
   it("reads every recognized key, and records each as chosen", () => {
     const stored = {
-      version: 1,
+      version: SETTINGS_VERSION,
       defaultYolo: true,
       scrollback: 50_000,
       suspendedAgentPlacement: "tray",
@@ -75,7 +76,9 @@ describe("hydrateSettings", () => {
 
   it("a malformed value degrades ONLY its own key", () => {
     // The file is hand-editable: one typo must not reset the other settings.
-    const doc = restore(JSON.stringify({ defaultYolo: 7, scrollback: 50_000 }));
+    const doc = restore(
+      JSON.stringify({ version: SETTINGS_VERSION, defaultYolo: 7, scrollback: 50_000 }),
+    );
     expect(doc.settings).toEqual({ ...DEFAULT_SETTINGS, scrollback: 50_000 });
     // And the unusable key is NOT a decision — re-writing it as a synthesized
     // default would grow the file while recording nothing.
@@ -84,13 +87,58 @@ describe("hydrateSettings", () => {
 
   it("clamps scrollback into bounds and whole lines", () => {
     const at = (scrollback: unknown) =>
-      restore(JSON.stringify({ scrollback })).settings.scrollback;
+      restore(JSON.stringify({ version: SETTINGS_VERSION, scrollback })).settings.scrollback;
     expect(at(5)).toBe(SCROLLBACK_MIN);
     expect(at(1e9)).toBe(SCROLLBACK_MAX);
-    expect(at(2000.7)).toBe(2001);
+    expect(at(20_000.7)).toBe(20_001);
     // Not even a finite number → the default, not a clamp of garbage.
     expect(at("many")).toBe(DEFAULT_SETTINGS.scrollback);
     expect(at(Number.NaN)).toBe(DEFAULT_SETTINGS.scrollback);
+  });
+
+  it("v30: resets every old scrollback choice once — 1k, 10k and 200k alike — and keeps the rest", () => {
+    for (const version of [undefined, 1, 29]) {
+      for (const old of [undefined, 1_000, 10_000, 200_000, "lots"]) {
+        const stored = {
+          ...(version === undefined ? {} : { version }),
+          ...(old === undefined ? {} : { scrollback: old }),
+          dockMode: "floating",
+        };
+        const hydrated = hydrateSettings(JSON.stringify(stored));
+        expect(hydrated).not.toBeNull();
+        const doc = present(hydrated, "hydrated old settings").doc;
+        expect(doc.settings.scrollback, `version ${version}, scrollback ${old}`).toBe(
+          DEFAULT_SETTINGS.scrollback,
+        );
+        expect(doc.settings.scrollback).toBe(100_000);
+        expect(doc.chosen).not.toHaveProperty("scrollback");
+        expect(doc.settings.dockMode).toBe("floating");
+        expect(doc.chosen.dockMode).toBe("floating");
+        expect(report(JSON.stringify(stored)).degraded).toEqual([]);
+        const saved = JSON.parse(serializeSettings(doc));
+        expect(saved.version).toBe(SETTINGS_VERSION);
+        expect(saved).not.toHaveProperty("scrollback");
+        expect(saved.dockMode).toBe("floating");
+      }
+    }
+  });
+
+  it("v30: keeps choices written at 30 explicitly across two launches, including both bounds and the default", () => {
+    for (const choice of [SCROLLBACK_MIN, 100_000, SCROLLBACK_MAX]) {
+      const saved = serializeSettings(
+        restore(JSON.stringify({ version: 30, scrollback: choice })),
+      );
+      expect(restore(saved).settings.scrollback).toBe(choice);
+      expect(restore(saved).chosen.scrollback).toBe(choice);
+      // Saving the second launch again keeps it a fixed point.
+      expect(serializeSettings(restore(saved))).toBe(saved);
+    }
+  });
+
+  it("v30: a newer revision's stored scrollback is read as-is", () => {
+    expect(restore(JSON.stringify({ version: 31, scrollback: 200_000 })).settings.scrollback).toBe(
+      200_000,
+    );
   });
 
   it("accepts tray placement for suspended agents and rejects malformed values", () => {
@@ -191,7 +239,9 @@ describe("hydrateSettings — the plugins bag", () => {
   });
 
   it("a non-record plugins field degrades to defaults instead of rejecting the document", () => {
-    const doc = restore(JSON.stringify({ plugins: "not an object", scrollback: 20_000 }));
+    const doc = restore(
+      JSON.stringify({ version: SETTINGS_VERSION, plugins: "not an object", scrollback: 20_000 }),
+    );
     expect(doc.settings.plugins).toEqual({ enabled: {}, values: {}, consented: {} });
     expect(doc.settings.scrollback).toBe(20_000); // rest of the doc survives
     expect(doc.chosen.plugins).toBeUndefined(); // and it chose nothing

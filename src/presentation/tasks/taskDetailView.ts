@@ -1,4 +1,4 @@
-import type { AgreedLinks } from "../../ipc/generated/tasks/AgreedLinks";
+import { NO_TEAM, teamKey, teamFacts } from "./teamOnScreen";
 import type { BlockerSide } from "../../ipc/generated/tasks/BlockerSide";
 import type { Candidates } from "../../ipc/generated/tasks/Candidates";
 import type { Links } from "../../ipc/generated/tasks/Links";
@@ -17,7 +17,6 @@ import { activityLines, type FeedChange, type FeedRun } from "./activity";
 import { artifactsNamedIn } from "./artifactsNamed";
 import { headsOf, taskByKey, type HeldBoard } from "./boardView";
 import { handInWords, type HandInWords } from "./handInWords";
-import { droppedLinksViewOf, type DroppedLinksView } from "./droppedLinksView";
 import { NOTHING_CHOSEN, linksViewOf, subtasksOf, type LinksChoice, type LinksView, type MentionsRead } from "./linksView";
 import { agentOn } from "./holderView";
 import { LINK_PICK, linkKindsOf, linkViewOf, type LinkAs, type LinkKindView, type LinkMaking, type LinkView } from "./linkView";
@@ -36,7 +35,7 @@ import {
   type TypedLabel,
   transferPick,
 } from "./picks";
-import { copyWords, transferWords } from "./planWords";
+import { copyWords } from "./planWords";
 import { PERSON, notReadWords, refusalWords } from "./refusalWords";
 import type { CardLayer } from "./screenState";
 import { taskRefOf, type TaskRefView } from "./taskRef";
@@ -108,6 +107,7 @@ export interface TaskDetailView {
   bodyEmpty: string | null;
   /** Who has it, as its field says it. */
   assignee: string;
+  picksAssignee: boolean;
   /** The role whose agent is told of beside it, or null. */
   agent: string | null;
   priorityOptions: (ChoiceView & { value: TaskPriority })[];
@@ -168,15 +168,13 @@ export interface TaskDetailView {
   /** Copying it: the confirm's words — a copy is one more task on the
    * board, never made by a stray click. */
   duplicate: ActConfirm;
+  assignmentV: number;
   /** Handing it to another team: the teams it may go to, their pick, and
    * the confirm on the one picked. */
   transfer: {
     options: ChoiceView[];
     pick: PaletteView;
-    /** The live links it would drop now. */
-    links: AgreedLinks;
-    /** `opened`: the `links` there were as the confirm opened. */
-    confirm: (team: string, opened: AgreedLinks) => TransferConfirm;
+    confirm: (team: ChoiceView) => ActConfirm;
   };
   /** What was said, oldest first — the task's substance, always shown,
    * the composer under it (`commentItems`). */
@@ -186,7 +184,7 @@ export interface TaskDetailView {
    * until opened (`activityLines`). */
   activity: { label: string; open: boolean };
   changes: (FeedChange | FeedRun)[];
-  }
+}
 
 /** The confirm of an act on the task, saying what the board would do now. */
 export interface ActConfirm {
@@ -196,14 +194,6 @@ export interface ActConfirm {
   cancel: string;
   /** The board said what it would do: until then nothing can be agreed to. */
   ready: boolean;
-}
-
-/** The confirm of a transfer: with live links in the way, it lists them, and
- * a yes agrees to drop these and no other. */
-export interface TransferConfirm extends ActConfirm {
-  dropped: DroppedLinksView | null;
-  /** The links listed, as the board is told them. */
-  agreed: AgreedLinks | null;
 }
 
 /** Whether the menu's action is out of reach now: refused by the board, or
@@ -265,17 +255,17 @@ export const TASK_DETAIL_WORDS = {
   renameField: "Task title",
   duplicate: "Duplicate",
   duplicateTitle: (id: string) => `Duplicate ${id}`,
-  transfer: "Transfer",
-  transferTitle: (id: string) => `Transfer ${id}`,
-  transferMove: "Move",
-  transferDropping: "Remove links and transfer",
+  transfer: "Change team",
+  transferTitle: (id: string) => `Change team for ${id}`,
+  assign: "Assign",
+  release: "Return to project",
   cancel: "Cancel",
   transferNoTeam: "No other team in this workspace",
   menu: (id: string) => `More for ${id}`,
   detach: "Detach",
   none: NONE,
   blocksAction: "Blocks…",
-  nothingWaitsOn: "No task on its team could wait on it",
+  nothingWaitsOn: "No task could wait on it",
   addArtifact: "Attach an artifact",
   attach: "Attach",
   namedInText: "Named in the text",
@@ -345,10 +335,10 @@ export function taskDetailClassName(wide: boolean, roomy: boolean): string {
 
 /** How the head's line ends. A closed task says who closed it, from its
  * last move: a comment written since changes `updated`, not that. */
-function stampOf(task: Pick<TaskHead, "status" | "updated" | "moved">, open: readonly TaskStatus[], now: number): TaskDetailView["stamp"] {
+function stampOf(task: Pick<TaskHead, "status" | "updated" | "moved">, open: readonly TaskStatus[], now: number, teamName: (id: string) => string): TaskDetailView["stamp"] {
   if (open.includes(task.status)) return { words: TASK_DETAIL_WORDS.updated, who: null, at: momentOf(task.updated, now) };
   const { at, by, created } = task.moved;
-  return { words: TASK_DETAIL_WORDS.closedBy(created ? null : task.status), who: `${authorName(by)},`, at: momentOf(at, now) };
+  return { words: TASK_DETAIL_WORDS.closedBy(created ? null : task.status), who: `${authorName(by, teamName)},`, at: momentOf(at, now) };
 }
 
 /** The last hand-in as the card says it. */
@@ -357,11 +347,12 @@ function handInOf(
   details: Pick<TaskDetails, "handIn"> | null,
   open: readonly TaskStatus[],
   now: number,
+  teamName: (id: string) => string,
 ): TaskDetailView["handIn"] {
   const handIn = details?.handIn ?? null;
   if (handIn === null) return null;
   const closedAt = open.includes(task.status) ? null : task.moved.at;
-  return { place: handIn.then === null ? "head" : "props", words: handInWords(handIn, closedAt, now) };
+  return { place: handIn.then === null ? "head" : "props", words: handInWords(handIn, closedAt, now, teamName) };
 }
 
 /** An artifact as the registry lists it — the facts a task needs. */
@@ -420,8 +411,9 @@ export function taskDetailViewOf(
 ): TaskDetailView {
   const { head: task, facts } = view;
   const { person } = board.facts;
+  const teamName = (id: string) => teamNameIn(teams, id);
   const heads = (keys: readonly string[]) => headsOf(board, keys);
-  const others = teams.filter((team) => team.id !== task.teamId);
+  const others = [...teams, NO_TEAM].filter((team) => team.id !== teamKey(task.teamId));
   // A move the board refuses the person is shown, greyed, with why: no
   // status is missing without a word.
   const refusalOf = (problem: TaskRefusal | undefined) => (problem === undefined ? null : refusalWords(problem, PERSON));
@@ -448,7 +440,6 @@ export function taskDetailViewOf(
   const log = read.details?.log ?? null;
   const artifacts = registry.kind === "read" ? registry.artifacts : [];
   const plan = read.plan;
-  const tied = tiesOf(facts.transferRefusal);
   /** A confirm whose words are the board's plan of the act. */
   const confirmOf = (title: string, confirm: string, message: string | null): ActConfirm => ({
     title,
@@ -466,9 +457,9 @@ export function taskDetailViewOf(
     titleClassName: `tasks__detail-title${task.status === "cancelled" ? " tasks__detail-title--cancelled" : ""} kd-selectable`,
     status: task.status,
     priority: task.priority,
-    meta: `${amongTeams ? `${teamNameIn(teams, task.teamId)} · ` : ""}by ${shownName(task.author, person)}`,
-    stamp: stampOf(task, board.facts.open, now),
-    handIn: handInOf(task, read.details, board.facts.open, now),
+    meta: `${amongTeams ? `${teamNameIn(teams, task.teamId)} · ` : ""}by ${shownName(task.author, person, task.authorTeamId && teamName(task.authorTeamId))}`,
+    stamp: stampOf(task, board.facts.open, now, teamName),
+    handIn: handInOf(task, read.details, board.facts.open, now, teamName),
     statusRing: statusRing(task.status),
     chip: epicChipOf(facts),
     detailsRead: read.details !== null,
@@ -476,6 +467,7 @@ export function taskDetailViewOf(
     body: noBrief ? null : body,
     bodyEmpty: noBrief ? "No brief — the title is all there is" : null,
     assignee: assigneeWords(task.assignee),
+    picksAssignee: task.teamId !== null,
     agent: agentOn(view, board.facts),
     priorityOptions: priorityOptions(board.facts.priorities),
     statusOptions,
@@ -483,26 +475,26 @@ export function taskDetailViewOf(
     path: pathViewOf(view, board),
     links: linksViewOf(view, read.links, read.mentions, board, linksChoice),
     linkKinds: linkKindsOf(board.facts.open.includes(task.status)),
-    linking: (as, text, making) => linkViewOf({ task: view, as, text, board, answered: read.candidates[LINK_PICK[as]] ?? null, recent, making }),
+    linking: (as, text, making) => linkViewOf({ task: view, as, text, board, teams, answered: read.candidates[LINK_PICK[as]] ?? null, recent, making }),
     refOf: (key) => taskRefOf(key, task, board, teams),
     copies: copyRows(source === null ? null : source.kind === "gone" ? "gone" : (heads([source.id])[0] ?? "gone"), heads(facts.copies)),
     palette: (kind, typed = NO_LABEL_TYPED) => {
       switch (kind) {
         case "label":
-          return labelPick(task.id, task.labels, board.teams[task.teamId]?.labels ?? [], board.facts.caps.labels, typed);
+          return labelPick(task.id, task.labels, teamFacts(board, teamKey(task.teamId))?.labels ?? [], board.facts.caps.labels, typed);
         case "status":
           return statusPick(task.id, task.status, statusOptions);
         case "priority":
           return priorityPick(task.id, task.priority, priorityOptions(board.facts.priorities));
         case "assignee":
           return assigneePick(task.id, task.assignee, roster, board, {
-            id: task.teamId,
+            id: teamKey(task.teamId),
             name: teamNameIn(teams, task.teamId),
           });
         case "artifact":
           return artifactPick(task.id, task.artifacts, registry.kind === "read" ? registry.artifacts : null);
         case "blocks":
-          return blockerPick(task.id, kind, { chosen: heads(facts.unblocks), offered: dependants === undefined || dependants === "failed" ? null : heads(dependants.offered), failed: dependants === "failed" }, inEpic, person);
+          return blockerPick(task.id, kind, { chosen: heads(facts.unblocks), offered: dependants === undefined || dependants === "failed" ? null : heads(dependants.offered), failed: dependants === "failed" }, inEpic, person, teams);
       }
     },
     labels: task.labels.map((label) => ({ label, removeLabel: `Remove ${label}` })),
@@ -549,6 +541,7 @@ export function taskDetailViewOf(
         { id: "transfer", label: TASK_DETAIL_WORDS.transfer, refusal: transferOff(facts.transferRefusal, others.length), opens: { kind: "transfer", team: null } },
       ],
     },
+    assignmentV: task.assignmentV,
     duplicate: confirmOf(
       TASK_DETAIL_WORDS.duplicateTitle(task.id),
       TASK_DETAIL_WORDS.duplicate,
@@ -557,21 +550,20 @@ export function taskDetailViewOf(
     transfer: {
       options: others.map((team) => ({ value: team.id, label: team.name })),
       pick: transferPick(task.id, others, board),
-      links: tied ?? { blockers: [], dependants: [] },
-      confirm: (team, opened) => ({
-        ...confirmOf(
-          TASK_DETAIL_WORDS.transferTitle(task.id),
-          tied === null ? TASK_DETAIL_WORDS.transferMove : TASK_DETAIL_WORDS.transferDropping,
-          plan?.act === "transfer" ? transferWords(plan, task, team, person) : null,
-        ),
-        dropped: tied && droppedLinksViewOf(tied, opened, board),
-        agreed: tied,
-      }),
+      confirm: (team) => confirmOf(
+        TASK_DETAIL_WORDS.transferTitle(task.id),
+        team.value === NO_TEAM.id ? TASK_DETAIL_WORDS.release : TASK_DETAIL_WORDS.assign,
+        [
+          team.value === NO_TEAM.id ? `Return ${task.id} to the project without a team?` : `Assign ${task.id} to ${team.label}?`,
+          ...(task.assignee === null ? [] : [`${task.assignee} will no longer be assigned.`]),
+          "Only this task changes team. Its status, links and history stay the same.",
+        ].join("\n"),
+      ),
     },
-    comments: comments === null ? [] : commentItems(comments, now, person),
+    comments: comments === null ? [] : commentItems(comments, now, person, teamName),
     commentsEmpty: comments !== null && comments.length === 0 ? TASK_DETAIL_WORDS.commentsEmpty : null,
     activity: { label: TASK_DETAIL_WORDS.activity, open: activityOpen },
-    changes: log === null ? [] : activityLines(task, log, { artifact: (slug) => artifacts.find((one) => one.id === slug)?.title ?? slug }, (v) => briefTextOf(read.details, v), person, now),
+    changes: log === null ? [] : activityLines(task, log, { team: teamName, artifact: (slug) => artifacts.find((one) => one.id === slug)?.title ?? slug }, (v) => briefTextOf(read.details, v), person, now),
   };
 }
 
@@ -625,18 +617,9 @@ export function attachEmptyOf(registry: ArtifactsRegistry, attached: readonly st
   }
 }
 
-/** Why the person may not hand this task to another team now, in words —
- * the board's answer for the person, plus the one thing only the deck
- * knows: that there is another team to hand it to. Its links are no reason:
- * the confirm asks whether to drop them. */
 function transferOff(problem: TaskRefusal | null, otherTeams: number): string | null {
   if (otherTeams === 0) return TASK_DETAIL_WORDS.transferNoTeam;
-  return problem === null || tiesOf(problem) !== null ? null : refusalWords(problem, PERSON);
-}
-
-/** The live links a transfer would drop, when nothing else is in its way. */
-function tiesOf(problem: TaskRefusal | null): AgreedLinks | null {
-  return problem?.kind === "transfer-linked" ? { blockers: problem.blockers, dependants: problem.dependants } : null;
+  return problem === null ? null : refusalWords(problem, PERSON);
 }
 
 /** One row of a task's copy links: what it names, the tasks it links to
@@ -672,12 +655,12 @@ function copyRows(source: Named | "gone" | null, copies: readonly Named[]): Copy
 }
 
 /** What was said, oldest first (the order the board keeps). */
-function commentItems(comments: readonly TaskComment[], now: number, person: string): CommentItem[] {
+function commentItems(comments: readonly TaskComment[], now: number, person: string, teamName: (id: string) => string): CommentItem[] {
   return comments.map((comment) => ({
     n: comment.n,
     name: commentWords(comment.n),
     mine: comment.from === person,
-    who: shownName(comment.from, person),
+    who: shownName(comment.from, person, comment.authorTeamId && teamName(comment.authorTeamId)),
     at: momentOf(comment.at, now),
     body: comment.body,
   }));

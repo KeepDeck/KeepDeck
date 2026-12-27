@@ -15,7 +15,8 @@ use std::ops::ControlFlow;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::Instant;
 
-use keepdeck_vt::{pack, LineNo, Palette, RowId, Setup, Toward, VtEmulator};
+use keepdeck_vt::record::prepare_spill;
+use keepdeck_vt::{pack, Finished, LineNo, Palette, Reserve, RowId, Setup, Toward, VtEmulator};
 
 /// The system allocator, counting the bytes allocated and not yet freed.
 struct Counting;
@@ -562,12 +563,165 @@ fn run(name: &str, lines: usize, line: fn(&mut Lcg, usize) -> String) {
     );
 }
 
+fn spill_line(_: &mut Lcg, at: usize) -> String {
+    format!("ROW-{at:07}")
+}
+
+fn feed_bytes(em: &mut VtEmulator, mut bytes: &[u8]) {
+    while !bytes.is_empty() {
+        let read = em.process(bytes).unwrap_or(bytes.len());
+        assert!(read > 0, "process reads at least one byte");
+        bytes = &bytes[read..];
+    }
+}
+
+fn feed_reprint(em: &mut VtEmulator, blocks: usize, k: usize) {
+    let ranges: &[(usize, usize)] = match k {
+        2 => &[(10, 21), (30, 41)],
+        4 => &[(10, 21), (30, 41), (50, 61), (70, 81)],
+        _ => unreachable!("k is 2 or 4"),
+    };
+    let mut chunk = String::new();
+    for block in 0..blocks {
+        let base = block * 256;
+        for &(from, to) in ranges {
+            for offset in from..to {
+                chunk.push_str(&format!("ROW-{:07}\r\n", base + offset));
+                if chunk.len() >= 1 << 16 {
+                    feed_bytes(em, chunk.as_bytes());
+                    chunk.clear();
+                }
+            }
+        }
+    }
+    feed_bytes(em, chunk.as_bytes());
+}
+
+#[derive(Clone, Copy)]
+struct SpillResult {
+    target: usize,
+    n: usize,
+    k: usize,
+    e: usize,
+    p: usize,
+    a: usize,
+    after: usize,
+    accepted: usize,
+    plain: usize,
+    lines_after: usize,
+    fragments: usize,
+}
+
+fn measure_spill(target: usize, k: usize, next_id: &mut u64) -> SpillResult {
+    let mut em = emulator(usize::MAX);
+    let e = live();
+    let fed = fill(&mut em, target + ROWS - 1, spill_line);
+    let n = em.view().visible_start();
+    assert_eq!(n, target, "fed {fed} bytes and reached history {n}");
+    while let Some(job) = em.take_pack_job() {
+        em.install_packed(pack(&job));
+    }
+    let p = live();
+    let mut accepted = 0;
+    loop {
+        let reserve = Reserve {
+            session: 1,
+            generation: 1,
+            id: *next_id,
+        };
+        let Some(job) = em.take_spill_job(reserve, 512) else {
+            break;
+        };
+        *next_id = next_id.checked_add(1).expect("reserve ids stay unique");
+        let prepared = prepare_spill(&job).expect("spill data prepares");
+        let receipt = prepared.confirm();
+        drop(job);
+        assert_eq!(
+            em.finish_spill(receipt),
+            Finished::Accepted,
+            "spill block is accepted"
+        );
+        accepted += 1;
+    }
+    assert!(accepted > 0, "at least one block is accepted");
+    let a = live();
+    let plain = n.div_ceil(256) - accepted;
+
+    feed_bytes(&mut em, b"\x1b[2J\x1b[H\x1b[3J");
+    feed_reprint(&mut em, accepted, k);
+    feed_bytes(&mut em, &[b'\n'; ROWS - 1]);
+    em.close_frame();
+    let after = live();
+    let fragments = accepted * k;
+    let lines_after = em.view().visible_start();
+    assert_eq!(
+        lines_after,
+        fragments * 11,
+        "ED3 keeps {fragments} expected fragments"
+    );
+
+    SpillResult {
+        target,
+        n,
+        k,
+        e,
+        p,
+        a,
+        after,
+        accepted,
+        plain,
+        lines_after,
+        fragments,
+    }
+}
+
+fn spill_mode() {
+    let mut next_id = 1;
+    let mut results = [None; 4];
+    let mut slot = 0;
+    for target in [100_000, 1_000_000] {
+        for k in [2, 4] {
+            results[slot] = Some(measure_spill(target, k, &mut next_id));
+            slot += 1;
+        }
+    }
+    println!("\nspill mode: 120x40, ROW-{{i:07}}\\r\\n, target+39 lines; live in bytes (* calculated/expected)");
+    println!("target\tN\tk\tE\tP\tA\tA-E\tA-P\taccepted\tplain_tail*\tED3_close-E\tlines_after\tfragments*");
+    for r in results.into_iter().flatten() {
+        let a_minus_p = i64::try_from(r.a).expect("live bytes fit")
+            - i64::try_from(r.p).expect("live bytes fit");
+        println!(
+            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+            r.target,
+            r.n,
+            r.k,
+            r.e,
+            r.p,
+            r.a,
+            r.a - r.e,
+            a_minus_p,
+            r.accepted,
+            r.plain,
+            r.after - r.e,
+            r.lines_after,
+            r.fragments
+        );
+    }
+}
+
 fn main() {
-    // `cargo bench` passes `--bench`; a test run (`cargo test --benches`)
-    // does not, and measures nothing.
-    if !std::env::args().any(|arg| arg == "--bench") {
+    let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|arg| arg == "spill") {
+        drop(args);
+        spill_mode();
         return;
     }
+    // `cargo bench` passes `--bench`; a test run (`cargo test --benches`)
+    // does not, and measures nothing.
+    if !args.iter().any(|arg| arg == "--bench") {
+        return;
+    }
+    drop(args);
     for lines in [10_000, 200_000] {
         run("agent-like output", lines, agent_line);
         run("truecolor gradient", lines, gradient_line);

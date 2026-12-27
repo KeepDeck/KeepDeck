@@ -10,7 +10,7 @@ import { DIALOG_WORDS, teamControlView } from "./dialogState";
 import { LADDER_WORDS, type TasksLadder } from "./ladderView";
 import type { RowInFlight } from "./listView";
 import { QUERY_WORDS } from "./queryView";
-import { plannedAct, type ShownLayer } from "./screenState";
+import type { ShownLayer } from "./screenState";
 import type { TaskDetailView } from "./taskDetailView";
 import type { ShownTeam, TeamChoice } from "./teamOnScreen";
 import type { SavingBanner } from "./words";
@@ -40,7 +40,7 @@ export interface TasksDialogView {
   team: ReturnType<typeof teamControlView>;
   /** What the list is called, for a reader. */
   listLabel: string;
-  /** + Task needs a team for the task to go to. */
+  /** + Task needs an open workspace. */
   newTaskDisabled: boolean;
   body: DialogBody;
   /** The panel over the dialog: the new-task form outranks an open task. */
@@ -100,7 +100,7 @@ export function tasksDialogView(input: {
   const box = ghostBox(drag);
   const row = input.inFlight;
   const panel = input.composing ? "form" : input.detail !== null ? "detail" : null;
-  const drawn = staged ? openPanel(input.composing, input.detail, plannedAct(input.layer) === "transfer") : null;
+  const drawn = staged ? openPanel(input.composing, input.detail, input.layer?.kind === "transfer" && input.layer.team !== null) : null;
   const headCover = !staged || panel === null ? "none" : panel === "form" || input.wide ? "all" : "trail";
   return {
     className: ["form tasks", drag.kind === "dragging" && "tasks--dragging"].filter(Boolean).join(" "),
@@ -108,14 +108,14 @@ export function tasksDialogView(input: {
     back: input.backTo === null ? null : DIALOG_WORDS.back(input.backTo),
     toolbar: staged,
     team: teamControlView(input.teams, input.choice),
-    listLabel: DIALOG_WORDS.list(input.choice?.kind === "all"),
+    listLabel: DIALOG_WORDS.list(input.choice),
     newTaskDisabled: input.choice === null,
     body: staged ? { kind: "stage", main: stageMain(ladder, input.wide, input.nothingFound) } : { kind: "placeholder", ...rungWords(ladder) },
     panel,
     headCover,
     rowsCovered: staged && panel !== null,
     ghost: box && row ? { box, row } : null,
-    refusal: refusalView(input.refusal, drawn, input.found && plannedAct(input.found.layer) === "transfer" ? input.found.card.id : null),
+    refusal: refusalView(input.refusal, drawn, input.found && input.found.layer?.kind === "transfer" && input.found.layer.team !== null ? input.found.card.id : null),
     saving: input.saving === null ? null : { ...input.saving, at: drawn === null ? "head" : "panel" },
   };
 }

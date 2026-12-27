@@ -1,8 +1,6 @@
 //! The clipboard's rules, on what keepdeck-vt read from real bytes.
 
-use std::ops::ControlFlow;
-
-use keepdeck_vt::{Fact, LineNo, Palette, Setup, Toward, VtEmulator};
+use keepdeck_vt::{Fact, Palette, Setup};
 
 use super::*;
 
@@ -38,11 +36,8 @@ fn copied(cols: usize, rows: usize, bytes: &[u8]) -> Option<Clip> {
     feed(&mut em, bytes);
     em.close_frame();
     let mut text = Text::default();
-    em.scan(LineNo(0), Toward::Newer, |_, line| {
-        text.push(line);
-        ControlFlow::Continue(())
-    });
-    text.done()
+    em.scan(LineNo(0), Toward::Newer, |_, line| text.push(line));
+    text.done().expect("within the limit")
 }
 
 fn clip(text: &str, lines: u32) -> Option<Clip> {

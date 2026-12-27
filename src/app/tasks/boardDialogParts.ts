@@ -335,7 +335,8 @@ export function useRowDrag(board: RowDragBoard, run: (action: ScreenAction) => u
           settle();
           // The group it goes into keeps its fold: the person's own act, never a
           // drop's (user) — a folded one counts the task in its heading.
-          if (move) latest.current.board.move(move.id, move.to);
+          // The press owns the assignment version the person acted on.
+          if (move) board.move(move.id, move.to);
         },
         onCancel: settle,
       });

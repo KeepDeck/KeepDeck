@@ -23,7 +23,7 @@ pub fn palette_matches(tasks: &[Arc<Task>], query: &str, teams: &BTreeMap<String
     }
     let key = numbered_key(query);
     for task in tasks.iter().rev() {
-        let team = teams.get(&task.team_id).unwrap_or(&task.team_id);
+        let team = task.team_id.as_deref().map(|id| teams.get(id).map_or(id, String::as_str)).unwrap_or_default();
         if let Some(hit) = matching(task, team, &words, key.as_ref() == Some(&task.id)) {
             found.hits.push(hit);
         }
@@ -76,7 +76,7 @@ mod tests {
         item.body = "Discovery".into();
         item.labels = vec!["feature".into()];
         item.assignee = Some("analyst-1".into());
-        let comment = |n, body: &str| TaskComment { n, at: 0, body: body.into(), from: "lead".into() };
+        let comment = |n, body: &str| TaskComment { n, author_team_id: Some("team-1".into()), at: 0, body: body.into(), from: "lead".into() };
         item.comments = vec![comment(1, "Сообщение"), comment(2, "добавлено")];
         let tasks = [Arc::new(item), Arc::new(task("task-8"))];
         let mut teams = BTreeMap::from([("team-1".into(), "Palette".into())]);

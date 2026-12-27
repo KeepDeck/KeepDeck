@@ -9,11 +9,11 @@ import type { TaskStatus } from "./TaskStatus";
  * brief or thread. What only some tasks have is said only where it is: how a
  * parent's subtasks stand, and the parent of a task under one.
  */
-export type Row = { id: string, title: string,
+export type Row = { id: string, teamId: string | null, assignmentV: number, title: string,
 /**
  * How the tasks right under it stand; none with none.
  */
-subtasks?: EpicProgress, parent?: string, status: TaskStatus, priority: TaskPriority, assignee: string | null, author: string, blockedBy: Array<string>, labels: Array<string>,
+subtasks?: EpicProgress, parent?: string, status: TaskStatus, priority: TaskPriority, assignee: string | null, author: string, authorTeamId?: string, blockedBy: Array<string>, labels: Array<string>,
 /**
  * Whether its reader may start it now ([`may_start`]).
  */

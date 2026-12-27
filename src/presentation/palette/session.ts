@@ -1,3 +1,4 @@
+import type { TouchedTask } from "../../ipc/generated/tasks/TouchedTask";
 import type { GoToPlace } from "../goTo/goToView";
 import type { SpotlightPick } from "../tasks/spotlightView";
 
@@ -15,8 +16,8 @@ export type Page =
   | { kind: "root" }
   | { kind: "members" | "manage" | "rename" | "assign" | "create"; scope: Scope }
   | { kind: "tasks"; scope: Scope }
-  | { kind: "task" | "preview"; uid: string; life: number }
-  | { kind: "field"; uid: string; life: number; field: Field };
+  | { kind: "task" | "preview"; uid: string; life: number; assignmentV: number }
+  | { kind: "field"; uid: string; life: number; assignmentV: number; field: Field };
 
 export type Choice =
   | { kind: "navigate"; place: GoToPlace }
@@ -66,6 +67,20 @@ export function switchMode(session: Session, requested: string | number, row: st
 
 export function typed(session: Session, text: string): Session {
   return { current: { ...session.current, text, row: null }, saved: session.current.back ? session.saved : {} };
+}
+
+/** Only this write's reply may advance the version of a saved task step.
+ * An unrelated reassignment still invalidates its choices. */
+export function afterWrite(session: Session, tasks: readonly TouchedTask[]): Session {
+  const { page, back } = session.current;
+  const next = page.kind === "field" && page.field !== "label" && back
+    ? { current: back, saved: session.saved }
+    : typed(session, "");
+  const target = next.current.page;
+  if (target.kind !== "task") return next;
+  const updated = tasks.find(({ task }) => task.uid === target.uid);
+  if (!updated) return next;
+  return { ...next, current: { ...next.current, page: { ...target, assignmentV: updated.task.assignmentV } } };
 }
 
 /** A nested task retains the workspace of the team that led to it. */

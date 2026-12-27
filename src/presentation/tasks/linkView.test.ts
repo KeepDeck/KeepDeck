@@ -115,11 +115,11 @@ describe("the window that links a task", () => {
   it("makes nothing of the number of a task there is, and says why that one is not offered", () => {
     const others = [task(2, "done"), task(3, "todo", {}, { teamId: "team-2" }), task(4), task(5)];
     const asked = (text: string, as: LinkAsked["as"] = "blocker") => {
-      const of = view(others, { as, text, answered: answer([5], [loop(4)]) });
+      const of = view(others, { as, text, answered: answer([3, 5], [loop(4)]) });
       return [said(of), of.empty, of.note];
     };
     for (const text of ["task-2", " TASK-2 ", "2"]) expect(asked(text)).toEqual([[], "task-2 is closed", null]);
-    expect(asked("task-3")).toEqual([[], "task-3 is on another team", null]);
+    expect(asked("task-3")[0]).toEqual([["task-3", "To do · team-2"]]);
     expect(asked("1", "parent")).toEqual([[], "task-1 is this task", null]);
     // One refused says so itself, and one offered is there.
     expect(asked("4")[0]).toEqual([["task-4", "Their links would go in a circle"]]);

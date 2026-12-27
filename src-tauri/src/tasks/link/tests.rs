@@ -1,6 +1,5 @@
-//! The links on hand-driven lifecycle states: the facts the boards follow —
-//! the machine's own rules for them are its `queries::board_facts`, tested
-//! in its crate — and the boards' commands, carried once each and answered.
+//! The facts boards follow, a disband through both machines and the
+//! lifecycle's commands to the boards, carried once each and answered.
 
 use std::time::Duration;
 
@@ -116,22 +115,124 @@ async fn a_forget_held_up_holds_up_no_other_command() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_forget_goes_to_the_registry_and_a_team_s_tasks_are_done_at_once() {
+async fn before_the_handshake_only_forgetting_the_workspace_deletes_the_board() {
     let forget = Forget::default();
-    let (_machine, states) = watch::channel(At { version: 1, value: booted() });
+    let (_machine, states) = watch::channel(At { version: 0, value: State::start(Vec::new()) });
     let state = TasksState::start(forget.gate(), states);
     state.enable().await.unwrap();
     let store = state.db().unwrap();
     store.base().with_store(|db| db.apply(&new_board("r1", "ws-a", Some("team-1")))).unwrap();
-    let registry = Some(state.tasks().unwrap().registry.clone());
+    let stored = || store.base().with_store(|db| db.load_workspace("ws-a")).unwrap();
+    let before = stored().expect("board on disk");
+    let registry = state.tasks().unwrap().registry.clone();
+    let held = || registry.read("ws-a", false, |reading| reading.held.data.find("task-1").cloned());
+    let task = held().await.unwrap().expect("unknown membership keeps the task");
+    assert_eq!(task.team_id.as_deref(), Some("team-1"));
+
+    // Older journals can still ask for cleanup by team. Neither command
+    // constitutes an authoritative roster or a workspace deletion.
     let applied = Outcome::Applied { revision: None };
-    assert_eq!(outcome_of(Cmd::ForgetBoards { workspace: workspace("ws-a") }, registry.clone()).await, applied);
-    assert!(store.base().with_store(|db| db.load_workspace("ws-a")).unwrap().is_none(), "its rows gone");
-    let team = TeamId("team-1".into());
-    assert_eq!(outcome_of(Cmd::DeleteTeamTasks { workspace: workspace("ws-a"), team: team.clone() }, registry.clone()).await, applied);
-    assert_eq!(outcome_of(Cmd::RetainTeams { teams: vec![team] }, registry.clone()).await, applied);
-    let wrong = outcome_of(Cmd::RetainPanes { panes: vec![] }, registry).await;
+    let delete = Cmd::DeleteTeamTasks { workspace: workspace("ws-a"), team: TeamId("team-1".into()) };
+    for cmd in [delete, Cmd::RetainTeams { teams: vec![] }] {
+        assert_eq!(outcome_of(cmd, Some(registry.clone())).await, applied);
+        assert_eq!(held().await.unwrap().as_ref(), Some(&task));
+        assert_eq!(stored().as_ref(), Some(&before));
+    }
+    assert_eq!(outcome_of(Cmd::ForgetBoards { workspace: workspace("ws-a") }, Some(registry.clone())).await, applied);
+    assert_eq!(stored(), None, "the workspace's rows are gone");
+    let wrong = outcome_of(Cmd::RetainPanes { panes: vec![] }, Some(registry)).await;
     assert_eq!(wrong, Outcome::Rejected { why: Why(json!({ "kind": "wrongOwner", "command": "retainPanes" })) });
+}
+
+/// Open the board between the lifecycle's fence and the deck confirming
+/// removal. The link starts with the team leaving, then forwards its absence.
+#[tokio::test(flavor = "multi_thread")]
+async fn disbanding_the_last_team_releases_its_work_only_after_the_deck_confirms_removal() {
+    use crate::forgotten::{Gate, Source};
+    use crate::lifecycle::testing::{booted as lifecycle_booted, owners_until_idle_but, ws, FakeDoors};
+    use crate::lifecycle::MachineForgetting;
+    use keepdeck_lifecycle::domain::machine::{queries::preview, Event};
+    use keepdeck_lifecycle::domain::model::{Answer as Reply, Consent, Intent};
+    use keepdeck_tasks::domain::change::TaskChange;
+    use keepdeck_tasks::domain::machine::{BoardRefusal, Op, Refusal};
+    use keepdeck_tasks::domain::model::Actor;
+    use keepdeck_tasks::infrastructure::board::{doors::Asked, hub::Channel, publisher::Published};
+
+    #[derive(Default)]
+    struct Page(tokio::sync::Notify);
+    impl Channel for Page {
+        fn send(&self, _: Published) {
+            self.0.notify_one();
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let lifecycle = lifecycle_booted(dir.path(), Arc::new(FakeDoors)).await;
+    let requester = lifecycle.requester();
+    let gate = Gate::new(MachineForgetting::new(requester.clone()));
+    let states = requester.machine().state();
+    let state = TasksState::start(gate.clone(), states.clone());
+    let page = Arc::new(Page::default());
+    state.subscribe(page.clone());
+    state.enable().await.unwrap();
+    let store = state.db().unwrap();
+    let mut board = new_board("r1", "ws-a", Some("team-r"));
+    board.board.tasks[0].assignee = Some("impl-1".into());
+    board.board.tasks[0].status = "in-progress".into();
+    store.base().with_store(|db| db.apply(&board)).unwrap();
+    let stored = || store.base().with_store(|db| db.load_workspace("ws-a")).unwrap().expect("the project board");
+    let before = stored();
+    let carrier = requester.clone();
+    state.carry_lifecycle(states.clone(), Arc::new(move |id, outcome| {
+        carrier.send(Event::Answered { id, outcome });
+    }));
+
+    let disband = |consent| Intent::Disband { workspace: ws(), team: TeamId("team-r".into()), consent };
+    let offer = preview(&states.borrow().value, &disband(Consent::default()));
+    let intent = disband(Consent { stops: offer.stops, ..Consent::default() });
+    let reply = requester.request(|ask| Event::Intent { ask, intent }).await;
+    assert!(matches!(reply, Response::Replied(Reply::Accepted { .. })), "{reply:?}");
+
+    // The person's source passes the gate. Only the board's leaving fact
+    // can refuse this edit to a task still assigned to the departing team.
+    let registry = &state.tasks().unwrap().registry;
+    let task = registry.read("ws-a", false, |r| r.held.data.find("task-1").cloned()).await.unwrap().unwrap();
+    assert_eq!(task.team_id.as_deref(), Some("team-r"));
+    assert_eq!(task.assignee.as_deref(), Some("impl-1"));
+    let edit = Op::Change {
+        id: task.id.clone(),
+        expected_assignment_v: Some(task.assignment_v),
+        expected_parent: None,
+        parent_assignment_v: None,
+        old_parent_assignment_v: None,
+        expected_blockers: None,
+        changes: vec![TaskChange::Title { to: "Too late".into() }],
+    };
+    let answer = state.intend(&gate, &Source::from("ws-a"), Actor::User, vec![], edit, None).await;
+    assert_eq!(answer, Asked::Refused { refusal: Refusal::Board(BoardRefusal::Closing) });
+    assert_eq!(stored(), before);
+
+    owners_until_idle_but(&lifecycle, &[Owner::Boards]).await;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            page.0.notified().await;
+            let saved = registry.read("ws-a", false, |r| r.held.saved > 0).await.unwrap();
+            if saved {
+                break;
+            }
+        }
+    }).await.expect("the board confirmed the release");
+    let after = stored();
+    let [released] = after.tasks.as_slice() else { panic!("expected the original task") };
+    assert_eq!(released.uid, task.uid);
+    assert_eq!(released.key, task.id);
+    assert_eq!(released.status, "in-progress");
+    assert_eq!((released.team_id.as_ref(), released.assignee.as_ref(), released.assignment_v), (None, None, 1));
+    assert_eq!(released.author_team_id.as_deref(), Some("team-r"));
+    let changes = released.log.iter().filter(|line| line.field == "team").collect::<Vec<_>>();
+    let [change] = changes.as_slice() else { panic!("expected one team change") };
+    assert_eq!(change.author_kind.as_deref(), Some("system"));
+    assert_eq!((change.was.as_deref(), change.now.as_deref()), (Some("team-r"), None));
 }
 
 /// With no store — no home to keep one in — there is no board and no row to
@@ -160,7 +261,7 @@ async fn each_followed_workspace_hears_each_change_of_its_own_facts_and_of_no_ot
     let (states, receiver) = watch::channel(At { version: 0, value: State::start(Vec::new()) });
     let workspaces = LifecycleWorkspaces::start(receiver);
     let mut a = workspaces.follow("ws-a");
-    assert_eq!(*a.borrow(), WorkspaceFacts { teams: None, forgotten: false }, "before the handshake");
+    assert_eq!(*a.borrow(), WorkspaceFacts { leaving: Default::default(), teams: None, forgotten: false }, "before the handshake");
 
     let booted = booted();
     states.send_replace(At { version: 1, value: booted.clone() });
@@ -171,7 +272,7 @@ async fn each_followed_workspace_hears_each_change_of_its_own_facts_and_of_no_ot
     let mut fewer = booted.clone();
     fewer.world.teams.remove(&TeamId("team-2".into()));
     states.send_replace(At { version: 2, value: fewer.clone() });
-    assert_eq!(next(&mut a).await, WorkspaceFacts { teams: teams(&["team-1"]), forgotten: false });
+    assert_eq!(next(&mut a).await, WorkspaceFacts { leaving: Default::default(), teams: teams(&["team-1"]), forgotten: false });
     // Taken after the pass that told `ws-a`: the follower's lock.
     drop(workspaces.follow("ws-c"));
     assert!(!b.has_changed().unwrap(), "another workspace's change is not its own");

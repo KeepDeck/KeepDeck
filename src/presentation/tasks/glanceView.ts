@@ -65,7 +65,7 @@ export function glanceViewOf(key: string, board: HeldBoard, details: TaskDetails
     holds: holdSentences(holdOf(board, task)),
     labels: head.labels,
     brief: details === null ? null : startOf(details.body) || null,
-    comment: said ? { by: shownName(said.from, board.facts.person), text: startOf(said.body) } : null,
+    comment: said ? { by: shownName(said.from, board.facts.person, said.authorTeamId && teamNameIn(teams, said.authorTeamId)), text: startOf(said.body) } : null,
   };
 }
 

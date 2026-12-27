@@ -51,8 +51,8 @@ async fn the_boards_go_on_and_off_through_their_registry_and_follow_the_lifecycl
     store.base().with_store(|db| db.apply(&new_board("r1", "ws-a", Some("team-gone")))).unwrap();
     assert_eq!(state.open("ws-a").await, Ok(1));
     let registry = &state.tasks().unwrap().registry;
-    let tasks = registry.read("ws-a", false, |reading| reading.held.data.tasks().len()).await;
-    assert_eq!(tasks, Ok(0), "the board keeps only the teams its workspace holds");
+    let task = registry.read("ws-a", false, |reading| reading.held.data.find("task-1").cloned()).await.unwrap().expect("project task");
+    assert_eq!((task.team_id.as_ref(), task.assignment_v), (None, 1), "the first roster releases the missing team's task");
     let heard = page.all();
     assert!(heard.iter().any(|message| matches!(message, Published::Store { .. })), "the store's standing told: {heard:?}");
     let shown = heard.iter().any(|message| matches!(message, Published::Board { ws, life: 1, stage: BoardStage::Ready { .. }, .. } if ws == "ws-a"));
@@ -74,10 +74,10 @@ async fn a_caller_the_gate_refuses_is_heard_closing_and_a_read_gives_the_store_s
     state.enable().await.unwrap();
 
     let Asked::Applied { store_rev, unsaved: None, .. } = state.intend(&gate, &lead, Actor::User, vec![], make("a"), None).await else { panic!("saved") };
-    let list = AgentRead::List { filters: Filters::default() };
+    let list = AgentRead::List { filters: Filters::default(), scope: None };
     let read = state.agent_read(&gate, &lead, &agent, &[], &list).await.unwrap();
     assert_eq!((read.life, read.rev), (1, Some(store_rev)));
-    assert!(matches!(read.answer, AgentAnswer::List { tasks } if tasks.len() == 1));
+    assert!(matches!(read.answer, AgentAnswer::List { tasks, .. } if tasks.len() == 1));
 
     // The pane is being closed: what it asks and reads is refused so.
     forget.forget("pane-9");

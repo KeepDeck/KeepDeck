@@ -2,11 +2,9 @@
 //! board's links are records ([`TaskRelation`]), and nothing else reads or
 //! rebuilds them — the rules, the views and the commands all ask here.
 //!
-//! Reading is tolerant of an end that is not on the board — a copy's source
-//! on a disbanded team, tomorrow another workspace: such an end is absent,
-//! and each question says what absent means for it.
+//! Old boards can still name an absent endpoint, such as a copy's source
+//! removed by an earlier release. Changing teams now preserves both ends.
 
-use std::borrow::Borrow;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -105,14 +103,14 @@ impl Board {
     /// goes. A blocker not on this board can't be named here, so it can't be
     /// un-named either: it stays, not this board's to judge. Answers whether
     /// the links changed.
-    pub fn set_blockers(&mut self, task: &Task, blockers: &[&str], at: i64, by: Option<&str>) -> bool {
+    pub fn set_blockers(&mut self, task: &Task, blockers: &[&str], at: i64, by: Option<&super::model::Actor>) -> bool {
         let stays = |board: &Board, link: &TaskRelation| blockers.contains(&link.from.as_str()) || board.by_uid(&link.from).is_none();
         let current: Vec<&TaskRelation> = self.links_to(RelationKind::Blocks, &task.uid).collect();
         let mut had: BTreeSet<&str> = current.iter().map(|link| link.from.as_str()).collect();
         let added: Vec<TaskRelation> = blockers
             .iter()
             .filter(|&&uid| had.insert(uid))
-            .map(|&uid| TaskRelation { kind: RelationTag::Known(RelationKind::Blocks), from: uid.into(), to: task.uid.clone(), at, by: by.map(str::to_owned) })
+            .map(|&uid| TaskRelation { kind: RelationTag::Known(RelationKind::Blocks), from: uid.into(), to: task.uid.clone(), at, by: by.map(|a| a.name().to_owned()), by_team_id: by.and_then(|a| a.team().map(str::to_owned)) })
             .collect();
         if added.is_empty() && current.iter().all(|link| stays(self, link)) {
             return false;
@@ -126,7 +124,7 @@ impl Board {
     /// Puts `task` under the epic `epic` (a uid), or under none, as a diff:
     /// the same epic again keeps who put it there and when. One epic per
     /// task: the link to any other goes. Answers whether the links changed.
-    pub fn set_epic(&mut self, task: &Task, epic: Option<&str>, at: i64, by: Option<&str>) -> bool {
+    pub fn set_epic(&mut self, task: &Task, epic: Option<&str>, at: i64, by: Option<&super::model::Actor>) -> bool {
         let current: Vec<&TaskRelation> = self.links_from(RelationKind::ChildOf, &task.uid).collect();
         let same = match epic {
             None => current.is_empty(),
@@ -141,25 +139,11 @@ impl Board {
             from: task.uid.clone(),
             to: epic.into(),
             at,
-            by: by.map(str::to_owned),
+            by: by.map(|a| a.name().to_owned()), by_team_id: by.and_then(|a| a.team().map(str::to_owned)),
         });
         let relations = self.relations().iter().filter(|link| !under(link)).cloned().chain(added).collect();
         self.relink(relations);
         true
-    }
-
-    /// Takes the tasks `moving` (uids) out of every link that gates a start
-    /// between one of them and a task on this board that stays — what tasks
-    /// leaving their team take with them: a link among them goes with them,
-    /// whole. A link whose other end is not here is not this board's to
-    /// judge, and a fact (a copy's source) is no gate: both stay. Answers
-    /// whether the links changed.
-    pub fn without_gates(&mut self, moving: &BTreeSet<impl Borrow<str> + Ord>) -> bool {
-        let stays = |board: &Board, other: &str| !moving.contains(other) && board.by_uid(other).is_some();
-        self.unlink(|board, link| {
-            link.kind.gates_start()
-                && ((moving.contains(link.from.as_str()) && stays(board, &link.to)) || (moving.contains(link.to.as_str()) && stays(board, &link.from)))
-        })
     }
 
     /// Adds `relation` — a copy's record of its source.
@@ -169,15 +153,6 @@ impl Board {
         self.relink(relations);
     }
 
-    /// Drops the links `drop` picks. Answers whether it picked any.
-    fn unlink(&mut self, drop: impl Fn(&Board, &TaskRelation) -> bool) -> bool {
-        let kept: Vec<TaskRelation> = self.relations().iter().filter(|link| !drop(self, link)).cloned().collect();
-        if kept.len() == self.relations().len() {
-            return false;
-        }
-        self.relink(kept);
-        true
-    }
 }
 
 /// Every uid reached from `starts` by `next`, `starts` included — each once,
@@ -197,11 +172,10 @@ pub(super) fn walk<'a, I: IntoIterator<Item = &'a str>>(starts: impl IntoIterato
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
     use std::sync::Arc;
 
     use super::super::model::{RelationKind, RelationTag, Task, TaskStatus};
-    use super::super::support::{blocks, board, epic, in_status, keys, link, relation, task};
+    use super::super::support::{impl1, lead, blocks, board, epic, in_status, keys, link, relation, task};
     use super::*;
 
     /// The task at `n`, held apart from the board, so the board can change.
@@ -290,7 +264,7 @@ mod tests {
         let waiting = held(&b,1);
         assert!(b.blockers_of(&waiting).is_empty(), "asked once, so the index is built");
         let mut linked = b.clone();
-        assert!(linked.set_blockers(&waiting, &["uid-task-1"], 5, Some("lead")));
+        assert!(linked.set_blockers(&waiting, &["uid-task-1"], 5, Some(&lead())));
         assert_eq!(keys(&linked.blockers_of(&waiting)), ["task-1"]);
         assert!(b.blockers_of(&waiting).is_empty());
     }
@@ -303,10 +277,10 @@ mod tests {
     fn blockers_are_set_as_a_diff_and_a_link_that_stays_keeps_who_made_it_and_when() {
         let mut b = written();
         let waiting = held(&b,2);
-        assert!(b.set_blockers(&waiting, &["uid-task-1", "uid-task-2"], 9, Some("impl-1")));
-        let by = |by: &str, at| TaskRelation { at, by: Some(by.into()), ..blocks("task-2", "task-3") };
+        assert!(b.set_blockers(&waiting, &["uid-task-1", "uid-task-2"], 9, Some(&impl1())));
+        let by = |by: &str, at| TaskRelation { at, by_team_id: Some("team-1".into()), by: Some(by.into()), ..blocks("task-2", "task-3") };
         assert_eq!(b.relations(), [blocks("task-1", "task-3"), by("impl-1", 9)]);
-        assert!(b.set_blockers(&waiting, &["uid-task-2"], 10, Some("x")));
+        assert!(b.set_blockers(&waiting, &["uid-task-2"], 10, Some(&impl1())));
         assert_eq!(b.relations(), [by("impl-1", 9)]);
     }
 
@@ -314,7 +288,7 @@ mod tests {
     fn a_blocker_not_on_this_board_stays_through_a_change_of_the_rest_it_can_be_neither_named_nor_taken_off() {
         let mut b = board(vec![task("task-1"), task("task-2")], vec![blocks("task-9", "task-2")]);
         let waiting = held(&b,1);
-        assert!(b.set_blockers(&waiting, &["uid-task-1"], 9, Some("lead")));
+        assert!(b.set_blockers(&waiting, &["uid-task-1"], 9, Some(&lead())));
         assert_eq!(b.relations().iter().map(|link| link.from.as_str()).collect::<Vec<_>>(), ["uid-task-1", "uid-task-9"]);
     }
 
@@ -323,8 +297,7 @@ mod tests {
         let mut b = written();
         let before = b.clone();
         let waiting = held(&b,2);
-        assert!(!b.set_blockers(&waiting, &["uid-task-1"], 9, Some("x")));
-        assert!(!b.unlink(|_, _| false));
+        assert!(!b.set_blockers(&waiting, &["uid-task-1"], 9, Some(&impl1())));
         assert_eq!(b, before);
     }
 
@@ -355,7 +328,7 @@ mod tests {
         assert!(b.blockers_of(&waiting).is_empty());
         assert!(b.unblocks(&b.tasks()[0]).is_empty());
         assert!(!b.set_blockers(&waiting, &[], 9, None), "nothing of a blocker's to take off");
-        assert!(b.set_blockers(&waiting, &["uid-task-1"], 9, Some("lead")));
+        assert!(b.set_blockers(&waiting, &["uid-task-1"], 9, Some(&lead())));
         assert_eq!(keys(&b.blockers_of(&waiting)), ["task-1"]);
         assert!(b.set_blockers(&waiting, &[], 10, None));
         assert_eq!(b.relations(), [opaque], "it stays through both changes, as it came");
@@ -388,11 +361,11 @@ mod tests {
         let mut b = family();
         let work = held(&b,1);
         let before = b.clone();
-        assert!(!b.set_epic(&work, Some("uid-task-1"), 9_000, Some("impl-1")));
+        assert!(!b.set_epic(&work, Some("uid-task-1"), 9_000, Some(&impl1())));
         assert_eq!(b, before);
-        assert!(b.set_epic(&work, Some("uid-task-9"), 9_000, Some("impl-1")));
+        assert!(b.set_epic(&work, Some("uid-task-9"), 9_000, Some(&impl1())));
         let under: Vec<_> = b.relations().iter().filter(|link| link.kind == RelationTag::Known(RelationKind::ChildOf) && link.from == work.uid).cloned().collect();
-        assert_eq!(under, [TaskRelation { at: 9_000, by: Some("impl-1".into()), ..relation(RelationKind::ChildOf, "task-2", "task-9") }]);
+        assert_eq!(under, [TaskRelation { at: 9_000, by_team_id: Some("team-1".into()), by: Some("impl-1".into()), ..relation(RelationKind::ChildOf, "task-2", "task-9") }]);
         assert!(b.set_epic(&work, None, 9_500, None));
         assert!(!b.relations().iter().any(|link| link.kind == RelationTag::Known(RelationKind::ChildOf) && link.from == work.uid));
         let mut b = family();
@@ -404,19 +377,5 @@ mod tests {
     fn a_task_under_an_epic_not_on_the_board_is_under_none() {
         let b = family();
         assert_eq!(b.epic_of(&b.tasks()[3]), None);
-    }
-
-    #[test]
-    fn tasks_leaving_take_the_gates_between_them_and_what_stays_and_keep_the_rest() {
-        let mut b = board(
-            vec![task("task-1"), task("task-2"), task("task-3")],
-            vec![blocks("task-1", "task-2"), blocks("task-2", "task-3"), blocks("task-9", "task-2"), relation(RelationKind::CopiedFrom, "task-3", "task-2")],
-        );
-        let before = b.clone();
-        // Nothing between what moves and what stays: nothing changes.
-        assert!(!b.without_gates(&BTreeSet::from(["uid-task-1", "uid-task-2", "uid-task-3"])));
-        assert_eq!(b, before);
-        assert!(b.without_gates(&BTreeSet::from(["uid-task-1", "uid-task-2"])));
-        assert_eq!(b.relations(), [blocks("task-1", "task-2"), blocks("task-9", "task-2"), relation(RelationKind::CopiedFrom, "task-3", "task-2")]);
     }
 }

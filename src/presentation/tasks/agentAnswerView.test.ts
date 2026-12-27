@@ -6,11 +6,14 @@ import type { Since } from "../../ipc/generated/tasks/Since";
 import type { Task } from "../../ipc/generated/tasks/Task";
 import { recordsOf } from "../../testing/values.test-support";
 import { EPIC_NOTE } from "./agentWords";
-import { timeAnswer, briefAnswer, changedAnswer, copiedAnswer, createdAnswer, fullAnswer, handedAnswer, hitsAnswer, listAnswer, pastAnswer, rowAnswer, savedOf, sinceAnswer } from "./agentAnswerView";
+import { timeAnswer, briefAnswer, changedAnswer, copiedAnswer, createdAnswer, fullAnswer, hitsAnswer, listAnswer, pastAnswer, rowAnswer, savedOf, sinceAnswer } from "./agentAnswerView";
 
 const more = { comments: 0, history: 1, briefVersions: 0 };
 const row: Row = {
   id: "task-2",
+  teamId: null,
+  assignmentV: 4,
+  authorTeamId: "team-1",
   title: "Review",
   status: "todo",
   priority: "normal",
@@ -24,7 +27,7 @@ const row: Row = {
   more,
 };
 /** Today's row keys, in their order. */
-const ROW_KEYS = ["id", "title", "status", "priority", "assignee", "author", "blockedBy", "labels", "issuable", "artifacts", "updated", "more"];
+const ROW_KEYS = ["id", "title", "status", "priority", "teamId", "assignmentV", "assignee", "author", "authorTeamId", "blockedBy", "labels", "issuable", "artifacts", "updated", "more"];
 
 describe("an agent's answer from what the board's machine answers", () => {
   it("lays a row out in today's order, how its subtasks stand and the task it is under only where they are", () => {
@@ -48,6 +51,7 @@ describe("an agent's answer from what the board's machine answers", () => {
     const full: Full = {
       id: "task-4",
       teamId: "team-1",
+      assignmentV: 0,
       title: "Copy",
       body: "",
       bodyV: 1,
@@ -75,7 +79,7 @@ describe("an agent's answer from what the board's machine answers", () => {
     const told = fullAnswer({ ...full, created: 1_000, updated: 2_000, comments: [{ n: 1, at: 1_500, from: "lead", body: "Hi" }] });
     expect(told).toMatchObject({ created: "1970-01-01T00:00:01Z", updated: "1970-01-01T00:00:02Z", comments: [{ at: "1970-01-01T00:00:01Z" }] });
     expect(Object.keys(fullAnswer({ ...full, comments: [] }))).toEqual([
-      "id", "teamId", "title", "body", "bodyV", "status", "priority", "assignee", "author", "artifacts", "labels", "created", "updated",
+      "id", "title", "body", "bodyV", "status", "priority", "teamId", "assignmentV", "assignee", "author", "artifacts", "labels", "created", "updated",
       "parent", "comments", "more", "blockedBy", "issuable", "blockers", "unblocks", "copiedFrom", "copies",
     ]);
     const held = fullAnswer({ ...full, subtasks: { done: 0, open: 1, cancelled: 0 }, waitingParent: { id: "task-6", blockers: ["task-3"] } });
@@ -83,7 +87,7 @@ describe("an agent's answer from what the board's machine answers", () => {
   });
 
   it("says a task's past without the kind the board tags it with", () => {
-    const log = [{ at: 1, from: "lead", field: "status" as const, was: "todo", now: "done" }];
+    const log = [{ at: 1, from: "lead", system: false, field: "status" as const, was: "todo", now: "done" }];
     expect(pastAnswer({ kind: "log", id: "task-1", log, more })).toEqual({ id: "task-1", log: [{ ...log[0], at: "1970-01-01T00:00:00Z" }], more });
     const comments = [{ n: 1, at: 1_000, from: "lead", body: "Hi" }];
     expect(pastAnswer({ kind: "comments", id: "task-1", comments, more })).toEqual({ id: "task-1", comments: [{ ...comments[0], at: "1970-01-01T00:00:01Z" }], more });
@@ -91,7 +95,12 @@ describe("an agent's answer from what the board's machine answers", () => {
   });
 
   it("puts what changed after a row, and where a hit matched in today's words", () => {
-    const since: Since = { ...row, changed: { new: false, comments: 1, fields: ["status"] } };
+    const transitions = [
+      { seq: 1, rev: 6, fromTeamId: null, toTeamId: "team-2" },
+      { seq: 2, rev: 6, fromTeamId: "team-2", toTeamId: null },
+    ];
+    const since: Since = { ...row, changed: { new: false, comments: 1, fields: ["team"], transitions } };
+    expect(sinceAnswer([since])).toMatchObject({ tasks: [{ id: row.id, teamId: null, assignmentV: 4, changed: { transitions } }] });
     expect(Object.keys(recordsOf(sinceAnswer([since]).tasks, "the rows")[0] ?? {})).toEqual([...ROW_KEYS, "changed"]);
     const hit = (matched: Hit["matched"]): Hit => ({ ...row, matched, snippet: "…brief…" });
     const hits = recordsOf(hitsAnswer([hit({ kind: "brief" }), hit({ kind: "comment", n: 3 })], null).hits, "the hits");
@@ -109,6 +118,7 @@ describe("an agent's answer from what the board's machine answers", () => {
       uid: "uid-1",
       id: "task-1",
       teamId: "team-1",
+      assignmentV: 0,
       kind: "task",
       title: "One",
       body: "",
@@ -129,6 +139,7 @@ describe("an agent's answer from what the board's machine answers", () => {
     expect(createdAnswer(task, { by: "lead", parent: null, kind: "task" }, saved, 7)).toEqual({
       id: "task-1",
       teamId: "team-1",
+      assignmentV: 0,
       status: "todo",
       priority: "normal",
       assignee: null,
@@ -142,7 +153,6 @@ describe("an agent's answer from what the board's machine answers", () => {
     expect(createdAnswer({ ...task, assignee: "impl-1" }, { by: "impl-1", parent: null, kind: undefined }, saved, 7).note).toBe("assigned to you");
     expect(hitsAnswer([], "epic")).toEqual({ count: 0, note: EPIC_NOTE.listed("epic", 0), hits: [] });
     expect(copiedAnswer(task, "task-9", [], saved, 7).note).toBe("copied from task-9, in the team's pool");
-    expect(handedAnswer(task, "web", "impl-1", ["lead"], saved, 7).note).toContain(", and impl-1, who held it");
     const stuck = savedOf({ code: "forgotten" }, false);
     expect(stuck.saved).toBe(false);
     const commented = { ...task, comments: [{ n: 1, at: 1, from: "lead", body: "a" }, { n: 4, at: 2, from: "lead", body: "b" }] };

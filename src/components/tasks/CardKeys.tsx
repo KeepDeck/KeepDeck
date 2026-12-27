@@ -39,6 +39,7 @@ export function CardKeys({
           <dt className="tasks__prop-label">{FIELD_WORDS.status}</dt>
           <dd>
             <Dropdown
+              key={view.assignmentV}
               ariaLabel={FIELD_WORDS.status}
               options={view.statusOptions.map((option) => ({
                 value: option.value,
@@ -72,7 +73,7 @@ export function CardKeys({
         <div className="tasks__key">
           <dt className="tasks__prop-label">{FIELD_WORDS.assignee}</dt>
           <dd className="tasks__holding">
-            <PickField name={FIELD_WORDS.assignee} value={view.assignee} look="inline" onOpen={onPickAssignee} />
+            {view.picksAssignee ? <PickField name={FIELD_WORDS.assignee} value={view.assignee} look="inline" onOpen={onPickAssignee} /> : view.assignee}
             {view.agent !== null && <HolderLine holder={agentAt(view.agent)} canGo={canGo} onGo={onGoToPane} />}
           </dd>
         </div>
@@ -80,6 +81,7 @@ export function CardKeys({
           <dt className="tasks__prop-label">{FIELD_WORDS.priority}</dt>
           <dd>
             <Dropdown
+              key={view.assignmentV}
               ariaLabel={FIELD_WORDS.priority}
               options={view.priorityOptions}
               value={view.priority}

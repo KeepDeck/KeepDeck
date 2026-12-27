@@ -46,7 +46,7 @@ export function taskSlot(workspaceId: string, uid: string, weight: Weight): stri
 
 /** What `landed` announces, on the board as it stands once it landed,
  * each team named as the deck names it. */
-export function announcementsOf(landed: Landed, board: HeldBoard | null, teamName: (teamId: string) => string): Announcement[] {
+export function announcementsOf(landed: Landed, board: HeldBoard | null, teamName: (teamId: string | null) => string): Announcement[] {
   switch (landed.kind) {
     case "delta":
       return board === null ? [] : landed.delta.news.flatMap((news) => announced(landed.ws, news, board, teamName) ?? []);
@@ -59,7 +59,7 @@ export function announcementsOf(landed: Landed, board: HeldBoard | null, teamNam
           taskId,
           weight: "urgent",
           severity: severityOf("urgent"),
-          words: withdrawnWords(notice, task === undefined ? null : teamName(task.head.teamId)),
+          words: withdrawnWords(notice, task === undefined ? null : teamName(task.head.teamId), teamName),
         };
       });
     case "board":
@@ -68,7 +68,7 @@ export function announcementsOf(landed: Landed, board: HeldBoard | null, teamNam
   }
 }
 
-function announced(ws: string, news: News, board: HeldBoard, teamName: (teamId: string) => string): Announcement | null {
+function announced(ws: string, news: News, board: HeldBoard, teamName: (teamId: string | null) => string): Announcement | null {
   const { task: uid, what, weight } = news;
   const task = board.tasks[uid];
   if (task === undefined) return null;
@@ -80,6 +80,6 @@ function announced(ws: string, news: News, board: HeldBoard, teamName: (teamId: 
     weight,
     severity: severityOf(weight),
     ...(what.kind === "created" && { pause: { key: `tasks:${ws}:created`, ms: CREATED_PAUSE_MS } }),
-    words: newsWords(head, news, teamName(head.teamId), source),
+    words: newsWords(head, news, teamName(head.teamId), source, teamName),
   };
 }

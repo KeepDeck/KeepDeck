@@ -7,6 +7,7 @@ mod charsets;
 mod color;
 mod continuation;
 mod emulator_smoke;
+mod exact_height;
 mod facts;
 mod focus;
 mod history;

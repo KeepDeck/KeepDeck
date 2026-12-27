@@ -2,7 +2,7 @@
 
 /**
  * A read's answer: what was read, of which life, at which state version,
- * and the store's revision of the board — none while the store holds no
- * row of it.
+ * and the store's revision of the board — none before its first write
+ * or for a live list with changes still to be saved.
  */
 export type Answered<T> = { life: number, version: number, rev: number | null, answer: T, };

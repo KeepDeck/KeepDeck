@@ -123,6 +123,28 @@ html[data-terminals="below"] .pane__body {
   pointer-events: none;
 }
 
+/* What the hole says of its terminal's history and copies: in the bottom left,
+   away from the find bar at the top and the scrollbar at the right, whose
+   strip it leaves free however narrow the hole is. Out of the hole's flow
+   and no target of the pointer, so the terminal keeps its size and hears
+   every press and turn of the wheel there. */
+.terminal-hole__status {
+  position: absolute;
+  bottom: 10px;
+  left: 10px;
+  box-sizing: border-box;
+  max-width: calc(100% - 30px);
+  overflow: hidden;
+  padding: 4px 10px;
+  border-radius: var(--kd-radius-pop);
+  color: var(--kd-text-2);
+  font-size: var(--kd-font-small);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+  animation: hint-fade-in 120ms ease-out;
+}
+
 /* A terminal's find bar (FindBar.tsx): it floats over the terminal's top
    right, a sibling of the hole in the pane's body — outside the hole, so the
    hole's pointer, wheel and focus never reach it, and out of the body's flow,

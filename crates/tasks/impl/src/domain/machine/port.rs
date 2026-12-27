@@ -15,6 +15,7 @@ use super::{Deleted, DropFault, Read, WriteOutcome};
 /// One write, as it was frozen: the same on every send.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BoardWrite {
+    pub writers: std::collections::BTreeSet<String>,
     /// The request's id: the store answers a second send of it as the
     /// first, and keeps it as the board's receipt.
     pub id: String,

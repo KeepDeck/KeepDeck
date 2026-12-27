@@ -118,11 +118,9 @@ async fn answered(id: CommandId, work: impl Future<Output = Outcome> + Send + 's
     answer(id, outcome);
 }
 
-/// What the boards answer `cmd`. A workspace's boards are forgotten through
-/// the registry — with no store, there are no rows of them to forget. A
-/// team's tasks, and the teams kept, go by the board's own rule: each board
-/// holds itself to its workspace's teams as the lifecycle says them, so
-/// they are done at once.
+/// Only workspace removal forgets a board. Acknowledge legacy team
+/// cleanup commands without deleting data. The board releases assignments
+/// when Lifecycle confirms which teams remain.
 async fn outcome_of(cmd: Cmd, registry: Option<Registry>) -> Outcome {
     let applied = Outcome::Applied { revision: None };
     match cmd {
@@ -160,7 +158,7 @@ fn refused(kind: &str, command: Option<serde_json::Value>) -> Outcome {
 
 fn facts_of(state: &State, ws: &str) -> WorkspaceFacts {
     let facts = board_facts(state, &WorkspaceId(ws.to_string()));
-    WorkspaceFacts { teams: facts.teams.map(|teams| teams.into_iter().map(|team| team.0).collect::<BTreeSet<_>>()), forgotten: facts.forgotten }
+    WorkspaceFacts { leaving: facts.leaving.into_iter().map(|id| id.0).collect(), teams: facts.teams.map(|teams| teams.into_iter().map(|team| team.0).collect::<BTreeSet<_>>()), forgotten: facts.forgotten }
 }
 
 #[cfg(test)]

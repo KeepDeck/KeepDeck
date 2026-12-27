@@ -70,7 +70,7 @@ export const CAPABILITY_WORDS: Record<Capability, string> = {
   manageRoster: "changes the roles on its own team",
   createRoles: "makes new roles",
   spawnAgents: "starts agents onto a team",
-  manageBoard: "runs the team's board",
+  manageBoard: "manages the team's tasks",
 };
 
 /** Where a role of one's own may stand, by the name a role file spells it

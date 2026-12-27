@@ -16,7 +16,7 @@ import { PERSON, notAppliedWords, refusalWords } from "./refusalWords";
 import type { TaskPick } from "./taskDetailView";
 import { keyIn } from "./taskKeys";
 import { statusRing } from "./taskRowView";
-import { LOADING, NOT_READ, NO_PARENT_CHOICE, STATUS_LABEL } from "./words";
+import { LOADING, NOT_READ, NO_PARENT_CHOICE, STATUS_LABEL, teamNameIn } from "./words";
 
 /** What the other task becomes to this one. */
 export type LinkAs = "subtask" | "blocker" | "parent";
@@ -53,7 +53,6 @@ const WORDS = {
   nothing: "Nothing found",
   nothingToLink: "No task to choose",
   itself: (id: string) => `${id} is this task`,
-  otherTeam: (id: string) => `${id} is on another team`,
   isClosed: (id: string) => `${id} is closed`,
 };
 
@@ -147,6 +146,7 @@ export interface LinkAsked {
   as: LinkAs;
   text: string;
   board: HeldBoard;
+  teams?: readonly { id: string; name: string }[];
   /** The board's answer for this kind; null until it came, or it was not
    * given. */
   answered: Candidates | "failed" | null;
@@ -158,7 +158,7 @@ export interface LinkAsked {
 /** The window for a text. The rows stand by what is likely meant: a task
  * opened lately, then one of the same whole piece of work, then the rest. What
  * cannot be linked is there once it is looked for, with why. */
-export function linkViewOf({ task, as, text, board, answered, recent, making }: LinkAsked): LinkView {
+export function linkViewOf({ task, as, text, board, teams = [], answered, recent, making }: LinkAsked): LinkView {
   const { head } = task;
   const typed = text.trim();
   const isOpen = board.facts.open.includes(head.status);
@@ -171,7 +171,10 @@ export function linkViewOf({ task, as, text, board, answered, recent, making }: 
     key: one.head.id,
     name: one.head.title,
     ring: statusRing(one.head.status),
-    aside: as === "subtask" && refusal === undefined && one.facts.epic !== null ? WORDS.nowUnder(one.facts.epic) : STATUS_LABEL[one.head.status],
+    aside: [
+      as === "subtask" && refusal === undefined && one.facts.epic !== null ? WORDS.nowUnder(one.facts.epic) : STATUS_LABEL[one.head.status],
+      ...(one.head.teamId === head.teamId ? [] : [teamNameIn(teams, one.head.teamId)]),
+    ].join(" · "),
     refusal,
     pick: { kind: "link", as, to: one.head.id },
   });
@@ -219,7 +222,6 @@ export function linkViewOf({ task, as, text, board, answered, recent, making }: 
  * be. */
 function missedAs({ head }: TaskView, { head: open }: TaskView, board: HeldBoard): string | null {
   if (head.uid === open.uid) return WORDS.itself(head.id);
-  if (head.teamId !== open.teamId) return WORDS.otherTeam(head.id);
   return board.facts.open.includes(head.status) ? null : WORDS.isClosed(head.id);
 }
 

@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { present } from "@keepdeck/plugin-api/testing";
 import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtualGeometry.test-support";
-import { SEARCH_DELAY_MS, boardRig, boardsShut, createDeckStore, teamedWorkspaces, type DeckStore } from "../../app/testing";
+import { SEARCH_DELAY_MS, appliedAs, boardRig, boardsShut, createDeckStore, teamedWorkspaces, type DeckStore } from "../../app/testing";
 import { heldAt, shownAt } from "../../presentation/tasks/published.test-support";
 import { useDeck } from "../../app/useDeck";
 import { useGoTo } from "../../app/useGoTo";
@@ -189,18 +189,45 @@ describe("GoToWindow", () => {
   });
 
   it("assigns from the deck with the selected task identity and its own team's roster", async () => {
-    const rig = boardRig();
+    const { snapshot } = heldAt(4, 27);
+    const task = present(snapshot.tasks.find((task) => task.head.id === "task-6"), "task 6");
+    const changed = { ...task, head: { ...task.head, assignee: "lead", assignmentV: task.head.assignmentV + 1 } };
+    const rig = boardRig({ intent: async () => appliedAs(task.head.id, changed) });
     const submit = vi.spyOn(rig.access.doors, "intent");
     board(rig);
-    key("Tab");
     type("6");
+    key("Enter", { metaKey: true });
     click("Assignee…");
     click("lead");
     await act(async () => {});
     expect(submit).toHaveBeenCalledWith(expect.anything(), expect.anything(), ["lead"],
-      expect.objectContaining({ kind: "change", id: "task-6" }),
-      { life: 4, uid: expect.any(String), teamId: "team-2" });
+      expect.objectContaining({ kind: "change", id: "task-6", expectedAssignmentV: 0 }),
+      { life: 4, uid: task.head.uid, teamId: "team-2" });
+    const tasks = snapshot.tasks.map((item) => item === task ? changed : item);
+    act(() => rig.publish({ kind: "board", ws: "ws-1", life: 4, version: 28, stage: { kind: "ready", board: { ...snapshot, tasks } } }));
+    expect(document.querySelector(".palette__crumb")?.textContent).toBe(task.head.id);
     expect(document.querySelector("output")).toBeNull();
+  });
+
+  it("discards a saved role selection if the task changes teams while in Go to", async () => {
+    const rig = boardRig();
+    board(rig);
+    key("Tab");
+    type("6");
+    click("Assignee…");
+    type("lead");
+    expect(active()).toBe("lead");
+    key("Tab");
+    const { snapshot } = heldAt(4, 27);
+    const tasks = snapshot.tasks.map((task) => task.head.id === "task-6"
+      ? { ...task, head: { ...task.head, teamId: "team-1", assignmentV: task.head.assignmentV + 1 } }
+      : task);
+    act(() => rig.publish({ kind: "board", ws: "ws-1", life: 4, version: 28, stage: { kind: "ready", board: { ...snapshot, tasks } } }));
+    key("Tab");
+    key("Enter");
+    await act(async () => {});
+    expect(rig.intents).toEqual([]);
+    expect(active()).toBeUndefined();
   });
 
   it("does nothing under a modal window, and leaves the keys to it", () => {

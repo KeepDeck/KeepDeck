@@ -56,6 +56,7 @@ fn read_board(conn: &mut SqliteConnection, board: &str) -> Result<StoredBoard> {
             key: String::new(),
             old_keys: Vec::new(),
             team_id: row.team_id,
+            assignment_v: row.assignment_v,
             title: row.title,
             body: row.body,
             body_v: row.body_v,
@@ -64,6 +65,7 @@ fn read_board(conn: &mut SqliteConnection, board: &str) -> Result<StoredBoard> {
             priority: row.priority,
             assignee: row.assignee,
             author: row.author,
+            author_team_id: row.author_team_id,
             created: row.created,
             updated: row.updated,
             rev: row.rev,
@@ -120,7 +122,7 @@ fn read_board(conn: &mut SqliteConnection, board: &str) -> Result<StoredBoard> {
         .load(conn)?;
     for c in comments {
         if let Some(&i) = at.get(&c.uid) {
-            out[i].comments.push(StoredComment { n: c.n, at: c.at, author: c.author, body: c.body });
+            out[i].comments.push(StoredComment { n: c.n, at: c.at, author: c.author, author_team_id: c.author_team_id, body: c.body });
             out[i].comment_revs.push(c.rev);
         }
     }
@@ -131,7 +133,16 @@ fn read_board(conn: &mut SqliteConnection, board: &str) -> Result<StoredBoard> {
         .load(conn)?;
     for e in log {
         if let Some(&i) = at.get(&e.uid) {
-            out[i].log.push(StoredLogEntry { seq: e.seq, at: e.at, author: e.author, field: e.field, was: e.was, now: e.now });
+            out[i].log.push(StoredLogEntry {
+                seq: e.seq,
+                at: e.at,
+                author: e.author,
+                author_team_id: e.author_team_id,
+                author_kind: e.author_kind,
+                field: e.field,
+                was: e.was,
+                now: e.now,
+            });
             out[i].log_revs.push(e.rev);
         }
     }
@@ -171,7 +182,7 @@ fn read_board(conn: &mut SqliteConnection, board: &str) -> Result<StoredBoard> {
         tasks: out,
         relations: links
             .into_iter()
-            .map(|r| StoredRelation { kind: r.kind, from: r.from_uid, to: r.to_uid, at: r.at, by: r.by })
+            .map(|r| StoredRelation { kind: r.kind, from: r.from_uid, to: r.to_uid, at: r.at, by: r.by, by_team_id: r.by_team_id })
             .collect(),
     })
 }
@@ -284,12 +295,13 @@ fn apply_board(conn: &mut SqliteConnection, request_id: &str, change: &BoardChan
             to_uid: relation.to.clone(),
             at: relation.at,
             by: relation.by.clone(),
+            by_team_id: relation.by_team_id.clone(),
         };
         diesel::insert_into(relations::table)
             .values(&row)
             .on_conflict((relations::kind, relations::from_uid, relations::to_uid))
             .do_update()
-            .set((relations::at.eq(row.at), relations::by.eq(&row.by)))
+            .set((relations::at.eq(row.at), relations::by.eq(&row.by), relations::by_team_id.eq(&row.by_team_id)))
             .execute(conn)?;
     }
     // Board order is the domain's: every task holds a place of its own.
@@ -323,6 +335,7 @@ fn write_task(conn: &mut SqliteConnection, board: &str, rev: i64, task: &TaskWri
         board: board.to_string(),
         board_pos: task.board_pos,
         team_id: task.team_id.clone(),
+        assignment_v: task.assignment_v,
         title: task.title.clone(),
         body: task.body.clone(),
         body_v: task.body_v,
@@ -330,6 +343,7 @@ fn write_task(conn: &mut SqliteConnection, board: &str, rev: i64, task: &TaskWri
         priority: task.priority.clone(),
         assignee: task.assignee.clone(),
         author: task.author.clone(),
+        author_team_id: task.author_team_id.clone(),
         created: task.created,
         updated: task.updated,
         rev,
@@ -402,6 +416,7 @@ fn append_comment(conn: &mut SqliteConnection, uid: &str, comment: &StoredCommen
         n: comment.n,
         at: comment.at,
         author: comment.author.clone(),
+        author_team_id: comment.author_team_id.clone(),
         body: comment.body.clone(),
         rev,
     };
@@ -423,6 +438,8 @@ fn append_log(conn: &mut SqliteConnection, uid: &str, entry: &StoredLogEntry, re
         seq: entry.seq,
         at: entry.at,
         author: entry.author.clone(),
+        author_team_id: entry.author_team_id.clone(),
+        author_kind: entry.author_kind.clone(),
         field: entry.field.clone(),
         was: entry.was.clone(),
         now: entry.now.clone(),
@@ -492,6 +509,7 @@ mod tests {
             uid: "u1".into(),
             board_pos: 0,
             team_id: Some("team-1".into()),
+            assignment_v: 0,
             title: "T".into(),
             body: "B".into(),
             body_v: 1,
@@ -500,13 +518,14 @@ mod tests {
             priority: "normal".into(),
             assignee: None,
             author: "lead".into(),
+            author_team_id: None,
             created: 1,
             updated: 2,
             key: Some("task-1".into()),
             labels: Some(vec!["ui".into()]),
             artifacts: Some(vec!["plan".into()]),
-            comments: vec![StoredComment { n: 1, at: 3, author: "lead".into(), body: "c".into() }],
-            log: vec![StoredLogEntry { seq: 0, at: 4, author: "lead".into(), field: "status".into(), was: None, now: Some("todo".into()) }],
+            comments: vec![StoredComment { n: 1, at: 3, author: "lead".into(), author_team_id: None, body: "c".into() }],
+            log: vec![StoredLogEntry { seq: 0, at: 4, author: "lead".into(), author_team_id: None, author_kind: None, field: "status".into(), was: None, now: Some("todo".into()) }],
             briefs: vec![StoredBrief { v: 1, body: "b".into() }],
         };
         let change = ChangeSet {
@@ -518,7 +537,7 @@ mod tests {
                 next_id: 2,
                 tasks: vec![task],
                 removed: vec!["u0".into()],
-                relations_put: vec![StoredRelation { kind: "blocks".into(), from: "u1".into(), to: "u2".into(), at: 5, by: None }],
+                relations_put: vec![StoredRelation { kind: "blocks".into(), from: "u1".into(), to: "u2".into(), at: 5, by: None, by_team_id: None }],
                 relations_removed: vec![RelationKey { kind: "blocks".into(), from: "u2".into(), to: "u1".into() }],
             },
         };

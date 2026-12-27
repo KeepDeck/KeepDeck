@@ -23,7 +23,6 @@ import { seatsOnTeam } from "../../domain/mail";
 import type { WriteSource } from "../../domain/lifecycle";
 import { writeText } from "../../ipc/clipboard";
 import type { Asker } from "../../ipc/generated/shell/Asker";
-import type { AgreedLinks } from "../../ipc/generated/tasks/AgreedLinks";
 import type { Answered } from "../../ipc/generated/tasks/Answered";
 import type { Asked } from "../../ipc/generated/tasks/Asked";
 import type { Op } from "../../ipc/generated/tasks/Op";
@@ -102,6 +101,7 @@ import {
   wantedPicks,
   LINK_LIST,
   LINK_PICK,
+  textAfterMaking,
   NO_PARENT_CHOICE,
   type LinkAs,
   type MadeAs,
@@ -118,6 +118,10 @@ import {
   taskDetailViewOf,
   tasksLadderOf,
   teamOnScreen,
+  teamNameIn,
+  NO_TEAM,
+  teamKey,
+  assignmentOf,
   trailWith,
   trailTarget,
   trailViewOf,
@@ -145,9 +149,9 @@ import type { Matches } from "../../ipc/generated/tasks/Matches";
 import type { Measure } from "../../ipc/generated/tasks/Measure";
 import type { StoreStatus } from "../../ipc/generated/tasks/StoreStatus";
 import { heldBoard, taskByKey } from "../../presentation/tasks/boardView";
-import { linkedTask, pickedChange } from "../../presentation/tasks/changes";
+import { changeRequest, linkedTask, pickedChange } from "../../presentation/tasks/changes";
 import { draftAfterCreate, draftOpened, emptyDraft, pickedOrNone, titleWriting, newTaskOf, type TaskDraft } from "../../presentation/tasks/formDraft";
-import { savingBanner, teamNameIn } from "../../presentation/tasks/words";
+import { savingBanner } from "../../presentation/tasks/words";
 import { teamRoster } from "./boardCaller";
 import type { IntentGuard } from "../../ipc/generated/tasks/IntentGuard";
 import { personIntent } from "./personIntent";
@@ -178,9 +182,9 @@ export interface BoardDoors {
   /** What the page reads of task `id` on the board of `ws`; refused with a
    * `NotRead`. */
   task(ws: string, id: string, read: PageRead): Promise<Answered<PageAnswer>>;
-  /** What a task made now on `team`, under `parent` or none, could wait on;
+  /** What a task made now under `parent` or none, could wait on;
    * refused with a `NotRead`. */
-  newBlockers(ws: string, team: string, parent: string | null): Promise<Answered<string[]>>;
+  newBlockers(ws: string, parent: string | null): Promise<Answered<string[]>>;
   /** A person's search of the tasks of `ws`, every team's; refused with a
    * `NotRead`. */
   search(ws: string, query: string): Promise<Answered<Matches>>;
@@ -332,7 +336,10 @@ export function useBoardDialog(
 
   const deckTeams = workspace?.teams;
   /** The teams the deck has, by name: the same until one of them changes. */
-  const teams = useMemo(() => teamsOf({ teams: deckTeams }).map(({ id, name }) => ({ id, name })), [deckTeams]);
+  const teams = useMemo(() => {
+    const all = teamsOf({ teams: deckTeams });
+    return all.map(({ id }) => ({ id, name: teamNameIn(all, id) }));
+  }, [deckTeams]);
   const teamIds = useMemo(() => teams.map((team) => team.id), [teams]);
   // Asked once, as the board opens: what it starts on, and the place
   // left there that the person comes back to.
@@ -377,11 +384,16 @@ export function useBoardDialog(
   const held = heldBoard(view);
   // What is on screen follows the task the dialog is on, then the choice.
   const focused = held && focus !== null ? taskByKey(held, focus) : undefined;
-  const choice = teamOnScreen(teamIds, chosenTeam, focused?.head.teamId ?? null);
+  const choice = workspaceId === null ? null : teamOnScreen(teamIds, chosenTeam, focused?.head.teamId);
   const listKey = choiceKey(choice);
   /** The teams whose tasks are on screen. */
-  const shown = useMemo(() => teamsShown(teams, listKey === null ? null : choiceOf(listKey, teamIds)), [teams, teamIds, listKey]);
-  const posture = useBoardPosture(boardFolds, listKey);
+  const publishedTeams = held?.teams;
+  const shown = useMemo(() => teamsShown(teams, listKey === null ? null : choiceOf(listKey, teamIds), publishedTeams), [teams, teamIds, listKey, publishedTeams]);
+  // The deck persists folds by team ID and for All teams only.
+  const [unassignedGroups, setUnassignedGroups] = useState<readonly string[]>();
+  const posture = useBoardPosture(listKey === NO_TEAM.id && unassignedGroups
+    ? { ...boardFolds, groups: { [NO_TEAM.id]: unassignedGroups } }
+    : boardFolds, listKey);
   // The task they opened, by the router: a card gone while its board is read
   // again is not one put away.
   const { refusal, act, withdrawn, dismiss } = useActRefusal({ task: focus, team: listKey, composing });
@@ -401,11 +413,9 @@ export function useBoardDialog(
     const last = listKey === null ? null : choiceOf(listKey, teamIds);
     if (workspaceId !== null && last !== null) access.memory.lastTeam(workspaceId).keep(last);
   }, [access, workspaceId, listKey, teamIds]);
-  /** The roles on the teams on screen, each once. */
-  const roster = useMemo(() => (workspace ? [...new Set(shown.flatMap((team) => teamRoster(workspace, team.id)))] : []), [workspace, shown]);
   /** Where a role of the team `of` works, as the deck has it now. */
   const agentsOf = (of: string | null) => {
-    const members = workspace && of !== null ? membersOf(workspace, of) : [];
+    const members = workspace && of !== null && teamIds.includes(of) ? membersOf(workspace, of) : [];
     return (role: string) => agentAmong(members, role);
   };
   const query = queryOn(screen, listKey);
@@ -441,21 +451,24 @@ export function useBoardDialog(
   const intend = useCallback(
     (touched: Touched, op: Op, then?: (applied: Applied) => void): Promise<Written> =>
       act(touched, async () => {
-        if (!workspace || !shown.length || !view || !held) return notDone({ kind: "not-sent" });
+        if (!workspace || !view || !held) return notDone({ kind: "not-sent" });
         const target = op.kind !== "create" ? taskByKey(held, op.id)?.head : undefined;
         if (op.kind !== "create" && !target) return notDone({ kind: "not-sent" });
-        const asked = await personIntent(access, workspace, op, { life: view.life, uid: target?.uid ?? null, teamId: target?.teamId });
+        const asked = await personIntent(access, workspace, op, { life: view.life, uid: target?.uid ?? null, teamId: target?.teamId ?? undefined });
         if (asked.kind !== "applied") return notDone(asked);
         then?.(asked);
         return { ok: true };
       }),
-    [access, act, workspace, shown, held, view],
+    [access, act, workspace, held, view],
   );
-  /** A change of the task whose card, or row, the person has in hand. */
+  /** Ask with the version and parent shown when this action was offered.
+   * For reverse links the task being changed is the other end. */
   const change = useCallback(
-    (id: string, field: CardField, asked: TaskChange, then?: (applied: Applied) => void) =>
-      intend(onTask(id, field), { kind: "change", id, changes: [asked] }, then),
-    [intend],
+    (id: string, field: CardField, asked: TaskChange, then?: (applied: Applied) => void, from = id) => {
+      const request = held && changeRequest(held, id, asked);
+      return request ? intend(onTask(from, field), request, then) : Promise.resolve(notDone({ kind: "not-sent" }));
+    },
+    [intend, held],
   );
   /** What an act asks of others than the board. What breaks there with no
    * code of its own is `broken`, and what it said is the log's. */
@@ -489,7 +502,6 @@ export function useBoardDialog(
 
   const ladder = tasksLadderOf({
     workspaceId,
-    hasTeam: choice !== null,
     ownerUp: on,
     enableRefusal,
     view,
@@ -521,7 +533,7 @@ export function useBoardDialog(
       knownArtifacts,
       screen.activityOpen,
       teams,
-      shown.length > 1,
+      choice?.kind === "all",
       linksOn(screen, task.head.uid),
       recentTasks.uids,
     );
@@ -545,8 +557,8 @@ export function useBoardDialog(
   useLayoutEffect(() => {
     openNow.current = openId;
   });
-  const glances = useGlances(access, workspaceId, held, open?.head.teamId ?? null, teams, now);
-  const listGlances = useGlances(access, workspaceId, held, null, teams, now);
+  const glances = useGlances(access, workspaceId, held, open?.head.teamId, teams, now);
+  const listGlances = useGlances(access, workspaceId, held, undefined, teams, now);
   const { memory } = access;
   const commentDraft = useMemo(() => (workspaceId === null || openUid === null ? null : memory.comment(workspaceId, openUid)), [memory, workspaceId, openUid]);
   const layer = layerOn(screen, detail);
@@ -557,6 +569,37 @@ export function useBoardDialog(
   const picking = wantedPicks(layer);
   useEffect(() => opened?.pickFor(picking), [opened, picking]);
   const foundShown = foundCard && foundLayer?.layer ? shownLayer(foundLayer.layer, foundCard) : null;
+  // A palette retains its original rows and headings while open. Never
+  // reuse them for another assignment, even if the same role exists there.
+  // Search results can open the same pickers without opening the card.
+  // The shared palette checks the assignment on its own task step.
+  // Closing the entire layer here would discard work in its other section.
+  const windowTask = foundLayer?.layer ? found : screen.layer?.task ? open : undefined;
+  const windowUid = windowTask?.head.uid;
+  const windowVersion = windowTask?.head.assignmentV;
+  // Only interrupted link windows leave text behind. Keep it by uid for
+  // this dialog, independent of the picker and its assignment-specific rows.
+  const linkTexts = useRef(new Map<string, string>());
+  const linking = (foundShown ?? layer)?.kind === "link";
+  const linkDraft = useMemo(() => ({
+    uid: windowUid,
+    read: () => windowUid === undefined ? "" : linkTexts.current.get(windowUid) ?? "",
+    keep(text: string) {
+      if (windowUid === undefined) return;
+      if (text === "") linkTexts.current.delete(windowUid);
+      else linkTexts.current.set(windowUid, text);
+    },
+  }), [windowUid]);
+  const previousWindow = useRef<{ uid: string; version: number; linking: boolean } | null>(null);
+  useLayoutEffect(() => {
+    const previous = previousWindow.current;
+    if (previous?.linking && (!linking || previous.uid !== windowUid)) linkTexts.current.delete(previous.uid);
+    previousWindow.current = windowUid !== undefined && windowVersion !== undefined ? { uid: windowUid, version: windowVersion, linking } : null;
+    if (previous && previous.uid === windowUid && previous.version !== windowVersion && screen.layer?.layer.kind !== "session") {
+      previousWindow.current = null;
+      run({ type: "closeLayer" });
+    }
+  }, [windowUid, windowVersion, linking, screen.layer, run]);
   const foundPlanned = plannedAct(foundShown);
   useEffect(() => foundRead?.planFor(foundPlanned), [foundRead, foundPlanned]);
   const foundPicking = foundLayer?.layer === null ? foundActsPicks(openId) : wantedPicks(foundShown);
@@ -565,7 +608,7 @@ export function useBoardDialog(
   const filterPicked = filterOpen(screen);
   const choosingTeam = teamPickOpen(screen);
   const newTaskBegun = newTaskBegunOn(screen);
-  const people = useMemo(() => (held && shown.length > 0 ? assigneeChoices(held, shown, roster) : []), [held, shown, roster]);
+  const people = useMemo(() => (held && workspace ? assigneeChoices(held, shown, (id) => teamRoster(workspace, id)) : []), [held, shown, workspace]);
   const labels = useMemo(() => labelsOf(held, shown), [held, shown]);
   // A link, the board or the deck may change these by itself.
   useEffect(() => void run({ type: "shown", task: openId === null || openUid === null ? null : { id: openId, uid: openUid }, teams: teamIds }), [run, openId, openUid, teamIds]);
@@ -608,10 +651,9 @@ export function useBoardDialog(
     run({ type: "named", id: openId, expanded: dialogFocus?.expanded });
   }, [run, openId, dialogFocus]);
   const dropped = useDropEcho(held, shown, listItems);
-  const teamName = (id: string) => teamNameIn(teams, id);
   const formTeam = formTeamOf(screen, shown);
-  const formTeamId = formTeam?.id ?? null;
-  const form = held && workspace && formTeam ? newTaskFormViewOf(teamRoster(workspace, formTeam.id), held, formTeam, knownArtifacts) : null;
+  const formTeamId = formTeam ? assignmentOf(formTeam.id) : null;
+  const form = held && workspace && formTeam ? newTaskFormViewOf(teamRoster(workspace, formTeamId), held, formTeam, knownArtifacts, teams) : null;
   // The task being written outlives the form: it goes with Create or Discard.
   const newTask = useMemo(() => memory.newTask(workspaceId ?? ""), [memory, workspaceId]);
   const written = useSyncExternalStore(newTask.subscribe, newTask.read);
@@ -622,7 +664,7 @@ export function useBoardDialog(
    * for `team`. */
   const composeOn = (team: string, begun: NewTaskBegun) => {
     if (empty === null) return;
-    newTask.change((now) => draftOpened(now, begun, empty));
+    newTask.change((now) => draftOpened(now, begun, empty, held && begun.parent ? taskByKey(held, begun.parent)?.head.assignmentV : undefined));
     run({ type: "compose", open: openId, team });
   };
   /** A new task: on the team of its parent, on the one on screen, or on the
@@ -630,7 +672,7 @@ export function useBoardDialog(
    * from that choice to the spotlight. */
   const compose = (begun: NewTaskBegun, back?: SpotlightPlace) => {
     const parentTeam = held && begun.parent !== null ? taskByKey(held, begun.parent)?.head.teamId : undefined;
-    const team = parentTeam ?? (shown.length === 1 || composing ? formTeamId : null);
+    const team = parentTeam !== undefined ? teamKey(parentTeam) : shown.length === 1 || composing ? formTeam?.id ?? null : null;
     if (team !== null) composeOn(team, begun);
     else run({ type: "openLayer", task: null, layer: { kind: "new-task-team", begun }, back });
   };
@@ -639,15 +681,15 @@ export function useBoardDialog(
    * dialog's place then. */
   const newBlockers = useCallback(
     async (parent: string | null): Promise<readonly string[] | null> => {
-      if (workspaceId === null || formTeamId === null) return null;
+      if (workspaceId === null) return null;
       try {
-        return (await doors.newBlockers(workspaceId, formTeamId, parent)).answer;
+        return (await doors.newBlockers(workspaceId, parent)).answer;
       } catch (error: unknown) {
-        if (!isNotRead(error)) access.warn(`tasks: what a new task of ${formTeamId} could wait on was not read — ${errorMessage(error)}`);
+        if (!isNotRead(error)) access.warn(`tasks: what a new task in ${workspaceId} could wait on was not read — ${errorMessage(error)}`);
         return null;
       }
     },
-    [access, doors, workspaceId, formTeamId],
+    [access, doors, workspaceId],
   );
 
   /** The task `id` as the board on screen holds it. */
@@ -657,7 +699,7 @@ export function useBoardDialog(
    * the × of what one put there (`pickedChange`). */
   const pick = (taskId: string, palette: PaletteKind, value: string, chosen: boolean, then?: () => void): Promise<Written> => {
     const asked = pickedChange(taskId, palette, value, chosen);
-    return asked === null ? Promise.resolve(notDone({ kind: "not-sent" })) : intend(onTask(taskId, palette), { kind: "change", id: asked.taskId, changes: [asked.change] }, then);
+    return asked === null ? Promise.resolve(notDone({ kind: "not-sent" })) : change(asked.taskId, palette, asked.change, then, taskId);
   };
   /** The task `task` was linked with `id`: its card shows it, where it lists
    * such links. */
@@ -691,7 +733,7 @@ export function useBoardDialog(
   /** To an agent's pane: the board is left at this place, to come back to. */
   const rememberPlace = () => {
     if (workspaceId === null || choice === null) return;
-    memory.leftPlace(workspaceId).keep({ shown: choice, teamId: openTeam ?? shown[0].id, taskId: openId, wide, query });
+    memory.leftPlace(workspaceId).keep({ shown: choice, teamId: teamKey(openTeam), taskId: openId, wide, query });
   };
   const goToPane = (paneId: string) => {
     if (workspaceId === null || choice === null) return;
@@ -715,7 +757,7 @@ export function useBoardDialog(
     /** The choice of the team a new task goes to, while it is open. */
     newTaskTeamPick: newTaskBegun && workspace ? newTaskTeamPick(workspace.name, teams, held) : null,
     pickNewTaskTeam: (id: string) => {
-      if (newTaskBegun && teamIds.includes(id)) composeOn(id, newTaskBegun);
+      if (newTaskBegun && (id === NO_TEAM.id || teamIds.includes(id))) composeOn(id, newTaskBegun);
     },
     openTeams: () => run({ type: "openLayer", task: null, layer: { kind: "team" } }),
     /** The spotlight, while it is open: what it offers for a text, and what a
@@ -783,7 +825,7 @@ export function useBoardDialog(
      * open task's. */
     agentAt: agentsOf(composing ? formTeamId : openTeam),
     /** The same of a row's own team. */
-    rowAgentAt: (role: string, team: string) => agentsOf(team)(role),
+    rowAgentAt: (role: string, team: string | null) => agentsOf(team)(role),
     goToPane,
     rememberPlace,
     /** The seats of the open task's team, for who runs its board. */
@@ -806,7 +848,7 @@ export function useBoardDialog(
     detail,
     /** The open task when it was just made here and nobody was told: who
      * it was made for. */
-    handOver: held && open && toHandOver(screen, open.head, held.facts) ? { assignee: open.head.assignee, waits: isHeld(holdOf(held, open)) } : null,
+    handOver: held && open && open.head.teamId !== null && toHandOver(screen, open.head, held.facts) ? { assignee: open.head.assignee, waits: isHeld(holdOf(held, open)) } : null,
     /** The comment being written on the open task; null with none open. */
     commentDraft,
     openId,
@@ -883,7 +925,11 @@ export function useBoardDialog(
      * list, and nothing to fold. */
     fold: (status: TaskStatus) => {
       if (narrowed) run({ type: "queryFold", key: status });
-      else if (held && listKey !== null) boardFolds.onGroups(listKey, groupFoldsAfterOn(posture.groups, status, held.facts.statuses));
+      else if (held && listKey !== null) {
+        const groups = groupFoldsAfterOn(posture.groups, status, held.facts.statuses);
+        if (listKey === NO_TEAM.id) setUnassignedGroups(groups);
+        else boardFolds.onGroups(listKey, groups);
+      }
     },
     folds,
     /** What the list is grouped by, and the switch of it. */
@@ -908,8 +954,8 @@ export function useBoardDialog(
     goUp: (uid: string | null) => {
       if (held && top) run({ type: "top", to: uid, row: top.head.id, hosts: treeHostsOf(top, held) });
     },
-    filters: queryToolbarView(query, labels),
-    nothingFound: nothingFoundOf(listed, narrowing, searched?.text ?? ""),
+    filters: queryToolbarView(query, labels, teams),
+    nothingFound: nothingFoundOf(listed, narrowing, searched?.text ?? "", teams),
     /** What is typed in the search field, over this list. */
     searchText: query.text,
     search: (text: string) => run({ type: "text", text }),
@@ -992,6 +1038,7 @@ export function useBoardDialog(
     pick,
     /** Another kind of link, in the window open for it. */
     linkAs: (as: LinkAs) => void run({ type: "linkAs", as }),
+    linkDraft,
     /** The task `taskId` linked with `to`, or taken out of its parent. */
     link: (taskId: string, as: LinkAs, to: string | null) => {
       const task = onBoard(taskId)?.head;
@@ -1007,7 +1054,12 @@ export function useBoardDialog(
       if (task === undefined) return { uid, written: Promise.resolve(notDone({ kind: "not-sent" })) };
       const written = intend(onTask(taskId, LINK_PICK[as]), linkedTask(task, as, title, uid), (applied) => {
         const made = applied.tasks[0]?.task;
-        if (made) linked(task, as, made.id);
+        if (made) {
+          // A successful write can arrive after reassignment closed its window.
+          const text = linkTexts.current.get(task.uid);
+          if (text !== undefined && textAfterMaking(text, title) === "") linkTexts.current.delete(task.uid);
+          linked(task, as, made.id);
+        }
       });
       return { uid, written };
     },
@@ -1022,10 +1074,11 @@ export function useBoardDialog(
     /** Confirmed: copy a task as a fresh one and open the copy — in the
      * panel as it stands (wide stays wide). One copy per press
      * (`useOneSend`). */
-    duplicate: (taskId: string) => {
+    duplicate: (taskId: string, expectedAssignmentV: number) => {
+      if (!onBoard(taskId)) return;
       run({ type: "closeLayer" });
       void sendCopy(() =>
-        intend(onTask(taskId, null), { kind: "duplicate", id: taskId, uid: mintTaskUid() }, (applied) => {
+        intend(onTask(taskId, null), { kind: "duplicate", id: taskId, uid: mintTaskUid(), expectedAssignmentV }, (applied) => {
           const made = applied.tasks[0]?.task;
           if (made) run({ type: "row", id: made.id, open: null, from: "card" });
         }),
@@ -1033,30 +1086,21 @@ export function useBoardDialog(
     },
     copying,
     transferring,
-    /** Confirmed: hand a task to another team; once it has left this board,
-     * its card closes, or of one only found the confirm. The confirm waits
-     * for the answer: a refusal is said in it. `agreed` are the links it
-     * listed as it was pressed, never read again here: one that came since
-     * was not agreed to. */
-    transfer: (taskId: string, toTeam: string, agreed: AgreedLinks | null) => {
-      const from = onBoard(taskId)?.head.teamId;
-      if (from === undefined) return;
-      const teamsOfMove = {
-        from: { id: from, name: teamName(from) },
-        to: { id: toTeam, name: teamName(toTeam) },
-      };
+    /** The version belongs to the confirmation the person saw. A success
+     * dismisses only that window, leaving the task open. */
+    transfer: (taskId: string, toTeam: string, expectedAssignmentV: number) => {
       const askedFrom = foundLayer?.id === taskId ? "found" : "card";
       void sendTransfer(() =>
-        intend(onTask(taskId, "transfer"), { kind: "transfer", id: taskId, teams: teamsOfMove, ...(agreed === null ? {} : { agreed }) }, () => run({ type: "transferred", id: taskId, from: askedFrom, open: openNow.current })),
+        intend(onTask(taskId, "transfer"), { kind: "reassignTeam", id: taskId, to: assignmentOf(toTeam), expectedAssignmentV }, () => run({ type: "transferred", id: taskId, from: askedFrom, open: openNow.current })),
       );
     },
     /** The draft as the form shows it, put on the form's team. Made, what
      * was sent goes from the draft, and what was typed since stays. One task
      * per press, by the draft's own send. */
     create: () => {
-      if (!held || formTeamId === null || !form || draft === null || empty === null) return;
+      if (!held || !form || draft === null || empty === null) return;
       const { draft: asShown } = form.read(draft);
-      const task = { ...newTaskOf(asShown), teamId: formTeamId };
+      const task = newTaskOf(asShown, formTeamId);
       void newTask.send(() =>
         intend({ act: "create", taskId: null, field: null }, { kind: "create", task, uid: mintTaskUid() }, (applied) => {
           newTask.change((now) => draftAfterCreate(now, draft, empty));
@@ -1065,7 +1109,7 @@ export function useBoardDialog(
           const parent = pickedOrNone(asShown.parent);
           run({ type: "created", id: made.id, assignee: made.assignee, parent, typedOn: newTask.read() !== null });
           void searchFinds(query.text, made.id).then((found) => {
-            run({ type: "show", team: made.teamId, task: { head: made }, searched: { text: query.text, found } });
+            run({ type: "show", team: teamKey(made.teamId), task: { head: made }, searched: { text: query.text, found } });
             dropped.landed({ id: made.id, to: made.status, rev: applied.rev, always: parent !== null });
           });
         }),

@@ -8,7 +8,8 @@
 //! A change is serialized only to be digested: the digest of its JSON tells
 //! a request sent again from another one under the same id (`digest_of` in
 //! `board.rs`), and is kept with the request — so its JSON form stays as it
-//! is, and a test there holds it.
+//! is, and a test there holds it. Omit new fields at their migration
+//! defaults so an earlier request still has the same digest.
 
 use std::ops::Range;
 
@@ -42,6 +43,7 @@ pub struct StoredTask {
     /// lead to it.
     pub old_keys: Vec<StoredKey>,
     pub team_id: Option<String>,
+    pub assignment_v: i64,
     pub title: String,
     pub body: String,
     /// The number of the brief's current version.
@@ -52,6 +54,7 @@ pub struct StoredTask {
     pub priority: String,
     pub assignee: Option<String>,
     pub author: String,
+    pub author_team_id: Option<String>,
     pub created: i64,
     pub updated: i64,
     /// The board change that last touched this task.
@@ -84,6 +87,8 @@ pub struct StoredComment {
     pub n: i64,
     pub at: i64,
     pub author: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub author_team_id: Option<String>,
     pub body: String,
 }
 
@@ -94,6 +99,10 @@ pub struct StoredLogEntry {
     pub seq: i64,
     pub at: i64,
     pub author: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub author_team_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub author_kind: Option<String>,
     pub field: String,
     pub was: Option<String>,
     pub now: Option<String>,
@@ -114,6 +123,8 @@ pub struct StoredRelation {
     pub to: String,
     pub at: i64,
     pub by: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub by_team_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
@@ -150,7 +161,7 @@ pub struct BoardChange {
     pub next_id: i64,
     /// Tasks written in full: new ones and changed ones.
     pub tasks: Vec<TaskWrite>,
-    /// Tasks that left the boards altogether (a disbanded team's).
+    /// Tasks that left the board altogether.
     pub removed: Vec<String>,
     pub relations_put: Vec<StoredRelation>,
     pub relations_removed: Vec<RelationKey>,
@@ -166,6 +177,8 @@ pub struct TaskWrite {
     pub uid: String,
     pub board_pos: i64,
     pub team_id: Option<String>,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub assignment_v: i64,
     pub title: String,
     pub body: String,
     pub body_v: i64,
@@ -176,6 +189,8 @@ pub struct TaskWrite {
     pub priority: String,
     pub assignee: Option<String>,
     pub author: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub author_team_id: Option<String>,
     pub created: i64,
     pub updated: i64,
     /// A new task's address on this board; a task already there keeps its
@@ -186,6 +201,10 @@ pub struct TaskWrite {
     pub comments: Vec<StoredComment>,
     pub log: Vec<StoredLogEntry>,
     pub briefs: Vec<StoredBrief>,
+}
+
+fn is_zero(value: &i64) -> bool {
+    *value == 0
 }
 
 /// How an applied change went.

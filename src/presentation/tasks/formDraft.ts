@@ -13,12 +13,15 @@ export interface TaskDraft {
   body: string;
   /** A role address, or "" for the pool. */
   assignee: string;
+  /** Keep a saved role tied to its team across changes of the form. */
+  assigneeTeam?: string;
   priority: TaskPriority;
   /** Where it starts: ready to take, or parked in the backlog — one of
    * the statuses the board makes tasks in. */
   status: TaskStatus;
   /** The task it goes under (a key), or "" for none. */
   parent: string;
+  parentAssignmentV?: number;
   /** Its labels, as the board keeps them. */
   labels: readonly string[];
   /** The tasks it waits on, by key. */
@@ -52,11 +55,11 @@ export function titleWriting(kept: TaskDraft | null): string | null {
  * under `parent` when one is named, with `title` when one is typed. Null for
  * an empty one: a parent the form was once opened under, and left with nothing
  * typed, does not wait for the next task. */
-export function draftOpened(kept: TaskDraft | null, { parent, title }: { parent: string | null; title: string }, empty: TaskDraft): TaskDraft | null {
+export function draftOpened(kept: TaskDraft | null, { parent, title }: { parent: string | null; title: string }, empty: TaskDraft, parentAssignmentV?: number): TaskDraft | null {
   const held = kept !== null && holdsWork(kept, empty) ? kept : null;
   if (parent === null && title === "") return held;
   const draft = held ?? empty;
-  return { ...draft, parent: parent ?? draft.parent, title: title === "" ? draft.title : title };
+  return { ...draft, ...(parent === null ? {} : { parent, parentAssignmentV }), title: title === "" ? draft.title : title };
 }
 
 /** What is left of the draft `now` once the task `sent` from it was made:
@@ -68,10 +71,12 @@ export function draftAfterCreate(now: TaskDraft | null, sent: TaskDraft, empty: 
   const rest: TaskDraft = {
     title: left("title"),
     body: left("body"),
-    assignee: left("assignee"),
+    assignee: now.assigneeTeam === sent.assigneeTeam ? left("assignee") : now.assignee,
+    assigneeTeam: now.assigneeTeam,
     priority: left("priority"),
     status: left("status"),
     parent: left("parent"),
+    parentAssignmentV: now.parentAssignmentV,
     labels: left("labels"),
     blockedBy: left("blockedBy"),
     artifacts: left("artifacts"),
@@ -85,7 +90,7 @@ export interface DraftBoard {
   takesWork(parent: string): boolean;
   /** Whether the role is on the team. */
   onTeam(role: string): boolean;
-  /** Whether the team's new task could wait on it: open, and the team's. */
+  /** Whether the new task can still wait on this project task. */
   waitsOn(task: string): boolean;
   /** Whether the workspace has the artifact; true too while its artifacts
    * are not read. */
@@ -135,12 +140,12 @@ function toggled(list: readonly string[], value: string, chosen: boolean): reado
 /** The draft once `value` was pressed in the window of `pick`, `chosen` as
  * it stood there. The board hears of it only at Create, so it is here that
  * one label more than `maxLabels` is not taken. */
-export function draftAfterPick(draft: TaskDraft, pick: FormPick, value: string, chosen: boolean, maxLabels: number): TaskDraft {
+export function draftAfterPick(draft: TaskDraft, pick: FormPick, value: string, chosen: boolean, maxLabels: number, teamId?: string, parentAssignmentV?: number): TaskDraft {
   switch (pick) {
     case "parent":
-      return { ...draft, parent: value };
+      return { ...draft, parent: value, parentAssignmentV };
     case "assignee":
-      return { ...draft, assignee: value };
+      return { ...draft, assignee: value, assigneeTeam: teamId };
     case "label":
       return !chosen && draft.labels.length >= maxLabels ? draft : { ...draft, labels: toggled(draft.labels, value, chosen) };
     case "blocked-by":
@@ -156,15 +161,15 @@ export function assigneeOf(value: string): string | null {
 }
 
 /** The new task the draft asks the board for. */
-export function newTaskOf(draft: TaskDraft): Omit<NewTask, "teamId"> {
+export function newTaskOf(draft: TaskDraft, teamId?: string | null): NewTask {
   const parent = pickedOrNone(draft.parent);
   return {
     title: draft.title,
     body: draft.body,
-    assignee: assigneeOf(draft.assignee),
+    ...(teamId === null ? { assignment: "none" as const } : { teamId, assignee: assigneeOf(draft.assignee) }),
     priority: draft.priority,
     status: draft.status,
-    ...(parent === null ? {} : { parent }),
+    ...(parent === null ? {} : { parent, parentAssignmentV: draft.parentAssignmentV }),
     ...(draft.labels.length === 0 ? {} : { labels: [...draft.labels] }),
     ...(draft.blockedBy.length === 0 ? {} : { blockedBy: [...draft.blockedBy] }),
     ...(draft.artifacts.length === 0 ? {} : { artifacts: [...draft.artifacts] }),

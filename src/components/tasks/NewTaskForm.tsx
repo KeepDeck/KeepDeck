@@ -135,7 +135,7 @@ export function NewTaskForm({
           to be scrolled to is a form that looks like it cannot be sent. */}
       <div className="tasks__compose-body">
       {lead}
-      <p className="tasks__muted">{NEW_TASK_WORDS.intro}</p>
+      <p className="tasks__muted">{NEW_TASK_WORDS.intro(view.picksAssignee)}</p>
       <span className="tasks__prop-label">{FIELD_WORDS.title}</span>
       <div className="tasks__field">
         <textarea
@@ -179,7 +179,11 @@ export function NewTaskForm({
         </span>
       </div>
       <span className="tasks__prop-label">{FIELD_WORDS.assignee}</span>
-      <PickField name={FIELD_WORDS.assignee} value={picked.assignee} look="field" onOpen={() => onOpenPick("assignee")} />
+      {view.picksAssignee ? (
+        <PickField name={FIELD_WORDS.assignee} value={picked.assignee} look="field" onOpen={() => onOpenPick("assignee")} />
+      ) : (
+        <span className="dropdown-text">{picked.assignee}</span>
+      )}
       {left("assignee")}
       <p className="tasks__muted">{view.addressHint}</p>
       <span className="tasks__prop-label">{FIELD_WORDS.status}</span>

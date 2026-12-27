@@ -24,7 +24,7 @@ regex = "1"
 unicode-normalization = "0.1"
 # The infrastructure only — the domain names none of these, and a test holds
 # it to that.
-diesel = { version = "2.3", default-features = false, features = ["sqlite", "with-deprecated", "returning_clauses_for_sqlite_3_35"] }
+diesel = { version = "2.3", default-features = false, features = ["sqlite", "32-column-tables", "with-deprecated", "returning_clauses_for_sqlite_3_35"] }
 diesel_migrations = { version = "2.3", features = ["sqlite"] }
 # The same SQLite the rest of the app links (rusqlite's), compiled in.
 libsqlite3-sys = { version = "0.38", features = ["bundled"] }

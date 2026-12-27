@@ -15,10 +15,9 @@ export async function personIntent(
   const view = access.feed.view(workspace.id);
   const board = heldBoard(view);
   const task = op.kind !== "create" && board ? taskByKey(board, op.id) : undefined;
-  if (guard.life !== view?.life || guard.uid !== (task?.head.uid ?? null) || guard.teamId !== task?.head.teamId) return { kind: "not-sent" };
+  if (guard.life !== view?.life || guard.uid !== (task?.head.uid ?? null) || guard.teamId !== (task?.head.teamId ?? undefined)) return { kind: "not-sent" };
   const team = op.kind === "create" ? op.task.teamId : task?.head.teamId;
-  if (!team) return { kind: "not-sent" };
-  const caller = personCaller(workspace, team);
+  const caller = personCaller(workspace, team ?? null);
   try {
     return await access.doors.intent(caller.source, caller.asker, caller.roster, op, guard);
   } catch (error) {

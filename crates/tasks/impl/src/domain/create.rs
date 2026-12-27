@@ -10,7 +10,7 @@ use ts_rs::TS;
 
 use super::blockers::validate_blockers;
 use super::board::{keys, Board};
-use super::change::{entry, logged, manages_board, may_label, normalize_ids, on_team, team_of, validate_assignee, Context};
+use super::change::{edit_parent, entry, logged, manages_board, may_label, normalize_ids, on_team, team_of, validate_assignee, Context};
 use super::family::{parent_problem, Joining};
 use super::log::joined;
 use super::model::{Actor, LogLink, RelationKind, RelationTag, Task, TaskField, TaskKind, TaskPriority, TaskRelation, TaskStatus, TASK_KEY_PREFIX};
@@ -28,6 +28,15 @@ pub const CREATE_STATUSES: [TaskStatus; 2] = [TaskStatus::Todo, TaskStatus::Back
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "tasks/")]
 pub struct NewTask {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub assignment: Option<InitialAssignment>,
+    #[serde(rename = "parentAssignmentV", default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub parent_assignment_v: Option<u32>,
+    #[serde(rename = "blocksAssignmentV", default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub blocks_assignment_v: Option<u32>,
     /// The team it is made on — the caller's own when it names none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -67,14 +76,42 @@ pub struct NewTask {
     pub parent: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "tasks/")]
+pub enum InitialAssignment {
+    None,
+}
+
 /// Puts a task on the board, with `uid`, as `actor` asks — or says why not,
 /// and then the board is as it was. A role that does not run the board
 /// makes a task for itself or for the pool, at the default priority: what
 /// to do next is its to say, whom it goes to and how urgently is whoever
 /// runs the board's.
 pub fn create_task(board: &mut Board, input: &NewTask, actor: &Actor, ctx: Context<'_>, uid: &str) -> Result<Arc<Task>, TaskRefusal> {
-    let team_id = team_of(actor, input.team_id.as_deref())?;
-    on_team(actor, team_id)?;
+    let team_id = match input.assignment {
+        Some(InitialAssignment::None) => {
+            if !manages_board(actor) || input.team_id.is_some() {
+                return Err(TaskRefusal::NotYoursToAssign { field: TaskField::Team });
+            }
+            if input.assignee.is_some() {
+                return Err(TaskRefusal::NoTeamNamed);
+            }
+            None
+        }
+        None => {
+            let team = team_of(actor, input.team_id.as_deref())?;
+            if team.trim().is_empty() {
+                return Err(TaskRefusal::NoTeamNamed);
+            }
+            // Delegation creates work in the other team's pool. Only that
+            // team (or the user) may choose one of its roles.
+            if !manages_board(actor) || input.assignee.is_some() {
+                on_team(actor, Some(team))?;
+            }
+            Some(team.to_owned())
+        }
+    };
     if board.next_id() >= COUNTER_MAX {
         return Err(TaskRefusal::CounterExhausted);
     }
@@ -97,7 +134,7 @@ pub fn create_task(board: &mut Board, input: &NewTask, actor: &Actor, ctx: Conte
     }
     validate_assignee(assignee.as_ref(), ctx.roster)?;
     let blocked_by = normalize_ids(input.blocked_by.as_deref().unwrap_or_default());
-    validate_blockers(board, None, team_id, &blocked_by)?;
+    validate_blockers(board, None, &blocked_by)?;
     let status_word = input.status.as_deref().unwrap_or(TaskStatus::Todo.name());
     let Some(status) = CREATE_STATUSES.into_iter().find(|status| status.name() == status_word) else {
         return Err(TaskRefusal::BadCreateStatus { status: status_word.into(), allowed: CREATE_STATUSES.to_vec() });
@@ -119,7 +156,10 @@ pub fn create_task(board: &mut Board, input: &NewTask, actor: &Actor, ctx: Conte
     let epic = match parent {
         None => None,
         Some(parent) => {
-            let joining = Joining { team_id, status, uid: None };
+            if let Some(parent) = board.find(parent) {
+                edit_parent(actor, parent)?;
+            }
+            let joining = Joining { status, uid: None };
             if let Some(problem) = parent_problem(board, joining, parent, &blocker_uids) {
                 return Err(problem);
             }
@@ -129,7 +169,9 @@ pub fn create_task(board: &mut Board, input: &NewTask, actor: &Actor, ctx: Conte
     let task = Arc::new(Task {
         uid: uid.into(),
         id: format!("{TASK_KEY_PREFIX}{}", board.next_id()),
-        team_id: team_id.to_owned(),
+        team_id,
+        assignment_v: 0,
+        author_team_id: actor.team().map(str::to_owned),
         kind: TaskKind::Task,
         title: kept_title(&input.title),
         body,
@@ -147,9 +189,9 @@ pub fn create_task(board: &mut Board, input: &NewTask, actor: &Actor, ctx: Conte
         updated: ctx.at,
     });
     board.add(Arc::clone(&task));
-    board.set_blockers(&task, &blocker_uids, ctx.at, Some(actor.name()));
+    board.set_blockers(&task, &blocker_uids, ctx.at, Some(actor));
     if let Some(epic) = epic {
-        board.set_epic(&task, Some(&epic), ctx.at, Some(actor.name()));
+        board.set_epic(&task, Some(&epic), ctx.at, Some(actor));
     }
     Ok(task)
 }
@@ -195,13 +237,12 @@ pub struct CopyPlan {
 }
 
 /// Where a copy of `source` made now would stand.
-pub fn copy_plan(board: &Board, source: &Task) -> CopyPlan {
+pub fn copy_plan(board: &Board, source: &Task, actor: &Actor) -> CopyPlan {
     let lands = if source.status == TaskStatus::Backlog { TaskStatus::Backlog } else { TaskStatus::Todo };
-    let joining = Joining { team_id: &source.team_id, status: lands, uid: None };
-    let of = board.epic_of(source).map(|epic| epic.id.clone());
-    let (epic, leaves_epic) = match of {
-        Some(epic) if parent_problem(board, joining, &epic, &[]).is_none() => (Some(epic), None),
-        left => (None, left),
+    let joining = Joining { status: lands, uid: None };
+    let (epic, leaves_epic) = match board.epic_of(source) {
+        Some(parent) if edit_parent(actor, parent).is_ok() && parent_problem(board, joining, &parent.id, &[]).is_none() => (Some(parent.id.clone()), None),
+        left => (None, left.map(|parent| parent.id.clone())),
     };
     CopyPlan { lands, epic, leaves_epic }
 }
@@ -216,14 +257,18 @@ pub fn copy_plan(board: &Board, source: &Task) -> CopyPlan {
 /// By the create's own rules: what the actor may not set at creation is left
 /// at its default rather than refusing the copy, and said (`not_carried`). A
 /// copy of a parent has no tasks under it; a copy goes under the source's
-/// parent while that one is open. A copy is nearly a read of the
+/// parent while it is open and the actor can edit it. A copy is nearly a read of the
 /// source: its log records it, but its `updated` stays.
 pub fn duplicate_task(board: &mut Board, source: &Arc<Task>, actor: &Actor, ctx: Context<'_>, uid: &str) -> Result<Copied, TaskRefusal> {
+    on_team(actor, source.team_id.as_deref())?;
     let priority = if manages_board(actor) { source.priority } else { TaskPriority::default() };
     let labels = if may_label(actor, None) { source.labels.clone() } else { Vec::new() };
-    let plan = copy_plan(board, source);
+    let plan = copy_plan(board, source, actor);
     let input = NewTask {
-        team_id: Some(source.team_id.clone()),
+        team_id: source.team_id.clone(),
+        parent_assignment_v: None,
+        blocks_assignment_v: None,
+        assignment: source.team_id.is_none().then_some(InitialAssignment::None),
         title: source.title.clone(),
         body: Some(source.body.clone()),
         assignee: None,
@@ -236,9 +281,8 @@ pub fn duplicate_task(board: &mut Board, source: &Arc<Task>, actor: &Actor, ctx:
         parent: plan.epic,
     };
     let made = create_task(board, &input, actor, ctx, uid)?;
-    let by = actor.name();
-    let copy = Arc::new(logged(&made, [entry(ctx.at, by, LogLink::CopiedFrom, None, Some(source.id.clone()))], ctx.at));
-    let original = Arc::new(logged(source, [entry(ctx.at, by, LogLink::CopiedTo, None, Some(copy.id.clone()))], source.updated));
+    let copy = Arc::new(logged(&made, [entry(ctx.at, actor, LogLink::CopiedFrom, None, Some(source.id.clone()))], ctx.at));
+    let original = Arc::new(logged(source, [entry(ctx.at, actor, LogLink::CopiedTo, None, Some(copy.id.clone()))], source.updated));
     board.replace_task(Arc::clone(&copy));
     board.replace_task(Arc::clone(&original));
     board.link(TaskRelation {
@@ -247,6 +291,7 @@ pub fn duplicate_task(board: &mut Board, source: &Arc<Task>, actor: &Actor, ctx:
         to: source.uid.clone(),
         at: ctx.at,
         by: Some(actor.name().to_owned()),
+        by_team_id: actor.team().map(str::to_owned),
     });
     let mut not_carried = Vec::new();
     if priority != source.priority {

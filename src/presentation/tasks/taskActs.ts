@@ -42,7 +42,7 @@ const WORDS = {
 
 const count = (of: number) => (of === 0 ? NONE : `${of}`);
 
-type ActsOf = Pick<TaskDetailView, "statusOptions" | "status" | "assignee" | "priorityOptions" | "priority" | "path" | "linkKinds" | "labels" | "links" | "artifacts" | "attachEmpty" | "menu" | "linksRead">;
+type ActsOf = Pick<TaskDetailView, "statusOptions" | "status" | "assignee" | "picksAssignee" | "priorityOptions" | "priority" | "path" | "linkKinds" | "labels" | "links" | "artifacts" | "attachEmpty" | "menu" | "linksRead">;
 
 const labelOf = <T extends string>(options: readonly { value: T; label: string }[], value: T) => options.find((option) => option.value === value)?.label ?? value;
 
@@ -65,7 +65,7 @@ export function taskActs(detail: ActsOf): TaskAct[] {
   const parents = detail.path?.parents ?? [];
   return [
     field("status", FIELD_WORDS.status, labelOf(detail.statusOptions, detail.status)),
-    field("assignee", FIELD_WORDS.assignee, detail.assignee),
+    ...(detail.picksAssignee ? [field("assignee", FIELD_WORDS.assignee, detail.assignee)] : []),
     field("priority", FIELD_WORDS.priority, labelOf(detail.priorityOptions, detail.priority)),
     link("parent", parents[parents.length - 1]?.id ?? NONE),
     field("label", FIELD_WORDS.labels, count(detail.labels.length)),

@@ -45,6 +45,12 @@ describe("the agents' lifecycle commands, on the host", () => {
 
   const open = async (told: Partial<StubAgentControl> = {}) => (deck = await startDeck(host(), told));
   const until = (label: string, ok: () => boolean, ms = 15_000) => host().until(label, ok, ms);
+  // The stub binds its conversation before it reports ready. A role change
+  // can return "running" between those two reports.
+  const readyToReassign = (d: Deck, paneId: string, previous: number | null = null) =>
+    until(`${paneId} ready for a role change`, () =>
+      d.slot(paneId) === "live" && d.session(paneId) !== previous && d.settled() &&
+      d.runtime.statusTracker.getSnapshot().panes.get(paneId)?.state === "ready");
 
   /** Commands as one agent calls them. */
   type Ask = (id: string, args: RawArgs) => Promise<Answer>;
@@ -342,6 +348,7 @@ describe("the agents' lifecycle commands, on the host", () => {
       answered(await ask("team.role", { agent: "impl-1", role: "impl-2" }));
       expect(d.session(member)).toBe(original);
       expect(d.pane(member).session?.id).toBe(previous);
+      await readyToReassign(d, member);
       const result = answered(await ask("team.role", { agent: "impl-2", role: "reviewer" }));
       expect(result).toMatchObject({ launch: "running" });
       const terminal = d.session(member);
@@ -398,6 +405,7 @@ describe("the agents' lifecycle commands, on the host", () => {
         reassignRefusalWords({ kind: "power", refusal: { kind: "beyondOwn", excess: ["manageBoard"] } }, "impl-1", ""),
       );
       expect(roles(d)).toEqual(before);
+      await readyToReassign(d, member);
       answered(await ask("team.role", { agent: "impl-1", role: "reviewer" }));
       expect(d.pane(member).team.role).toBe("reviewer-1");
     });
@@ -593,10 +601,14 @@ describe("the agents' lifecycle commands, on the host", () => {
       // Within one pseudonym a member keeps its address, and with it its
       // tasks and mail — even with a lower number free, which a newcomer
       // would take.
+      await readyToReassign(d, reviewer);
       answered(await asLead("team.role", { agent: "reviewer-1", role: "impl" }));
       expect(d.pane(reviewer).team).toMatchObject({ role: "impl-1", roleId: null });
+      await readyToReassign(d, deeper);
+      const original = d.session(deeper);
       answered(await asLead("team.role", { agent: "reviewer-2", role: "reviewer" }));
       expect(d.pane(deeper).team).toMatchObject({ role: "reviewer-2", roleId: null });
+      await readyToReassign(d, deeper, original);
       answered(await asLead("team.role", { agent: "reviewer-2", role: "deep-reviewer" }));
       expect(d.pane(deeper).team).toMatchObject({ role: "reviewer-2", roleId: "deep-reviewer" });
     });

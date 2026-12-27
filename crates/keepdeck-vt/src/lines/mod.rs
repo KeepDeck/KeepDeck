@@ -6,23 +6,71 @@
 //! program's reprint is matched to the lines it erased (`reconcile`). A
 //! closed block no view's window shows — one window a view, until the
 //! frame closes — is compressed on the caller's thread and read back
-//! through a small cache (`pack`).
+//! through a small cache (`pack`). A range of lines is taken as it stands to
+//! be read apart from the store (`snapshot`).
 
 mod block;
+mod descriptor;
 mod line;
+mod numbers;
 mod pack;
 mod reconcile;
+mod snapshot;
 mod store;
+mod style;
 
 #[cfg(test)]
 mod reference;
 #[cfg(test)]
+pub(crate) use tests::{
+    gap_overwrite_record_block, narrowed_cluster_record_block, numbered_emulator, pack_record_body,
+    packed_record_block, styled_two_line_record_block, two_packed_record_blocks,
+};
+#[cfg(test)]
 mod tests;
 
+pub(crate) use block::{check_sections, SectionError, Weight, BLOCK_LINES, ENDS_LINE_LEN, HEAD};
+pub use descriptor::Descriptor;
+pub use line::WIDE_BIT;
 pub(crate) use line::{given_len, wrapped_len, Scratch};
-pub use line::{Cluster, LineText};
-pub use pack::{pack, PackJob, Packed};
-pub(crate) use store::{Closed, LineStore};
+pub use line::{Cluster, GeometryLine, LineText};
+pub use pack::{pack, PackJob, PackOutcome, Packed};
+pub use snapshot::{HeldPart, RecordedPart, Snapshot, SnapshotLine, SnapshotPart};
+pub(crate) use store::{
+    Closed, CountedLines, HeightStep, HeightWalk, IndexedRow, LineStore, Pulled, Returned, Uneven,
+};
+pub use store::{
+    Finished, HeldRecord, HeldRecords, ProtectedTail, ReadAvailability, ReadFinish, ReadJob,
+    ReadKind, ReadOutcome, Receipt, Refusal, Reserve, ScanStop, Seek, SeekFrom, SeekResult, SpillJob, SpillOutcome, WindowAction,
+    WindowBody, WindowBodyState, WindowBoundary, WindowFacts, WindowLineRef, WindowOutcome,
+    WindowSignal, WindowWriteState,
+};
+
+/// One held record whose exact data must be loaded before its lines can be
+/// read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Need {
+    /// The record whose exact geometry or body is unavailable.
+    pub reserve: Reserve,
+    /// The smallest read that supplies the missing data.
+    pub kind: ReadKind,
+}
+
+impl Need {
+    fn geometry(reserve: Reserve) -> Self {
+        Self {
+            reserve,
+            kind: ReadKind::Geometry,
+        }
+    }
+
+    fn full(reserve: Reserve) -> Self {
+        Self {
+            reserve,
+            kind: ReadKind::Full,
+        }
+    }
+}
 
 /// A logical line's number: a line of output from one line break to the
 /// next, however many rows it wraps into. The main screen's settled numbers
@@ -59,3 +107,17 @@ pub enum Toward {
 /// longer line is stored in pieces of this many rows, each continuing the
 /// one before (a block holds at most 256 lines).
 pub(crate) const PIECE: usize = 256;
+
+#[cfg(test)]
+pub(crate) fn put_varint(out: &mut Vec<u8>, value: u64) {
+    numbers::put_varint(out, value);
+}
+
+/// What a line's geometry says about its layout: its cells without
+/// `WIDE_BIT`, whether it holds a unit, and the width it arrived at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct LineShape {
+    pub(crate) cells: u32,
+    pub(crate) has_unit: bool,
+    pub(crate) width: u16,
+}

@@ -43,7 +43,15 @@ describe("what an agent did to a task", () => {
     expect(both({ kind: "created" })).toEqual(["put task-12 on the board", "task-12 put on the board"]);
     expect(both({ kind: "created" }, "backlog")).toEqual(["parked task-12 in Backlog", "task-12 parked in Backlog"]);
     expect(both({ kind: "created" }, "backlog", "task-5")).toEqual(["copied task-5 as task-12", "task-12 copied from task-5"]);
+    const transfer = newsWords({ id: "task-12", title: "Draft", status: "todo" },
+      { by: IMPL, what: { kind: "reassigned", from: "t1", to: "t2" } }, "web", undefined, (id) => id === "t1" ? "api" : "web");
+    expect(transfer.line.what).toBe("moved task-12 from api to web");
     expect(both({ kind: "transferred", from: "keepdeck", to: "web" })).toEqual(["moved task-12 here from keepdeck", "task-12 moved here from keepdeck"]);
+  });
+
+  it("distinguishes team assignment from accepting completed work", () => {
+    expect(both({ kind: "accepted" })).toEqual(["accepted task-12 for the team", "task-12 accepted for the team"]);
+    expect(both({ kind: "released" })).toEqual(["returned task-12 to the project", "task-12 returned to the project"]);
   });
 
   it("comes with its team, its author, the task's title and where it stands — and the banner says them under its own", () => {

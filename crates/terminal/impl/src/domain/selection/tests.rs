@@ -5,6 +5,7 @@ use std::ops::ControlFlow;
 use keepdeck_vt::{LineNo, Toward, VtEmulator};
 
 use super::*;
+use crate::domain::copies::gathering::{self, Taken};
 use crate::domain::screen_for_tests::screen;
 
 fn point(line: u64, col: u32) -> TextPoint {
@@ -102,13 +103,6 @@ fn a_wide_character_is_one_cluster_of_two_cells() {
     assert_eq!(word(&mut em, 0, 4, WHOLE, 40), Some((3, 9, false)));
 }
 
-#[test]
-fn a_line_is_every_piece_of_it() {
-    let mut em = screen(4, 3, b"one\r\nabcdefgh\r\nx");
-    assert_eq!(line_of(&mut em, LineNo(1)).start, point(1, 0));
-    assert_eq!(line_of(&mut em, LineNo(1)).end, point(1, LINE_END));
-}
-
 // ---- the model ----
 
 #[test]
@@ -128,12 +122,13 @@ fn a_run_spans_from_the_first_start_to_the_last_end_either_way() {
 }
 
 #[test]
-fn a_rectangle_is_its_two_points_and_selects_only_some_columns() {
+fn a_rectangle_is_its_two_points_and_may_select_between_any_two() {
     let rect = Selection::new(Unit::at(point(2, 6)), Kind::Cells, true);
     let to = rect.to(Unit::at(point(5, 2)));
     assert_eq!(to.range(), (point(2, 6), point(5, 2)));
     assert!(to.has());
-    assert!(!rect.to(Unit::at(point(5, 6))).has(), "no column between");
+    assert!(rect.to(Unit::at(point(5, 6))).has(), "rows may start apart");
+    assert!(!rect.has(), "one point");
     assert_eq!(to.highlight().shape, Shape::Rect);
 }
 
@@ -171,7 +166,20 @@ fn all_is_the_first_line_s_start_to_the_last_s_end() {
 // ---- copy ----
 
 fn copied(em: &mut VtEmulator, selection: Selection, width: usize) -> Option<String> {
-    copy(em, &selection, width).map(|clip| clip.text)
+    let Taken {
+        mut gathering,
+        portions,
+    } = gathering::selected(em, &selection, width);
+    for portion in portions {
+        let added = gathering.add(&portion, |_| None);
+        if added.expect("nothing on disk").is_break() {
+            break;
+        }
+    }
+    gathering
+        .done()
+        .expect("read whole, within the limit")
+        .map(|clip| clip.text)
 }
 
 fn run(from: TextPoint, to: TextPoint) -> Selection {

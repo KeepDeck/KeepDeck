@@ -25,6 +25,7 @@ diesel::table! {
         to_uid -> Text,
         at -> BigInt,
         by -> Nullable<Text>,
+        by_team_id -> Nullable<Text>,
     }
 }
 
@@ -62,6 +63,7 @@ diesel::table! {
         author -> Text,
         body -> Text,
         rev -> BigInt,
+        author_team_id -> Nullable<Text>,
     }
 }
 
@@ -91,6 +93,8 @@ diesel::table! {
         was -> Nullable<Text>,
         now -> Nullable<Text>,
         rev -> BigInt,
+        author_team_id -> Nullable<Text>,
+        author_kind -> Nullable<Text>,
     }
 }
 
@@ -112,6 +116,8 @@ diesel::table! {
         rev -> BigInt,
         created_rev -> BigInt,
         kind -> Text,
+        assignment_v -> BigInt,
+        author_team_id -> Nullable<Text>,
     }
 }
 

@@ -276,14 +276,14 @@ describe("TeamRolesSection", () => {
     const pm: Role = { ...own("pm", "PM"), grants: ["manageBoard"] };
     await mount(withOwn(pm));
     await click(row("PM"));
-    expect(ticked()).toEqual(["Runs the team's board"]);
+    expect(ticked()).toEqual(["Manages the team's tasks"]);
     // A tick keeps what the role already grants.
     await click(grantBox("Hands out work as mail tasks"));
     await click(button("Save"));
     expect(rolesIpc.rolesChange).toHaveBeenLastCalledWith(expect.objectContaining({ kind: "edit", id: "pm", grants: ["assignWork", "manageBoard"] }));
 
     await click(row("PM"));
-    await click(grantBox("Runs the team's board"));
+    await click(grantBox("Manages the team's tasks"));
     await click(button("Save"));
     expect(rolesIpc.rolesChange).toHaveBeenLastCalledWith(expect.objectContaining({ kind: "edit", id: "pm", grants: [] }));
 
@@ -300,7 +300,7 @@ describe("TeamRolesSection", () => {
     await click(button("+ Add role"));
     type(field("Role charter core"), "You RUN it.");
     type(field("Role charter details"), "Ask first.");
-    await click(grantBox("Runs the team's board"));
+    await click(grantBox("Manages the team's tasks"));
     expect(rolesIpc.rolesInstructions).toHaveBeenLastCalledWith("You RUN it.", "Ask first.", ["manageBoard"]);
     const forms = () => [...document.querySelectorAll(".roles__told-text")].map((form) => form.textContent);
     const { full, reminder } = roleForms([{ kind: "charter" }, { kind: "board" }], { charter: ["You RUN it.", "Ask first."], coreLines: 1 });
@@ -319,7 +319,7 @@ describe("TeamRolesSection", () => {
     await click(row("PM"));
     // Granted one more underneath — another surface, a file edited by hand.
     await tell(withOwn({ ...pm, grants: ["assignWork", "manageBoard"] }));
-    expect(ticked()).toEqual(["Hands out work as mail tasks", "Runs the team's board"]);
+    expect(ticked()).toEqual(["Hands out work as mail tasks", "Manages the team's tasks"]);
     await click(button("Save"));
     expect(rolesIpc.rolesChange).toHaveBeenLastCalledWith(expect.objectContaining({ kind: "edit", id: "pm", grants: ["assignWork", "manageBoard"] }));
   });

@@ -35,8 +35,16 @@ export function paneDisplayTitle(
   return (
     pane.name ??
     cleanAutoTitle(pane.autoTitle, agent?.titleGlyphs) ??
-    `${agent?.label ?? pane.agentType} ${index + 1}`
+    panePositionalTitle(pane, index, agent?.label)
   );
+}
+
+/** "<Agent label> N" for the pane at `index`, its agent's `label` given —
+ * the raw agent id while the catalog is still loading. Neither the name
+ * nor the auto title: for a place that must not repeat what a session or a
+ * program wrote (a resume fills the name with the session's title). */
+export function panePositionalTitle(pane: Pane, index: number, label: string | undefined): string {
+  return `${label ?? pane.agentType} ${index + 1}`;
 }
 
 /** The display title (`paneDisplayTitle`) of the pane `paneId` names, by its

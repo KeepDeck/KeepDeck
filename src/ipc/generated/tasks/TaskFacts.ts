@@ -70,8 +70,6 @@ copiedFrom: CopySource | null,
  */
 copies: Array<string>,
 /**
- * What stands in the way of the person handing it to another team now;
- * none when nothing does. The links of a `TransferLinked` they may agree
- * to drop, anything else is a no.
+ * Why the person must reopen the task before assigning another team.
  */
 transferRefusal: TaskRefusal | null, };

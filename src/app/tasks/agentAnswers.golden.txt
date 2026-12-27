@@ -1,9 +1,10 @@
 ## lead: task.create {"title":"Write the brief","body":"Two pages.","labels":"Docs,Copy Edit","priority":"high"}
 {
   "id": "task-1",
-  "teamId": "<team-1>",
   "status": "todo",
   "priority": "high",
+  "teamId": "<team-1>",
+  "assignmentV": 0,
   "assignee": null,
   "saved": true,
   "note": "in the pool; nobody is told",
@@ -18,9 +19,10 @@
 ## lead: task.create {"title":"Review the brief","blockedBy":"task-1","assignee":"impl-1"}
 {
   "id": "task-2",
-  "teamId": "<team-1>",
   "status": "todo",
   "priority": "normal",
+  "teamId": "<team-1>",
+  "assignmentV": 0,
   "assignee": "impl-1",
   "saved": true,
   "note": "assigned to impl-1; they are not told, use mail.send",
@@ -35,9 +37,10 @@
 ## lead: task.create {"title":"Docs","kind":"epic"}
 {
   "id": "task-3",
-  "teamId": "<team-1>",
   "status": "todo",
   "priority": "normal",
+  "teamId": "<team-1>",
+  "assignmentV": 0,
   "assignee": null,
   "saved": true,
   "note": "in the pool; nobody is told; it becomes an epic once it has subtasks",
@@ -52,10 +55,11 @@
 ## lead: task.create {"title":"Index the docs","parent":"task-3","status":"backlog"}
 {
   "id": "task-4",
-  "teamId": "<team-1>",
   "parent": "task-3",
   "status": "backlog",
   "priority": "normal",
+  "teamId": "<team-1>",
+  "assignmentV": 0,
   "assignee": null,
   "saved": true,
   "note": "in the backlog, unassigned; nobody is told",
@@ -80,7 +84,7 @@ refused: "!!!" is not a label — one word of lowercase letters and digits, dash
 refused: priority must be high, normal or low, not "urgent"
 
 ## lead: task.create {"title":"Nowhere","parent":"task-99"}
-refused: no task-99 on this team's board; task.search finds one by its words
+refused: no task-99 in this project. Use task.search to find a task by its words
 
 ## lead: task.list {"status":"todo,backlog"}
 {
@@ -91,8 +95,11 @@ refused: no task-99 on this team's board; task.search finds one by its words
       "title": "Write the brief",
       "status": "todo",
       "priority": "high",
+      "teamId": "<team-1>",
+      "assignmentV": 0,
       "assignee": null,
       "author": "lead",
+      "authorTeamId": "<team-1>",
       "blockedBy": [],
       "labels": [
         "copy-edit",
@@ -112,8 +119,11 @@ refused: no task-99 on this team's board; task.search finds one by its words
       "title": "Review the brief",
       "status": "todo",
       "priority": "normal",
+      "teamId": "<team-1>",
+      "assignmentV": 0,
       "assignee": "impl-1",
       "author": "lead",
+      "authorTeamId": "<team-1>",
       "blockedBy": [
         "task-1"
       ],
@@ -137,8 +147,11 @@ refused: no task-99 on this team's board; task.search finds one by its words
       },
       "status": "todo",
       "priority": "normal",
+      "teamId": "<team-1>",
+      "assignmentV": 0,
       "assignee": null,
       "author": "lead",
+      "authorTeamId": "<team-1>",
       "blockedBy": [],
       "labels": [],
       "issuable": true,
@@ -156,8 +169,11 @@ refused: no task-99 on this team's board; task.search finds one by its words
       "parent": "task-3",
       "status": "backlog",
       "priority": "normal",
+      "teamId": "<team-1>",
+      "assignmentV": 0,
       "assignee": null,
       "author": "lead",
+      "authorTeamId": "<team-1>",
       "blockedBy": [],
       "labels": [],
       "issuable": false,
@@ -170,6 +186,7 @@ refused: no task-99 on this team's board; task.search finds one by its words
       }
     }
   ],
+  "cursor": "board/4/team:<team-1>/<board>",
   "rev": 4
 }
 
@@ -185,8 +202,11 @@ refused: missing required argument "status"
       "title": "Write the brief",
       "status": "todo",
       "priority": "high",
+      "teamId": "<team-1>",
+      "assignmentV": 0,
       "assignee": null,
       "author": "lead",
+      "authorTeamId": "<team-1>",
       "blockedBy": [],
       "labels": [
         "copy-edit",
@@ -202,6 +222,7 @@ refused: missing required argument "status"
       }
     }
   ],
+  "cursor": "board/4/team:<team-1>/<board>",
   "rev": 4
 }
 
@@ -219,8 +240,11 @@ refused: missing required argument "status"
       },
       "status": "todo",
       "priority": "normal",
+      "teamId": "<team-1>",
+      "assignmentV": 0,
       "assignee": null,
       "author": "lead",
+      "authorTeamId": "<team-1>",
       "blockedBy": [],
       "labels": [],
       "issuable": true,
@@ -233,6 +257,7 @@ refused: missing required argument "status"
       }
     }
   ],
+  "cursor": "board/4/team:<team-1>/<board>",
   "rev": 4
 }
 
@@ -246,8 +271,11 @@ refused: missing required argument "status"
       "parent": "task-3",
       "status": "backlog",
       "priority": "normal",
+      "teamId": "<team-1>",
+      "assignmentV": 0,
       "assignee": null,
       "author": "lead",
+      "authorTeamId": "<team-1>",
       "blockedBy": [],
       "labels": [],
       "issuable": false,
@@ -260,6 +288,7 @@ refused: missing required argument "status"
       }
     }
   ],
+  "cursor": "board/4/team:<team-1>/<board>",
   "rev": 4
 }
 
@@ -270,14 +299,16 @@ refused: status must be one of backlog, todo, in-progress, blocked, review, done
 {
   "task": {
     "id": "task-1",
-    "teamId": "<team-1>",
     "title": "Write the brief",
     "body": "Two pages.",
     "bodyV": 1,
     "status": "todo",
     "priority": "high",
+    "teamId": "<team-1>",
+    "assignmentV": 0,
     "assignee": null,
     "author": "lead",
+    "authorTeamId": "<team-1>",
     "artifacts": [],
     "labels": [
       "copy-edit",
@@ -308,14 +339,16 @@ refused: status must be one of backlog, todo, in-progress, blocked, review, done
 {
   "task": {
     "id": "task-3",
-    "teamId": "<team-1>",
     "title": "Docs",
     "body": "",
     "bodyV": 1,
     "status": "todo",
     "priority": "normal",
+    "teamId": "<team-1>",
+    "assignmentV": 0,
     "assignee": null,
     "author": "lead",
+    "authorTeamId": "<team-1>",
     "artifacts": [],
     "labels": [],
     "created": "<time>",
@@ -356,6 +389,8 @@ refused: "one" is not a task id — ids look like task-N
     "assignee"
   ],
   "status": "in-progress",
+  "teamId": "<team-1>",
+  "assignmentV": 1,
   "assignee": "impl-1",
   "priority": "high",
   "saved": true,
@@ -367,9 +402,12 @@ refused: "one" is not a task id — ids look like task-N
   "rev": 5
 }
 
-## impl-1: task.comment {"id":"task-1","body":"On it."}
+## impl-1: task.comment {"id":"task-1","expectedAssignmentV":1,"body":"On it."}
 {
   "id": "task-1",
+  "teamId": "<team-1>",
+  "assignmentV": 1,
+  "assignee": "impl-1",
   "n": 1,
   "saved": true,
   "more": {
@@ -380,16 +418,18 @@ refused: "one" is not a task id — ids look like task-N
   "rev": 6
 }
 
-## impl-1: task.update {"id":"task-1","body":"Two pages, with figures."}
+## impl-1: task.update {"id":"task-1","expectedAssignmentV":1,"body":"Two pages, with figures."}
 refused: body is set by lead — ask them with mail.send, or say it in task.comment
 
-## impl-1: task.update {"id":"task-1","status":"review"}
+## impl-1: task.update {"id":"task-1","expectedAssignmentV":1,"status":"review"}
 {
   "id": "task-1",
   "changed": [
     "status"
   ],
   "status": "review",
+  "teamId": "<team-1>",
+  "assignmentV": 1,
   "assignee": "impl-1",
   "priority": "high",
   "saved": true,
@@ -419,8 +459,11 @@ refused: still blocked by task-1 — it must be done or cancelled first
       "title": "Write the brief",
       "status": "review",
       "priority": "high",
+      "teamId": "<team-1>",
+      "assignmentV": 1,
       "assignee": "impl-1",
       "author": "lead",
+      "authorTeamId": "<team-1>",
       "blockedBy": [],
       "labels": [
         "copy-edit",
@@ -452,13 +495,15 @@ refused: still blocked by task-1 — it must be done or cancelled first
 ## impl-1: task.brief {}
 refused: task.brief is for lead — your own tasks: task.list status=backlog,todo,in-progress,blocked,review assignee=impl-1
 
-## lead: task.update {"id":"task-1","status":"done"}
+## lead: task.update {"id":"task-1","expectedAssignmentV":1,"status":"done"}
 {
   "id": "task-1",
   "changed": [
     "status"
   ],
   "status": "done",
+  "teamId": "<team-1>",
+  "assignmentV": 1,
   "assignee": "impl-1",
   "priority": "high",
   "saved": true,
@@ -477,6 +522,8 @@ refused: task.brief is for lead — your own tasks: task.list status=backlog,tod
     "status"
   ],
   "status": "in-progress",
+  "teamId": "<team-1>",
+  "assignmentV": 0,
   "assignee": "impl-1",
   "priority": "normal",
   "saved": true,
@@ -492,7 +539,7 @@ refused: task.brief is for lead — your own tasks: task.list status=backlog,tod
 refused: a task cannot go from in-progress to done — from in-progress it can go to backlog, todo, blocked, review, cancelled
 
 ## lead: task.update {"id":"task-3","status":"done"}
-refused: this task still has open work under it — task-4 (backlog); close or move it first (task.list status=backlog,todo,in-progress,blocked,review parent=task-3 lists them all)
+refused: this task still has open work under it — task-4 (backlog); close or move it first (task.list status=backlog,todo,in-progress,blocked,review scope=project parent=task-3 lists them all)
 
 ## lead: task.update {"id":"task-1"}
 refused: nothing to change — pass at least one of status, assignee, priority, title, body, blockedBy, artifacts, labels, parent, comment
@@ -505,6 +552,8 @@ refused: nothing to change — pass at least one of status, assignee, priority, 
     "labels"
   ],
   "status": "backlog",
+  "teamId": "<team-1>",
+  "assignmentV": 0,
   "assignee": null,
   "priority": "low",
   "saved": true,
@@ -519,10 +568,13 @@ refused: nothing to change — pass at least one of status, assignee, priority, 
 ## impl-1: task.update {"id":"task-4","assignee":"lead"}
 refused: assignee is set by lead — ask them with mail.send, or say it in task.comment
 
-## lead: task.duplicate {"id":"task-1"}
+## lead: task.duplicate {"id":"task-1","expectedAssignmentV":1}
 {
   "id": "task-5",
   "copiedFrom": "task-1",
+  "teamId": "<team-1>",
+  "assignmentV": 0,
+  "assignee": null,
   "status": "todo",
   "priority": "high",
   "saved": true,
@@ -541,6 +593,8 @@ refused: assignee is set by lead — ask them with mail.send, or say it in task.
   "log": [
     {
       "at": "<time>",
+      "authorTeamId": "<team-1>",
+      "system": false,
       "from": "impl-1",
       "field": "assignee",
       "was": null,
@@ -548,6 +602,8 @@ refused: assignee is set by lead — ask them with mail.send, or say it in task.
     },
     {
       "at": "<time>",
+      "authorTeamId": "<team-1>",
+      "system": false,
       "from": "impl-1",
       "field": "status",
       "was": "todo",
@@ -555,6 +611,8 @@ refused: assignee is set by lead — ask them with mail.send, or say it in task.
     },
     {
       "at": "<time>",
+      "authorTeamId": "<team-1>",
+      "system": false,
       "from": "impl-1",
       "field": "status",
       "was": "in-progress",
@@ -562,6 +620,8 @@ refused: assignee is set by lead — ask them with mail.send, or say it in task.
     },
     {
       "at": "<time>",
+      "authorTeamId": "<team-1>",
+      "system": false,
       "from": "lead",
       "field": "status",
       "was": "review",
@@ -569,6 +629,8 @@ refused: assignee is set by lead — ask them with mail.send, or say it in task.
     },
     {
       "at": "<time>",
+      "authorTeamId": "<team-1>",
+      "system": false,
       "from": "lead",
       "field": "copiedTo",
       "was": null,
@@ -590,6 +652,7 @@ refused: assignee is set by lead — ask them with mail.send, or say it in task.
     {
       "n": 1,
       "at": "<time>",
+      "authorTeamId": "<team-1>",
       "from": "impl-1",
       "body": "On it."
     }
@@ -621,6 +684,8 @@ refused: assignee is set by lead — ask them with mail.send, or say it in task.
   "log": [
     {
       "at": "<time>",
+      "authorTeamId": "<team-1>",
+      "system": false,
       "from": "impl-1",
       "field": "status",
       "was": "todo",
@@ -628,6 +693,8 @@ refused: assignee is set by lead — ask them with mail.send, or say it in task.
     },
     {
       "at": "<time>",
+      "authorTeamId": "<team-1>",
+      "system": false,
       "from": "impl-1",
       "field": "status",
       "was": "in-progress",
@@ -635,6 +702,8 @@ refused: assignee is set by lead — ask them with mail.send, or say it in task.
     },
     {
       "at": "<time>",
+      "authorTeamId": "<team-1>",
+      "system": false,
       "from": "lead",
       "field": "status",
       "was": "review",
@@ -664,8 +733,11 @@ refused: "bogus" is not a field a task's log records — status, assignee, body,
       "title": "Write the brief",
       "status": "done",
       "priority": "high",
+      "teamId": "<team-1>",
+      "assignmentV": 1,
       "assignee": "impl-1",
       "author": "lead",
+      "authorTeamId": "<team-1>",
       "blockedBy": [],
       "labels": [
         "copy-edit",
@@ -694,8 +766,11 @@ refused: "bogus" is not a field a task's log records — status, assignee, body,
       "title": "Review the brief",
       "status": "in-progress",
       "priority": "normal",
+      "teamId": "<team-1>",
+      "assignmentV": 0,
       "assignee": "impl-1",
       "author": "lead",
+      "authorTeamId": "<team-1>",
       "blockedBy": [
         "task-1"
       ],
@@ -722,8 +797,11 @@ refused: "bogus" is not a field a task's log records — status, assignee, body,
       "parent": "task-3",
       "status": "backlog",
       "priority": "low",
+      "teamId": "<team-1>",
+      "assignmentV": 0,
       "assignee": null,
       "author": "lead",
+      "authorTeamId": "<team-1>",
       "blockedBy": [],
       "labels": [
         "docs"
@@ -750,8 +828,11 @@ refused: "bogus" is not a field a task's log records — status, assignee, body,
       "title": "Write the brief",
       "status": "todo",
       "priority": "high",
+      "teamId": "<team-1>",
+      "assignmentV": 0,
       "assignee": null,
       "author": "lead",
+      "authorTeamId": "<team-1>",
       "blockedBy": [],
       "labels": [
         "copy-edit",
@@ -774,11 +855,12 @@ refused: "bogus" is not a field a task's log records — status, assignee, body,
       }
     }
   ],
+  "cursor": "board/11/team:<team-1>/<board>",
   "rev": 11
 }
 
 ## lead: task.since {"since":"yesterday"}
-refused: "yesterday" is neither a rev nor a time — give a rev from an earlier answer, or an ISO time
+refused: "yesterday" is invalid. Pass a cursor from task.list or task.since, a rev or an ISO time
 
 ## lead: task.since {"since":"999999"}
 refused: rev 999999 is past the board, which stands at 11 — read it again and take the rev its answer gives
@@ -792,8 +874,11 @@ refused: rev 999999 is past the board, which stands at 11 — read it again and 
       "title": "Review the brief",
       "status": "in-progress",
       "priority": "normal",
+      "teamId": "<team-1>",
+      "assignmentV": 0,
       "assignee": "impl-1",
       "author": "lead",
+      "authorTeamId": "<team-1>",
       "blockedBy": [
         "task-1"
       ],
@@ -814,8 +899,11 @@ refused: rev 999999 is past the board, which stands at 11 — read it again and 
       "title": "Write the brief",
       "status": "done",
       "priority": "high",
+      "teamId": "<team-1>",
+      "assignmentV": 1,
       "assignee": "impl-1",
       "author": "lead",
+      "authorTeamId": "<team-1>",
       "blockedBy": [],
       "labels": [
         "copy-edit",
@@ -837,8 +925,11 @@ refused: rev 999999 is past the board, which stands at 11 — read it again and 
       "title": "Write the brief",
       "status": "todo",
       "priority": "high",
+      "teamId": "<team-1>",
+      "assignmentV": 0,
       "assignee": null,
       "author": "lead",
+      "authorTeamId": "<team-1>",
       "blockedBy": [],
       "labels": [
         "copy-edit",
@@ -869,48 +960,279 @@ refused: rev 999999 is past the board, which stands at 11 — read it again and 
 ## lead: task.search {}
 refused: missing required argument "query"
 
-## impl-1: task.transfer {"id":"task-4","to":"two"}
-refused: handing a task to another team is for lead — ask them
+## impl-1: task.transfer {"id":"task-4","to":"project","expectedAssignmentV":0}
+refused: changing a task's team is for lead — ask them
 
 ## lead: task.transfer {"id":"task-2","to":"two"}
+refused: missing required argument "expectedAssignmentV"
+
+## lead: task.transfer {"id":"task-4","to":"<team-2>","expectedAssignmentV":0}
 {
-  "id": "task-2",
-  "team": "two",
+  "id": "task-4",
+  "changed": [
+    "team"
+  ],
+  "status": "backlog",
+  "teamId": "<team-2>",
+  "assignmentV": 1,
+  "assignee": null,
+  "priority": "low",
   "saved": true,
-  "note": "on two's board now, unassigned — the board tells nobody; nobody on two runs it right now, so tell your user, naming task-2, and impl-1, who held it",
   "more": {
     "comments": 0,
-    "history": 5,
+    "history": 3,
     "briefVersions": 0
   },
   "rev": 12
 }
 
-## lead: task.transfer {"id":"task-4","to":"two"}
+## lead: task.transfer {"id":"task-4","to":"<team-1>","expectedAssignmentV":1}
+refused: check teamId with task.get. You can transfer your team's tasks or take a task without a team using only your own team ID
+
+## lead: task.list {"status":"backlog","scope":"project"}
 {
-  "id": "task-4",
-  "team": "two",
-  "saved": true,
-  "note": "on two's board now, unassigned — the board tells nobody; nobody on two runs it right now, so tell your user, naming task-4",
-  "more": {
-    "comments": 0,
-    "history": 4,
-    "briefVersions": 0
-  },
-  "rev": 13
+  "count": 1,
+  "tasks": [
+    {
+      "id": "task-4",
+      "title": "Index the docs",
+      "parent": "task-3",
+      "status": "backlog",
+      "priority": "low",
+      "teamId": "<team-2>",
+      "assignmentV": 1,
+      "assignee": null,
+      "author": "lead",
+      "authorTeamId": "<team-1>",
+      "blockedBy": [],
+      "labels": [
+        "docs"
+      ],
+      "issuable": false,
+      "artifacts": 0,
+      "updated": "<time>",
+      "more": {
+        "comments": 0,
+        "history": 3,
+        "briefVersions": 0
+      }
+    }
+  ],
+  "cursor": "board/12/project/<board>",
+  "rev": 12
 }
 
-## lead: task.transfer {"id":"task-5","to":"nobody"}
-refused: no team "nobody" in workspace "ws"
+## their lead: task.history {"id":"task-4","field":"team"}
+{
+  "id": "task-4",
+  "log": [
+    {
+      "at": "<time>",
+      "authorTeamId": "<team-1>",
+      "system": false,
+      "from": "lead",
+      "field": "team",
+      "was": "<team-1>",
+      "now": "<team-2>"
+    }
+  ],
+  "more": {
+    "comments": 0,
+    "history": 3,
+    "briefVersions": 0
+  },
+  "rev": 12
+}
+
+## lead: task.since {"since":"4","scope":"project"}
+{
+  "count": 4,
+  "tasks": [
+    {
+      "id": "task-1",
+      "title": "Write the brief",
+      "status": "done",
+      "priority": "high",
+      "teamId": "<team-1>",
+      "assignmentV": 1,
+      "assignee": "impl-1",
+      "author": "lead",
+      "authorTeamId": "<team-1>",
+      "blockedBy": [],
+      "labels": [
+        "copy-edit",
+        "docs"
+      ],
+      "issuable": false,
+      "artifacts": 0,
+      "updated": "<time>",
+      "more": {
+        "comments": 1,
+        "history": 5,
+        "briefVersions": 0
+      },
+      "changed": {
+        "new": false,
+        "comments": 1,
+        "fields": [
+          "assignee",
+          "status",
+          "copiedTo"
+        ]
+      }
+    },
+    {
+      "id": "task-2",
+      "title": "Review the brief",
+      "status": "in-progress",
+      "priority": "normal",
+      "teamId": "<team-1>",
+      "assignmentV": 0,
+      "assignee": "impl-1",
+      "author": "lead",
+      "authorTeamId": "<team-1>",
+      "blockedBy": [
+        "task-1"
+      ],
+      "labels": [],
+      "issuable": false,
+      "artifacts": 0,
+      "updated": "<time>",
+      "more": {
+        "comments": 0,
+        "history": 1,
+        "briefVersions": 0
+      },
+      "changed": {
+        "new": false,
+        "comments": 0,
+        "fields": [
+          "status"
+        ]
+      }
+    },
+    {
+      "id": "task-4",
+      "title": "Index the docs",
+      "parent": "task-3",
+      "status": "backlog",
+      "priority": "low",
+      "teamId": "<team-2>",
+      "assignmentV": 1,
+      "assignee": null,
+      "author": "lead",
+      "authorTeamId": "<team-1>",
+      "blockedBy": [],
+      "labels": [
+        "docs"
+      ],
+      "issuable": false,
+      "artifacts": 0,
+      "updated": "<time>",
+      "more": {
+        "comments": 0,
+        "history": 3,
+        "briefVersions": 0
+      },
+      "changed": {
+        "new": false,
+        "comments": 0,
+        "fields": [
+          "priority",
+          "labels",
+          "team"
+        ],
+        "transitions": [
+          {
+            "seq": 2,
+            "rev": 12,
+            "fromTeamId": "<team-1>",
+            "toTeamId": "<team-2>"
+          }
+        ]
+      }
+    },
+    {
+      "id": "task-5",
+      "title": "Write the brief",
+      "status": "todo",
+      "priority": "high",
+      "teamId": "<team-1>",
+      "assignmentV": 0,
+      "assignee": null,
+      "author": "lead",
+      "authorTeamId": "<team-1>",
+      "blockedBy": [],
+      "labels": [
+        "copy-edit",
+        "docs"
+      ],
+      "issuable": true,
+      "artifacts": 0,
+      "updated": "<time>",
+      "more": {
+        "comments": 0,
+        "history": 1,
+        "briefVersions": 0
+      },
+      "changed": {
+        "new": true,
+        "comments": 0,
+        "fields": [
+          "copiedFrom"
+        ]
+      }
+    }
+  ],
+  "cursor": "board/12/project/<board>",
+  "rev": 12
+}
 
 ## lead: task.transfer {"id":"task-5","to":"two","team":"two"}
-refused: unknown argument "team"
+refused: unknown argument "team"; missing required argument "expectedAssignmentV"
 
 ## lead: task.duplicate {"id":"task-5","team":"two"}
 refused: unknown argument "team"
 
 ## lead: task.get {"id":"task-4"}
-refused: that is another team's board — you read and write only your own team's
+{
+  "task": {
+    "id": "task-4",
+    "title": "Index the docs",
+    "body": "",
+    "bodyV": 1,
+    "status": "backlog",
+    "priority": "low",
+    "teamId": "<team-2>",
+    "assignmentV": 1,
+    "assignee": null,
+    "author": "lead",
+    "authorTeamId": "<team-1>",
+    "artifacts": [],
+    "labels": [
+      "docs"
+    ],
+    "created": "<time>",
+    "updated": "<time>",
+    "parent": {
+      "id": "task-3",
+      "title": "Docs"
+    },
+    "comments": [],
+    "more": {
+      "comments": 0,
+      "history": 3,
+      "briefVersions": 0
+    },
+    "blockedBy": [],
+    "issuable": false,
+    "blockers": [],
+    "unblocks": [],
+    "copiedFrom": null,
+    "copies": []
+  },
+  "rev": 12
+}
 
 ## lead: task.list {"status":"todo","team":"two"}
 refused: unknown argument "team"
@@ -918,6 +1240,9 @@ refused: unknown argument "team"
 ## lead: task.comment {"id":"task-5","body":"Read the brief before the brief is read."}
 {
   "id": "task-5",
+  "teamId": "<team-1>",
+  "assignmentV": 0,
+  "assignee": null,
   "n": 1,
   "saved": true,
   "more": {
@@ -925,12 +1250,15 @@ refused: unknown argument "team"
     "history": 1,
     "briefVersions": 0
   },
-  "rev": 14
+  "rev": 13
 }
 
 ## lead: task.comment {"id":"task-5","body":"The brief again."}
 {
   "id": "task-5",
+  "teamId": "<team-1>",
+  "assignmentV": 0,
+  "assignee": null,
   "n": 2,
   "saved": true,
   "more": {
@@ -938,20 +1266,48 @@ refused: unknown argument "team"
     "history": 1,
     "briefVersions": 0
   },
-  "rev": 15
+  "rev": 14
 }
 
 ## lead: task.search {"query":"brief"}
 {
-  "count": 2,
+  "count": 3,
   "hits": [
+    {
+      "id": "task-2",
+      "title": "Review the brief",
+      "status": "in-progress",
+      "priority": "normal",
+      "teamId": "<team-1>",
+      "assignmentV": 0,
+      "assignee": "impl-1",
+      "author": "lead",
+      "authorTeamId": "<team-1>",
+      "blockedBy": [
+        "task-1"
+      ],
+      "labels": [],
+      "issuable": false,
+      "artifacts": 0,
+      "updated": "<time>",
+      "more": {
+        "comments": 0,
+        "history": 1,
+        "briefVersions": 0
+      },
+      "matched": "brief",
+      "snippet": "Review the [brief]\n"
+    },
     {
       "id": "task-5",
       "title": "Write the brief",
       "status": "todo",
       "priority": "high",
+      "teamId": "<team-1>",
+      "assignmentV": 0,
       "assignee": null,
       "author": "lead",
+      "authorTeamId": "<team-1>",
       "blockedBy": [],
       "labels": [
         "copy-edit",
@@ -973,8 +1329,11 @@ refused: unknown argument "team"
       "title": "Write the brief",
       "status": "done",
       "priority": "high",
+      "teamId": "<team-1>",
+      "assignmentV": 1,
       "assignee": "impl-1",
       "author": "lead",
+      "authorTeamId": "<team-1>",
       "blockedBy": [],
       "labels": [
         "copy-edit",
@@ -992,5 +1351,5 @@ refused: unknown argument "team"
       "snippet": "Write the [brief]\nTwo pages."
     }
   ],
-  "rev": 15
+  "rev": 14
 }

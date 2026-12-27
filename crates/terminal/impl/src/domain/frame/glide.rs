@@ -1,10 +1,21 @@
 //! What a gliding Frame shows at a moment of its glide: its cut then.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use super::build::thumb_top;
 use super::{Frame, FrameBar, FrameCursor, FrameSpan, Thumb};
 use crate::domain::scroll::offset_at;
+
+/// What `latest` shows at `at`: itself, or — when it glides — its cut then.
+/// A pane is only ever drawn what this gives.
+pub fn shown_at(latest: &Arc<Frame>, at: Duration) -> Arc<Frame> {
+    if latest.glide.is_some() {
+        Arc::new(glide_at(latest, at))
+    } else {
+        Arc::clone(latest)
+    }
+}
 
 /// What `frame` shows at `at`: a gliding Frame's cut — its view's rows from
 /// where the glide stands then (where it stopped, past its stop), clamped to the rows the Frame holds, one
@@ -56,13 +67,14 @@ pub fn glide_at(frame: &Frame, at: Duration) -> Frame {
         bar: FrameBar {
             thumb: frame.bar.thumb.map(|thumb| Thumb {
                 top: thumb_top(
-                    (glide.start + first) as f64,
-                    glide.held.saturating_sub(glide.rows),
+                    (glide.extent.above + first) as f64,
+                    glide.extent.held.saturating_sub(glide.rows),
                     thumb.height,
                 ),
                 ..thumb
             }),
             ..frame.bar
         },
+        link: frame.link.clone(),
     }
 }

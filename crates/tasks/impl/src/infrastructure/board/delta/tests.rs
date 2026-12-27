@@ -130,7 +130,7 @@ fn carried(boards: &[Board], steps: &[usize]) {
 }
 
 fn comment(n: u64, body: &str) -> TaskComment {
-    TaskComment { n, at: n as i64, from: "lead".into(), body: body.into() }
+    TaskComment { author_team_id: None, n, at: n as i64, from: "lead".into(), body: body.into() }
 }
 
 /// A sequence of boards a life goes through: work made, moved, commented
@@ -151,7 +151,7 @@ fn life() -> Vec<Board> {
         vec![Task { comments: vec![comment(1, "a"), comment(2, "b")], ..task("task-1") }, in_status("task-2", TaskStatus::Done), epic("task-3")],
         vec![blocks("task-2", "task-1"), relation(RelationKind::ChildOf, "task-1", "task-3")],
     );
-    let gone = board(vec![Task { team_id: "team-2".into(), ..epic("task-3") }], vec![]);
+    let gone = board(vec![Task { team_id: Some("team-2".into()), ..epic("task-3") }], vec![]);
     vec![one, two, commented, blocked, unblocked, epic_made, gone]
 }
 
@@ -180,7 +180,7 @@ fn a_blocker_closing_changes_the_waiting_task_s_view_though_the_task_is_untouche
 #[test]
 fn the_board_s_queue_is_sent_for_a_new_urgency_and_not_for_a_move() {
     let of = |status, priority| {
-        let theirs = Task { team_id: "team-2".into(), created: 2_000, priority, ..in_status("task-2", status) };
+        let theirs = Task { team_id: Some("team-2".into()), created: 2_000, priority, ..in_status("task-2", status) };
         board(vec![Task { created: 3_000, ..task("task-1") }, theirs], vec![])
     };
     let before = shown(of(TaskStatus::Todo, TaskPriority::Normal), 1, None);
@@ -275,8 +275,8 @@ fn what_an_agent_did_is_told_as_news_and_once_what_the_person_did_is_not() {
 #[test]
 fn a_task_born_brings_its_history_and_one_that_leaves_takes_its_team_if_it_was_the_last() {
     let was = shown(board(vec![task("task-1")], vec![]), 1, None);
-    let log = TaskLogEntry { at: 5, from: "lead".into(), field: crate::domain::model::LogField::Field(crate::domain::model::TaskField::Status), was: None, now: None };
-    let born = Task { team_id: "team-2".into(), body: "the brief".into(), log: vec![log.clone()], ..task("task-2") };
+    let log = TaskLogEntry { author_team_id: None, system: false, at: 5, from: "lead".into(), field: crate::domain::model::LogField::Field(crate::domain::model::TaskField::Status), was: None, now: None };
+    let born = Task { team_id: Some("team-2".into()), body: "the brief".into(), log: vec![log.clone()], ..task("task-2") };
     let next = shown(board(vec![born], vec![]), 2, Some(&was));
     let changes = was.changes(&next);
     assert_eq!(changes.born.iter().map(|view| view.head.id.as_str()).collect::<Vec<_>>(), ["task-2"]);
@@ -285,6 +285,19 @@ fn a_task_born_brings_its_history_and_one_that_leaves_takes_its_team_if_it_was_t
     assert_eq!(changes.details[0].body.as_deref(), Some("the brief"));
     assert_eq!(changes.teams.keys().map(String::as_str).collect::<Vec<_>>(), ["team-2"]);
     assert_eq!(changes.teams_gone, ["team-1"]);
+}
+
+#[test]
+fn releasing_the_last_task_changes_its_head_and_moves_the_counts_to_no_team() {
+    let was = shown(board(vec![task("task-1")], vec![]), 1, None);
+    let released = Task { team_id: None, assignment_v: 1, ..task("task-1") };
+    let next = shown(board(vec![released], vec![]), 2, Some(&was));
+    let changes = was.changes(&next);
+    assert!(changes.born.is_empty() && changes.removed.is_empty());
+    let head = &changes.changed[0].head;
+    assert_eq!((head.uid.as_str(), head.team_id.as_deref(), head.assignment_v), ("uid-task-1", None, 1));
+    assert_eq!(changes.teams_gone, ["team-1"]);
+    assert_eq!(changes.teams[""].counts.todo, 1);
 }
 
 #[test]

@@ -2,7 +2,7 @@
 import type { Filters } from "./Filters";
 
 /**
- * An agent's search of its team's tasks: the words, the filters every list
+ * An agent's search of the project: the words, the filters every list
  * is held to, and how many hits at most.
  */
 export type TaskSearch = { query: string, filters: Filters, limit: number, };

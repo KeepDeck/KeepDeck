@@ -13,8 +13,8 @@
 //!   been read inside it, as if it had closed. Whether an update is held is
 //!   a fact of the terminal's ([`Terminal::holds`]): its views draw nothing
 //!   meanwhile, and a copy of its screen waits for the update to be shown —
-//!   it reads the screen right after that Show; a terminal released first
-//!   copies nothing.
+//!   what it reads is taken after that Show, before anything more is fed; a
+//!   terminal released first copies nothing.
 //! - **The resize-end wait.** The screen and its program take a new size
 //!   together, after [`Waits::settle`] with no other resize, so a drag costs the
 //!   program one redraw. A screen never stands at a size its program has not
@@ -81,7 +81,7 @@ pub const HOLD_BYTES: usize = 2 * 1024 * 1024;
 
 /// How many rows of history a screen keeps until the setting says
 /// otherwise.
-pub const HISTORY_ROWS: usize = 10_000;
+pub const HISTORY_ROWS: usize = 100_000;
 
 /// A terminal's size in cells: the terminal's api holds it, as other
 /// features count it too.
@@ -226,7 +226,8 @@ pub enum Event {
     Input(Writer),
     /// The readiness's timer: the deck's input waits no more.
     Ready,
-    /// The history's limit changed: lines past it may be gone.
+    /// The history's oldest lines may be gone, by no output: its limit
+    /// changed, or they made room on the disk.
     Limited,
 }
 
@@ -243,7 +244,7 @@ pub enum Effect {
     PtySize(Grid),
     /// The screen and its history go; the terminal's feeder ends.
     Free,
-    /// Read the screen for every copy asked so far: it is shown whole now.
+    /// Take what the copy asked for reads: the screen is shown whole now.
     Copy,
     /// The program's first bytes came: it is launched.
     Spoke,
@@ -596,6 +597,12 @@ fn decide(state: &Terminal, event: Event) -> Next<Terminal, Effect> {
         Event::Limited if hold.is_some() => stay(),
         Event::Limited => stay().run(Effect::Show),
     }
+}
+
+/// Whether the terminal is still waiting to commit a pending size. A window
+/// decision waits while this is true and resumes after the settled resize.
+pub fn unsettled(state: &Terminal) -> bool {
+    matches!(state, Terminal::Running { settle: Some(_), .. })
 }
 
 /// The timers a terminal's state needs: an open update's timeout, the

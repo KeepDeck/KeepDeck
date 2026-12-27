@@ -9,7 +9,7 @@ import type { What } from "../../ipc/generated/tasks/What";
 import { announcementsOf } from "./announcements";
 import { heldAt } from "./published.test-support";
 
-const names = (teamId: string) => (teamId === "team-1" ? "api" : "web");
+const names = (teamId: string | null) => (teamId === null ? "No team" : teamId === "team-1" ? "api" : "web");
 type DeltaMessage = Extract<Published, { kind: "delta" }>;
 const deltaAt = (life: number, to: number): DeltaMessage => {
   const found = heard.find((message) => message.kind === "delta" && message.life === life && message.to === to);
@@ -41,6 +41,17 @@ describe("the board's announcements", () => {
     expect(made.words.line).toMatchObject({ team: expect.stringMatching(/^(api|web)$/), who: "lead", what: "put task-1 on the board" });
     expect(made.pause).toEqual({ key: "tasks:ws-1:created", ms: 60_000 });
     expect(saying(told("uid-1", { kind: "moved", step: "accept" }, "news"))[0].pause).toBeUndefined();
+  });
+
+  it("keep the author's team in history when the task has returned to the project", () => {
+    const by: LogAuthor = { kind: "role", address: "lead", teamId: "team-2" };
+    const [released] = saying({ ...told("uid-site", { kind: "released" }, "history"), by });
+    expect(released).toMatchObject({
+      taskId: "task-3",
+      slot: "tasks:ws-1:uid-site:history",
+      weight: "history",
+      words: { line: { team: "No team", who: "lead · web", what: "returned task-3 to the project" } },
+    });
   });
 
   it("say a task handed over by the teams' names as they were then", () => {

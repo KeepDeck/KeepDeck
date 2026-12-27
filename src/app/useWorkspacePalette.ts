@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { teamsOf, visibleWorkspaces } from "../domain/deck";
 import type { Asked } from "../ipc/generated/tasks/Asked";
-import { enter, modes, scopeOf, start, switchMode, typed, type Choice, type Session } from "../presentation/palette/session";
+import { afterWrite, enter, modes, scopeOf, start, switchMode, typed, type Choice, type Session } from "../presentation/palette/session";
 import type { Row } from "../presentation/palette/rows";
 import { paletteView, sections, words } from "../presentation/palette/view";
 import { heldBoard } from "../presentation/tasks/boardView";
-import { pickedChange } from "../presentation/tasks/changes";
+import { changeRequest, pickedChange } from "../presentation/tasks/changes";
 import { emptyDraft, newTaskOf } from "../presentation/tasks/formDraft";
 import { NO_LABEL_TYPED } from "../presentation/tasks/picks";
 import type { BoardAccess, BoardDialog } from "./tasks/useBoardDialog";
@@ -36,7 +36,7 @@ export function useWorkspacePalette({ navigation, tasks, recent, tracker, onClos
     const initial = start("Tasks", tracker.opensOn, tracker.startsOn);
     if (!tracker.managed) return initial;
     const { uid, life, row } = tracker.managed;
-    const selected = enter(initial, uid, { kind: "task", uid, life });
+    const selected = enter(initial, uid, { kind: "task", uid, life, assignmentV: tracker.managed.card.assignmentV });
     return { ...selected, current: { ...selected.current, row } };
   });
   const [notice, say] = useState<string | null>(null);
@@ -101,11 +101,10 @@ export function useWorkspacePalette({ navigation, tasks, recent, tracker, onClos
     }
     if (answer.kind === "applied") {
       const made = page.kind === "create" && answer.tasks[0]?.task;
-      if (made && back) set({ current: { ...start("Tasks").current, page: { kind: "task", uid: made.uid, life }, back }, saved: session.saved });
-      else if (page.kind === "field" && page.field !== "label" && back) {
-        if (!message && tracker?.managed && back.page.kind === "task" && back.page.uid === tracker.managed.uid) onClose();
-        else set({ current: back, saved: session.saved });
-      } else set(typed(session, ""));
+      if (made && back) set({ current: { ...start("Tasks").current, page: { kind: "task", uid: made.uid, life, assignmentV: made.assignmentV }, back }, saved: session.saved });
+      else if (page.kind === "field" && page.field !== "label" && !message && tracker?.managed &&
+        back?.page.kind === "task" && back.page.uid === tracker.managed.uid) onClose();
+      else set(afterWrite(session, answer.tasks));
     }
     say(message);
   };
@@ -129,7 +128,9 @@ export function useWorkspacePalette({ navigation, tasks, recent, tracker, onClos
         return;
       case "tracker":
         if (pick.pick.kind === "step" && pick.pick.open.layer.kind === "found") {
-          transition(enter(session, row.value, { kind: "task", uid: row.value, life }));
+          const task = board?.tasks[row.value];
+          if (!task) return say(words.missing);
+          transition(enter(session, row.value, { kind: "task", uid: row.value, life, assignmentV: task.head.assignmentV }));
         } else onClose();
         tracker?.pick(pick.pick);
         return;
@@ -154,7 +155,7 @@ export function useWorkspacePalette({ navigation, tasks, recent, tracker, onClos
         if (!board || !text.trim()) return;
         const draft = tasks.memory.newTask(ws);
         if (draft.sending()) return say(words.busy);
-        const task = { ...newTaskOf({ ...emptyDraft(board.facts.defaultPriority), title: text.trim(), assignee: pick.scope.role ?? "" }), teamId: pick.scope.teamId };
+        const task = newTaskOf({ ...emptyDraft(board.facts.defaultPriority), title: text.trim(), assignee: pick.scope.role ?? "" }, pick.scope.teamId);
         wait(true);
         void draft.send(async () => {
           result(await personIntent(tasks, workspace, { kind: "create", task, uid: mintTaskUid() }, { life, uid: null }));
@@ -164,9 +165,10 @@ export function useWorkspacePalette({ navigation, tasks, recent, tracker, onClos
       case "write": {
         const task = board?.tasks[pick.uid];
         const change = task && pickedChange(task.head.id, pick.field, pick.value, pick.chosen);
-        if (!change || !task) return say(words.missing);
+        const request = board && change && changeRequest(board, change.taskId, change.change);
+        if (!request || !task) return say(words.missing);
         wait(true);
-        void personIntent(tasks, workspace, { kind: "change", id: change.taskId, changes: [change.change] }, { life, uid: pick.uid, teamId: task.head.teamId })
+        void personIntent(tasks, workspace, request, { life, uid: pick.uid, teamId: task.head.teamId ?? undefined })
           .then(result).finally(() => wait(false));
         return;
       }

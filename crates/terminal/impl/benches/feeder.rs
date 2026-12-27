@@ -45,7 +45,7 @@ mod measure {
     use std::time::{Duration, Instant};
 
     use keepdeck_lifecycle_api::SessionId;
-    use keepdeck_terminal::domain::display::TerminalDisplay;
+    use keepdeck_terminal::domain::display::{Drawn, FrameSource, TerminalDisplay};
     use keepdeck_terminal::domain::frame::Frame;
     use keepdeck_terminal::domain::layout::{CssRect, Epoch, Layout, Placed, ViewId, ViewTerminal};
     use keepdeck_terminal::domain::metrics::CellMetrics;
@@ -54,7 +54,7 @@ mod measure {
     use keepdeck_terminal::infrastructure::terminals::Terminals;
     use keepdeck_vt::VtEmulator;
 
-    use crate::agent::{stream, theme, Discard};
+    use crate::agent::{theme, Discard, Output};
 
     const GRID: Grid = Grid {
         cols: 120,
@@ -91,13 +91,17 @@ mod measure {
 
         fn place(&self, _: Layout) {}
 
-        fn show(&self, _: ViewId, _: Arc<Frame>) {
+        fn show(&self, _: ViewId, _: Arc<Frame>, _: FrameSource) {
             let _ = self.0.lock().map(|tell| tell.send(()));
         }
 
         fn release(&self, _: ViewId) {}
 
         fn forget(&self, _: ViewId) {}
+
+        fn drawn(&self, _: ViewId) -> Option<Drawn> {
+            None
+        }
     }
 
     /// The terminals, and a word for every Frame they show.
@@ -173,7 +177,7 @@ mod measure {
 
     /// 1: a heavy agent's pace.
     fn heavy(terminals: &Terminals, frames: &Receiver<()>) {
-        let bytes = stream(SEED, (HEAVY * PACED.as_secs_f64()) as usize + SMALL, GRID);
+        let (bytes, _) = Output::new(SEED, GRID, false).take((HEAVY * PACED.as_secs_f64()) as usize + SMALL);
         let every = Duration::from_secs_f64(SMALL as f64 / HEAVY);
         let (wall, used, count) = fed(terminals, frames, SessionId(1), |output| {
             let start = Instant::now();
@@ -251,7 +255,7 @@ mod measure {
     pub fn run() {
         let (terminals, frames) = terminals();
         heavy(&terminals, &frames);
-        let bytes = stream(SEED, FLOOD, GRID);
+        let (bytes, _) = Output::new(SEED, GRID, false).take(FLOOD);
         flood(&terminals, &frames, &bytes, SMALL, SessionId(2));
         flood(&terminals, &frames, &bytes, LARGE, SessionId(3));
     }

@@ -66,7 +66,7 @@ fn task_fault(task: &Task) -> Option<&'static str> {
     if !is_task_uid(&task.uid) {
         return Some("uid");
     }
-    if task.team_id.is_empty() {
+    if super::model::Assignment::from_fields(task.team_id.as_deref(), task.assignee.as_deref()).is_none() {
         return Some("team");
     }
     if !exact(task.created) || !exact(task.updated) {
