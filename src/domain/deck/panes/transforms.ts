@@ -172,20 +172,7 @@ export function failPaneWake(
   );
 }
 
-/**
- * Park a pane the launch policy says must not start: it stops rising and gets
- * the card its state deserves, instead of waiting behind a "starting" one for
- * a start that is never coming.
- *
- * Only a pane still on its way up by the SWEEP's own reasons. A pane asked for
- * by name is exempt — the policy governs what starts on its own, not what a
- * user just asked for — and a pane that is already running is never touched:
- * the setting decides how agents come back, and killing a live agent because
- * a preference changed would be a destruction nobody asked for.
- *
- * `parked` is runtime-only, so turning the policy off brings these panes back
- * on the next launch. Returns the SAME array when the pane is not eligible.
- */
+/** Stop an automatic wake while leaving explicit requests alone. */
 export function parkPane(
   workspaces: Workspace[],
   workspaceId: string,
@@ -203,7 +190,7 @@ export function parkPane(
 
 /** Suspend a pane: mark it idle by the user's own decision, so nothing wakes
  * it but an explicit resume. The PTY teardown is the app layer's half — this
- * records the intent that outlives it (and the save).
+ * records the pause for this session.
  *
  * Returns the SAME array for any pane [`paneCanSuspend`] rejects. The guard
  * consults that predicate rather than restating it: this action is exported
@@ -232,9 +219,7 @@ export function suspendPane(
 }
 
 /** Suspend each of `paneIds` that [`suspendPane`]'s own guard admits, in
- * ONE change — a team's suspend: one snapshot, one save, so no crash can
- * leave half a team marked. The ids are the caller's exact cohort; nothing
- * outside them is touched. The SAME array when none was admitted. */
+ * one change. The same array comes back when no pane was admitted. */
 export function suspendPanes(
   workspaces: Workspace[],
   workspaceId: string,

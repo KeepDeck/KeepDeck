@@ -483,10 +483,9 @@ export function resolveActiveId(workspaces: Workspace[], activeId: string): stri
 /** Put workspace `id` away as of `at`, in phase `"archiving"` — and, in the
  * same change, the panes `suspending` names (the agents the archive stops,
  * as the lifecycle machine says them) marked suspended as of `at`; one
- * already suspended keeps its own date. One snapshot, one save, so no crash
- * can leave the workspace put away with a pane on disk that would rise by
- * itself. Ending the processes is the caller's. Same ref when there is no
- * such workspace or it is already archived. */
+ * already suspended keeps its own date. Only the workspace archive marker
+ * survives a restart. Ending the processes is the caller's. Same ref when
+ * there is no such workspace or it is already archived. */
 export function archiveWorkspace(
   workspaces: Workspace[],
   id: string,

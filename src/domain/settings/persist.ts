@@ -50,6 +50,8 @@ const KNOWN_KEYS: ReadonlySet<string> = new Set([
   "tasks",
   // Revision 31 retired the column layout. The dock overlays the stage.
   "dockMode",
+  // All restored panes start stopped.
+  "parkAgentsOnLaunch",
   ...settingsCodecs().map(([key]) => key),
 ]);
 

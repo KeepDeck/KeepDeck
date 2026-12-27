@@ -21,16 +21,7 @@ const ipc = vi.hoisted(() => ({
 }));
 vi.mock("../ipc/state", () => ipc);
 
-// The launch policy: hydration must wait for it and obey it. The real manager
-// reads settings.json over IPC, which this test has no business exercising.
-const settings = vi.hoisted(() => ({
-  parkAgentsOnLaunch: false,
-  initSettings: vi.fn<() => Promise<void>>(() => Promise.resolve()),
-}));
-vi.mock("./settingsManager", () => ({
-  initSettings: settings.initSettings,
-  getSettings: () => ({ parkAgentsOnLaunch: settings.parkAgentsOnLaunch }),
-}));
+vi.mock("./settingsManager", () => ({ initSettings: () => Promise.resolve() }));
 
 const STORED = JSON.stringify({
   version: 11,
@@ -81,8 +72,6 @@ describe("usePersistence", () => {
     ipc.loadDeckState.mockReset();
     ipc.saveDeckState.mockClear();
     ipc.quarantineDeckState.mockClear();
-    settings.parkAgentsOnLaunch = false;
-    settings.initSettings.mockClear();
     document.body.innerHTML = "<div id='host'></div>";
     root = createRoot(present(document.getElementById("host"), "the host element"));
   });
@@ -105,51 +94,12 @@ describe("usePersistence", () => {
 
     expect(restoring).toBe(false);
     expect(deck.workspaces.map((w) => w.id)).toEqual(["ws-1"]);
-    expect(deck.workspaces[0].panes[0].idle).toEqual({
-      reason: "waking",
-      origin: "restore",
-    });
+    expect(deck.workspaces[0].panes[0].idle).toEqual({ reason: "parked" });
 
     // The post-hydrate save is debounced and writes the normalized document.
     await act(async () => vi.runOnlyPendingTimers());
     expect(ipc.saveDeckState).toHaveBeenCalledTimes(1);
     expect(JSON.parse(ipc.saveDeckState.mock.calls[0][0]).activeId).toBe("ws-1");
-  });
-
-  it("restores panes RISING whatever the launch policy says", async () => {
-    // Hydration answers "what does this document say". Whether these panes may
-    // start is the orchestrator's question, asked live and asked again every
-    // time the answer could change — deciding it here once is what let a pane
-    // in an unopened workspace ignore a setting the user had since flipped.
-    settings.parkAgentsOnLaunch = true;
-    ipc.loadDeckState.mockResolvedValue(STORED);
-    await mount();
-
-    expect(deck.workspaces[0].panes[0].idle).toEqual({
-      reason: "waking",
-      origin: "restore",
-    });
-  });
-
-  it("waits for the settings load before hydrating — a slow read must not mean 'wake everything'", async () => {
-    // The orchestrator acts the moment panes appear. Hydrating ahead of the
-    // settings would let it find them while the policy still reads its
-    // default, start the active workspace's agents, and then have nothing to
-    // undo: a running agent is deliberately never stopped by a preference.
-    settings.parkAgentsOnLaunch = true;
-    let settleSettings!: () => void;
-    settings.initSettings.mockReturnValue(
-      new Promise<void>((resolve) => {
-        settleSettings = resolve;
-      }),
-    );
-    ipc.loadDeckState.mockResolvedValue(STORED);
-
-    await mount();
-    expect(deck.workspaces).toHaveLength(0); // deck read, policy not known yet
-
-    await act(async () => settleSettings());
-    expect(deck.workspaces).toHaveLength(1);
   });
 
   it("NEVER saves while the load is still pending — the store must not be wiped", async () => {
@@ -205,74 +155,31 @@ describe("usePersistence", () => {
     ]);
   });
 
-  it("a suspend saves IMMEDIATELY — quit must not restart the agent the user parked", async () => {
-    ipc.loadDeckState.mockResolvedValue(STORED);
-    await mount();
-    // The revive sweep lives elsewhere; stand in for it so the pane is live
-    // and can actually be suspended.
-    act(() => deck.clearPaneIdle("ws-1", "pane-1"));
-    await act(async () => vi.runOnlyPendingTimers());
-    ipc.saveDeckState.mockClear();
-
-    act(() => deck.suspendPanes("ws-1", ["pane-1"]));
-
-    // No timer advance: the intent must not ride the debounce, because ⌘Q
-    // never reaches the webview and there is no flush on the Rust side.
-    expect(ipc.saveDeckState).toHaveBeenCalledTimes(1);
-    const saved = JSON.parse(ipc.saveDeckState.mock.calls[0][0]);
-    expect(saved.workspaces[0].panes[0].idle).toMatchObject({
-      reason: "suspended",
-    });
-  });
-
-  it("waking a suspended pane saves IMMEDIATELY too — the marker must not outlive the intent", async () => {
-    ipc.loadDeckState.mockResolvedValue(STORED);
-    await mount();
-    act(() => deck.clearPaneIdle("ws-1", "pane-1"));
-    act(() => deck.suspendPanes("ws-1", ["pane-1"]));
-    await act(async () => vi.runOnlyPendingTimers());
-    ipc.saveDeckState.mockClear();
-
-    act(() => transitions.requestPanesWake("ws-1", ["pane-1"]));
-
-    expect(ipc.saveDeckState).toHaveBeenCalledTimes(1);
-    expect(ipc.saveDeckState.mock.calls[0][0]).not.toContain("suspended");
-  });
-
-  it("the sweep waking a pane rides the debounce instead of forcing a write", async () => {
-    // The earlier version of this test asserted "no save at all" and passed on
-    // the very regression it named: a non-durable marker leaves the document
-    // byte-identical, so the effect returns at the `serialized === lastSaved`
-    // guard before the immediate signature is ever consulted. Pair the wake
-    // with a change that DOES alter the document, and the two outcomes split:
-    // immediate would write now, debounced writes on the timer.
+  it("keeps a pause in memory while an unrelated title change waits for the debounce", async () => {
     ipc.loadDeckState.mockResolvedValue(STORED);
     await mount();
     await act(async () => vi.runOnlyPendingTimers());
     ipc.saveDeckState.mockClear();
 
     act(() => {
+      transitions.requestPanesWake("ws-1", ["pane-1"]);
       deck.clearPaneIdle("ws-1", "pane-1");
       deck.setPaneAutoTitle("ws-1", "pane-1", "fixing auth");
+      deck.suspendPanes("ws-1", ["pane-1"]);
     });
+    expect(deck.workspaces[0].panes[0].idle?.reason).toBe("suspended");
     expect(ipc.saveDeckState).not.toHaveBeenCalled();
 
     await act(async () => vi.runOnlyPendingTimers());
     expect(ipc.saveDeckState).toHaveBeenCalledTimes(1);
-    expect(ipc.saveDeckState.mock.calls[0][0]).not.toContain("idle");
-  });
+    const pane = JSON.parse(ipc.saveDeckState.mock.calls[0][0]).workspaces[0].panes[0];
+    expect(pane.autoTitle).toBe("fixing auth");
+    expect(pane.idle).toBeUndefined();
 
-  it("clearing a marker alone changes nothing on disk at all", async () => {
-    // The weaker half of the pair above, kept because it pins WHY: the wake
-    // is invisible to the document, so there is nothing to write either way.
-    ipc.loadDeckState.mockResolvedValue(STORED);
-    await mount();
+    act(() => transitions.requestPanesWake("ws-1", ["pane-1"]));
+    expect(deck.workspaces[0].panes[0].idle).toMatchObject({ reason: "waking", origin: "manual" });
     await act(async () => vi.runOnlyPendingTimers());
-    ipc.saveDeckState.mockClear();
-
-    act(() => deck.clearPaneIdle("ws-1", "pane-1"));
-    await act(async () => vi.runOnlyPendingTimers());
-    expect(ipc.saveDeckState).not.toHaveBeenCalled();
+    expect(ipc.saveDeckState).toHaveBeenCalledTimes(1);
   });
 
   it("a session binding saves IMMEDIATELY — quit must not lose it", async () => {

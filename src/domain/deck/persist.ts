@@ -1,8 +1,7 @@
 import { emptyJournal } from "../journal";
 import type { DeckState, WorkspaceView } from "./reducer";
 import { ALL_TEAMS } from "./workspaceView";
-import type { Pane, PaneIdle, WorktreeIntent } from "./panes";
-import { paneIdleIsDurable } from "./panes";
+import type { Pane, WorktreeIntent } from "./panes";
 import { paneProvisioning } from "./roots";
 import { liveSpotlights } from "./spotlights";
 import {
@@ -35,14 +34,9 @@ import { MAX_PANES } from "./layout";
  * mirrors, where it's pure and unit-testable. There is deliberately no Rust DTO
  * to keep in sync.
  *
- * Hydration marks every restored pane idle: a PTY can't survive a restart, so
- * panes come back as quiet tiles and are revived (resumed or freshly spawned)
- * lazily per workspace by the app layer. The REASON survives the round trip: a
- * pane the user suspended comes back `suspended` and waits for an explicit
- * resume, everything else comes back waking for the revive sweep. A team
- * whose worktree create — or fork — was in flight comes back as it was: what
- * became of it is the lifecycle machine's to say at boot, from its journal,
- * never this reader's guess.
+ * Hydration parks every pane and keeps its conversation binding. A pause
+ * lasts for the current session. When a worktree creation or fork was in
+ * flight, the lifecycle machine recovers it from its journal at boot.
  */
 
 import { DECK_MIN_READER, DECK_ROLE_READER, DECK_STATE_VERSION, floorOf, migrateDeck } from "../migrations";
@@ -86,10 +80,8 @@ export type HydrateDeckResult =
   | DeckNotice
   | { kind: "incompatible"; version: number; minVersion: number };
 
-/** Serialize the deck for storage. Runtime-only pane state is stripped — of
- * the idle reasons only `suspended` is written, since it alone records a user
- * decision rather than this launch's circumstances; the session binding is
- * kept — it's the resume key. A workspace's view is written INSIDE it
+/** Serialize the deck for storage. A pane keeps its session binding so
+ * an explicit start can resume it. A workspace's view is written inside it
  * (`view`, since v12), and only its durable half — the pane in focus, the
  * pane selected, the team the stage had open — so a launch returns the
  * person where they were; `dock`/`dockTab` and the hidden placements are
@@ -170,10 +162,6 @@ export function serializeDeck(
           // one writes it.
           team: { teamId: p.team.teamId, role: p.team.role, ...(p.team.roleId !== null && { roleId: p.team.roleId }) },
           ...(p.session !== undefined && { session: p.session }),
-          // Sparse, and only the durable reason: `waking`/`parked` describe
-          // a launch, so writing them would make every ordinary restart look
-          // like a deliberate suspend on the NEXT one.
-          ...(paneIdleIsDurable(p.idle) && { idle: p.idle }),
         })),
       };
     }),
@@ -244,21 +232,15 @@ function readView(value: unknown, ws: Workspace): WorkspaceView | undefined {
  * and almost all of it can wait; these facts cannot, because losing them to
  * a quit costs a decision or a conversation: which session each pane is
  * bound to (the resume key), which panes have a worktree create in flight,
- * which carry a durable idle marker (a suspend), and which workspaces are
- * archived — in what phase, owing what. The persistence layer flushes
- * whenever this key changes and never needs to know why.
+ * and which workspaces are archived, including their phase and any owed
+ * cleanup. The persistence layer flushes whenever this key changes.
  */
 export function deckImmediateKey(state: Pick<DeckState, "workspaces">): string {
   return state.workspaces
     .map(
       (workspace) =>
         `${workspace.id}${archiveKey(workspace.archived)}:${workspace.panes
-          .map(
-            (pane) =>
-              `${pane.id}=${pane.session?.id ?? ""}${paneProvisioning(workspace, pane) ? "+wip" : ""}${
-                paneIdleIsDurable(pane.idle) ? "+susp" : ""
-              }`,
-          )
+          .map((pane) => `${pane.id}=${pane.session?.id ?? ""}${paneProvisioning(workspace, pane) ? "+wip" : ""}`)
           .join(",")}`,
     )
     .join(";");
@@ -275,9 +257,8 @@ function archiveKey(archived: WorkspaceArchived | undefined): string {
  * unparsable JSON, an unknown version, a malformed shape — so the caller can
  * quarantine the file and start empty instead of crashing on state.
  *
- * Panes come back idle (`suspended` where that was stored, waking
- * otherwise); `activeId` is re-resolved (the persisted one may be stale);
- * focus/selection entries pointing at unknown ids are dropped.
+ * Panes come back parked. Restore a visible workspace and drop focus
+ * and selection entries pointing at unknown ids.
  */
 export function hydrateDeck(json: string): HydrateDeckResult {
   const corrupt = { kind: "corrupt" } as const;
@@ -453,7 +434,7 @@ const PANE_KNOWN_KEYS: ReadonlySet<string> = new Set([
   "autoTitle",
   "team",
   "session",
-  "idle",
+  "idle", // Consume old pause markers so they never ride along in extras.
 ]);
 
 /** The object's keys outside `known` — a newer revision's fields, preserved
@@ -613,7 +594,7 @@ function readPane(
   const roleId =
     team.roleId === undefined || team.roleId === null ? null : typeof team.roleId === "string" && team.roleId.trim() ? team.roleId.trim() : undefined;
   if (roleId === undefined) return null;
-  const pane: Pane = { id: value.id, agentType: value.agentType, team: { teamId: team.teamId, role, roleId }, idle: readIdle(value.idle) };
+  const pane: Pane = { id: value.id, agentType: value.agentType, team: { teamId: team.teamId, role, roleId }, idle: { reason: "parked" } };
   // Strictly `true` — any other value degrades to the safe default (off),
   // matching the sparse write above.
   if (value.yolo === true) pane.yolo = true;
@@ -637,53 +618,6 @@ function readPane(
   const extras = collectExtras(value, PANE_KNOWN_KEYS);
   if (Object.keys(extras).length > 0) pane.extras = extras;
   return pane;
-}
-
-/** Why a restored pane has no PTY. A stored `suspended` marker is honoured —
- * that is the whole point of persisting it — and anything else (absent,
- * malformed, or a reason from a NEWER revision this build has no name for)
- * degrades to a plain wake, so the pane simply comes up with the rest.
- *
- * The unknown marker is deliberately NOT carried through as a pane extra, the
- * way an unknown ordinary field is. Extras preserve facts this build does not
- * understand and does not touch; an idle marker is lifecycle state this build
- * rewrites within a second of opening the file — hydration marks every pane
- * idle and the sweep wakes it. Re-emitting the old marker afterwards would
- * tell the newer build that a pane it is watching run is still parked, which
- * is worse than the honest signal it gets from the marker's absence: an older
- * build took this pane somewhere else. */
-function readIdle(value: unknown): PaneIdle {
-  // The reason list here is the READ side of [`paneIdleIsDurable`], which
-  // decides what the write side puts on disk. It cannot call it — a stored
-  // marker is `unknown` until this function has validated its shape, and the
-  // predicate takes a `PaneIdle` — but the two must name the same reasons: a
-  // durable reason added to one and not the other is written on quit and
-  // silently degraded to `parked` on the next launch.
-  if (
-    isJsonRecord(value) &&
-    value.reason === "suspended" &&
-    typeof value.at === "string" &&
-    // The stamp is rendered as an age ("2h ago"); an unparsable one would
-    // print "NaNd ago". This file is hand-editable, so the shape check that
-    // guards every other field guards this one too.
-    parseInstant(value.at) !== null
-  ) {
-    return { reason: "suspended", at: value.at };
-  }
-  // A marker we cannot make sense of: `parked`, not a wake. The pane stays
-  // down with a card and a button rather than spawning a process — for a doc
-  // that plainly meant "this pane was stopped", starting the agent anyway is
-  // the destructive reading of corrupt data.
-  //
-  // The protection lasts exactly this launch, and deliberately so: `parked`
-  // is runtime-only, so the first save drops the unreadable marker and the
-  // NEXT launch wakes the pane normally. That is the intended trade — the
-  // alternative, re-emitting a marker this build could not read, would carry
-  // lifecycle state we don't understand into a document we do own, and
-  // writing `suspended` instead would forge a decision the user never made.
-  // One launch behind a card is enough for the user to decide.
-  if (value !== undefined) return { reason: "parked" };
-  return { reason: "waking", origin: "restore" };
 }
 
 /** Tolerant read of a persisted plugin-slot bag: `null` for anything that

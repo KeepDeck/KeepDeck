@@ -663,10 +663,6 @@ export function createAppRuntime(
     deck: deckStore,
     spawnContext,
     agents: agentCatalogPort(plugins),
-    launchPolicy: {
-      parkOnLaunch: () => getSettings()?.parkAgentsOnLaunch ?? false,
-      subscribe: subscribeSettings,
-    },
     sessions: {
       subscribe: subscribeSessions,
       state: paneSessionState,

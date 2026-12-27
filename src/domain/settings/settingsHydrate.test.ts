@@ -45,7 +45,6 @@ describe("hydrateSettings", () => {
       },
       notifications: { enabled: false, mode: "system" },
       usageDisplay: "left",
-      parkAgentsOnLaunch: true,
       artifacts: true,
       tasksBoard: { list: { folded: ["done"] } },
     };
@@ -58,7 +57,6 @@ describe("hydrateSettings", () => {
       notifications: { enabled: false, mode: "system", mutedPlugins: [] },
       usageDisplay: "left",
       remoteAgents: false,
-      parkAgentsOnLaunch: true,
       artifacts: true,
       artifactAutoOpen: true,
       tasksBoard: { list: { folded: ["done"] } },
@@ -159,7 +157,7 @@ describe("hydrateSettings", () => {
     // Asserting `false` against a file that says `"yes"` proves nothing on its
     // own — `false` is the default, so deleting the reader outright would leave
     // it green. Each key is driven ON first, then corrupted.
-    for (const key of ["defaultYolo", "remoteAgents", "parkAgentsOnLaunch", "artifacts"]) {
+    for (const key of ["defaultYolo", "remoteAgents", "artifacts"]) {
       expect(restore(JSON.stringify({ [key]: true })).settings).toMatchObject({
         [key]: true,
       });
@@ -313,6 +311,7 @@ describe("hydrateSettings — the plugins bag", () => {
     ["tasks", [true, false, "yes"]],
     // v30: tools always overlay the terminal grid.
     ["dockMode", ["docked", "floating", "sideways"]],
+    ["parkAgentsOnLaunch", [true, false, "yes"]],
   ] as const) {
     it(`retired ${key} is consumed, whatever it said`, () => {
       for (const value of values) {

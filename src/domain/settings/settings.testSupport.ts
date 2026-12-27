@@ -46,7 +46,6 @@ export const NON_DEFAULT: { [K in SettingsKey]: Settings[K] } = {
   notifications: { enabled: false, mode: "app", mutedPlugins: ["keepdeck.run"] },
   usageDisplay: "left",
   remoteAgents: true,
-  parkAgentsOnLaunch: true,
   artifacts: true,
   artifactAutoOpen: false,
   tasksBoard: { list: { folded: ["done"] } },

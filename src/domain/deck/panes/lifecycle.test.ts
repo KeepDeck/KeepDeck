@@ -4,7 +4,6 @@ import {
   paneCanPark,
   paneCanSuspend,
   paneHasProcess,
-  paneIdleIsDurable,
   idleReadsAsStopped,
   paneSuspendBlock,
   paneSuspendRefusal,
@@ -205,21 +204,6 @@ describe("paneResumeBlock — the one reading behind a single Resume and a team'
     expect(paneResumeBlock(creating, { ...creatingMember }, true)).toBe("provisioning");
     expect(paneResumeBlock(root,live, false)).toBe("running");
     expect(paneResumeBlock(root,parked, false)).toBe("unavailable");
-  });
-});
-
-describe("paneIdleIsDurable", () => {
-  it("names the one reason that reaches disk", () => {
-    // Asked in two layers — the codec decides what to WRITE, the save
-    // scheduler decides what may not wait for a debounce — and they were two
-    // copies of one literal. A fifth durable reason added to the codec alone
-    // would still be saved, but only on the timer, so a quit inside that
-    // window would lose it.
-    expect(paneIdleIsDurable({ reason: "suspended", at: "t" })).toBe(true);
-    expect(paneIdleIsDurable({ reason: "parked" })).toBe(false);
-    expect(paneIdleIsDurable({ reason: "waking", origin: "restore" })).toBe(false);
-    expect(paneIdleIsDurable({ reason: "waking", origin: "manual" })).toBe(false);
-    expect(paneIdleIsDurable(undefined)).toBe(false);
   });
 });
 

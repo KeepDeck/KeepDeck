@@ -780,7 +780,7 @@ describe("requestPaneWake", () => {
     });
   });
 
-  it("does the same for a pane parked by the launch policy", () => {
+  it("does the same for a pane parked on startup", () => {
     const after = requestPaneWake(
       withPane({ id: "a-p1", agentType: "claude", team: seat("a-p1"), idle: { reason: "parked" } }),
       "a",
@@ -895,10 +895,7 @@ describe("failPaneWake", () => {
     expect(suspendPane(waking, "a", "a-p1", "2026-07-25T11:30:00.000Z")[0].panes[0].idle).toEqual({ reason: "suspended", at: AT });
   });
 
-  it("returns a merely-PARKED pane to parked, never to a durable suspend", () => {
-    // `parked` is runtime-only on purpose: writing `suspended` here would
-    // forge a decision the user never made and make it survive restarts, so
-    // turning the launch policy off could never bring this pane back.
+  it("returns a parked pane to its original state after a failed wake", () => {
     const waking = requestPaneWake(
       withPane({ id: "a-p1", agentType: "claude", team: seat("a-p1"), idle: { reason: "parked" } }),
       "a",

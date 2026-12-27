@@ -88,7 +88,7 @@ export type ResumeRequest =
  *
  *  REQUIRED, deliberately. A default would let the next surface omit it and
  *  compile — which is exactly the disagreement this argument was added to
- *  end, and a caller reading `false` would stamp a durable suspend onto a
+ *  end, and a caller reading `false` would stamp a suspension onto a
  *  pane whose folder is gone. A caller with no sweep verdict to hand (the
  *  domain's own reducer guard) passes `false` and says so. */
 export function paneSuspendBlock(
@@ -223,18 +223,7 @@ export function sessionClaimant(
   return null;
 }
 
-/**
- * Whether the launch policy may park this pane: still on its way up by the
- * sweep's OWN reasons, never one a user just asked for.
- *
- * A predicate rather than a condition restated at the store boundary, for the
- * reason its sibling [`paneCanSuspend`] is: the decision and the guard that
- * enforces it must not be able to drift, and a fourth `ResumeOrigin` exempt
- * from parking would otherwise have to be remembered in two files. Getting
- * that wrong is silent — the sweep decides `parked` on every pass while the
- * store refuses, and the pane waits on "Starting…" for a start that is not
- * coming.
- */
+/** Only an automatic wake can be parked. An explicit request stays in flight. */
 export function paneCanPark(pane: Pane | undefined): boolean {
   return pane?.idle?.reason === "waking" && pane.idle.origin !== "manual";
 }
@@ -251,21 +240,6 @@ function idleWakesAutomatically(idle: PaneIdle): boolean {
  *  dialog's "is it starting up" sentence. */
 export function paneWakesAutomatically(pane: Pane): boolean {
   return !!pane.idle && idleWakesAutomatically(pane.idle);
-}
-
-/** Whether this idle marker OUTLIVES the session that produced it. The one
- *  place the answer lives, because two layers ask it about the same pane and
- *  had a copy each: the codec decides what to write, and the save scheduler
- *  decides what may not wait for the debounce. A reason added to one alone
- *  reaches disk only on the timer, so a quit inside that window loses it —
- *  which is the whole reason the immediate lane exists.
- *
- *  A THIRD site names the same reasons and cannot call this: `readIdle` in
- *  the codec, which validates an `unknown` from disk and so cannot be handed
- *  a `PaneIdle`. Adding a durable reason means editing both — otherwise it is
- *  written on quit and degraded to `parked` on the next launch. */
-export function paneIdleIsDurable(idle: PaneIdle | undefined): boolean {
-  return idle?.reason === "suspended";
 }
 
 /** Whether this pane was explicitly suspended by the user. Kept as a pane
