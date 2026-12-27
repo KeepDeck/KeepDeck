@@ -10,7 +10,7 @@ import { taskRows, taskStep } from "./taskRows";
 
 interface Section {
   rows(ctx: PaletteContext, now: number): PageView;
-  actions(hidden: boolean, toggle: () => void): Shortcut[];
+  actions(onlyRunning: boolean, toggle: () => void): Shortcut[];
 }
 
 export const sections: Record<Mode, Section> = {
@@ -53,6 +53,7 @@ export const words = {
   missing: "This selection is no longer available.",
   loading: "Loading tasks…",
   unavailable: "Tasks are unavailable.",
+  noRunningMembers: "This team has no running agents.",
   empty: "No matches",
   busy: "Saving…",
   alert: "Task update",

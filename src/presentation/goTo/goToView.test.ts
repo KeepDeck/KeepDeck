@@ -16,6 +16,7 @@ const FACTS: GoToFacts = {
     ws("three", "analytics", ["lead-3"]),
     { ...ws("away", "old", ["lead-4"]), archived: { phase: "archived", at: "2026-12-23T00:00:00Z" } },
   ],
+  teamFilter: null,
   activeId: "one",
   openTeamId: "api",
   recentTeams: ["api", "analytics", "old"],
@@ -26,6 +27,19 @@ const seen = (facts: GoToFacts, text = "") => goToView(facts, text).sections.map
 describe("the way to a team or an agent", () => {
   it("offers the teams last on screen first, then the rest as the deck has them: not the open one, nor one put away", () => {
     expect(seen(FACTS)).toEqual([["Recent teams", "analytics | three work · idle", "bare | empty", "docs | two work · 1 needs you"]]);
+  });
+
+  it("only lists running agents and keeps the full roster in the team summary", () => {
+    const running: GoToFacts = {
+      ...FACTS,
+      teamFilter: { docs: ["impl-2"] },
+      markOf: (id) => id === "lead-2" ? "stopped" : "working",
+    };
+    expect(seen(running)).toEqual([["Recent teams", "docs | two work · 1 of 2 working"]]);
+    expect(seen(running, "analytics")).toEqual([["Teams"], ["Agents"]]);
+    expect(seen(running, "docs")[1]).toEqual(["Agents", "impl-2 | docs · working"]);
+    expect(seen({ ...running, markOf: () => "failed" }, "docs")[1]).toEqual(["Agents", "impl-2 | docs · failed"]);
+    expect(goToView({ ...running, teamFilter: {} }, "").sections.flatMap((s) => s.items)).toEqual([]);
   });
 
   it("says of an agent and its team whether it runs, is on its way up or is stopped", () => {

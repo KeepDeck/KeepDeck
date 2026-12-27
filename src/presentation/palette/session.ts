@@ -71,13 +71,18 @@ export function enter(session: Session, row: string, page: Page, text = ""): Ses
   return { current: { mode, page, text, row: null, back: { ...from, row } }, saved };
 }
 
+export function rootFrame(frame: Frame): Frame {
+  let root = frame;
+  while (root.back) root = root.back;
+  return root;
+}
+
 export function switchMode(session: Session, requested: string | number, row: string | null): Session {
   const { current, saved } = session;
   const mode = typeof requested === "string" ? modes.find((name) => name === requested)
     : modes[(modes.indexOf(current.mode) + requested + modes.length) % modes.length];
   if (!mode) return session;
-  let root = current;
-  while (root.back) root = root.back;
+  const root = rootFrame(current);
   if (mode === current.mode) return session;
   const remaining = { ...saved };
   const draft = mode === "Tasks" ? takeDraft(remaining) : undefined;

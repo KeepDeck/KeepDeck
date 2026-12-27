@@ -4,7 +4,7 @@
  * inside a team its agents. A section has a builder of its own, and a row
  * says what its pick does.
  */
-import { paneIsSuspended, membersOf, teamsOf, visibleWorkspaces, type Pane, type Team, type Workspace } from "../../domain/deck";
+import { paneIsSuspended, membersOf, teamsOf, visibleWorkspaces, type Pane, type RunningTeams, type Team, type Workspace } from "../../domain/deck";
 import type { AgentMark, MarkOf } from "../agentMark";
 import { byCount } from "../countWords";
 import { matching, readAgain, rowCount, type RowSection, type SearchedRow } from "../rowSearch";
@@ -48,6 +48,7 @@ export const GO_TO_WORDS = {
   findAgent: "Find an agent…",
   nothing: (text: string) => `Nothing matches “${text}”`,
   noTeam: "There is no other team",
+  noRunning: "No running teams to show",
   noAgent: "No agents on this team",
 } as const;
 
@@ -60,7 +61,12 @@ export interface GoToFacts {
   /** The teams last on screen, the latest first. */
   recentTeams: readonly string[];
   markOf: MarkOf;
-  hideSuspended?: boolean;
+  /** The running teams from lifecycle, or null to show all teams. */
+  teamFilter: RunningTeams | null;
+}
+
+export function teamVisible({ teamFilter }: GoToFacts, id: string): boolean {
+  return !teamFilter || Array.isArray(teamFilter[id]);
 }
 
 /** A team where it stands. */
@@ -71,7 +77,7 @@ interface TeamAt {
 }
 
 export function goToView(facts: GoToFacts, text: string, insideTeam?: string): GoToView {
-  const teams = teamsByRecency(facts).filter(({ members }) => !facts.hideSuspended || !fullySuspended(members));
+  const teams = teamsByRecency(facts).filter(({ team }) => teamVisible(facts, team.id));
   // One that is gone meanwhile is looked into no more.
   const inside = teams.find(({ team }) => team.id === insideTeam);
   const isTyped = text.trim() !== "";
@@ -86,7 +92,7 @@ export function goToView(facts: GoToFacts, text: string, insideTeam?: string): G
     crumb: inside?.team.name ?? null,
     // Names the app knows: what finds none is read by the other layout too.
     sections: rowCount(found) > 0 ? found : (readAgain(offered, text)?.sections ?? found),
-    empty: isTyped ? GO_TO_WORDS.nothing(text.trim()) : inside ? GO_TO_WORDS.noAgent : GO_TO_WORDS.noTeam,
+    empty: isTyped ? GO_TO_WORDS.nothing(text.trim()) : inside ? GO_TO_WORDS.noAgent : facts.teamFilter ? GO_TO_WORDS.noRunning : GO_TO_WORDS.noTeam,
   };
 }
 
@@ -100,7 +106,7 @@ function teamsByRecency({ workspaces, recentTeams }: GoToFacts): TeamAt[] {
     .sort((a, b) => rankOf(a) - rankOf(b));
 }
 
-export function fullySuspended(members: readonly Pane[]): boolean {
+function fullySuspended(members: readonly Pane[]): boolean {
   return members.length > 0 && members.every(paneIsSuspended);
 }
 
@@ -129,12 +135,20 @@ function teamsSection(title: string, teams: readonly TeamAt[], facts: GoToFacts)
   };
 }
 
+/** Keep the full roster for the team count, and filter individual rows. */
+function visibleAgents({ members, team }: TeamAt, { teamFilter }: GoToFacts): readonly Pane[] {
+  if (!teamFilter) return members;
+  const running = new Set(teamFilter[team.id]);
+  return members.filter((pane) => running.has(pane.id));
+}
+
 /** The agents of all teams, found by their team and workspace too. */
 function agentsSection(teams: readonly TeamAt[], facts: GoToFacts): RowSection<GoToRow> {
   return {
     title: GO_TO_WORDS.agents,
-    items: teams.flatMap(({ ws, team, members }) =>
-      members.map((pane) => {
+    items: teams.flatMap((entry) =>
+      visibleAgents(entry, facts).map((pane) => {
+        const { ws, team } = entry;
         const row = agentRow(ws, pane, facts);
         return { ...row, also: `${team.name} ${ws.name}`, aside: `${team.name} · ${row.aside}` };
       }),
@@ -143,8 +157,8 @@ function agentsSection(teams: readonly TeamAt[], facts: GoToFacts): RowSection<G
 }
 
 /** The agents of the one team looked into, which the crumb names. */
-function agentsInside({ ws, members }: TeamAt, facts: GoToFacts): RowSection<GoToRow> {
-  return { title: GO_TO_WORDS.agents, items: members.map((pane) => agentRow(ws, pane, facts)) };
+function agentsInside(entry: TeamAt, facts: GoToFacts): RowSection<GoToRow> {
+  return { title: GO_TO_WORDS.agents, items: visibleAgents(entry, facts).map((pane) => agentRow(entry.ws, pane, facts)) };
 }
 
 function agentRow(ws: Workspace, pane: Pane, { markOf }: GoToFacts): GoToRow {

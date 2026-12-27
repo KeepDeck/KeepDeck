@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { visibleWorkspaces } from "../domain/deck";
+import { visibleWorkspaces, type RunningTeams } from "../domain/deck";
 import type { MarkOf } from "../presentation/agentMark";
 import { isPaletteChord } from "../presentation/chords";
 import type { GoToPlace } from "../presentation/goTo/goToView";
@@ -13,6 +13,7 @@ interface GoToDeps {
   /** The team open on the stage, or null at the team cards. */
   openTeamId: string | null;
   markOf: MarkOf;
+  runningTeams: RunningTeams;
   modal: Pick<ReturnType<typeof useModalRouter>, "goToOpen" | "openGoTo" | "closeGoTo" | "openTasksFromGoTo" | "canCloseDialog" | "closeTasks" | "tasksOpen">;
   /** A modal layer is over the window (`layering`). */
   blocked: boolean;
@@ -27,8 +28,8 @@ interface GoToDeps {
  * through the doors there are. The order of its teams is kept here too, by
  * what comes on screen.
  */
-export function useGoTo({ deck, openTeamId, markOf, modal, blocked, doors, pushAlert }: GoToDeps) {
-  const [hideSuspended, setHidden] = useState(true);
+export function useGoTo({ deck, openTeamId, markOf, runningTeams, modal, blocked, doors, pushAlert }: GoToDeps) {
+  const [onlyRunning, setOnlyRunning] = useState(true);
   useTeamShown(deck, openTeamId);
   // With no workspace there is nowhere to go.
   const offered = visibleWorkspaces(deck.workspaces).length > 0;
@@ -51,8 +52,8 @@ export function useGoTo({ deck, openTeamId, markOf, modal, blocked, doors, pushA
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, []);
   const navigation = {
-    facts: { workspaces: deck.workspaces, activeId: deck.activeId, openTeamId, recentTeams: deck.recentTeams, markOf, hideSuspended },
-    toggle: () => setHidden((value) => !value),
+    facts: { workspaces: deck.workspaces, activeId: deck.activeId, openTeamId, recentTeams: deck.recentTeams, markOf, teamFilter: onlyRunning ? runningTeams : null },
+    toggle: () => setOnlyRunning((value) => !value),
     rename: (ws: string, team: string, name: string) => void deck.renameTeam(ws, team, name),
     alert: pushAlert,
     onGo: (place: GoToPlace) => {
