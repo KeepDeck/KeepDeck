@@ -26,7 +26,7 @@ use keepdeck_fsm_runtime::At;
 use keepdeck_lifecycle::domain::machine::State as Lifecycle;
 use keepdeck_roles::domain::role::Capability;
 use keepdeck_tasks::domain::machine::{Intent, IntentGuard, Op};
-use keepdeck_tasks::domain::matches::Matches;
+use keepdeck_tasks::domain::matches::{Matches, PaletteRange};
 use keepdeck_tasks::domain::model::Actor;
 use keepdeck_tasks::domain::read::Hit;
 use keepdeck_tasks::domain::refusal::CappedField;
@@ -281,9 +281,9 @@ pub async fn tasks_search(state: State<'_, TasksState>, workspace: String, query
 
 /// Search the board with the team names shown by the deck.
 #[tauri::command]
-pub async fn tasks_palette_search(state: State<'_, TasksState>, workspace: String, query: String, teams: BTreeMap<String, String>) -> Result<Answered<Matches>, NotRead> {
+pub async fn tasks_palette_search(state: State<'_, TasksState>, workspace: String, query: String, teams: BTreeMap<String, String>, range: Option<PaletteRange>) -> Result<Answered<Matches>, NotRead> {
     let tasks = state.tasks().ok_or(NotRead::Board(Unread::Off))?;
-    tasks.registry.palette_search(&workspace, query, teams).await
+    tasks.registry.palette_search(&workspace, query, teams, range.unwrap_or_default()).await
 }
 
 /// What the page reads of the task a person has open.

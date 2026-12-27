@@ -9,7 +9,7 @@ import { NO_QUERY } from "../tasks/queryView";
 import { spotlightView, SPOTLIGHT_WORDS, type SpotlightRow } from "../tasks/spotlightView";
 import { directValues, taskActs } from "../tasks/taskActs";
 import { taskDetailViewOf } from "../tasks/taskDetailView";
-import { teamNameIn } from "../tasks/words";
+import { teamNamesIn } from "../tasks/words";
 import { assignmentOf, EVERY_TEAM, teamsShown } from "../tasks/teamOnScreen";
 import { keyIn } from "../tasks/taskKeys";
 import { group, option, step, unavailable, type PageView, type PaletteContext, type Row } from "./rows";
@@ -97,7 +97,7 @@ export function taskRows(ctx: PaletteContext, now: number): PageView {
   const convert = (row: SpotlightRow): Row[] => {
     if (row.pick.kind === "open") {
       const uid = row.value;
-      if (!belongs(uid)) return [];
+      if (!belongs(uid) || (ctx.startAt && row.sure)) return [];
       const pick: Choice = { kind: "open", uid };
       const more = tracker && row.more ? { label: "manage", pick: { kind: "tracker" as const, pick: row.more } }
         : { label: "manage", pick: step({ kind: "task", uid, life, assignmentV: board.tasks[uid].head.assignmentV }) };
@@ -105,18 +105,21 @@ export function taskRows(ctx: PaletteContext, now: number): PageView {
         words.some((word) => label.toLowerCase().includes(word))) : null;
       return [{ ...row, pick, more, matchingLabels: labels?.join(" · ") }];
     }
-    if (!tracker) return [];
+    if (!tracker || ctx.startAt) return [];
     return [{ ...row, pick: { kind: "tracker", pick: row.pick }, more: undefined }];
   };
   const sections = view.sections.map(({ title, items }) => group(title, items.flatMap(convert))).filter((g) => g.items.length);
-  const exact = taskByKey(board, keyIn(text.trim()) ?? "");
+  if (ctx.startAt) return { placeholder, sections, note: view.note, pending: view.pending };
+  const key = keyIn(text.trim());
+  const exact = key ? taskByKey(board, key) : null;
   if (!tracker && exact && belongs(exact.head.uid) && mode === "Tasks") {
     sections.splice(1, 0, group("Change " + exact.head.id, fields(details(exact, board, workspace, now), exact.head.uid, life)));
   }
   if (!tracker && mode === "Tasks") {
     const candidates = scope ? teams.filter((team) => team.id === scope.teamId) : newTaskTeams(teams);
+    const nameOf = teamNamesIn(teams);
     const items = candidates.map(({ id }): Row => ({
-      ...option(SPOTLIGHT_WORDS.newTask(text.trim()), step({ kind: "create", scope: scope ?? { wsId: workspace.id, teamId: id } }, text.trim()), teamNameIn(teams, assignmentOf(id)), "new:" + id),
+      ...option(SPOTLIGHT_WORDS.newTask(text.trim()), step({ kind: "create", scope: scope ?? { wsId: workspace.id, teamId: id } }, text.trim()), nameOf(assignmentOf(id)), "new:" + id),
       makes: true,
     }));
     sections.push(group("Create", items));

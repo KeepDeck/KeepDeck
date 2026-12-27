@@ -1,5 +1,6 @@
 import type { TouchedTask } from "../../ipc/generated/tasks/TouchedTask";
 import type { GoToPlace } from "../goTo/goToView";
+import type { SpotlightPlace } from "../tasks/screenState";
 import type { SpotlightPick } from "../tasks/spotlightView";
 
 export const modes = ["Go to", "Tasks"] as const;
@@ -28,6 +29,7 @@ export type Choice =
   | { kind: "rename"; scope: Scope }
   | { kind: "create"; scope: Scope }
   | { kind: "write"; uid: string; field: Field; value: string; chosen: boolean }
+  | { kind: "turn"; next?: number }
   | { kind: "toggle" };
 
 export interface Frame {
@@ -36,6 +38,8 @@ export interface Frame {
   text: string;
   row: string | null;
   back: Frame | null;
+  pages?: SpotlightPlace["pages"];
+  rests?: boolean;
 }
 
 export interface Session {
@@ -89,7 +93,18 @@ export function switchMode(session: Session, requested: string | number, row: st
 
 export function typed(session: Session, text: string): Session {
   const saved = session.current.back ? session.saved : { drafts: session.saved.drafts };
-  return { current: { ...session.current, text, row: null }, saved };
+  return { current: { ...session.current, text, row: null, pages: undefined, rests: false }, saved };
+}
+
+/** A continuation is valid only for the board and team names that produced it. */
+export function stalePage(frame: Frame, ws: string | undefined, life: number, version: number | undefined, teams: Record<string, string>, readVersion?: number): boolean {
+  const pages = frame.pages;
+  if (!pages) return false;
+  if (pages.ws !== ws || pages.life !== life || pages.version !== version) return true;
+  // Empty deltas are not published. Compare reads to reads, independently of the visible board.
+  if (readVersion !== undefined && pages.readVersion !== readVersion) return true;
+  return pages.teams !== teams && (Object.keys(pages.teams).length !== Object.keys(teams).length ||
+    Object.entries(teams).some(([id, name]) => pages.teams[id] !== name));
 }
 
 /** Only this write's reply may advance the version of a saved task step.

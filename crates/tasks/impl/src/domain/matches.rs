@@ -15,7 +15,8 @@ use ts_rs::TS;
 use super::board::Board;
 use super::model::TASK_KEY_PREFIX;
 use super::read::Matched;
-pub use palette::palette_matches;
+pub use palette::{palette_matches, PaletteRange};
+pub(super) use palette::PaletteIndex;
 
 /// How much of a snippet stands before its first found word, in characters:
 /// little, so that the word is in sight in a narrow row.
@@ -63,6 +64,10 @@ pub struct Matches {
     /// The store had more than the search reads: `hits` are the best of them,
     /// and any count of them is a minimum.
     pub more: bool,
+    /// Position of the next palette page in this snapshot, absent for store searches.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub next: Option<usize>,
 }
 
 /// A saved text with what the search found in it, in bytes, in order.

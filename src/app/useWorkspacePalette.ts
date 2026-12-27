@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { teamsOf, visibleWorkspaces } from "../domain/deck";
 import type { Asked } from "../ipc/generated/tasks/Asked";
-import { afterWrite, enter, modes, scopeOf, start, switchMode, typed, type Choice, type Session } from "../presentation/palette/session";
+import { afterWrite, enter, modes, stalePage, scopeOf, start, switchMode, typed, type Choice, type Session } from "../presentation/palette/session";
 import type { Row } from "../presentation/palette/rows";
 import { paletteView, sections, words } from "../presentation/palette/view";
 import { heldBoard } from "../presentation/tasks/boardView";
@@ -36,6 +36,7 @@ export function useWorkspacePalette({ navigation, tasks, recent, tracker, onClos
   const [session, set] = useState(() => {
     if (!tracker) return start("Go to");
     const initial = start("Tasks", tracker.opensOn, tracker.startsOn);
+    initial.current.pages = tracker.pages;
     if (!tracker.managed) return initial;
     const { uid, life, row } = tracker.managed;
     const selected = enter(initial, uid, { kind: "task", uid, life, assignmentV: tracker.managed.card.assignmentV });
@@ -69,16 +70,24 @@ export function useWorkspacePalette({ navigation, tasks, recent, tracker, onClos
     return () => { watching = false; release(); };
   }, [tasks, feed, ws]);
   const roster = workspace?.teams;
+  const teams = useMemo(() => Object.fromEntries(teamsOf({ teams: roster }).map((team) => [team.id, team.name])), [roster]);
+  const starts = frame.pages?.starts ?? [];
+  const startAt = starts[starts.length - 1] ?? 0;
+  const filter = page.kind === "tasks" ? page.scope : undefined;
   const search = useMemo(() => ({
-    life, teams: Object.fromEntries(teamsOf({ teams: roster }).map((team) => [team.id, team.name])),
-  }), [life, roster]);
+    life, teams, range: startAt || filter ? { start: startAt, teamId: filter?.teamId, role: filter?.role } : undefined,
+  }), [life, teams, startAt, filter]);
   const query = page.kind === "root" || page.kind === "tasks" ? text : "";
   const answer = useTaskSearch(tasks, board && ws ? ws : null, query, board, search, snapshot?.version);
-  const listQuery = tracker && mode === "Tasks" && page.kind === "root" ? query : "";
+  if (stalePage(frame, ws, life, snapshot?.version, teams, answer?.version)) {
+    // A background reset must never turn Enter on a hit into a write on the open card.
+    set({ ...session, current: { ...frame, pages: undefined, row: null, rests: true } });
+  }
+  const listQuery = !startAt && tracker && mode === "Tasks" && page.kind === "root" ? query : "";
   const listAnswer = useTaskSearch(tasks, ws ?? null, listQuery, board);
   const label = page.kind === "field" && page.field === "label" ? text : "";
   const measured = useMeasure(label, async (of) => ({ ...await tasks.doors.measureLabel(of), of }), !!label);
-  const ctx = { frame, facts, workspace, board, life, answer, recent, managed: tracker?.managed, tracker: tracker && ((text: string, hits: typeof answer) => tracker.viewOf(text, hits, listAnswer)) };
+  const ctx = { frame, facts, workspace, board, life, startAt, answer, recent, managed: tracker?.managed, tracker: tracker && ((text: string, hits: typeof answer) => tracker.viewOf(text, hits, listAnswer)) };
   const view = paletteView(ctx, measured?.of === label ? measured : NO_LABEL_TYPED, now);
   const glances = useGlances(tasks, ws ?? null, board, null, teamsOf({ teams: roster }), now);
   const transition = (next: Session) => { set(next); say(null); };
@@ -134,7 +143,10 @@ export function useWorkspacePalette({ navigation, tasks, recent, tracker, onClos
           if (!task) return say(words.missing);
           transition(enter(session, row.value, { kind: "task", uid: row.value, life, assignmentV: task.head.assignmentV }));
         } else onClose();
-        tracker?.pick(pick.pick);
+        if (pick.pick.kind === "step" && pick.pick.open.back && frame.pages) {
+          const { open } = pick.pick;
+          tracker?.pick({ kind: "step", open: { ...open, back: { ...pick.pick.open.back, pages: frame.pages } } });
+        } else tracker?.pick(pick.pick);
         return;
       case "open": {
         const task = live?.tasks[pick.uid];
@@ -147,6 +159,12 @@ export function useWorkspacePalette({ navigation, tasks, recent, tracker, onClos
           navigation.onTask(ws, task.head.id);
         }
         return;
+      }
+      case "turn": {
+        if (!snapshot || snapshot.life !== fresh?.life || snapshot.version !== fresh.version) return say(words.missing);
+        const positions = pick.next === undefined ? starts.slice(0, -1) : [...starts, pick.next];
+        const pages = positions.length ? { starts: positions, ws, life, version: snapshot.version, readVersion: answer?.version ?? frame.pages?.readVersion, teams } : undefined;
+        return transition({ ...session, current: { ...frame, pages, row: null, rests: false } });
       }
       case "toggle": return toggle();
       case "step": return transition(enter(session, row.value, pick.page, pick.text));
@@ -180,7 +198,7 @@ export function useWorkspacePalette({ navigation, tasks, recent, tracker, onClos
   const missing = !board && (mode === "Tasks" || !!query.trim());
   const loading = missing && unavailable !== ws && !failed && (!snapshot || snapshot.stage.kind === "loading");
   return {
-    frame, view, glances, choose,
+    frame, view, glances, choose, startAt,
     scope: [workspace?.name, scope && teamNameIn(teamsOf({ teams: roster }), assignmentOf(scope.teamId)), scope?.role].filter(Boolean).join(" · "),
     pending: loading || !!view.pending,
     waiting: sending ? "all" as const : mode === "Tasks" && (loading || view.pending) ? "first" as const : null,

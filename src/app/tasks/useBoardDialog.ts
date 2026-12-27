@@ -118,7 +118,7 @@ import {
   taskDetailViewOf,
   tasksLadderOf,
   teamOnScreen,
-  teamNameIn,
+  teamNamesIn,
   NO_TEAM,
   teamKey,
   assignmentOf,
@@ -153,6 +153,7 @@ import { changeRequest, linkedTask, pickedChange } from "../../presentation/task
 import { draftAfterCreate, draftOpened, emptyDraft, pickedOrNone, titleWriting, newTaskOf, type TaskDraft } from "../../presentation/tasks/formDraft";
 import { savingBanner } from "../../presentation/tasks/words";
 import { teamRoster } from "./boardCaller";
+import type { PaletteRange } from "../../ipc/generated/tasks/PaletteRange";
 import type { IntentGuard } from "../../ipc/generated/tasks/IntentGuard";
 import { personIntent } from "./personIntent";
 import type { BoardFeed } from "./boardFeed";
@@ -188,7 +189,7 @@ export interface BoardDoors {
   /** A person's search of the tasks of `ws`, every team's; refused with a
    * `NotRead`. */
   search(ws: string, query: string): Promise<Answered<Matches>>;
-  paletteSearch(ws: string, query: string, teams: Record<string, string>): Promise<Answered<Matches>>;
+  paletteSearch(ws: string, query: string, teams: Record<string, string>, range?: PaletteRange): Promise<Answered<Matches>>;
   /** A capped field as it is typed, as the board measures it. */
   measure(field: CappedField, text: string): Promise<Measure>;
   /** A label as it is typed, as the board would keep it. */
@@ -338,7 +339,8 @@ export function useBoardDialog(
   /** The teams the deck has, by name: the same until one of them changes. */
   const teams = useMemo(() => {
     const all = teamsOf({ teams: deckTeams });
-    return all.map(({ id }) => ({ id, name: teamNameIn(all, id) }));
+    const nameOf = teamNamesIn(all);
+    return all.map(({ id }) => ({ id, name: nameOf(id) }));
   }, [deckTeams]);
   const teamIds = useMemo(() => teams.map((team) => team.id), [teams]);
   // Asked once, as the board opens: what it starts on, and the place
@@ -769,6 +771,7 @@ export function useBoardDialog(
             managed,
             opensOn,
             startsOn: managed?.back.row ?? spotlightRow(screen),
+            pages: managed?.back.pages ?? (screen.layer?.layer.kind === "spotlight" ? screen.layer.layer.pages : undefined),
             viewOf: (text: string, answer: TextAnswer | null, listAnswer: TextAnswer | null) =>
               spotlightView({
                 text,

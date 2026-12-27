@@ -1917,6 +1917,56 @@ describe("TasksDialog", () => {
         await key("Enter", true);
       };
 
+      const activeName = () => document.querySelector(".palette__item--active .palette__name")?.textContent;
+      const waitSearch = () => act(() => new Promise((resolve) => setTimeout(resolve, SEARCH_DELAY_MS + 20)));
+      const secondPage = async (text: string) => {
+        focus = on("task-2");
+        const rig = boardRig({
+          paletteSearch: async (_ws, _text, _teams, range) => {
+            const head = viewAt(4, 27, range?.start ? "task-6" : "task-9").head;
+            return { life: 4, version: 28, rev: 1, answer: {
+              hits: [{ id: head.id, uid: head.uid, number: false, title: [], snippet: null }],
+              more: !range?.start, next: range?.start ? undefined : 65,
+            } };
+          },
+        });
+        const { publish } = await shown(shownAt(4, 27), rig);
+        await cmdK();
+        typeInto(present(field(), "the field"), text);
+        await waitSearch();
+        const first = activeName();
+        act(() => paletteOption("More tasks…").click());
+        await waitSearch();
+        expect(activeName()).toBe(viewAt(4, 27, "task-6").head.title);
+        return { rig, publish, first };
+      };
+
+      it("does not retarget Enter to a priority change when a board update invalidates a later page", async () => {
+        const { rig, publish, first } = await secondPage("high");
+        expect(first).toBe("Priority: High");
+        publish({ kind: "board", ws: "ws-1", life: 4, version: 28, stage: { kind: "ready", board: heldAt(4, 27).snapshot } });
+        await enter();
+        await waitSearch();
+        expect(names()).toContain("Priority: High");
+        expect(activeName()).toBeUndefined();
+        await enter();
+        expect(rig.intents).toEqual([]);
+        expect(card()).toBe("Task task-2");
+      });
+
+      it("restores the task and page after leaving the team picker", async () => {
+        await secondPage("task-");
+        await key("Enter", true);
+        act(() => paletteOption("Change team").click());
+        await flush();
+        await key("Tab");
+        expect(crumbs()).toEqual(["task-6"]);
+        escapeOn();
+        await waitSearch();
+        expect(names()).toContain("Previous tasks");
+        expect(activeName()).toBe(viewAt(4, 27, "task-6").head.title);
+      });
+
       it("changes it with its own team's roles, and leads back step by step to the search", async () => {
         focus = on("task-2");
         const asked: string[][] = [];

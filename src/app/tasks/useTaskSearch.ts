@@ -1,6 +1,7 @@
 import { errorMessage } from "@keepdeck/plugin-api";
 import { useEffect, useRef, useState } from "react";
 import type { TextAnswer } from "../../presentation/tasks/foundView";
+import type { PaletteRange } from "../../ipc/generated/tasks/PaletteRange";
 import type { BoardAccess } from "./useBoardDialog";
 
 /** How long after the last key the board is asked. */
@@ -29,9 +30,9 @@ export function useTaskSearch(
   ws: string | null,
   text: string,
   board: unknown,
-  palette?: { teams: Record<string, string>; life: number },
+  palette?: { teams: Record<string, string>; life: number; range?: PaletteRange },
   version?: number,
-): TextAnswer | null {
+): (TextAnswer & { version?: number }) | null {
   const [answer, setAnswer] = useState<{ workspace: string; scope: typeof palette; version?: number; value: TextAnswer } | null>(null);
   const asked = text.trim();
   const search = useRef<Search | null>(null);
@@ -60,7 +61,9 @@ export function useTaskSearch(
         one.answered = turn;
         setAnswer({ workspace: ws, scope: palette, version, value: { text: one.text, matches } });
       };
-      const pending = palette ? doors.paletteSearch(ws, one.text, palette.teams) : doors.search(ws, one.text);
+      const pending = !palette ? doors.search(ws, one.text)
+        : palette.range ? doors.paletteSearch(ws, one.text, palette.teams, palette.range)
+        : doors.paletteSearch(ws, one.text, palette.teams);
       pending.then(
         (read) => land(palette && read.life !== palette.life ? null : read.answer, read.version),
         (error: unknown) => {
@@ -68,11 +71,11 @@ export function useTaskSearch(
           land(null);
         },
       );
-    }, SEARCH_DELAY_MS);
+    }, palette?.range?.start ? 0 : SEARCH_DELAY_MS);
   }, [doors, warn, ws, asked, board, palette, version]);
   if (!asked || answer?.workspace !== ws || answer.scope !== palette) return null;
   // Unlike the board's live filter the palette can act on its current result.
   if (palette && answer.value.text !== asked) return null;
   if (palette && version !== undefined && answer.version !== undefined && answer.version < version) return null;
-  return answer.value;
+  return palette ? { ...answer.value, version: answer.version } : answer.value;
 }

@@ -3,7 +3,7 @@ import { notSavedWords } from "../tasks/boardWords";
 import type { TypedLabel } from "../tasks/picks";
 import { notAppliedWords, PERSON } from "../tasks/refusalWords";
 import { goToActions, navigationRows, teamStep } from "./goTo";
-import { unavailable, type PageView, type PaletteContext } from "./rows";
+import { group, option, unavailable, type PageView, type PaletteContext } from "./rows";
 import type { Mode } from "./session";
 import type { Shortcut } from "./shortcuts";
 import { taskRows, taskStep } from "./taskRows";
@@ -22,6 +22,17 @@ export const sections: Record<Mode, Section> = {
 };
 
 export function paletteView(ctx: PaletteContext, typed: TypedLabel, now: number): PageView {
+  const view = currentView(ctx, typed, now);
+  const next = ctx.answer?.matches?.next;
+  if (!ctx.startAt && !next) return view;
+  const controls = [];
+  if (next) controls.push(option("More tasks…", { kind: "turn", next }));
+  if (ctx.startAt) controls.push(option("Previous tasks", { kind: "turn" }));
+  return { ...view, sections: [...view.sections, group("Task results", controls)] };
+}
+
+function currentView(ctx: PaletteContext, typed: TypedLabel, now: number): PageView {
+  if (ctx.startAt) return taskRows(ctx, now);
   const { page, mode } = ctx.frame;
   switch (page.kind) {
     case "root": return sections[mode].rows(ctx, now);

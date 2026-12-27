@@ -10,6 +10,7 @@ import type { Asked } from "./generated/tasks/Asked";
 import type { CappedField } from "./generated/tasks/CappedField";
 import type { Enabling } from "./generated/tasks/Enabling";
 import type { Hit } from "./generated/tasks/Hit";
+import type { PaletteRange } from "./generated/tasks/PaletteRange";
 import type { IntentGuard } from "./generated/tasks/IntentGuard";
 import type { LabelMeasure } from "./generated/tasks/LabelMeasure";
 import type { Matches } from "./generated/tasks/Matches";
@@ -102,9 +103,9 @@ export function tasksSearch(workspace: string, query: string): Promise<Answered<
   return invoke<Answered<Matches>>("tasks_search", { workspace, query });
 }
 
-/** All tasks matching every fragment, with team names keyed by team id. */
-export function tasksPaletteSearch(workspace: string, query: string, teams: Record<string, string>): Promise<Answered<Matches>> {
-  return invoke<Answered<Matches>>("tasks_palette_search", { workspace, query, teams });
+/** One page of tasks matching every fragment, with team names keyed by team id. */
+export function tasksPaletteSearch(workspace: string, query: string, teams: Record<string, string>, range?: PaletteRange): Promise<Answered<Matches>> {
+  return invoke<Answered<Matches>>("tasks_palette_search", { workspace, query, teams, range });
 }
 
 /** What the page reads of the task a person has open. Refused with a

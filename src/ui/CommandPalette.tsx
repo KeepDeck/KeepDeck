@@ -141,6 +141,9 @@ export function CommandPalette<Item extends PaletteItem>({ label, placeholder, t
   // highlight.
   const start = held === null && read ? itemAt(first) : undefined;
   if (start?.kind === "item") moveTo(start.item);
+  // A pending page can be discarded before it ever gets a highlight.
+  // Returning to the previous list must still honour its new starting position.
+  else if (highlight && highlight.of !== of) setHighlight(null);
   const cursor = held ?? first;
   const optionId = (index: number) => `${listId}-option-${index}`;
   const highlighted = itemAt(cursor);

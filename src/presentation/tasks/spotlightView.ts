@@ -20,8 +20,8 @@ import type { OpenLayer, SpotlightPlace } from "./screenState";
 import { beginsSo, type DirectField, type DirectValue, type TaskAct } from "./taskActs";
 import { keyIn } from "./taskKeys";
 import { progressOf, rowFoundOf, statusRing, type SubtasksProgress } from "./taskRowView";
-import { EVERY_TEAM_LABEL, isShown, teamKey, type ShownTeam } from "./teamOnScreen";
-import { POOL_LABEL, shownName, teamNameIn } from "./words";
+import { EVERY_TEAM_LABEL, teamKey, type ShownTeam } from "./teamOnScreen";
+import { POOL_LABEL, shownName, teamNamesIn } from "./words";
 
 /** Limit the initial list only. A typed query shows every result. */
 export const SECTION_ROWS = 8;
@@ -152,6 +152,8 @@ export function spotlightView(asked: {
 }): SpotlightView {
   const { board, shown, teams, answer, openId } = asked;
   /** The one team on screen, or null for all of them. */
+  const shownIds = new Set(shown.map((team) => team.id));
+  const nameOf = teamNamesIn(teams);
   const one = shown.length === 1 ? shown[0] : null;
   const text = asked.text.trim();
   const matches = (text !== "" && answer?.matches) || { hits: [], more: false };
@@ -169,7 +171,7 @@ export function spotlightView(asked: {
       key: head.id,
       ring: statusRing(head.status),
       progress: progressOf(facts) ?? undefined,
-      aside: teamKey(head.teamId) === one?.id ? state : `${teamNameIn(teams, head.teamId)} · ${state}`,
+      aside: teamKey(head.teamId) === one?.id ? state : `${nameOf(head.teamId)} · ${state}`,
       under: found?.text ?? null,
       sure,
       more: head.id === openId ? undefined : { kind: "step", open: { task: null, layer: { kind: "found", id: head.id, layer: null }, back: { text: asked.text, row: head.uid } } },
@@ -179,12 +181,12 @@ export function spotlightView(asked: {
   const key = keyIn(text);
   const exact = key === null ? undefined : taskByKey(board, key);
   const found = matches.hits.flatMap((hit) => {
-    const task = taskByKey(board, hit.id);
-    return task && (hit.uid === undefined || hit.uid === task.head.uid) ? [{ hit, task }] : [];
+    const task = hit.uid === undefined ? taskByKey(board, hit.id) : board.tasks[hit.uid];
+    return task && task.head.id === hit.id ? [{ hit, task }] : [];
   });
   const others = found.filter(({ task }) => task.head.uid !== exact?.head.uid);
   const isOpen = (task: TaskView) => board.facts.open.includes(task.head.status);
-  const ofTeam = (task: TaskView) => isShown(task, shown);
+  const ofTeam = (task: TaskView) => shownIds.has(teamKey(task.head.teamId));
   const titled = others.filter(({ hit }) => hit.title.length > 0 || !hit.snippet);
   const open = openId === null ? undefined : taskByKey(board, openId);
   // The search's own finds, told apart: a text finds by one rule.
@@ -294,5 +296,5 @@ export function spotlightView(asked: {
 function noteOf(text: string, answer: TextAnswer | null, any: boolean): string | null {
   if (answer?.matches == null) return SPOTLIGHT_WORDS.failed;
   if (!any) return QUERY_WORDS.nothing(text, NOT_NARROWED);
-  return answer.matches.more ? FOUND_WORDS.more : null;
+  return answer.matches.more && !answer.matches.next ? FOUND_WORDS.more : null;
 }

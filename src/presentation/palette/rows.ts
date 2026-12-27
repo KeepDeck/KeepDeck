@@ -26,6 +26,7 @@ export interface PaletteContext {
   workspace?: Workspace;
   board: HeldBoard | null;
   life: number;
+  startAt: number;
   answer: TextAnswer | null;
   recent: readonly string[];
   managed?: { uid: string; acts: PaletteView; card: TaskDetailView } | null;

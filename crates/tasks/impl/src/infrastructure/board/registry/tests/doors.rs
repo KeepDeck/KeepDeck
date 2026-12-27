@@ -275,7 +275,7 @@ async fn a_person_s_search_finds_every_team_s_tasks_and_says_when_the_store_had_
     };
     assert_eq!(search("alpha", 10).await.unwrap_err(), NotRead::Board(Unread::Off));
     on(&world).await;
-    assert_eq!(search("alpha", 10).await.unwrap().answer, Matches { hits: vec![], more: false }, "a board with nothing saved");
+    assert_eq!(search("alpha", 10).await.unwrap().answer, Matches { hits: vec![], more: false, next: None }, "a board with nothing saved");
     for (team, title) in [("team-1", "alpha 2"), ("team-2", "alpha two"), ("team-2", "beta")] {
         assert!(matches!(intend(&world.registry, false, make(team, title, &format!("uid-{title}"))).await, Asked::Applied { unsaved: None, .. }));
     }

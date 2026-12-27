@@ -40,8 +40,9 @@ export function GoToWindow(props: PaletteProps) {
       text={frame.text}
       onText={palette.onText}
       search={frame.text.trim()}
-      list={frame.mode + "/" + frame.page.kind}
+      list={frame.mode + "/" + frame.page.kind + "/" + palette.startAt}
       startsOn={frame.row}
+      rests={frame.rests}
       waiting={palette.waiting}
       read={!pending}
       highlightText={highlight}

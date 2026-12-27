@@ -159,6 +159,60 @@ describe("GoToWindow", () => {
     expect(document.querySelector("output")?.textContent).toBe(task.id);
   });
 
+  it("pages through task hits without mixing snapshots or dropping the query", async () => {
+    const { snapshot } = heldAt(4, 27);
+    const find = (id: string) => present(snapshot.tasks.find((task) => task.head.id === id), id).head;
+    const rig = boardRig({
+      paletteSearch: async (_ws, _text, _teams, range) => {
+        const head = find(range?.start ? "task-6" : "task-2");
+        // An empty delta can leave the published board one version behind.
+        return { life: 4, version: 28, rev: 1, answer: {
+          hits: [{ id: head.id, uid: head.uid, number: false, title: [], snippet: null }],
+          more: !range?.start, next: range?.start ? undefined : 65,
+        } };
+      },
+    });
+    board(rig);
+    type("task-");
+    await act(() => new Promise((resolve) => setTimeout(resolve, SEARCH_DELAY_MS + 20)));
+    expect(active()).toBe(find("task-2").title);
+    click("More tasks…");
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    expect([field()?.value, active()]).toEqual(["task-", find("task-6").title]);
+    click("Previous tasks");
+    await act(() => new Promise((resolve) => setTimeout(resolve, SEARCH_DELAY_MS + 20)));
+    expect(active()).toBe(find("task-2").title);
+    click("More tasks…");
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    act(() => rig.publish({ kind: "board", ws: "ws-1", life: 4, version: 28, stage: { kind: "ready", board: snapshot } }));
+    expect(document.body.textContent).not.toContain("Previous tasks");
+    await act(() => new Promise((resolve) => setTimeout(resolve, SEARCH_DELAY_MS + 20)));
+    expect(active()).toBeUndefined();
+    key("Enter");
+    expect(field()?.value).toBe("task-");
+    expect(rig.intents).toEqual([]);
+  });
+
+  it("restarts without selecting a replacement when the next search reads a different snapshot", async () => {
+    const { snapshot } = heldAt(4, 27);
+    const search = vi.fn(async (_ws: string, _text: string, _teams: Record<string, string>, range?: { start: number }) => {
+      const head = snapshot.tasks[range?.start ? 1 : 0].head;
+      return { life: 4, version: range?.start ? 29 : 28, rev: 1, answer: {
+        hits: [{ id: head.id, uid: head.uid, number: false, title: [], snippet: null }],
+        more: true, next: 65,
+      } };
+    });
+    board(boardRig({ paletteSearch: search }));
+    type("task-");
+    await act(() => new Promise((resolve) => setTimeout(resolve, SEARCH_DELAY_MS + 20)));
+    click("More tasks…");
+    await act(() => new Promise((resolve) => setTimeout(resolve, 10)));
+    await act(() => new Promise((resolve) => setTimeout(resolve, SEARCH_DELAY_MS + 20)));
+    expect(search.mock.calls.map((call) => call[3]?.start)).toEqual([undefined, 65, undefined]);
+    expect(active()).toBeUndefined();
+    expect(document.body.textContent).not.toContain("Previous tasks");
+  });
+
   it("preserves a parked title when a separate scoped search starts a different task", () => {
     board(boardRig());
     key("Tab");
