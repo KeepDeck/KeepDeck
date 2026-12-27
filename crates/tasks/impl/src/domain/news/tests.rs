@@ -201,8 +201,11 @@ fn team_handover_is_history_for_agents_and_silent_for_system_cleanup() {
     assign(&mut work, Some("team-1".into()), Some(&lead()), 3);
     let accepted = since(&board, &work, 1).unwrap();
     assert_eq!((accepted.what, accepted.weight), (What::Accepted, Weight::History));
-    assign(&mut work, None, None, 4);
-    assert_eq!(since(&board, &work, 2), None);
+    assign(&mut work, Some("team-2".into()), Some(&lead()), 4);
+    let transfer = since(&board, &work, 2).unwrap();
+    assert_eq!(serde_json::to_value(transfer.what).unwrap(), serde_json::json!({ "kind": "reassigned", "from": "team-1", "to": "team-2" }));
+    assign(&mut work, None, None, 5);
+    assert_eq!(since(&board, &work, 3), None);
 }
 
 #[test]

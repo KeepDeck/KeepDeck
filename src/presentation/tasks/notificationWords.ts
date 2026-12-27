@@ -60,6 +60,8 @@ export function newsWords(
       return wordsOf(deed("accepted", task.id, " for the team"), line);
     case "released":
       return wordsOf(deed("returned", task.id, " to the project"), line);
+    case "reassigned":
+      return wordsOf(deed("moved", task.id, ` from ${teamName?.(what.from) ?? what.from} to ${teamName?.(what.to) ?? what.to}`), line);
     case "transferred":
       return wordsOf(deed("moved", task.id, ` here from ${what.from}`), line);
   }

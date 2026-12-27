@@ -33,6 +33,8 @@ pub enum What {
     Accepted,
     Released,
     Moved { step: MoveKind },
+    /// Direct assignment between two teams, identified by their IDs.
+    Reassigned { from: String, to: String },
     /// The two teams' names, as they were then.
     Transferred { from: String, to: String },
 }
@@ -66,7 +68,7 @@ impl Weight {
                 | MoveKind::Cancel
                 | MoveKind::Transfer => Weight::History,
             },
-            What::Transferred { .. } | What::Accepted | What::Released => Weight::History,
+            What::Transferred { .. } | What::Reassigned { .. } | What::Accepted | What::Released => Weight::History,
         }
     }
 }
@@ -90,7 +92,12 @@ pub fn since(board: &Board, task: &Task, from: usize) -> Option<News> {
         if entry.system {
             return None;
         }
-        let what = if entry.now.is_some() { What::Accepted } else { What::Released };
+        let what = match (&entry.was, &entry.now) {
+            (Some(from), Some(to)) => What::Reassigned { from: from.clone(), to: to.clone() },
+            (None, Some(_)) => What::Accepted,
+            (Some(_), None) => What::Released,
+            (None, None) => return None,
+        };
         return told(task, LogAuthor::from_entry(entry), what);
     }
     let transferred = LogField::Link(LogLink::Transferred);
