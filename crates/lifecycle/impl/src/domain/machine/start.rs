@@ -872,12 +872,13 @@ fn launching(state: &State, pane: PaneId, row: &StartRow, fact: Option<&StartPan
             if !handed && fact.and_then(|fact| fact.slot.open()) == Some(launch.open) {
                 return Some(then(cause, NextStart::Move(Stage::Opening { launch: launch.clone(), permit: *permit, handed: true })));
             }
-            // The page can report failure after the host refused this
-            // open. No admitted attempt will finish it. A different slot
-            // or an outstanding process cannot settle this launch.
-            if *handed && permit.is_none() && row.step.is_none() && fact.is_some_and(|fact| {
-                fact.slot == Slot::Failed { open: launch.open } && !launch::pane_busy(state, &launch_owner(pane, fact))
-            }) {
+            // The host can fail before asking for admission. Once this
+            // exact open fails with no process or attempt, give back any
+            // unused permit immediately. A different slot cannot settle it.
+            if *handed
+                && row.step.is_none()
+                && fact.is_some_and(|fact| fact.slot == Slot::Failed { open: launch.open } && !launch::pane_busy(state, &launch_owner(pane, fact)))
+            {
                 return Some(then(Cause::Failed, NextStart::Move(Stage::Held { cause: Hold::OpenFailed })));
             }
             let lapsed = permit.is_some_and(|permit| {

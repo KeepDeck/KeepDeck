@@ -7785,12 +7785,16 @@ fn a_launch_turned_away_at_its_door_is_not_let_in_by_the_same_permit_later() {
     assert!(matches!(sim.stage(1), Some(Stage::Held { cause: Hold::OpenFailed })));
     assert!(matches!(admit(&mut sim, permit, 1, "/wt/kd-app-1"), Answer::Refused { refusal: Refusal::NotFound }), "a knock later finds none");
     assert!(sim.state.attempts.is_empty());
-    // Its slot failed already: not let in, its permit spent.
+    // Failure before admission retires the permit without waiting for
+    // its timer or a request that may never arrive.
     let (mut sim, _, permit, open) = opening_on_screen();
     sim.apply(|cmd| is_open(cmd) && for_pane(cmd, 1));
+    sim.pane_facts(1, |pane| pane.slot = Slot::Failed { open: CommandId { index: open.id.index + 1, ..open.id } });
+    assert!(sim.state.permits.contains_key(&permit));
     sim.pane_facts(1, |pane| pane.slot = Slot::Failed { open: open.id });
-    assert!(matches!(admit(&mut sim, permit, 1, "/wt/kd-app-1"), Answer::Refused { refusal: Refusal::TargetLeaving }));
-    assert!(sim.state.permits.is_empty());
+    assert!(matches!(sim.stage(1), Some(Stage::Held { cause: Hold::OpenFailed })));
+    assert!(sim.state.permits.is_empty() && permit_timers(&sim).is_empty());
+    assert!(matches!(admit(&mut sim, permit, 1, "/wt/kd-app-1"), Answer::Refused { refusal: Refusal::NotFound }));
     // A knock that is not its launch's spends nothing.
     let (mut sim, _, permit, _) = opening_on_screen();
     assert!(matches!(admit(&mut sim, permit, 1, "/elsewhere"), Answer::Refused { refusal: Refusal::NotFound }), "another folder");
