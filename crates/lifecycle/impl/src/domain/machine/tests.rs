@@ -5029,7 +5029,6 @@ fn every_refusal() -> Vec<Refusal> {
         Refusal::TargetLeaving,
         Refusal::Archived,
         Refusal::AlreadyUp,
-        Refusal::RestartRequired,
         Refusal::CannotStop,
         Refusal::CannotSuspend,
         Refusal::AgentUnavailable,
@@ -5053,7 +5052,6 @@ fn every_refusal() -> Vec<Refusal> {
             | Refusal::TargetLeaving
             | Refusal::Archived
             | Refusal::AlreadyUp
-            | Refusal::RestartRequired
             | Refusal::CannotStop
             | Refusal::CannotSuspend
             | Refusal::AgentUnavailable
@@ -7779,6 +7777,9 @@ fn a_launch_turned_away_at_its_door_is_not_let_in_by_the_same_permit_later() {
     sim.apply(|cmd| is_open(cmd) && for_pane(cmd, 1));
     sim.pane_facts(1, |pane| pane.slot = Slot::Failed { open: CommandId { index: open.id.index + 1, ..open.id } });
     assert!(sim.state.permits.contains_key(&permit));
+    let ask = sim.intent(wake(1));
+    assert_eq!(sim.refusal(ask), Some(Refusal::Busy));
+    assert!(sim.state.permits.contains_key(&permit));
     sim.pane_facts(1, |pane| pane.slot = Slot::Failed { open: open.id });
     assert!(matches!(sim.stage(1), Some(Stage::Held { cause: Hold::OpenFailed })));
     assert!(sim.state.permits.is_empty() && permit_timers(&sim).is_empty());
@@ -8000,7 +8001,7 @@ fn an_exit_is_taken_up_only_from_a_launch_that_came_back_to_its_conversation_and
             let row = sim.row(1).expect("its row");
             assert_ne!(row.run, run, "{case}: another attempt");
             assert_eq!(row.debt, Some(Debt::Recovery { previous: launch.open }), "{case}");
-            let releasing = Stage::Releasing { previous: launch.open, source: conversation(), input: 1, next: once_more(WakeOrigin::Manual), retired: false, released: false };
+            let releasing = Stage::Releasing { previous: launch.open, source: Some(conversation()), input: 1, next: once_more(WakeOrigin::Manual), retired: false, released: false };
             assert_eq!(row.stage, releasing, "{case}");
             assert!(sim.pending_matching(is_registry).is_empty(), "{case}: asked for once more, the registry not read");
         } else {
@@ -8076,7 +8077,7 @@ fn a_restored_launch_that_ended_without_a_word_asks_the_registry_and_comes_back_
                 }
                 RegistryResult::Free | RegistryResult::NoRegistry => {
                     let next = once_more(WakeOrigin::Restore);
-                    let releasing = Stage::Releasing { previous: launch.open, source: conversation(), input: 1, next: next.clone(), retired: false, released: false };
+                    let releasing = Stage::Releasing { previous: launch.open, source: Some(conversation()), input: 1, next: next.clone(), retired: false, released: false };
                     assert_eq!(sim.stage(1), Some(&releasing), "{label}");
                     assert_eq!(sim.row(1).and_then(|row| row.debt), Some(Debt::Recovery { previous: launch.open }), "{label}");
                     let_go(&mut sim, &launch);
@@ -8417,6 +8418,8 @@ fn a_replacement_whose_plan_failed_waits_for_the_person_and_is_made_again_only_f
             assert!(matches!(&plans[..], [due] if matches!(&due.cmd, Cmd::PreparePlan { mode, .. } if *mode == again)), "{result:?}: {plans:?}");
         } else {
             assert_eq!(sim.refusal(retry), Some(Refusal::NotFound), "{moved}: the person chooses anew");
+            let ask = sim.intent(wake(1));
+            assert_eq!(sim.refusal(ask), Some(Refusal::Busy), "{moved}: Wake cannot bypass the choice");
             assert!(plans.is_empty(), "{moved}: neither the old way nor fresh: {plans:?}");
         }
     }
@@ -8840,8 +8843,70 @@ fn an_ended_process_cannot_be_suspended_or_mistaken_for_a_running_one() {
     assert_eq!(sim.refusal(ask), Some(Refusal::CannotSuspend));
     assert_eq!(view(&sim, 1).unwrap().actions.suspend_block, Some(start::SuspendBlock::Stopped));
     let ask = sim.intent(wake(1));
-    assert_eq!(sim.refusal(ask), Some(Refusal::RestartRequired));
-    assert_eq!(status_of(&sim, 1), Some(AgentLifecycle::Exited));
+    let op = sim.accepted_op(ask);
+    assert_eq!(status_of(&sim, 1), Some(AgentLifecycle::Starting));
+    let again = sim.intent(wake(1));
+    assert_eq!(sim.accepted_op(again), op);
+    let_go(&mut sim, &launch);
+    assert!(matches!(&sim.steps(1)[..], [due] if matches!(due.cmd, Cmd::PreparePlan { mode: PlanMode::Fresh, .. })));
+}
+
+#[test]
+fn starting_an_exited_agent_reuses_the_conversation_and_waits_for_release() {
+    let (mut sim, launch, session) = resumed_and_running(WakeOrigin::Manual);
+    let old_run = sim.row(1).unwrap().run;
+    sim.pane_facts(1, |fact| fact.slot = Slot::Exited { open: launch.open, session: Some(session) });
+    assert!(!view(&sim, 1).unwrap().actions.can_wake, "no exit yet on the host");
+    sim.send(Event::SessionEnded { session });
+    assert_eq!(exit(&mut sim, &launch, Some(0), 0, 0), ExitAction::Leave);
+    assert!(view(&sim, 1).unwrap().actions.can_wake);
+    let ask = sim.intent(wake(1));
+    let op = sim.accepted_op(ask);
+    assert_ne!(sim.row(1).unwrap().run, old_run);
+    sim.apply(lets_go);
+    sim.apply(lets_go);
+    assert!(owed_to_one(&sim).is_empty(), "still waiting for the old slot");
+    let duplicate = sim.intent(wake(1));
+    assert_eq!(sim.accepted_op(duplicate), op);
+    sim.pane_facts(1, |fact| fact.slot = Slot::Empty);
+    let mode = PlanMode::Resume { source: conversation(), origin: WakeOrigin::Manual, retry: false };
+    assert!(matches!(&sim.steps(1)[..], [due] if matches!(&due.cmd, Cmd::PreparePlan { mode: requested, .. } if *requested == mode)));
+}
+
+#[test]
+fn a_failed_start_after_exit_accepts_a_new_request_and_never_joins_the_failed_build() {
+    let (mut sim, launch, session) = resumed_and_running(WakeOrigin::Manual);
+    ended(&mut sim, &launch, session);
+    let ask = sim.intent(wake(1));
+    let first = sim.accepted_op(ask);
+    let_go(&mut sim, &launch);
+    sim.reply(|cmd| is_plan(cmd) && for_pane(cmd, 1), prepared(PlanResult::Failed));
+    assert_eq!(status_of(&sim, 1), Some(AgentLifecycle::FailedToStart));
+    let ask = sim.intent(wake(1));
+    let again = sim.accepted_op(ask);
+    assert_ne!(again, first);
+    assert!(matches!(&sim.steps(1)[..], [due] if due.id.op == again && matches!(&due.cmd,
+        Cmd::PreparePlan { mode: PlanMode::Resume { source, .. }, .. } if *source == conversation())));
+}
+
+#[test]
+fn starting_a_finished_agent_never_retargets_its_plan_to_a_new_binding() {
+    for bound in [false, true] {
+        let (mut sim, launch, session) = if bound { resumed_and_running(WakeOrigin::Manual) } else { fresh_and_running() };
+        ended(&mut sim, &launch, session);
+        let ask = sim.intent(wake(1));
+        sim.accepted_op(ask);
+        let_go(&mut sim, &launch);
+        let plan = sim.steps(1).remove(0);
+        sim.pane_facts(1, |fact| {
+            fact.input += 1;
+            fact.bound = true;
+            fact.conversation = Some(SessionKey { agent: "cli-a".into(), session: "changed".into() });
+        });
+        assert!(owed_to_one(&sim).is_empty());
+        assert!(matches!(sim.stage(1), Some(Stage::Held { cause: Hold::Choose { .. } })));
+        unmoved(&mut sim, |sim| sim.send(Event::Answered { id: plan.id, outcome: prepared(PlanResult::Failed) }));
+    }
 }
 
 #[test]

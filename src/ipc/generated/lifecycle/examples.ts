@@ -103,9 +103,6 @@ export const refusals: Refusal[] = [
     "kind": "alreadyUp"
   },
   {
-    "kind": "restartRequired"
-  },
-  {
     "kind": "cannotStop"
   },
   {
@@ -280,15 +277,6 @@ export const replies: Reply[] = [
       "kind": "refused",
       "refusal": {
         "kind": "alreadyUp"
-      }
-    },
-    "kind": "answered"
-  },
-  {
-    "answer": {
-      "kind": "refused",
-      "refusal": {
-        "kind": "restartRequired"
       }
     },
     "kind": "answered"

@@ -151,6 +151,8 @@ pub enum Debt {
     Seated,
     /// The person asked for it by name.
     Manual,
+    /// An explicit Start taking over a finished slot, pinned to its chosen plan.
+    StartAgain,
     /// The person asked it up anew, `mode`'s way, by `by`: the restart
     /// that stopped it to bring it back, or a start fresh that moved it.
     Restart { by: OpId, mode: RestartMode },
@@ -206,7 +208,7 @@ pub enum Stage {
     /// by a plan made `next`'s way — for the pane as its inputs were then,
     /// `input`: the old plan retired, then its slot let go of, each once its
     /// owner took it.
-    Releasing { previous: CommandId, source: SessionKey, input: u32, next: PlanMode, retired: bool, released: bool },
+    Releasing { previous: CommandId, source: Option<SessionKey>, input: u32, next: PlanMode, retired: bool, released: bool },
     /// Down until something moves it: a person's ask, a change of its inputs.
     Held { cause: Hold },
 }
@@ -491,6 +493,12 @@ fn judge(state: &State, pane: PaneId, row: Option<&StartRow>) -> Decision {
     if let Some(decision) = row.and_then(|row| launching(state, pane, row, fact).or_else(|| unheld(state, pane, row, fact))) {
         return decision;
     }
+    if let (Some(row), Some(fact)) = (row, fact) {
+        if row.debt == Some(Debt::StartAgain) && !matches!(row.stage, Stage::Held { .. })
+            && mode_of(&row.stage).is_some_and(|mode| !fits(mode, fact) || *mode == PlanMode::Fresh && bound(fact)) {
+            return then(Cause::Facts, NextStart::Cancel);
+        }
+    }
     // Whatever else holds it, what was asked or made for a pane that is not
     // that pane any more counts no more. A hold stands for the same instance
     // until the person acts, whatever its inputs do.
@@ -531,7 +539,7 @@ fn judge(state: &State, pane: PaneId, row: Option<&StartRow>) -> Decision {
         return wait(Cause::AgentUnavailable);
     }
     let debt = row.and_then(|row| row.debt);
-    let person = matches!(debt, Some(Debt::Manual | Debt::Restart { .. }));
+    let person = matches!(debt, Some(Debt::Manual | Debt::StartAgain | Debt::Restart { .. }));
     // An old page can still report an automatic restore. Without a launch
     // owed by an operation, turn that marker into an ordinary stopped pane.
     // An explicit wake or restart takes precedence.
@@ -745,6 +753,9 @@ pub(super) fn status(state: &State, pane: PaneId, cause: Cause) -> Option<AgentL
         }
         return status_for(held);
     }
+    if state.starts.rows.get(&pane).is_some_and(|row| matches!(row.stage, Stage::Releasing { .. })) {
+        return Some(AgentLifecycle::Starting);
+    }
     let facts = state.starts.facts.as_ref()?;
     let fact = facts.panes.get(&pane);
     let missing = state.starts.rows.get(&pane).is_some_and(|row| matches!(row.stage, Stage::Held { cause: Hold::MissingDir { .. } }));
@@ -908,13 +919,13 @@ fn stands(row: &StartRow, fact: &StartPane) -> bool {
     let (launch, input, source) = match &row.stage {
         Stage::Registry { launch, input } => {
             let Some(source) = source_of(launch) else { return false };
-            (launch.open, *input, source)
+            (launch.open, *input, Some(source))
         }
-        Stage::Releasing { previous, source, input, .. } => (*previous, *input, source),
+        Stage::Releasing { previous, source, input, .. } => (*previous, *input, source.as_ref()),
         _ => return true,
     };
     let own = fact.slot.open().is_none_or(|open| open == launch);
-    own && fact.input == input && fact.conversation.as_ref() == Some(source)
+    own && fact.input == input && fact.conversation.as_ref() == source
 }
 
 /// A launch replaced: its old plan retired, then its slot let go of — each
@@ -1121,7 +1132,7 @@ fn prepare(state: &State, pane: PaneId, row: Option<&StartRow>, fact: &StartPane
     let debt = row.and_then(|row| row.debt);
     let restart = matches!(debt, Some(Debt::Restart { .. }));
     let chosen = chose(row);
-    let person = matches!(debt, Some(Debt::Manual | Debt::Restart { .. })) || matches!(fact.idle, StartIdle::Waking { origin: WakeOrigin::Manual, .. });
+    let person = matches!(debt, Some(Debt::Manual | Debt::StartAgain | Debt::Restart { .. })) || matches!(fact.idle, StartIdle::Waking { origin: WakeOrigin::Manual, .. });
     let waking = matches!(fact.idle, StartIdle::Waking { .. });
     let stage = row.map_or(&Stage::Check, |row| &row.stage);
     // A plan the page let go of, or one that no longer fits the pane, is
@@ -1263,7 +1274,7 @@ fn again(stage: &Stage, fact: Option<&StartPane>, chosen: bool) -> Stage {
 /// operation that seated the pane with it — or is the one a recovery brings
 /// back: not read from the pane's facts.
 fn chose(row: Option<&StartRow>) -> bool {
-    row.is_some_and(|row| matches!(row.debt, Some(Debt::Seated | Debt::Recovery { .. })))
+    row.is_some_and(|row| matches!(row.debt, Some(Debt::Seated | Debt::StartAgain | Debt::Recovery { .. })))
 }
 
 /// A recovery that can no longer bring its conversation back is the
@@ -1558,7 +1569,7 @@ fn cancel(state: &mut State, pane: PaneId) {
     let same = row.target.as_ref().is_some_and(|target| target.workspace == fact.workspace && target.instance == fact.instance);
     // A recovery is decided for the pane as it was: for the same pane, moved
     // since, it is the person's to bring back.
-    let recovering = matches!(row.stage, Stage::Registry { .. } | Stage::Releasing { .. }) || matches!(row.debt, Some(Debt::Recovery { .. }));
+    let recovering = matches!(row.stage, Stage::Registry { .. } | Stage::Releasing { .. }) || matches!(row.debt, Some(Debt::StartAgain | Debt::Recovery { .. }));
     if same && recovering && mode_of(&row.stage).is_some() {
         return give_up(state, pane);
     }
@@ -1867,7 +1878,7 @@ fn replace(state: &mut State, pane: PaneId, replacement: Replacement) {
     if let Some(row) = state.starts.rows.get_mut(&pane) {
         row.run = run;
         row.debt = Some(Debt::Recovery { previous });
-        row.stage = Stage::Releasing { previous, source, input, next, retired: false, released: false };
+        row.stage = Stage::Releasing { previous, source: Some(source), input, next, retired: false, released: false };
     }
 }
 
@@ -2125,12 +2136,12 @@ pub(super) fn moving(state: &State, pane: PaneId) -> bool {
 
 /// Asked up by the person — by name, or anew — and not held by a refusal.
 fn asked_by_the_person(row: &StartRow) -> bool {
-    by_the_person(row) && row.wait_seq.is_none()
+    by_the_person(row) && row.wait_seq.is_none() && !matches!(row.stage, Stage::Held { .. })
 }
 
 /// Asked up by the person — by name, or anew.
 fn by_the_person(row: &StartRow) -> bool {
-    matches!(row.debt, Some(Debt::Manual | Debt::Restart { .. }))
+    matches!(row.debt, Some(Debt::Manual | Debt::StartAgain | Debt::Restart { .. }))
 }
 
 /// A resume over: refused, the wake it was is dropped.
@@ -2192,7 +2203,7 @@ fn for_the_person(row: &StartRow, fact: &StartPane) -> Option<Cause> {
 /// recovery's whose pane moved since its plan failed.
 fn retried(row: &StartRow, mode: &PlanMode, fact: Option<&StartPane>) -> Option<Stage> {
     let failed_for = |fact: &StartPane| row.target.as_ref().is_some_and(|target| target.input == fact.input);
-    if matches!(row.debt, Some(Debt::Recovery { .. })) && !fact.is_some_and(failed_for) {
+    if matches!(row.debt, Some(Debt::StartAgain | Debt::Recovery { .. })) && !fact.is_some_and(failed_for) {
         return None;
     }
     match (fact.is_some_and(|fact| fits(mode, fact)), chose(Some(row))) {
@@ -2243,19 +2254,61 @@ pub(super) struct Woken {
     joined: Option<OpId>,
 }
 
+/// A finished launch owns a slot until both owners release that exact
+/// open. An explicit Start joins this new run while the old slot retires.
+fn start_again(state: &State, pane: PaneId, fact: &StartPane) -> Result<Woken, Refusal> {
+    let facts = state.starts.facts.as_ref().ok_or(Refusal::Busy)?;
+    if !facts.context_ready || !facts.catalog_ready || launch::pane_busy(state, &launch_owner(pane, fact)) {
+        return Err(Refusal::Busy);
+    }
+    if !fact.available {
+        return Err(Refusal::AgentUnavailable);
+    }
+    let known = state.starts.rows.get(&pane);
+    if known.is_some_and(|row| row.step.is_some() || row.target.as_ref().is_some_and(|target| {
+        target.workspace != fact.workspace || target.instance != fact.instance
+    }) || for_the_person(row, fact).is_some() || !matches!(row.stage,
+        Stage::Started { .. } | Stage::Held { cause: Hold::OpenFailed | Hold::PlanFailed { .. } })) {
+        return Err(Refusal::Busy);
+    }
+    let next = match &fact.conversation {
+        Some(source) if !fact.remote && source.agent == fact.agent => PlanMode::Resume {
+            source: source.clone(), origin: WakeOrigin::Manual, retry: false,
+        },
+        None if !fact.bound => PlanMode::Fresh,
+        _ => return Err(Refusal::Busy),
+    };
+    let run = RunId(OpId(state.next.op.upcoming()));
+    let mut row = StartRow::new(run, Some(Debt::StartAgain));
+    row.target = Some(target_of(fact, pane, run));
+    row.stage = match fact.slot {
+        Slot::Exited { open, .. } | Slot::Failed { open } => {
+            if known.is_some_and(|row| matches!(&row.stage, Stage::Started { launch, .. } if launch.open != open)) {
+                return Err(Refusal::Busy);
+            }
+            Stage::Releasing { previous: open, source: fact.conversation.clone(), input: fact.input, next, retired: false, released: false }
+        }
+        Slot::Empty if known.is_some_and(|row| matches!(row.stage, Stage::Held { cause: Hold::OpenFailed | Hold::PlanFailed { .. } })) => Stage::Build { mode: next },
+        _ => return Err(Refusal::Busy),
+    };
+    let decision = judge(state, pane, Some(&row));
+    if !decision.next.sends() {
+        return Err(refusal_of(decision.cause));
+    }
+    Ok(Woken { row, decision, joined: None })
+}
+
 /// See [`wake`]: what it would do, or why it is refused.
 pub(super) fn woken(state: &State, pane: PaneId) -> Result<Woken, Refusal> {
     let Some(fact) = state.starts.facts.as_ref().and_then(|facts| facts.panes.get(&pane)) else { return Err(Refusal::Busy) };
-    // Not put down: nothing to bring back — unless its team has no folder for
-    // it to run in, which is what keeps it from running.
     if fact.idle == StartIdle::Ready {
-        return Err(match held_down(state, pane) {
-            Some(cause @ (Cause::Creating | Cause::ProvisionFailed)) => refusal_of(cause),
-            _ => match status(state, pane, decide(state, pane).cause) {
-                Some(AgentLifecycle::Exited | AgentLifecycle::FailedToStart) => Refusal::RestartRequired,
-                _ => Refusal::AlreadyUp,
-            },
-        });
+        if let Some(held) = held_down(state, pane) {
+            return Err(refusal_of(held));
+        }
+        return match status(state, pane, decide(state, pane).cause) {
+            Some(AgentLifecycle::Exited | AgentLifecycle::FailedToStart) => start_again(state, pane, fact),
+            _ => Err(Refusal::AlreadyUp),
+        };
     }
     let written = matches!(fact.idle, StartIdle::Waking { origin: WakeOrigin::Manual, .. });
     // A new explicit ask: a refusal it met before no longer holds it. A

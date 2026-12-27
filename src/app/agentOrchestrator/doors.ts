@@ -79,6 +79,7 @@ export type LifecycleDoors = Pick<
   | "updateWorkspace"
   | "restore"
   | "removeUnheld"
+  | "start"
   | "restart"
   | "resumeSession"
   | "forkSession"
@@ -191,14 +192,14 @@ export function createLifecycleDoors(deps: LifecycleDoorsDeps): LifecycleDoors {
 
   /** Ask a pane back up — the one way every door does it: the machine's
    * wake, which resumes a suspended pane and marks any other one asked for,
-   * and owes it a start. The machine's refusal, or null. */
-  async function askBack(wsId: string, paneId: string): Promise<Exclude<IntentOutcome, { kind: "accepted" }> | null> {
+   * and owes it a start. */
+  async function start(wsId: string, paneId: string): Promise<IntentOutcome> {
+    if (!findPane(workspaces(), wsId, paneId)) return GONE;
     // The old notes go BEFORE the pane can rise: the machine's command may
     // reach the deck before its answer here does — a note cleared after
     // would erase the verdict of the very attempt this ask started.
     deps.askedBack([paneId]);
-    const outcome = await ask({ kind: "wake", workspace: wsId, pane: paneId });
-    return outcome.kind === "accepted" ? null : outcome;
+    return ask({ kind: "wake", workspace: wsId, pane: paneId });
   }
 
   /** Ask one stopped pane back: whether it can rise is the machine's to
@@ -206,7 +207,8 @@ export function createLifecycleDoors(deps: LifecycleDoorsDeps): LifecycleDoors {
   async function resumeOne(wsId: string, paneId: string): Promise<ResumeOutcome> {
     const ws = findWorkspace(workspaces(), wsId);
     if (!ws?.panes.some((candidate) => candidate.id === paneId)) return { kind: "blocked", why: "gone" };
-    return (await askBack(wsId, paneId)) ?? { kind: "resuming" };
+    const outcome = await start(wsId, paneId);
+    return outcome.kind === "accepted" ? { kind: "resuming" } : outcome;
   }
 
   /** Keep the selection from the click. Lifecycle rechecks it in one
@@ -339,6 +341,7 @@ export function createLifecycleDoors(deps: LifecycleDoorsDeps): LifecycleDoors {
       if (outcome.kind !== "accepted") deps.startRefused(paneId, outcome);
       return outcome;
     },
+    start,
     resume: resumeOne,
     async resumeTeam(wsId, teamId) {
       const take = deps.teamActs(wsId, teamId)?.resume.take ?? [];

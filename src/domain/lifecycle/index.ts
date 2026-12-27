@@ -29,7 +29,6 @@ export type Refusal =
   | { kind: "archived" }
   /** The pane is not down: there is nothing to bring back. */
   | { kind: "alreadyUp" }
-  | { kind: "restartRequired" }
   | { kind: "cannotStop" }
   | { kind: "cannotSuspend" }
   /** No installed plugin provides its agent. */

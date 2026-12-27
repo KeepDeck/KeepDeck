@@ -75,6 +75,7 @@ export interface AgentOrchestrator {
   removeUnheld(workspace: WorkspaceRef, request: UnheldRemovalRequest): Promise<IntentOutcome>;
   /** Restart a pane's agent: the machine stops its exact session and
    * launches it again — on its recorded session, or fresh. */
+  start(wsId: string, paneId: string): Promise<IntentOutcome>;
   restart(wsId: string, paneId: string, mode: AgentRestartMode): Promise<IntentOutcome>;
   /** A pane's process ended with `code`: whether the machine takes its end
    * up — a resume its agent rejected, retried once or offered as a choice —

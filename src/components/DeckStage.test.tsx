@@ -334,6 +334,13 @@ describe("DeckStage — exited agents across layouts", () => {
     expect(paneProps("pane-2").onRestart).toBeUndefined();
   });
 
+  it("keeps the explicit new session action when the previous conversation cannot be used", () => {
+    render({ paneActions: { "pane-1": { canWake: false, canStop: false, canRestart: true, suspendBlock: "stopped" } } });
+    expect(paneProps("pane-1").canStart).toBe(false);
+    expect(paneProps("pane-1").canStartFresh).toBe(true);
+    expect(paneProps("pane-1").onRestart).toBeDefined();
+  });
+
   it("gives each terminal pane its working directory, which its path links open relative to", () => {
     render();
 
@@ -358,11 +365,8 @@ describe("DeckStage — exited agents across layouts", () => {
       ".pane__exit-action--primary",
     ), "the .pane__exit-action--primary element");
     await act(async () => restartButton.click());
-    expect(callbacks.onRestartAgent).toHaveBeenCalledWith(
-      "ws-1",
-      "pane-1",
-      "resume",
-    );
+    expect(callbacks.onStartAgent).toHaveBeenCalledWith("ws-1", "pane-1");
+    expect(callbacks.onRestartAgent).not.toHaveBeenCalled();
 
     // The restart ends the old session before remounting the pane by epoch.
     // With the process gone the registry has no exit left to report, so the

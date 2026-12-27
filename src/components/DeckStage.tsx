@@ -194,8 +194,8 @@ interface DeckStageProps {
   /** Detach a blocked pane from its gone worktree and start it fresh —
    * under `role` when its own could not come along. */
   onStartFresh(wsId: string, paneId: string, role?: string): void;
-  /** Wake a suspended (or parked) pane — the idle card's own gesture. */
   onStopAgent(workspace: Workspace, paneId: string): void;
+  /** Wake a suspended or parked pane from its idle card. */
   onResumeAgent(wsId: string, paneId: string): void;
   /** Re-issue a failed pane's worktree create (the failed card's Retry). */
   /** Re-issue the failed create behind a card — the TEAM's card. */
@@ -204,7 +204,7 @@ interface DeckStageProps {
   onAgentExited(wsId: string, paneId: string, code: number | null): void;
   /** A pane's spawn failed — feeds the notification center. */
   onAgentSpawnFailed(wsId: string, paneId: string, message: string): void;
-  /** Explicitly restart an exited pane, resuming its exact binding or fresh. */
+  onStartAgent(wsId: string, paneId: string): Promise<IntentOutcome>;
   onRestartAgent(
     wsId: string,
     paneId: string,
@@ -299,6 +299,7 @@ export function DeckStage({
   onRetryProvision,
   onAgentExited,
   onAgentSpawnFailed,
+  onStartAgent,
   onRestartAgent,
   restartEpochs,
   onRetryPlanBuild,
@@ -548,7 +549,11 @@ export function DeckStage({
                 onAgentSpawnFailed(ws.id, pane.id, message)
               }
               resumeSessionId={paneResumeSessionId(pane)}
-              onRestart={actions?.canRestart ? (mode) => onRestartAgent(ws.id, pane.id, mode) : undefined}
+              canStart={actions?.canWake === true}
+              onRestart={actions?.canWake || actions?.canRestart ? (mode) => mode === "start"
+                ? onStartAgent(ws.id, pane.id)
+                : onRestartAgent(ws.id, pane.id, "fresh") : undefined}
+              canStartFresh={actions?.canRestart === true}
             />
           );
         };

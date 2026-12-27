@@ -213,7 +213,7 @@ describe("AgentPane — the occupied-session card", () => {
     mount({ onRestart: vi.fn() });
     expect(card()?.textContent).toContain("Agent exited");
     expect(
-      buttons().map((b) => b.textContent).some((t) => t === "Restart agent"),
+      buttons().map((b) => b.textContent).some((t) => t === "Start agent"),
     ).toBe(true);
   });
 });
@@ -1181,7 +1181,7 @@ describe("AgentPane — manual restart after exit", () => {
     // And the reason, which is the only clue the user gets.
     expect(card?.textContent).toContain("ENOENT");
     expect(actionButtons().map((b) => b.textContent)).toContain(
-      "Restart agent",
+      "Start agent",
     );
   });
 
@@ -1265,12 +1265,12 @@ describe("AgentPane — manual restart after exit", () => {
 
     const buttons = actionButtons();
     expect(buttons.map((button) => button.textContent)).toEqual([
-      "Restart agent",
+      "Start agent",
     ]);
     act(() => buttons[0].click());
 
     expect(onRestart).toHaveBeenCalledTimes(1);
-    expect(onRestart).toHaveBeenCalledWith("fresh");
+    expect(onRestart).toHaveBeenCalledWith("start");
   });
 
   it("resumes from the primary action and offers an explicit fresh alternative", () => {
@@ -1280,13 +1280,13 @@ describe("AgentPane — manual restart after exit", () => {
 
     const buttons = actionButtons();
     expect(buttons.map((button) => button.textContent)).toEqual([
-      "Restart agent",
+      "Start agent",
       "Start new session",
     ]);
     act(() => buttons[0].click());
 
     expect(onRestart).toHaveBeenCalledTimes(1);
-    expect(onRestart).toHaveBeenCalledWith("resume");
+    expect(onRestart).toHaveBeenCalledWith("start");
   });
 
   it("uses fresh mode from the secondary action", () => {
@@ -1314,7 +1314,7 @@ describe("AgentPane — manual restart after exit", () => {
 
     expect(onRestart).toHaveBeenCalledTimes(1);
     expect(actionButtons().every((button) => button.disabled)).toBe(true);
-    expect(actionButtons()[0].textContent).toBe("Restarting…");
+    expect(actionButtons()[0].textContent).toBe("Starting…");
   });
 
   it("restores both choices when restart planning rejects", async () => {
@@ -1335,9 +1335,9 @@ describe("AgentPane — manual restart after exit", () => {
     });
 
     expect(actionButtons().every((button) => !button.disabled)).toBe(true);
-    expect(actionButtons()[0].textContent).toBe("Restart agent");
+    expect(actionButtons()[0].textContent).toBe("Start agent");
     expect(document.querySelector("[role='alert']")?.textContent).toBe(
-      "Restart failed",
+      "Start failed",
     );
   });
 });

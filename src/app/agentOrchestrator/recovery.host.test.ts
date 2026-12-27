@@ -75,6 +75,11 @@ describe("resuming a saved conversation after a cold launch, on the host", () =>
       expect(attempt.args).toEqual(expect.arrayContaining(["--resume", session]));
     }
     expect(d.pane(paneId).session?.id).toBe(session);
+    const start = () => d.runtime.orchestrator.resume(d.workspace().id, paneId);
+    expect(await Promise.all([start(), start()])).toEqual([{ kind: "resuming" }, { kind: "resuming" }]);
+    await host().until("the explicit start reached the same conversation", () => d.launches(paneId).length === launched + 3 && d.slot(paneId) === "live", 15_000);
+    expect(lastArgs(d, paneId)).toEqual(expect.arrayContaining(["--resume", session]));
+    expect(await d.upAndBound(paneId)).toBe(session);
   });
 
   it("keeps its promise off screen: the agent comes back though its workspace is no longer the one open", async () => {

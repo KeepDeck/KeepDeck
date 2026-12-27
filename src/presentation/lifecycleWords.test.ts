@@ -15,7 +15,6 @@ const refusals: Refusal[] = [
   { kind: "targetLeaving" },
   { kind: "archived" },
   { kind: "alreadyUp" },
-  { kind: "restartRequired" },
   { kind: "cannotStop" },
   { kind: "cannotSuspend" },
   { kind: "agentUnavailable" },

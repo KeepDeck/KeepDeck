@@ -51,6 +51,7 @@ export const deckStageCallbacks = () => ({
   onRetryPlanBuild: vi.fn(),
   onAgentExited: vi.fn(),
   onAgentSpawnFailed: vi.fn(),
+  onStartAgent: vi.fn(async () => ({ kind: "accepted" as const, op: 1, minted: { workspace: null, team: null, panes: [] } })),
   onRestartAgent: vi.fn(async () => ({
     kind: "accepted" as const,
     op: 1,

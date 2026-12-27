@@ -311,6 +311,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
                   agents,
                 )
               }
+              onStartAgent={orchestrator.start}
               onRestartAgent={orchestrator.restart}
               restartEpochs={runView.epochs}
               onRetryPlanBuild={orchestrator.retryPlanBuild}
