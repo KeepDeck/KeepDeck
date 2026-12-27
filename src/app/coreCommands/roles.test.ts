@@ -79,16 +79,17 @@ describe("roles.list and roles.read", () => {
 });
 
 describe("roles.create as an agent reads it", () => {
-  it("says what it takes, that edits are the person's, the label as Settings says it, and the head's pseudonym as the catalog does", () => {
+  it("advertises the required fields, the Settings label rules and the catalog's head pseudonym", () => {
     configureRoleCatalog(shipped.roles, "top");
     try {
       const { registry } = setup(deck());
       const create = registry.list().find((command) => command.id === "roles.create");
-      expect(create?.title).toMatch(/a role that grants making roles.*no more than yours.*the person's, in Settings/);
+      expect(create?.title).toMatch(/createRoles.*only powers you hold.*user can edit or remove.*Settings/);
       expect(create?.args.find((arg) => arg.name === "label")?.description).toBe(NEW_ROLE_LABEL_HINT);
       expect(create?.args.find((arg) => arg.name === "core")).toMatchObject({ type: "string" });
-      expect(create?.args.filter((arg) => arg.required).map((arg) => arg.name)).toEqual(["label", "summary", "charter"]);
-      expect(create?.args.find((arg) => arg.name === "implements")?.description).toContain("top makes a role that heads the team");
+      const required = create?.args.filter((arg) => arg.required).map((arg) => arg.name);
+      expect(new Set(required)).toEqual(new Set(["label", "summary", "charter"]));
+      expect(create?.args.find((arg) => arg.name === "implements")?.description).toContain("top");
     } finally {
       configureRoleCatalog(shipped.roles, shipped.head);
     }

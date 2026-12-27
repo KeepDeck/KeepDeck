@@ -12,10 +12,23 @@ import type { Pseudonym } from "../ipc/generated/roles/Pseudonym";
 import type { Role } from "../ipc/generated/roles/Role";
 import type { RoleCatalog } from "../ipc/generated/roles/RoleCatalog";
 import type { Standing } from "../ipc/generated/roles/Standing";
+import { NEW_ROLE_LABEL_HINT, POWER_NAMES, STANDING_NAMES } from "./roleCatalogWords";
 
-export const READ_ROLE_TITLE = "Read a role and its whole charter. coreLines counts the leading paragraphs repeated in role reminders.";
-export const ROLE_CORE_HINT = "What the holder must deliver and where the role stops. These lines come first in the charter and repeat in reminders. Use one paragraph per line.";
-export const ROLE_CHARTER_HINT = 'Remaining instructions for the full briefing, one paragraph per line. Without core, put the whole charter here. Send "" if core covers everything.';
+export const ROLE_COMMAND_WORDS = {
+  list: "List available roles, their grants and the built-in pseudonyms a new role can implement.",
+  read: "Read a role and its whole charter. coreLines counts the leading paragraphs repeated in role reminders.",
+  id: "The role id from roles.list.",
+  create: "Create a role in the shared catalog. Requires createRoles. You can grant only powers you hold. Only the user can edit or remove roles in Settings.",
+  label: NEW_ROLE_LABEL_HINT,
+  summary: "One line telling teammates what this role does.",
+  core: "What the holder must deliver and where the role stops. These lines come first in the charter and repeat in reminders. Use one paragraph per line.",
+  charter: 'Remaining instructions, one paragraph per line. Without core, put the whole charter here. Send "" if core covers everything.',
+  implements: (head: string) =>
+    `Use a name from roles.list (implementable). For example, reviewer gives reviewer-1, reviewer-2 and so on. Use ${head} to head a team. Omit standing and repeatable when using implements. Without implements, the role uses its own id.`,
+  standing: `Without implements, choose ${STANDING_NAMES}. Defaults to reports.`,
+  repeatable: "Without implements, allow multiple numbered holders per team (default true) or a single holder (false).",
+  grants: `Comma-separated powers. Omit for no powers, even when implementing a built-in role. Choose from ${POWER_NAMES}.`,
+} as const;
 
 /** A role as the list gives it. */
 export interface ListedRole {
