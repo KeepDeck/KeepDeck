@@ -9,4 +9,8 @@ import type { Why } from "./Why";
  * What an owner answers. A deck command is durable only once a saved deck
  * at or past its revision is reported; a rejected one is settled at once.
  */
-export type Outcome = { "kind": "applied", revision: Revision | null, } | { "kind": "seated", revision: Revision | null, panes: Array<PaneId>, } | { "kind": "unchanged", revision: Revision | null, } | { "kind": "rejected", why: Why, } | { "kind": "forked", discard: Discard, } | { "kind": "start", result: StartResult, };
+export type Outcome = { "kind": "applied", revision: Revision | null, } | { "kind": "seated", revision: Revision | null, panes: Array<PaneId>, 
+/**
+ * The remote members among these panes. Older pages reported only ids.
+ */
+remote: Array<PaneId>, } | { "kind": "unchanged", revision: Revision | null, } | { "kind": "rejected", why: Why, } | { "kind": "forked", discard: Discard, } | { "kind": "start", result: StartResult, };

@@ -239,11 +239,11 @@ impl Sim {
             // A seat names the members it wrote, as the deck's owner answers one.
             Cmd::AddPane { pane, .. } => {
                 self.revision += 1;
-                Outcome::Seated { revision: Some(Revision(self.revision)), panes: vec![*pane] }
+                Outcome::Seated { revision: Some(Revision(self.revision)), panes: vec![*pane], remote: vec![] }
             }
             Cmd::AddTeam { members, .. } => {
                 self.revision += 1;
-                Outcome::Seated { revision: Some(Revision(self.revision)), panes: members.iter().map(|member| member.pane).collect() }
+                Outcome::Seated { revision: Some(Revision(self.revision)), panes: members.iter().map(|member| member.pane).collect(), remote: vec![] }
             }
             cmd if cmd.owner() == crate::domain::command::Owner::Deck => {
                 self.revision += 1;
@@ -4969,7 +4969,7 @@ fn the_wire_examples_are_written_beside_the_exported_types() {
     replies.push(model::Reply::Unknown);
     let outcomes = vec![
         Outcome::Applied { revision: Some(Revision(4)) },
-        Outcome::Seated { revision: Some(Revision(5)), panes: vec![PaneId(4), PaneId(6)] },
+        Outcome::Seated { revision: Some(Revision(5)), panes: vec![PaneId(4), PaneId(6)], remote: vec![] },
         Outcome::Unchanged { revision: None },
         Outcome::Rejected { why: Why(json!({ "kind": "role", "why": "taken", "role": "lead" })) },
         Outcome::Forked { discard: Discard { plugin: "keepdeck.cli-a".into(), once_started: vec!["/kd/spec.json".into()], if_never_started: vec!["/store/fork.jsonl".into()] } },
@@ -5314,7 +5314,7 @@ fn facts_read_before_the_revision_that_seated_a_pane_say_nothing_of_it_yet() {
 fn a_team_the_deck_seated_one_of_two_members_of_owes_only_that_one_its_start() {
     let mut sim = Sim::starting(start_facts());
     sim.intent(Intent::CreateTeam { workspace: ws(), team: team("n"), site: Site::Root, draft: draft(), members: vec![draft(), draft()] });
-    sim.reply(|cmd| matches!(cmd, Cmd::AddTeam { .. }), Outcome::Seated { revision: Some(Revision(1)), panes: vec![PaneId(4)] });
+    sim.reply(|cmd| matches!(cmd, Cmd::AddTeam { .. }), Outcome::Seated { revision: Some(Revision(1)), panes: vec![PaneId(4)], remote: vec![] });
     sim.revision = 1;
     sim.facts(|facts| {
         for n in [4, 5] {
@@ -5327,7 +5327,7 @@ fn a_team_the_deck_seated_one_of_two_members_of_owes_only_that_one_its_start() {
 
 #[test]
 fn a_seat_answered_with_a_stranger_a_double_or_no_seat_at_all_owes_no_start() {
-    let seated = |panes: Vec<u64>| Outcome::Seated { revision: Some(Revision(1)), panes: panes.into_iter().map(PaneId).collect() };
+    let seated = |panes: Vec<u64>| Outcome::Seated { revision: Some(Revision(1)), panes: panes.into_iter().map(PaneId).collect(), remote: vec![] };
     // (case, the answer, warned and refused whole, the world takes the pane)
     let cases = [
         ("a pane the seat did not add", seated(vec![4, 2]), true, false),
@@ -5357,7 +5357,7 @@ fn a_seats_answer_to_a_command_that_seats_nobody_is_taken_for_a_refusal() {
     sim.intent(Intent::Suspend { workspace: ws(), pane: PaneId(1) });
     sim.drive();
     sim.intent(Intent::Resume { workspace: ws(), pane: PaneId(1) });
-    sim.reply(|cmd| matches!(cmd, Cmd::ClearSuspended { .. }), Outcome::Seated { revision: Some(Revision(9)), panes: vec![] });
+    sim.reply(|cmd| matches!(cmd, Cmd::ClearSuspended { .. }), Outcome::Seated { revision: Some(Revision(9)), panes: vec![], remote: vec![] });
     assert!(sim.warnings().iter().any(|warning| matches!(warning, Warning::SeatStrayed { .. })));
     sim.drive();
     assert!(sim.state.world.panes[&PaneId(1)].suspended, "the resume reads refused");
@@ -5369,7 +5369,7 @@ fn a_seats_answer_given_twice_is_taken_once() {
     let mut sim = Sim::starting(start_facts());
     sim.intent(seat("1"));
     let due = sim.pending_matching(|cmd| matches!(cmd, Cmd::AddPane { .. })).remove(0);
-    let seated = Outcome::Seated { revision: Some(Revision(1)), panes: vec![PaneId(4)] };
+    let seated = Outcome::Seated { revision: Some(Revision(1)), panes: vec![PaneId(4)], remote: vec![] };
     sim.send(Event::Answered { id: due.id, outcome: seated.clone() });
     let taken = sim.state.clone();
     sim.send(Event::Answered { id: due.id, outcome: seated });
@@ -7365,7 +7365,7 @@ fn a_seated_pane_is_owed_nothing_once_the_page_has_its_launch_and_neither_its_se
     assert_eq!(sim.row(pane).and_then(|row| row.debt), None, "the page has it: owed nothing more");
     let Answer::Admitted { attempt } = admit(&mut sim, permit, pane, "/wt/kd-app-1") else { panic!("{:?}", sim.stage(pane)) };
     assert_eq!(sim.stage(pane), Some(&Stage::Started { launch: launch.clone(), attempt }));
-    unmoved(&mut sim, |sim| sim.send(Event::Answered { id: seat.id, outcome: Outcome::Seated { revision: Some(Revision(sim.revision)), panes: vec![PaneId(pane)] } }));
+    unmoved(&mut sim, |sim| sim.send(Event::Answered { id: seat.id, outcome: Outcome::Seated { revision: Some(Revision(sim.revision)), panes: vec![PaneId(pane)], remote: vec![] } }));
     // It runs, and ends as a launch does.
     let session = sim.appear(own(pane), Some(attempt), Some("/wt/kd-app-1"));
     sim.pane_facts(pane, |fact| fact.slot = Slot::Live { open: launch.open, session });
@@ -8600,4 +8600,32 @@ fn an_assignment_cannot_withdraw_a_start_owed_to_a_new_member() {
     let ask = sim.intent(assign(None));
     assert_eq!(sim.refusal(ask), Some(Refusal::Busy));
     assert_eq!(sim.row(1).and_then(|row| row.debt), Some(Debt::Seated));
+}
+
+#[test]
+fn archive_skips_remote_members_added_singly_or_with_a_team_before_and_after_reload() {
+    let mut live = Sim::booted();
+    live.intent(seat("1"));
+    live.revision = 1;
+    live.reply(|cmd| matches!(cmd, Cmd::AddPane { .. }), Outcome::Seated { revision: Some(Revision(1)), panes: vec![PaneId(4)], remote: vec![PaneId(4)] });
+    live.drive();
+
+    live.intent(Intent::CreateTeam { workspace: ws(), team: team("n"), site: Site::Root, draft: draft(), members: vec![draft(), draft()] });
+    live.revision = 2;
+    live.reply(|cmd| matches!(cmd, Cmd::AddTeam { .. }), Outcome::Seated { revision: Some(Revision(2)), panes: vec![PaneId(5), PaneId(6)], remote: vec![PaneId(6)] });
+    live.drive();
+
+    let mut saved = deck();
+    let workspace = &mut saved.workspaces[0];
+    workspace.teams.push(TeamFacts { id: team("n"), at: TeamAtFacts::Attached { cwd: Dir::new("/repo"), branch: None } });
+    workspace.panes.extend([PaneFacts { remote: true, ..pane_facts(4, "1") }, pane_facts(5, "n"), PaneFacts { remote: true, ..pane_facts(6, "n") }]);
+
+    let locals = vec![PaneId(1), PaneId(2), PaneId(3), PaneId(5)];
+    for mut sim in [live, Sim::booted_with(saved, vec![])] {
+        let archive = Intent::Archive { workspace: ws() };
+        assert_eq!(super::queries::preview(&sim.state, &archive).stops, locals);
+        sim.intent(archive);
+        sim.drive();
+        assert!(sim.carried.contains(&Cmd::MarkArchived { workspace: ws(), panes: locals.clone() }));
+    }
 }

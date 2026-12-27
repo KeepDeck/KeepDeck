@@ -339,7 +339,13 @@ pub enum Outcome {
     /// answer wrote, the command's own; of a repeat, only those it found
     /// missing. A success as `Applied` is, the one that names who was seated:
     /// an `Applied` of an older page says it was written, never who.
-    Seated { revision: Option<Revision>, panes: Vec<PaneId> },
+    Seated {
+        revision: Option<Revision>,
+        panes: Vec<PaneId>,
+        /// The remote members among these panes. Older pages reported only ids.
+        #[serde(default)]
+        remote: Vec<PaneId>,
+    },
     /// What the command does was already there — a repeat after a restart.
     Unchanged { revision: Option<Revision> },
     Rejected { why: Why },
@@ -493,11 +499,13 @@ mod tests {
 
     #[test]
     fn a_seat_answers_who_it_wrote_and_an_older_pages_applied_still_reads() {
-        let seated = Outcome::Seated { revision: Some(Revision(7)), panes: vec![PaneId(3)] };
-        let wire = json!({ "kind": "seated", "revision": 7, "panes": ["pane-3"] });
+        let seated = Outcome::Seated { revision: Some(Revision(7)), panes: vec![PaneId(3)], remote: vec![PaneId(3)] };
+        let wire = json!({ "kind": "seated", "revision": 7, "panes": ["pane-3"], "remote": ["pane-3"] });
         assert_eq!(serde_json::to_value(&seated).unwrap(), wire);
         assert_eq!(serde_json::from_value::<Outcome>(wire).unwrap(), seated);
         assert_eq!(seated.revision(), Some(Revision(7)), "durable once a deck at its revision is saved");
+        let local = serde_json::from_value::<Outcome>(json!({ "kind": "seated", "revision": 7, "panes": ["pane-3"] })).unwrap();
+        assert_eq!(local, Outcome::Seated { revision: Some(Revision(7)), panes: vec![PaneId(3)], remote: vec![] });
         let older = serde_json::from_value::<Outcome>(json!({ "kind": "applied", "revision": 7 })).unwrap();
         assert_eq!(older, Outcome::Applied { revision: Some(Revision(7)) });
     }

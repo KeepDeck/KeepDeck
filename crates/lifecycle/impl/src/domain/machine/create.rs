@@ -716,6 +716,13 @@ pub fn undo_step_done(create: &mut Create, step: Step, result: StepResult, fx: &
     }
 }
 
+/// The deck knows where a member runs when it seats it. An archive can
+/// already ask about the pane before its first start facts arrive.
+fn seated_pane(workspace: WorkspaceId, team: TeamId, pane: PaneId, outcome: &Outcome) -> Pane {
+    let remote = matches!(outcome, Outcome::Seated { panes, remote, .. } if panes.contains(&pane) && remote.contains(&pane));
+    Pane { workspace, team, remote, suspended: false }
+}
+
 /// The deck adds the team with its members — or shows a Retry as creating —
 /// after the resume plan, if the first member resumes.
 fn add_team(state: &mut State, id: OpId, fx: &mut Fx) {
@@ -748,7 +755,7 @@ fn add_team(state: &mut State, id: OpId, fx: &mut Fx) {
         }
     }
     let is_add = |cmd: &Cmd| matches!(cmd, Cmd::AddTeam { .. } | Cmd::RetryTeam { .. });
-    match outcome_of(op, is_add) {
+    match outcome_of(&state.ops[&id], is_add) {
         None => {
             let cmd = if create.retry {
                 Cmd::RetryTeam { workspace, team: create.team.clone() }
@@ -762,6 +769,7 @@ fn add_team(state: &mut State, id: OpId, fx: &mut Fx) {
         Some(None) => {}
         Some(Some(outcome)) => {
             if let Some(refusal) = refused(outcome) {
+                let op = state.ops.get_mut(&id).expect("the op");
                 answer_op(op, fx, Answer::refused(refusal));
                 finish(state, id);
                 return;
@@ -772,13 +780,12 @@ fn add_team(state: &mut State, id: OpId, fx: &mut Fx) {
                 panes: create.members.iter().map(|member| member.pane).collect(),
                 ..Minted::default()
             };
-            let op = state.ops.get_mut(&id).expect("the op");
-            answer_op(op, fx, Answer::Accepted { op: id, minted });
             state.world.teams.insert(create.team.clone(), Team { workspace: workspace.clone(), at });
             for member in &create.members {
-                state.world.panes.insert(member.pane, Pane { workspace: workspace.clone(), team: create.team.clone(), remote: false, suspended: false });
+                state.world.panes.insert(member.pane, seated_pane(workspace.clone(), create.team.clone(), member.pane, outcome));
             }
             let op = state.ops.get_mut(&id).expect("the op");
+            answer_op(op, fx, Answer::Accepted { op: id, minted });
             let Kind::Create(create) = &mut op.kind else { return };
             create.stage = if create.worktree() { CreateStage::Creating } else { CreateStage::Settling };
         }
@@ -948,8 +955,8 @@ pub fn advance_seat(state: &mut State, id: OpId, fx: &mut Fx) {
                 }
                 answer_op(op, fx, Answer::refused(refusal));
             } else if op.ask.is_some() {
+                state.world.panes.insert(seat.pane, seated_pane(workspace, seat.team.clone(), seat.pane, outcome));
                 answer_op(op, fx, Answer::Accepted { op: id, minted: Minted { panes: vec![seat.pane], ..Minted::default() } });
-                state.world.panes.insert(seat.pane, Pane { workspace, team: seat.team.clone(), remote: false, suspended: false });
             }
             if state.ops[&id].all_settled(saved) {
                 finish(state, id);

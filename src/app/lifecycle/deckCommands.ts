@@ -38,6 +38,7 @@ import {
   findWorkspace,
   membersOf,
   nextAutoTeamName,
+  remoteEndpointOf,
   sessionClaimant,
   teamFull,
   teamNameOf,
@@ -264,7 +265,8 @@ export function createDeckCommands(
   async function seatWritten(members: readonly Member[], plan: (deck: DeckDraft) => OwnerRefusal | null): Promise<Outcome> {
     const outcome = await written(plan);
     if (outcome.kind !== "applied") return outcome;
-    return { kind: "seated", revision: outcome.revision, panes: members.map((member) => member.pane) };
+    const remote = members.filter(({ draft }) => remoteEndpointOf(draft) !== null).map(({ pane }) => pane);
+    return { kind: "seated", revision: outcome.revision, panes: members.map(({ pane }) => pane), remote };
   }
 
   async function addTeam(cmd: Extract<Cmd, { kind: "addTeam" }>): Promise<Outcome> {

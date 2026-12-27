@@ -143,7 +143,8 @@ describe("the deck's owner of lifecycle commands", () => {
     const { store, carry, roster, ws } = rig();
     await carry(workspace);
     roster.admit.mockResolvedValueOnce(judged<Seating>({ kind: "seated", seats: [at("lead"), at("reviewer-1")] }));
-    expect(await carry(team([member("pane-1", "lead"), member("pane-2", "reviewer")]))).toEqual({ kind: "seated", revision: store.revision(), panes: ["pane-1", "pane-2"] });
+    const reviewer = member("pane-2", "reviewer", { location: { kind: "remote", endpoint: "ws://vps:4500" } });
+    expect(await carry(team([member("pane-1", "lead"), reviewer]))).toEqual({ kind: "seated", revision: store.revision(), panes: ["pane-1", "pane-2"], remote: ["pane-2"] });
     expect(roster.admit).toHaveBeenLastCalledWith([], ["lead", "reviewer"]);
     expect(ws()?.panes.map((pane) => [pane.id, pane.team])).toEqual([
       ["pane-1", { teamId: "team-n", role: "lead", roleId: null }],
@@ -275,7 +276,7 @@ describe("the deck's owner of lifecycle commands", () => {
       // A rename right after the write, before its answer is read.
       queueMicrotask(() => deck.actions.renameTeam("ws-a", "team-n", "platform"));
     });
-    expect(await deck.carry(team([member("pane-1", "lead")]))).toEqual({ kind: "seated", revision: landed, panes: ["pane-1"] });
+    expect(await deck.carry(team([member("pane-1", "lead")]))).toEqual({ kind: "seated", revision: landed, panes: ["pane-1"], remote: [] });
     expect(deck.store.revision()).toBe((landed ?? 0) + 1);
     // A write that changes nothing: unchanged, at the revision it was planned on.
     expect(await deck.carry({ kind: "retryTeam", workspace: "ws-a", team: "team-n" })).toEqual({ kind: "unchanged", revision: deck.store.revision() });
@@ -287,7 +288,7 @@ describe("the deck's owner of lifecycle commands", () => {
     // A deck that kept the team with only part of its first members.
     await carry(team([member("pane-1", "lead")]));
     const whole = team([member("pane-1", "lead"), member("pane-2", "reviewer-1")]);
-    expect(await carry(whole)).toEqual({ kind: "seated", revision: store.revision(), panes: ["pane-2"] });
+    expect(await carry(whole)).toEqual({ kind: "seated", revision: store.revision(), panes: ["pane-2"], remote: [] });
     expect(roster.admit).toHaveBeenLastCalledWith([at("lead")], ["reviewer-1"]);
     expect(ws()?.panes.map((pane) => [pane.id, pane.team.teamId])).toEqual([
       ["pane-1", "team-n"],
@@ -301,10 +302,11 @@ describe("the deck's owner of lifecycle commands", () => {
     await carry(workspace);
     await carry(team([member("pane-1", "lead")]));
     roster.admit.mockResolvedValueOnce(judged<Seating>({ kind: "seated", seats: [at("reviewer-1")] }));
-    expect(await carry(seat("pane-2", "reviewer"))).toEqual({ kind: "seated", revision: store.revision(), panes: ["pane-2"] });
+    const reviewer = seat("pane-2", "reviewer", { location: { kind: "remote", endpoint: "ws://vps:4500" } });
+    expect(await carry(reviewer)).toEqual({ kind: "seated", revision: store.revision(), panes: ["pane-2"], remote: ["pane-2"] });
     expect(roster.admit).toHaveBeenLastCalledWith([at("lead")], ["reviewer"]);
     expect(ws()?.panes.find((pane) => pane.id === "pane-2")?.team.role).toBe("reviewer-1");
-    expect((await carry(seat("pane-2", "reviewer"))).kind).toBe("unchanged");
+    expect((await carry(reviewer)).kind).toBe("unchanged");
     roster.admit.mockResolvedValueOnce(judged(refusal("taken", "lead")));
     expect((await carry(seat("pane-3", "lead"))).kind).toBe("rejected");
     expect(ws()?.panes.map((pane) => pane.id)).toEqual(["pane-1", "pane-2"]);
