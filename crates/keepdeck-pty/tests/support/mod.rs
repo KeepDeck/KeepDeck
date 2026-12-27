@@ -22,7 +22,7 @@ pub fn read(mut output: PtyOutput) -> Receiver<Seen> {
         while let Ok(n @ 1..) = output.read(&mut buf) {
             let _ = tell.send(Seen::Output(buf[..n].to_vec()));
         }
-        let _ = tell.send(Seen::Exited(output.wait()));
+        let _ = tell.send(Seen::Exited(output.wait().expect("reap test child")));
     });
     seen
 }

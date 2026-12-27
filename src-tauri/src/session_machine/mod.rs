@@ -88,44 +88,75 @@ pub fn link(
     let mut states = sessions.machine.state();
     tauri::async_runtime::spawn(async move {
         let watching = Watching { lifecycle };
-        let mut seen: HashMap<u64, bool> = HashMap::new();
+        // Presence means appeared. The first stop result revokes the
+        // terminal, and only a confirmed exit releases the launch slot.
+        let mut seen: HashMap<u64, Option<bool>> = HashMap::new();
         loop {
-            let rows: Vec<(u64, Tag, Option<bool>)> = {
+            let rows: Vec<_> = {
                 let at = states.borrow_and_update();
                 at.value
                     .rows
                     .iter()
-                    .map(|(&id, row)| (id, row.tag.clone(), row.over().then(|| row.has_written_all())))
+                    .map(|(&id, row)| (id, row.tag.clone(), row.over().then(|| row.exit_confirmed()), row.has_written_all()))
                     .collect()
             };
             let lifecycle = &watching.lifecycle;
-            for (id, tag, over) in rows {
+            for (id, tag, confirmation, written) in rows {
                 let pane = tag.owner.pane();
-                let ended = seen.entry(id).or_insert_with(|| {
+                let reported = seen.entry(id).or_insert_with(|| {
                     lifecycle.send(LifecycleEvent::SessionAppeared {
                         session: SessionId(id),
                         attempt: Some(tag.attempt),
                         owner: tag.owner,
                         dir: tag.dir,
                     });
-                    false
+                    None
                 });
-                if let (Some(written), false) = (over, *ended) {
-                    *ended = true;
-                    terminal_over(SessionId(id));
+                let Some(confirmed) = confirmation else { continue };
+                if *reported == Some(confirmed) {
+                    continue;
+                }
+                let session = SessionId(id);
+                // Revoke terminal authority and close out usage once. A late
+                // wait result only releases the lifecycle's launch slot.
+                if reported.replace(confirmed).is_none() {
+                    terminal_over(session);
                     if let Some(pane) = pane {
                         pane_over(pane, written);
                     }
-                    lifecycle.send(LifecycleEvent::SessionEnded {
-                        session: SessionId(id),
-                    });
                 }
+                lifecycle.send(if confirmed {
+                    LifecycleEvent::SessionEnded { session }
+                } else {
+                    LifecycleEvent::SessionUnconfirmed { session }
+                });
             }
             if states.changed().await.is_err() {
                 return;
             }
         }
     });
+}
+
+/// Own the row even while the answer is queued. Dropping the receiver
+/// after a successful send must retire the exact same session too.
+struct Handoff {
+    sessions: SessionMachine,
+    session: Option<SessionId>,
+}
+
+impl Handoff {
+    fn take(mut self) -> SessionId {
+        self.session.take().expect("unclaimed session")
+    }
+}
+
+impl Drop for Handoff {
+    fn drop(&mut self) {
+        if let Some(id) = self.session {
+            self.sessions.stop(id);
+        }
+    }
 }
 
 /// The spawn door: the lifecycle's admission first, then the PTY feature's
@@ -143,27 +174,24 @@ pub async fn open(
 ) -> Result<SessionId, OpenError> {
     let sessions = sessions.for_current_page();
     let lifecycle = lifecycle.clone();
-    let (send, receive) = tokio::sync::oneshot::channel();
-    // Dropping the command future cannot cancel a blocking OS spawn.
-    // Own the entire admission through registration, including the answer
-    // to the lifecycle. If the receiver went away, retire that exact row.
+    let (mut send, receive) = tokio::sync::oneshot::channel();
+    // A blocking OS spawn cannot be dropped halfway through. Drive it to
+    // registration or failure even if the command has been cancelled.
     tokio::spawn(async move {
-        let result = launch(&sessions, &lifecycle, permit, owner, spec, on_event, screens).await;
-        if let Err(Ok(id)) = send.send(result) {
-            sessions.stop(id);
-        }
+        let result = launch(&sessions, &lifecycle, (permit, owner), spec, on_event, screens, send.closed()).await;
+        let _ = send.send(result.map(|id| Handoff { sessions, session: Some(id) }));
     });
-    receive.await.unwrap_or(Err(OpenError::Unavailable))
+    receive.await.unwrap_or(Err(OpenError::Unavailable)).map(Handoff::take)
 }
 
 async fn launch(
     sessions: &SessionMachine,
     lifecycle: &LifecycleRequester,
-    permit: PermitId,
-    owner: LaunchOwner,
+    (permit, owner): (PermitId, LaunchOwner),
     spec: SpawnSpec,
     on_event: impl FnMut(SessionEvent) -> bool + Send + 'static,
     screens: Arc<dyn Screens>,
+    cancelled: impl std::future::Future<Output = ()>,
 ) -> Result<SessionId, OpenError> {
     let dir = match owner {
         LaunchOwner::Remote { .. } => None,
@@ -184,7 +212,36 @@ async fn launch(
             return Err(OpenError::Unavailable)
         }
     };
-    if spec.service.as_ref().is_some_and(|service| match &owner {
+    let opening = start_admitted(sessions, Tag { owner, dir, attempt }, spec, on_event, screens);
+    tokio::pin!(opening);
+    let result = tokio::select! {
+        biased;
+        _ = cancelled => {
+            // The lock spans the OS spawn. A cancellation that wins leaves
+            // a tombstone. Otherwise the handoff will stop the actual id.
+            let boundary = sessions.boundary.clone();
+            let _ = tokio::task::spawn_blocking(move || boundary.cancel(&[attempt])).await;
+            opening.await
+        }
+        result = &mut opening => result,
+    };
+    result.map_err(|why| {
+        if !matches!(why, NotStarted::Unconfirmed(_) | NotStarted::AlreadyStarted) {
+            lifecycle.send(LifecycleEvent::NotStarted { attempt });
+        }
+        OpenError::NotStarted(why)
+    })
+}
+
+async fn start_admitted(
+    sessions: &SessionMachine,
+    tag: Tag,
+    spec: SpawnSpec,
+    on_event: impl FnMut(SessionEvent) -> bool + Send + 'static,
+    screens: Arc<dyn Screens>,
+) -> Result<SessionId, NotStarted> {
+    sessions.boundary.check(tag.attempt)?;
+    if spec.service.as_ref().is_some_and(|service| match &tag.owner {
         LaunchOwner::Pane { .. } => false,
         LaunchOwner::Plugin { plugin, .. } => {
             plugin != &service.plugin
@@ -192,55 +249,25 @@ async fn launch(
         }
         LaunchOwner::Remote { .. } => true,
     }) {
-        lifecycle.send(LifecycleEvent::NotStarted { attempt });
-        return Err(OpenError::NotStarted(NotStarted::Failed(
-            "the launch owner cannot use this shared service".into(),
-        )));
+        return Err(NotStarted::Failed("the launch owner cannot use this shared service".into()));
     }
-    let pane = owner.pane();
-    let (spec, on_event, activate) = {
-        let (spec, mut client) = crate::service_client::prepare(sessions, pane, spec)
-            .await
-            .map_err(|why| {
-                lifecycle.send(LifecycleEvent::NotStarted { attempt });
-                OpenError::NotStarted(NotStarted::Failed(why))
-            })?;
-        let activate = client.as_ref().map(|t| t.registration());
-        let mut on_event = on_event;
-        let deliver = move |event| {
-            if matches!(event, SessionEvent::Exit { .. }) {
-                client.take();
-            }
-            on_event(event)
-        };
-        (spec, deliver, activate)
-    };
-    match sessions
-        .open(
-            attempt,
-            Tag {
-                owner,
-                dir,
-                attempt,
-            },
-            pane,
-            spec,
-            on_event,
-            screens,
-        )
+    let pane = tag.owner.pane();
+    let (spec, mut client) = crate::service_client::prepare(sessions, pane, spec)
         .await
-    {
-        Ok(session) => {
-            if let Some(register) = activate {
-                register(session);
-            }
-            Ok(session)
+        .map_err(NotStarted::Failed)?;
+    let activate = client.as_ref().map(|t| t.registration());
+    let mut on_event = on_event;
+    let deliver = move |event| {
+        if matches!(event, SessionEvent::Exit { .. }) {
+            client.take();
         }
-        Err(why) => {
-            lifecycle.send(LifecycleEvent::NotStarted { attempt });
-            Err(OpenError::NotStarted(why))
-        }
+        on_event(event)
+    };
+    let session = sessions.open(tag.attempt, tag, pane, spec, deliver, screens).await?;
+    if let Some(register) = activate {
+        register(session);
     }
+    Ok(session)
 }
 
 /// The delivery thread may retain the callback while it waits for the

@@ -231,6 +231,47 @@ async fn over(sessions: &SessionMachine<Tag>, id: SessionId) {
     assert!(matches!(within, Ok(Ok(_))), "session {} never ended", id.0);
 }
 
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lost_reader_is_reconciled_against_the_child_in_the_table() {
+    let sessions = SessionMachine::<Tag>::start(STOP_GRACE);
+    let (handle, output) = PtySession::spawn(PtySpec {
+        args: vec!["15".into()],
+        ..PtySpec::command("/bin/sleep", TermSize::default())
+    }).unwrap();
+    let id = sessions.table.insert(handle, Some(PaneId(1))).ok().unwrap();
+    sessions.machine.send(Event::Registered {
+        id: id.0, tag: "pane", secret: None, mode: SessionMode::Pane,
+    });
+    drop(output);
+    assert!(!sessions.table.get(id).unwrap().has_exited());
+    let owner = sessions.clone();
+    let wait = tokio::task::spawn_blocking(move || owner.confirm_exit(id));
+    over(&sessions, id).await;
+    assert_eq!(sessions.stop_and_wait(id).await, Stopped::Unconfirmed);
+    let status = tokio::time::timeout(Duration::from_secs(5), wait).await.unwrap().unwrap().unwrap();
+    assert!(!status.success);
+    assert!(sessions.table.get(id).unwrap().has_exited());
+    sessions.table.remove(id);
+    sessions.machine.send(Event::Exited { id: id.0, served_on: false });
+    let mut states = sessions.machine.state();
+    let late = states.wait_for(|at| at.value.rows[&id.0].exit_confirmed());
+    assert!(matches!(tokio::time::timeout(Duration::from_secs(5), late).await, Ok(Ok(_))));
+    assert_eq!(sessions.stop_and_wait(id).await, Stopped::Exited);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_channel_lost_on_the_exit_itself_does_not_lose_the_wait_result() {
+    let sessions = SessionMachine::<Tag>::start(STOP_GRACE);
+    let id = sessions.open(
+        AttemptId(1), "pane", None, spec("exit 7", SessionMode::Bytes),
+        |event| !matches!(event, SessionEvent::Exit { .. }), Arc::new(Recorder::default()),
+    ).await.unwrap();
+    over(&sessions, id).await;
+    assert!(sessions.machine.state().borrow().value.rows[&id.0].exit_confirmed());
+    assert!(sessions.table.get(id).is_none());
+}
+
 /// A Bytes session whose page is gone is stopped: nobody else hears it.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_bytes_session_whose_page_is_gone_is_stopped() {

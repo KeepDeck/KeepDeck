@@ -19,7 +19,7 @@ use crate::domain::sessions::{
 use crate::domain::wire::{resolve_command, SessionEvent, SpawnSpec, Stopped};
 use keepdeck_fsm_runtime::{supervised, Effects, Events, Runtime};
 use keepdeck_lifecycle_api::{AttemptId, PaneId, SessionId};
-use keepdeck_pty::{PtyOutput, PtySession, PtySpec, StopSignal, TermSize};
+use keepdeck_pty::{ExitInfo, PtyOutput, PtySession, PtySpec, StopSignal, TermSize};
 use serde::Serialize;
 use std::io;
 use std::panic::{self, AssertUnwindSafe};
@@ -138,8 +138,8 @@ where
         );
         SessionMachine {
             machine,
+            boundary: Arc::new(Boundary::for_table(&table)),
             table,
-            boundary: Arc::new(Boundary::default()),
             page_epoch: Arc::default(),
             launching_page: None,
             grace,
@@ -190,9 +190,9 @@ where
             .await
             .map(|at| at.value.rows[&session.0].phase);
         match over {
-            Ok(sessions::Phase::Over(Over::Exited)) => Stopped::Exited,
+            Ok(sessions::Phase::Over(Over::Exited | Over::Unconfirmed { exited_late: true })) => Stopped::Exited,
             Ok(sessions::Phase::Over(Over::Forced)) => Stopped::Forced,
-            Ok(sessions::Phase::Over(Over::Unconfirmed { .. })) => Stopped::Unconfirmed,
+            Ok(sessions::Phase::Over(Over::Unconfirmed { exited_late: false })) => Stopped::Unconfirmed,
             _ => Stopped::Unknown,
         }
     }
@@ -407,14 +407,14 @@ where
                 // stops what it started itself, and reaps it.
                 if !this.alive() {
                     session.force_stop();
-                    output.abandon(this.grace);
+                    let _ = output.abandon(this.grace);
                     return Err("the sessions machine is gone".into());
                 }
                 let id = match this.table.insert(session, pane) {
                     Ok(id) => id,
                     Err(refused) => {
                         refused.force_stop();
-                        output.abandon(this.grace);
+                        let _ = output.abandon(this.grace);
                         return Err("the app is exiting".to_string());
                     }
                 };
@@ -423,8 +423,7 @@ where
             });
             let opened = match (crossed, read) {
                 (Ok(id), Some(output)) if this.page_epoch.load(Ordering::Acquire) != epoch => {
-                    this.let_go(id, output);
-                    Err(NotStarted::Cancelled)
+                    Err(this.let_go(id, output, NotStarted::Cancelled))
                 }
                 (Ok(id), Some(output)) => this.screen(mode, id, cols, rows, output, &*screen),
                 (Err(why), _) => Err(why),
@@ -437,21 +436,28 @@ where
         let (id, output) = match crossed {
             Ok(opened) => opened,
             Err(error) => {
+                if let NotStarted::Unconfirmed(id) = &error {
+                    // A refused screen or a cancelled page could still
+                    // leave a child. Account for it under the original tag.
+                    self.machine.send(Event::Registered { id: id.0, tag, secret: None, mode });
+                    self.machine.send(Event::ReaderLost { id: id.0 });
+                }
                 if let Some(service) = lease {
                     service.release().await;
                 }
                 return Err(error);
             }
         };
+        let cancelled = !self.boundary.registering(attempt, id);
         let sent = self.machine.send(Event::Registered {
             id: id.0,
             tag,
-            secret,
+            secret: if cancelled { None } else { secret },
             mode,
         });
         // PageGone may have run before Registered. Once Registered is
         // queued, either this check or PageGone itself stops the row.
-        if self.page_epoch.load(Ordering::Acquire) != epoch {
+        if cancelled || self.page_epoch.load(Ordering::Acquire) != epoch {
             self.stop(id);
         }
         // The doors drive a session only once the machine has published its
@@ -485,23 +491,39 @@ where
                 SessionMode::Pane => forward(&events, id, &*screens, &mut page),
             }));
             let end = delivered.unwrap_or(DeliveryEnd::Fell);
-            if matches!(end, DeliveryEnd::ChannelGone | DeliveryEnd::Fell) {
-                // Nobody hears it: what that means for the session is the
-                // machine's, by its mode, and its exit is still awaited here.
+            let drained = if matches!(end, DeliveryEnd::ChannelGone | DeliveryEnd::Fell) {
                 this.machine.send(Event::Unheard { id: id.0 });
-                let exited = drain(&events);
-                if end == DeliveryEnd::Fell {
-                    // One that panics again loses only the end it tells.
-                    let _ = panic::catch_unwind(AssertUnwindSafe(|| {
-                        end_after_fall(mode, id, &*screens, exited, &mut page)
-                    }));
-                }
+                drain(&events)
+            } else {
+                None
+            };
+            // A callback can fail after consuming Exit. Only the child's
+            // own wait result distinguishes that from losing the producer.
+            let Some(status) = this.confirm_exit(id) else { return };
+            if matches!(end, DeliveryEnd::Fell | DeliveryEnd::ProducerGone) {
+                let exited = if end == DeliveryEnd::ProducerGone { Some(status) } else { drained };
+                let _ = panic::catch_unwind(AssertUnwindSafe(|| {
+                    end_after_fall(mode, id, &*screens, exited, &mut page)
+                }));
             }
             let served_on = lease.is_some_and(|service| runtime.block_on(service.finish()));
             this.table.remove(id);
             this.machine.send(Event::Exited { id: id.0, served_on });
         });
         Ok(id)
+    }
+
+    /// Called only after delivery has consumed the exit or the reader
+    /// has gone. A lost reader leaves the slot held until this same child
+    /// is reaped. An unsuccessful second wait keeps the handle in the table.
+    fn confirm_exit(&self, id: SessionId) -> Option<ExitInfo> {
+        let session = self.table.get(id)?;
+        if !session.has_exited() {
+            self.machine.send(Event::ReaderLost { id: id.0 });
+        }
+        session.wait_after_reader().map_err(|error| {
+            log::warn!("session {}: exit still unconfirmed: {error}", id.0);
+        }).ok()
     }
 
     /// A session started and never handed out: its process
@@ -515,7 +537,7 @@ where
     ) {
         let this = self.clone();
         let _ = supervised(move || {
-            this.let_go(id, output);
+            this.let_go(id, output, NotStarted::Cancelled);
             Ok(())
         })
         .await;
@@ -538,21 +560,27 @@ impl<T> SessionMachine<T> {
         output: PtyOutput,
         screens: &dyn Screens,
     ) -> Result<(SessionId, PtyOutput), NotStarted> {
-        if mode == SessionMode::Pane && screens.open(id, cols, rows).is_err() {
-            self.let_go(id, output);
-            return Err(NotStarted::NoScreen);
+        if mode == SessionMode::Pane {
+            let opened = panic::catch_unwind(AssertUnwindSafe(|| screens.open(id, cols, rows)));
+            if !matches!(opened, Ok(Ok(()))) {
+                return Err(self.let_go(id, output, NotStarted::NoScreen));
+            }
         }
         Ok((id, output))
     }
 
     /// A process the spawn door started and hands to nobody: stopped, out
     /// of the table, reaped and let go. Blocks until it is.
-    fn let_go(&self, id: SessionId, output: PtyOutput) {
-        if let Some(session) = self.table.get(id) {
+    fn let_go(&self, id: SessionId, output: PtyOutput, reason: NotStarted) -> NotStarted {
+        let session = self.table.get(id);
+        if let Some(session) = &session {
             session.force_stop();
         }
+        if output.abandon(self.grace).is_err() && !session.is_some_and(|s| s.wait_after_reader().is_ok()) {
+            return NotStarted::Unconfirmed(id);
+        }
         self.table.remove(id);
-        output.abandon(self.grace);
+        reason
     }
 }
 

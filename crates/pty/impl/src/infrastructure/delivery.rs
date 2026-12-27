@@ -140,12 +140,9 @@ pub fn forward(
                     DeliveryEnd::ChannelGone
                 };
             }
-            // The reader went without an exit: the screen still hears the
-            // end, and the page has no exit to hear.
-            None => {
-                screens.exited(session);
-                return DeliveryEnd::ProducerGone;
-            }
+            // The session owner still has the child handle. It can tell
+            // the screen and page once it recovers a confirmed status.
+            None => return DeliveryEnd::ProducerGone,
         }
     }
 }

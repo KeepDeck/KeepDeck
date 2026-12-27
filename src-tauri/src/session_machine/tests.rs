@@ -19,7 +19,7 @@ use keepdeck_lifecycle::domain::world::{DeckFacts, PaneFacts, TeamAtFacts, TeamF
 use keepdeck_lifecycle_api::SessionId;
 use keepdeck_pty_sessions::domain::mode::{Refused, SessionMode, Writer};
 use keepdeck_pty_sessions::domain::screens::Screens;
-use keepdeck_pty_sessions::domain::sessions::STOP_GRACE;
+use keepdeck_pty_sessions::domain::sessions::{Event as SessionEventIn, STOP_GRACE};
 use keepdeck_pty_sessions::domain::wire::{Readiness, SessionEvent, SharedService, SpawnSpec};
 use keepdeck_pty_sessions::infrastructure::boundary::NotStarted;
 use keepdeck_pty_sessions::infrastructure::sessions::NotDriven;
@@ -352,6 +352,124 @@ async fn a_launch_cancelled_at_the_boundary_never_starts() {
     let mut states = rig.lifecycle().machine().state();
     let heard = tokio::time::timeout(Duration::from_secs(5), states.wait_for(|at| at.value.attempts.is_empty())).await;
     assert!(heard.is_ok(), "the lifecycle machine heard it did not start");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_that_timed_out_during_admission_reports_not_started() {
+    let rig = rig().await;
+    let permit = rig.permit(1).await;
+    let answer = super::launch(
+        &rig.sessions,
+        &rig.lifecycle(),
+        (permit, LaunchOwner::Pane { pane: PaneId(1) }),
+        rig.spec("exit 0"),
+        |_| true,
+        core(&rig.sessions),
+        std::future::ready(()),
+    ).await;
+    assert_eq!(answer, Err(OpenError::NotStarted(NotStarted::Cancelled)));
+    let mut states = rig.lifecycle().machine().state();
+    let closed = states.wait_for(|at| at.value.attempts.is_empty() && !at.value.permits.contains_key(&permit));
+    assert!(matches!(tokio::time::timeout(Duration::from_secs(5), closed).await, Ok(Ok(_))));
+    assert!(rig.sessions.machine.state().borrow().value.rows.is_empty());
+    rig.permit(1).await;
+}
+
+/// Hold delivery after the wait, so the stop bound can fire before the
+/// session reports its child status. The next launch already has a permit.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unconfirmed_stop_holds_admission_until_the_late_result() {
+    let (tell, told) = std::sync::mpsc::channel();
+    let rig = rig_told(|_| move |pane, seen| tell.send((pane, seen)).unwrap()).await;
+    let first = rig.permit(1).await;
+    let next = rig.permit(1).await;
+    let (release, wait) = std::sync::mpsc::channel();
+    let (at_exit, arrived) = std::sync::mpsc::channel();
+    let session = super::open(
+        &rig.sessions,
+        &rig.lifecycle(),
+        first,
+        LaunchOwner::Pane { pane: PaneId(1) },
+        rig.spec("exit 0"),
+        move |event| {
+            if matches!(event, SessionEvent::Exit { .. }) {
+                at_exit.send(()).unwrap();
+                wait.recv_timeout(Duration::from_secs(10)).unwrap();
+            }
+            true
+        },
+        core(&rig.sessions),
+    ).await.unwrap();
+    arrived.recv_timeout(Duration::from_secs(5)).unwrap();
+    rig.seen(session, false).await;
+    let id = session.0;
+    for event in [SessionEventIn::Stop { id }, SessionEventIn::Grace { id }, SessionEventIn::Bound { id }] {
+        rig.sessions.machine.send(event);
+    }
+    assert_eq!(rig.sessions.stop_and_wait(session).await, Stopped::Unconfirmed);
+    assert_eq!(told.recv_timeout(Duration::from_secs(5)).unwrap(), (PaneId(1), false));
+    assert_eq!(rig.open(next, 1, "exit 0").await, Err(OpenError::Refused(Refusal::Busy)));
+    assert!(!rig.lifecycle().machine().state().borrow().value.sessions[&session].ended);
+    release.send(()).unwrap();
+    rig.seen(session, true).await;
+    assert_eq!(rig.sessions.stop_and_wait(session).await, Stopped::Exited);
+    assert!(told.try_recv().is_err(), "usage was already closed");
+    let retry = rig.open(rig.permit(1).await, 1, "exit 0").await.unwrap();
+    rig.seen(retry, true).await;
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn dropping_a_queued_open_answer_retires_just_that_session() {
+    let rig = rig().await;
+    let first = rig.open(rig.permit(1).await, 1, "sleep 30").await.unwrap();
+    let other = rig.open(rig.permit(2).await, 2, "sleep 30").await.unwrap();
+    let (send, receive) = tokio::sync::oneshot::channel();
+    assert!(send.send(super::Handoff { sessions: rig.sessions.clone(), session: Some(first) }).is_ok());
+    drop(receive);
+    rig.seen(first, true).await;
+    assert!(rig.sessions.machine.state().borrow().value.rows[&other.0].live());
+    rig.sessions.stop_and_wait(other).await;
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn dropping_open_after_spawn_still_registers_and_stops_the_child() {
+    use keepdeck_pty_sessions::domain::screens::NoScreen;
+    use std::sync::{mpsc, Mutex};
+
+    struct Gate(mpsc::Sender<SessionId>, Mutex<mpsc::Receiver<()>>);
+    impl Screens for Gate {
+        fn open(&self, id: SessionId, _: u16, _: u16) -> Result<(), NoScreen> {
+            self.0.send(id).unwrap();
+            self.1.lock().unwrap().recv_timeout(Duration::from_secs(10)).unwrap();
+            Ok(())
+        }
+        fn output(&self, _: SessionId, _: Vec<u8>) {}
+        fn exited(&self, _: SessionId) {}
+    }
+
+    let rig = rig().await;
+    let (tell, entered) = mpsc::channel();
+    let (release, wait) = mpsc::channel();
+    let permit = rig.permit(1).await;
+    let sessions = rig.sessions.clone();
+    let lifecycle = rig.lifecycle();
+    let spec = SpawnSpec { mode: SessionMode::Pane, ..rig.spec("sleep 30") };
+    let opening = tokio::spawn(async move {
+        super::open(
+            &sessions, &lifecycle, permit, LaunchOwner::Pane { pane: PaneId(1) }, spec,
+            |_| true, Arc::new(Gate(tell, Mutex::new(wait))),
+        ).await
+    });
+    let session = entered.recv_timeout(Duration::from_secs(5)).unwrap();
+    opening.abort();
+    assert!(opening.await.unwrap_err().is_cancelled());
+    release.send(()).unwrap();
+    rig.seen(session, true).await;
+    assert!(rig.sessions.table.get(session).is_none());
+    assert!(rig.lifecycle().machine().state().borrow().value.attempts.is_empty());
 }
 
 #[test]

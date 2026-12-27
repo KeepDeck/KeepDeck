@@ -25,15 +25,26 @@ const LOG: &str = "pty-reader";
 /// session go — its tree stopped, `grace` between the TERM and the KILL, its
 /// terminal drained — and pushes no exit.
 pub fn start(mut output: PtyOutput, producer: Producer, grace: Duration) {
-    thread::Builder::new()
+    if let Err(error) = thread::Builder::new()
         .name("keepdeck-pty-reader".into())
         .spawn(move || match pump(|buf| output.read(buf), &producer) {
-            Pumped::End => {
-                producer.push(PtyEvent::Exited(output.wait()));
+            Pumped::End => match output.wait() {
+                Ok(info) => {
+                    producer.push(PtyEvent::Exited(info));
+                }
+                Err(error) => log::warn!(target: LOG, "could not confirm PTY exit: {error}"),
+            },
+            Pumped::ConsumerGone => {
+                if let Err(error) = output.abandon(grace) {
+                    log::warn!(target: LOG, "could not reap abandoned PTY: {error}");
+                }
             }
-            Pumped::ConsumerGone => output.abandon(grace),
         })
-        .expect("start a PTY reader thread");
+    {
+        // Dropping the producer wakes delivery, which still owns the
+        // session handle and can stop and reap the child.
+        log::warn!(target: LOG, "could not start a PTY reader: {error}");
+    }
 }
 
 /// How a session's output was read out.
