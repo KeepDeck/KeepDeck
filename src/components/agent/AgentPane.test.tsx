@@ -1289,12 +1289,23 @@ describe("AgentPane — manual restart after exit", () => {
     expect(onRestart).toHaveBeenCalledWith("start");
   });
 
-  it("offers a new session even without a resume binding when the machine allows it", () => {
+  it("uses fresh mode from the secondary action", () => {
     const onRestart = vi.fn(async (): Promise<IntentOutcome> => RESTART_ACCEPTED);
-    mount({ canStartFresh: true, onRestart });
+    mount({ resumeSessionId: "sess-abc", canStartFresh: true, onRestart });
     reportExit(2);
 
     act(() => actionButtons()[1].click());
+
+    expect(onRestart).toHaveBeenCalledExactlyOnceWith("fresh");
+  });
+
+  it("offers a new session alone when Wake is blocked and there is no binding", () => {
+    const onRestart = vi.fn(async (): Promise<IntentOutcome> => RESTART_ACCEPTED);
+    mount({ canStart: false, canStartFresh: true, onRestart });
+    reportExit(2);
+
+    expect(actionButtons().map((button) => button.textContent)).toEqual(["Start new session"]);
+    act(() => actionButtons()[0].click());
 
     expect(onRestart).toHaveBeenCalledTimes(1);
     expect(onRestart).toHaveBeenCalledWith("fresh");

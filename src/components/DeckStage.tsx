@@ -471,6 +471,8 @@ export function DeckStage({
           // never a newer one published since.
           const actions = paneActions[pane.id];
           const restart = actions?.restart ?? null;
+          // With no recorded conversation, Wake already starts a new session.
+          const canStartFresh = restart !== null && (!actions?.canWake || restart.conversation !== null);
           const retry: FailedPlan | undefined = failedPanes[pane.id];
           const offer = occupiedPanes[pane.id] ?? null;
           // One question, one answer — the conjunction used to be spelled
@@ -559,7 +561,7 @@ export function DeckStage({
               onRestart={actions?.canWake || restart ? (mode) => mode === "start"
                 ? onStartAgent(ws.id, pane.id)
                 : onRestartAgent(ws.id, pane.id, "fresh", restart) : undefined}
-              canStartFresh={restart !== null}
+              canStartFresh={canStartFresh}
             />
           );
         };

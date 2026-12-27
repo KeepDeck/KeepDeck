@@ -346,6 +346,18 @@ describe("DeckStage — exited agents across layouts", () => {
     expect(callbacks.onRestartAgent).toHaveBeenCalledExactlyOnceWith("ws-1", "pane-1", "resume", liveRestart);
   });
 
+  it("omits a duplicate new session only when Wake would start one for the same target", () => {
+    const restart = {
+      ...liveRestart, canResume: false, conversation: null,
+      slot: { kind: "exited", open: { op: 1, index: 0 }, session: 7 },
+    };
+    for (const canWake of [true, false]) {
+      render({ paneActions: { "pane-1": { canWake, canStop: false, restart, suspendBlock: "stopped" } } });
+      expect(paneProps("pane-1").canStart).toBe(canWake);
+      expect(paneProps("pane-1").canStartFresh).toBe(!canWake);
+    }
+  });
+
   it("keeps an explicit new session addressed to the exit even without resume support", async () => {
     const exited = {
       ...liveRestart, canResume: false,
