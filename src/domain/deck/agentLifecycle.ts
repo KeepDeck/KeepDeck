@@ -24,3 +24,15 @@ export type AgentDown =
 export function isAgentDown(status: AgentLifecycle | null): status is Extract<AgentLifecycle, { kind: AgentDown }> {
   return status !== null && status.kind !== "running" && status.kind !== "starting" && status.kind !== "restarting";
 }
+
+/** The task button and its click use the same decision. A prompt may
+ * already own the new terminal before lifecycle confirms the process. */
+export function tellInputBlock(
+  status: AgentLifecycle | null,
+  waiting: boolean,
+): AgentDown | "unknown" | "starting" | "restarting" | "waiting" | null {
+  if (status === null) return "unknown";
+  if (isAgentDown(status) || status.kind === "restarting") return status.kind;
+  if (!waiting) return null;
+  return status.kind === "starting" ? "starting" : "waiting";
+}

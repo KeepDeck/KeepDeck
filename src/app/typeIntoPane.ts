@@ -13,8 +13,8 @@ export interface PaneText {
 }
 
 /** What became of it: the pane's terminal took it, or nothing was typed —
- * the machine is taking the pane down, or no terminal is there to take it. */
-export type PaneTook = "taken" | "leaving" | "noTerminal";
+ * a prompt or a transition blocks input, the machine is taking the pane down, or no terminal is there to take it. */
+export type PaneTook = "taken" | "blocked" | "leaving" | "noTerminal";
 
 /** Types into a pane as the deck; `reach` is what the machine says of its
  * agent now. */

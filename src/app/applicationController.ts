@@ -1,6 +1,6 @@
 import type { AgentInfo } from "../domain/agents";
 import type { CommandRegistry } from "../domain/commands";
-import { findWorkspace, type SpawnConfig } from "../domain/deck";
+import { findWorkspace, tellInputBlock, type SpawnConfig } from "../domain/deck";
 import type { IntentOutcome } from "../domain/lifecycle";
 import type { Notification } from "../domain/notifications";
 import type { PaneActivity } from "../domain/status";
@@ -352,7 +352,12 @@ export function createApplicationController({
 
     showPane,
 
-    typeInto: (paneId, text) => typeIntoPane(paneId, orchestrator.reachOf(paneId), { kind: "text", text, submit: false }),
+    async typeInto(paneId, text) {
+      // The terminal can enter a prompt after the task card was drawn.
+      const status = orchestrator.reachOf(paneId);
+      if (tellInputBlock(status, activityOf(paneId)?.state === "waiting")) return "blocked";
+      return typeIntoPane(paneId, status, { kind: "text", text, submit: false });
+    },
 
     openTask,
 

@@ -3,7 +3,7 @@
  * number typed into their agent's input line, for the person to write the
  * rest and send it. The board tells nobody by itself.
  */
-import { isAgentDown, type AgentLifecycle } from "../../domain/deck";
+import { tellInputBlock, type AgentLifecycle } from "../../domain/deck";
 import type { PaneActivity } from "../../domain/status";
 import { AGENT_DOWN_WORDS } from "../agentDownWords";
 
@@ -33,9 +33,13 @@ export function tellView(runner: string | null, reach: AgentLifecycle | null, ac
 function tellRefusal(runner: string | null, reach: AgentLifecycle | null, activity: PaneActivity | undefined, held: boolean): string | null {
   if (runner === null) return "Nobody on the team runs its board";
   if (held) return "Answer what the app asks first";
-  if (reach === null) return `${runner}'s agent is not running`;
-  if (isAgentDown(reach)) return `${runner} ${AGENT_DOWN_WORDS[reach.kind]}`;
-  if (reach.kind === "restarting") return `${runner} is restarting`;
-  if (reach.kind === "running" && activity?.state === "waiting") return `${runner} waits for your answer — give it in its pane first`;
-  return null;
+  const block = tellInputBlock(reach, activity?.state === "waiting");
+  switch (block) {
+    case null: return null;
+    case "unknown": return `${runner}'s agent is not running`;
+    case "starting": return `${runner} is starting`;
+    case "restarting": return `${runner} is restarting`;
+    case "waiting": return `${runner} waits for your answer — give it in its pane first`;
+    default: return `${runner} ${AGENT_DOWN_WORDS[block]}`;
+  }
 }

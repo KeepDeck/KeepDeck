@@ -20,9 +20,9 @@ describe("telling whoever runs the board", () => {
     expect(tellView("chief", { kind: "starting" }, undefined, false)).toEqual(offered);
   });
 
-  it("keeps the previous prompt out of the next launch", () => {
+  it("blocks input on an early prompt without attributing it to the new launch", () => {
     expect(tellView("lead", { kind: "restarting" }, waits("question"), false)).toMatchObject({ refused: true, tip: "lead is restarting" });
-    expect(tellView("lead", { kind: "starting" }, waits("question"), false)).toMatchObject({ refused: false });
+    expect(tellView("lead", { kind: "starting" }, waits("question"), false)).toMatchObject({ refused: true, tip: "lead is starting" });
   });
 
   it("is off while they wait for an answer, which a typed digit could give", () => {

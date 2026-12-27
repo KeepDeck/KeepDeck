@@ -407,7 +407,7 @@ describe("application controller", () => {
   /** A controller over ws-1 (pane-1, pane-2 on team-1) behind ws-2, on
    * screen; the real stage's writer, its show and reveal watched; the
    * machine's answer to a Start fresh `answered`. */
-  function startingFresh(answered: Promise<IntentOutcome>) {
+  function startingFresh(answered: Promise<IntentOutcome>, activityOf?: Parameters<typeof createApplicationController>[0]["activityOf"]) {
     const target = workspace();
     const other: Workspace = { ...workspace(), id: "ws-2", instance: createWorkspaceInstance(), panes: [] };
     const deck = createDeckStore({ ...initialDeckState, workspaces: [other, target], activeId: "ws-2" });
@@ -422,6 +422,7 @@ describe("application controller", () => {
       plugins,
       orchestrator,
       paneInputFocus: focus,
+      activityOf,
       stage: writer,
       skills: noSkills(),
       mcpLibrary: noMcp(),
@@ -433,6 +434,17 @@ describe("application controller", () => {
     controller.bindUi(ui());
     return { deck, orchestrator, focus, writer, controller, plugins, target };
   }
+
+  it("rechecks the terminal prompt before typing a task number even during startup", async () => {
+    const { orchestrator, controller } = startingFresh(
+      Promise.resolve({ kind: "accepted", op: 1, minted: { workspace: null, team: null, panes: [] } }),
+      () => ({ state: "waiting", reason: "permission", since: 1 }),
+    );
+    for (const kind of ["starting", "running", "restarting"] as const) {
+      orchestrator.reachOf.mockReturnValue({ kind });
+      expect(await controller.typeInto("pane-1", "task-7 ")).toBe("blocked");
+    }
+  });
 
   it("asks the manager to reveal a notification before any workspace change", () => {
     const { deck, plugins, controller, target } = startingFresh(Promise.resolve({ kind: "accepted", op: 1, minted: { workspace: null, team: null, panes: [] } }));
