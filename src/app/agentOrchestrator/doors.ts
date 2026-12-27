@@ -261,8 +261,7 @@ export function createLifecycleDoors(deps: LifecycleDoorsDeps): LifecycleDoors {
       return suspendResultOf(await ask({ kind: "suspend", workspace: wsId, pane: paneId }));
     },
     async suspendTeam(wsId, teamId, named) {
-      const take = (deps.teamActs(wsId, teamId)?.suspend.take ?? []).filter((paneId) => named.includes(paneId));
-      return controlTeam(wsId, teamId, "suspend", take, { kind: "suspending" });
+      return controlTeam(wsId, teamId, "suspend", named, { kind: "suspending" });
     },
     async close(request) {
       const ws = lifetime(request.workspace);

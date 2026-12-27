@@ -92,13 +92,18 @@ describe("a team's Suspend and Resume, on the host", () => {
       expect(idleOf(d, m2)).toBeUndefined();
     });
 
-    it("drops a shown member that is no longer stoppable, without a word", async () => {
+    it("reports a confirmed member that is no longer stoppable without stopping it again", async () => {
       const d = await open();
       const { ws, team, m1, m2 } = await teams(d);
       await suspendOne(d, ws, m2);
       const mark = d.intents().length;
-      await d.runtime.orchestrator.suspendTeam(ws.id, team, [m1, m2]);
-      expect(suspendsSince(d, mark)).toEqual([m1]);
+      const answers = await d.runtime.orchestrator.suspendTeam(ws.id, team, [m1, m2]);
+      expect(suspendsSince(d, mark)).toEqual([m1, m2]);
+      expect(answers).toMatchObject([
+        { paneId: m1, outcome: { kind: "suspending" } },
+        { paneId: m2, outcome: { kind: "refused" } },
+      ]);
+      expect(d.phase(m2)).toBe("suspended");
     });
   });
 
@@ -252,8 +257,10 @@ describe("a team one of whose members is slow to stop, on the host", () => {
     await host().until("still being suspended", () => d.phase(m2) === "suspending");
     expect(d.runtime.orchestrator.teamActs(ws.id, team)?.suspend).toEqual({ take: [], skip: ["settling", "settling"] });
     const mark = d.intents().length;
-    await d.runtime.orchestrator.suspendTeam(ws.id, team, [m1, m2]);
-    expect(suspendsSince(d, mark)).toEqual([]);
+    const decisions = await d.runtime.orchestrator.suspendTeam(ws.id, team, [m1, m2]);
+    expect(suspendsSince(d, mark)).toEqual([m1, m2]);
+    expect(decisions.map(({ outcome }) => outcome.kind)).toEqual(["refused", "refused"]);
+    expect(d.slot(m1)).toBe("live");
   });
 
   // A team suspended and asked back at once: the member last to stop was

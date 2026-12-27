@@ -60,12 +60,14 @@ describe("one intent for a team", () => {
     const { lifecycle, send } = doors(ws, ["pane-1", "pane-2"]);
     send.mockResolvedValueOnce({ kind: "answered", answer: { kind: "members", decisions: [
       { pane: "pane-1", refusal: { kind: "busy" } },
+      { pane: "gone", refusal: { kind: "notFound" } },
     ] } });
     expect(await lifecycle.suspendTeam(ws.id, "team-1", ["pane-1", "gone"])).toEqual([
       { paneId: "pane-1", outcome: { kind: "refused", refusal: { kind: "busy" } } },
+      { paneId: "gone", outcome: { kind: "refused", refusal: { kind: "notFound" } } },
     ]);
     expect(send.mock.calls).toEqual([[{
-      kind: "controlTeam", workspace: ws.id, instance: ws.instance, team: "team-1", action: "suspend", named: ["pane-1"],
+      kind: "controlTeam", workspace: ws.id, instance: ws.instance, team: "team-1", action: "suspend", named: ["pane-1", "gone"],
     }]]);
   });
 
