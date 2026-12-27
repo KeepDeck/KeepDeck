@@ -18,7 +18,7 @@ import { DEEPEST, levelUnder, listRow, type Level, type ListClosed, type ListIte
 import { matchesQuery, narrows, type Narrowing } from "./queryView";
 import { lastMovesOf } from "./taskAgeWords";
 import { taskRowViewOf, type RowContext } from "./taskRowView";
-import { teamKey, teamSaidIn, type ShownTeam } from "./teamOnScreen";
+import { teamKey, type ShownTeam } from "./teamOnScreen";
 import { NO_PARENT, TREE_WORDS } from "./words";
 
 /** What of the tree is folded. */
@@ -69,39 +69,34 @@ export function treeViewOf(
   };
   const matches = narrowed ? matchesOf(tasks, board, query, included) : null;
   const drawn = (of: readonly TaskView[]) => (matches === null ? of : of.filter((task) => matches.kept.has(task.head.uid)));
-  // The top's team is said by nothing over it: its parent is not drawn.
-  const lineOf = (task: TaskView) => {
-    const line = taskRowViewOf(task, board, now, context);
-    return task === top ? { ...line, team: teamSaidIn(shown, task.head.teamId) } : line;
-  };
-  const rowOf = (task: TaskView, level: Level, lead: RowLead | null) =>
-    listRow(lineOf(task), { open: task.head.id === openId, group: null, branch: { level, lead } });
+  const rowOf = (task: TaskView, level: Level, lead: RowLead | null, above: TaskView | null = null) =>
+    listRow(taskRowViewOf(task, board, now, context, above), { open: task.head.id === openId, group: null, branch: { level, lead } });
 
-  const branchOf = (task: TaskView, level: Level): ListItem[] => {
+  const branchOf = (task: TaskView, level: Level, above: TaskView | null = null): ListItem[] => {
     const { id, uid } = task.head;
     if (level === DEEPEST) {
       const { open, closed } = children(id);
       const leads = !narrowed && open.length + closed.length > 0;
-      return [rowOf(task, level, leads ? { kind: "down", uid } : null), ...(matches?.deep.get(uid) ?? []).map((deep) => rowOf(deep, DEEPEST, null))];
+      return [rowOf(task, level, leads ? { kind: "down", uid } : null, above), ...(matches?.deep.get(uid) ?? []).map((deep) => rowOf(deep, DEEPEST, null, task))];
     }
     const under = children(id);
     const open = drawn(under.open);
-    if (open.length + drawn(under.closed).length === 0) return [rowOf(task, level, null)];
+    if (open.length + drawn(under.closed).length === 0) return [rowOf(task, level, null, above)];
     // The top is what the list is of: it does not fold.
     const isTop = task === top;
     const isOpen = isTop || !folds.folded.has(uid);
-    const row = rowOf(task, level, isTop ? null : { kind: "fold", uid, open: isOpen });
+    const row = rowOf(task, level, isTop ? null : { kind: "fold", uid, open: isOpen }, above);
     const next = levelUnder(level);
-    return isOpen ? [row, ...open.flatMap((one) => branchOf(one, next)), ...closedOf(uid, under.closed, next)] : [row];
+    return isOpen ? [row, ...open.flatMap((one) => branchOf(one, next, task)), ...closedOf(task, under.closed, next)] : [row];
   };
 
-  const closedOf = (uid: string | null, all: readonly TaskView[], level: Level): ListItem[] => {
+  const closedOf = (above: TaskView | null, all: readonly TaskView[], level: Level): ListItem[] => {
     const closed = drawn(all);
     if (closed.length === 0) return [];
-    const key = closedKey(uid);
+    const key = closedKey(above?.head.uid ?? null);
     const folded = folds.opened === null ? folds.folded.has(key) : !folds.opened.has(key);
     const line: ListClosed = { kind: "closed", key, status: null, edge: null, level, label: TREE_WORDS.closed(countOf(closed, all, narrowed)), folded };
-    return folded ? [line] : [line, ...closed.flatMap((one) => branchOf(one, level))];
+    return folded ? [line] : [line, ...closed.flatMap((one) => branchOf(one, level, above))];
   };
 
   if (top !== null) return branchOf(top, 0);

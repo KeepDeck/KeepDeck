@@ -6,14 +6,14 @@ import type { TaskHead } from "../../ipc/generated/tasks/TaskHead";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import type { TaskFacts } from "../../ipc/generated/tasks/TaskFacts";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
-import { headsOf, taskByKey, type HeldBoard } from "./boardView";
+import { headsOf, type HeldBoard } from "./boardView";
 import { agentOn } from "./holderView";
 import { holdOf, type Hold } from "./holdView";
 import type { CardShown } from "./linksView";
 import { placeWords } from "./foundView";
 import type { Narrowing } from "./queryView";
 import { taskAgeWords, type LastMoves, type TaskAge } from "./taskAgeWords";
-import { isShown, teamSaidIn, type ShownTeam } from "./teamOnScreen";
+import { teamSaidIn, type ShownTeam } from "./teamOnScreen";
 import type { StatusBarPart } from "@keepdeck/ui-kit/StatusBar";
 import type { StatusRingProps } from "@keepdeck/ui-kit/StatusRing";
 import { EPIC_CHIP, HOLD_WORDS, STATUS_LABEL, holderOf, priorityMark, statusInSentence, statusTone, type HolderView, type PriorityMarkView } from "./words";
@@ -236,15 +236,15 @@ export function statusMark(status: TaskStatus): StatusRingProps {
 /** One task as a list row says it, over what the board publishes: its
  * blockers named by its facts, each found on `board` (one that is not is
  * neither named nor counted), and a parent's mark
- * from how its tasks stand. */
-export function taskRowViewOf(view: TaskView, board: HeldBoard, now: number, { query, lastMoves, shown }: RowContext): TaskRowView {
+ * from how its tasks stand. Only the heading or row actually drawn above
+ * this task can speak for its team. */
+export function taskRowViewOf(view: TaskView, board: HeldBoard, now: number, { query, lastMoves, shown }: RowContext, above: TaskView | null = null): TaskRowView {
   const task = view.head;
   const closed = !board.facts.open.includes(task.status);
-  const over = view.facts.epic === null ? undefined : taskByKey(board, view.facts.epic);
   return {
     id: task.id,
     teamId: task.teamId,
-    team: over && over.head.teamId === task.teamId && isShown(over, shown) ? null : teamSaidIn(shown, task.teamId),
+    team: above?.head.teamId === task.teamId ? null : teamSaidIn(shown, task.teamId),
     chip: epicChipOf(view.facts),
     title: task.title,
     status: task.status,

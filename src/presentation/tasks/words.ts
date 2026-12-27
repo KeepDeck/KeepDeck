@@ -74,15 +74,16 @@ export function shownName(name: string, person: string, team?: string): string {
   return name === person ? YOU : team === undefined ? name : `${name} · ${team}`;
 }
 
-/** A team as the person reads it: by its name, or by its id once the deck
- * has it no more. */
 export const NO_TEAM_LABEL = "No team";
 
+/** Name a real team by ID too when its name collides with another choice,
+ * including the unassigned option added after the deck's teams are named. */
 export function teamNameIn(teams: readonly { id: string; name: string }[], teamId: string | null): string {
   if (teamId === null) return NO_TEAM_LABEL;
   const name = teams.find((team) => team.id === teamId)?.name;
   if (name === undefined) return teamId;
-  return teams.some((team) => team.id !== teamId && team.name === name) ? `${name} (${teamId})` : name;
+  const ambiguous = name === NO_TEAM_LABEL || teams.some((team) => team.id !== teamId && team.name === name);
+  return ambiguous ? `${name} (${teamId})` : name;
 }
 
 /** Who made a change, as the person reads it: themselves as "you", a role

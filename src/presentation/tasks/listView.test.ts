@@ -4,6 +4,7 @@ import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import type { Match } from "../../ipc/generated/tasks/Match";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import type { HeldBoard } from "./boardView";
+import { boardOf, task } from "./madeBoard.test-support";
 import { LAST_LIFE, heldAt, teamAt } from "./published.test-support";
 import {
   LIST_HEAD_ESTIMATE_PX,
@@ -523,6 +524,16 @@ describe("the list of all teams", () => {
     expect(["task-9", "task-2"].map((key) => rowIn(items, key).line.team)).toEqual([null, null]);
     // A team's own list says it nowhere.
     expect(new Set(listed(API).flatMap((item) => (item.kind === "row" ? [item.line.team] : item.kind === "work" ? [item.team] : [])))).toEqual(new Set([null]));
+  });
+
+  it("labels a nested task against the work heading even when its immediate parent is in another status", () => {
+    const root = task(1, "in-progress");
+    const parent = task(2, "in-progress", { epic: "task-1" }, { teamId: "team-2" });
+    const child = task(3, "todo", { epic: "task-2" }, { teamId: "team-2" });
+    const tasks = [root, parent, child];
+    const items = listViewOf(tasks, boardOf(...tasks), BOTH, NOW, NOT_NARROWED, NOTHING, null);
+    expect(workIn(items, "work:todo:uid-1").team).toBe("api (team-1)");
+    expect(rowIn(items, "task-3").line.team).toBe("api (team-2)");
   });
 
   it("has a team's tasks in the order that team's own list has them", () => {

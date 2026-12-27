@@ -161,11 +161,14 @@ describe("the open task's row in the tree", () => {
     expect(said(itemsOf(tasks, { query: labelled, folds: ALL_OPEN, open: 1 }))).toEqual(["1 open now", "No parent 1 / 2", "2"]);
   });
 
-  it("has its team said only with no parent over it, in a list of several", () => {
+  it("names its team unless the visible parent already says it", () => {
     const both = [...API, { id: "team-2", name: "web" }];
     const teamOf = (over: Shown) => itemsOf(FIVE, { open: 2, shown: both, ...over }).flatMap((item) => (item.kind === "row" && item.mark !== null ? [item.line.team] : []));
     expect(teamOf({ folds: folded("uid-1") })).toEqual([null]);
     expect(teamOf({ top: 3 })).toEqual(["api"]);
+    const other = task(2, "todo", { epic: "task-1" }, { teamId: "team-2" });
+    const items = itemsOf([root(1), other], { open: 2, shown: both, folds: folded("uid-1") });
+    expect(items.find((item) => item.key === "task-2")).toMatchObject({ line: { team: "web" } });
   });
 
   it("is where the walk goes on from, over the lines of the closed", () => {

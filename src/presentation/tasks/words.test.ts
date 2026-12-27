@@ -12,6 +12,7 @@ import {
   priorityMark,
   priorityOptions,
   shownName,
+  teamNameIn,
   statusTone,
 } from "./words";
 import { present } from "@keepdeck/plugin-api/testing";
@@ -47,6 +48,12 @@ describe("the words over what the board publishes", () => {
     const { person } = publishedFacts();
     expect(shownName(person, person)).toBe("you");
     expect(shownName("impl-1", person)).toBe("impl-1");
+  });
+
+  it("distinguish a real team named No team from an unassigned task before building the palettes", () => {
+    const teams = [{ id: "team-2", name: "No team" }];
+    expect(teamNameIn(teams, "team-2")).toBe("No team (team-2)");
+    expect(teamNameIn(teams, null)).toBe("No team");
   });
 
   it("offer the priorities the board has, in its order", () => {
