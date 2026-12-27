@@ -239,6 +239,11 @@ async fn a_team_leaving_before_commit_cannot_release_work_but_the_other_writer_l
     assert_eq!(released.log[0].author_kind.as_deref(), Some("system"));
     assert_eq!(released.log[0].at, states.borrow().value.facts.observed_at);
     assert_eq!((stored.tasks[1].uid.as_str(), stored.tasks[1].author_team_id.as_deref()), ("uid-b", Some("team-2")));
+    let loaded = crate::infrastructure::board::wire::loaded(stored).unwrap();
+    let live = states.borrow();
+    let Stage::Ready(held) = &live.value.stage else { panic!("saved") };
+    assert_eq!(held.confirmed.landings["uid-a"].team_changes, [0]);
+    assert_eq!(loaded.landings, held.confirmed.landings, "departures remain visible to since after reload");
 }
 
 #[tokio::test(flavor = "multi_thread")]

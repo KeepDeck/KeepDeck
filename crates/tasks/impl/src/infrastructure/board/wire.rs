@@ -22,10 +22,18 @@ pub fn loaded(stored: StoredBoard) -> Result<LoadedBoard, LoadFault> {
     let next_id = u64::try_from(stored.next_id).map_err(|_| inconsistent(format!("the next key's number {}", stored.next_id)))?;
     let mut landings = BTreeMap::new();
     let mut tasks = Vec::with_capacity(stored.tasks.len());
-    for task in stored.tasks {
-        let landing = Landing { created: task.created_rev, rev: task.rev, comments: task.comment_revs.clone(), log: task.log_revs.clone() };
+    for mut task in stored.tasks {
+        let mut landing = Landing {
+            created: task.created_rev,
+            rev: task.rev,
+            comments: std::mem::take(&mut task.comment_revs),
+            log: std::mem::take(&mut task.log_revs),
+            team_changes: Vec::new(),
+        };
+        let task = domain_task(task).map_err(inconsistent)?;
+        landing.index_team_changes(&task, 0);
         landings.insert(task.uid.clone(), landing);
-        tasks.push(Arc::new(domain_task(task).map_err(inconsistent)?));
+        tasks.push(Arc::new(task));
     }
     let relations = stored.relations.into_iter().map(domain_relation).collect();
     let board = check::board(next_id, tasks, relations).map_err(inconsistent)?;

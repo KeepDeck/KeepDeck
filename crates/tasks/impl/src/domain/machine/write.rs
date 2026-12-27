@@ -438,14 +438,13 @@ pub(super) fn retry_due(held: &mut Held, id: &str) -> bool {
 fn land(held: &mut Held, flight: &Flight, store_rev: i64) {
     let landings: &mut BTreeMap<String, Landing> = &mut held.confirmed.landings;
     for write in &flight.change.tasks {
-        let was = landings.remove(&write.task.uid);
-        let (created, mut comments, mut log) = match was {
-            Some(was) => (was.created, was.comments, was.log),
-            None => (store_rev, Vec::new(), Vec::new()),
-        };
-        comments.extend(std::iter::repeat_n(store_rev, write.task.comments.len() - write.comments_from));
-        log.extend(std::iter::repeat_n(store_rev, write.task.log.len() - write.log_from));
-        landings.insert(write.task.uid.clone(), Landing { created, rev: store_rev, comments, log });
+        let landing = landings.entry(write.task.uid.clone()).or_insert_with(|| Landing {
+            created: store_rev, rev: store_rev, comments: Vec::new(), log: Vec::new(), team_changes: Vec::new(),
+        });
+        landing.rev = store_rev;
+        landing.comments.extend(std::iter::repeat_n(store_rev, write.task.comments.len() - write.comments_from));
+        landing.log.extend(std::iter::repeat_n(store_rev, write.task.log.len() - write.log_from));
+        landing.index_team_changes(&write.task, write.log_from);
     }
     for uid in &flight.change.removed {
         landings.remove(uid);

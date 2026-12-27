@@ -419,7 +419,7 @@ fn a_write_that_landed_is_what_the_store_confirms_and_its_callers_hear_it_saved(
     assert_eq!((held.saved, held.rev, held.unsaved.len(), held.waiting.len()), (1, 1, 0, 0));
     assert_eq!(held.confirmed.board, held.data);
     assert_eq!((held.confirmed.store_rev, held.confirmed.receipt.as_deref()), (8, Some("run-1/ws-1/1/1")));
-    assert_eq!(held.confirmed.landings["uid-task-1"], Landing { created: 8, rev: 8, comments: vec![], log: vec![8] });
+    assert_eq!(held.confirmed.landings["uid-task-1"], Landing { created: 8, rev: 8, comments: vec![], log: vec![8], team_changes: vec![] });
     assert!(held.flight.is_none());
     assert!(work(&state).into_iter().next().is_none(), "nothing is owed");
 }
@@ -434,7 +434,7 @@ fn what_is_taken_while_a_write_flies_goes_in_the_next_one_once_it_lands() {
     assert_eq!((next.id.as_str(), next.from, next.to), ("run-1/ws-1/1/2", 1, 2));
     let (state, effects) = wrote(&state, WriteOutcome::Applied { store_rev: 9 });
     assert_eq!(answers(&effects), [(AskId(2), 2, None)]);
-    assert_eq!(held(&state).confirmed.landings["uid-task-1"], Landing { created: 8, rev: 9, comments: vec![9], log: vec![8] });
+    assert_eq!(held(&state).confirmed.landings["uid-task-1"], Landing { created: 8, rev: 9, comments: vec![9], log: vec![8], team_changes: vec![] });
 }
 
 #[test]

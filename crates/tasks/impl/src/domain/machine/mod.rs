@@ -19,7 +19,7 @@ use ts_rs::TS;
 use super::board::Board;
 use super::create::NotCarried;
 use super::diff::BoardDiff;
-use super::model::Actor;
+use super::model::{Actor, LogField, Task, TaskField};
 
 pub use forget::{CommandId, Deleted, DropFault, Forgetting, Forgot};
 pub use intent::{AskedAct, BoardRefusal, Condition, LoadFault, Op, ReadFailure, Refusal, Touched};
@@ -109,6 +109,14 @@ pub struct Landing {
     pub rev: i64,
     pub comments: Vec<i64>,
     pub log: Vec<i64>,
+    /// Positions in the confirmed log, rebuilt on load and extended on commit.
+    pub team_changes: Vec<usize>,
+}
+
+impl Landing {
+    pub fn index_team_changes(&mut self, task: &Task, from: usize) {
+        self.team_changes.extend((from..task.log.len()).filter(|&i| task.log[i].field == LogField::Field(TaskField::Team)));
+    }
 }
 
 /// The board as the store confirmed it.

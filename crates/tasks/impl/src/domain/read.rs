@@ -22,7 +22,7 @@ use super::hold::{Hold, WaitingParent};
 use super::ladder::may_start;
 use super::log::LogChange;
 use super::machine::{Confirmed, Landing};
-use super::model::{Actor, LogField, Task, TaskBrief, TaskComment, TaskField, TaskKind, TaskLogEntry, TaskPriority, TaskStatus};
+use super::model::{Actor, LogField, Task, TaskBrief, TaskComment, TaskKind, TaskLogEntry, TaskPriority, TaskStatus};
 use super::moves::log_from;
 use super::offer::Offer;
 use super::refusal::TaskRefusal;
@@ -495,6 +495,15 @@ enum Boundary {
     At(i64),
 }
 
+impl Boundary {
+    fn includes(self, entry: &TaskLogEntry, rev: Option<i64>) -> bool {
+        match self {
+            Boundary::Rev(after) => rev.is_some_and(|rev| rev > after),
+            Boundary::At(at) => entry.at >= at,
+        }
+    }
+}
+
 impl Mark {
     fn resolve(&self, confirmed: &Confirmed, team: &str, scope: Scope) -> Result<Boundary, ReadRefusal> {
         match self {
@@ -568,10 +577,30 @@ pub fn changed_at(task: &Task) -> i64 {
 /// What changed on `task` after `mark`, or nothing when nothing did. A
 /// revision is read off where its parts landed in the store; with nothing
 /// known to have landed, nothing changed.
-fn change_since(task: &Task, mark: Boundary, landing: Option<&Landing>) -> Option<ChangedSince> {
+fn change_since(task: &Task, mark: Boundary, landing: Option<&Landing>, team: Option<&str>) -> Option<ChangedSince> {
+    if let Boundary::Rev(rev) = mark {
+        if landing?.rev <= rev {
+            return None;
+        }
+    }
+    // A task outside the team matters only if it entered or left its queue.
+    // Read just the indexed transfers before visiting its full log and thread.
+    let mut transitions = Vec::new();
+    if let Some(saved) = landing {
+        for &seq in &saved.team_changes {
+            let entry = &task.log[seq];
+            let Some(&rev) = saved.log.get(seq) else { continue };
+            if mark.includes(entry, Some(rev)) && team.is_none_or(|id| entry.was.as_deref() == Some(id) || entry.now.as_deref() == Some(id)) {
+                transitions.push(TeamTransition { seq, rev, from_team_id: entry.was.clone(), to_team_id: entry.now.clone() });
+            }
+        }
+    }
+    if team.is_some() && task.team_id.as_deref() != team && transitions.is_empty() {
+        return None;
+    }
     let (new, comments) = match mark {
         Boundary::Rev(rev) => {
-            let landing = landing.filter(|landing| landing.rev > rev)?;
+            let landing = landing?;
             (landing.created > rev, landing.comments.iter().filter(|at| **at > rev).count())
         }
         Boundary::At(at) => {
@@ -582,21 +611,13 @@ fn change_since(task: &Task, mark: Boundary, landing: Option<&Landing>) -> Optio
         }
     };
     let mut fields = Vec::new();
-    let mut transitions = Vec::new();
     for (seq, entry) in task.log.iter().enumerate() {
         let rev = landing.and_then(|landing| landing.log.get(seq)).copied();
-        let included = match mark {
-            Boundary::Rev(after) => rev.is_some_and(|rev| rev > after),
-            Boundary::At(at) => entry.at >= at,
-        };
-        if !included {
+        if !mark.includes(entry, rev) {
             continue;
         }
         if !fields.contains(&entry.field) {
             fields.push(entry.field);
-        }
-        if let (LogField::Field(TaskField::Team), Some(rev)) = (entry.field, rev) {
-            transitions.push(TeamTransition { seq, rev, from_team_id: entry.was.clone(), to_team_id: entry.now.clone() });
         }
     }
     Some(ChangedSince { new, comments, fields, transitions: (!transitions.is_empty()).then_some(transitions) })
@@ -609,18 +630,8 @@ pub fn since(confirmed: &Confirmed, actor: &Actor, team: &str, mark: &Mark, scop
     let mark = mark.resolve(confirmed, team, scope)?;
     let board = &confirmed.board;
     let in_scope = |task: &Arc<Task>| {
-        let mut changed = change_since(task, mark, confirmed.landings.get(&task.uid))?;
-        if scope == Scope::Team {
-            if let Some(transitions) = &mut changed.transitions {
-                transitions.retain(|step| step.from_team_id.as_deref() == Some(team) || step.to_team_id.as_deref() == Some(team));
-                if transitions.is_empty() {
-                    changed.transitions = None;
-                }
-            }
-            if task.team_id.as_deref() != Some(team) && changed.transitions.is_none() {
-                return None;
-            }
-        }
+        let landing = confirmed.landings.get(&task.uid);
+        let changed = change_since(task, mark, landing, (scope == Scope::Team).then_some(team))?;
         Some(Since { row: row(board, actor, task), changed })
     };
     Ok(board.tasks().iter().filter_map(in_scope).collect())
