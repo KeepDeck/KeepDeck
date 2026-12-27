@@ -28,11 +28,14 @@ import { memberDraft, type MemberAnswer, type IntentOutcome, type ResumeOutcome,
 import type { SessionHandle } from "../../domain/journal";
 import type { WorkspaceRef } from "../../domain/workspaceInstance";
 import type { Intent } from "../../ipc/generated/lifecycle/Intent";
+import type { RestartTarget } from "../../ipc/generated/lifecycle/RestartTarget";
+import type { StartPane } from "../../ipc/generated/lifecycle/StartPane";
 import type { Reply } from "../../ipc/generated/lifecycle/Reply";
 import type { DeckActions } from "../deckActions";
 import type { DeckStore } from "../deckStore";
 import { mintTeamId, mintWorkspaceId } from "../ids";
 import type { ContinuationPlans } from "../lifecycle/continuationPlans";
+import { sameFact } from "../lifecycle/startFacts";
 import { intentOutcomeOf } from "../lifecycle/outcome";
 import { log } from "../../ipc/log";
 import { intentOutcomeText } from "../../presentation/lifecycleWords";
@@ -42,12 +45,16 @@ import type {
   CreatePaneRequest,
   CreateTeamRequest,
   TranscriptLocatorPort,
+  WorktreeProbePort,
 } from ".";
 
 export interface LifecycleDoorsDeps {
   deck: DeckStore;
   actions: DeckActions;
   send(intent: Intent): Promise<Reply>;
+  restartTarget(paneId: string): RestartTarget | null;
+  startPane(paneId: string): StartPane | undefined;
+  probe: WorktreeProbePort;
   /** Settles once the machine has opened its barrier: an edit made before
    * that is told it then, instead of being refused and lost for the launch. */
   opened(): Promise<void>;
@@ -190,6 +197,23 @@ export function createLifecycleDoors(deps: LifecycleDoorsDeps): LifecycleDoors {
     });
   }
 
+  /** The machine owns eligibility. Its last published target can lag the
+   * page's current slot or plan inputs while an edit or probe is in flight. */
+  function restartFolder(wsId: string, paneId: string, target: RestartTarget, resume: boolean): string | IntentOutcome {
+    const pane = deps.startPane(paneId);
+    if (!pane || pane.workspace !== wsId) return GONE;
+    if (!pane.available) return { kind: "refused", refusal: { kind: "agentUnavailable" } };
+    if (!sameFact(target, deps.restartTarget(paneId)) ||
+        pane.instance !== target.instance || pane.input !== target.input ||
+        !sameFact(pane.slot, target.slot) || !sameFact(pane.conversation, target.conversation)) {
+      return { kind: "refused", refusal: { kind: "changed" } };
+    }
+    if (resume && (!target.canResume || !pane.supportsResume)) {
+      return { kind: "refused", refusal: { kind: "agentUnavailable" } };
+    }
+    return pane.cwd ?? { kind: "refused", refusal: { kind: "provisioning" } };
+  }
+
   /** Ask a pane back up — the one way every door does it: the machine's
    * wake, which resumes a suspended pane and marks any other one asked for,
    * and owes it a start. */
@@ -319,13 +343,27 @@ export function createLifecycleDoors(deps: LifecycleDoorsDeps): LifecycleDoors {
       if (!ws) return GONE;
       return ask({ kind: "removeUnheld", workspace: ws.id, path: request.path, tag: request.keepHeadAs ?? null, discard: request.discardDirty });
     },
-    async restart(wsId, paneId, mode) {
-      const pane = findPane(workspaces(), wsId, paneId);
-      if (!pane) return GONE;
-      // A fresh start forgets the conversation, a resume keeps it — both
-      // the machine's: it clears the conversation as its own step, once the
-      // old process is over, and brings the pane up again.
-      return ask({ kind: "restart", workspace: wsId, pane: paneId, mode });
+    async restart(wsId, paneId, mode, target = deps.restartTarget(paneId)) {
+      if (!findPane(workspaces(), wsId, paneId)) return GONE;
+      if (!target) {
+        const available = deps.startPane(paneId)?.available;
+        return { kind: "refused", refusal: { kind: available === false ? "agentUnavailable" : "busy" } };
+      }
+      await edits;
+      const folder = () => restartFolder(wsId, paneId, target, mode === "resume");
+      const cwd = folder();
+      if (typeof cwd !== "string") return cwd;
+      let exists: boolean;
+      try {
+        ({ exists } = await deps.probe(cwd));
+      } catch {
+        return { kind: "refused", refusal: { kind: "provisioning" } };
+      }
+      const current = folder();
+      if (typeof current !== "string") return current;
+      if (current !== cwd) return { kind: "refused", refusal: { kind: "changed" } };
+      if (!exists) return { kind: "refused", refusal: { kind: "provisioning" } };
+      return send({ kind: "restart", workspace: wsId, pane: paneId, mode, target });
     },
     resumeSession: (wsId, record, opts) => continueSession(wsId, record, "resume", opts),
     forkSession: (wsId, record, opts) => continueSession(wsId, record, "fork", opts),

@@ -9,6 +9,7 @@ import type { CommandId } from "../../ipc/generated/lifecycle/CommandId";
 import type { Intent } from "../../ipc/generated/lifecycle/Intent";
 import type { Reply } from "../../ipc/generated/lifecycle/Reply";
 import type { PaneActions } from "../../ipc/generated/lifecycle/PaneActions";
+import type { RestartTarget } from "../../ipc/generated/lifecycle/RestartTarget";
 import type { RunId } from "../../ipc/generated/lifecycle/RunId";
 import type { Snapshot } from "../../ipc/generated/lifecycle/Snapshot";
 import type { DeckStore } from "../deckStore";
@@ -73,10 +74,11 @@ export interface AgentOrchestrator {
   /** Remove a checkout of the workspace's repository nobody holds — one
    * operation of the machine, which refuses one held by now. */
   removeUnheld(workspace: WorkspaceRef, request: UnheldRemovalRequest): Promise<IntentOutcome>;
-  /** Restart a pane's agent: the machine stops its exact session and
-   * launches it again — on its recorded session, or fresh. */
+  /** Wake an exited agent through the same command as the Start button. */
   start(wsId: string, paneId: string): Promise<IntentOutcome>;
-  restart(wsId: string, paneId: string, mode: AgentRestartMode): Promise<IntentOutcome>;
+  /** A UI action names the projection it showed. A direct request takes
+   * the projection at the instant of the call. */
+  restart(wsId: string, paneId: string, mode: AgentRestartMode, target?: RestartTarget | null): Promise<IntentOutcome>;
   /** A pane's process ended with `code`: whether the machine takes its end
    * up — a resume its agent rejected, retried once or offered as a choice —
    * for a launch it opened. Decided in the order the ends came, so whoever

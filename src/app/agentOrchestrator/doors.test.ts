@@ -3,6 +3,8 @@ import type { Pane, Workspace } from "../../domain/deck";
 import { deckState, team, teamedWorkspace } from "../../domain/deck/reducer.testSupport";
 import type { SessionHandle } from "../../domain/journal";
 import type { Intent } from "../../ipc/generated/lifecycle/Intent";
+import type { RestartTarget } from "../../ipc/generated/lifecycle/RestartTarget";
+import type { StartPane } from "../../ipc/generated/lifecycle/StartPane";
 import type { Reply } from "../../ipc/generated/lifecycle/Reply";
 import { createDeckActions } from "../deckActions";
 import { createDeckStore } from "../deckStore";
@@ -33,7 +35,21 @@ function doors(ws: Workspace = deck(), take: string[] = []) {
   const send = vi.fn(async (_intent: Intent): Promise<Reply> => ACCEPTED);
   const askedBack = vi.fn<(paneIds: readonly string[]) => void>();
   const continuations = { expect: vi.fn() };
+  const pane: StartPane = {
+    workspace: ws.id, instance: ws.instance, agent: "claude", team: "team-1", remote: false,
+    available: true, supportsResume: true, cwd: "/tmp", idle: { kind: "ready" },
+    conversation: { agent: "claude", session: "s-1" }, bound: true, input: 2, sizeEpoch: 0,
+    plan: null, slot: { kind: "live", open: { op: 3, index: 0 }, session: 11 },
+  };
+  const target: RestartTarget = {
+    instance: pane.instance, run: 3, input: pane.input, slot: pane.slot, conversation: pane.conversation, canResume: true,
+  };
+  const projected = vi.fn<() => RestartTarget | null>(() => target);
+  const probe = vi.fn(async (_dir: string) => ({ exists: true }));
   const lifecycle = createLifecycleDoors({
+    restartTarget: projected,
+    startPane: () => pane,
+    probe,
     deck: store,
     actions: createDeckActions(store),
     send,
@@ -51,7 +67,7 @@ function doors(ws: Workspace = deck(), take: string[] = []) {
     const intent = send.mock.lastCall?.[0];
     return intent?.kind === "continue" || intent?.kind === "seat" ? landingOf(intent.member) : undefined;
   };
-  return { store, lifecycle, send, askedBack, landingAsked, continuations };
+  return { store, lifecycle, send, askedBack, landingAsked, continuations, pane, projected, target, probe };
 }
 
 describe("one intent for a team", () => {
@@ -154,11 +170,67 @@ describe("a stopped pane asked back", () => {
 
   it("restarts by the machine alone: the conversation is the machine's to clear, never written at the door", async () => {
     for (const mode of ["fresh", "resume"] as const) {
-      const { store, lifecycle, send } = doors();
+      const { store, lifecycle, send, target } = doors();
       const before = store.getSnapshot();
       expect((await lifecycle.restart("ws-1", "pane-1", mode)).kind).toBe("accepted");
-      expect(send.mock.calls.map(([intent]) => intent)).toEqual([{ kind: "restart", workspace: "ws-1", pane: "pane-1", mode }]);
+      expect(send.mock.calls.map(([intent]) => intent)).toEqual([{ kind: "restart", workspace: "ws-1", pane: "pane-1", mode, target }]);
       expect(store.getSnapshot()).toBe(before);
     }
+  });
+});
+
+describe("the observed restart target", () => {
+  it("does not retarget a request while workspace edits settle or take a stale menu action", async () => {
+    const { lifecycle, projected, target, send, probe } = doors();
+    const pending = lifecycle.restart("ws-1", "pane-1", "resume");
+    projected.mockReturnValue({ ...target, run: target.run + 1 });
+    expect(await pending).toMatchObject({ kind: "refused", refusal: { kind: "changed" } });
+    expect(await lifecycle.restart("ws-1", "pane-1", "fresh", target)).toMatchObject({ kind: "refused" });
+    expect(probe).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it.each(["open", "session", "input", "instance", "conversation", "target"])(
+    "refuses before stopping when the %s changed inside the directory probe", async (change) => {
+      const { lifecycle, pane, projected, target, probe, send } = doors();
+      probe.mockImplementationOnce(async () => {
+        switch (change) {
+          case "open": pane.slot = { kind: "live", session: 11, open: { op: 5, index: 0 } }; break;
+          case "session": pane.slot = { kind: "live", session: 12, open: { op: 3, index: 0 } }; break;
+          case "input": pane.input++; break;
+          case "instance": pane.instance = "replacement"; break;
+          case "conversation": pane.conversation = { agent: "claude", session: "s-2" }; break;
+          case "target": projected.mockReturnValue(null); break;
+        }
+        return { exists: true };
+      });
+      expect(await lifecycle.restart("ws-1", "pane-1", "fresh", target))
+        .toEqual({ kind: "refused", refusal: { kind: "changed" } });
+      expect(probe).toHaveBeenCalledWith("/tmp");
+      expect(send).not.toHaveBeenCalled();
+    },
+  );
+
+  it("refuses a missing or unreadable folder without asking to stop", async () => {
+    const { lifecycle, probe, send } = doors();
+    probe.mockResolvedValueOnce({ exists: false }).mockRejectedValueOnce(new Error("offline"));
+    for (const mode of ["resume", "fresh"] as const) {
+      expect(await lifecycle.restart("ws-1", "pane-1", mode))
+        .toEqual({ kind: "refused", refusal: { kind: "provisioning" } });
+    }
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("allows explicit fresh from an exit even without resume support and never falls back to it", async () => {
+    const { lifecycle, pane, projected, target, send } = doors();
+    pane.supportsResume = false;
+    pane.slot = { kind: "exited", open: { op: 3, index: 0 }, session: 11 };
+    const exited = { ...target, slot: pane.slot, canResume: false };
+    projected.mockReturnValue(exited);
+    expect(await lifecycle.restart("ws-1", "pane-1", "resume")).toEqual({
+      kind: "refused", refusal: { kind: "agentUnavailable" },
+    });
+    expect(await lifecycle.restart("ws-1", "pane-1", "fresh", exited)).toMatchObject({ kind: "accepted" });
+    expect(send).toHaveBeenCalledExactlyOnceWith({ kind: "restart", workspace: "ws-1", pane: "pane-1", mode: "fresh", target: exited });
   });
 });
