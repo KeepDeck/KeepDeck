@@ -461,6 +461,9 @@ export async function buildPlan(
       `${entry.id}: plan command "${output.command}" is not exec-covered by ${pluginId}`,
     );
     if (owner.source === "external") {
+      // Bare arguments cannot reopen a conversation. Reject before
+      // installing a plan that would silently start a different one.
+      if (variant.kind === "resume") throw new Error("resume-command-refused");
       unconnected = { cause: "command-refused", pluginId, command: output.command ?? "$SHELL" };
       const floor = await bareFloor(entry, base);
       output.command = entry.detect.bin;

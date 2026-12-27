@@ -491,7 +491,7 @@ describe("building one plan through the agent hook", () => {
     });
   };
 
-  it("a clamped launch is the bare one: it carries the declared floor, on spawn and resume", async () => {
+  it("uses the bare floor only for spawn and rejects a resume that would lose its session id", async () => {
     // The clamp starts the agent's own binary without the plugin's plan —
     // exactly the bare fallback — so it carries the same floor, asked with
     // the same input, rather than a second rule of its own.
@@ -506,21 +506,11 @@ describe("building one plan through the agent hook", () => {
     expect(h.seen["pane-1"].command).toBe("claude");
     expect(h.seen["pane-1"].args).toEqual(["--floor"]);
 
-    expect(
-      await buildResumeSpec(
-        plugins,
-        "claude",
-        { paneId: "pane-9", workspace: W1, cwd: "/repo" },
-        ctx,
-        "old-id",
-        "restore",
-      ),
-    ).toBe(true);
-    const resume = peekPaneSpawnSpec("pane-9");
-    expect(resume?.command).toBe("claude");
-    // The distrusted plan's own arguments go, the session id with them.
-    expect(resume?.args).toEqual(["--floor"]);
-    expect(asked).toEqual(["9.9.9", "9.9.9"]);
+    await expect(
+      buildResumeSpec(plugins, "claude", { paneId: "pane-9", workspace: W1, cwd: "/repo" }, ctx, "old-id", "restore"),
+    ).rejects.toThrow("resume-command-refused");
+    expect(peekPaneSpawnSpec("pane-9")).toBeUndefined();
+    expect(asked).toEqual(["9.9.9"]);
   });
 
   it("a floor that throws leaves a clamped launch with no arguments, and the pane", async () => {
