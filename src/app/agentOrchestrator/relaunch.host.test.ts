@@ -40,15 +40,22 @@ describe("the app launched again on the same home", () => {
     return launches[launches.length - 1];
   };
 
-  for (const how of ["quit", "crash"] as const) {
-    it(`after a ${how}, the agent waits for Resume and returns to its own conversation`, async () => {
+  for (const [how, paused] of [["quit", false], ["crash", false], ["crash", true]] as const) {
+    it(`after a ${how}${paused ? " during suspension" : ""}, the agent waits for Resume and returns to its own conversation`, async () => {
       const first = await open();
-      const { paneId, session } = await first.agentUp();
+      const { ws, paneId, session } = await first.agentUp();
+      if (paused) {
+        expect(await first.runtime.orchestrator.suspend(ws.id, paneId)).toEqual({ kind: "suspending" });
+        await host().until("the pause is settled", () =>
+          first.phase(paneId) === "suspended" && first.settled() && first.slot(paneId) === "none", 15_000);
+        await first.deckSaved();
+      }
       // A crash takes what was not yet saved with it: the conversation is
       // the deck's once the deck on disk names it.
       await host().until("its conversation is on disk", () => readFileSync(join(host().home, "deck.json"), "utf8").includes(session));
       const d = await again(how);
       await host().until("the restored agent is parked", () => d.decided() && d.cause(paneId) === "parked", 15_000);
+      expect(d.pane(paneId).idle).toEqual({ reason: "parked" });
       expect(d.launches(paneId)).toHaveLength(1);
       expect(d.pane(paneId).session?.id).toBe(session);
       await d.resumeParked(paneId);
