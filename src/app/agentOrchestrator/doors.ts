@@ -71,6 +71,7 @@ export type LifecycleDoors = Pick<
   | "createTeam"
   | "createWorkspace"
   | "retryProvisioning"
+  | "stop"
   | "suspend"
   | "suspendTeam"
   | "close"
@@ -252,6 +253,11 @@ export function createLifecycleDoors(deps: LifecycleDoorsDeps): LifecycleDoors {
     },
     retryProvisioning: (wsId, teamId) => ask({ kind: "retry", workspace: wsId, team: teamId }),
     /** The machine rechecks its offer when it takes the intent. */
+    async stop(ref, paneId) {
+      const ws = lifetime(ref);
+      if (!ws?.panes.some((pane) => pane.id === paneId)) return GONE;
+      return ask({ kind: "stop", workspace: ws.id, instance: ws.instance, pane: paneId });
+    },
     async suspend(wsId, paneId) {
       const ws = findWorkspace(workspaces(), wsId);
       const pane = ws?.panes.find((candidate) => candidate.id === paneId);

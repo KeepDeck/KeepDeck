@@ -645,6 +645,22 @@ describe("the agents' lifecycle commands, on the host", () => {
     expect(d.intents().filter((intent) => intent.kind === "controlTeam")).toHaveLength(2);
   });
 
+  it("agent.stop parks in place and the next start resumes the recorded conversation", async () => {
+    const d = await open();
+    const { ws, paneId, session } = await d.agentUp();
+    const ask = await driver(d);
+    const target = { workspace: ws.id, agent: paneId };
+    answered(await ask("agent.stop", target));
+    await until(`${paneId} stopped`, () => d.pane(paneId).idle?.reason === "parked" && d.settled() && d.slot(paneId) === "none");
+    expect(d.phase(paneId)).not.toBe("suspended");
+    expect(d.pane(paneId).session?.id).toBe(session);
+    expect(refused(await ask("agent.stop", target))).toContain("cannot be stopped");
+    expect(d.launches(paneId)).toHaveLength(1);
+    answered(await ask("agent.resume", target));
+    await until(`${paneId} back`, () => d.slot(paneId) === "live" && d.launches(paneId).length === 2);
+    expect(await d.upAndBound(paneId)).toBe(session);
+  });
+
   it("agent.suspend stops the agent and keeps its pane; agent.resume brings the same conversation back", async () => {
     const d = await open();
     const { ws, paneId, session } = await d.agentUp();

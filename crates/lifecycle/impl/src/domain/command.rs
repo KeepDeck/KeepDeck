@@ -154,6 +154,8 @@ pub enum Cmd {
     /// owed, which a next launch tries again and settles again.
     SettleArchive { workspace: WorkspaceId, disarm_owed: bool },
     ClearArchived { workspace: WorkspaceId },
+    /// An explicit stop keeps the pane and its conversation in place.
+    MarkStopped { workspace: WorkspaceId, instance: String, pane: PaneId },
     /// `put_back`: a pane whose wake failed, put back down as it was — the
     /// date it was suspended at kept, its place among the chips unmoved.
     MarkSuspended {
@@ -298,6 +300,7 @@ impl Cmd {
             | Cmd::MarkArchived { .. }
             | Cmd::SettleArchive { .. }
             | Cmd::ClearArchived { .. }
+            | Cmd::MarkStopped { .. }
             | Cmd::MarkSuspended { .. }
             | Cmd::ClearSuspended { .. }
             | Cmd::SetWake { .. } => Owner::Deck,

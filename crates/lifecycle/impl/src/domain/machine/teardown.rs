@@ -79,6 +79,8 @@ pub struct Teardown {
     #[serde(default)]
     pub restart_mode: RestartMode,
     #[serde(default)]
+    pub stop_instance: Option<String>,
+    #[serde(default)]
     pub assignment: Option<model::Assignment>,
     /// A suspend the machine made of a pane whose wake failed: put back down
     /// as it was, its start's hold kept.
@@ -106,6 +108,7 @@ impl Teardown {
             waited: Waited::default(),
             restored: false,
             restart_mode: RestartMode::default(),
+            stop_instance: None,
             assignment: None,
             put_back: false,
         }
@@ -150,7 +153,7 @@ impl Teardown {
             model::Teardown::Disband => {
                 self.panes = self.teams.iter().flat_map(|team| world.members(team)).collect();
             }
-            model::Teardown::CloseAgent | model::Teardown::Restart | model::Teardown::Suspend => {}
+            model::Teardown::CloseAgent | model::Teardown::Restart | model::Teardown::Stop | model::Teardown::Suspend => {}
         }
     }
 
@@ -176,7 +179,7 @@ impl Teardown {
             return None;
         }
         match self.kind {
-            model::Teardown::Restart | model::Teardown::Suspend => None,
+            model::Teardown::Restart | model::Teardown::Stop | model::Teardown::Suspend => None,
             model::Teardown::Archive => Some(Work::Archive { panes: self.panes.clone() }),
             model::Teardown::CloseAgent | model::Teardown::Disband | model::Teardown::CloseWorkspace => Some(Work::Close {
                 target: self.target.clone(),
@@ -190,7 +193,7 @@ impl Teardown {
     }
 
     fn journals(&self) -> bool {
-        !matches!(self.kind, model::Teardown::Restart | model::Teardown::Suspend)
+        !matches!(self.kind, model::Teardown::Restart | model::Teardown::Stop | model::Teardown::Suspend)
     }
 }
 
@@ -400,7 +403,7 @@ fn accepted(state: &mut State, id: OpId, fx: &mut Fx) {
             state.forgotten.panes.extend(panes.iter().copied());
         }
         model::Teardown::CloseAgent => state.forgotten.panes.extend(panes.iter().copied()),
-        model::Teardown::Archive | model::Teardown::Restart | model::Teardown::Suspend => {}
+        model::Teardown::Archive | model::Teardown::Restart | model::Teardown::Stop | model::Teardown::Suspend => {}
     }
     super::start::stopping(state, &panes);
     begin_retiring(state, id);
@@ -466,6 +469,10 @@ fn begin_stopping(state: &mut State, id: OpId) {
             let marks = if teardown.restored { ArchiveMarks::default() } else { archive_marks(&state.world, &workspace) };
             vec![Cmd::MarkArchived { workspace: workspace.clone(), panes: marks.suspend, park: marks.park }]
         }
+        Rows::MarkStopped => {
+            let instance = teardown.stop_instance.as_ref().expect("Stop has a workspace instance");
+            panes.iter().map(|&pane| Cmd::MarkStopped { workspace: workspace.clone(), instance: instance.clone(), pane }).collect()
+        }
         Rows::MarkSuspended => panes.iter().map(|&pane| Cmd::MarkSuspended { workspace: workspace.clone(), pane, put_back: teardown.put_back }).collect(),
         Rows::Keep => Vec::new(),
     };
@@ -504,7 +511,18 @@ fn stopped(state: &State, id: OpId) -> bool {
     let creations = !state.ops.iter().any(|(&other, op)| other != id && super::create::still_creating_for(op, &teardown.teams));
     let joined = teardown.joined.iter().all(|child| joined_done(state, *child));
     let forks = !teardown.ends_forks() || !super::create::fork_alive_over(state, id, &teardown.panes);
-    sessions && boundary && leases && creations && joined && forks
+    // A receipt may outrun the page facts. A Ready pane with an empty
+    // slot would otherwise start itself again when the capture is released.
+    let parked = teardown.kind != model::Teardown::Stop || op.sent.iter().rev().find_map(|sent| {
+        let Cmd::MarkStopped { workspace, instance, pane } = &sent.cmd else { return None };
+        let written = sent.outcome.as_ref().and_then(|outcome| outcome.revision());
+        Some(state.starts.facts.as_ref().is_some_and(|facts| {
+            written.is_some_and(|revision| facts.deck_rev >= revision) && facts.panes.get(pane).is_some_and(|fact| {
+                &fact.workspace == workspace && &fact.instance == instance && fact.idle == model::StartIdle::Parked
+            })
+        }))
+    }).unwrap_or(false);
+    sessions && boundary && leases && creations && joined && forks && parked
 }
 
 /// A joined operation is done enough once its sessions are stopped and its
@@ -819,7 +837,7 @@ fn apply_world(state: &mut State, id: OpId) {
                 }
             }
         }
-        Rows::Keep => {}
+        Rows::MarkStopped | Rows::Keep => {}
     }
 }
 

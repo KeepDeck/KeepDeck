@@ -16,6 +16,7 @@ const refusals: Refusal[] = [
   { kind: "archived" },
   { kind: "alreadyUp" },
   { kind: "restartRequired" },
+  { kind: "cannotStop" },
   { kind: "cannotSuspend" },
   { kind: "agentUnavailable" },
   { kind: "provisioning" },

@@ -510,6 +510,14 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, fx: &mut Fx) {
             teardown.restart_mode = mode;
             pause(state, ask, workspace, pane, teardown, fx)
         }
+        Intent::Stop { workspace, instance, pane } => {
+            if !state.starts.facts.as_ref().and_then(|facts| facts.panes.get(&pane)).is_some_and(|fact| fact.instance == instance && fact.workspace == workspace) {
+                return refuse(fx, ask, Refusal::NotFound);
+            }
+            let mut teardown = Teardown::of_pane(model::Teardown::Stop, pane);
+            teardown.stop_instance = Some(instance);
+            pause(state, ask, workspace, pane, teardown, fx)
+        }
         Intent::Suspend { workspace, pane } => pause(state, ask, workspace, pane, Teardown::of_pane(model::Teardown::Suspend, pane), fx),
         Intent::Resume { workspace, pane } => {
             if let Some(refusal) = pane_refusal(state, &workspace, pane).or_else(|| process_block(state, pane)).or_else(|| (!suspended(state, pane)).then_some(Refusal::NotFound)) {
@@ -687,25 +695,39 @@ pub(super) fn wake_moved(state: &mut State, workspace: &WorkspaceId, relocate: &
 /// separate preview because it also offers disband for the last member.
 pub(super) fn pane_actions(state: &State, pane: PaneId, status: start::AgentLifecycle) -> start::PaneActions {
     let owner = state.world.panes.get(&pane).filter(|row| state.open() && state.world.workspaces.contains_key(&row.workspace));
+    let block = match owner {
+        Some(_) => suspend_block(state, pane, Some(status)),
+        None => Some(start::SuspendBlock::Busy),
+    };
     start::PaneActions {
         can_wake: owner.is_some_and(|row| wake_blocked(state, &row.workspace, pane).is_none()),
         can_restart: owner.is_some_and(|row| pause_refusal(state, &row.workspace, pane, model::Teardown::Restart).is_none()),
-        suspend_block: match owner {
-            Some(_) => suspend_block(state, pane, Some(status)),
-            None => Some(start::SuspendBlock::Busy),
-        },
+        can_stop: stop_allowed(status, block) && owner.is_some_and(|row| {
+            state.starts.facts.as_ref().and_then(|facts| facts.panes.get(&pane)).is_some_and(|fact| fact.workspace == row.workspace)
+        }),
+        suspend_block: block,
     }
 }
 
-/// A restart or a suspend: the pane's exact session stopped quickly, its
+// Stop shares Suspend's process checks, but cannot take a relocation
+// that has not yet reached Starting.
+fn stop_allowed(status: start::AgentLifecycle, block: Option<start::SuspendBlock>) -> bool {
+    block.is_none() && matches!(status, start::AgentLifecycle::Starting | start::AgentLifecycle::Running)
+}
+
+/// A stop, restart or suspend: the pane's exact session stopped quickly, its
 /// launch state retired; a suspend also marks the pane.
 fn pause(state: &mut State, ask: AskId, workspace: WorkspaceId, pane: PaneId, teardown: Teardown, fx: &mut Fx) {
     let refusal = pause_refusal(state, &workspace, pane, teardown.kind).or_else(|| {
-        if teardown.kind != model::Teardown::Suspend {
+        if !matches!(teardown.kind, model::Teardown::Suspend | model::Teardown::Stop) {
             return None;
         }
         let status = start::status(state, pane, start::decide(state, pane).cause);
-        suspend_block(state, pane, status).map(|why| match why {
+        let block = suspend_block(state, pane, status);
+        if teardown.kind == model::Teardown::Stop {
+            return (!status.is_some_and(|status| stop_allowed(status, block))).then_some(Refusal::CannotStop);
+        }
+        block.map(|why| match why {
             start::SuspendBlock::Provisioning => Refusal::Provisioning,
             start::SuspendBlock::InFlight | start::SuspendBlock::Busy => Refusal::Busy,
             start::SuspendBlock::Remote | start::SuspendBlock::Stopped => Refusal::CannotSuspend,

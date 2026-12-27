@@ -1,8 +1,8 @@
-import type { CommandRegistry, CommandSource } from "../../domain/commands";
+import type { ArgSpec, CommandRegistry, CommandSource } from "../../domain/commands";
 import { paneDisplayTitle, teamOfPane } from "../../domain/deck";
 import { commandAsker } from "../asker";
 import { typeIntoPane } from "../typeIntoPane";
-import { refusalText } from "../../presentation/lifecycleWords";
+import { agentIntentOutcomeText, refusalText } from "../../presentation/lifecycleWords";
 import { resumeOutcomeText } from "../../presentation/resumeWords";
 import { personAsked } from "../../presentation/stage/landing";
 import { suspendResultText } from "../../presentation/suspendWords";
@@ -17,7 +17,7 @@ import { targetPane, targetWorkspace } from "./targets";
  */
 export function registerPaneCommands(
   registry: CommandRegistry,
-  deps: Pick<CoreCommandDeps, "deck" | "agents" | "showPane" | "revealPane" | "requestCloseAgent" | "suspendAgent" | "resumeAgent" | "reachOf">,
+  deps: Pick<CoreCommandDeps, "deck" | "agents" | "showPane" | "revealPane" | "requestCloseAgent" | "stopAgent" | "suspendAgent" | "resumeAgent" | "reachOf">,
 ): (() => void)[] {
   /** A pane brought in front of the person as its caller asks: the
    * person's call — through a plugin, the voice — shows it, as a tray chip
@@ -27,6 +27,18 @@ export function registerPaneCommands(
     const shown = personAsked(commandAsker(source, deps.deck().workspaces)?.kind);
     (shown ? deps.showPane : deps.revealPane)(wsId, paneId);
   };
+  const paneArgs: ArgSpec[] = [
+    {
+      name: "agent",
+      type: "string",
+      description: "Agent pane title, name, or id; the selected one when omitted",
+    },
+    {
+      name: "workspace",
+      type: "string",
+      description: "Workspace name or id; the active one when omitted",
+    },
+  ];
   return [
     registry.register({
       id: "pane.target",
@@ -75,18 +87,7 @@ export function registerPaneCommands(
     registry.register({
       id: "agent.close",
       title: "Close an agent pane (opens the confirm dialog)",
-      args: [
-        {
-          name: "agent",
-          type: "string",
-          description: "Agent pane title, name, or id; the selected one when omitted",
-        },
-        {
-          name: "workspace",
-          type: "string",
-          description: "Workspace name or id; the active one when omitted",
-        },
-      ],
+      args: paneArgs,
       run: (args) => {
         const deck = deps.deck();
         const agents = deps.agents();
@@ -98,20 +99,24 @@ export function registerPaneCommands(
       },
     }),
     registry.register({
+      id: "agent.stop",
+      title: "Stop an agent in place and keep its conversation",
+      args: paneArgs,
+      run: async (args) => {
+        const deck = deps.deck();
+        const agents = deps.agents();
+        const ws = targetWorkspace(deck, str(args, "workspace"));
+        const pane = targetPane(deck, agents, ws, str(args, "agent"));
+        const label = paneDisplayTitle(pane, ws.panes.indexOf(pane), agents);
+        const refused = agentIntentOutcomeText(await deps.stopAgent(ws, pane.id), label);
+        if (refused !== null) throw new Error(refused);
+        return { workspaceId: ws.id, paneId: pane.id };
+      },
+    }),
+    registry.register({
       id: "agent.suspend",
       title: "Suspend an agent pane (stops it, keeps the pane)",
-      args: [
-        {
-          name: "agent",
-          type: "string",
-          description: "Agent pane title, name, or id; the selected one when omitted",
-        },
-        {
-          name: "workspace",
-          type: "string",
-          description: "Workspace name or id; the active one when omitted",
-        },
-      ],
+      args: paneArgs,
       // Not destructive, and so not behind the confirm dialog `agent.close`
       // uses: the pane, its worktree and its session all survive, and the
       // agent comes back with a resume.
@@ -132,18 +137,7 @@ export function registerPaneCommands(
     registry.register({
       id: "agent.resume",
       title: "Resume a stopped agent pane",
-      args: [
-        {
-          name: "agent",
-          type: "string",
-          description: "Agent pane title, name, or id; the selected one when omitted",
-        },
-        {
-          name: "workspace",
-          type: "string",
-          description: "Workspace name or id; the active one when omitted",
-        },
-      ],
+      args: paneArgs,
       // The inverse of `agent.suspend`. Without it an automation that parks an
       // agent has stranded it: nothing it can address brings the pane back.
       run: async (args) => {

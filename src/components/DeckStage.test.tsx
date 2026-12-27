@@ -329,7 +329,7 @@ describe("DeckStage — exited agents across layouts", () => {
   it("withdraws restart when the machine blocks it or has no decision yet", () => {
     render();
     expect(paneProps("pane-1").onRestart).toBeDefined();
-    render({ paneActions: { "pane-1": { canWake: false, canRestart: false, suspendBlock: "busy" } } });
+    render({ paneActions: { "pane-1": { canWake: false, canStop: false, canRestart: false, suspendBlock: "busy" } } });
     expect(paneProps("pane-1").onRestart).toBeUndefined();
     expect(paneProps("pane-2").onRestart).toBeUndefined();
   });

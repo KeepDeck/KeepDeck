@@ -445,7 +445,7 @@ export function deckReducer(state: DeckState, action: DeckAction): DeckState {
     case "parkPane":
       return withWorkspaces(
         state,
-        parkPane(state.workspaces, action.wsId, action.paneId),
+        parkPane(state.workspaces, action.wsId, action.paneId, action.reason),
       );
     case "resetPaneSession":
       return withWorkspaces(

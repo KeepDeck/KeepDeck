@@ -164,6 +164,7 @@ export interface AgentPaneProps {
   minimize: MinimizeRefusal | null;
   /** Minimize this agent out of the grid. The session keeps running — the
    * pane stays mounted, hidden, until it is shown again. */
+  onStop?(): void;
   onMinimize(): void;
   /** On loan to the maximize the stage shows (`onShownLoan`): shown into
    * it with its reason kept — its header offers Keep on the stage. */
@@ -251,6 +252,7 @@ export function AgentPane({
   onGrab,
   onToggleFocus,
   minimize,
+  onStop,
   onMinimize,
   keep,
   onKeep,
@@ -406,6 +408,7 @@ export function AgentPane({
         minimize={minimize}
         keep={keep}
         onRename={onRename}
+        onStop={onStop}
         onMinimize={onMinimize}
         onKeep={onKeep}
         onToggleFocus={onToggleFocus}

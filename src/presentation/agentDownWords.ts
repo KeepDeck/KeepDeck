@@ -12,6 +12,7 @@ export const AGENT_DOWN_WORDS: Record<AgentDown, string> = {
   exited: "has exited",
   unconfirmed: "has an unconfirmed process status",
   "failed-to-start": "could not be started",
+  stopping: "is stopping",
   suspending: "is being suspended",
   closing: "is being closed",
 };
@@ -43,6 +44,8 @@ export function unreachableText(to: string, why: AgentDown): string {
         return "ask your user to restart it";
       case "failed-to-start":
         return "ask your user to retry it";
+      case "stopping":
+        return "ask your user to start it once it has stopped";
       case "suspending":
         return "ask your user to resume it once it has stopped";
       case "closing":

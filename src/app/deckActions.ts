@@ -183,8 +183,8 @@ function buildDeckActions(store: DeckStore) {
       dispatch({ type: "requestPanesWake", wsId, paneIds }),
     failPaneWake: (wsId: string, paneId: string) =>
       dispatch({ type: "failPaneWake", wsId, paneId }),
-    parkPane: (wsId: string, paneId: string) =>
-      dispatch({ type: "parkPane", wsId, paneId }),
+    parkPane: (wsId: string, paneId: string, reason: "stop" | "restore") =>
+      dispatch({ type: "parkPane", wsId, paneId, reason }),
     resetPaneSession: (wsId: string, paneId: string) =>
       dispatch({ type: "resetPaneSession", wsId, paneId }),
     setPaneSession: (

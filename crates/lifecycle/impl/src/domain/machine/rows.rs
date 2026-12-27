@@ -10,7 +10,7 @@ use keepdeck_fsm::Owed;
 /// and a failed wake's put-back have their own refusal paths.
 pub(super) fn row_write(cmd: &Cmd) -> bool {
     matches!(cmd, Cmd::RemovePane { .. } | Cmd::RemoveTeam { .. } | Cmd::RemoveWorkspace { .. }
-        | Cmd::MarkArchived { .. } | Cmd::MarkSuspended { put_back: false, .. } | Cmd::SettleArchive { .. })
+        | Cmd::MarkArchived { .. } | Cmd::MarkStopped { .. } | Cmd::MarkSuspended { put_back: false, .. } | Cmd::SettleArchive { .. })
 }
 
 /// A refused write stays a debt until its replacement succeeds. Earlier

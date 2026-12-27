@@ -19,6 +19,7 @@ export type AgentDown =
   | "unconfirmed"
   | "failed-to-start"
   | "closing"
+  | "stopping"
   | "suspending";
 
 export function isAgentDown(status: AgentLifecycle | null): status is Extract<AgentLifecycle, { kind: AgentDown }> {

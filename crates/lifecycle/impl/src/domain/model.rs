@@ -264,6 +264,7 @@ pub enum Intent {
         #[serde(default)]
         discard: bool,
     },
+    Stop { workspace: WorkspaceId, instance: String, pane: PaneId },
     Suspend { workspace: WorkspaceId, pane: PaneId },
     Resume { workspace: WorkspaceId, pane: PaneId },
     /// The person asks a stopped pane back by name — a single one, or each
@@ -321,6 +322,7 @@ impl Intent {
             | Intent::Reassign { workspace, .. }
             | Intent::Restart { workspace, .. }
             | Intent::RemoveUnheld { workspace, .. }
+            | Intent::Stop { workspace, .. }
             | Intent::Suspend { workspace, .. }
             | Intent::Resume { workspace, .. }
             | Intent::Wake { workspace, .. }
@@ -333,7 +335,8 @@ impl Intent {
     pub fn class(&self) -> Class {
         match self {
             Intent::Seat { .. } | Intent::Continue { .. } | Intent::Relocate { .. } => Class::Additive,
-            Intent::Suspend { .. }
+            Intent::Stop { .. }
+            | Intent::Suspend { .. }
             | Intent::Resume { .. }
             | Intent::Wake { .. }
             | Intent::ControlTeam { .. }
@@ -376,6 +379,7 @@ impl Intent {
             | Intent::Restore { .. }
             | Intent::Reassign { .. }
             | Intent::Restart { .. }
+            | Intent::Stop { .. }
             | Intent::Suspend { .. }
             | Intent::Resume { .. }
             | Intent::Wake { .. }
@@ -419,6 +423,7 @@ pub enum Refusal {
     RestartRequired,
     /// The pane cannot be suspended in its current state.
     CannotSuspend,
+    CannotStop,
     /// No installed plugin provides its agent.
     AgentUnavailable,
     /// Its team's folder is not there: being made, or its making failed and
@@ -506,6 +511,7 @@ pub enum Rows {
     RemoveTeam,
     RemoveWorkspace,
     MarkArchived,
+    MarkStopped,
     MarkSuspended,
     /// The row stays as it is.
     Keep,
@@ -547,6 +553,7 @@ pub enum Teardown {
     CloseWorkspace,
     Archive,
     Restart,
+    Stop,
     Suspend,
 }
 
@@ -559,6 +566,7 @@ impl Teardown {
             Teardown::CloseWorkspace => strategy(Rows::RemoveWorkspace, true, Forget::Workspace, true),
             Teardown::Archive => strategy(Rows::MarkArchived, false, Forget::Nothing, true),
             Teardown::Restart => strategy(Rows::Keep, false, Forget::Nothing, false),
+            Teardown::Stop => strategy(Rows::MarkStopped, false, Forget::Nothing, false),
             Teardown::Suspend => strategy(Rows::MarkSuspended, false, Forget::Nothing, false),
         }
     }

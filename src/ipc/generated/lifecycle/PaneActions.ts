@@ -5,4 +5,4 @@ import type { SuspendBlock } from "./SuspendBlock";
  * Process intents the machine would take now. Each is checked again
  * against current facts when it arrives.
  */
-export type PaneActions = { canWake: boolean, canRestart: boolean, suspendBlock: SuspendBlock | null, };
+export type PaneActions = { canWake: boolean, canRestart: boolean, canStop: boolean, suspendBlock: SuspendBlock | null, };

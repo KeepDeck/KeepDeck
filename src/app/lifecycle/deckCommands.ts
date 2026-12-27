@@ -406,7 +406,7 @@ export function createDeckCommands(
           deck.requestPanesWake(target.workspace, [target.pane]);
           break;
         case "park":
-          deck.parkPane(target.workspace, target.pane);
+          deck.parkPane(target.workspace, target.pane, "restore");
           break;
         case "clearIdle":
           deck.clearPaneIdle(target.workspace, target.pane);
@@ -495,6 +495,13 @@ export function createDeckCommands(
         });
       case "clearArchived":
         return through((deck) => deck.restoreWorkspace(cmd.workspace));
+      case "markStopped":
+        return written((deck) => {
+          if (workspace(cmd.workspace, deck)?.instance !== cmd.instance) return { kind: "notTaken", what: "agent" };
+          deck.parkPane(cmd.workspace, cmd.pane, "stop");
+          const pane = workspace(cmd.workspace, deck)?.panes.find((pane) => pane.id === cmd.pane);
+          return pane?.idle?.reason === "parked" ? null : { kind: "notTaken", what: "agent" };
+        });
       case "markSuspended":
         // The marker first; the tray entry only ever follows a marker that
         // landed — and never for a pane put back after a wake that failed,

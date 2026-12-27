@@ -62,6 +62,7 @@ pub enum PanePhase {
     Live,
     Leaving,
     Restarting,
+    Stopping,
     Suspending,
     Suspended,
 }
@@ -200,6 +201,7 @@ pub fn pane_phase(state: &State, id: &PaneId) -> Option<PanePhase> {
     let holder = state.ops.values().find_map(|op| op.teardown().filter(|t| t.panes.contains(id)).map(|t| t.kind));
     Some(match holder {
         Some(Teardown::Restart) => PanePhase::Restarting,
+        Some(Teardown::Stop) => PanePhase::Stopping,
         Some(Teardown::Suspend) => PanePhase::Suspending,
         Some(Teardown::Archive) | None if pane.suspended => PanePhase::Suspended,
         Some(Teardown::Archive) | None => PanePhase::Live,

@@ -172,13 +172,15 @@ export function failPaneWake(
   );
 }
 
-/** Stop an automatic wake while leaving explicit requests alone. */
+/** Only an explicit Stop may park a live panel or cancel a manual wake. */
 export function parkPane(
   workspaces: Workspace[],
   workspaceId: string,
   paneId: string,
+  reason: "stop" | "restore" = "restore",
 ): Workspace[] {
-  if (!paneCanPark(findPane(workspaces, workspaceId, paneId))) {
+  const pane = findPane(workspaces, workspaceId, paneId);
+  if (!pane || pane.idle?.reason === "parked" || (reason === "restore" && !paneCanPark(pane))) {
     return workspaces;
   }
   return mapWorkspace(workspaces, workspaceId, (panes) =>

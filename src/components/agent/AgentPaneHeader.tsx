@@ -51,6 +51,7 @@ export interface AgentPaneHeaderProps {
    * stage is offered. */
   keep: boolean;
   onRename(name: string): void;
+  onStop?(): void;
   onMinimize(): void;
   onKeep(): void;
   onToggleFocus(): void;
@@ -116,6 +117,7 @@ export function AgentPaneHeader({
   minimize,
   keep,
   onRename,
+  onStop,
   onMinimize,
   onKeep,
   onToggleFocus,
@@ -128,7 +130,7 @@ export function AgentPaneHeader({
     (_key, name) => onRename(name),
     keyboardFocusEnabled,
   );
-  const windowView = paneWindowView({ title, focused, solo, minimize, keep, task: task?.id ?? null, renaming: rename.editing !== null });
+  const windowView = paneWindowView({ canStop: !!onStop, title, focused, solo, minimize, keep, task: task?.id ?? null, renaming: rename.editing !== null });
   const { controls } = windowView;
   // The box of its tasks stands by the first of them.
   const taskRef = useRef<HTMLSpanElement | null>(null);
@@ -281,7 +283,7 @@ export function AgentPaneHeader({
         <PaneHeaderMenu
           view={windowView}
           at={menuAt}
-          acts={{ openTask: () => task && onOpenTask(task.id), maximize: onToggleFocus, minimize: onMinimize, close: onClose }}
+          acts={{ openTask: () => task && onOpenTask(task.id), maximize: onToggleFocus, minimize: onMinimize, stop: () => onStop?.(), close: onClose }}
           onClose={() => setMenuAt(null)}
         />
       )}

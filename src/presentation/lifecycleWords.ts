@@ -36,6 +36,8 @@ export function refusalText(refusal: Refusal): string {
       return "It is already running.";
     case "restartRequired":
       return "The agent is no longer running. Use Restart to try again.";
+    case "cannotStop":
+      return "This agent cannot be stopped in its current state.";
     case "cannotSuspend":
       return "This agent cannot be suspended in its current state.";
     case "agentUnavailable":

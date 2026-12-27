@@ -45,6 +45,7 @@ export const deckStageCallbacks = () => ({
   onRenameTeamStart: vi.fn(),
   onPaneTitle: vi.fn(),
   onStartFresh: vi.fn(),
+  onStopAgent: vi.fn(),
   onResumeAgent: vi.fn(),
   onRetryProvision: vi.fn(),
   onRetryPlanBuild: vi.fn(),
@@ -117,8 +118,8 @@ export const deckStageProps = <Case extends DeckStageCase>(
   idleBlocked: {},
   wakeFailed: {},
   paneActions: {
-    "pane-1": { canWake: true, canRestart: true, suspendBlock: null },
-    "pane-2": { canWake: true, canRestart: true, suspendBlock: null },
+    "pane-1": { canWake: true, canStop: true, canRestart: true, suspendBlock: null },
+    "pane-2": { canWake: true, canStop: true, canRestart: true, suspendBlock: null },
   },
   occupiedPanes: {},
   onForkOccupied: () => {},

@@ -60,6 +60,7 @@ function headerStatus(
     return { tone: "stopped", label: "Unknown", tooltip: "Process status is unconfirmed" };
   }
   if (reach?.kind === "restarting") return { tone: "starting", label: "Restarting", tooltip: "Restarting" };
+  if (reach?.kind === "stopping") return { tone: "stopped", label: "Stopping", tooltip: "Stopping" };
   if (reach?.kind === "suspending") return { tone: "stopped", label: "Suspending", tooltip: "Suspending" };
   if (reach?.kind === "closing") return { tone: "stopped", label: "Closing", tooltip: "Closing" };
   if (reach?.kind === "suspended") return { tone: "stopped", label: "Suspended", tooltip: "Suspended" };
@@ -126,6 +127,7 @@ export interface PaneControlsView {
 
 /** What a pane's window controls and its header's menu are decided from. */
 export interface PaneWindowInput {
+  canStop?: boolean;
   title: string;
   /** Maximized: shown alone. */
   focused: boolean;
@@ -143,7 +145,7 @@ export interface PaneWindowInput {
 }
 
 /** What a line of the header's menu does. */
-export type PaneAct = "openTask" | "maximize" | "minimize" | "close";
+export type PaneAct = "openTask" | "maximize" | "minimize" | "stop" | "close";
 
 /** A line of the header's menu: its act, its words, and — when it is
  * greyed — why. */
@@ -208,6 +210,7 @@ export function paneWindowView(input: PaneWindowInput): PaneWindowView {
       ...(task === null ? [] : [{ act: "openTask" as const, label: `Open ${task}`, refusal: null }]),
       { act: "maximize", label: spotlight, refusal: solo ? WINDOW_WORDS.fills : null },
       { act: "minimize", label: WINDOW_WORDS.minimize, refusal: minimize === null ? null : minimizeRefusalText(minimize) },
+      ...(input.canStop ? [{ act: "stop" as const, label: "Stop agent", refusal: null }] : []),
       { act: "close", label: WINDOW_WORDS.close, refusal: null },
     ],
     menuLabel: `${title} actions`,

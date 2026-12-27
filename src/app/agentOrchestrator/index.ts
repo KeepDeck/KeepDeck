@@ -54,6 +54,7 @@ export interface AgentOrchestrator {
   /** Ask again for a team's worktree whose creation failed. */
   retryProvisioning(wsId: string, teamId: string): Promise<IntentOutcome>;
   /** Stop an agent while preserving its resumable pane. */
+  stop(workspace: WorkspaceRef, paneId: string): Promise<IntentOutcome>;
   suspend(wsId: string, paneId: string): Promise<SuspendResult>;
   /** Suspend the members of a team its confirm NAMED that the team's Suspend
    * would still take now — never one it did not name — each answered by

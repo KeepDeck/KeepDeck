@@ -67,7 +67,7 @@ pub enum ResumeBlock {
 
 fn changing(status: AgentLifecycle) -> bool {
     use AgentLifecycle::*;
-    matches!(status, Starting | Restarting | Suspending | Closing | Unconfirmed)
+    matches!(status, Starting | Restarting | Stopping | Suspending | Closing | Unconfirmed)
 }
 
 pub(super) fn controls(state: &State, facts: &StartFacts, views: &BTreeMap<PaneId, StartView>) -> BTreeMap<TeamId, TeamControls> {

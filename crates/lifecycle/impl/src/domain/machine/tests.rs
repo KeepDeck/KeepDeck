@@ -443,7 +443,7 @@ fn a_close_answers_only_once_its_entry_is_on_disk_then_forgets_and_retires_befor
 }
 
 fn changes_rows(cmd: &Cmd) -> bool {
-    matches!(cmd, Cmd::RemovePane { .. } | Cmd::RemoveTeam { .. } | Cmd::RemoveWorkspace { .. } | Cmd::MarkArchived { .. } | Cmd::MarkSuspended { .. })
+    matches!(cmd, Cmd::RemovePane { .. } | Cmd::RemoveTeam { .. } | Cmd::RemoveWorkspace { .. } | Cmd::MarkArchived { .. } | Cmd::MarkStopped { .. } | Cmd::MarkSuspended { .. })
 }
 
 #[test]
@@ -4844,6 +4844,7 @@ fn a_creation_git_refused_is_failed_with_retry_and_the_retry_makes_it() {
 
 mod planting;
 mod team_controls;
+mod stop;
 
 #[test]
 fn a_planting_lease_is_granted_on_a_live_folder_and_refused_on_one_a_close_holds() {
@@ -5029,6 +5030,7 @@ fn every_refusal() -> Vec<Refusal> {
         Refusal::Archived,
         Refusal::AlreadyUp,
         Refusal::RestartRequired,
+        Refusal::CannotStop,
         Refusal::CannotSuspend,
         Refusal::AgentUnavailable,
         Refusal::Provisioning,
@@ -5052,6 +5054,7 @@ fn every_refusal() -> Vec<Refusal> {
             | Refusal::Archived
             | Refusal::AlreadyUp
             | Refusal::RestartRequired
+            | Refusal::CannotStop
             | Refusal::CannotSuspend
             | Refusal::AgentUnavailable
             | Refusal::Provisioning
@@ -5091,6 +5094,7 @@ fn every_due() -> Vec<Due> {
         Cmd::MarkArchived { workspace: w(), panes: vec![p(1)], park: vec![] },
         Cmd::SettleArchive { workspace: w(), disarm_owed: true },
         Cmd::ClearArchived { workspace: w() },
+        Cmd::MarkStopped { workspace: w(), instance: "ws-a#1".into(), pane: p(1) },
         Cmd::MarkSuspended { workspace: w(), pane: p(1), put_back: false },
         Cmd::MarkSuspended { workspace: w(), pane: p(1), put_back: true },
         Cmd::ClearSuspended { workspace: w(), pane: p(1) },
@@ -5163,6 +5167,7 @@ fn every_due() -> Vec<Due> {
             | Cmd::MarkArchived { .. }
             | Cmd::SettleArchive { .. }
             | Cmd::ClearArchived { .. }
+            | Cmd::MarkStopped { .. }
             | Cmd::MarkSuspended { .. }
             | Cmd::ClearSuspended { .. }
             | Cmd::SetWake { .. }

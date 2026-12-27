@@ -39,6 +39,7 @@ export type ApplicationPlugins = Pick<
 /** The landings the controller and its commands go through. */
 export type ApplicationOrchestrator = Pick<
   AgentOrchestrator,
+  | "stop"
   | "suspend"
   | "resume"
   | "resumeTeam"
@@ -320,6 +321,7 @@ export function createApplicationController({
         revealPane,
         requestCloseAgent: (wsId, paneId, label) =>
           requireUi().requestCloseAgent(wsId, paneId, label),
+        stopAgent: orchestrator.stop,
         suspendAgent: orchestrator.suspend,
         resumeAgent: orchestrator.resume,
         updateWorkspace: orchestrator.updateWorkspace,

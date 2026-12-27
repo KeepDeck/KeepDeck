@@ -34,6 +34,7 @@ import {
 } from "./domain/deck";
 import { pickFolder } from "./ipc/dialogs";
 import { inspectRepo, listBranches, listWorktrees, probeWorktree } from "./ipc/worktree";
+import { intentOutcomeText } from "./presentation/lifecycleWords";
 import { claimsOn } from "./ipc/lifecycle";
 import {
   notifyAgentCrashed,
@@ -278,6 +279,12 @@ function App({ runtime }: { runtime: AppRuntime }) {
               specByPane={specByPane}
               failedPanes={failedPanes}
               onStartFresh={runtime.application.startFresh}
+              onStopAgent={(workspace, paneId) => {
+                void orchestrator.stop(workspace, paneId).then((outcome) => {
+                  const refused = intentOutcomeText(outcome);
+                  if (refused) pushAlert("Can't stop this agent", refused);
+                });
+              }}
               onResumeAgent={(wsId, paneId) => {
                 void askForPaneBack(orchestrator.resume, deck.workspaces, agents, wsId, paneId).then((refused) => {
                   if (refused) pushAlert("Can't resume this agent", refused);

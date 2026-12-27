@@ -71,7 +71,7 @@ export type DeckAction =
    * change, and take the woken ones off the suspended tray with it. */
   | { type: "requestPanesWake"; wsId: string; paneIds: readonly string[] }
   | { type: "failPaneWake"; wsId: string; paneId: string }
-  | { type: "parkPane"; wsId: string; paneId: string }
+  | { type: "parkPane"; wsId: string; paneId: string; reason: "stop" | "restore" }
   | { type: "resetPaneSession"; wsId: string; paneId: string }
   | {
       type: "setPaneSession";

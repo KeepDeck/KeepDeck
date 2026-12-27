@@ -143,7 +143,7 @@ fn pane_blocked(state: &State, pane: &PaneId) -> Option<Refusal> {
     match snapshot::pane_phase(state, pane)? {
         // A suspended pane is at rest: no operation has it.
         PanePhase::Live | PanePhase::Suspended => None,
-        PanePhase::Leaving | PanePhase::Restarting | PanePhase::Suspending => Some(Refusal::TargetLeaving),
+        PanePhase::Leaving | PanePhase::Restarting | PanePhase::Stopping | PanePhase::Suspending => Some(Refusal::TargetLeaving),
     }
 }
 

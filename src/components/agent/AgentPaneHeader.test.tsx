@@ -312,6 +312,17 @@ describe("AgentPaneHeader", () => {
       expect(items().map((item) => item.textContent)).toEqual(["Maximize", "Minimize", "Close"]);
     });
 
+    it("offers Stop separately from Close when the machine allows it", () => {
+      const onStop = vi.fn();
+      const onClose = vi.fn();
+      render({ onStop, onClose });
+      rightClick();
+      const stop = items().find((item) => item.textContent === "Stop agent");
+      act(() => present(stop ?? null, "Stop agent").click());
+      expect(onStop).toHaveBeenCalledOnce();
+      expect(onClose).not.toHaveBeenCalled();
+    });
+
     it("opens the task its agent is on, as its chip does", () => {
       const onOpenTask = vi.fn();
       render({ onOpenTask, task: { id: "task-7", ring: { fill: 50, tone: "working", label: "In progress", decorative: true }, progress: null, more: null, box: null, tip: [], label: "" } });

@@ -195,6 +195,7 @@ interface DeckStageProps {
    * under `role` when its own could not come along. */
   onStartFresh(wsId: string, paneId: string, role?: string): void;
   /** Wake a suspended (or parked) pane — the idle card's own gesture. */
+  onStopAgent(workspace: Workspace, paneId: string): void;
   onResumeAgent(wsId: string, paneId: string): void;
   /** Re-issue a failed pane's worktree create (the failed card's Retry). */
   /** Re-issue the failed create behind a card — the TEAM's card. */
@@ -293,6 +294,7 @@ export function DeckStage({
   specByPane,
   failedPanes,
   onStartFresh,
+  onStopAgent,
   onResumeAgent,
   onRetryProvision,
   onAgentExited,
@@ -535,6 +537,7 @@ export function DeckStage({
                 idleBlocked[pane.id] ? startFreshRolesOf(carried.get(pane.id), roles) : null
               }
               onStartFresh={(role) => onStartFresh(ws.id, pane.id, role)}
+              onStop={actions?.canStop ? () => onStopAgent(ws, pane.id) : undefined}
               onResume={actions?.canWake ? () => onResumeAgent(ws.id, pane.id) : undefined}
               onRetryProvision={() => {
                 // The card, and its Retry, are the team's.

@@ -306,6 +306,7 @@ pub enum Cause {
     Facts,
     Archived,
     Leaving,
+    Stopping,
     Suspending,
     Suspended,
     Restarting,
@@ -629,6 +630,7 @@ pub struct StartView {
 pub struct PaneActions {
     pub can_wake: bool,
     pub can_restart: bool,
+    pub can_stop: bool,
     pub suspend_block: Option<SuspendBlock>,
 }
 
@@ -673,6 +675,7 @@ pub enum AgentLifecycle {
     FailedToStart,
     /// The lifecycle is taking it down.
     Closing,
+    Stopping,
     Suspending,
 }
 
@@ -780,6 +783,7 @@ fn status_for(cause: Cause) -> Option<AgentLifecycle> {
         Cause::Gone => None,
         Cause::Archived => Some(AgentLifecycle::WorkspaceArchived),
         Cause::Leaving => Some(AgentLifecycle::Closing),
+        Cause::Stopping => Some(AgentLifecycle::Stopping),
         Cause::Suspending => Some(AgentLifecycle::Suspending),
         Cause::Suspended => Some(AgentLifecycle::Suspended),
         Cause::ProvisionFailed => Some(AgentLifecycle::ProvisioningFailed),
@@ -827,6 +831,7 @@ fn held_down(state: &State, pane: PaneId) -> Option<Cause> {
     }
     match pane_phase(state, &pane) {
         Some(PanePhase::Leaving) => return Some(Cause::Leaving),
+        Some(PanePhase::Stopping) => return Some(Cause::Stopping),
         Some(PanePhase::Suspending) => return Some(Cause::Suspending),
         Some(PanePhase::Suspended) => return Some(Cause::Suspended),
         Some(PanePhase::Restarting) => return Some(Cause::Restarting),

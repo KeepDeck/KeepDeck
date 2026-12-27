@@ -30,6 +30,7 @@ export type Refusal =
   /** The pane is not down: there is nothing to bring back. */
   | { kind: "alreadyUp" }
   | { kind: "restartRequired" }
+  | { kind: "cannotStop" }
   | { kind: "cannotSuspend" }
   /** No installed plugin provides its agent. */
   | { kind: "agentUnavailable" }
@@ -74,7 +75,7 @@ export type Claim =
 
 /** Where the machine has a pane: running as usual, on its way out, being
  * restarted, being suspended, or suspended. */
-export type PanePhase = "live" | "leaving" | "restarting" | "suspending" | "suspended";
+export type PanePhase = "live" | "leaving" | "restarting" | "stopping" | "suspending" | "suspended";
 
 /** The ids the machine gave what an accepted intent makes. */
 export interface Minted {
