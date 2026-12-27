@@ -450,7 +450,7 @@ describe("AgentPane — activity badge", () => {
     expect(present(badge, "the badge").className).toContain("pane__status--failed");
     // The label is said; the longer prose rides the tooltip.
     expect(present(document.querySelector(".pane__state"), "the .pane__state element").textContent).toBe("Rate limited");
-    expect(present(badge, "the badge").title).toBe("Rate limited — Weekly limit reached · now");
+    expect(present(badge, "the badge").title).toBe("Rate limited — Try again later. Weekly limit reached · now");
     pane = document.querySelector<HTMLElement>(".pane");
     expect(present(pane, "the pane").className).toContain("pane--frame-failed");
   });
