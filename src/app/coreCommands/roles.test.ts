@@ -86,6 +86,8 @@ describe("roles.create as an agent reads it", () => {
       const create = registry.list().find((command) => command.id === "roles.create");
       expect(create?.title).toMatch(/a role that grants making roles.*no more than yours.*the person's, in Settings/);
       expect(create?.args.find((arg) => arg.name === "label")?.description).toBe(NEW_ROLE_LABEL_HINT);
+      expect(create?.args.find((arg) => arg.name === "core")).toMatchObject({ type: "string" });
+      expect(create?.args.filter((arg) => arg.required).map((arg) => arg.name)).toEqual(["label", "summary", "charter"]);
       expect(create?.args.find((arg) => arg.name === "implements")?.description).toContain("top makes a role that heads the team");
     } finally {
       configureRoleCatalog(shipped.roles, shipped.head);
@@ -107,7 +109,7 @@ describe("roles.create", () => {
   it("asks the catalog as the agent that calls, beside every seat on the deck — an archived workspace's too — its arguments as they came", async () => {
     const { registry, roles } = setup(deck());
     roles.create.mockResolvedValueOnce({ kind: "asked", asked: { kind: "done", id: "deep-reviewer" } });
-    const args = { label: " Deep Reviewer ", summary: "reads deeply", charter: "You READ.\nYou do not ship.", implements: "reviewer", grants: "manageBoard" };
+    const args = { label: " Deep Reviewer ", summary: "reads deeply", core: " You READ.\n\nYou do not ship.", charter: "", implements: "reviewer", grants: "manageBoard" };
     expect(await registry.execute("roles.create", args, from("p1"))).toEqual({ ok: true, value: { id: "deep-reviewer" } });
     expect(roles.create).toHaveBeenCalledWith(
       { kind: "agent", seat: { address: "lead", roleId: null }, teamId: "team-1" },
@@ -116,7 +118,7 @@ describe("roles.create", () => {
         { address: "reviewer-1", roleId: null },
         { address: "docs-2", roleId: null },
       ],
-      { label: " Deep Reviewer ", summary: "reads deeply", charter: "You READ.\nYou do not ship.", implements: "reviewer", standing: null, repeatable: null, grants: "manageBoard" },
+      { ...args, standing: null, repeatable: null },
     );
   });
 
@@ -124,7 +126,7 @@ describe("roles.create", () => {
     const { registry, roles } = setup(deck());
     roles.create.mockResolvedValueOnce({ kind: "asked", asked: { kind: "done", id: "docs" } });
     await registry.execute("roles.create", { label: "Docs", summary: "writes", charter: "You WRITE.", standing: "peer", repeatable: false }, from("p1"));
-    expect(roles.create.mock.calls[0]?.[2]).toMatchObject({ implements: null, standing: "peer", repeatable: false, grants: null });
+    expect(roles.create.mock.calls[0]?.[2]).toMatchObject({ core: null, charter: "You WRITE.", implements: null, standing: "peer", repeatable: false, grants: null });
   });
 
   it("says why a role was not made, in the catalog's words — a fault of the form, a refusal, or no answer", async () => {

@@ -15,7 +15,7 @@ import {
   ROLES_NOT_A_PANE,
   STANDING_NAMES,
 } from "../../presentation/roleCatalogWords";
-import { readRole, rolesListed } from "../../presentation/roleCommandView";
+import { READ_ROLE_TITLE, readRole, ROLE_CHARTER_HINT, ROLE_CORE_HINT, rolesListed } from "../../presentation/roleCommandView";
 import { commandAsker } from "../asker";
 import type { CommandDeck } from ".";
 import { rawStr, requiredStr, text } from "./args";
@@ -66,11 +66,17 @@ const SUMMARY: ArgSpec = {
   description: "One line every teammate of its holders is told — what they are for",
 };
 
+const CORE: ArgSpec = {
+  name: "core",
+  type: "string",
+  description: ROLE_CORE_HINT,
+};
+
 const CHARTER: ArgSpec = {
   name: "charter",
   type: "string",
   required: true,
-  description: "What its holder is told it does and does not do: one paragraph per line",
+  description: ROLE_CHARTER_HINT,
 };
 
 /** Composed when the commands are made — after the first catalog, which
@@ -116,7 +122,7 @@ export function registerRoleCommands(registry: CommandRegistry, deps: RoleComman
 
     registry.register({
       id: "roles.read",
-      title: "Read a role",
+      title: READ_ROLE_TITLE,
       args: [ID],
       run: async (args) => {
         const catalog = catalogNow();
@@ -132,7 +138,7 @@ export function registerRoleCommands(registry: CommandRegistry, deps: RoleComman
     registry.register({
       id: "roles.create",
       title: "Create a role — it takes a role that grants making roles, and the role made grants no more than yours; editing or removing one is the person's, in Settings",
-      args: [LABEL, SUMMARY, CHARTER, implementsArg(), STANDING, REPEATABLE, GRANTS],
+      args: [LABEL, SUMMARY, CORE, CHARTER, implementsArg(), STANDING, REPEATABLE, GRANTS],
       run: async (args, source) => {
         const workspaces = deps.deck().workspaces;
         const asker = commandAsker(source, workspaces);
@@ -141,6 +147,7 @@ export function registerRoleCommands(registry: CommandRegistry, deps: RoleComman
         const form: CommandForm = {
           label: text(args, "label"),
           summary: text(args, "summary"),
+          core: rawStr(args, "core") ?? null,
           charter: text(args, "charter"),
           implements: rawStr(args, "implements") ?? null,
           standing: rawStr(args, "standing") ?? null,

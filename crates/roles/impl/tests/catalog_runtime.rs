@@ -270,7 +270,8 @@ fn command(label: &str, implements: Option<&str>, standing: Option<&str>, grants
     CommandForm {
         label: label.into(),
         summary: "reads deeply".into(),
-        charter: "You READ.".into(),
+        core: Some("You READ.".into()),
+        charter: String::new(),
         implements: implements.map(str::to_string),
         standing: standing.map(str::to_string),
         repeatable: None,
@@ -298,6 +299,8 @@ async fn a_command_s_create_is_read_before_it_is_asked_then_judged_as_its_caller
     assert_eq!(made, CommandAsked::Asked { asked: done("deep-reviewer") });
     let shown = told_until(&mut told, |catalog| catalog.roles.iter().any(|role| role.id == "deep-reviewer")).await;
     let role = shown.roles.iter().find(|role| role.id == "deep-reviewer").unwrap();
+    assert_eq!(role.texts.charter, ["You READ."]);
+    assert_eq!(role.texts.core_lines, 1);
     assert_eq!((role.pseudonym.as_str(), role.grants.iter().collect::<Vec<_>>()), ("reviewer", vec![Capability::ManageBoard]));
 }
 

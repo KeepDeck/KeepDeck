@@ -174,15 +174,16 @@ impl From<ChangeForm> for Change {
 /// command takes its arguments. Where its holders sit is a built-in's
 /// pseudonym to implement, or a standing and a numbering of its own, each
 /// as the default when not said; its powers are their names as a role file
-/// spells them, comma separated, none when not said. Its charter is one
-/// text, all of it details. Read into a create by [`CommandForm::create`] —
-/// before anything is judged.
+/// spells them, comma separated, none when not said. The optional `core`
+/// comes first. The required `charter` holds the remaining details, or the
+/// whole text for callers that omit `core`.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "roles/")]
 pub struct CommandForm {
     pub label: String,
     pub summary: String,
+    pub core: Option<String>,
     pub charter: String,
     pub implements: Option<String>,
     pub standing: Option<String>,
@@ -212,7 +213,7 @@ impl CommandForm {
     /// place, then its powers. A blank word is one not said, as every
     /// command's optional word is.
     pub fn create(self) -> Result<ChangeForm, FormFault> {
-        let CommandForm { label, summary, charter, implements, standing, repeatable, grants } = self;
+        let CommandForm { label, summary, core, charter, implements, standing, repeatable, grants } = self;
         let said = |word: Option<String>| word.filter(|word| !word.trim().is_empty());
         let (implements, standing) = (said(implements), said(standing));
         let place = match implements {
@@ -230,7 +231,7 @@ impl CommandForm {
         for name in grants.iter().flat_map(|names| names.split(',')).map(str::trim).filter(|name| !name.is_empty()) {
             powers.push(named::<Capability>(name).ok_or_else(|| FormFault::UnknownPower { name: name.to_string() })?);
         }
-        Ok(ChangeForm::Create { label, summary, core: String::new(), details: charter, shape: Shape { place, grants: powers.into_iter().collect() } })
+        Ok(ChangeForm::Create { label, summary, core: core.unwrap_or_default(), details: charter, shape: Shape { place, grants: powers.into_iter().collect() } })
     }
 }
 
@@ -364,6 +365,7 @@ mod tests {
         CommandForm {
             label: "Deep Reviewer".into(),
             summary: "reads deeply".into(),
+            core: None,
             charter: "You READ.\nYou do not ship.".into(),
             implements: implements.map(str::to_string),
             standing: standing.map(str::to_string),
@@ -434,9 +436,12 @@ mod tests {
     #[test]
     fn a_command_s_create_reads_from_the_page_s_words_with_what_it_leaves_out() {
         let form: CommandForm = serde_json::from_str(r#"{"label":"Docs","summary":"writes","charter":"You WRITE."}"#).unwrap();
-        assert_eq!((form.implements, form.standing, form.repeatable, form.grants), (None, None, None, None));
-        let form: CommandForm = serde_json::from_str(r#"{"label":"Docs","summary":"writes","charter":"You WRITE.","implements":"reviewer","standing":null,"repeatable":null,"grants":"manageBoard"}"#).unwrap();
+        assert_eq!((form.core, form.implements, form.standing, form.repeatable, form.grants), (None, None, None, None, None));
+        let form: CommandForm = serde_json::from_str(r#"{"label":"Docs","summary":"writes","core":" You WRITE.\n \nYou do not ship.\n","charter":" Cite sources.","implements":"reviewer","standing":null,"repeatable":null,"grants":"manageBoard"}"#).unwrap();
         assert_eq!(form.implements.as_deref(), Some("reviewer"));
+        let Change::Create { texts, .. } = Change::from(form.create().unwrap()) else { panic!("expected a create") };
+        assert_eq!(texts.charter, ["You WRITE.", "You do not ship.", "Cite sources."]);
+        assert_eq!(texts.core_lines, 2);
     }
 
     /// The catalog KeepDeck ships, as the page receives it — what the page's

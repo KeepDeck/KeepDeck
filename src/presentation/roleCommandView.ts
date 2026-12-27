@@ -13,6 +13,10 @@ import type { Role } from "../ipc/generated/roles/Role";
 import type { RoleCatalog } from "../ipc/generated/roles/RoleCatalog";
 import type { Standing } from "../ipc/generated/roles/Standing";
 
+export const READ_ROLE_TITLE = "Read a role and its whole charter. coreLines counts the leading paragraphs repeated in role reminders.";
+export const ROLE_CORE_HINT = "What the holder must deliver and where the role stops. These lines come first in the charter and repeat in reminders. Use one paragraph per line.";
+export const ROLE_CHARTER_HINT = 'Remaining instructions for the full briefing, one paragraph per line. Without core, put the whole charter here. Send "" if core covers everything.';
+
 /** A role as the list gives it. */
 export interface ListedRole {
   /** What a command names it by: `team.add`'s `role`, `roles.read`'s `id`. */
@@ -33,6 +37,8 @@ export interface ListedRole {
 export interface ReadRole extends ListedRole {
   /** What its holder is told, one paragraph per entry. */
   charter: readonly string[];
+  /** Number of leading paragraphs repeated in reminders. */
+  coreLines: number;
 }
 
 export function listedRole(role: Role): ListedRole {
@@ -49,7 +55,7 @@ export function listedRole(role: Role): ListedRole {
 }
 
 export function readRole(role: Role): ReadRole {
-  return { ...listedRole(role), charter: role.charter };
+  return { ...listedRole(role), charter: role.charter, coreLines: role.coreLines };
 }
 
 /** The catalog as `roles.list` gives it: every role, and the pseudonyms a

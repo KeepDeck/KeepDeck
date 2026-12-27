@@ -98,7 +98,7 @@ describe("createRoleCatalogManager", () => {
   describe("a role made from a command", () => {
     const lead: Asker = { kind: "agent", seat: { address: "lead", roleId: null }, teamId: "team-1" };
     const held = [{ address: "impl-1", roleId: null }];
-    const form: CommandForm = { label: "Docs", summary: "writes", charter: "You WRITE.", implements: null, standing: null, repeatable: null, grants: null };
+    const form: CommandForm = { label: "Docs", summary: "writes", core: null, charter: "You WRITE.", implements: null, standing: null, repeatable: null, grants: null };
 
     /** A manager holding the shipped catalog, its create answered `made`. */
     async function holdingShipped(made?: CommandAsked) {

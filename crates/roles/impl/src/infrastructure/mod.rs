@@ -169,7 +169,7 @@ mod tests {
     use super::{Asked, CommandAsked, CommandForm, FormFault, TOLD_PATIENCE};
 
     fn form(implements: Option<&str>, standing: Option<&str>) -> CommandForm {
-        CommandForm { label: "Docs".into(), summary: "writes".into(), charter: "You WRITE.".into(), implements: implements.map(str::to_string), standing: standing.map(str::to_string), repeatable: None, grants: None }
+        CommandForm { label: "Docs".into(), summary: "writes".into(), core: None, charter: "You WRITE.".into(), implements: implements.map(str::to_string), standing: standing.map(str::to_string), repeatable: None, grants: None }
     }
 
     #[test]
