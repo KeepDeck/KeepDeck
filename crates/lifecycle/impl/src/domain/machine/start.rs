@@ -745,6 +745,9 @@ pub(super) fn status(state: &State, pane: PaneId, cause: Cause) -> Option<AgentL
     // A Wake is in progress from acceptance, even before the deck
     // clears its previous idle marker. A second Wake joins that operation.
     let waking = || super::capture::joined(state, pane).is_some();
+    if state.sessions_down && waking() {
+        return Some(AgentLifecycle::Unconfirmed);
+    }
     if let Some(held) = held_down(state, pane) {
         if held == Cause::Suspended && waking() {
             return Some(AgentLifecycle::Starting);
@@ -2243,11 +2246,8 @@ fn refusal_of(cause: Cause) -> Refusal {
 /// wait, or a pane whose attempt this run never saw begin — is refused: no
 /// id is handed out that no work stands behind. What held the pane after a
 /// wake that failed holds it no more.
-pub fn wake(state: &mut State, ask: AskId, pane: PaneId, fx: &mut Fx) {
-    let Woken { row, decision, joined } = match woken(state, pane) {
-        Ok(woken) => woken,
-        Err(refusal) => return fx.answer(ask, Answer::refused(refusal)),
-    };
+pub(super) fn wake(state: &mut State, pane: PaneId) -> Result<OpId, Refusal> {
+    let Woken { row, decision, joined } = woken(state, pane)?;
     let op = match ask_step(state, pane, row.clone(), &decision) {
         Some(op) => op,
         None => {
@@ -2256,7 +2256,7 @@ pub fn wake(state: &mut State, ask: AskId, pane: PaneId, fx: &mut Fx) {
             op
         }
     };
-    fx.answer(ask, Answer::Accepted { op, minted: Minted::default() });
+    Ok(op)
 }
 
 /// What a wake by name would leave the pane's start with: its row, the one

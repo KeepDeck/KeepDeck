@@ -89,3 +89,97 @@ fn an_accepted_resume_is_already_starting_while_the_screen_still_says_suspended(
     let again = sim.intent(wake(1));
     assert_eq!(sim.accepted_op(again), op);
 }
+
+fn act(sim: &mut Sim, action: model::TeamAction, instance: &str, members: &[u64]) -> Vec<model::MemberDecision> {
+    let ask = sim.intent(Intent::ControlTeam {
+        workspace: ws(),
+        instance: instance.into(),
+        team: team("1"),
+        action,
+        named: members.iter().copied().map(PaneId).collect(),
+    });
+    let Some(Answer::Members { decisions }) = sim.answer(ask) else { panic!("{:?}", sim.answer(ask)) };
+    decisions
+}
+
+#[test]
+fn the_group_request_is_bounded_by_its_original_workspace_and_confirmed_seats() {
+    let mut sim = parked_pair();
+    let stale = act(&mut sim, model::TeamAction::Resume, "old", &[1, 2]);
+    assert!(stale.iter().all(|d| d.refusal == Some(Refusal::NotFound)));
+    assert!(sim.steps(1).is_empty() && sim.steps(2).is_empty());
+    let result = act(&mut sim, model::TeamAction::Resume, "ws-a#1", &[1, 3, 1, 99]);
+    assert_eq!(result.len(), 3);
+    assert_eq!(result[0].refusal, None);
+    assert_eq!(result[1].refusal, Some(Refusal::NotFound));
+    assert_eq!(result[2].refusal, Some(Refusal::NotFound));
+    assert!(sim.steps(2).is_empty() && sim.steps(3).is_empty());
+    let started = sim.steps(1);
+    assert_eq!(started.len(), 1);
+    let joined = sim.intent(wake(1));
+    assert_eq!(sim.accepted_op(joined), started[0].id.op);
+    assert_eq!(sim.steps(1), started);
+}
+
+#[test]
+fn the_first_member_does_not_make_its_siblings_wait_in_the_same_request() {
+    for action in [model::TeamAction::Suspend, model::TeamAction::Resume] {
+        let mut sim = parked_pair();
+        if action == model::TeamAction::Suspend {
+            for id in [1, 2] {
+                let up = live(&mut sim, id);
+                sim.pane_facts(id, |fact| {
+                    fact.slot = up;
+                    fact.idle = StartIdle::Ready;
+                });
+            }
+        }
+        let answers = act(&mut sim, action, "ws-a#1", &[1, 2]);
+        assert_eq!(answers.len(), 2);
+        assert!(answers.iter().all(|d| d.refusal.is_none()), "{action:?}: {answers:?}");
+        for id in [1, 2] {
+            let expected = if action == model::TeamAction::Suspend { AgentLifecycle::Suspending } else { AgentLifecycle::Starting };
+            assert_eq!(status_of(&sim, id), Some(expected));
+        }
+        let again = act(&mut sim, action, "ws-a#1", &[1, 2]);
+        assert!(again.iter().all(|d| d.refusal == Some(Refusal::Busy)));
+    }
+}
+
+#[test]
+fn a_member_that_became_unavailable_is_skipped_when_the_request_arrives() {
+    let mut sim = parked_pair();
+    assert_eq!(controls(&sim).resume.take.len(), 2);
+    sim.pane_facts(2, |pane| pane.available = false);
+    let answers = act(&mut sim, model::TeamAction::Resume, "ws-a#1", &[2, 1]);
+    assert_eq!(answers[0].refusal, Some(Refusal::Busy));
+    assert_eq!(answers[1].refusal, None);
+    assert!(sim.steps(2).is_empty());
+}
+
+#[test]
+fn an_arrival_the_world_has_not_seen_yet_holds_both_team_controls() {
+    for id in [PaneId(3), PaneId(4)] {
+        let mut sim = parked_pair();
+        sim.facts(|facts| {
+            facts.panes.insert(id, start_pane("1", "/wt/kd-app-1"));
+        });
+        let team = controls(&sim);
+        assert!(team.resume.take.is_empty() && team.suspend.take.is_empty());
+        assert_eq!(team.resume.skip.len(), 3);
+        let answers = act(&mut sim, model::TeamAction::Resume, "ws-a#1", &[1, 2]);
+        assert!(answers.iter().all(|d| d.refusal == Some(Refusal::Busy)));
+        assert!(sim.steps(1).is_empty() && sim.steps(2).is_empty());
+    }
+}
+
+#[test]
+fn an_accepted_wake_cannot_hide_a_lost_session_watcher() {
+    for mut sim in [parked_pair(), suspended_one()] {
+        sim.intent(wake(1));
+        assert_eq!(status_of(&sim, 1), Some(AgentLifecycle::Starting));
+        sim.send(Event::SessionsGone);
+        assert_eq!(status_of(&sim, 1), Some(AgentLifecycle::Unconfirmed));
+        assert!(controls(&sim).resume.take.is_empty());
+    }
+}

@@ -24,7 +24,7 @@ import {
   type TeamActs,
   type Workspace,
 } from "../../domain/deck";
-import { memberDraft, type IntentOutcome, type ResumeOutcome, type Site, type SuspendResult } from "../../domain/lifecycle";
+import { memberDraft, type MemberAnswer, type IntentOutcome, type ResumeOutcome, type Site, type SuspendResult } from "../../domain/lifecycle";
 import type { SessionHandle } from "../../domain/journal";
 import type { WorkspaceRef } from "../../domain/workspaceInstance";
 import type { Intent } from "../../ipc/generated/lifecycle/Intent";
@@ -208,6 +208,32 @@ export function createLifecycleDoors(deps: LifecycleDoorsDeps): LifecycleDoors {
     return (await askBack(wsId, paneId)) ?? { kind: "resuming" };
   }
 
+  /** Keep the selection from the click. Lifecycle rechecks it in one
+   * event after pending workspace edits, before changing any member. */
+  async function controlTeam<T extends { kind: "suspending" | "resuming" }>(
+    wsId: string,
+    team: string,
+    action: "suspend" | "resume",
+    named: readonly string[],
+    accepted: T,
+  ): Promise<MemberAnswer<T | Exclude<IntentOutcome, { kind: "accepted" }>>[]> {
+    const ws = findWorkspace(workspaces(), wsId);
+    if (!ws || !named.length) return [];
+    await edits;
+    if (!lifetime(ws)) return named.map((paneId) => ({ paneId, outcome: { kind: "refused", refusal: { kind: "notFound" } } }));
+    if (action === "resume") deps.askedBack(named);
+    const reply = await deps.send({ kind: "controlTeam", workspace: wsId, instance: ws.instance, team, action, named: [...named] });
+    if (reply.kind === "answered" && reply.answer.kind === "members") {
+      return reply.answer.decisions.map(({ pane, refusal }) => ({
+        paneId: pane,
+        outcome: refusal ? { kind: "refused", refusal } : accepted,
+      }));
+    }
+    const outcome = intentOutcomeOf(reply);
+    if (outcome.kind === "accepted") throw new Error("Missing team member decisions");
+    return named.map((paneId) => ({ paneId, outcome }));
+  }
+
   return {
     createPane,
     createTeam,
@@ -236,12 +262,7 @@ export function createLifecycleDoors(deps: LifecycleDoorsDeps): LifecycleDoors {
     },
     async suspendTeam(wsId, teamId, named) {
       const take = (deps.teamActs(wsId, teamId)?.suspend.take ?? []).filter((paneId) => named.includes(paneId));
-      return Promise.all(
-        take.map(async (paneId) => ({
-          paneId,
-          outcome: suspendResultOf(await ask({ kind: "suspend", workspace: wsId, pane: paneId })),
-        })),
-      );
+      return controlTeam(wsId, teamId, "suspend", take, { kind: "suspending" });
     },
     async close(request) {
       const ws = lifetime(request.workspace);
@@ -316,7 +337,7 @@ export function createLifecycleDoors(deps: LifecycleDoorsDeps): LifecycleDoors {
     resume: resumeOne,
     async resumeTeam(wsId, teamId) {
       const take = deps.teamActs(wsId, teamId)?.resume.take ?? [];
-      return Promise.all(take.map(async (paneId) => ({ paneId, outcome: await resumeOne(wsId, paneId) })));
+      return controlTeam(wsId, teamId, "resume", take, { kind: "resuming" });
     },
   };
 }

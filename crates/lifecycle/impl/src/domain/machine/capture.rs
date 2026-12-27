@@ -517,20 +517,16 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, fx: &mut Fx) {
             }
             resume(state, Some(ask), workspace, pane, fx);
         }
-        Intent::Wake { workspace, pane } => {
-            if let Some(refusal) = wake_blocked(state, &workspace, pane) {
-                return refuse(fx, ask, refusal);
+        Intent::Wake { workspace, pane } => match wake(state, workspace, pane, fx) {
+            Ok(op) => fx.answer(ask, Answer::Accepted { op, minted: Minted::default() }),
+            Err(why) => refuse(fx, ask, why),
+        },
+        Intent::ControlTeam { workspace, instance, team, action, named } => {
+            if !team_in(state, &workspace, &team) {
+                return refuse(fx, ask, Refusal::NotFound);
             }
-            // A wake asked for already is joined, not asked again.
-            if let Some(op) = joined(state, pane) {
-                return fx.answer(ask, Answer::Accepted { op, minted: Minted::default() });
-            }
-            if suspended(state, pane) {
-                let id = resume(state, Some(ask), workspace, pane, fx);
-                start::resuming(state, pane, RunId(id));
-            } else {
-                start::wake(state, ask, pane, fx);
-            }
+            let decisions = super::teams::apply(state, &instance, &team, action, named, fx);
+            fx.answer(ask, Answer::Members { decisions });
         }
         Intent::RetryPlan { workspace, pane, run, failed_build } => {
             if let Some(refusal) = pane_refusal(state, &workspace, pane) {
@@ -612,6 +608,23 @@ pub fn wake_blocked(state: &State, workspace: &WorkspaceId, pane: PaneId) -> Opt
         return Some(Refusal::NotFound);
     }
     start::woken(state, pane).err()
+}
+
+/// A single and a grouped wake both join any existing request.
+pub(super) fn wake(state: &mut State, workspace: WorkspaceId, pane: PaneId, fx: &mut Fx) -> Result<OpId, Refusal> {
+    if let Some(refusal) = wake_blocked(state, &workspace, pane) {
+        return Err(refusal);
+    }
+    if let Some(op) = joined(state, pane) {
+        return Ok(op);
+    }
+    if suspended(state, pane) {
+        let id = resume(state, None, workspace, pane, fx);
+        start::resuming(state, pane, RunId(id));
+        Ok(id)
+    } else {
+        start::wake(state, pane)
+    }
 }
 
 fn suspended(state: &State, pane: PaneId) -> bool {
@@ -700,15 +713,20 @@ fn pause(state: &mut State, ask: AskId, workspace: WorkspaceId, pane: PaneId, te
     });
     match refusal {
         Some(refusal) => refuse(fx, ask, refusal),
-        None => {
-            open_teardown(state, Some(ask), workspace, teardown, Vec::new(), false);
-            // Asked down, or anew, after a start fresh: its move brings it
-            // up no more.
-            for op in state.ops.values_mut() {
-                if let Kind::Relocate(relocate) = &mut op.kind {
-                    relocate.outrun |= relocate.pane == pane;
-                }
-            }
+        None => begin_pause(state, Some(ask), workspace, pane, teardown),
+    }
+}
+
+pub(super) fn suspend_member(state: &mut State, workspace: WorkspaceId, pane: PaneId) {
+    begin_pause(state, None, workspace, pane, Teardown::of_pane(model::Teardown::Suspend, pane));
+}
+
+fn begin_pause(state: &mut State, ask: Option<AskId>, workspace: WorkspaceId, pane: PaneId, teardown: Teardown) {
+    open_teardown(state, ask, workspace, teardown, Vec::new(), false);
+    // Asked down, or anew, after a start fresh: its move brings it up no more.
+    for op in state.ops.values_mut() {
+        if let Kind::Relocate(relocate) = &mut op.kind {
+            relocate.outrun |= relocate.pane == pane;
         }
     }
 }

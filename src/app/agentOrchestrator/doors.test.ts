@@ -28,7 +28,7 @@ const ACCEPTED: Reply = { kind: "answered", answer: { kind: "accepted", op: 1, m
 
 /** The lifecycle's doors over the deck as a snapshot, their ports stubs:
  * `send` hears each intent the doors ask the machine. */
-function doors(ws: Workspace = deck()) {
+function doors(ws: Workspace = deck(), take: string[] = []) {
   const store = createDeckStore(deckState({ workspaces: [ws], activeId: "ws-1" }));
   const send = vi.fn(async (_intent: Intent): Promise<Reply> => ACCEPTED);
   const askedBack = vi.fn<(paneIds: readonly string[]) => void>();
@@ -40,7 +40,7 @@ function doors(ws: Workspace = deck()) {
     opened: () => Promise.resolve(),
     continuations,
     transcripts: { locateTranscript: async () => null },
-    teamActs: () => null,
+    teamActs: () => ({ suspend: { take, skip: [] }, resume: { take, skip: [] }, gates: null }),
     suspendBlock: () => null,
     askedBack,
     startRefused: vi.fn(),
@@ -53,6 +53,34 @@ function doors(ws: Workspace = deck()) {
   };
   return { store, lifecycle, send, askedBack, landingAsked, continuations };
 }
+
+describe("one intent for a team", () => {
+  it("only sends the confirmed members and reports each refusal", async () => {
+    const ws = deck();
+    const { lifecycle, send } = doors(ws, ["pane-1", "pane-2"]);
+    send.mockResolvedValueOnce({ kind: "answered", answer: { kind: "members", decisions: [
+      { pane: "pane-1", refusal: { kind: "busy" } },
+    ] } });
+    expect(await lifecycle.suspendTeam(ws.id, "team-1", ["pane-1", "gone"])).toEqual([
+      { paneId: "pane-1", outcome: { kind: "refused", refusal: { kind: "busy" } } },
+    ]);
+    expect(send.mock.calls).toEqual([[{
+      kind: "controlTeam", workspace: ws.id, instance: ws.instance, team: "team-1", action: "suspend", named: ["pane-1"],
+    }]]);
+  });
+
+  it("reports an unanswered request for every selected member without retrying", async () => {
+    const ws = deck();
+    const named = ["pane-1", "pane-2"];
+    const { lifecycle, send, askedBack } = doors(ws, named);
+    send.mockResolvedValueOnce({ kind: "unknown" });
+    expect(await lifecycle.resumeTeam(ws.id, "team-1")).toEqual(
+      named.map((paneId) => ({ paneId, outcome: { kind: "unanswered", reply: { kind: "unknown" } } })),
+    );
+    expect(askedBack).toHaveBeenCalledWith(named);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+});
 
 /** A recorded conversation of claude's. */
 const record = (sessionId: string, agent = "claude"): SessionHandle => ({ agent, sessionId, cwd: "/tmp" });

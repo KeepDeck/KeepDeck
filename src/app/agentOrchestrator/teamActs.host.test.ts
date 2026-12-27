@@ -10,7 +10,7 @@ import type { StubAgentControl } from "../../testing/host/stubPlugin";
 
 /** The panes the machine was asked to suspend since `mark` intents. */
 const suspendsSince = (d: Deck, mark: number) =>
-  d.intents().slice(mark).flatMap((intent: Intent) => (intent.kind === "suspend" ? [intent.pane] : []));
+  d.intents().slice(mark).flatMap((intent: Intent) => intent.kind === "controlTeam" && intent.action === "suspend" ? intent.named : []);
 /** The pane suspended, all the way to its process gone. */
 async function suspended(host: Host, d: Deck, ws: WorkspaceRef, paneId: string) {
   expect(await d.runtime.orchestrator.suspend(ws.id, paneId)).toEqual({ kind: "suspending" });

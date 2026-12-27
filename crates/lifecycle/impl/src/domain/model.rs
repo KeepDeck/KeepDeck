@@ -181,6 +181,14 @@ pub struct Folder {
     pub branch: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "lifecycle/")]
+pub enum TeamAction {
+    Suspend,
+    Resume,
+}
+
 /// What a door asks the lifecycle to do — the closed set; an operation the
 /// set does not name is a new variant here, never a flag from TS.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
@@ -262,6 +270,8 @@ pub enum Intent {
     /// of a team's: a suspended one is resumed, one parked or waiting is
     /// marked asked for, and either is owed a start.
     Wake { workspace: WorkspaceId, pane: PaneId },
+    /// A single decision for the members the caller saw, never later arrivals.
+    ControlTeam { workspace: WorkspaceId, instance: String, team: TeamId, action: TeamAction, named: Vec<PaneId> },
     /// The person asks again for the plan of the pane's attempt `run` whose
     /// build `failed_build` failed — the one its card showed. None from a
     /// page that named no build.
@@ -314,6 +324,7 @@ impl Intent {
             | Intent::Suspend { workspace, .. }
             | Intent::Resume { workspace, .. }
             | Intent::Wake { workspace, .. }
+            | Intent::ControlTeam { workspace, .. }
             | Intent::RetryPlan { workspace, .. }
             | Intent::DismissOccupied { workspace, .. } => workspace,
         }
@@ -325,6 +336,7 @@ impl Intent {
             Intent::Suspend { .. }
             | Intent::Resume { .. }
             | Intent::Wake { .. }
+            | Intent::ControlTeam { .. }
             | Intent::RetryPlan { .. }
             | Intent::DismissOccupied { .. }
             | Intent::Describe { .. } => Class::Gated,
@@ -367,6 +379,7 @@ impl Intent {
             | Intent::Suspend { .. }
             | Intent::Resume { .. }
             | Intent::Wake { .. }
+            | Intent::ControlTeam { .. }
             | Intent::RetryPlan { .. }
             | Intent::DismissOccupied { .. } => false,
         }
@@ -438,6 +451,15 @@ pub struct Minted {
     pub panes: Vec<PaneId>,
 }
 
+/// One verdict per distinct requested pane, in request order. No refusal
+/// means the operation was accepted, not that its process has finished.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "lifecycle/")]
+pub struct MemberDecision {
+    pub pane: PaneId,
+    pub refusal: Option<Refusal>,
+}
+
 /// The one answer each ask gets, once its work allows: an intent accepted —
 /// a journaled one only once its entry is on disk — a launch permit given, a
 /// launch admitted, or a refusal.
@@ -445,6 +467,7 @@ pub struct Minted {
 #[serde(tag = "kind", rename_all = "camelCase")]
 #[ts(export, export_to = "lifecycle/")]
 pub enum Answer {
+    Members { decisions: Vec<MemberDecision> },
     Accepted { op: OpId, minted: Minted },
     Leased { permit: PermitId },
     Admitted { attempt: AttemptId },

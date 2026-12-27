@@ -2,10 +2,10 @@
 //! projection and the command both use these same per-member decisions.
 use super::snapshot::{team_phase, TeamPhase};
 use super::start::{AgentLifecycle, StartFacts, StartView, SuspendBlock};
-use super::{capture, PaneId, State, TeamId};
-use crate::domain::model::StartIdle;
+use super::{capture, start, Fx, PaneId, State, TeamId};
+use crate::domain::model::{MemberDecision, Refusal, StartIdle, TeamAction};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use ts_rs::TS;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -72,9 +72,12 @@ fn changing(status: AgentLifecycle) -> bool {
 
 pub(super) fn controls(state: &State, facts: &StartFacts, views: &BTreeMap<PaneId, StartView>) -> BTreeMap<TeamId, TeamControls> {
     // Group once, retaining the lifecycle's stable member order.
-    let mut groups = BTreeMap::<&TeamId, Vec<PaneId>>::new();
+    let mut groups = BTreeMap::<&TeamId, BTreeSet<PaneId>>::new();
     for (&id, pane) in &state.world.panes {
-        groups.entry(&pane.team).or_default().push(id);
+        groups.entry(&pane.team).or_default().insert(id);
+    }
+    for (&id, fact) in &facts.panes {
+        groups.entry(&fact.team).or_default().insert(id);
     }
     let mut result = BTreeMap::new();
     for (team, owner) in &state.world.teams {
@@ -85,8 +88,8 @@ pub(super) fn controls(state: &State, facts: &StartFacts, views: &BTreeMap<PaneI
         // Wait for both owners to agree on membership. A partial snapshot
         // must never offer a command for a seat that has moved elsewhere.
         let settling = members.iter().any(|id| {
-            let (Some(fact), Some(view)) = (facts.panes.get(id), views.get(id)) else { return true };
-            fact.team != *team || fact.workspace != owner.workspace || fact.remote != state.world.panes[id].remote
+            let (Some(row), Some(fact), Some(view)) = (state.world.panes.get(id), facts.panes.get(id), views.get(id)) else { return true };
+            row.team != *team || fact.team != *team || row.workspace != owner.workspace || fact.workspace != owner.workspace || fact.remote != row.remote
                 || (!provisioning && changing(view.status))
         });
         for id in members {
@@ -121,4 +124,42 @@ pub(super) fn controls(state: &State, facts: &StartFacts, views: &BTreeMap<PaneI
         result.insert(team.clone(), actions);
     }
     result
+}
+
+/// Decide the whole group before changing its first member. The newly
+/// accepted transition would otherwise make its siblings wait. No other
+/// event can enter the machine during this decision.
+pub(super) fn apply(state: &mut State, instance: &str, team: &TeamId, action: TeamAction, named: Vec<PaneId>, fx: &mut Fx) -> Vec<MemberDecision> {
+    let eligible = start::projection(state)
+        .and_then(|mut projection| projection.teams.remove(team))
+        .map(|controls| match action {
+            TeamAction::Suspend => controls.suspend.take,
+            TeamAction::Resume => controls.resume.take,
+        })
+        .unwrap_or_default()
+        .into_iter()
+        .collect::<BTreeSet<_>>();
+    let mut seen = BTreeSet::new();
+    let mut decisions = Vec::new();
+    for pane in named {
+        if !seen.insert(pane) {
+            continue;
+        }
+        let current = state.starts.facts.as_ref().and_then(|facts| facts.panes.get(&pane));
+        let member = state.world.panes.get(&pane).filter(|row| row.team == *team);
+        let refusal = match member {
+            None => Some(Refusal::NotFound),
+            Some(_) if !current.is_some_and(|fact| fact.instance == instance && fact.team == *team) => Some(Refusal::NotFound),
+            Some(_) if !eligible.contains(&pane) => Some(Refusal::Busy),
+            Some(row) => match action {
+                TeamAction::Suspend => {
+                    capture::suspend_member(state, row.workspace.clone(), pane);
+                    None
+                }
+                TeamAction::Resume => capture::wake(state, row.workspace.clone(), pane, fx).err(),
+            },
+        };
+        decisions.push(MemberDecision { pane, refusal });
+    }
+    decisions
 }
