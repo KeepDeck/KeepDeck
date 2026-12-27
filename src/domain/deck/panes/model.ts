@@ -28,9 +28,7 @@ export interface PaneSession {
 /** Runtime state of a pane without a PTY. Every saved pane starts parked. */
 export type PaneIdle =
   /** On its way up: the revive sweep wakes it as soon as it can ([F7]).
-   * `origin` says WHO asked, and that decides what a rejected session id may
-   * do — a boot restore may fall back to a fresh conversation, a resume the
-   * user clicked may not. `from` is the state this wake started in, carried
+   * `origin` identifies the requester. `from` is the state this wake started in, carried
    * whole so a wake that FAILS can put the pane back exactly where it was;
    * absent when the pane rose from a restore. Runtime-only. */
   | { reason: "waking"; origin: ResumeOrigin; from?: PaneStopped }

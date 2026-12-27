@@ -121,6 +121,7 @@ export function agentIntentOutcomeText(outcome: IntentOutcome, label: string): s
 export function wakeFailedText(failed: WakeFailure, why: string | null): string {
   switch (failed) {
     case "plan":
+      if (why === "resume-command-refused") return "The plugin cannot run its resume command. Your conversation is still saved.";
       return why !== null && why.trim() !== "" ? why : "Its resume plan could not be prepared.";
     case "folder":
       return "Its folder could not be looked at.";

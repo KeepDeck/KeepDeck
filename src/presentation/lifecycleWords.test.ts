@@ -32,6 +32,7 @@ const silences: NoAnswer[] = [{ kind: "unavailable" }, { kind: "unknown" }];
 describe("the lifecycle's words", () => {
   it("say a failed wake's plan by the why its build gave, and by their own words when it gave a blank one", () => {
     expect(wakeFailedText("plan", "the transcript store moved")).toBe("the transcript store moved");
+    expect(wakeFailedText("plan", "resume-command-refused")).toContain("cannot run its resume command");
     const own = wakeFailedText("plan", null);
     expect(own.trim()).not.toBe("");
     expect(wakeFailedText("plan", "")).toBe(own);

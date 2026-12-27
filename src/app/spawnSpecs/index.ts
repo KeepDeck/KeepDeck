@@ -90,8 +90,7 @@ export function spawnPluginAccess(
  * or an exited pane the user explicitly restarts. Replaces any cached plan;
  * the generation reservation keeps a build begun before it from landing
  * over it.
- * `retry` marks the one quiet retry a refused boot restore earned — its own
- * silent death is then the second, and the legacy fallback fires. */
+ * `retry` marks the one allowed retry of the same conversation. */
 export async function buildResumeSpec(
   plugins: SpawnPluginAccess,
   agentType: string,

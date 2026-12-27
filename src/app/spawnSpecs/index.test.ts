@@ -498,8 +498,7 @@ describe("the plan builders — live pane, resume, fork", () => {
   });
 
   it("re-stamps a cached RESUME plan and leaves everything else about it alone", async () => {
-    // The origin arms (or disarms) the one-shot fall back to a fresh
-    // conversation, and it is the only field a mid-build change of requester
+    // The origin is the only field a mid-build change of requester
     // needs to alter — the agent's `resume.plan` hook never sees it, so
     // rebuilding would re-run a third party's code for nothing.
     register(adopting);

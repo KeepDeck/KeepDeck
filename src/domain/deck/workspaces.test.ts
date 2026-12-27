@@ -929,7 +929,7 @@ describe("failPaneWake", () => {
     expect(suspendPane(rising, "a", "a-p1", LATER)[0].panes[0].idle).toEqual({ reason: "suspended", at: AT });
   });
 
-  it("leaves a BOOT restore alone — its fresh-start degradation is deliberate", () => {
+  it("leaves a restore marker alone when undoing a manual wake", () => {
     const booting = withPane({
       id: "a-p1",
       agentType: "claude",

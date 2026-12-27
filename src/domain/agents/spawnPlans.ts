@@ -1,19 +1,5 @@
-/**
- * Who asked for a continuation, and what an exited pane's card may ask for.
- *
- * Product vocabulary, not mechanism: the origin of a resume decides whether a
- * session that turns out to be gone may silently become a DIFFERENT
- * conversation — only boot restoration may, because nobody is watching, while
- * a resume the user asked for by name has to stay visibly refused. What a
- * refused resume earns is the lifecycle machine's to decide.
- *
- * The plan those words end up on is an Application shape and lives with the
- * builder, in `app/spawnSpecs/plans.ts`.
- */
-
-/** Why a resume plan was requested. Only boot restoration may fall back to
- * one automatic fresh spawn when the recorded session no longer exists;
- * user-requested resumes must leave the exited pane visible. */
+/** The lifecycle machine uses the origin to decide when to check the
+ * registry and whether to retry the same conversation after a quiet exit. */
 export type ResumeOrigin = "restore" | "manual";
 
 /** What the live-session registry said about a session the CLI just refused

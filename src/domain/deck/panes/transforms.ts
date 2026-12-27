@@ -82,9 +82,7 @@ export function clearPaneIdle(
 
 /** Ask for a stopped pane back: it starts waking, which the revive sweep acts
  * on exactly like a restored pane — same directory probe, same resume-plan
- * build, same wake — while recording that a HUMAN asked. That distinction is
- * not cosmetic: a boot restore whose session id turns out dead may fall back
- * to a fresh conversation, and a resume someone clicked may not.
+ * build and the same conversation. The origin records the explicit request.
  *
  * The state the pane rose FROM rides along whole, so a wake that FAILS can
  * put it back exactly there ([`failPaneWake`]) rather than inventing a state
@@ -142,9 +140,7 @@ export function requestPanesWake(
 }
 
 /** A wake the user asked for could not be prepared — put the pane back down
- * instead of letting it come up as something else. Only a MANUAL wake is
- * reversed: a boot restore that can't build a resume plan takes the documented
- * fresh-start degradation, because nobody is watching it.
+ * after a manual request. The lifecycle machine holds a failed restore.
  *
  * This writes only what is the page's own: a pane that rose from nothing —
  * parked at launch, or restored and then asked for — goes back to `parked`,

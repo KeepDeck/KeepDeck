@@ -1834,9 +1834,8 @@ struct Replacement {
 /// The registry's word on the conversation the pane's ended launch came
 /// back to, taken for the pane as it was asked about. A conversation that
 /// may be in use elsewhere, or one not known, keeps the pane down for the
-/// person: erasing a live one costs more than keeping a dead one. One free,
-/// or no registry to say, is resumed once more, and after that started
-/// fresh. Read while the pane is being taken down, it is asked again if
+/// person. A free conversation, or one without a registry, can be tried
+/// once more. Read while the pane is being taken down, it is asked again if
 /// that is undone; the pane moved since, or its slot another launch's —
 /// see [`stands`] — the attempt is given up, whatever the registry says.
 fn registered(row: &mut StartRow, fact: Option<&StartPane>, held: bool, result: RegistryResult) -> Registered {

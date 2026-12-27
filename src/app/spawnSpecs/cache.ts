@@ -172,8 +172,7 @@ export async function buildAndCache(
   }
 }
 
-/** Forget a pane's plan so the next build starts clean (the respawn-fresh
- * path after a dead resume). */
+/** Retire the plan before preparing the next launch of this pane. */
 export function dropPaneSpawnSpec(paneId: string): void {
   specs.delete(paneId);
   askedPlans.delete(paneId);
