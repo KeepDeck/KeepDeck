@@ -14,7 +14,7 @@ describe("the words beside a write's answer to an agent", () => {
   it("say what a copy came from, where it waits, and what it left at its default", () => {
     expect(copiedNote("task-1", false, [])).toBe("copied from task-1, in the team's pool");
     expect(copiedNote("task-1", true, [{ field: "parent", was: "task-3" }])).toBe(
-      "copied from task-1, parked in the team's backlog; not carried over: the parent task-3 — it is closed, and open work goes under no closed task",
+      "copied from task-1, parked in the team's backlog; not carried over: the parent task-3 — the copy needs an open parent your team can edit",
     );
     expect(notCarriedText([])).toBeNull();
     expect(notCarriedText([{ field: "priority", was: "high" }, { field: "labels", was: "docs" }])).toBe(
