@@ -41,13 +41,17 @@ describe("the app launched again on the same home", () => {
   };
 
   for (const how of ["quit", "crash"] as const) {
-    it(`after a ${how}, the agent rises again into its own conversation`, async () => {
+    it(`after a ${how}, the agent waits for Resume and returns to its own conversation`, async () => {
       const first = await open();
       const { paneId, session } = await first.agentUp();
       // A crash takes what was not yet saved with it: the conversation is
       // the deck's once the deck on disk names it.
       await host().until("its conversation is on disk", () => readFileSync(join(host().home, "deck.json"), "utf8").includes(session));
       const d = await again(how);
+      await host().until("the restored agent is parked", () => d.decided() && d.cause(paneId) === "parked", 15_000);
+      expect(d.launches(paneId)).toHaveLength(1);
+      expect(d.pane(paneId).session?.id).toBe(session);
+      await d.resumeParked(paneId);
       await host().until("it rose again", () => d.launches(paneId).length === 2 && d.slot(paneId) === "live" && d.pane(paneId).session?.id === session, 15_000);
       expect(lastLaunch(d, paneId)?.args).toEqual(expect.arrayContaining(["--resume", session]));
     });
@@ -63,7 +67,11 @@ describe("the app launched again on the same home", () => {
     const made = worktrees()[1];
     if (!made) throw new Error("no worktree was made");
 
+    await first.deckSaved();
     const d = await again("crash");
+    await host().until("the worktree is ready with its member stopped", () => d.decided() && d.cause(paneId) === "parked", 15_000);
+    expect(d.launches(paneId)).toEqual([]);
+    await d.resumeParked(paneId);
     await host().until("the team landed in its worktree, its agent up there", () => d.slot(paneId) === "live" && lastLaunch(d, paneId)?.cwd === made, 15_000);
     expect(worktrees()).toEqual([host().work, made]);
   });
