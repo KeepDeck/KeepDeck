@@ -122,7 +122,7 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
     sessions.acquire(
       pane.id,
       {
-        command: plan.command !== undefined ? plan.command : (agents.commands().get(pane.agentType) ?? pane.agentType),
+        command: plan.command !== undefined ? plan.command : (agents.entries().get(pane.agentType)?.command ?? pane.agentType),
         ...(plan.service && { service: plan.service }),
         ...(plan.library && { library: plan.library }),
         args: plan.args,
@@ -148,7 +148,7 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
   const startFacts = createStartFacts({
     deck,
     catalogReady: () => booted,
-    agents: () => new Set(agents.commands().keys()),
+    agents: agents.entries,
     contextReady: () => spawnContext.get() !== null,
     planInputs: (agent) => deps.planInputs.of(agent),
     sizeKey: (ws, pane) => firstSize.key(ws, pane),

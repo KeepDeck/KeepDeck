@@ -247,8 +247,8 @@ export type { CwdArmAsk, McpAccessAsk };
 export type StagedSkillsAsk = (workspace: WorkspaceRef) => () => ReturnType<StagedSkills["skillsFor"]>;
 
 export interface AgentCatalogPort {
-  /** Agent id → fallback executable. */
-  commands(): ReadonlyMap<string, string>;
+  /** Fallback executable and implemented launch hooks from the same contribution. */
+  entries(): ReadonlyMap<string, { command: string; supportsResume: boolean }>;
   /** Resolves once plugin discovery and activation have settled. */
   ready(): Promise<void>;
   subscribe(listener: () => void): () => void;

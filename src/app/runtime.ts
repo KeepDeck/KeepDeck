@@ -7,6 +7,7 @@ import { askBannerPermission, bannerPermission } from "../ipc/notify";
 import { rolesResolve, rolesSpawn, rosterDoors } from "../ipc/roles";
 import { pointerInWindow, pointerOnWindow, windowSubscribe } from "../ipc/window";
 import { probeWorktree } from "../ipc/worktree";
+import { contributionSupportsResume } from "../plugins/agents/implementation";
 import { createIpcHealthLog } from "./ipcHealthLog";
 import {
   createAgentOrchestrator,
@@ -190,8 +191,9 @@ function agentCatalogPort(
 ): AgentCatalogPort {
   const registry = plugins.pluginRegistries.agents;
   return {
-    commands: () =>
-      new Map(registry.list().map((c) => [c.entry.id, c.entry.detect.bin])),
+    entries: () => new Map(registry.list().map(({ entry }) => [
+      entry.id, { command: entry.detect.bin, supportsResume: contributionSupportsResume(entry) },
+    ])),
     ready: () => plugins.bootstrapPlugins(),
     subscribe: registry.subscribe,
   };

@@ -119,7 +119,7 @@ function orchestratorOver(state: DeckState, store: DeckStore = createDeckStore(s
   const orchestrator = createAgentOrchestratorRuntime({
     deck: store,
     spawnContext: { get: () => EMPTY_SPAWN_CONTEXT, subscribe: () => () => {} },
-    agents: { commands: () => new Map([["claude", "claude"]]), ready: async () => {}, subscribe: () => () => {} },
+    agents: { entries: () => new Map([["claude", { command: "claude", supportsResume: true }]]), ready: async () => {}, subscribe: () => () => {} },
     sessions,
     plugins: spawnPluginsWith([agent]).plugins,
     probe: async () => ({ exists: true }),

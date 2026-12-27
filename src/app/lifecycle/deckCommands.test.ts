@@ -43,7 +43,7 @@ function rig(toTray = false) {
   const facts = createStartFacts({
     deck: store,
     catalogReady: () => true,
-    agents: () => new Set(["claude"]),
+    agents: () => new Map([["claude", { supportsResume: true }]]),
     contextReady: () => true,
     planInputs: () => null,
     sizeKey: () => "",

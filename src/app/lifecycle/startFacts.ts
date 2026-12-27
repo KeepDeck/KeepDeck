@@ -108,7 +108,7 @@ export interface StartFactsSources {
   /** The agent catalog has loaded. */
   catalogReady(): boolean;
   /** The agents the catalog has. */
-  agents(): ReadonlySet<string>;
+  agents(): ReadonlyMap<string, { supportsResume: boolean }>;
   /** The launch context plans are built in is known. */
   contextReady(): boolean;
   /** What of `agent`'s plugin a plan is built from besides the deck, as a
@@ -206,6 +206,7 @@ export function createStartFacts(sources: StartFactsSources): StartFactsOwner {
           team: pane.team.teamId,
           agent: pane.agentType,
           available: agents.has(pane.agentType),
+          supportsResume: agents.get(pane.agentType)?.supportsResume ?? false,
           remote: remoteEndpointOf(pane) !== null,
           cwd: paneExecutionCwd(ws, pane),
           idle: startIdleOf(pane.idle),

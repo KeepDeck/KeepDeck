@@ -63,7 +63,7 @@ function rig() {
   const world = {
     catalogReady: true,
     contextReady: true,
-    agents: new Set(["claude"]),
+    agents: new Map([["claude", { supportsResume: true }]]),
     pluginInputs: new Map<string, unknown>(),
     sizes: new Map<string, string>(),
     plans: new Map<string, CommandId>(),
@@ -104,6 +104,7 @@ describe("the page's start facts", () => {
       team: "team-1",
       agent: "claude",
       available: true,
+      supportsResume: true,
       remote: false,
       cwd: "/tmp",
       idle: { kind: "ready" },
@@ -120,10 +121,18 @@ describe("the page's start facts", () => {
     world.plans.set("pane-1", PLAN);
     world.slots.set("pane-1", { kind: "starting" });
     world.opens.set("pane-1", OPEN);
-    world.agents = new Set();
+    world.agents.clear();
     const next = facts.current();
     expect(next.seq).toBe(2);
-    expect(next.panes["pane-1"]).toMatchObject({ available: false, plan: PLAN, slot: { kind: "starting", open: OPEN } });
+    expect(next.panes["pane-1"]).toMatchObject({ available: false, supportsResume: false, plan: PLAN, slot: { kind: "starting", open: OPEN } });
+  });
+
+  it("reports a missing resume hook even while the installed agent can start fresh", () => {
+    const { world, facts, one } = rig();
+    const before = facts.seq();
+    world.agents.set("claude", { supportsResume: false });
+    expect(one()).toMatchObject({ available: true, supportsResume: false });
+    expect(facts.seq()).toBeGreaterThan(before);
   });
 
   it("moves a pane's input with what its plan is built from — not with its marker, its slot or its plan", () => {
