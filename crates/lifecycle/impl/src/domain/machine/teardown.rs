@@ -13,7 +13,7 @@ use super::launch::{LaunchOwner, Session};
 use super::snapshot::TeamPhase;
 use super::{answer_op, capture, durable, finish, Clean, Effect, Event, Fx, Kind, Op, State, StepResult, Timer, Warning};
 use super::{LEASE_WAIT, RETIRE_WAIT};
-use crate::domain::command::Cmd;
+use crate::domain::command::{Cmd, Outcome};
 use crate::domain::dir::Dir;
 use crate::domain::ids::{OpId, PaneId, TeamId, WorkspaceId};
 use crate::domain::journal::{Removal, Step, Target, Work};
@@ -79,6 +79,8 @@ pub struct Teardown {
     #[serde(default)]
     pub restart_mode: RestartMode,
     #[serde(default)]
+    pub restart_target: Option<super::start::RestartTarget>,
+    #[serde(default)]
     pub stop_instance: Option<String>,
     #[serde(default)]
     pub assignment: Option<model::Assignment>,
@@ -108,6 +110,7 @@ impl Teardown {
             waited: Waited::default(),
             restored: false,
             restart_mode: RestartMode::default(),
+            restart_target: None,
             stop_instance: None,
             assignment: None,
             put_back: false,
@@ -301,6 +304,15 @@ pub fn advance(state: &mut State, id: OpId, fx: &mut Fx) {
             let op = &state.ops[&id];
             let retired = op.sent.iter().all(|sent| !matches!(sent.cmd, Cmd::Retire { .. }) || sent.answered());
             if retired || teardown.waited.retire {
+                if let Some(target) = teardown.restart_target.clone() {
+                    let pane = teardown.panes[0];
+                    let mode = teardown.restart_mode;
+                    if !succeeded(op, |cmd| matches!(cmd, Cmd::Retire { .. })) || !super::start::restart_stands(state, pane, &target) {
+                        return refuse_restart(state, id, fx);
+                    }
+                    answer_op(state.ops.get_mut(&id).expect("the op"), fx, Answer::Accepted { op: id, minted: Minted::default() });
+                    super::start::restarted(state, pane, id, mode, Some(&target));
+                }
                 begin_stopping(state, id);
             }
         }
@@ -327,6 +339,15 @@ pub fn advance(state: &mut State, id: OpId, fx: &mut Fx) {
     }
 }
 
+fn succeeded(op: &Op, command: impl Fn(&Cmd) -> bool) -> bool {
+    op.sent.iter().any(|sent| command(&sent.cmd) && matches!(sent.outcome, Some(Outcome::Applied { .. } | Outcome::Unchanged { .. })))
+}
+
+fn refuse_restart(state: &mut State, id: OpId, fx: &mut Fx) {
+    answer_op(state.ops.get_mut(&id).expect("the op"), fx, Answer::refused(model::Refusal::Busy));
+    finish(state, id);
+}
+
 fn leave_queue(state: &mut State, id: OpId, fx: &mut Fx) {
     let op = &state.ops[&id];
     let Kind::Teardown(teardown) = &op.kind else { return };
@@ -339,6 +360,11 @@ fn leave_queue(state: &mut State, id: OpId, fx: &mut Fx) {
     }
     if capture::additive_in_flight(state, id, &op.workspace, &touched, teardown.whole_workspace()) {
         return;
+    }
+    if let Some(target) = &teardown.restart_target {
+        if !super::start::restart_stands(state, teardown.panes[0], target) {
+            return refuse_restart(state, id, fx);
+        }
     }
     if let Some(assignment) = &teardown.assignment {
         let pane = teardown.panes[0];
@@ -363,6 +389,11 @@ fn leave_queue(state: &mut State, id: OpId, fx: &mut Fx) {
     if teardown.journals() {
         teardown.phase = TearPhase::Journaling;
     } else {
+        // A named restart still has to retire this exact slot. Until
+        // then the current run stays intact and the caller waits.
+        if teardown.restart_target.is_some() {
+            return begin_retiring(state, id);
+        }
         // Accepted here, past its conflicts and with its target taken: a
         // restart owes the pane its start back, a suspend owes it nothing —
         // one putting back a failed wake keeps what holds the pane.
@@ -374,7 +405,7 @@ fn leave_queue(state: &mut State, id: OpId, fx: &mut Fx) {
         match kind {
             model::Teardown::Restart if restart => {
                 for pane in panes {
-                    super::start::restarted(state, pane, id, mode);
+                    super::start::restarted(state, pane, id, mode, None);
                 }
             }
             _ if put_back || !restart => {}
@@ -419,8 +450,9 @@ fn begin_retiring(state: &mut State, id: OpId) {
         teardown.waited.retire = true;
         return;
     }
+    let expected_open = teardown.restart_target.as_ref().and_then(|target| target.slot.open());
     for pane in teardown.panes.clone() {
-        op.send(Cmd::Retire { workspace: workspace.clone(), pane, expected_open: None });
+        op.send(Cmd::Retire { workspace: workspace.clone(), pane, expected_open });
     }
 }
 
@@ -607,8 +639,9 @@ fn release(state: &mut State, id: OpId) {
     // A teardown that keeps its rows replaces its pane's process in place.
     let in_place = teardown.strategy().rows == Rows::Keep;
     let plugins = teardown.strategy().forget == Forget::Workspace;
+    let expected_open = teardown.restart_target.as_ref().and_then(|target| target.slot.open());
     for pane in teardown.panes.clone() {
-        op.send(Cmd::Release { workspace: workspace.clone(), pane, in_place, expected_open: None });
+        op.send(Cmd::Release { workspace: workspace.clone(), pane, in_place, expected_open });
     }
     if plugins {
         op.send(Cmd::ReleasePlugins { workspace });
@@ -751,7 +784,9 @@ fn clean(state: &mut State, id: OpId, fx: &mut Fx) {
         fx.warn(Warning::StepsFailed { op: id, failed });
         return;
     }
-    if let Some(sent) = op.sent.iter().find(|sent| matches!(sent.cmd, Cmd::AssignSeat { .. })) {
+    if teardown.restart_target.is_some() && !succeeded(op, |cmd| matches!(cmd, Cmd::Release { .. })) {
+        super::start::restart_failed(state, teardown.panes[0]);
+    } else if let Some(sent) = op.sent.iter().find(|sent| matches!(sent.cmd, Cmd::AssignSeat { .. })) {
         let answer = match sent.rejected() {
             Some(why) => Answer::refused(model::Refusal::Rejected { why: why.clone() }),
             None => {

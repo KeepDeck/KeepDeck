@@ -1205,9 +1205,9 @@ export const starts: StartProjection = {
   "panes": {
     "pane-1": {
       "actions": {
-        "canRestart": true,
         "canStop": false,
         "canWake": false,
+        "restart": null,
         "suspendBlock": "stopped"
       },
       "cause": "inactive",
@@ -1223,9 +1223,9 @@ export const starts: StartProjection = {
     },
     "pane-2": {
       "actions": {
-        "canRestart": true,
         "canStop": true,
         "canWake": false,
+        "restart": null,
         "suspendBlock": null
       },
       "cause": "running",
@@ -1241,9 +1241,9 @@ export const starts: StartProjection = {
     },
     "pane-3": {
       "actions": {
-        "canRestart": true,
         "canStop": false,
         "canWake": false,
+        "restart": null,
         "suspendBlock": "stopped"
       },
       "cause": "inactive",

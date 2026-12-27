@@ -2,6 +2,7 @@
 //! destructive operation carries, and what each teardown does.
 
 use crate::domain::command::Why;
+use crate::domain::machine::start::RestartTarget;
 use crate::domain::dir::Dir;
 use crate::domain::ids::{AttemptId, CommandId, OpId, PaneId, PermitId, TeamId, WorkspaceId};
 use serde::{Deserialize, Serialize};
@@ -69,8 +70,7 @@ pub enum Continuation {
 }
 
 /// How a restarted pane comes back: on the conversation it holds, or fresh,
-/// its conversation let go. A restart an older page asked names none, and
-/// keeps the conversation: resumed when the pane holds one, else fresh.
+/// its conversation let go. A fresh start must be explicit.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "lifecycle/")]
@@ -252,7 +252,7 @@ pub enum Intent {
     Restart {
         workspace: WorkspaceId,
         pane: PaneId,
-        #[serde(default)]
+        target: RestartTarget,
         mode: RestartMode,
     },
     /// A checkout nobody holds goes. `discard`: the person agreed to lose its
@@ -631,19 +631,28 @@ mod tests {
 
         assert!(Intent::CloseAgent { workspace: ws(), pane: PaneId(1), consent: Consent::default() }.journaled());
         assert!(Intent::RemoveUnheld { workspace: ws(), path: Dir::new("/repo/wt"), tag: None, discard: false }.journaled());
-        assert!(!Intent::Restart { workspace: ws(), pane: PaneId(1), mode: RestartMode::Fresh }.journaled(), "a restart keeps no entry");
+        assert!(!Intent::Restart { workspace: ws(), pane: PaneId(1), target: restart_target(), mode: RestartMode::Fresh }.journaled(), "a restart keeps no entry");
         assert!(!Intent::Seat { workspace: ws(), team: team(), member: draft() }.journaled());
         assert!(!Intent::Wake { workspace: ws(), pane: PaneId(1) }.journaled(), "a wake keeps no entry");
         assert!(!Intent::RetryPlan { workspace: ws(), pane: PaneId(1), run: RunId(OpId(2)), failed_build: None }.journaled(), "nor a plan asked again");
         assert!(!Intent::DismissOccupied { workspace: ws(), pane: PaneId(1), run: RunId(OpId(2)) }.journaled(), "nor an offer closed");
     }
 
+    fn restart_target() -> RestartTarget {
+        RestartTarget { instance: "a".into(), run: RunId(OpId(1)), input: 1, slot: crate::domain::machine::start::Slot::Empty, conversation: None, can_resume: false }
+    }
+
     #[test]
-    fn a_restart_carries_how_the_pane_comes_back_and_an_older_pages_keeps_its_conversation() {
-        let fresh = json!({ "kind": "restart", "workspace": "ws-a1", "pane": "pane-1", "mode": "fresh" });
-        assert_eq!(serde_json::from_value::<Intent>(fresh).unwrap(), Intent::Restart { workspace: ws(), pane: PaneId(1), mode: RestartMode::Fresh });
-        let older = json!({ "kind": "restart", "workspace": "ws-a1", "pane": "pane-1" });
-        assert_eq!(serde_json::from_value::<Intent>(older).unwrap(), Intent::Restart { workspace: ws(), pane: PaneId(1), mode: RestartMode::Resume });
+    fn a_restart_requires_both_the_observed_target_and_an_explicit_mode() {
+        let target = restart_target();
+        let fresh = Intent::Restart { workspace: ws(), pane: PaneId(1), target, mode: RestartMode::Fresh };
+        let wire = serde_json::to_value(&fresh).unwrap();
+        assert_eq!(serde_json::from_value::<Intent>(wire.clone()).unwrap(), fresh);
+        for field in ["mode", "target"] {
+            let mut missing = wire.clone();
+            missing.as_object_mut().unwrap().remove(field);
+            assert!(serde_json::from_value::<Intent>(missing).is_err());
+        }
     }
 
     #[test]

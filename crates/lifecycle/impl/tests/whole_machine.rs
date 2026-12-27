@@ -331,7 +331,13 @@ impl World {
             10 => Intent::CloseWorkspace { workspace, consent: self.consent() },
             11 => Intent::Archive { workspace },
             12 => Intent::Restore { workspace },
-            13 => Intent::Restart { workspace, pane: self.any_pane(), mode: RestartMode::Resume },
+            13 => Intent::Restart {
+                workspace, pane: self.any_pane(), mode: RestartMode::Resume,
+                target: keepdeck_lifecycle::domain::machine::start::RestartTarget {
+                    instance: "stale".into(), run: keepdeck_lifecycle::domain::model::RunId(OpId(0)), input: 0,
+                    slot: keepdeck_lifecycle::domain::machine::start::Slot::Empty, conversation: None, can_resume: false,
+                },
+            },
             14 => Intent::RemoveUnheld { workspace, path: dir("/repo/wt/orphan"), tag: None, discard: false },
             _ if self.rng.chance(50) => Intent::Suspend { workspace, pane: self.any_pane() },
             _ => Intent::Resume { workspace, pane: self.any_pane() },

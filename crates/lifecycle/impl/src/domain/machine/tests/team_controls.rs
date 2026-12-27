@@ -60,13 +60,10 @@ fn a_team_waits_for_an_unsettled_member_even_when_its_sibling_is_ready() {
             "closing" => { sim.close(close_agent(1)); }
             "starting" => { sim.intent(wake(1)); }
             _ => {
-                let up = live(&mut sim, 1);
-                let Slot::Live { session, .. } = up else { unreachable!() };
-                sim.pane_facts(1, |fact| {
-                    fact.slot = up;
-                    fact.idle = StartIdle::Ready;
-                });
-                sim.intent(Intent::Restart { workspace: ws(), pane: PaneId(1), mode: RestartMode::Fresh });
+                let (running, _, session) = fresh_and_running();
+                sim = running;
+                sim.pane_facts(2, |fact| fact.idle = StartIdle::Parked);
+                sim.intent(sim.restart_request(PaneId(1), RestartMode::Fresh));
                 if case == "unconfirmed" {
                     sim.send(Event::SessionUnconfirmed { session });
                 }

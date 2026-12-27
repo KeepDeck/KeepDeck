@@ -505,9 +505,18 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, fx: &mut Fx) {
             teardown.assignment = Some(assignment);
             pause(state, ask, workspace, pane, teardown, fx)
         }
-        Intent::Restart { workspace, pane, mode } => {
+        Intent::Restart { workspace, pane, mode, target } => {
+            if let Some(reason) = pause_refusal(state, &workspace, pane, model::Teardown::Restart) {
+                return refuse(fx, ask, reason);
+            }
+            let status = start::status(state, pane, start::decide(state, pane).cause);
+            if status.and_then(|status| start::restart_target(state, pane, status)).as_ref() != Some(&target)
+                || mode == model::RestartMode::Resume && !target.can_resume {
+                return refuse(fx, ask, Refusal::Busy);
+            }
             let mut teardown = Teardown::of_pane(model::Teardown::Restart, pane);
             teardown.restart_mode = mode;
+            teardown.restart_target = Some(target);
             pause(state, ask, workspace, pane, teardown, fx)
         }
         Intent::Stop { workspace, instance, pane } => {
@@ -701,7 +710,8 @@ pub(super) fn pane_actions(state: &State, pane: PaneId, status: start::AgentLife
     };
     start::PaneActions {
         can_wake: owner.is_some_and(|row| wake_blocked(state, &row.workspace, pane).is_none()),
-        can_restart: owner.is_some_and(|row| pause_refusal(state, &row.workspace, pane, model::Teardown::Restart).is_none()),
+        restart: owner.filter(|row| pause_refusal(state, &row.workspace, pane, model::Teardown::Restart).is_none())
+            .and_then(|_| start::restart_target(state, pane, status)),
         can_stop: stop_allowed(status, block) && owner.is_some_and(|row| {
             state.starts.facts.as_ref().and_then(|facts| facts.panes.get(&pane)).is_some_and(|fact| fact.workspace == row.workspace)
         }),

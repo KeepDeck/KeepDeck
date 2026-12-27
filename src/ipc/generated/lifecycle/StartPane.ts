@@ -19,7 +19,7 @@ instance: string, team: TeamId, agent: string,
 /**
  * Its agent is in the catalog.
  */
-available: boolean, remote: boolean, 
+available: boolean, supportsResume: boolean, remote: boolean, 
 /**
  * The folder it runs in; none while the page cannot say.
  */
