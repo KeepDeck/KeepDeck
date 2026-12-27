@@ -855,6 +855,26 @@ describe("the terminal surface's frame", () => {
     docked.input.focus();
     slide(660);
     expect(document.activeElement === docked.input).toBe(true);
+    // A pane selected under the dock had no focus for the cover to save.
+    // The control that sent the request can still own focus until it lands.
+    slide(500);
+    const opener = document.body.appendChild(document.createElement("button"));
+    opener.focus();
+    surface.coveredFocus?.(hole.input, "take");
+    slide(660);
+    expect(document.activeElement === hole.input).toBe(true);
+    slide(500);
+    surface.coveredFocus?.(hole.input, "take");
+    surface.coveredFocus?.(hole.input, "release");
+    slide(660);
+    expect(document.activeElement === hole.input).toBe(false);
+    // A newer owner cancels the request even if it leaves before the frame.
+    slide(500);
+    surface.coveredFocus?.(hole.input, "take");
+    docked.input.focus();
+    docked.input.blur();
+    slide(660);
+    expect(document.activeElement === hole.input).toBe(false);
     // Its terminal gone, the floor is whole again.
     second.release();
     frame();

@@ -30,6 +30,9 @@ import type { WindowPhaseOnPage } from "./windowPhase";
 
 /** The page's half of the window's terminals: the holes they show through. */
 export interface TerminalSurface {
+  /** A surface that covers holes can hold a pane's focus request until
+   * the hole is interactive again, or drop it when the pane lets go. */
+  coveredFocus?(input: HTMLTextAreaElement, intent: "take" | "release"): boolean;
   /** Show `session`'s terminal through `element`, as a view of its own,
    * measured every frame something may have moved it, its input — the
    * hole's text input, where the keyboard and the IME are focused — and the
@@ -219,9 +222,9 @@ export function startTerminalSurface(terminals: TerminalWindow, { phase, measure
   const cuts = new WeakMap<HTMLElement, string>();
   // The stage whose resizes ask for a frame: the one the last frame found.
   let watched: HTMLElement | null = null;
-  let obscured: { view: ViewId; field: HTMLElement } | null = null;
+  let obscured: { view: ViewId; field: HTMLElement; from?: Element | null } | null = null;
   // A new focus owner cancels restoration, even if it later disappears.
-  document.addEventListener("focusin", () => { obscured = null; });
+  document.addEventListener("focusin", () => { obscured = null; }, true);
 
   function request(): void {
     if (claimed === null || requested) return;
@@ -297,7 +300,8 @@ export function startTerminalSurface(terminals: TerminalWindow, { phase, measure
       const hole = holes.get(previous.view);
       const { field } = previous;
       if (hole?.input && field.isConnected && stage?.contains(field) && !field.closest("[inert]")
-        && document.activeElement === document.body && layout.shown.some(({ view }) => view === previous.view)) {
+        && (document.activeElement === document.body || document.activeElement === previous.from)
+        && layout.shown.some(({ view }) => view === previous.view)) {
         field.focus({ preventScroll: true });
       }
     }
@@ -441,6 +445,22 @@ export function startTerminalSurface(terminals: TerminalWindow, { phase, measure
   }
 
   return {
+    coveredFocus(input, intent) {
+      if (intent === "release") {
+        if (obscured && holes.get(obscured.view)?.textarea === input) obscured = null;
+        return false;
+      }
+      if (!input.closest("[inert]")) return false;
+      for (const [view, hole] of holes) {
+        if (hole.textarea === input && hole.element.hasAttribute("inert")) {
+          // An explicit handoff may start on a button that keeps focus.
+          // Any subsequent focusin cancels this request, even on that button.
+          obscured = { view, field: input, from: document.activeElement };
+          return true;
+        }
+      }
+      return false;
+    },
     hole(element, session, calls, owner) {
       const native = owner ? owner.retain(session, allocate) : allocate();
       if (!native) return { search() {}, input() {}, form() {}, release() {} };

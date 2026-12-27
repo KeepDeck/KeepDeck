@@ -6,6 +6,11 @@ import type { Hole, HoleCalls, TerminalSurface } from "./terminalSurface";
 import { TerminalRetentionContext } from "./runtimeContext";
 import { TerminalSurfaceContext } from "./terminalSurfaceContext";
 
+/** An agent can start before it has a session and a mounted hole. */
+export function useCoveredFocus() {
+  return useContext(TerminalSurfaceContext)?.coveredFocus;
+}
+
 function useTerminalSurface(): TerminalSurface {
   const surface = useContext(TerminalSurfaceContext);
   if (!surface) throw new Error("TerminalSurfaceProvider is missing");

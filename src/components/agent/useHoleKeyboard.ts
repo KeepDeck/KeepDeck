@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState } from "react";
 import { useRuntimePart } from "../../app/runtimeContext";
+import { useCoveredFocus } from "../../app/useTerminalHole";
 import { holdsKeyboard, keyboardTakenBy } from "../../presentation/terminal/paneTerminalView";
 import { usePaneInputFocus, type PaneKeyboard } from "../../presentation/usePaneInputFocus";
 import type { HoleKeyboard } from "../terminal/TerminalHole";
@@ -25,12 +26,17 @@ export function useHoleKeyboard(paneId: string, place: PaneKeyboardPlace): HoleK
     if (element) setInputVersion((version) => version + 1);
   }, []);
   const paneInputFocus = useRuntimePart("paneInputFocus");
+  const coveredFocus = useCoveredFocus();
   const keyboard: PaneKeyboard = {
     take: () => {
       const fieldFocused = field.current !== null && field.current === document.activeElement;
-      if (keyboardTakenBy(fieldFocused) === "input") input.current?.focus({ preventScroll: true });
+      const target = input.current;
+      if (keyboardTakenBy(fieldFocused) === "input" && target && !coveredFocus?.(target, "take")) {
+        target.focus({ preventScroll: true });
+      }
     },
     release: () => {
+      if (input.current) coveredFocus?.(input.current, "release");
       input.current?.blur();
       field.current?.blur();
     },
