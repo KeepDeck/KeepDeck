@@ -53,14 +53,17 @@ fn send<R: Runtime>(app: &AppHandle<R>, event: Event) -> Option<Effect> {
     None
 }
 
-pub(crate) fn forward_menu<R: Runtime>(app: &AppHandle<R>, close: bool) -> bool {
-    let main_focused = app
-        .get_webview_window(MAIN)
-        .is_some_and(|window| window.is_focused().unwrap_or(false));
-    let child_focused = app.state::<DockWindow>().id().filter(|id| {
-        app.get_webview_window(id)
-            .is_some_and(|child| child.is_focused().unwrap_or(false))
-    });
+pub(crate) fn forward_menu<R: Runtime>(
+    app: &AppHandle<R>,
+    close: bool,
+    is_focused: impl Fn(&WebviewWindow<R>) -> tauri::Result<bool>,
+) -> bool {
+    let focused = |label: &str| {
+        app.get_webview_window(label)
+            .is_some_and(|window| is_focused(&window).unwrap_or(false))
+    };
+    let main_focused = focused(MAIN);
+    let child_focused = app.state::<DockWindow>().id().filter(|id| focused(id));
     send(
         app,
         Event::Menu {

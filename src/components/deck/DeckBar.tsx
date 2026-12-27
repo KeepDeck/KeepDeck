@@ -268,7 +268,7 @@ export function DeckBar({
                 <TipButton
                   variant="ghost"
                   size="sm"
-                  tip={dock.open ? "Hide tools" : "Tools"}
+                  tip={dock.open ? "Hide tools · ⌘J" : "Tools · ⌘J"}
                   label="Toggle dock panel"
                   expanded={dock.open}
                   onClick={dock.onToggle}

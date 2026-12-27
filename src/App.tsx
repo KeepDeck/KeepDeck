@@ -571,7 +571,11 @@ function App({ runtime }: { runtime: AppRuntime }) {
         </div>
         {dockControl && active && dockTabs && (
           <DockRegion
-            control={{ pinned: activeView.dock ?? false, togglePin: () => deck.toggleDock(active.id) }}
+            control={{
+              pinned: activeView.dock ?? false,
+              togglePin: () => deck.toggleDock(active.id),
+              focusPane: () => { if (selectedPaneId) runtime.paneInputFocus.requestFocus(selectedPaneId); },
+            }}
             tools={tools}
             request={dockRequest}
             blocked={dockBlocked}

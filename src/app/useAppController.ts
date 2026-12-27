@@ -13,7 +13,7 @@ import { useArrangementSnapshot } from "./useArrangementSnapshot";
 import type { AppRuntime } from "./runtime";
 import { useAppCloseFlow, useApplicationUiBinding } from "./useApplicationUi";
 import { useContributions, useInstalledPlugins, unavailableAgentReasons } from "../plugins";
-import { dockCloseFailure } from "../presentation/dock";
+import { dockCloseFailure, type DockControls } from "../presentation/dock";
 import { useDockRequest, useDockWindow } from "./useDockWindow";
 import { useDeck } from "./useDeck";
 import { useDragDrop } from "./useDragDrop";
@@ -243,7 +243,7 @@ export function useAppController(runtime: AppRuntime) {
   useLayoutEffect(() => {
     if (!active) owner.present(null);
   }, [active, owner]);
-  const tools = useRef<{ toggle(): void }>(null);
+  const tools = useRef<DockControls>(null);
   const activeCount = active?.panes.length ?? 0;
   // The team in front of the person, or none at the team cards.
   const openTeam = active ? openTeamOf(active, activeView) : undefined;
@@ -348,6 +348,8 @@ export function useAppController(runtime: AppRuntime) {
       runtime.application.showPane(row.wsId, row.paneId),
   };
   useMenuHotkeys({
+    toggleTools: () => tools.current?.shortcut(),
+    toggleToolsPin: () => tools.current?.pin(),
     openTasks: tasksDoors.open,
     newWorkspace: () => {
       if (windows.modal) return;

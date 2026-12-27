@@ -227,7 +227,11 @@ pub fn serve() {
                 continue;
             }
             if let Some(item) = request.get("menu").and_then(Value::as_str) {
-                crate::menu::handle_event(&handle, item);
+                // MockRuntime reports every window unfocused. The harness
+                // sends menu choices from the page in its main window.
+                crate::menu::route_event(&handle, item, |window| {
+                    Ok(window.label() == webview.label())
+                });
                 continue;
             }
             let id = request["id"].clone();

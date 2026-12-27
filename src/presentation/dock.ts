@@ -9,6 +9,22 @@ export function dockCloseFailure(empty: boolean) {
   };
 }
 
+/** Local to a workspace visit. The deck alone remembers the pin. */
+export type DockMode = "normal" | "hidden" | "parked" | "manual";
+
+/** A shortcut hides the pin until explicitly restored. After navigation,
+ * returning to the edge restores it too. A manual unpinned panel waits
+ * for an outside press, independently of the hover timers. */
+export function dockHeld(mode: DockMode, pinned: boolean) {
+  return mode === "manual" || (mode === "normal" && pinned);
+}
+
+export interface DockControls {
+  toggle(): void;
+  shortcut(): void;
+  pin(): void;
+}
+
 interface Choice {
   pluginId: string;
   id: string;
@@ -26,6 +42,7 @@ export function dockPresentation<T extends Choice>(input: {
   target?: { tab: string; registration?: object } | null;
   pending?: { tab: string; registration?: object } | null;
   pinned: boolean;
+  mode?: DockMode;
   preview: boolean;
   expanded: boolean;
   blocked: boolean;
@@ -36,7 +53,10 @@ export function dockPresentation<T extends Choice>(input: {
   const selected = requested ?? tabs.find((tab) => tab.id === remembered) ?? tabs[0];
   const detached = !!target && !!selected?.detachable && selected.id === target.tab &&
     selected.registration === target.registration;
-  const panel = !!selected && !detached && (pinned || preview || !!requested);
+  const mode = input.mode ?? "normal";
+  const shown = dockHeld(mode, pinned) || preview || !!requested;
+  const panel = !!selected && !detached && shown;
+  const canAct = !!selected && !blocked && !input.pending;
   const cancel = !!input.pending && (!panel || !selected?.detachable ||
     selected.registration !== input.pending.registration || selected.id !== input.pending.tab);
   const display: DockDisplay = panel ? (expanded ? "expanded" : "panel") : "hidden";
@@ -51,6 +71,10 @@ export function dockPresentation<T extends Choice>(input: {
     closeWindow: cancel || (!!target && !detached),
     focus: requested && interactive ? place : null,
     reveal: !!requested,
-    tools: detached ? "return" : panel ? "close" : "pin",
+    tools: detached ? "return" : panel ? "close" : pinned ? "restore" : "pin",
+    shortcut: !canAct ? null : detached ? "focus" : panel ? "hide" : "show",
+    pin: !canAct || detached ? null : !pinned ? "pin" :
+      !panel ? "open-unpinned" : mode === "hidden" ? "restore" : "unpin",
+    pinShown: pinned && mode !== "hidden",
   } as const;
 }

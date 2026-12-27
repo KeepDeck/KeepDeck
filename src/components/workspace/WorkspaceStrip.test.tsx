@@ -799,7 +799,8 @@ describe("WorkspaceStrip as the team switcher", () => {
       // the late "outside" arrives.
       pointer("pointermove", col());
       await act(async () => answer(false));
-      graced();
+      // The grace period also runs the next asynchronous OS pointer check.
+      await act(async () => { vi.advanceTimersByTime(STRIP_REVEAL_GRACE_MS); });
       expect(revealed()).toBe(true);
     } finally {
       os.answer = null;

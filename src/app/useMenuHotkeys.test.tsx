@@ -55,6 +55,8 @@ describe("useMenuHotkeys", () => {
     toggleMaximize: record("toggleMaximize"),
     minimizeAgent: record("minimizeAgent"),
     openTasks: record("openTasks"),
+    toggleTools: record("toggleTools"),
+    toggleToolsPin: record("toggleToolsPin"),
     openSettings: record("openSettings"),
   };
   function Probe() {
@@ -83,6 +85,8 @@ describe("useMenuHotkeys", () => {
       toggleMaximize: "toggleMaximize",
       minimizeAgent: "minimizeAgent",
       openTasks: "openTasks",
+      toggleTools: "toggleTools",
+      toggleToolsPin: "toggleToolsPin",
       openSettings: "openSettings",
     };
     const told = Object.keys(routes).filter((key): key is MenuAction => key in routes);

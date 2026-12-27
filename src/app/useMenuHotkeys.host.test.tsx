@@ -39,6 +39,8 @@ describe("the native menu, on the host", () => {
       toggleMaximize: record("toggleMaximize"),
       minimizeAgent: record("minimizeAgent"),
       openTasks: record("openTasks"),
+      toggleTools: record("toggleTools"),
+      toggleToolsPin: record("toggleToolsPin"),
       openSettings: record("openSettings"),
     };
     function Probe() {
@@ -58,6 +60,8 @@ describe("the native menu, on the host", () => {
       ["toggle-maximize", "toggleMaximize"],
       ["minimize-agent", "minimizeAgent"],
       ["tasks", "openTasks"],
+      ["toggle-tools", "toggleTools"],
+      ["toggle-tools-pin", "toggleToolsPin"],
       ["settings", "openSettings"],
     ];
     for (const [item] of items) {

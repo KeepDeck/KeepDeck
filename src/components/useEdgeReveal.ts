@@ -44,6 +44,7 @@ export function useEdgeReveal(
   column: RefObject<HTMLElement | null>,
   suspended: boolean,
   keepOpen?: string,
+  onOutsidePress?: () => void,
 ) {
   const { pointerInWindow, pointerOnWindow } = useRuntimePart("windowPointer");
   const [state, dispatch] = useReducer(stripReveal, { ...REVEAL_AT_REST, suspended });
@@ -101,6 +102,8 @@ export function useEdgeReveal(
   }, [state.open, state.suspended, pointerInWindow]);
 
   // Keep the focus poll alive across a reveal or dismissal.
+  const outside = useRef(onOutsidePress);
+  useLayoutEffect(() => { outside.current = onOutsidePress; }, [onOutsidePress]);
   const opened = useRef(state.open);
   useLayoutEffect(() => { opened.current = state.open; }, [state.open]);
 
@@ -128,7 +131,11 @@ export function useEdgeReveal(
     const onOver = (e: PointerEvent) => tell("over", e, e.target);
     const onMove = (e: PointerEvent) => tell("move", e, e.target);
     const onOut = (e: PointerEvent) => tell("out", e, e.relatedTarget);
-    const onDown = (e: PointerEvent) => tell("down", e, e.target);
+    const onDown = (e: PointerEvent) => {
+      tell("down", e, e.target);
+      if (outside.current && !inColumn(e.target) &&
+          !(keepOpen && e.target instanceof Element && e.target.closest(keepOpen))) outside.current();
+    };
     const onUp = (e: PointerEvent) => tell("up", e, e.target);
     const onCancel = (e: PointerEvent) => tell("cancel", e, e.target);
     // Fail-closed. A blur also fires when focus moves INTO an iframe of

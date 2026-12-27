@@ -8,6 +8,7 @@ import { STRIP_REVEAL_DWELL_MS, STRIP_REVEAL_GRACE_MS } from "../../presentation
 import type { ViewContribution, VisibleView } from "@keepdeck/plugin-api";
 import { createPluginViews, type PluginViews } from "../../app/testing";
 import { createContributionRegistry, type ContributionRegistry } from "../../plugins/registries/contributions";
+import type { DockControls } from "../../presentation/dock";
 import { DockRegion } from "./DockRegion";
 
 vi.mock("../../app/runtimeContext", async (original) => ({
@@ -44,13 +45,15 @@ function Tools({ instance = "a", pinned = false, blocked = false, cwd = "/", pan
   cwd?: string;
   pane?: string | null;
 }) {
-  const tools = useRef<{ toggle(): void }>(null);
+  const tools = useRef<DockControls>(null);
   const [open, pin] = useState(pinned);
   const [selected, select] = useState<string | null>(null);
   const contributions = useSyncExternalStore(registry.subscribe, registry.list);
   return (
     <>
       <button className="dock-trigger" onClick={() => tools.current?.toggle()} />
+      <button className="shortcut" onClick={() => tools.current?.shortcut()} />
+      <button className="pin-shortcut" onClick={() => tools.current?.pin()} />
       <DockRegion
         key={instance}
         control={{ pinned: open, togglePin: () => pin(!open) }}
@@ -110,6 +113,58 @@ it("opens from the edge on hover but only from Tools on click", () => {
   move(".dock-trigger");
   wait(STRIP_REVEAL_DWELL_MS);
   expect(display).toHaveBeenLastCalledWith("hidden");
+});
+
+it("keeps an explicit unpinned panel until an outside press, but releases it on unpin", () => {
+  click(".shortcut");
+  const input = get("input");
+  expect(get(".dock__pin").getAttribute("aria-pressed")).toBe("false");
+  move(".dock__bar");
+  move("textarea");
+  wait(STRIP_REVEAL_GRACE_MS);
+  expect(display).toHaveBeenLastCalledWith("panel");
+  act(() => { get("textarea").dispatchEvent(pointerEvent("pointerdown")); });
+  expect(display).toHaveBeenLastCalledWith("hidden");
+  click(".shortcut");
+  act(() => input.focus());
+  click(".pin-shortcut");
+  expect(document.activeElement).toBe(input);
+  act(() => get("textarea").focus());
+  click(".pin-shortcut");
+  wait(STRIP_REVEAL_GRACE_MS);
+  expect(display).toHaveBeenLastCalledWith("hidden");
+  expect(get("input")).toBe(input);
+});
+
+it("opens and inverts the remembered pin, giving a newly unpinned panel time to be entered", () => {
+  click(".pin-shortcut");
+  expect(get(".dock__pin").getAttribute("aria-pressed")).toBe("true");
+  click(".shortcut");
+  expect(display).toHaveBeenLastCalledWith("hidden");
+  click(".pin-shortcut");
+  wait(STRIP_REVEAL_GRACE_MS);
+  expect(display).toHaveBeenLastCalledWith("panel");
+  expect(get(".dock__pin").getAttribute("aria-pressed")).toBe("false");
+  move(".dock__bar");
+  move("textarea");
+  wait(STRIP_REVEAL_GRACE_MS);
+  expect(display).toHaveBeenLastCalledWith("hidden");
+});
+
+it("hides a preview on ⌘J and preserves a hidden pin across a temporary edge preview", () => {
+  hover();
+  click(".shortcut");
+  expect(display).toHaveBeenLastCalledWith("hidden");
+  move("textarea");
+  click(".pin-shortcut");
+  click(".shortcut");
+  hover();
+  expect(get(".dock__pin").getAttribute("aria-pressed")).toBe("false");
+  move("textarea");
+  wait(STRIP_REVEAL_GRACE_MS);
+  expect(display).toHaveBeenLastCalledWith("hidden");
+  click(".shortcut");
+  expect(get(".dock__pin").getAttribute("aria-pressed")).toBe("true");
 });
 
 it("keeps a plugin's portaled list inside the preview", () => {
@@ -266,6 +321,9 @@ it("does no projection while hidden and keeps an explicit reveal unpinned until 
   show();
   act(() => { get("textarea").dispatchEvent(pointerEvent("pointerdown")); });
   expect(display).toHaveBeenLastCalledWith("hidden");
+  click(".shortcut");
+  show();
+  expect(display).toHaveBeenLastCalledWith("panel");
 });
 
 it("does not reattach another tool's document after a workspace round trip", () => {
