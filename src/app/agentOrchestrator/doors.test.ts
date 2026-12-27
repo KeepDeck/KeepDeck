@@ -32,12 +32,13 @@ function doors(ws: Workspace = deck()) {
   const store = createDeckStore(deckState({ workspaces: [ws], activeId: "ws-1" }));
   const send = vi.fn(async (_intent: Intent): Promise<Reply> => ACCEPTED);
   const askedBack = vi.fn<(paneIds: readonly string[]) => void>();
+  const continuations = { expect: vi.fn() };
   const lifecycle = createLifecycleDoors({
     deck: store,
     actions: createDeckActions(store),
     send,
     opened: () => Promise.resolve(),
-    continuations: { expect: vi.fn() },
+    continuations,
     transcripts: { locateTranscript: async () => null },
     teamActs: () => null,
     facts: { suspendBlock: () => null },
@@ -50,7 +51,7 @@ function doors(ws: Workspace = deck()) {
     const intent = send.mock.lastCall?.[0];
     return intent?.kind === "continue" || intent?.kind === "seat" ? landingOf(intent.member) : undefined;
   };
-  return { store, lifecycle, send, askedBack, landingAsked };
+  return { store, lifecycle, send, askedBack, landingAsked, continuations };
 }
 
 /** A recorded conversation of claude's. */
@@ -59,6 +60,21 @@ const record = (sessionId: string, agent = "claude"): SessionHandle => ({ agent,
 const onto = (team: string) => ({ role: "impl-9", team, asker: "user" as const });
 
 describe("the member a continued session lands as", () => {
+  it("drops pending creations and continuations when the workspace id has a new owner", async () => {
+    const ws = deck();
+    const { store, lifecycle, send, continuations } = doors(ws);
+    const pending = [
+      lifecycle.createPane({ workspace: ws, pane: { agentType: "claude" }, role: "impl", team: "team-1", asker: "user" }),
+      lifecycle.createTeam({ workspace: ws, name: "Team", site: { kind: "root" } }),
+      lifecycle.resumeSession(ws.id, record("s-1"), onto("team-1")),
+      lifecycle.forkSession(ws.id, record("s-1"), onto("team-1")),
+    ];
+    vi.spyOn(store, "getSnapshot").mockReturnValue(deckState({ workspaces: [deck()], activeId: ws.id }));
+    for (const result of await Promise.all(pending)) expect(result).toEqual({ kind: "refused", refusal: { kind: "notFound" } });
+    expect(send).not.toHaveBeenCalled();
+    expect(continuations.expect).not.toHaveBeenCalled();
+  });
+
   it("stands, for a fork, right after the member of the team it lands on that holds the conversation", async () => {
     const { lifecycle, landingAsked } = doors();
     expect((await lifecycle.forkSession("ws-1", record("s-1"), onto("team-1"))).kind).toBe("accepted");

@@ -75,9 +75,11 @@ export function createContinuationPlans(deps: ContinuationPlansDeps): Continuati
    * from, and is refused in words rather than guessed at. */
   function inputsOf(workspace: string, source: SessionKey, draft: unknown): { facts: ContinuationFacts; yolo: boolean | undefined; role: string } | OwnerRefusal {
     const facts = known.get(keyOf(workspace, source));
-    if (!facts) return { kind: "notAsked" };
+    if (!facts || facts.workspace.id !== workspace) return { kind: "notAsked" };
     const member = paneDraftOf(draft);
-    if (!member) return { kind: "unreadable", what: "agent" };
+    if (!member || member.agentType !== source.agent || member.location || (member.session && member.session.id !== source.session)) {
+      return { kind: "unreadable", what: "agent" };
+    }
     return { facts, yolo: member.yolo, role: member.role };
   }
 
@@ -92,7 +94,8 @@ export function createContinuationPlans(deps: ContinuationPlansDeps): Continuati
       // A note adds to what is known and never takes a field away: a resume
       // knows no transcript, and must not take a fork's from it.
       const key = keyOf(workspace, source);
-      const was = known.get(key);
+      const previous = known.get(key);
+      const was = previous?.workspace.instance === facts.workspace.instance ? previous : undefined;
       const branch = facts.branch ?? was?.branch;
       const transcriptPath = facts.transcriptPath ?? was?.transcriptPath;
       known.set(key, {

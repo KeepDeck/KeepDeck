@@ -76,6 +76,29 @@ describe("createContinuationPlans", () => {
     await expect(early.buildResume({ workspace: "ws-a", pane: "pane-9", source: SOURCE, draft: asked("lead"), plan: PLAN })).rejects.toThrow(/spawn context/);
   });
 
+  it("never carries a transcript or branch across workspace instances", async () => {
+    const owner = plans();
+    owner.expect(W.id, SOURCE, { workspace: W, cwd: "/old", branch: "old", transcriptPath: "/old/log" });
+    owner.expect(W.id, SOURCE, { workspace: { ...W, instance: createWorkspaceInstance() }, cwd: "/new" });
+    const args = { workspace: W.id, source: SOURCE, draft: asked("lead"), plan: PLAN };
+    await owner.buildFork({ ...args, pane: "a", cwd: "/new" });
+    await owner.buildResume({ ...args, pane: "b" });
+    expect(forks()[0].transcript).toBeUndefined();
+    expect(resumes()[0].branch).toBeUndefined();
+  });
+
+  it("refuses a prepared local conversation under another agent, endpoint or session", async () => {
+    const owner = plans();
+    owner.expect(W.id, SOURCE, { workspace: W, cwd: "/repo" });
+    for (const change of [{ agentType: "other" }, { location: { kind: "remote", endpoint: "wss://remote" } }, { session: { id: "other" } }]) {
+      const args = { workspace: W.id, source: SOURCE, pane: "a", draft: { ...asked("lead"), ...change }, plan: PLAN };
+      expect((await owner.buildFork({ ...args, cwd: "/repo" })).kind).toBe("refused");
+      expect((await owner.buildResume(args)).kind).toBe("refused");
+    }
+    expect(builders.fork).not.toHaveBeenCalled();
+    expect(builders.resume).not.toHaveBeenCalled();
+  });
+
   it("builds each continuation of one conversation from its own ask, and keeps what is known of the conversation for every one", async () => {
     const owner = plans();
     // A fork's note knows the transcript; a resume's, noted after it, does not.

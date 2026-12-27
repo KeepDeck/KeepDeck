@@ -128,17 +128,19 @@ export function createLifecycleDoors(deps: LifecycleDoorsDeps): LifecycleDoors {
   const newTeamId = () => mintTeamId(teamIdsOf(workspaces()));
 
   async function createPane(request: CreatePaneRequest): Promise<IntentOutcome> {
+    await edits;
     const ws = lifetime(request.workspace);
     if (!ws) return GONE;
-    return ask({ kind: "seat", workspace: ws.id, team: request.team, member: memberDraft(request.pane, request.role, request.asker) });
+    return send({ kind: "seat", workspace: ws.id, team: request.team, member: memberDraft(request.pane, request.role, request.asker) });
   }
 
   async function createTeam(request: CreateTeamRequest): Promise<IntentOutcome> {
+    await edits;
     const ws = lifetime(request.workspace);
     if (!ws) return GONE;
     const name = request.name.trim() || nextAutoTeamName(ws);
     const members = request.member ? [memberDraft(request.member.pane, request.member.role, request.member.asker)] : [];
-    return ask({ kind: "createTeam", workspace: ws.id, team: newTeamId(), site: request.site, draft: { name }, members });
+    return send({ kind: "createTeam", workspace: ws.id, team: newTeamId(), site: request.site, draft: { name }, members });
   }
 
   /** The member of `team` in `ws` holding the conversation `record` is —
@@ -163,6 +165,10 @@ export function createLifecycleDoors(deps: LifecycleDoorsDeps): LifecycleDoors {
       how === "fork" ? holderOn(ws, opts.team, record) : undefined,
     );
     const transcriptPath = how === "fork" ? await forkTranscriptOf(record, deps.transcripts.locateTranscript) : undefined;
+    // A transcript lookup or an edit may outlive the workspace. Its
+    // successor must receive neither this intent nor its source notes.
+    await edits;
+    if (!lifetime(ws)) return GONE;
     const source = { agent: record.agent, session: record.sessionId };
     // What is known of the conversation; what this ask wants — its YOLO
     // included — rides the intent's member, and comes back on the command.
@@ -172,7 +178,7 @@ export function createLifecycleDoors(deps: LifecycleDoorsDeps): LifecycleDoors {
       ...(record.branch !== undefined && { branch: record.branch }),
       ...(transcriptPath !== undefined && { transcriptPath }),
     });
-    return ask({
+    return send({
       kind: "continue",
       workspace: ws.id,
       landing: { kind: "team", team: opts.team },
