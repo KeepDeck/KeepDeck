@@ -59,8 +59,9 @@ pub enum Op {
     ReassignTeam {
         id: String,
         to: Option<String>,
-        #[serde(rename = "expectedAssignmentV")]
-        expected_assignment_v: u32,
+        #[serde(rename = "expectedAssignmentV", default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        expected_assignment_v: Option<u32>,
     },
     /// A task made, and with `blocks` the task that is to wait on it: both
     /// written, or neither.
@@ -376,9 +377,11 @@ pub(super) fn decide(board: &Board, teams: Option<&BTreeSet<String>>, op: &Op, a
     match op {
         Op::Change { id, changes, expected_assignment_v, expected_parent, parent_assignment_v, old_parent_assignment_v, expected_blockers } => {
             let task = found(id)?;
-            version(&task, *expected_assignment_v)?;
+            version(actor, &task, *expected_assignment_v)?;
             if changes.iter().any(|change| matches!(change, TaskChange::Parent { .. })) {
-                expected_assignment_v.ok_or(TaskRefusal::VersionRequired)?;
+                if matches!(actor, Actor::User) && expected_assignment_v.is_none() {
+                    return Err(TaskRefusal::VersionRequired.into());
+                }
                 let parent = board.epic_of(&task).map(|p| p.id.as_str()).unwrap_or_default();
                 if expected_parent.as_deref() != Some(parent) {
                     return Err(TaskRefusal::ParentChanged.into());
@@ -391,6 +394,8 @@ pub(super) fn decide(board: &Board, teams: Option<&BTreeSet<String>>, op: &Op, a
                     if !crate::domain::change::same_set(&expected, &current) {
                         return Err(TaskRefusal::BlockersChanged.into());
                     }
+                } else if matches!(actor, Actor::Agent { .. }) {
+                    return Err(TaskRefusal::BlockersChanged.into());
                 } else if expected_assignment_v.is_some() {
                     return Err(TaskRefusal::VersionRequired.into());
                 }
@@ -407,10 +412,10 @@ pub(super) fn decide(board: &Board, teams: Option<&BTreeSet<String>>, op: &Op, a
                 }
                 if let TaskChange::Parent { to } = change {
                     if let Some(old) = board.epic_of(&task) {
-                        version(old, *old_parent_assignment_v)?;
+                        version(actor, old, *old_parent_assignment_v)?;
                     }
                     if let Some(new) = to.as_deref().and_then(|id| board.find(trimmed(id))) {
-                        version(new, *parent_assignment_v)?;
+                        version(actor, new, *parent_assignment_v)?;
                     }
                 }
             }
@@ -423,10 +428,10 @@ pub(super) fn decide(board: &Board, teams: Option<&BTreeSet<String>>, op: &Op, a
             }
             let waiting = blocks.as_deref().map(found).transpose()?;
             if let Some(parent) = task.parent.as_deref().and_then(|id| board.find(trimmed(id))) {
-                version(parent, task.parent_assignment_v)?;
+                version(actor, parent, task.parent_assignment_v)?;
             }
             if let Some(waiting) = &waiting {
-                version(waiting, task.blocks_assignment_v)?;
+                version(actor, waiting, task.blocks_assignment_v)?;
             }
             let made = create_task(&mut next, task, actor, ctx, uid)?;
             let mut touched = vec![Arc::clone(&made)];
@@ -439,25 +444,39 @@ pub(super) fn decide(board: &Board, teams: Option<&BTreeSet<String>>, op: &Op, a
         }
         Op::Duplicate { id, uid, expected_assignment_v } => {
             let source = found(id)?;
-            version(&source, *expected_assignment_v)?;
+            version(actor, &source, *expected_assignment_v)?;
             let copied = duplicate_task(&mut next, &source, actor, ctx, uid)?;
             Ok(decided(board, next, vec![copied.copy, copied.source], copied.not_carried))
         }
         Op::Transfer { .. } => Err(TaskRefusal::TransferReplaced.into()),
-        Op::AcceptTeam { id, expected_assignment_v }
-        | Op::ReleaseTeam { id, expected_assignment_v }
-        | Op::ReassignTeam { id, expected_assignment_v, .. } => {
+        Op::AcceptTeam { id, .. } | Op::ReleaseTeam { id, .. } | Op::ReassignTeam { id, .. } => {
             let mut task = found(id)?;
-            version(&task, Some(*expected_assignment_v))?;
-            if !task.status.is_open() {
-                return Err(TaskRefusal::TransferClosed { status: task.status }.into());
-            }
+            let check = |expected: Option<u32>| {
+                if matches!(actor, Actor::User) && expected.is_none() {
+                    return Err(TaskRefusal::VersionRequired);
+                }
+                version(actor, &task, expected)?;
+                if !task.status.is_open() {
+                    return Err(TaskRefusal::TransferClosed { status: task.status });
+                }
+                Ok(())
+            };
             let to = match op {
-                Op::ReassignTeam { to, .. } => to.clone(),
-                Op::AcceptTeam { .. } if task.team_id.is_none() => {
+                Op::ReassignTeam { to, expected_assignment_v, .. } => {
+                    check(*expected_assignment_v)?;
+                    to.clone()
+                }
+                Op::AcceptTeam { expected_assignment_v, .. } => {
+                    check(Some(*expected_assignment_v))?;
+                    if task.team_id.is_some() {
+                        return Err(TaskRefusal::NotYoursToTransfer.into());
+                    }
                     Some(actor.team().ok_or(TaskRefusal::NoTeamNamed)?.to_owned())
                 }
-                Op::ReleaseTeam { .. } => None,
+                Op::ReleaseTeam { expected_assignment_v, .. } => {
+                    check(Some(*expected_assignment_v))?;
+                    None
+                }
                 _ => return Err(TaskRefusal::NotYoursToTransfer.into()),
             };
             authorize(actor, task.team_id.as_deref(), to.as_deref())?;

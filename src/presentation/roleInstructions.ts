@@ -84,7 +84,7 @@ function sectionWords(section: Section, own: Charter): SectionWords {
       return {
         core: ["Teams share one project board. Keep your own tasks current."],
         details: [
-          "Mail tells you about assignments. Use task.list with status and assignee=<you> for your tasks. Read a task with task.get and pass its assignmentV as expectedAssignmentV to task.update and task.comment. Move work to in-progress, then to review with your report in comment.",
+          "Mail tells you about assignments. Use task.list with status and assignee=<you> for your tasks. Read a task with task.get. Use task.update to move it to in-progress, then to review with your report in comment. Use task.comment for other updates.",
         ],
       };
     case "manageBoard":
@@ -92,7 +92,7 @@ function sectionWords(section: Section, own: Charter): SectionWords {
         core: ["Manage your team's tasks. Keep assignments and priorities current and verify results before marking work done."],
         details: [
           "Before planning, check task.brief for your team and task.search or task.list scope=project for existing work. Use task.create for your team by default. To create for another team or leave work open to any team, set to=<teamId> or to=project and omit assignee.",
-          "Use task.transfer to=<teamId> or to=project for an open task on your team. Take a task with no team only with to=<your teamId>. Use exact team IDs from workspace.list and pass assignmentV from task.get as expectedAssignmentV. The receiving team assigns a role with task.update. Notify people by mail. The board sends no messages.",
+          "Use task.transfer to=<teamId> or to=project for an open task on your team. Take a task with no team only with to=<your teamId>. Use exact team IDs from workspace.list. The receiving team assigns a role with task.update. Notify people by mail. The board sends no messages.",
         ],
       };
     case "assignWork":

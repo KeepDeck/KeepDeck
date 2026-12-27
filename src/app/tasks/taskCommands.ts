@@ -59,7 +59,7 @@ import {
   sinceAnswer,
 } from "../../presentation/tasks/agentAnswerView";
 import { BAD_ARGUMENT, toolWords, type ToolRules } from "../../presentation/tasks/agentWords";
-import { notAppliedWords, notReadWords, refusalWords, type AgentReader } from "../../presentation/tasks/refusalWords";
+import { notAppliedWords, notReadWords, type AgentReader } from "../../presentation/tasks/refusalWords";
 import { isTaskKey } from "../../presentation/tasks/taskKeys";
 import { mintTaskUid } from "../ids";
 import { agentCaller } from "./boardCaller";
@@ -88,8 +88,6 @@ const SEARCH_LIMIT = 20;
 const RULES: ToolRules = { statuses: TASK_STATUSES, open: OPEN_STATUSES, priorities: TASK_PRIORITIES, caps: CAPS, steps: WORKER_STEPS, pool: POOL };
 
 const WORDS = toolWords(RULES, SEARCH_LIMIT);
-const VERSION_ARG = { name: "expectedAssignmentV", type: "number", description: WORDS.expectedAssignmentV } as const;
-const PARENT_VERSION_ARG = { name: "parentAssignmentV", type: "number", description: WORDS.parentAssignmentV } as const;
 const SCOPE_ARG = { name: "scope", type: "string", description: WORDS.scope } as const;
 const SCOPES = ["team", "project"] as const;
 
@@ -243,13 +241,11 @@ function createCommand(deps: TaskCommandDeps): CommandSpec {
       { name: "priority", type: "string", description: WORDS.create.args.priority },
       { name: "blockedBy", type: "string", description: WORDS.create.args.blockedBy },
       { name: "blocks", type: "string", description: WORDS.create.args.blocks },
-      { name: "blocksAssignmentV", type: "number", description: WORDS.create.args.blocksAssignmentV },
       { name: "artifacts", type: "string", description: WORDS.create.args.artifacts },
       { name: "labels", type: "string", description: WORDS.create.args.labels },
       { name: "status", type: "string", description: WORDS.create.args.status },
       { name: "kind", type: "string", description: WORDS.create.args.kind },
       { name: "parent", type: "string", description: WORDS.create.args.parent },
-      PARENT_VERSION_ARG,
     ],
     run: async (args, source) => {
       const who = caller(source, deps);
@@ -269,13 +265,11 @@ function createCommand(deps: TaskCommandDeps): CommandSpec {
           ...(to === null ? { assignment: "none" as const } : { teamId: to, assignee: namedOrNone(args.assignee) ?? null }),
           priority: oneOf(args, "priority", TASK_PRIORITIES),
           blockedBy: ids(args, "blockedBy"),
-          blocksAssignmentV: versionArg(args, "blocksAssignmentV"),
           artifacts: ids(args, "artifacts"),
           labels: ids(args, "labels"),
           status: typeof args.status === "string" ? args.status.trim() : undefined,
           kind,
           parent: parent ?? undefined,
-          parentAssignmentV: versionArg(args, "parentAssignmentV"),
         },
         blocks: str(args, "blocks"),
         uid: mintTaskUid(),
@@ -291,25 +285,15 @@ function duplicateCommand(deps: TaskCommandDeps): CommandSpec {
   return {
     id: "task.duplicate",
     title: WORDS.duplicate.title,
-    args: [{ name: "id", type: "string", required: true, description: WORDS.duplicate.args.id }, VERSION_ARG],
+    args: [{ name: "id", type: "string", required: true, description: WORDS.duplicate.args.id }],
     run: async (args, source) => {
       const who = caller(source, deps);
       const id = taskIdArg(args);
-      const applied = await intend(deps, who, { kind: "duplicate", id, uid: mintTaskUid(), expectedAssignmentV: versionArg(args) });
+      const applied = await intend(deps, who, { kind: "duplicate", id, uid: mintTaskUid() });
       // What the create's rules left out is the board's answer, said here.
       return copiedAnswer(touched(applied).task, id, applied.notCarried, savedFrom(applied), applied.storeRev);
     },
   };
-}
-
-/** Pass through the version the caller saw. Rust decides whether a legacy
- * change without a version is still safe. */
-function versionArg(args: CommandArgs, name = "expectedAssignmentV"): number | undefined {
-  const value = args[name];
-  if (value === undefined) return undefined;
-  // The wire takes a u32. Refuse malformed versions before IPC.
-  if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > 0xffff_ffff) throw new Error(BAD_ARGUMENT.badVersion(name));
-  return value;
 }
 
 function transferCommand(deps: TaskCommandDeps): CommandSpec {
@@ -319,15 +303,12 @@ function transferCommand(deps: TaskCommandDeps): CommandSpec {
     args: [
       { name: "id", type: "string", required: true, description: WORDS.transfer.args.id },
       { name: "to", type: "string", required: true, description: WORDS.transfer.args.to },
-      { ...VERSION_ARG, required: true },
     ],
     run: async (args, source) => {
       const who = caller(source, deps);
       const id = taskIdArg(args);
       const to = destinationArg(args);
-      const expectedAssignmentV = versionArg(args);
-      if (expectedAssignmentV === undefined) throw new Error(refusalWords({ kind: "version-required" }, readerOf(who)));
-      const applied = await intend(deps, who, { kind: "reassignTeam", id, to, expectedAssignmentV });
+      const applied = await intend(deps, who, { kind: "reassignTeam", id, to });
       const { task, changed } = touched(applied);
       return changedAnswer(task, changed, false, savedFrom(applied), applied.storeRev);
     },
@@ -505,7 +486,6 @@ function updateCommand(deps: TaskCommandDeps): CommandSpec {
     title: WORDS.update.title,
     args: [
       { name: "id", type: "string", required: true, description: WORDS.update.args.id },
-      VERSION_ARG,
       { name: "status", type: "string", description: WORDS.update.args.status },
       { name: "assignee", type: "string", description: WORDS.update.args.assignee },
       { name: "priority", type: "string", description: WORDS.update.args.priority },
@@ -516,9 +496,7 @@ function updateCommand(deps: TaskCommandDeps): CommandSpec {
       { name: "artifacts", type: "string", description: WORDS.update.args.artifacts },
       { name: "labels", type: "string", description: WORDS.update.args.labels },
       { name: "parent", type: "string", description: WORDS.update.args.parent },
-      PARENT_VERSION_ARG,
       { name: "expectedParent", type: "string", description: WORDS.update.args.expectedParent },
-      { name: "oldParentAssignmentV", type: "number", description: WORDS.update.args.oldParentAssignmentV },
       { name: "comment", type: "string", description: WORDS.update.args.comment },
     ],
     run: async (args, source) => {
@@ -553,10 +531,7 @@ function updateCommand(deps: TaskCommandDeps): CommandSpec {
         kind: "change",
         id,
         changes,
-        expectedAssignmentV: versionArg(args),
         expectedParent: expectedParent === "none" ? "" : expectedParent,
-        parentAssignmentV: versionArg(args, "parentAssignmentV"),
-        oldParentAssignmentV: versionArg(args, "oldParentAssignmentV"),
         expectedBlockers: ids(args, "expectedBlockers"),
       });
       const { task, changed } = touched(applied);
@@ -571,14 +546,13 @@ function commentCommand(deps: TaskCommandDeps): CommandSpec {
     title: WORDS.comment.title,
     args: [
       { name: "id", type: "string", required: true, description: WORDS.comment.args.id },
-      VERSION_ARG,
       { name: "body", type: "string", required: true, description: WORDS.comment.args.body },
     ],
     run: async (args, source) => {
       const who = caller(source, deps);
       const id = taskIdArg(args);
       const body = typeof args.body === "string" ? args.body : "";
-      const applied = await intend(deps, who, { kind: "change", id, expectedAssignmentV: versionArg(args), changes: [{ kind: "comment", body }] });
+      const applied = await intend(deps, who, { kind: "change", id, changes: [{ kind: "comment", body }] });
       return commentedAnswer(touched(applied).task, savedFrom(applied), applied.storeRev);
     },
   };

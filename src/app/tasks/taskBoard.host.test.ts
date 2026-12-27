@@ -8,7 +8,7 @@ import { rolesChange } from "../../ipc/roles";
 import { tasksSearch } from "../../ipc/tasks";
 import { useHost } from "../../testing/host/host";
 import { startDeck, type Answer, type Deck } from "../../testing/host/deck";
-import { numberOf, recordOf, recordsOf, stringOf } from "../../testing/values.test-support";
+import { recordOf, recordsOf, stringOf } from "../../testing/values.test-support";
 
 /** Commands as one agent calls them. */
 type Ask = (id: string, args: RawArgs) => Promise<Answer>;
@@ -59,8 +59,7 @@ describe("the task board, on the host", () => {
   }
   /** Move a task, as `ask`; the answer. */
   async function move(ask: Ask, id: string, status: string): Promise<Record<string, unknown>> {
-    const expectedAssignmentV = numberOf((await get(ask, id)).assignmentV, "assignment version");
-    const moved = answered(await ask("task.update", { id, status, expectedAssignmentV }));
+    const moved = answered(await ask("task.update", { id, status }));
     expect(moved).toMatchObject({ id, status, saved: true });
     return moved;
   }
@@ -153,7 +152,7 @@ describe("the task board, on the host", () => {
     // A pool task is taken by whoever starts it.
     const pool = await create(lead, { title: "Tidy the logs" });
     const claim = await move(impl, pool, "in-progress");
-    expect(claim).toMatchObject({ assignee: "impl-1", assignmentV: 1, changed: ["status", "assignee"] });
+    expect(claim).toMatchObject({ assignee: "impl-1", changed: ["status", "assignee"] });
 
     // Another's task is not a working role's to move or take.
     const leads = await create(lead, { title: "Plan the release", assignee: "lead" });
@@ -161,8 +160,8 @@ describe("the task board, on the host", () => {
     refused(await impl("task.update", { id: leads, assignee: "impl-1" }));
     expect(await get(lead, leads)).toMatchObject({ status: "todo", assignee: "lead" });
     // Nor is the queue, even on its own task: how urgent, and what is dropped.
-    refused(await impl("task.update", { id: pool, expectedAssignmentV: claim.assignmentV, priority: "high" }));
-    refused(await impl("task.update", { id: pool, expectedAssignmentV: claim.assignmentV, status: "cancelled" }));
+    refused(await impl("task.update", { id: pool, priority: "high" }));
+    refused(await impl("task.update", { id: pool, status: "cancelled" }));
     expect(await get(lead, pool)).toMatchObject({ status: "in-progress", assignee: "impl-1", priority: "normal" });
     await move(lead, pool, "cancelled");
   });
@@ -230,7 +229,7 @@ describe("the task board, on the host", () => {
     const assigned = answered(await docs("task.update", { id, priority: "high", assignee: "impl-1" }));
     expect(assigned).toMatchObject({ priority: "high", assignee: "impl-1", saved: true });
     answered(await docs("task.brief", {}));
-    refused(await impl("task.update", { id, expectedAssignmentV: assigned.assignmentV, priority: "low" }));
+    refused(await impl("task.update", { id, priority: "low" }));
     refused(await impl("task.brief", {}));
     expect(await get(lead, id)).toMatchObject({ priority: "high", assignee: "impl-1" });
   });
@@ -280,16 +279,14 @@ describe("the task board, on the host", () => {
     expect(await get(lead, later)).toMatchObject({ blockedBy: [then], issuable: false });
   });
 
-  it("creates a blocker and its link together, protecting both the assignment and the original blockers", async () => {
+  it("creates a blocker after reassignment and still guards replacement of the original blockers", async () => {
     const d = await open();
     const { lead } = await team(d);
     const id = await create(lead, { title: "Publish" });
-    const assigned = answered(await lead("task.update", { id, assignee: "impl-1", expectedAssignmentV: 0 }));
-    const first = { title: "Sign", blocks: id };
-    refused(await lead("task.create", { ...first, blocksAssignmentV: 0 }));
-    expect(answered(await lead("task.list", { status: "todo" }))).toMatchObject({ count: 1 });
-    const blocker = await create(lead, { ...first, blocksAssignmentV: assigned.assignmentV });
-    const clear = { id, expectedAssignmentV: assigned.assignmentV, blockedBy: "" };
+    answered(await lead("task.update", { id, assignee: "impl-1" }));
+    const blocker = await create(lead, { title: "Sign", blocks: id });
+    const clear = { id, blockedBy: "" };
+    expect(refused(await lead("task.update", clear))).toContain("expectedBlockers");
     expect(refused(await lead("task.update", { ...clear, expectedBlockers: "" }))).toContain("blockers changed");
     expect(await get(lead, id)).toMatchObject({ blockedBy: [blocker] });
     answered(await lead("task.update", { ...clear, expectedBlockers: blocker }));
@@ -352,22 +349,21 @@ describe("the task board, on the host", () => {
     refused(await impl("task.create", handoff));
     refused(await lead("task.create", { ...handoff, assignee: "lead" }));
     const first = answered(await lead("task.create", handoff));
-    expect(first).toMatchObject({ teamId: boot, assignee: null, assignmentV: 0 });
+    expect(first).toMatchObject({ teamId: boot, assignee: null });
     expect(await get(theirs, String(first.id))).toMatchObject({ parent: { id: parent }, authorTeamId: teamId });
-    const assigned = answered(await theirs("task.update", { id: first.id, expectedAssignmentV: 0, assignee: "lead" }));
-    expect(assigned).toMatchObject({ assignee: "lead", assignmentV: 1 });
+    const assigned = answered(await theirs("task.update", { id: first.id, assignee: "lead" }));
+    expect(assigned).toMatchObject({ assignee: "lead" });
 
     const id = await create(lead, { title: "Capture UART", assignee: "impl-1", parent });
     await move(impl, id, "in-progress");
-    const send = { id, to: boot, expectedAssignmentV: 0 };
+    const send = { id, to: boot };
     refused(await impl("task.transfer", send));
     refused(await lead("task.transfer", { ...send, to: "boot" }));
-    refused(await lead("task.transfer", { id, to: boot }));
     expect(answered(await lead("task.transfer", send))).toMatchObject({
-      id, teamId: boot, assignee: null, assignmentV: 1, status: "in-progress", saved: true,
+      id, teamId: boot, assignee: null, status: "in-progress", saved: true,
     });
-    refused(await lead("task.update", { id, expectedAssignmentV: 1, priority: "low" }));
-    refused(await lead("task.transfer", { id, expectedAssignmentV: 1, to: teamId }));
+    expect(refused(await lead("task.update", { id, priority: "low" }))).toContain("outside your team");
+    refused(await lead("task.transfer", { id, to: teamId }));
     expect(await log(theirs, id, "team")).toEqual([expect.objectContaining({ was: teamId, now: boot })]);
     expect(await get(theirs, id)).toMatchObject({ parent: { id: parent }, teamId: boot, assignee: null });
   });
@@ -388,18 +384,18 @@ describe("the task board, on the host", () => {
     const cursor = stringOf(snapshot.cursor, "project cursor");
     expect(refused(await lead("task.since", { since: cursor }))).toContain("task.list again with the same scope");
     expect(refused(await lead("task.since", { since: "board/invalid" }))).toContain("task.list again with the same scope");
-    const release = { id, to: "project", expectedAssignmentV: mark.assignmentV };
+    const release = { id, to: "project" };
     refused(await impl("task.transfer", release));
     const free = answered(await lead("task.transfer", release));
-    expect(free).toMatchObject({ id, teamId: null, assignmentV: 1, assignee: null, status: "in-progress", saved: true });
+    expect(free).toMatchObject({ id, teamId: null, assignee: null, status: "in-progress", saved: true });
     expect(answered(await lead("task.list", { status: "in-progress", parent }))).toMatchObject({ count: 0 });
     expect(answered(await theirs("task.search", { query: "client" }))).toMatchObject({
-      hits: [{ id, teamId: null, assignmentV: free.assignmentV, issuable: false }],
+      hits: [{ id, teamId: null, issuable: false }],
     });
-    const take = { id, to: two, expectedAssignmentV: free.assignmentV };
+    const take = { id, to: two };
     refused(await lead("task.transfer", take));
-    expect(answered(await theirs("task.transfer", take))).toMatchObject({ id, teamId: two, assignmentV: 2, saved: true });
-    expect(refused(await lead("task.transfer", { ...take, to: teamId }))).toContain(two);
+    expect(answered(await theirs("task.transfer", take))).toMatchObject({ id, teamId: two, saved: true });
+    expect(refused(await lead("task.transfer", { ...take, to: teamId }))).toContain("check teamId");
     expect(await get(lead, id)).toMatchObject({
       teamId: two, status: "in-progress", parent: { id: parent }, assignee: null,
       comments: [expect.objectContaining({ from: "lead", authorTeamId: teamId, body: "Their API." })],
@@ -419,8 +415,7 @@ describe("the task board, on the host", () => {
       expect.objectContaining({ was: teamId, now: null }),
       expect.objectContaining({ was: null, now: two }),
     ]);
-    refused(await theirs("task.comment", { id, body: "Missing version" }));
-    expect(answered(await theirs("task.comment", { id, body: "Taken", expectedAssignmentV: 2 }))).toMatchObject({ n: 2 });
+    expect(answered(await theirs("task.comment", { id, body: "Taken" }))).toMatchObject({ n: 2 });
   });
 
   it("work is handed in with its comment in one call, read from there on, and a list's filter naming nobody is refused", async () => {

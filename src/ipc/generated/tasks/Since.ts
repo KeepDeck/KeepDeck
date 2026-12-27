@@ -8,7 +8,7 @@ import type { TaskStatus } from "./TaskStatus";
 /**
  * A task as a list shows it, with what changed on it since a mark.
  */
-export type Since = { changed: ChangedSince, id: string, teamId: string | null, assignmentV: number, title: string,
+export type Since = { changed: ChangedSince, id: string, teamId: string | null, title: string,
 /**
  * How the tasks right under it stand; none with none.
  */

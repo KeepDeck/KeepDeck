@@ -276,7 +276,7 @@ fn a_task_is_made_copied_and_handed_to_a_live_team_by_an_intent() {
     let (copied, _) = step(&made, ask(2, lead(), Op::Duplicate { expected_assignment_v: Some(0), id: "task-1".into(), uid: "uid-copy".into() }));
     let waiter = &held(&copied).waiting[1];
     assert_eq!(waiter.tasks.iter().map(|touched| touched.task.id.as_str()).collect::<Vec<_>>(), ["task-3", "task-1"], "the copy, then its source");
-    let reassign = |to: &str| Op::ReassignTeam { id: "task-1".into(), to: Some(to.into()), expected_assignment_v: 0 };
+    let reassign = |to: &str| Op::ReassignTeam { id: "task-1".into(), to: Some(to.into()), expected_assignment_v: Some(0) };
     let (moved, _) = step(&copied, ask(3, Actor::User, reassign("team-2")));
     assert_eq!(held(&moved).data.find("task-1").unwrap().team_id.as_deref(), Some("team-2"));
     assert_eq!(refused(&step(&copied, ask(4, Actor::User, reassign("team-9"))).1, 4), Refusal::Board(BoardRefusal::UnknownTeam { team: "team-9".into() }));
@@ -1418,7 +1418,7 @@ fn a_manager_can_send_work_to_a_team_but_cannot_direct_that_teams_roles_or_take_
     assert_eq!(work.assignee, None);
     let (saved, _) = wrote(&made, WriteOutcome::Applied { store_rev: 8 });
     for to in [None, Some("team-1".into())] {
-        let op = Op::ReassignTeam { id: "task-1".into(), to, expected_assignment_v: 0 };
+        let op = Op::ReassignTeam { id: "task-1".into(), to, expected_assignment_v: None };
         let (after, rejected) = step(&saved, ask(3, lead(), op));
         assert_eq!(refused(&rejected, 3), Refusal::Task(TaskRefusal::NotYoursToTransfer));
         assert_eq!(after, saved);
@@ -1426,21 +1426,38 @@ fn a_manager_can_send_work_to_a_team_but_cannot_direct_that_teams_roles_or_take_
 }
 
 #[test]
-fn the_first_manager_takes_the_project_task_and_the_loser_sees_its_assignment() {
+fn only_the_first_manager_can_take_a_project_task() {
     let open = Task { team_id: None, status: TaskStatus::Review, ..task("task-1") };
     let state = ready(board(vec![open, task("task-2")], vec![blocks("task-1", "task-2")]));
-    let take = |team: &str| Op::ReassignTeam { id: "task-1".into(), to: Some(team.into()), expected_assignment_v: 0 };
+    let take = |team: &str| Op::ReassignTeam { id: "task-1".into(), to: Some(team.into()), expected_assignment_v: None };
     assert_eq!(refused(&step(&state, ask(1, impl1(), take("team-1"))).1, 1), Refusal::Task(TaskRefusal::NotYoursToTransfer));
     assert_eq!(refused(&step(&state, ask(4, lead(), take("team-2"))).1, 4), Refusal::Task(TaskRefusal::NotYoursToTransfer));
+    assert_eq!(refused(&step(&state, ask(5, Actor::User, take("team-1"))).1, 5), Refusal::Task(TaskRefusal::VersionRequired));
     let (taken, _) = step(&state, ask(2, lead(), take("team-1")));
     let other = super::super::support::agent("lead", true, "team-2");
     let (after, effects) = step(&taken, ask(3, other, take("team-2")));
-    assert_eq!(refused(&effects, 3), Refusal::Task(TaskRefusal::AssignmentChanged { team_id: Some("team-1".into()), assignment_v: 1 }));
+    assert_eq!(refused(&effects, 3), Refusal::Task(TaskRefusal::NotYoursToTransfer));
+    let stale = Op::ReassignTeam { id: "task-1".into(), to: Some("team-2".into()), expected_assignment_v: Some(0) };
+    assert_eq!(refused(&step(&taken, ask(6, Actor::User, stale)).1, 6), Refusal::Task(TaskRefusal::AssignmentChanged { team_id: Some("team-1".into()), assignment_v: 1 }));
     let work = &held(&after).data;
     assert_eq!(work.relations(), held(&state).data.relations());
     assert_eq!(work.tasks()[0].status, TaskStatus::Review);
     assert_eq!(work.tasks()[0].assignee, None);
     assert_eq!(flight(&after).change.tasks.len(), 1);
+}
+
+#[test]
+fn a_retried_take_cannot_overwrite_another_teams_assignment() {
+    let open = Task { team_id: None, ..task("task-1") };
+    let state = ready(board(vec![open.clone()], vec![]));
+    let take = Op::ReassignTeam { id: open.id.clone(), to: Some("team-1".into()), expected_assignment_v: None };
+    let (taken, _) = step(&state, ask(1, lead(), take));
+    let (waiting, _) = wrote(&taken, WriteOutcome::Conflict);
+    let theirs = board(vec![Task { team_id: Some("team-2".into()), assignment_v: 1, ..open }], vec![]);
+    let (after, effects) = reread(&waiting, read_back(theirs.clone(), "other"));
+    assert_eq!(refused(&effects, 1), Refusal::Task(TaskRefusal::NotYoursToTransfer));
+    assert_eq!(held(&after).data, theirs);
+    assert!(held(&after).unsaved.is_empty());
 }
 
 #[test]
@@ -1465,7 +1482,8 @@ fn a_new_parent_cannot_be_detached_by_an_older_request() {
     let family = |parent| board(vec![task("task-1"), epic("task-2"), epic("task-3")], vec![under("task-1", parent)]);
     let state = ready(family("task-2"));
     let mut op = change("task-1", vec![TaskChange::Parent { to: None }]);
-    if let Op::Change { expected_parent, .. } = &mut op {
+    if let Op::Change { expected_parent, expected_assignment_v, .. } = &mut op {
+        *expected_assignment_v = None;
         *expected_parent = Some("task-2".into());
     }
     let (state, _) = step(&state, ask(1, lead(), op));

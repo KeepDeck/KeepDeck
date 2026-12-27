@@ -50,6 +50,12 @@ describe("what a role is told", () => {
     expect(text).not.toContain("task.create");
   });
 
+  it("explains board writes without asking agents for assignment versions", () => {
+    const text = told("lead");
+    for (const command of ["task.update", "task.comment", "task.transfer"]) expect(text).toContain(command);
+    expect(text).not.toMatch(/assignmentV/i);
+  });
+
   it("says what choosing a kind means, that a send is queued, and what a read gives", () => {
     const text = told("lead");
     expect(text).toContain(`${SENDABLE_KINDS.filter(awaitsAnswer).join(" and ")} expect something back`);

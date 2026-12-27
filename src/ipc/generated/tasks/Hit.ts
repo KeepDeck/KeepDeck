@@ -8,7 +8,7 @@ import type { TaskStatus } from "./TaskStatus";
 /**
  * A task the search found, as a list shows it.
  */
-export type Hit = { matched: Matched, snippet: string, id: string, teamId: string | null, assignmentV: number, title: string,
+export type Hit = { matched: Matched, snippet: string, id: string, teamId: string | null, title: string,
 /**
  * How the tasks right under it stand; none with none.
  */
