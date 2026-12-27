@@ -565,7 +565,7 @@ fn judge(state: &State, pane: PaneId, row: Option<&StartRow>) -> Decision {
     if let Some(cause) = row.and_then(|row| for_the_person(row, fact)) {
         return wait(cause);
     }
-    if let Some(cause) = shown(state, &fact.slot) {
+    if let Some(cause) = shown(state, pane, fact) {
         return wait(cause);
     }
     if launch::pane_busy(state, &LaunchOwner::Pane { pane }) {
@@ -756,7 +756,7 @@ pub(super) fn reach(state: &State, pane: PaneId, cause: Cause) -> Option<AgentRe
             StartIdle::Ready | StartIdle::Waking { .. } => {}
         }
     }
-    reached(fact.and_then(|fact| shown(state, &fact.slot)).unwrap_or(cause))
+    reached(fact.and_then(|fact| shown(state, pane, fact)).unwrap_or(cause))
 }
 
 /// Whether a pane held by `cause` can be reached.
@@ -840,7 +840,7 @@ fn held_down(state: &State, pane: PaneId) -> Option<Cause> {
 /// launch's too: its registry asked, its slot let go of — see
 /// [`releasing`].
 fn launching(state: &State, pane: PaneId, row: &StartRow, fact: Option<&StartPane>) -> Option<Decision> {
-    let cause = fact.and_then(|fact| shown(state, &fact.slot)).unwrap_or(Cause::Starting);
+    let cause = fact.and_then(|fact| shown(state, pane, fact)).unwrap_or(Cause::Starting);
     let another = fact.is_some_and(|fact| row.target.as_ref().is_some_and(|target| target.workspace != fact.workspace || target.instance != fact.instance));
     match &row.stage {
         Stage::Opening { handed: true, .. } | Stage::Started { .. } | Stage::Registry { .. } | Stage::Releasing { .. } if another => {
@@ -904,7 +904,7 @@ fn stands(row: &StartRow, fact: &StartPane) -> bool {
 /// conversation once more. See [`stands`] for what it is bound to.
 fn releasing(state: &State, pane: PaneId, fact: &StartPane, row: &StartRow) -> Decision {
     let Stage::Releasing { next, retired, released, .. } = &row.stage else { unreachable!("read for a launch replaced") };
-    let cause = shown(state, &fact.slot).unwrap_or(Cause::Starting);
+    let cause = shown(state, pane, fact).unwrap_or(Cause::Starting);
     if !retired {
         return then(cause, NextStart::Retire);
     }
@@ -932,14 +932,38 @@ fn source_of(launch: &Launch) -> Option<&SessionKey> {
 }
 
 /// What the pane's slot shows of a launch, if it holds one.
-fn shown(state: &State, slot: &Slot) -> Option<Cause> {
-    match slot {
+fn shown(state: &State, pane: PaneId, fact: &StartPane) -> Option<Cause> {
+    match &fact.slot {
         Slot::Empty => None,
         Slot::Starting { .. } => Some(Cause::Starting),
-        // The native exit may arrive before the page replaces its Live slot.
-        Slot::Live { .. } if state.sessions_down => Some(Cause::SessionsDown),
-        Slot::Live { session, .. } if state.sessions.get(session).is_some_and(|row| row.ended()) => Some(Cause::Exited),
-        Slot::Live { .. } => Some(Cause::Running),
+        Slot::Live { open, session } => {
+            if state.sessions_down {
+                return Some(Cause::SessionsDown);
+            }
+            // The page can see the open result before the host's session
+            // watcher. Neither half alone establishes a running agent.
+            let Some(process) = state.sessions.get(session) else { return Some(Cause::Starting) };
+            if process.owner != launch_owner(pane, fact) || process.workspace.as_ref() != Some(&fact.workspace) {
+                return Some(Cause::SessionsDown);
+            }
+            match state.starts.rows.get(&pane) {
+                Some(StartRow { stage: Stage::Started { launch, attempt }, target, .. }) => {
+                    let same = target.as_ref().is_some_and(|t| t.workspace == fact.workspace && t.instance == fact.instance);
+                    if !same || launch.open != *open || process.attempt != Some(*attempt) {
+                        return Some(Cause::SessionsDown);
+                    }
+                }
+                // A launch the machine has already let go cannot become
+                // current again through a late page update.
+                _ if process.attempt.is_some() => return Some(Cause::SessionsDown),
+                _ => {}
+            }
+            Some(match process.state {
+                super::SessionState::Live => Cause::Running,
+                super::SessionState::Unconfirmed => Cause::SessionsDown,
+                super::SessionState::Ended => Cause::Exited,
+            })
+        }
         Slot::Exited { .. } => Some(Cause::Exited),
         Slot::Failed { .. } => Some(Cause::Failed),
     }
@@ -996,14 +1020,14 @@ fn step_cmd<'a>(state: &'a State, row: &StartRow) -> Option<&'a Cmd> {
     row.step.and_then(|step| state.ops.get(&step)).and_then(|op| op.sent.first()).map(|sent| &sent.cmd)
 }
 
+fn launch_owner(pane: PaneId, fact: &StartPane) -> LaunchOwner {
+    if fact.remote { LaunchOwner::Remote { pane } } else { LaunchOwner::Pane { pane } }
+}
+
 /// Who the pane's launch is for, and the folder it is let into: its own
 /// here, none on a server.
 fn launch_target(pane: PaneId, fact: &StartPane) -> (LaunchOwner, Option<Dir>) {
-    if fact.remote {
-        (LaunchOwner::Remote { pane }, None)
-    } else {
-        (LaunchOwner::Pane { pane }, fact.cwd.clone())
-    }
+    (launch_owner(pane, fact), if fact.remote { None } else { fact.cwd.clone() })
 }
 
 /// The permit `permit` is still out, for the launch the pane would have now.

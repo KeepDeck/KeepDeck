@@ -273,7 +273,7 @@ pub fn appeared(state: &mut State, session: SessionId, attempt: Option<AttemptId
         LaunchOwner::Plugin { workspace, .. } => Some(workspace.clone()),
         LaunchOwner::Pane { pane } | LaunchOwner::Remote { pane } => state.world.panes.get(pane).map(|row| row.workspace.clone()),
     });
-    let status = if state.sessions_down { SessionState::Unconfirmed } else { SessionState::Live };
+    let status = if state.sessions_down || attempt != matched { SessionState::Unconfirmed } else { SessionState::Live };
     if let Some(pane) = owner.pane() {
         state.open_by_pane.entry(pane).or_default().insert(session);
     }

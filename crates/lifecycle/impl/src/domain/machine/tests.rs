@@ -5638,9 +5638,10 @@ fn an_archive_holds_its_panes_from_its_acceptance_before_they_are_marked() {
 #[test]
 fn off_screen_a_pane_owed_nothing_waits_and_one_running_reads_running() {
     let mut sim = Sim::starting(start_facts());
+    let slot = live(&mut sim, 2);
     sim.facts(|facts| {
         facts.active = Some(elsewhere());
-        facts.panes.get_mut(&PaneId(2)).expect("pane 2").slot = Slot::Live { open: CommandId { op: OpId(90), index: 0 }, session: SessionId(7) };
+        facts.panes.get_mut(&PaneId(2)).expect("pane 2").slot = slot;
     });
     assert_eq!(sim.cause(1), Cause::Inactive);
     assert_eq!(sim.cause(2), Cause::Running);
@@ -6124,10 +6125,13 @@ fn held_for_its_folder(pane: u64) -> Sim {
 /// Suspend a live pane and report that the page released its process.
 fn suspending_one() -> Sim {
     let mut sim = Sim::starting(start_facts());
-    sim.pane_facts(1, |pane| pane.slot = live(90));
+    let slot = live(&mut sim, 1);
+    let Slot::Live { session, .. } = slot else { unreachable!() };
+    sim.pane_facts(1, |pane| pane.slot = slot);
     assert_eq!(view(&sim, 1).unwrap().suspend_block, None);
     let ask = sim.intent(Intent::Suspend { workspace: ws(), pane: PaneId(1) });
     sim.accepted_op(ask);
+    sim.send(Event::SessionEnded { session });
     sim.pane_facts(1, |pane| pane.slot = Slot::Empty);
     sim
 }
@@ -8509,14 +8513,16 @@ fn shown_as(sim: &Sim, pane: u64) -> Option<(AgentReach, Cause)> {
     view(sim, pane).map(|view| (view.reach, view.cause))
 }
 
-fn live(op: u64) -> Slot {
-    Slot::Live { open: CommandId { op: OpId(op), index: 0 }, session: SessionId(7) }
+fn live(sim: &mut Sim, pane: u64) -> Slot {
+    let session = sim.appear(own(pane), None, Some("/wt/kd-app-1"));
+    Slot::Live { open: CommandId { op: OpId(90), index: 0 }, session }
 }
 
 /// The fixture's panes off screen, one of them running there.
 fn shown_starts() -> super::start::StartProjection {
     let mut sim = Sim::starting(start_facts());
-    sim.facts(|facts| facts.panes.get_mut(&PaneId(2)).expect("pane 2").slot = live(90));
+    let slot = live(&mut sim, 2);
+    sim.pane_facts(2, |pane| pane.slot = slot);
     snapshot(&sim.state).starts.expect("shown")
 }
 
@@ -8531,6 +8537,36 @@ fn the_starts_are_shown_once_the_handshake_brings_facts_and_an_older_snapshot_re
     old.as_object_mut().unwrap().remove("starts").expect("a snapshot says its starts");
     let read: Snapshot = serde_json::from_value(old).unwrap();
     assert_eq!(read.starts, None);
+}
+
+#[test]
+fn running_requires_the_current_launch_and_a_matching_host_session_in_either_order() {
+    for page_first in [true, false] {
+        let (mut sim, _, permit, opening) = opening_on_screen();
+        sim.apply(|cmd| is_open(cmd) && for_pane(cmd, 1));
+        let Answer::Admitted { attempt } = admit(&mut sim, permit, 1, "/wt/kd-app-1") else { panic!() };
+        let open = opening.id;
+        let session = SessionId(12);
+        let running = |sim: &Sim| snapshot(&sim.state).starts.unwrap().running_teams;
+        let page = |sim: &mut Sim| sim.pane_facts(1, |fact| fact.slot = Slot::Live { open, session });
+        let host = |sim: &mut Sim| sim.send(Event::SessionAppeared { session, attempt: Some(attempt), owner: own(1), dir: Some(Dir::new("/wt/kd-app-1")) });
+        if page_first { page(&mut sim) } else { host(&mut sim) }
+        assert!(running(&sim).is_empty());
+        assert_ne!(reach_of(&sim, 1), Some(AgentReach::Running));
+        if page_first { host(&mut sim) } else { page(&mut sim) }
+        assert_eq!(running(&sim), BTreeMap::from([(team("1"), vec![PaneId(1)])]));
+        sim.pane_facts(2, |fact| fact.slot = Slot::Live { open, session });
+        assert_ne!(reach_of(&sim, 2), Some(AgentReach::Running));
+        sim.pane_facts(1, |fact| fact.slot = Slot::Live { open: CommandId { op: OpId(999), index: 0 }, session });
+        assert!(running(&sim).is_empty());
+        page(&mut sim);
+        assert_eq!(reach_of(&sim, 1), Some(AgentReach::Running));
+        sim.pane_facts(1, |fact| fact.instance = "replacement".into());
+        assert_ne!(reach_of(&sim, 1), Some(AgentReach::Running));
+        let stale = sim.appear(own(1), Some(AttemptId(99)), Some("/wt/kd-app-1"));
+        sim.pane_facts(1, |fact| fact.slot = Slot::Live { open, session: stale });
+        assert!(running(&sim).is_empty());
+    }
 }
 
 #[test]
@@ -8562,7 +8598,8 @@ fn a_pane_reads_as_reachable_by_what_takes_it_down_first_then_by_its_slot_then_b
     // Off screen: owed nothing and empty, its workspace closed; running
     // there, running.
     let mut sim = Sim::starting(start_facts());
-    sim.facts(|facts| facts.panes.get_mut(&PaneId(2)).expect("pane 2").slot = live(90));
+    let slot = live(&mut sim, 2);
+    sim.pane_facts(2, |pane| pane.slot = slot);
     assert_eq!(shown_as(&sim, 1), Some((down(AgentDown::WorkspaceClosed), Cause::Inactive)));
     assert_eq!(reach_of(&sim, 2), Some(AgentReach::Running));
     // Its slot over why it waits.
@@ -8577,9 +8614,10 @@ fn a_pane_reads_as_reachable_by_what_takes_it_down_first_then_by_its_slot_then_b
     // What holds its agent itself shows over its slot: gone from the
     // catalog while it runs, put down over its last exit.
     let mut sim = Sim::starting(start_facts());
+    let slot = live(&mut sim, 2);
     sim.facts(|facts| {
         let pane = facts.panes.get_mut(&PaneId(2)).expect("pane 2");
-        pane.slot = live(90);
+        pane.slot = slot;
         pane.available = false;
         let pane = facts.panes.get_mut(&PaneId(1)).expect("pane 1");
         pane.slot = Slot::Exited { open: CommandId { op: OpId(91), index: 0 }, session: None };
@@ -8608,7 +8646,8 @@ fn a_pane_reads_as_reachable_by_what_takes_it_down_first_then_by_its_slot_then_b
     // An archive known shows over a process still running, before its
     // panes are marked.
     let mut sim = Sim::starting(start_facts());
-    sim.facts(|facts| facts.panes.get_mut(&PaneId(2)).expect("pane 2").slot = live(90));
+    let slot = live(&mut sim, 2);
+    sim.pane_facts(2, |pane| pane.slot = slot);
     sim.intent(Intent::Archive { workspace: ws() });
     assert!(sim.pending_matching(|cmd| matches!(cmd, Cmd::MarkArchived { .. })).is_empty());
     assert_eq!(shown_as(&sim, 2), Some((down(AgentDown::WorkspaceArchived), Cause::Archived)));
@@ -8625,15 +8664,17 @@ fn a_pane_reads_as_reachable_by_what_takes_it_down_first_then_by_its_slot_then_b
     assert_eq!((shown.reach, shown.cause, shown.can_wake), (down(AgentDown::WorkspaceArchived), Cause::Archived, false));
     // Taken down while its process still runs.
     let mut sim = Sim::starting(start_facts());
-    sim.facts(|facts| facts.panes.get_mut(&PaneId(2)).expect("pane 2").slot = live(90));
+    let slot = live(&mut sim, 2);
+    sim.pane_facts(2, |pane| pane.slot = slot);
     sim.close(close_agent(2));
     assert_eq!(reach_of(&sim, 2), Some(down(AgentDown::Leaving)));
     // Gone with its workspace — the one on screen, a process still shown
     // running: no entry, whatever the facts still say.
     let mut sim = Sim::starting(start_facts());
+    let slot = live(&mut sim, 2);
     sim.facts(|facts| {
         on_screen(facts);
-        facts.panes.get_mut(&PaneId(2)).expect("pane 2").slot = live(90);
+        facts.panes.get_mut(&PaneId(2)).expect("pane 2").slot = slot;
     });
     sim.close(close_workspace());
     sim.drive();
