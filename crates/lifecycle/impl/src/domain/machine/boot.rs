@@ -66,7 +66,7 @@ pub fn handshake(state: &mut State, ask: AskId, deck: DeckFacts, load: Load, sta
     let closing = Closing::of(&journal);
     let mut finishing = Vec::new();
     for entry in &journal {
-        if let Some(op) = restore(state, entry, &journal, &closing) {
+        if let Some(op) = restore(state, entry, &journal, &closing, &deck) {
             state.ops.insert(entry.op, op);
             finishing.push(entry.op);
         }
@@ -196,12 +196,28 @@ impl Closing {
 /// plan's build, which only the launch that asked for it could hold, lapsed
 /// with that launch and is never asked again, nor is what a fork asked of a
 /// team that is no longer its own.
-fn restore(state: &mut State, entry: &Entry, journal: &[Entry], closing: &Closing) -> Option<Op> {
+fn restore(state: &mut State, entry: &Entry, journal: &[Entry], closing: &Closing, deck: &DeckFacts) -> Option<Op> {
+    // A receipt names a revision in a previous deck lifetime. If the
+    // loaded rows disagree, require the idempotent change again before
+    // releasing owners or cleaning up. Keep all original command indices.
+    let still_needed = |cmd: &Cmd| match cmd {
+        Cmd::RemovePane { pane, workspace } => state.world.panes.get(pane).is_some_and(|p| &p.workspace == workspace),
+        Cmd::RemoveTeam { team, workspace } => state.world.teams.get(team).is_some_and(|t| &t.workspace == workspace),
+        Cmd::RemoveWorkspace { workspace } => state.world.workspaces.contains_key(workspace),
+        Cmd::MarkArchived { workspace, .. } => state.world.workspaces.get(workspace).is_some_and(|ws| !ws.archived),
+        Cmd::SettleArchive { workspace, .. } => deck.workspaces.iter().any(|ws| &ws.id == workspace && (!ws.archived || ws.archiving)),
+        _ => false,
+    };
     let mut sent: Vec<Sent> = entry
         .commands
         .iter()
-        .map(|sent| {
-            let outcome = match (&sent.rejected, sent.settled) {
+        .enumerate()
+        .map(|(index, sent)| {
+            let repeat = sent.settled && matches!(entry.work, Work::Close { .. } | Work::Archive { .. })
+                && still_needed(&sent.command.cmd)
+                && !entry.commands[index + 1..].iter().any(|later| later.command.cmd == sent.command.cmd
+                    || matches!((&sent.command.cmd, &later.command.cmd), (Cmd::SettleArchive { .. }, Cmd::SettleArchive { .. })));
+            let outcome = match (&sent.rejected, sent.settled && !repeat) {
                 (Some(why), _) => Some(Outcome::Rejected { why: why.clone() }),
                 (None, true) => Some(Outcome::Unchanged { revision: None }),
                 (None, false) => None,

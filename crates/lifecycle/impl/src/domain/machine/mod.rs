@@ -268,6 +268,7 @@ pub struct State {
 pub enum Timer {
     Retire { op: OpId },
     Leases { op: OpId },
+    RetryDeck { command: CommandId },
     Registration { op: OpId },
     Permit { permit: PermitId },
     Fork { op: OpId },
@@ -367,6 +368,7 @@ pub enum Warning {
     BranchesUnread { op: OpId, path: Dir, error: String },
     /// Cleanup steps failed: the next launch retries them.
     StepsFailed { op: OpId, failed: usize },
+    DeckWriteRefused { command: CommandId },
     /// One step of an operation failed.
     StepFailed { op: OpId, step: Step, reason: String },
     /// The stores kept data of workspaces that are gone: the next launch
@@ -536,6 +538,18 @@ fn answered(state: &mut State, id: CommandId, outcome: Outcome, fx: &mut Fx) {
     if sent.answered() {
         return;
     }
+    // A row write carries its revision even on an idempotent repeat. Only
+    // boot may reconstruct a saved answer without a revision.
+    let outcome = if teardown::row_write(&sent.cmd) && !matches!(outcome,
+        Outcome::Applied { revision: Some(_) } | Outcome::Unchanged { revision: Some(_) } | Outcome::Rejected { .. }
+    ) {
+        Outcome::Rejected { why: Why(serde_json::json!({ "kind": "failed" })) }
+    } else {
+        outcome
+    };
+    if teardown::row_write(&sent.cmd) && matches!(outcome, Outcome::Rejected { .. }) {
+        fx.warn(Warning::DeckWriteRefused { command: id });
+    }
     let revision = outcome.revision();
     let seat = start::seat(&sent.cmd, &outcome);
     sent.outcome = Some(match &seat {
@@ -553,6 +567,7 @@ fn answered(state: &mut State, id: CommandId, outcome: Outcome, fx: &mut Fx) {
 fn timer(state: &mut State, timer: Timer) {
     match timer {
         Timer::Permit { permit } => launch::release(state, permit),
+        Timer::RetryDeck { command } => teardown::retry_deck(state, command),
         Timer::Retire { op } | Timer::Leases { op } => teardown::waited(state, op, &timer),
         Timer::Registration { op } => boundary::waited(state, op),
         Timer::Fork { op } => create::fork_deadline(state, op),

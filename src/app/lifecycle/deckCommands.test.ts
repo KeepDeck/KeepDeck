@@ -426,6 +426,20 @@ describe("the deck's owner of lifecycle commands", () => {
     expect(ws()?.panes).toHaveLength(MAX_PANES);
   });
 
+  it("only acknowledges a repeated suspension when the marker is actually present", async () => {
+    const { carry, store } = rig(true);
+    await carry(workspace);
+    await carry(team([member("pane-1", "lead"), member("pane-2", "impl-1", { location: { kind: "remote", endpoint: "ws://vps:4500" } })]));
+    const suspend = (pane: string) => carry({ kind: "markSuspended", workspace: "ws-a", pane });
+    const before = store.revision();
+    for (const pane of ["pane-2", "pane-3"]) {
+      expect(await suspend(pane)).toEqual({ kind: "rejected", why: { kind: "notTaken", what: "agent" } });
+    }
+    expect(store.revision()).toBe(before);
+    expect((await suspend("pane-1")).kind).toBe("applied");
+    expect(await suspend("pane-1")).toEqual({ kind: "unchanged", revision: store.revision() });
+  });
+
   it("marks a suspended pane, and shelves it in the tray only when that is the person's placement — never one put back after a failed wake", async () => {
     for (const [toTray, putBack] of [[false, false], [true, false], [true, true]] as const) {
       const { store, carry } = rig(toTray);

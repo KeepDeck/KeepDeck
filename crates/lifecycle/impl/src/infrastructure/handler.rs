@@ -18,6 +18,7 @@ fn words(warning: &Warning) -> String {
         Warning::JournalNotRemoved { op, error } => format!("{op}: the journal entry was not removed ({error}); the next launch finishes it"),
         Warning::NotSettled { rounds } => format!("the lifecycle machine did not settle in {rounds} rounds"),
         Warning::BranchesUnread { op, path, error } => format!("{op}: the branches of {} could not be read ({error})", path.as_str()),
+        Warning::DeckWriteRefused { command } => format!("{}: the deck refused command {}", command.op, command.index),
         Warning::StepsFailed { op, failed } => format!("{op}: {failed} cleanup step(s) failed; the next launch retries them"),
         Warning::StepFailed { op, step, reason } => format!("{op}: {step:?} failed: {reason}"),
         Warning::StoresKept { op, reason } => format!("{op}: the stores kept data of gone workspaces: {reason}; the next launch tries again"),

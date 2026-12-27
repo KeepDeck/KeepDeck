@@ -1138,19 +1138,6 @@ export const versioned: Versioned = {
           "op": 2
         },
         "owner": "deck"
-      },
-      {
-        "cmd": {
-          "inPlace": false,
-          "kind": "release",
-          "pane": "pane-2",
-          "workspace": "ws-a"
-        },
-        "id": {
-          "index": 2,
-          "op": 2
-        },
-        "owner": "runState"
       }
     ],
     "forgotten": {

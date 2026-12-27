@@ -234,6 +234,15 @@ pub fn snapshot(state: &State) -> Snapshot {
             // A forgetting restored from the journal into a launch whose deck
             // did not load for work stays owed: kept, under its id, and not
             // handed to its owner until a launch that reads the deck whole.
+            // Older journals can contain cleanup alongside a still unpaid
+            // row write. Replaying a command must respect the same barrier.
+            if op.teardown().is_some_and(|t| t.restored && t.phase != TearPhase::Abandoned && match sent.cmd {
+                Cmd::SettleArchive { .. } => t.phase != TearPhase::Cleaning,
+                Cmd::Release { .. } | Cmd::ReleasePlugins { .. } => matches!(t.phase, TearPhase::Retiring | TearPhase::Stopping),
+                _ => sent.cmd.forgets() && t.phase != TearPhase::Cleaning,
+            }) {
+                continue;
+            }
             if sent.cmd.forgets() && !state.boot.cleans() {
                 continue;
             }

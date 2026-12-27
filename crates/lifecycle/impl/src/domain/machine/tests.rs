@@ -442,6 +442,125 @@ fn a_close_answers_only_once_its_entry_is_on_disk_then_forgets_and_retires_befor
     assert!(sim.log.iter().any(|effect| matches!(effect, Effect::Answer { .. })));
 }
 
+fn changes_rows(cmd: &Cmd) -> bool {
+    matches!(cmd, Cmd::RemovePane { .. } | Cmd::RemoveTeam { .. } | Cmd::RemoveWorkspace { .. } | Cmd::MarkArchived { .. } | Cmd::MarkSuspended { .. })
+}
+
+#[test]
+fn a_refused_deck_change_never_commits_the_world_or_runs_cleanup() {
+    for intent in [
+        close_agent(2),
+        disband("1", consent_for_team_1()),
+        close_workspace(),
+        Intent::Archive { workspace: ws() },
+        Intent::Suspend { workspace: ws(), pane: PaneId(1) },
+    ] {
+        let mut sim = Sim::booted();
+        let before = sim.state.world.clone();
+        sim.cleaned.clear();
+        sim.carried.clear();
+        let ask = sim.close(intent.clone());
+        sim.drive_leaving(&changes_rows);
+        let op = sim.accepted_op(ask);
+        sim.reply(changes_rows, Outcome::Rejected { why: why("failed") });
+        sim.drive();
+        assert_eq!(sim.state.world, before, "{intent:?}");
+        assert!(sim.state.ops.contains_key(&op), "{intent:?}");
+        assert_eq!(sim.disk.contains_key(&op), intent.journaled());
+        assert!(sim.cleaned.is_empty() && released(&sim).is_empty(), "{intent:?}");
+        assert!(!sim.carried.iter().any(Cmd::forgets));
+
+        let retry = sim.timers().into_iter().find(|timer| matches!(timer, Event::Timer(Timer::RetryDeck { .. }))).unwrap();
+        let Event::Timer(Timer::RetryDeck { command }) = retry else { unreachable!() };
+        sim.send(retry.clone());
+        sim.send(retry);
+        let due = sim.pending_matching(changes_rows);
+        assert_eq!(due.len(), 1);
+        assert_ne!(due[0].id, command);
+        sim.send(Event::Answered { id: command, outcome: Outcome::Applied { revision: Some(Revision(0)) } });
+        assert_eq!(sim.pending_matching(changes_rows).len(), 1);
+        sim.apply(changes_rows);
+        sim.flush_journals();
+        assert_eq!(sim.state.world, before, "the newer revision is not saved yet");
+        assert!(sim.cleaned.is_empty() && released(&sim).is_empty());
+        sim.drive();
+        assert!(sim.state.ops.is_empty() && sim.disk.is_empty());
+        assert_ne!(sim.state.world, before);
+    }
+}
+
+#[test]
+fn a_previous_deck_receipt_cannot_override_a_pane_still_on_disk() {
+    let mut sim = Sim::booted();
+    sim.close(close_agent(2));
+    sim.drive_leaving(&changes_rows);
+    let mut entry = sim.disk.into_values().next().unwrap();
+    entry.commands.iter_mut().find(|sent| changes_rows(&sent.command.cmd)).unwrap().settled = true;
+    let mut sim = Sim::booted_with(deck(), vec![entry]);
+    sim.drive_leaving(&changes_rows);
+    assert_eq!(sim.pending_matching(changes_rows).len(), 1);
+    assert!(released(&sim).is_empty() && sim.state.world.panes.contains_key(&PaneId(2)));
+    sim.drive();
+    assert!(sim.disk.is_empty() && !sim.state.world.panes.contains_key(&PaneId(2)));
+}
+
+#[test]
+fn invalid_receipts_cannot_spin_or_authorize_cleanup() {
+    let mut sim = Sim::booted();
+    sim.close(close_workspace());
+    for retry in 0..=3 {
+        sim.drive_leaving(&changes_rows);
+        sim.reply(changes_rows, Outcome::Unchanged { revision: None });
+        sim.drive();
+        let timer = sim.timers().into_iter().find(|timer| matches!(timer, Event::Timer(Timer::RetryDeck { .. })));
+        assert!(released(&sim).is_empty() && !sim.disk.is_empty());
+        assert_eq!(timer.is_some(), retry < 3);
+        if let Some(timer) = timer { sim.send(timer); }
+    }
+}
+
+#[test]
+fn refused_removal_blocks_replayed_forgetting_until_the_deck_is_saved() {
+    let mut sim = Sim::booted();
+    sim.close(disband("1", consent_for_team_1()));
+    sim.drive_leaving(&changes_rows);
+    sim.reply(changes_rows, Outcome::Rejected { why: why("failed") });
+    sim.flush_journals();
+    let mut entry = sim.disk.into_values().next().unwrap();
+    // A previous launch may already have sent the forgetting before the refusal.
+    let id = CommandId { op: entry.op, index: entry.commands.len() as u32 };
+    entry.commands.push(crate::domain::journal::Sent {
+        command: Command { id, cmd: Cmd::ForgetPaneMail { workspace: ws(), pane: PaneId(1) } },
+        settled: false,
+        rejected: None,
+    });
+    let mut sim = Sim::booted_with(deck(), vec![entry]);
+    assert!(sim.pending_matching(|cmd| matches!(cmd, Cmd::ForgetPaneMail { .. })).is_empty());
+    let retry = sim.timers().into_iter().find(|timer| matches!(timer, Event::Timer(Timer::RetryDeck { .. }))).unwrap();
+    sim.send(retry);
+    sim.drive();
+    assert!(sim.disk.is_empty() && !sim.state.world.teams.contains_key(&team("1")));
+    assert_eq!(sim.carried.iter().filter(|cmd| matches!(cmd, Cmd::ForgetPaneMail { pane: PaneId(1), .. })).count(), 1);
+}
+
+#[test]
+fn a_refused_archive_settlement_retries_without_repeating_the_cleanup() {
+    let mut sim = Sim::booted();
+    sim.intent(Intent::Archive { workspace: ws() });
+    sim.drive_leaving(&|cmd| matches!(cmd, Cmd::SettleArchive { .. }));
+    let before = sim.cleaned.clone();
+    sim.reply(|cmd| matches!(cmd, Cmd::SettleArchive { .. }), Outcome::Rejected { why: why("failed") });
+    sim.drive();
+    assert_eq!(snapshot(&sim.state).workspaces[&ws()], WorkspacePhase::Archiving);
+    assert!(!sim.disk.is_empty());
+    let retry = sim.timers().into_iter().find(|timer| matches!(timer, Event::Timer(Timer::RetryDeck { .. }))).unwrap();
+    sim.send(retry);
+    sim.drive();
+    assert!(sim.disk.is_empty());
+    assert_eq!(sim.cleaned, before);
+    assert_eq!(snapshot(&sim.state).workspaces[&ws()], WorkspacePhase::Archived);
+}
+
 // ---------------------------------------------------------------- letting go of a stopped pane
 
 /// What the owners were asked to let go of, in order: each pane, and whether
@@ -469,6 +588,9 @@ fn a_stop_releases_its_pane_once_its_session_is_over_and_never_before() {
     assert_eq!(sim.pending_matching(|cmd| matches!(cmd, Cmd::MarkSuspended { .. })).len(), 1, "the row is marked first");
     assert!(sim.pending_matching(|cmd| matches!(cmd, Cmd::Release { .. })).is_empty(), "not while its session lives");
     sim.send(Event::SessionEnded { session });
+    assert!(sim.pending_matching(|cmd| matches!(cmd, Cmd::Release { .. })).is_empty());
+    sim.apply(changes_rows);
+    sim.save();
     let due: Vec<Cmd> = sim.pending_matching(|cmd| matches!(cmd, Cmd::Release { .. })).into_iter().map(|due| due.cmd).collect();
     assert_eq!(due, vec![Cmd::Release { workspace: ws(), pane: PaneId(1), in_place: false, expected_open: None }]);
     sim.drive();
@@ -586,6 +708,9 @@ fn a_workspace_s_close_releases_its_plugins_once_their_sessions_are_over() {
     assert!(sim.owed().contains(&Effect::Stop { session }), "stopping");
     assert!(sim.pending_matching(|cmd| matches!(cmd, Cmd::ReleasePlugins { .. })).is_empty(), "not while its session lives");
     sim.send(Event::SessionEnded { session });
+    assert!(sim.pending_matching(|cmd| matches!(cmd, Cmd::ReleasePlugins { .. })).is_empty());
+    sim.apply(changes_rows);
+    sim.save();
     let due: Vec<Cmd> = sim.pending_matching(|cmd| matches!(cmd, Cmd::ReleasePlugins { .. })).into_iter().map(|due| due.cmd).collect();
     assert_eq!(due, vec![Cmd::ReleasePlugins { workspace: ws() }]);
 }
@@ -658,6 +783,9 @@ fn a_workspace_s_close_restored_at_boot_asks_again_only_the_release_it_had_sent(
     let answered = journaled(0, Cmd::Release { workspace: ws(), pane: PaneId(1), in_place: false, expected_open: None }, true);
     let unanswered = journaled(1, Cmd::ReleasePlugins { workspace: ws() }, false);
     let mut sim = Sim::booted_with(deck(), vec![close(vec![answered, unanswered])]);
+    assert!(sim.pending_matching(|cmd| matches!(cmd, Cmd::ReleasePlugins { .. })).is_empty());
+    sim.apply(changes_rows);
+    sim.save();
     let due: Vec<CommandId> = sim.pending_matching(|cmd| matches!(cmd, Cmd::ReleasePlugins { .. })).into_iter().map(|due| due.id).collect();
     assert_eq!(due, vec![sent], "under its own id");
     sim.drive();
@@ -715,7 +843,7 @@ fn a_close_plans_each_folder_before_its_first_step_and_removes_the_checkout_befo
     assert_eq!(reads.len(), 1, "the plan is read first: {:?}", sim.owed());
     sim.send(Event::BranchesRead { op, path: Dir::new("/wt/kd-app-1"), result: Ok(vec!["feature".into()]) });
     assert!(!sim.owed().iter().any(|effect| matches!(effect, Effect::Clean { how: Clean::Checkout { .. }, .. })), "not before the plan is on disk");
-    sim.write_journals();
+    sim.flush_journals();
     let Some(Entry { work: Work::Close { removals, .. }, .. }) = sim.disk.get(&op) else { panic!("an entry") };
     assert_eq!(removals[0].branches, ["feature", "kd/app/1"]);
     // Plantings first, then the checkout, then its branches.
