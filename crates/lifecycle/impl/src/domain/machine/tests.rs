@@ -4515,12 +4515,30 @@ fn a_restore_takes_an_owed_archive_over_and_brings_the_workspace_back() {
     sim.drive_with(&disarm_fails);
     assert!(sim.state.ops.values().next().is_some_and(|op| op.owed));
     let restore = sim.intent(Intent::Restore { workspace: ws() });
+    assert!(sim.pending_matching(|cmd| matches!(cmd, Cmd::ClearArchived { .. })).is_empty());
+    assert_eq!(sim.answer(restore), None);
     sim.drive();
     assert!(matches!(sim.answer(restore), Some(Answer::Accepted { .. })), "{:?}", sim.answer(restore));
     assert!(sim.carried.contains(&Cmd::ClearArchived { workspace: ws() }));
     assert!(!sim.state.world.workspaces[&ws()].archived);
     assert!(sim.state.ops.is_empty(), "the owed archive ended: {:?}", sim.state.ops);
     assert!(sim.disk.is_empty(), "its entry went");
+}
+
+#[test]
+fn a_restore_cannot_leave_behind_a_journal_that_would_archive_the_workspace_again() {
+    let mut sim = Sim::booted();
+    sim.intent(Intent::Archive { workspace: ws() });
+    sim.drive_with(&failing(|how| matches!(how, Clean::Disarm { .. })));
+    sim.keep_entries = true;
+    let restore = sim.intent(Intent::Restore { workspace: ws() });
+    sim.drive();
+    let Some(Effect::RemoveJournal { op, attempt }) = sim.owed().into_iter().find(|e| matches!(e, Effect::RemoveJournal { .. })) else { panic!() };
+    sim.send(Event::JournalRemoved { op, attempt, result: Err("read-only".into()) });
+    assert_eq!(sim.refusal(restore), Some(Refusal::JournalStuck));
+    assert!(sim.state.world.workspaces[&ws()].archived);
+    assert!(!sim.carried.iter().any(|cmd| matches!(cmd, Cmd::ClearArchived { .. })));
+    assert!(sim.disk.contains_key(&op));
 }
 
 /// The deck said an archive was under way and no entry is left of it: the

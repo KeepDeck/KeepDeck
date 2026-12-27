@@ -1011,8 +1011,25 @@ pub fn advance_relocate(state: &mut State, id: OpId, fx: &mut Fx) {
 }
 
 /// Restore and resume: one deck command; the world follows once it is on disk.
-pub fn advance_flag(state: &mut State, id: OpId, _fx: &mut Fx) {
+pub fn advance_flag(state: &mut State, id: OpId, fx: &mut Fx) {
     let op = &state.ops[&id];
+    if matches!(op.kind, Kind::Restore) && op.sent.is_empty() {
+        // Clearing the marker before the old journal entry is gone would
+        // let the next boot replay the archive over a saved restore.
+        let archive = state.ops.values().find(|other| other.workspace == op.workspace
+            && other.teardown().is_some_and(|t| t.phase == super::TearPhase::Abandoned));
+        if let Some(archive) = archive {
+            if archive.owed {
+                answer_op(state.ops.get_mut(&id).expect("the restore"), fx, Answer::refused(Refusal::JournalStuck));
+                finish(state, id);
+            }
+            return;
+        }
+        let op = state.ops.get_mut(&id).expect("the restore");
+        op.send(Cmd::ClearArchived { workspace: op.workspace.clone() });
+        answer_op(op, fx, Answer::Accepted { op: id, minted: Minted::default() });
+        return;
+    }
     if !op.all_settled(state.saved) {
         return;
     }
