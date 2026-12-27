@@ -39,7 +39,7 @@ import { MAX_PANES } from "./layout";
  * flight, the lifecycle machine recovers it from its journal at boot.
  */
 
-import { DECK_MIN_READER, DECK_ROLE_READER, DECK_STATE_VERSION, floorOf, migrateDeck } from "../migrations";
+import { DECK_MIN_READER, DECK_STATE_VERSION, floorOf, migrateDeck } from "../migrations";
 import { isJsonRecord, parseInstant } from "@keepdeck/plugin-api";
 
 export { DECK_STATE_VERSION } from "../migrations";
@@ -96,13 +96,12 @@ export function serializeDeck(
    * [`HydratedDeck.newer`]. */
   newer: { version: number; floor: number } | null = null,
 ): string {
-  const floor = namesRoles(state) ? DECK_ROLE_READER : DECK_MIN_READER;
   // Extras spread FIRST at every level, so the keys this build owns always
   // win — a newer revision's fields ride along, never override.
   const persisted: Record<string, unknown> = {
     ...docExtras,
     version: DECK_STATE_VERSION,
-    minVersion: Math.max(floor, newer?.floor ?? floor),
+    minVersion: Math.max(DECK_MIN_READER, newer?.floor ?? DECK_MIN_READER),
     ...(newer !== null && { newer: { version: newer.version, minVersion: newer.floor } }),
     activeId: state.activeId,
     // Sparse: before any team was on screen there is no list.
@@ -167,12 +166,6 @@ export function serializeDeck(
     }),
   };
   return JSON.stringify(persisted);
-}
-
-/** Whether some member's place names a role beside its address — what
- * raises a document's floor to [`DECK_ROLE_READER`]. */
-function namesRoles(state: DeckState): boolean {
-  return state.workspaces.some((ws) => ws.panes.some((pane) => pane.team.roleId !== null));
 }
 
 /** A workspace's view as it goes to disk: its durable fields over the ones
