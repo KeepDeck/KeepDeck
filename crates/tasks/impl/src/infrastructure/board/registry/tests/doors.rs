@@ -342,6 +342,8 @@ async fn the_page_reads_the_task_it_has_open_with_the_life_and_version_it_was_re
     assert!(!links.can_add_dependant, "no other task to wait on it");
     let candidates = page("task-1", PageRead::Candidates { pick: Pick::Parents }).await.map(|read| read.answer);
     assert_eq!(candidates, Ok(PageAnswer::Candidates { candidates: Candidates { offered: vec![], refused: vec![] } }));
+    let old = serde_json::from_value(serde_json::json!({ "kind": "plan", "act": "transfer" })).unwrap();
+    assert_eq!(page("task-1", old).await, Err(NotRead::Read(TaskRefusal::TransferReplaced.into())));
     let plan = page("task-1", PageRead::Plan { act: PlannedAct::Copy }).await.map(|read| read.answer);
     assert_eq!(plan, Ok(PageAnswer::Plan { plan: Plan::Copy(CopyPlan { lands: TaskStatus::Todo, epic: None, leaves_epic: None }) }));
     intend(&world.registry, false, make("team-2", "after task-1", "uid-b")).await;

@@ -328,15 +328,15 @@ impl Registry {
         let read = self
             .read(ws, false, |reading| {
                 let board = &reading.held.data;
-                read::visible(board, id)
-                    .map(|task| match ask {
-                        PageRead::Details => Taken::Answer(PageAnswer::Details { task: Box::new(TaskDetails::of(board, task)) }),
-                        PageRead::Links => Taken::Answer(PageAnswer::Links { links: Links::of(board, task) }),
-                        PageRead::Candidates { pick } => Taken::Answer(PageAnswer::Candidates { candidates: read::candidates(board, task, pick) }),
-                        PageRead::Plan { act } => Taken::Answer(PageAnswer::Plan { plan: Plan::of(board, task, act) }),
-                        PageRead::Mentions => Taken::Tasks { of: Arc::clone(task), tasks: board.tasks().to_vec() },
-                    })
-                    .map(|taken| Answered::of(&reading, taken))
+                let task = read::visible(board, id)?;
+                let taken = match ask {
+                    PageRead::Details => Taken::Answer(PageAnswer::Details { task: Box::new(TaskDetails::of(board, task)) }),
+                    PageRead::Links => Taken::Answer(PageAnswer::Links { links: Links::of(board, task) }),
+                    PageRead::Candidates { pick } => Taken::Answer(PageAnswer::Candidates { candidates: read::candidates(board, task, pick) }),
+                    PageRead::Plan { act } => Taken::Answer(PageAnswer::Plan { plan: Plan::of(board, task, act)? }),
+                    PageRead::Mentions => Taken::Tasks { of: Arc::clone(task), tasks: board.tasks().to_vec() },
+                };
+                Ok(Answered::of(&reading, taken))
             })
             .await;
         let Answered { life, version, rev, answer } = read_out(read)?;

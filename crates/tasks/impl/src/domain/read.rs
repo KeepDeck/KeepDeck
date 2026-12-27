@@ -767,6 +767,9 @@ pub struct RefusedCandidate {
 #[ts(export, export_to = "tasks/")]
 pub enum PlannedAct {
     Copy,
+    /// Older pages asked for a plan to move an entire subtree.
+    #[ts(skip)]
+    Transfer,
 }
 
 /// What such an act would do, as the board stands.
@@ -778,9 +781,10 @@ pub enum Plan {
 }
 
 impl Plan {
-    pub fn of(board: &Board, task: &Task, act: PlannedAct) -> Plan {
+    pub fn of(board: &Board, task: &Task, act: PlannedAct) -> Result<Plan, ReadRefusal> {
         match act {
-            PlannedAct::Copy => Plan::Copy(copy_plan(board, task, &Actor::User)),
+            PlannedAct::Copy => Ok(Plan::Copy(copy_plan(board, task, &Actor::User))),
+            PlannedAct::Transfer => Err(TaskRefusal::TransferReplaced.into()),
         }
     }
 }
