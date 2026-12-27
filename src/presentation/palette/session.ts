@@ -47,10 +47,21 @@ export function start(mode: Mode, text = "", row: string | null = null): Session
   return { current: { mode, page: { kind: "root" }, text, row, back: null }, saved: {} };
 }
 
+function savedDraft(session: Session): Frame | undefined {
+  const tasks = session.saved.Tasks;
+  return tasks?.page.kind === "create" ? tasks : undefined;
+}
+
 export function enter(session: Session, row: string, page: Page, text = ""): Session {
   const from = session.current;
   const mode = page.kind === "members" || page.kind === "manage" || page.kind === "rename" ? "Go to" : "Tasks";
-  return { current: { mode, page, text, row: null, back: { ...from, row } }, saved: session.saved };
+  const saved = { ...session.saved };
+  if (page.kind === "create") {
+    // An explicit choice sets the destination even when reusing the title.
+    text ||= savedDraft(session)?.text ?? "";
+    delete saved.Tasks;
+  }
+  return { current: { mode, page, text, row: null, back: { ...from, row } }, saved };
 }
 
 export function switchMode(session: Session, requested: string | number, row: string | null): Session {
@@ -62,11 +73,18 @@ export function switchMode(session: Session, requested: string | number, row: st
   while (root.back) root = root.back;
   if (mode === current.mode) return session;
   const next = saved[mode] ?? (root.mode === mode ? root : start(mode, root.text).current);
-  return { current: next, saved: { ...saved, [current.mode]: { ...current, row } } };
+  // A visit to another task must leave the draft intact. Once restored,
+  // the form belongs to the current step alone, so leaving it ends it.
+  const remaining = { ...saved };
+  if (current.mode !== "Tasks" || !savedDraft(session)) remaining[current.mode] = { ...current, row };
+  if (next.page.kind === "create") delete remaining.Tasks;
+  return { current: next, saved: remaining };
 }
 
 export function typed(session: Session, text: string): Session {
-  return { current: { ...session.current, text, row: null }, saved: session.current.back ? session.saved : {} };
+  const draft = savedDraft(session);
+  const saved = session.current.back ? session.saved : draft ? { Tasks: draft } : {};
+  return { current: { ...session.current, text, row: null }, saved };
 }
 
 /** Only this write's reply may advance the version of a saved task step.

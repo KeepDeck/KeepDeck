@@ -159,15 +159,16 @@ describe("GoToWindow", () => {
     expect(document.querySelector("output")?.textContent).toBe(task.id);
   });
 
-  it("keeps a new title while looking inside a team and toggling suspended teams in Go to", () => {
+  it("keeps a new title while searching and looking inside a team in Go to", () => {
     board(boardRig());
     key("Tab");
     click("New task…");
     type("Keep this draft");
     key("Tab");
+    type("web");
     key("ы", { ctrlKey: true, code: "KeyS" });
     key("Enter", { metaKey: true });
-    expect(document.querySelector(".palette__crumb")).not.toBeNull();
+    expect(document.querySelector(".palette__crumb")?.textContent).toBe("web");
     key("Tab");
     expect([field()?.placeholder, field()?.value]).toEqual(["Task title…", "Keep this draft"]);
   });
@@ -186,6 +187,45 @@ describe("GoToWindow", () => {
     })]);
     expect(field()?.value).toBe("Check [C++]");
     expect(document.querySelector(".palette__note")?.textContent).toBeTruthy();
+    key("Tab");
+    type("6");
+    key("Enter", { metaKey: true });
+    expect(document.querySelector(".palette__crumb")?.textContent).toBe("task-6");
+    key("Tab");
+    key("Tab");
+    expect([field()?.placeholder, field()?.value]).toEqual(["Task title…", "Check [C++]"]);
+  });
+
+  it.each(["cancel", "create"])("does not restore a team draft after %s", async (action) => {
+    const { snapshot } = heldAt(4, 27);
+    const task = present(snapshot.tasks.find((item) => item.head.id === "task-6"), "task in web");
+    const rig = boardRig({ intent: async () => appliedAs("task-10", { ...task, head: { ...task.head, uid: "uid-new" } }) });
+    board(rig);
+    key("Tab");
+    click("New task…");
+    type("Draft for web");
+    key("Tab");
+    type("web");
+    key("Enter", { metaKey: true });
+    click("Manage team…");
+    click("New task…");
+    expect(field()?.value).toBe("Draft for web");
+    key("Tab");
+    key("Tab");
+    if (action === "create") {
+      key("Enter");
+      await act(async () => {});
+      expect(rig.intents).toEqual([expect.objectContaining({
+        kind: "create", task: expect.objectContaining({ title: "Draft for web", teamId: "team-2" }),
+      })]);
+    }
+    key("Escape");
+    expect(field()?.placeholder).toBe("Manage team…");
+    key("Tab");
+    expect(field()?.placeholder).toBe("Find a task or create one…");
+    key("Enter");
+    await act(async () => {});
+    expect(rig.intents).toHaveLength(action === "create" ? 1 : 0);
   });
 
   it("assigns from the deck with the selected task identity and its own team's roster", async () => {
