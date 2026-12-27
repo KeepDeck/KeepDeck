@@ -27,7 +27,6 @@ const more = { comments: 0, history: 0, briefVersions: 0 };
 const row: Row = {
   id: "task-1",
   teamId: "team-1",
-  assignmentV: 0,
   title: "One",
   status: "todo",
   priority: "normal",
@@ -135,6 +134,9 @@ describe("task commands", () => {
       "task.transfer",
       "task.update",
     ]);
+    for (const command of registry.list()) {
+      expect(command.args.filter((arg) => /assignmentV$/i.test(arg.name)), command.id).toEqual([]);
+    }
     dispose();
     expect(registry.list()).toEqual([]);
   });
@@ -147,13 +149,8 @@ describe("task commands", () => {
     expect(await refused("task.get", { id: "one" }, LEAD)).toContain("is not a task id");
     expect(await refused("task.since", { since: "yesterday" }, LEAD)).toContain("cursor from task.list");
     expect(await refused("task.update", { id: "task-1" }, LEAD)).toContain("nothing to change");
-    expect(await refused("task.transfer", { id: "task-1", to: "team-2" }, LEAD)).toContain("expectedAssignmentV");
-    expect(await refused("task.transfer", { id: "task-1", to: "project" }, LEAD)).toContain("expectedAssignmentV");
-    expect(await refused("task.transfer", { id: "task-1", expectedAssignmentV: 0 }, LEAD)).toContain('"to"');
-    expect(await refused("task.transfer", { id: "task-1", to: "  ", expectedAssignmentV: 0 }, LEAD)).toBe(BAD_ARGUMENT.blankDestination);
-    expect(await refused("task.transfer", { id: "task-1", to: "team-1", expectedAssignmentV: -1 }, LEAD)).toBe(BAD_ARGUMENT.badVersion("expectedAssignmentV"));
-    expect(await refused("task.update", { id: "task-1", status: "done", expectedAssignmentV: 1.5 }, LEAD)).toBe(BAD_ARGUMENT.badVersion("expectedAssignmentV"));
-    expect(await refused("task.create", { title: "x", blocks: "task-2", blocksAssignmentV: 2 ** 32 }, LEAD)).toBe(BAD_ARGUMENT.badVersion("blocksAssignmentV"));
+    expect(await refused("task.transfer", { id: "task-1" }, LEAD)).toContain('"to"');
+    expect(await refused("task.transfer", { id: "task-1", to: "  " }, LEAD)).toBe(BAD_ARGUMENT.blankDestination);
     expect(await refused("task.update", { id: "task-1", parent: "none", expectedParent: "" }, LEAD)).toBe(BAD_ARGUMENT.badExpectedParent);
     expect(await refused("task.list", { status: "todo", scope: "web" }, LEAD)).toContain("scope must be");
     expect(await refused("task.create", { title: "x", assignment: "none", assignee: "pool" }, LEAD)).toBe(BAD_ARGUMENT.conflictingAssignment);
@@ -167,12 +164,13 @@ describe("task commands", () => {
 
   it("asks as the caller its pane is: its workspace, team and pane, its seat, and its team's roster", async () => {
     const { run, calls } = setup();
-    await run("task.comment", { id: "task-1", body: "hi", expectedAssignmentV: 2 }, IMPL1);
+    const answer = await run("task.comment", { id: "task-1", body: "hi" }, IMPL1);
+    expect(answer).not.toHaveProperty("assignmentV");
     expect(calls.intents[0]).toMatchObject({
       source: { workspace: "ws-1", team: "team-1", pane: "pane-2" },
       asker: { kind: "agent", seat: { address: "impl-1", roleId: null }, teamId: "team-1" },
       roster: ["lead", "impl-1", "impl-2"],
-      op: { kind: "change", id: "task-1", expectedAssignmentV: 2, changes: [{ kind: "comment", body: "hi" }] },
+      op: { kind: "change", id: "task-1", changes: [{ kind: "comment", body: "hi" }] },
     });
     await run("task.list", { status: "todo", assignee: "impl-9" }, IMPL1);
     expect(calls.reads[0]).toMatchObject({ source: { pane: "pane-2" }, roster: ["lead", "impl-1", "impl-2"] });
@@ -206,19 +204,19 @@ describe("the writes", () => {
     await expect(run("task.list", { status: "todo", kind: "" }, LEAD)).rejects.toThrow("kind must be");
   });
 
-  it("send the observed versions of both related tasks in one create", async () => {
+  it("send both linked task IDs in one create", async () => {
     const { run, calls } = setup();
-    await run("task.create", { title: "Before", parent: "task-2", parentAssignmentV: 0, blocks: "task-3", blocksAssignmentV: 4 }, LEAD);
+    await run("task.create", { title: "Before", parent: "task-2", blocks: "task-3" }, LEAD);
     expect(calls.intents.map(({ op }) => op)).toMatchObject([
-      { kind: "create", blocks: "task-3", task: { parent: "task-2", parentAssignmentV: 0, blocksAssignmentV: 4 } },
+      { kind: "create", blocks: "task-3", task: { parent: "task-2" } },
     ]);
   });
 
   it("copy a task and say what it left behind", async () => {
     const left = [{ field: "priority", was: "high" }] as const;
     const { run, calls } = setup({ intent: () => applied([task], { notCarried: [...left] }) });
-    const copied = await run("task.duplicate", { id: "task-1", expectedAssignmentV: 2 }, LEAD);
-    expect(calls.intents[0]?.op).toEqual({ kind: "duplicate", id: "task-1", expectedAssignmentV: 2, uid: expect.any(String) });
+    const copied = await run("task.duplicate", { id: "task-1" }, LEAD);
+    expect(calls.intents[0]?.op).toEqual({ kind: "duplicate", id: "task-1", uid: expect.any(String) });
     expect(copied).toMatchObject({ copiedFrom: "task-1", rev: 9, note: copiedNote("task-1", false, left) });
   });
 
@@ -239,15 +237,15 @@ describe("the writes", () => {
     expect(calls.intents[3].op).toMatchObject({ kind: "create", task: { teamId: "team-2", assignee: "lead" } });
   });
 
-  it("transfer with the observed version and the exact destination, without resolving a team name", async () => {
+  it("transfer to the exact destination without resolving a team name", async () => {
     const { run, calls } = setup();
-    await run("task.transfer", { id: "task-1", to: "team-1", expectedAssignmentV: 0 }, LEAD);
-    await run("task.transfer", { id: "task-1", to: "project", expectedAssignmentV: 4 }, LEAD);
-    await run("task.transfer", { id: "task-1", to: "web", expectedAssignmentV: 5 }, LEAD);
-    expect(calls.intents.map(({ op }) => op)).toEqual([
-      { kind: "reassignTeam", id: "task-1", to: "team-1", expectedAssignmentV: 0 },
-      { kind: "reassignTeam", id: "task-1", to: null, expectedAssignmentV: 4 },
-      { kind: "reassignTeam", id: "task-1", to: "web", expectedAssignmentV: 5 },
+    await run("task.transfer", { id: "task-1", to: "team-1" }, LEAD);
+    await run("task.transfer", { id: "task-1", to: "project" }, LEAD);
+    await run("task.transfer", { id: "task-1", to: "web" }, LEAD);
+    expect(calls.intents.map(({ op }) => op)).toStrictEqual([
+      { kind: "reassignTeam", id: "task-1", to: "team-1" },
+      { kind: "reassignTeam", id: "task-1", to: null },
+      { kind: "reassignTeam", id: "task-1", to: "web" },
     ]);
     expect(calls.reads).toEqual([]);
   });
@@ -257,7 +255,7 @@ describe("the writes", () => {
     const answer = await run(
       "task.update",
       {
-        id: "task-1", status: "done", parent: "task-6", parentAssignmentV: 3, expectedParent: "none", expectedAssignmentV: 5,
+        id: "task-1", status: "done", parent: "task-6", expectedParent: "none",
         labels: "", assignee: "pool", priority: "low", title: "T", body: "B", blockedBy: "task-2", expectedBlockers: "task-3, task-4", artifacts: "a",
       },
       LEAD,
@@ -266,9 +264,7 @@ describe("the writes", () => {
       kind: "change",
       id: "task-1",
       expectedParent: "",
-      parentAssignmentV: 3,
       expectedBlockers: ["task-3", "task-4"],
-      expectedAssignmentV: 5,
       changes: [
         { kind: "assign", assignee: null },
         { kind: "priority", to: "low" },
@@ -295,8 +291,8 @@ describe("the writes", () => {
     }
     for (const none of ["pool", "none"]) {
       calls.intents.length = 0;
-      await run("task.update", { id: "task-1", assignee: none, parent: none, expectedParent: "task-5", oldParentAssignmentV: 1, expectedAssignmentV: 0 }, LEAD);
-      expect(calls.intents[0]?.op).toMatchObject({ expectedParent: "task-5", oldParentAssignmentV: 1, changes: [{ kind: "assign", assignee: null }, { kind: "parent", to: null }] });
+      await run("task.update", { id: "task-1", assignee: none, parent: none, expectedParent: "task-5" }, LEAD);
+      expect(calls.intents[0]?.op).toMatchObject({ expectedParent: "task-5", changes: [{ kind: "assign", assignee: null }, { kind: "parent", to: null }] });
     }
     // Sent with a change that is meant, the whole call is refused.
     calls.intents.length = 0;

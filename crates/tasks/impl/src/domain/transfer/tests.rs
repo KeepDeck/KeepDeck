@@ -24,11 +24,13 @@ fn repeated_release_preserves_every_status_and_the_graph() {
 }
 
 #[test]
-fn returning_to_the_same_team_does_not_restore_old_edit_rights() {
+fn returning_to_the_same_team_preserves_stale_edit_checks() {
     let mut work = task("task-1");
     assign(&mut work, None, Some(&lead()), 2_000);
     assign(&mut work, Some("team-1".into()), Some(&lead()), 3_000);
-    assert_eq!(version(&work, None), Err(TaskRefusal::VersionRequired));
-    assert_eq!(version(&work, Some(0)), Err(TaskRefusal::AssignmentChanged { team_id: Some("team-1".into()), assignment_v: 2 }));
-    assert_eq!(version(&work, Some(2)), Ok(()));
+    assert_eq!(version(&lead(), &work, None), Ok(()));
+    assert!(matches!(version(&lead(), &work, Some(0)), Err(TaskRefusal::AssignmentChanged { .. })));
+    assert_eq!(version(&Actor::User, &work, None), Err(TaskRefusal::VersionRequired));
+    assert_eq!(version(&Actor::User, &work, Some(0)), Err(TaskRefusal::AssignmentChanged { team_id: Some("team-1".into()), assignment_v: 2 }));
+    assert_eq!(version(&Actor::User, &work, Some(2)), Ok(()));
 }

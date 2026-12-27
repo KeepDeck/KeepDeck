@@ -227,7 +227,7 @@ function taskRefusalWords(refusal: TaskRefusal, reader: Reader): string {
     case "assignment-changed": {
       const team = refusal.teamId ?? "no team";
       return forAgent
-        ? `assignment changed (${team}, assignmentV ${refusal.assignmentV}). Use task.get to check the task before deciding what to do`
+        ? `assignment changed (${team}). Use task.get to check the task before deciding what to do`
         : `assignment changed (${team}). Check the current assignment before trying again`;
     }
     case "parent-changed":
@@ -240,12 +240,12 @@ function taskRefusalWords(refusal: TaskRefusal, reader: Reader): string {
         : "the blockers changed. Check the current blockers before trying again";
     case "version-required":
       return forAgent
-        ? "use task.get for each affected task. Pass expectedAssignmentV for the task, expectedParent and oldParentAssignmentV for its current parent, parentAssignmentV for its new parent, blocksAssignmentV for blocks and expectedBlockers when replacing blockedBy"
+        ? "use task.get to check the current assignment before trying again"
         : "reload the task to check its current assignment";
     case "transfer-replaced":
     case "transfer-linked":
       return forAgent
-        ? "use task.transfer with to=<teamId> or to=project and expectedAssignmentV from task.get. All links and subtasks stay in place"
+        ? "use task.transfer with to=<teamId> or to=project. All links and subtasks stay in place"
         : "change the team on this task. Its links and subtasks stay in place";
     case "not-your-task":
       return refusal.assignee === null

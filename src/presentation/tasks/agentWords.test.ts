@@ -9,6 +9,9 @@ describe("the words beside a write's answer to an agent", () => {
     expect(placed(null, "backlog")).toBe("in the backlog, unassigned; nobody is told");
     expect(placed("lead", "todo")).toBe("assigned to you");
     expect(placed("impl-1", "backlog")).toBe("assigned to impl-1; they are not told, use mail.send");
+    const unassigned = placedNote({ teamId: null, assignee: null, status: "todo" }, "lead");
+    expect(unassigned).toContain("task.transfer");
+    expect(unassigned).not.toMatch(/assignmentV/i);
   });
 
   it("say what a copy came from, where it waits, and what it left at its default", () => {

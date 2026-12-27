@@ -70,6 +70,13 @@ const BOARDS: OfKind<BoardRefusal> = {
 const EVERY = [...Object.values(RULES), ...Object.values(BOARDS)];
 
 describe("a refusal, said to its reader", () => {
+  it("keeps assignment versions out of recovery instructions for older clients", () => {
+    for (const refusal of Object.values(RULES)) {
+      expect(refusalWords(refusal, AGENT)).not.toMatch(/assignmentV/i);
+    }
+    expect(refusalWords(RULES["assignment-changed"], AGENT)).toContain("team-2");
+  });
+
   it("names a person no tool and no status by its code, and begins their line with a capital", () => {
     for (const refusal of EVERY) {
       const said = refusalWords(refusal, PERSON);

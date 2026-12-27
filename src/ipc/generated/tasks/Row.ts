@@ -9,7 +9,7 @@ import type { TaskStatus } from "./TaskStatus";
  * brief or thread. What only some tasks have is said only where it is: how a
  * parent's subtasks stand, and the parent of a task under one.
  */
-export type Row = { id: string, teamId: string | null, assignmentV: number, title: string,
+export type Row = { id: string, teamId: string | null, title: string,
 /**
  * How the tasks right under it stand; none with none.
  */

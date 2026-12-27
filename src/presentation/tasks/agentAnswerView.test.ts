@@ -12,7 +12,6 @@ const more = { comments: 0, history: 1, briefVersions: 0 };
 const row: Row = {
   id: "task-2",
   teamId: null,
-  assignmentV: 4,
   authorTeamId: "team-1",
   title: "Review",
   status: "todo",
@@ -27,7 +26,7 @@ const row: Row = {
   more,
 };
 /** Today's row keys, in their order. */
-const ROW_KEYS = ["id", "title", "status", "priority", "teamId", "assignmentV", "assignee", "author", "authorTeamId", "blockedBy", "labels", "issuable", "artifacts", "updated", "more"];
+const ROW_KEYS = ["id", "title", "status", "priority", "teamId", "assignee", "author", "authorTeamId", "blockedBy", "labels", "issuable", "artifacts", "updated", "more"];
 
 describe("an agent's answer from what the board's machine answers", () => {
   it("lays a row out in today's order, how its subtasks stand and the task it is under only where they are", () => {
@@ -51,7 +50,6 @@ describe("an agent's answer from what the board's machine answers", () => {
     const full: Full = {
       id: "task-4",
       teamId: "team-1",
-      assignmentV: 0,
       title: "Copy",
       body: "",
       bodyV: 1,
@@ -79,7 +77,7 @@ describe("an agent's answer from what the board's machine answers", () => {
     const told = fullAnswer({ ...full, created: 1_000, updated: 2_000, comments: [{ n: 1, at: 1_500, from: "lead", body: "Hi" }] });
     expect(told).toMatchObject({ created: "1970-01-01T00:00:01Z", updated: "1970-01-01T00:00:02Z", comments: [{ at: "1970-01-01T00:00:01Z" }] });
     expect(Object.keys(fullAnswer({ ...full, comments: [] }))).toEqual([
-      "id", "title", "body", "bodyV", "status", "priority", "teamId", "assignmentV", "assignee", "author", "artifacts", "labels", "created", "updated",
+      "id", "title", "body", "bodyV", "status", "priority", "teamId", "assignee", "author", "artifacts", "labels", "created", "updated",
       "parent", "comments", "more", "blockedBy", "issuable", "blockers", "unblocks", "copiedFrom", "copies",
     ]);
     const held = fullAnswer({ ...full, subtasks: { done: 0, open: 1, cancelled: 0 }, waitingParent: { id: "task-6", blockers: ["task-3"] } });
@@ -100,7 +98,7 @@ describe("an agent's answer from what the board's machine answers", () => {
       { seq: 2, rev: 6, fromTeamId: "team-2", toTeamId: null },
     ];
     const since: Since = { ...row, changed: { new: false, comments: 1, fields: ["team"], transitions } };
-    expect(sinceAnswer([since])).toMatchObject({ tasks: [{ id: row.id, teamId: null, assignmentV: 4, changed: { transitions } }] });
+    expect(sinceAnswer([since])).toMatchObject({ tasks: [{ id: row.id, teamId: null, changed: { transitions } }] });
     expect(Object.keys(recordsOf(sinceAnswer([since]).tasks, "the rows")[0] ?? {})).toEqual([...ROW_KEYS, "changed"]);
     const hit = (matched: Hit["matched"]): Hit => ({ ...row, matched, snippet: "…brief…" });
     const hits = recordsOf(hitsAnswer([hit({ kind: "brief" }), hit({ kind: "comment", n: 3 })], null).hits, "the hits");
@@ -139,7 +137,6 @@ describe("an agent's answer from what the board's machine answers", () => {
     expect(createdAnswer(task, { by: "lead", parent: null, kind: "task" }, saved, 7)).toEqual({
       id: "task-1",
       teamId: "team-1",
-      assignmentV: 0,
       status: "todo",
       priority: "normal",
       assignee: null,

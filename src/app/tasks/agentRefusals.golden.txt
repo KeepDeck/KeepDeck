@@ -4,7 +4,6 @@
   "status": "todo",
   "priority": "normal",
   "teamId": "<team-1>",
-  "assignmentV": 0,
   "assignee": null,
   "saved": true,
   "note": "in the pool; nobody is told",
@@ -22,7 +21,6 @@
   "status": "todo",
   "priority": "normal",
   "teamId": "<team-1>",
-  "assignmentV": 0,
   "assignee": null,
   "saved": true,
   "note": "in the pool; nobody is told",
@@ -40,7 +38,6 @@
   "status": "todo",
   "priority": "normal",
   "teamId": "<team-1>",
-  "assignmentV": 0,
   "assignee": "lead",
   "saved": true,
   "note": "assigned to you",
@@ -64,7 +61,6 @@ refused: that task is lead's — you move only your own; lead can reassign it
   ],
   "status": "in-progress",
   "teamId": "<team-1>",
-  "assignmentV": 1,
   "assignee": "impl-1",
   "priority": "normal",
   "saved": true,
@@ -76,16 +72,15 @@ refused: that task is lead's — you move only your own; lead can reassign it
   "rev": 4
 }
 
-## impl-1: task.update {"id":"task-1","expectedAssignmentV":1,"status":"done"}
+## impl-1: task.update {"id":"task-1","status":"done"}
 refused: a task cannot go from in-progress to done — from in-progress it can go to blocked, review
 
-## lead: task.update {"id":"task-1","expectedAssignmentV":1,"status":"in-progress"}
+## lead: task.update {"id":"task-1","status":"in-progress"}
 {
   "id": "task-1",
   "changed": [],
   "status": "in-progress",
   "teamId": "<team-1>",
-  "assignmentV": 1,
   "assignee": "impl-1",
   "priority": "normal",
   "saved": true,
@@ -103,7 +98,7 @@ refused: no "impl-9" on this team — an assignee is a role address from the tea
 ## impl-1: task.update {"id":"task-2","labels":"mine"}
 refused: that task is in the pool — its labels are set by lead until somebody holds it
 
-## impl-1: task.update {"id":"task-1","expectedAssignmentV":1,"labels":"Mine, Copy Edit"}
+## impl-1: task.update {"id":"task-1","labels":"Mine, Copy Edit"}
 {
   "id": "task-1",
   "changed": [
@@ -111,7 +106,6 @@ refused: that task is in the pool — its labels are set by lead until somebody 
   ],
   "status": "in-progress",
   "teamId": "<team-1>",
-  "assignmentV": 1,
   "assignee": "impl-1",
   "priority": "normal",
   "saved": true,
@@ -123,13 +117,13 @@ refused: that task is in the pool — its labels are set by lead until somebody 
   "rev": 5
 }
 
-## lead: task.update {"id":"task-1","expectedAssignmentV":1,"expectedBlockers":"","blockedBy":"task-1"}
+## lead: task.update {"id":"task-1","expectedBlockers":"","blockedBy":"task-1"}
 refused: a task cannot block itself
 
-## lead: task.update {"id":"task-1","expectedAssignmentV":1,"expectedBlockers":"","blockedBy":"task-2"}
+## lead: task.update {"id":"task-1","expectedBlockers":"","blockedBy":"task-2"}
 refused: task-2 already waits on this task or on work under it
 
-## lead: task.update {"id":"task-1","expectedAssignmentV":1,"expectedBlockers":"","blockedBy":"task-99"}
+## lead: task.update {"id":"task-1","expectedBlockers":"","blockedBy":"task-99"}
 refused: no such task: task-99
 
 ## their lead: task.create {"title":"Theirs"}
@@ -138,7 +132,6 @@ refused: no such task: task-99
   "status": "todo",
   "priority": "normal",
   "teamId": "<team-2>",
-  "assignmentV": 0,
   "assignee": null,
   "saved": true,
   "note": "in the pool; nobody is told",
@@ -158,7 +151,6 @@ refused: no such task: task-99
   ],
   "status": "todo",
   "teamId": "<team-1>",
-  "assignmentV": 0,
   "assignee": null,
   "priority": "normal",
   "saved": true,
@@ -178,7 +170,6 @@ refused: no such task: task-99
   ],
   "status": "todo",
   "teamId": "<team-1>",
-  "assignmentV": 0,
   "assignee": null,
   "priority": "normal",
   "saved": true,
@@ -205,7 +196,6 @@ refused: a task is created in todo or backlog, not "done"
   "status": "todo",
   "priority": "normal",
   "teamId": "<team-1>",
-  "assignmentV": 0,
   "assignee": null,
   "saved": true,
   "note": "in the pool; nobody is told; it becomes an epic once it has subtasks",
@@ -227,7 +217,6 @@ refused: no task-99 in this project. Use task.search to find a task by its words
   "status": "todo",
   "priority": "normal",
   "teamId": "<team-1>",
-  "assignmentV": 0,
   "assignee": null,
   "saved": true,
   "note": "in the pool; nobody is told; it becomes an epic once it has subtasks",
@@ -245,7 +234,6 @@ refused: no task-99 in this project. Use task.search to find a task by its words
   "status": "todo",
   "priority": "normal",
   "teamId": "<team-2>",
-  "assignmentV": 0,
   "assignee": null,
   "saved": true,
   "note": "in the pool; nobody is told; it becomes an epic once it has subtasks",
@@ -260,7 +248,7 @@ refused: no task-99 in this project. Use task.search to find a task by its words
 ## lead: task.create {"title":"Under theirs","parent":"task-7"}
 refused: changing the subtasks of task-7 requires permission to edit that parent
 
-## lead: task.update {"id":"task-2","parent":"task-5","parentAssignmentV":0,"expectedParent":"none","expectedAssignmentV":0}
+## lead: task.update {"id":"task-2","parent":"task-5","expectedParent":"none"}
 {
   "id": "task-2",
   "changed": [
@@ -268,7 +256,6 @@ refused: changing the subtasks of task-7 requires permission to edit that parent
   ],
   "status": "todo",
   "teamId": "<team-1>",
-  "assignmentV": 0,
   "assignee": null,
   "priority": "normal",
   "saved": true,
@@ -291,7 +278,6 @@ refused: changing the subtasks of task-7 requires permission to edit that parent
       "status": "todo",
       "priority": "normal",
       "teamId": "<team-1>",
-      "assignmentV": 0,
       "assignee": null,
       "author": "lead",
       "authorTeamId": "<team-1>",
@@ -315,7 +301,6 @@ refused: changing the subtasks of task-7 requires permission to edit that parent
       "status": "todo",
       "priority": "normal",
       "teamId": "<team-1>",
-      "assignmentV": 0,
       "assignee": null,
       "author": "lead",
       "authorTeamId": "<team-1>",
@@ -340,7 +325,6 @@ refused: changing the subtasks of task-7 requires permission to edit that parent
   "id": "task-8",
   "copiedFrom": "task-5",
   "teamId": "<team-1>",
-  "assignmentV": 0,
   "assignee": null,
   "status": "todo",
   "priority": "normal",
@@ -360,7 +344,6 @@ refused: changing the subtasks of task-7 requires permission to edit that parent
   "status": "todo",
   "priority": "normal",
   "teamId": "<team-1>",
-  "assignmentV": 0,
   "assignee": null,
   "saved": true,
   "note": "in the pool; nobody is told; it becomes an epic once it has subtasks",
@@ -372,7 +355,7 @@ refused: changing the subtasks of task-7 requires permission to edit that parent
   "rev": 14
 }
 
-## lead: task.update {"id":"task-9","status":"in-progress","expectedAssignmentV":0}
+## lead: task.update {"id":"task-9","status":"in-progress"}
 {
   "id": "task-9",
   "changed": [
@@ -381,7 +364,6 @@ refused: changing the subtasks of task-7 requires permission to edit that parent
   ],
   "status": "in-progress",
   "teamId": "<team-1>",
-  "assignmentV": 1,
   "assignee": "lead",
   "priority": "normal",
   "saved": true,
@@ -393,7 +375,7 @@ refused: changing the subtasks of task-7 requires permission to edit that parent
   "rev": 15
 }
 
-## lead: task.update {"id":"task-9","status":"review","expectedAssignmentV":1}
+## lead: task.update {"id":"task-9","status":"review"}
 {
   "id": "task-9",
   "changed": [
@@ -401,7 +383,6 @@ refused: changing the subtasks of task-7 requires permission to edit that parent
   ],
   "status": "review",
   "teamId": "<team-1>",
-  "assignmentV": 1,
   "assignee": "lead",
   "priority": "normal",
   "saved": true,
@@ -413,7 +394,7 @@ refused: changing the subtasks of task-7 requires permission to edit that parent
   "rev": 16
 }
 
-## lead: task.update {"id":"task-9","status":"done","expectedAssignmentV":1}
+## lead: task.update {"id":"task-9","status":"done"}
 {
   "id": "task-9",
   "changed": [
@@ -421,7 +402,6 @@ refused: changing the subtasks of task-7 requires permission to edit that parent
   ],
   "status": "done",
   "teamId": "<team-1>",
-  "assignmentV": 1,
   "assignee": "lead",
   "priority": "normal",
   "saved": true,
@@ -433,7 +413,7 @@ refused: changing the subtasks of task-7 requires permission to edit that parent
   "rev": 17
 }
 
-## lead: task.create {"title":"Too late","parent":"task-9","parentAssignmentV":1}
+## lead: task.create {"title":"Too late","parent":"task-9"}
 refused: task-9 is closed; reopen it first
 
 ## lead: task.update {"id":"task-2","parent":""}
@@ -448,7 +428,7 @@ refused: body is empty — give the new brief whole, or leave the argument out t
 ## lead: task.history {"id":"task-2","kind":"comments","field":"status"}
 refused: field is for kind=log, not for comments
 
-## lead: task.update {"id":"task-2","parent":"none","expectedParent":"task-5","oldParentAssignmentV":0,"expectedAssignmentV":0}
+## lead: task.update {"id":"task-2","parent":"none","expectedParent":"task-5"}
 {
   "id": "task-2",
   "changed": [
@@ -456,7 +436,6 @@ refused: field is for kind=log, not for comments
   ],
   "status": "todo",
   "teamId": "<team-1>",
-  "assignmentV": 0,
   "assignee": null,
   "priority": "normal",
   "saved": true,
@@ -468,7 +447,7 @@ refused: field is for kind=log, not for comments
   "rev": 18
 }
 
-## lead: task.update {"id":"task-1","expectedAssignmentV":1,"status":"cancelled"}
+## lead: task.update {"id":"task-1","status":"cancelled"}
 {
   "id": "task-1",
   "changed": [
@@ -476,7 +455,6 @@ refused: field is for kind=log, not for comments
   ],
   "status": "cancelled",
   "teamId": "<team-1>",
-  "assignmentV": 1,
   "assignee": "impl-1",
   "priority": "normal",
   "saved": true,
@@ -493,7 +471,6 @@ refused: field is for kind=log, not for comments
   "id": "task-10",
   "copiedFrom": "task-2",
   "teamId": "<team-1>",
-  "assignmentV": 0,
   "assignee": null,
   "status": "todo",
   "priority": "normal",
@@ -517,7 +494,6 @@ refused: field is for kind=log, not for comments
       "status": "todo",
       "priority": "normal",
       "teamId": "<team-1>",
-      "assignmentV": 0,
       "assignee": null,
       "author": "lead",
       "authorTeamId": "<team-1>",
@@ -545,7 +521,6 @@ refused: field is for kind=log, not for comments
       "status": "todo",
       "priority": "normal",
       "teamId": "<team-1>",
-      "assignmentV": 0,
       "assignee": null,
       "author": "lead",
       "authorTeamId": "<team-1>",
@@ -567,7 +542,6 @@ refused: field is for kind=log, not for comments
       "status": "todo",
       "priority": "normal",
       "teamId": "<team-1>",
-      "assignmentV": 0,
       "assignee": null,
       "author": "lead",
       "authorTeamId": "<team-1>",
@@ -588,7 +562,6 @@ refused: field is for kind=log, not for comments
       "status": "todo",
       "priority": "normal",
       "teamId": "<team-1>",
-      "assignmentV": 0,
       "assignee": null,
       "author": "lead",
       "authorTeamId": "<team-1>",
@@ -609,7 +582,6 @@ refused: field is for kind=log, not for comments
       "status": "todo",
       "priority": "normal",
       "teamId": "<team-1>",
-      "assignmentV": 0,
       "assignee": null,
       "author": "lead",
       "authorTeamId": "<team-1>",
@@ -641,7 +613,6 @@ refused: field is for kind=log, not for comments
       "status": "todo",
       "priority": "normal",
       "teamId": "<team-1>",
-      "assignmentV": 0,
       "assignee": "lead",
       "author": "lead",
       "authorTeamId": "<team-1>",
@@ -671,7 +642,6 @@ refused: field is for kind=log, not for comments
       "status": "cancelled",
       "priority": "normal",
       "teamId": "<team-1>",
-      "assignmentV": 1,
       "assignee": "impl-1",
       "author": "lead",
       "authorTeamId": "<team-1>",
@@ -704,7 +674,6 @@ refused: field is for kind=log, not for comments
       "status": "todo",
       "priority": "normal",
       "teamId": "<team-1>",
-      "assignmentV": 0,
       "assignee": null,
       "author": "lead",
       "authorTeamId": "<team-1>",
@@ -737,7 +706,6 @@ refused: field is for kind=log, not for comments
       "status": "todo",
       "priority": "normal",
       "teamId": "<team-1>",
-      "assignmentV": 0,
       "assignee": "lead",
       "author": "lead",
       "authorTeamId": "<team-1>",
@@ -768,7 +736,6 @@ refused: field is for kind=log, not for comments
       "status": "todo",
       "priority": "normal",
       "teamId": "<team-1>",
-      "assignmentV": 0,
       "assignee": null,
       "author": "lead",
       "authorTeamId": "<team-1>",
@@ -797,7 +764,6 @@ refused: field is for kind=log, not for comments
       "status": "todo",
       "priority": "normal",
       "teamId": "<team-1>",
-      "assignmentV": 0,
       "assignee": null,
       "author": "lead",
       "authorTeamId": "<team-1>",
@@ -823,7 +789,6 @@ refused: field is for kind=log, not for comments
       "status": "todo",
       "priority": "normal",
       "teamId": "<team-1>",
-      "assignmentV": 0,
       "assignee": null,
       "author": "lead",
       "authorTeamId": "<team-1>",
@@ -851,7 +816,6 @@ refused: field is for kind=log, not for comments
       "status": "done",
       "priority": "normal",
       "teamId": "<team-1>",
-      "assignmentV": 1,
       "assignee": "lead",
       "author": "lead",
       "authorTeamId": "<team-1>",
@@ -880,7 +844,6 @@ refused: field is for kind=log, not for comments
       "status": "todo",
       "priority": "normal",
       "teamId": "<team-1>",
-      "assignmentV": 0,
       "assignee": null,
       "author": "lead",
       "authorTeamId": "<team-1>",
@@ -909,7 +872,7 @@ refused: field is for kind=log, not for comments
   "rev": 20
 }
 
-## lead: task.transfer {"id":"task-1","to":"project","expectedAssignmentV":1}
+## lead: task.transfer {"id":"task-1","to":"project"}
 refused: reopen this cancelled task before changing its team
 
 ## lead: task.create {"title":"Shared","parent":"task-5","assignment":"none"}
@@ -919,10 +882,9 @@ refused: reopen this cancelled task before changing its team
   "status": "todo",
   "priority": "normal",
   "teamId": null,
-  "assignmentV": 0,
   "assignee": null,
   "saved": true,
-  "note": "no team assigned. A board manager can take it with task.transfer using their own teamId and expectedAssignmentV. Use mail.send to suggest it",
+  "note": "no team assigned. A board manager can take it with task.transfer using their own teamId. Use mail.send to suggest it",
   "more": {
     "comments": 0,
     "history": 0,
@@ -931,7 +893,7 @@ refused: reopen this cancelled task before changing its team
   "rev": 21
 }
 
-## lead: task.transfer {"id":"task-2","to":"project","expectedAssignmentV":0}
+## lead: task.transfer {"id":"task-2","to":"project"}
 {
   "id": "task-2",
   "changed": [
@@ -939,7 +901,6 @@ refused: reopen this cancelled task before changing its team
   ],
   "status": "todo",
   "teamId": null,
-  "assignmentV": 1,
   "assignee": null,
   "priority": "normal",
   "saved": true,
@@ -951,10 +912,10 @@ refused: reopen this cancelled task before changing its team
   "rev": 22
 }
 
-## lead: task.transfer {"id":"task-2","to":"<team-2>","expectedAssignmentV":1}
+## lead: task.transfer {"id":"task-2","to":"<team-2>"}
 refused: check teamId with task.get. You can transfer your team's tasks or take a task without a team using only your own team ID
 
-## their lead: task.transfer {"id":"task-2","to":"<team-2>","expectedAssignmentV":1}
+## their lead: task.transfer {"id":"task-2","to":"<team-2>"}
 {
   "id": "task-2",
   "changed": [
@@ -962,7 +923,6 @@ refused: check teamId with task.get. You can transfer your team's tasks or take 
   ],
   "status": "todo",
   "teamId": "<team-2>",
-  "assignmentV": 2,
   "assignee": null,
   "priority": "normal",
   "saved": true,
@@ -974,10 +934,22 @@ refused: check teamId with task.get. You can transfer your team's tasks or take 
   "rev": 23
 }
 
-## their lead: task.comment {"id":"task-2","body":"No version"}
-refused: use task.get for each affected task. Pass expectedAssignmentV for the task, expectedParent and oldParentAssignmentV for its current parent, parentAssignmentV for its new parent, blocksAssignmentV for blocks and expectedBlockers when replacing blockedBy
+## their lead: task.comment {"id":"task-2","body":"Taking this on."}
+{
+  "id": "task-2",
+  "teamId": "<team-2>",
+  "assignee": null,
+  "n": 1,
+  "saved": true,
+  "more": {
+    "comments": 1,
+    "history": 7,
+    "briefVersions": 0
+  },
+  "rev": 24
+}
 
-## their lead: task.update {"id":"task-2","assignee":"lead","expectedAssignmentV":2}
+## their lead: task.update {"id":"task-2","assignee":"lead"}
 {
   "id": "task-2",
   "changed": [
@@ -985,16 +957,15 @@ refused: use task.get for each affected task. Pass expectedAssignmentV for the t
   ],
   "status": "todo",
   "teamId": "<team-2>",
-  "assignmentV": 3,
   "assignee": "lead",
   "priority": "normal",
   "saved": true,
   "more": {
-    "comments": 0,
+    "comments": 1,
     "history": 8,
     "briefVersions": 0
   },
-  "rev": 24
+  "rev": 25
 }
 
 ## their lead: task.list {"status":"todo,in-progress"}
@@ -1007,7 +978,6 @@ refused: use task.get for each affected task. Pass expectedAssignmentV for the t
       "status": "todo",
       "priority": "normal",
       "teamId": "<team-2>",
-      "assignmentV": 3,
       "assignee": "lead",
       "author": "lead",
       "authorTeamId": "<team-1>",
@@ -1019,7 +989,7 @@ refused: use task.get for each affected task. Pass expectedAssignmentV for the t
       "artifacts": 2,
       "updated": "<time>",
       "more": {
-        "comments": 0,
+        "comments": 1,
         "history": 8,
         "briefVersions": 0
       }
@@ -1030,7 +1000,6 @@ refused: use task.get for each affected task. Pass expectedAssignmentV for the t
       "status": "todo",
       "priority": "normal",
       "teamId": "<team-2>",
-      "assignmentV": 0,
       "assignee": null,
       "author": "lead",
       "authorTeamId": "<team-2>",
@@ -1051,7 +1020,6 @@ refused: use task.get for each affected task. Pass expectedAssignmentV for the t
       "status": "todo",
       "priority": "normal",
       "teamId": "<team-2>",
-      "assignmentV": 0,
       "assignee": null,
       "author": "lead",
       "authorTeamId": "<team-2>",
@@ -1067,8 +1035,8 @@ refused: use task.get for each affected task. Pass expectedAssignmentV for the t
       }
     }
   ],
-  "cursor": "board/24/team:<team-2>/<board>",
-  "rev": 24
+  "cursor": "board/25/team:<team-2>/<board>",
+  "rev": 25
 }
 
 ## lead: task.create {"title":"Hers","assignee":"impl-1","labels":"docs"}
@@ -1077,7 +1045,6 @@ refused: use task.get for each affected task. Pass expectedAssignmentV for the t
   "status": "todo",
   "priority": "normal",
   "teamId": "<team-1>",
-  "assignmentV": 0,
   "assignee": "impl-1",
   "saved": true,
   "note": "assigned to impl-1; they are not told, use mail.send",
@@ -1086,7 +1053,7 @@ refused: use task.get for each affected task. Pass expectedAssignmentV for the t
     "history": 0,
     "briefVersions": 0
   },
-  "rev": 25
+  "rev": 26
 }
 
 ## impl-1: task.duplicate {"id":"task-12"}
@@ -1094,7 +1061,6 @@ refused: use task.get for each affected task. Pass expectedAssignmentV for the t
   "id": "task-13",
   "copiedFrom": "task-12",
   "teamId": "<team-1>",
-  "assignmentV": 0,
   "assignee": null,
   "status": "todo",
   "priority": "normal",
@@ -1105,7 +1071,7 @@ refused: use task.get for each affected task. Pass expectedAssignmentV for the t
     "history": 1,
     "briefVersions": 0
   },
-  "rev": 26
+  "rev": 27
 }
 
 ## impl-1: task.update {"id":"task-12","status":"in-progress"}
@@ -1116,7 +1082,6 @@ refused: use task.get for each affected task. Pass expectedAssignmentV for the t
   ],
   "status": "in-progress",
   "teamId": "<team-1>",
-  "assignmentV": 0,
   "assignee": "impl-1",
   "priority": "normal",
   "saved": true,
@@ -1125,13 +1090,13 @@ refused: use task.get for each affected task. Pass expectedAssignmentV for the t
     "history": 2,
     "briefVersions": 0
   },
-  "rev": 27
+  "rev": 28
 }
 
 ## impl-1: task.update {"id":"task-12","status":"cancelled"}
 refused: that move is for lead — tell them what you need
 
-## lead: task.update {"id":"task-12","parent":"task-7","expectedParent":"none","expectedAssignmentV":0}
+## lead: task.update {"id":"task-12","parent":"task-7","expectedParent":"none"}
 refused: changing the subtasks of task-7 requires permission to edit that parent
 
 ## lead: task.create {"title":"Sign the build"}
@@ -1140,25 +1105,6 @@ refused: changing the subtasks of task-7 requires permission to edit that parent
   "status": "todo",
   "priority": "normal",
   "teamId": "<team-1>",
-  "assignmentV": 0,
-  "assignee": null,
-  "saved": true,
-  "note": "in the pool; nobody is told",
-  "more": {
-    "comments": 0,
-    "history": 0,
-    "briefVersions": 0
-  },
-  "rev": 28
-}
-
-## lead: task.create {"title":"Release","blockedBy":"task-14"}
-{
-  "id": "task-15",
-  "status": "todo",
-  "priority": "normal",
-  "teamId": "<team-1>",
-  "assignmentV": 0,
   "assignee": null,
   "saved": true,
   "note": "in the pool; nobody is told",
@@ -1170,14 +1116,12 @@ refused: changing the subtasks of task-7 requires permission to edit that parent
   "rev": 29
 }
 
-## lead: task.create {"title":"Pack it","parent":"task-15"}
+## lead: task.create {"title":"Release","blockedBy":"task-14"}
 {
-  "id": "task-16",
-  "parent": "task-15",
+  "id": "task-15",
   "status": "todo",
   "priority": "normal",
   "teamId": "<team-1>",
-  "assignmentV": 0,
   "assignee": null,
   "saved": true,
   "note": "in the pool; nobody is told",
@@ -1189,6 +1133,24 @@ refused: changing the subtasks of task-7 requires permission to edit that parent
   "rev": 30
 }
 
+## lead: task.create {"title":"Pack it","parent":"task-15"}
+{
+  "id": "task-16",
+  "parent": "task-15",
+  "status": "todo",
+  "priority": "normal",
+  "teamId": "<team-1>",
+  "assignee": null,
+  "saved": true,
+  "note": "in the pool; nobody is told",
+  "more": {
+    "comments": 0,
+    "history": 0,
+    "briefVersions": 0
+  },
+  "rev": 31
+}
+
 ## lead: task.create {"title":"Write the notes","parent":"task-16","assignee":"impl-1"}
 {
   "id": "task-17",
@@ -1196,7 +1158,6 @@ refused: changing the subtasks of task-7 requires permission to edit that parent
   "status": "todo",
   "priority": "normal",
   "teamId": "<team-1>",
-  "assignmentV": 0,
   "assignee": "impl-1",
   "saved": true,
   "note": "assigned to impl-1; they are not told, use mail.send",
@@ -1205,7 +1166,7 @@ refused: changing the subtasks of task-7 requires permission to edit that parent
     "history": 0,
     "briefVersions": 0
   },
-  "rev": 31
+  "rev": 32
 }
 
 ## impl-1: task.update {"id":"task-17","status":"in-progress"}
@@ -1224,7 +1185,6 @@ refused: the parent task-15 waits on task-14, so nothing under it starts; if thi
     "status": "todo",
     "priority": "normal",
     "teamId": "<team-1>",
-    "assignmentV": 0,
     "assignee": "impl-1",
     "author": "lead",
     "authorTeamId": "<team-1>",
@@ -1255,10 +1215,10 @@ refused: the parent task-15 waits on task-14, so nothing under it starts; if thi
     "copiedFrom": null,
     "copies": []
   },
-  "rev": 31
+  "rev": 32
 }
 
-## lead: task.update {"id":"task-15","parent":"task-17","expectedParent":"none","expectedAssignmentV":0}
+## lead: task.update {"id":"task-15","parent":"task-17","expectedParent":"none"}
 refused: task-17 is under task-15, so it cannot be its parent
 
 ## lead: task.create {"title":"Before and after","parent":"task-16","blockedBy":"task-15"}
@@ -1272,7 +1232,6 @@ refused: task-15 comes after task-16, and task-16 closes only after the tasks un
   ],
   "status": "todo",
   "teamId": "<team-1>",
-  "assignmentV": 0,
   "assignee": null,
   "priority": "normal",
   "saved": true,
@@ -1281,7 +1240,7 @@ refused: task-15 comes after task-16, and task-16 closes only after the tasks un
     "history": 1,
     "briefVersions": 0
   },
-  "rev": 32
+  "rev": 33
 }
 
 ## impl-1: task.update {"id":"task-17","status":"in-progress"}
@@ -1292,7 +1251,6 @@ refused: task-15 comes after task-16, and task-16 closes only after the tasks un
   ],
   "status": "in-progress",
   "teamId": "<team-1>",
-  "assignmentV": 0,
   "assignee": "impl-1",
   "priority": "normal",
   "saved": true,
@@ -1301,7 +1259,7 @@ refused: task-15 comes after task-16, and task-16 closes only after the tasks un
     "history": 1,
     "briefVersions": 0
   },
-  "rev": 33
+  "rev": 34
 }
 
 ## lead: task.search {"query":"pack release","kind":"epic"}
@@ -1309,7 +1267,7 @@ refused: task-15 comes after task-16, and task-16 closes only after the tasks un
   "count": 0,
   "note": "kind=epic lists tasks that have subtasks",
   "hits": [],
-  "rev": 33
+  "rev": 34
 }
 
 ## lead: task.list {"status":"in-progress","kind":"epic"}
@@ -1327,7 +1285,6 @@ refused: task-15 comes after task-16, and task-16 closes only after the tasks un
       "status": "in-progress",
       "priority": "normal",
       "teamId": "<team-1>",
-      "assignmentV": 0,
       "assignee": null,
       "author": "lead",
       "authorTeamId": "<team-1>",
@@ -1354,7 +1311,6 @@ refused: task-15 comes after task-16, and task-16 closes only after the tasks un
       "status": "in-progress",
       "priority": "normal",
       "teamId": "<team-1>",
-      "assignmentV": 0,
       "assignee": null,
       "author": "lead",
       "authorTeamId": "<team-1>",
@@ -1370,8 +1326,8 @@ refused: task-15 comes after task-16, and task-16 closes only after the tasks un
       }
     }
   ],
-  "cursor": "board/33/team:<team-1>/<board>",
-  "rev": 33
+  "cursor": "board/34/team:<team-1>/<board>",
+  "rev": 34
 }
 
 ## lead: task.update {"id":"task-15","status":"todo"}
