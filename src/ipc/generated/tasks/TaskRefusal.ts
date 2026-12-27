@@ -7,7 +7,7 @@ import type { TaskKind } from "./TaskKind";
 import type { TaskStatus } from "./TaskStatus";
 import type { TeamTie } from "./TeamTie";
 
-export type TaskRefusal = { "kind": "assignment-changed", teamId: string | null, assignmentV: number, } | { "kind": "parent-changed" } | { "kind": "blockers-changed" } | { "kind": "version-required" } | { "kind": "transfer-replaced" } | { "kind": "no-team-named" } | { "kind": "not-on-team" } | { "kind": "not-your-task", assignee: string | null, } | { "kind": "not-yours-to-assign", field: TaskField, } | { "kind": "not-yours-to-move" } | { "kind": "illegal-transition", from: TaskStatus, to: TaskStatus,
+export type TaskRefusal = { "kind": "assignment-changed", teamId: string | null, assignmentV: number, } | { "kind": "parent-changed" } | { "kind": "blockers-changed" } | { "kind": "version-required" } | { "kind": "transfer-replaced" } | { "kind": "no-team-named" } | { "kind": "team-required" } | { "kind": "not-on-team" } | { "kind": "not-your-task", assignee: string | null, } | { "kind": "not-yours-to-assign", field: TaskField, } | { "kind": "not-yours-to-move" } | { "kind": "illegal-transition", from: TaskStatus, to: TaskStatus,
 /**
  * Where this actor may move the task from `from` — on a status
  * move, so a refusal teaches the ladder. Absent for a claim.

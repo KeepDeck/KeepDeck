@@ -12,14 +12,14 @@ Create a project task for your team by default
 - labels (string): At most 5, comma-separated: lowercase words joined by dashes, ≤24 characters each
 - status (string): todo (default) | backlog. In backlog it waits until moved to todo; its subtasks do not
 - kind (string): Leave out: a task with subtasks is an epic
-- parent (string): An open task (task-N) you can add subtasks to
+- parent (string): An open parent (task-N) on your team. For an open parent with no team, board managers can create a subtask on their team or use to=project
 
 ## task_duplicate
-Copy a task under the same title and parent: brief, priority, labels, artifacts and open blockers, unassigned, in todo (backlog if parked). Not its comments, log or subtasks
+Copy a task on your team with its title, brief, priority, labels, artifacts and open blockers. Keep the parent only if open and on your team. The copy starts unassigned in todo (backlog if parked), without comments, log or subtasks
 - id (string, required): The task to copy (task-N)
 
 ## task_transfer
-Board managers can transfer one open task from their team or take a task without a team. Clears the role and keeps status, links and history. Notify the receiving team with mail.send
+Board managers can transfer an open task from their team or take an open task without a team. Clears the role and keeps status, links and history. Notify the receiving team with mail.send
 - id (string, required): The task id (task-N)
 - to (string, required): Use "project" for no team or an exact team ID from workspace.list in this project. If teamId is null, use only your own team ID
 
@@ -64,10 +64,10 @@ List changes since a mark, including team transitions in order for each task. Ta
 Summarize your team's open tasks, pending decisions and labels. Requires board management rights
 
 ## task_update
-Change a task on your team. Members can attach artifacts and comment. Assignees can also move their tasks and set labels. Other changes require board management rights
+On your team, members can attach artifacts and comment. Assignees can also move their tasks and set labels. Board managers can edit other fields too. On open tasks without a team in this project, they can edit the title, brief, priority, labels, blockers and artifacts, and comment
 - id (string, required): The task id (task-N)
-- status (string): backlog | todo | in-progress | blocked | review | done | cancelled. Your own task: backlog ↔ todo, todo → in-progress, in-progress ↔ blocked, in-progress ↔ review. Starting a pool task takes it. Whoever runs the board also moves between open statuses (back in todo or backlog a task is unassigned), accepts (review → done), reopens and cancels. A task starts once its blockers and its parents' are closed, and closes once its subtasks are. Starting it starts its parents too
-- assignee (string): A role on your team, or "pool" to remove just the role
+- status (string): backlog | todo | in-progress | blocked | review | done | cancelled. Your own task: backlog ↔ todo, todo → in-progress, in-progress ↔ blocked, in-progress ↔ review. Starting a team pool task takes it. On their team, board managers can move between open statuses, accept (review → done), reopen and cancel. Returning to todo or backlog clears the role. For open tasks with no team, managers can move backlog ↔ todo or cancel. Use task.transfer to=<your teamId> before other moves. Starting a task requires closing its blockers and its parents' blockers, and advances its parents too. Close subtasks before closing their parent
+- assignee (string): A role on your team, or "pool" to remove just the role. If teamId is null, omit assignee until you take the task with task.transfer
 - priority (string): high | normal | low
 - title (string): A new title
 - body (string): A new brief
@@ -75,11 +75,11 @@ Change a task on your team. Members can attach artifacts and comment. Assignees 
 - expectedBlockers (string): When replacing blockedBy, pass its original ids, comma-separated. Use "" if it was empty
 - artifacts (string): Artifact ids, comma-separated: replaces the list, empty clears it
 - labels (string): Labels, comma-separated: replaces the list, empty clears it
-- parent (string): New parent (task-N) or "none" to detach. Also pass expectedParent
+- parent (string): New parent (task-N) or "none" to detach. Also pass expectedParent. Board managers must be able to edit the task and both parents. Each can be on their team or open with no team
 - expectedParent (string): Current parent (task-N) or "none" if there is no parent
 - comment (string): A comment to add with the change (≤4000 characters)
 
 ## task_comment
-Add a comment to a task on your team
+Comment on a task on your team. Board managers can also comment on open tasks without a team in this project
 - id (string, required): The task id (task-N)
 - body (string, required): The comment (≤4000 characters)

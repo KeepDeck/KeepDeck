@@ -1466,6 +1466,68 @@ fn a_manager_can_send_work_to_a_team_but_cannot_direct_that_teams_roles_or_take_
 }
 
 #[test]
+fn a_manager_plans_and_cancels_project_work_without_a_transfer() {
+    use super::super::create::InitialAssignment;
+    let manager = lead();
+    let teams = facts().teams;
+    let mut b = board(vec![], vec![]);
+    let mut plan = |op| {
+        b = intent::decide(&b, teams.as_ref(), &op, &manager, &roster(), 5_000).expect("plan").board;
+    };
+    for (title, parent) in [("Boot", None), ("Kernel", Some("task-1")), ("Loader", Some("task-1"))] {
+        let task = NewTask {
+            title: title.into(), assignment: Some(InitialAssignment::None),
+            parent: parent.map(str::to_owned), ..NewTask::default()
+        };
+        plan(Op::Create { task, uid: title.into(), blocks: None });
+    }
+    plan(change("task-3", vec![
+        TaskChange::Title { to: "Build loader".into() },
+        TaskChange::Body { to: "Produce image".into() },
+        TaskChange::Priority { to: TaskPriority::High },
+        TaskChange::AddLabel { label: "boot".into() },
+        TaskChange::AddArtifact { id: "image".into() },
+        TaskChange::AddBlocker { id: "task-2".into() },
+        TaskChange::Status { to: TaskStatus::Backlog },
+    ]));
+    plan(change("task-3", vec![TaskChange::Comment { body: "Ready to plan".into() }]));
+    plan(change("task-3", vec![TaskChange::Status { to: TaskStatus::Todo }]));
+    for id in ["task-3", "task-2", "task-1"] {
+        plan(change(id, vec![TaskChange::Status { to: TaskStatus::Cancelled }]));
+    }
+    let loader = b.find("task-3").unwrap();
+    assert_eq!(loader.title, "Build loader");
+    assert_eq!(loader.body, "Produce image");
+    assert_eq!(loader.priority, TaskPriority::High);
+    assert_eq!(loader.labels, ["boot"]);
+    assert_eq!(loader.artifacts, ["image"]);
+    assert_eq!(loader.comments[0].author_team_id.as_deref(), Some("team-1"));
+    assert_eq!(b.blockers_of(loader)[0].id, "task-2");
+    for task in b.tasks() {
+        assert_eq!(task.status, TaskStatus::Cancelled);
+        assert_eq!((&task.team_id, &task.assignee, task.assignment_v), (&None, &None, 0));
+        if task.id != "task-1" {
+            assert_eq!(b.epic_of(task).unwrap().id, "task-1");
+        }
+    }
+}
+
+#[test]
+fn a_batch_cannot_start_or_reopen_unassigned_work_after_planning_it() {
+    let free = Task { team_id: None, ..task("task-1") };
+    let state = ready(board(vec![free], vec![]));
+    for (first, last) in [
+        (TaskChange::Title { to: "New title".into() }, TaskStatus::InProgress),
+        (TaskChange::Status { to: TaskStatus::Cancelled }, TaskStatus::Todo),
+    ] {
+        let op = change("task-1", vec![first, TaskChange::Status { to: last }]);
+        let (after, effects) = step(&state, ask(1, lead(), op));
+        assert!(matches!(refused(&effects, 1), Refusal::Task(TaskRefusal::TeamRequired | TaskRefusal::NotOnTeam)));
+        assert_eq!(after, state);
+    }
+}
+
+#[test]
 fn only_the_first_manager_can_take_a_project_task() {
     let open = Task { team_id: None, status: TaskStatus::Review, ..task("task-1") };
     let state = ready(board(vec![open, task("task-2")], vec![blocks("task-1", "task-2")]));

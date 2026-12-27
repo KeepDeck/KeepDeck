@@ -958,7 +958,7 @@ refused: no team "two" in this workspace to hand it to. Use the exact team ID fr
 }
 
 ## lead: task.transfer {"id":"task-4","to":"<team-1>"}
-refused: check teamId with task.get. You can transfer your team's tasks or take a task without a team using only your own team ID
+refused: check teamId with task.get. You can transfer open tasks on your team or take open tasks with no team using only your own team ID
 
 ## lead: task.list {"status":"backlog","scope":"project"}
 {

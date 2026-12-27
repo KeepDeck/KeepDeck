@@ -57,6 +57,47 @@ fn reach(b: &Board, id: &str, actor: &Actor) -> Vec<TaskStatus> {
 }
 
 #[test]
+fn planning_a_project_task_grants_no_execution_or_assignment_rights() {
+    let free = Task { team_id: None, ..task("task-1") };
+    let b = board(vec![free.clone()], vec![]);
+    let manager = agent("planner", true, "team-2");
+    assert_eq!(reach(&b, &free.id, &manager), [Backlog, Cancelled]);
+    assert!(!super::super::ladder::may_start(&b, &free, &manager));
+    for action in [
+        TaskChange::Claim, TaskChange::Assign { assignee: Some("impl-1".into()) },
+        TaskChange::Assign { assignee: None }, status(InProgress), status(Review), status(Blocked), status(Done),
+    ] {
+        assert_eq!(refused(free.clone(), action, &manager), TaskRefusal::TeamRequired);
+    }
+    let comment = TaskChange::Comment { body: "Planning".into() };
+    assert!(reach(&b, &free.id, &impl1()).is_empty());
+    assert_eq!(refused(free.clone(), comment.clone(), &impl1()), TaskRefusal::TeamRequired);
+    assert_eq!(refused(task("task-1"), comment.clone(), &manager), TaskRefusal::NotOnTeam);
+    assert!(alone(free.clone(), comment, &manager).is_ok());
+    let released = Task { status: Review, ..free.clone() };
+    assert_eq!(reach(&board(vec![released], vec![]), &free.id, &manager), [Cancelled]);
+    let closed = Task { status: Cancelled, ..free };
+    assert_eq!(refused(closed, status(Todo), &manager), TaskRefusal::NotOnTeam);
+}
+
+#[test]
+fn a_project_parent_accepts_only_own_or_unassigned_children_from_a_manager() {
+    let free = |id| Task { team_id: None, ..task(id) };
+    let foreign = Task { team_id: Some("team-2".into()), ..task("task-4") };
+    let mut b = board(vec![free("task-1"), task("task-2"), free("task-3"), foreign], vec![]);
+    let attach = || TaskChange::Parent { to: Some("task-1".into()) };
+    assert_eq!(apply(&mut b, "task-2", attach(), &impl1()), Err(TaskRefusal::NotYoursToAssign { field: TaskField::Parent }));
+    assert_eq!(apply(&mut b, "task-4", attach(), &lead()), Err(TaskRefusal::NotOnTeam));
+    for id in ["task-2", "task-3"] {
+        let linked = apply(&mut b, id, attach(), &lead()).unwrap();
+        assert_eq!(b.epic_of(&linked).unwrap().id, "task-1");
+        assert!(matches!(apply(&mut b, "task-1", status(Cancelled), &lead()), Err(TaskRefusal::EpicHasOpenWork { .. })));
+        let detached = apply(&mut b, id, TaskChange::Parent { to: None }, &lead()).unwrap();
+        assert!(b.epic_of(&detached).is_none());
+    }
+}
+
+#[test]
 fn an_agent_of_another_team_is_refused_and_the_person_passes() {
     let t = held("task-1", Todo, "impl-1");
     let comment = || TaskChange::Comment { body: "hi".into() };

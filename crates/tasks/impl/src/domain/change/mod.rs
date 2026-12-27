@@ -113,9 +113,31 @@ pub(super) fn on_team(actor: &Actor, team_id: Option<&str>) -> Result<(), TaskRe
     }
 }
 
-/// Attaching or detaching work changes the parent's set of subtasks.
-pub(super) fn edit_parent(actor: &Actor, parent: &Task) -> Result<(), TaskRefusal> {
-    on_team(actor, parent.team_id.as_deref()).map_err(|_| TaskRefusal::CrossTeamEpic { id: parent.id.clone() })
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum EditScope {
+    Standard,
+    Planning,
+}
+
+/// A board manager can plan open project work without taking it for a team.
+/// All other edits still require the usual team and role checks.
+pub(super) fn edit_scope(actor: &Actor, task: &Task) -> Result<EditScope, TaskRefusal> {
+    let assignment = super::model::Assignment::from_fields(task.team_id.as_deref(), task.assignee.as_deref()).ok_or(TaskRefusal::NoTeamNamed)?;
+    if assignment.team().is_none() && task.status.is_open() && actor.team().is_some() {
+        return if manages_board(actor) { Ok(EditScope::Planning) } else { Err(TaskRefusal::TeamRequired) };
+    }
+    on_team(actor, assignment.team())?;
+    Ok(EditScope::Standard)
+}
+
+/// Attaching or detaching changes the parent's set of subtasks. A manager
+/// planning a project parent may link only their own team's or unassigned work.
+pub(super) fn edit_parent(actor: &Actor, parent: &Task, child_team: Option<&str>) -> Result<(), TaskRefusal> {
+    let scope = edit_scope(actor, parent).map_err(|_| TaskRefusal::CrossTeamEpic { id: parent.id.clone() })?;
+    if scope == EditScope::Planning && child_team.is_some() {
+        on_team(actor, child_team)?;
+    }
+    Ok(())
 }
 
 /// A field only whoever runs the board sets.
@@ -183,8 +205,10 @@ pub(super) fn validate_assignee(assignee: Option<&String>, roster: &[String]) ->
 /// have not puts them in progress with it. Answers the task as it now stands:
 /// the same one when nothing changed, and then neither did the board.
 pub fn transition(board: &mut Board, task: &Arc<Task>, changes: &[TaskChange], actor: &Actor, ctx: Context<'_>) -> Result<Arc<Task>, TaskRefusal> {
-    let assignment = super::model::Assignment::from_fields(task.team_id.as_deref(), task.assignee.as_deref()).ok_or(TaskRefusal::NoTeamNamed)?;
-    on_team(actor, assignment.team())?;
+    let scope = edit_scope(actor, task)?;
+    if scope == EditScope::Planning && changes.iter().any(|change| matches!(change, TaskChange::Claim | TaskChange::Assign { .. })) {
+        return Err(TaskRefusal::TeamRequired);
+    }
     let stood = Stood::of(board, task);
     let (moves, rest): (Vec<&TaskChange>, Vec<&TaskChange>) = changes.iter().partition(|change| matches!(change, TaskChange::Status { .. }));
     let mut now = Arc::clone(task);
@@ -287,7 +311,7 @@ fn change_task(board: &mut Board, task: &Task, change: &TaskChange, actor: &Acto
             manager_sets(actor, TaskField::Parent)?;
             let id = to.as_deref().map(trimmed);
             for parent in board.epic_of(task).into_iter().chain(id.and_then(|id| board.find(id))) {
-                edit_parent(actor, parent)?;
+                edit_parent(actor, parent, task.team_id.as_deref())?;
             }
             let was = board.epic_of(task).map(|epic| epic.id.clone());
             if id == was.as_deref() {

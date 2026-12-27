@@ -63,6 +63,8 @@ pub enum TaskRefusal {
     /// The asker names no team and stands on none: the person, who stands on
     /// every board, asking without saying whose.
     NoTeamNamed,
+    /// An agent must take project work for its team before assigning or executing it.
+    TeamRequired,
     /// The agent's team is not the task's.
     NotOnTeam,
     /// A member that does not run the board moving a task that is somebody
@@ -170,6 +172,7 @@ mod tests {
     fn every_refusal_goes_by_the_kind_the_page_reads() {
         let all = [
             TaskRefusal::NoTeamNamed,
+            TaskRefusal::TeamRequired,
             TaskRefusal::NotOnTeam,
             TaskRefusal::NotYourTask { assignee: None },
             TaskRefusal::NotYoursToAssign { field: TaskField::Priority },
@@ -208,7 +211,7 @@ mod tests {
         ];
         let kinds: Vec<_> = all.iter().map(|refusal| to_value(refusal).unwrap()["kind"].clone()).collect();
         let page = [
-            "no-team-named", "not-on-team", "not-your-task", "not-yours-to-assign", "not-yours-to-move", "illegal-transition",
+            "no-team-named", "team-required", "not-on-team", "not-your-task", "not-yours-to-assign", "not-yours-to-move", "illegal-transition",
             "blocked-by-open", "parent-waits", "already-claimed", "claim-needs-an-agent", "assignee-not-on-team", "unknown-blocker", "cross-team-blocker",
             "self-blocker", "subtask-blocker", "cyclic-blocker", "unknown-epic", "cross-team-epic", "closed-epic", "epic-within-task", "cyclic-epic", "epic-waits-on-task",
             "epic-has-open-work", "epic-has-work-under-way", "bad-create-kind", "field-cap", "transfer-closed", "transfer-same-team", "not-yours-to-transfer",

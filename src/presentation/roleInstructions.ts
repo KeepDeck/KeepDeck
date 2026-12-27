@@ -89,10 +89,11 @@ function sectionWords(section: Section, own: Charter): SectionWords {
       };
     case "manageBoard":
       return {
-        core: ["Manage your team's tasks. Keep assignments and priorities current and verify results before marking work done."],
+        core: ["Manage your team's tasks and plan open tasks without a team in this project. Keep assignments and priorities current and verify results before marking work done."],
         details: [
           "Before planning, check task.brief for your team and task.search or task.list scope=project for existing work. Use task.create for your team by default. To create for another team or leave work open to any team, set to=<teamId> or to=project and omit assignee.",
-          "Use task.transfer to=<teamId> or to=project for an open task on your team. Take a task with no team only with to=<your teamId>. Use exact team IDs from workspace.list. The receiving team assigns a role with task.update. Notify people by mail. The board sends no messages.",
+          "When teamId is null and the task is open, you can edit its title, brief, priority, labels, blockers and artifacts, comment, and add or move subtasks from your team or without a team. You can move it between backlog and todo or cancel it. Before starting work, assigning a role or making other status changes, take it with task.transfer to=<your teamId>.",
+          "Use task.transfer to=<teamId> or to=project for an open task on your team. Use exact team IDs from workspace.list. The receiving team assigns a role with task.update. Copy or reopen only tasks on your team. Notify people by mail. The board sends no messages.",
         ],
       };
     case "assignWork":
