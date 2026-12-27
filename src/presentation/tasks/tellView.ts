@@ -35,6 +35,7 @@ function tellRefusal(runner: string | null, reach: AgentLifecycle | null, activi
   if (held) return "Answer what the app asks first";
   if (reach === null) return `${runner}'s agent is not running`;
   if (isAgentDown(reach)) return `${runner} ${AGENT_DOWN_WORDS[reach.kind]}`;
-  if (activity?.state === "waiting") return `${runner} waits for your answer — give it in its pane first`;
+  if (reach.kind === "restarting") return `${runner} is restarting`;
+  if (reach.kind === "running" && activity?.state === "waiting") return `${runner} waits for your answer — give it in its pane first`;
   return null;
 }

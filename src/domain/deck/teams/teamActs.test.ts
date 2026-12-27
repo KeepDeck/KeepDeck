@@ -146,6 +146,7 @@ describe("a team act waits for the whole team to settle", () => {
     ["its stop has not ended", { kind: "suspending" }],
     ["it is being taken down", { kind: "closing" }],
     ["it is on its way up", { kind: "starting" }],
+    ["its process has no confirmed outcome", { kind: "unconfirmed" }],
     ["it is restarting", { kind: "restarting" }],
   ])("takes nobody while a member is between two states — %s — and leaves every one to wait", (_, reach) => {
     expect(both(pair(), standing(reach))).toEqual({ suspend: waiting, resume: waiting });

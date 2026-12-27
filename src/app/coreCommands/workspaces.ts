@@ -34,12 +34,8 @@ function updateRefusalText(refusal: WorkspaceUpdateRefusal, name: string): strin
   }
 }
 
-/** What the roster says a pane's agent is doing: the turn status while its
- * agent runs, and why not when it does not — `starting` on its way up by
- * itself, or the reason it is down (`suspended`, `exited`, …). Before its
- * first turn a running agent reads `started` (up, said nothing) or `ready`
- * (said it is at its prompt). Null: a running agent the deck has no status
- * voice for. */
+/** Activity belongs to the confirmed run. A missing view or missing
+ * activity for that run leaves the roster without a report. */
 export function rosterActivity(
   reach: AgentLifecycle | null,
   activity: PaneActivity | undefined,
@@ -73,7 +69,7 @@ export function registerWorkspaceCommands(
       // to correct a stuck teammate had this answer in front of it and was
       // never told the field was there.
       title:
-        "List workspaces, their teams and agents. Each agent's `activity` is what it is doing now: `working` (a turn is running, `since` when), `waiting` (on its user — a permission or a question), `done` (its last turn ended; `interrupted` if cut short), `failed` (its last turn died on an API error), `started` or `ready` (up, no turn yet), `starting`, or why its agent is not running (`suspended`, `exited`, `workspace-archived`, …) — mail to it is then refused. Null: running, with no status to report. `team.role` is its address on its team. `archived`: the workspace is put away — nothing in it runs, and only the user can restore it",
+        "List workspaces, their teams and agents. Each agent's `activity` is what it is doing now: `working` (a turn is running, `since` when), `waiting` (on its user — a permission or a question), `done` (its last turn ended; `interrupted` if cut short), `failed` (its last turn died on an API error), `started` or `ready` (up, no turn yet), `starting`, `restarting`, or why its agent is not running (`suspended`, `exited`, `workspace-archived`, …) — mail to it is then refused. A null activity means the deck has no current report. `team.role` is its address on its team. `archived`: the workspace is put away — nothing in it runs, and only the user can restore it",
       args: [],
       run: () => {
         const deck = deps.deck();
@@ -106,10 +102,6 @@ export function registerWorkspaceCommands(
             id: p.id,
             title: paneDisplayTitle(p, i, agents),
             agentType: p.agentType,
-            // The turn status of a running agent; why not, for one that is
-            // not running — a lead reads here that a teammate is suspended
-            // before writing to it. Null only for a running agent the deck
-            // has no status voice for: absent information, not an absent pane.
             activity: rosterActivity(deps.reachOf(p.id), deps.activityOf(p.id)),
             // Who this agent is on its team. The roster is where an agent
             // learns the roles it may write to, so the field is here rather

@@ -54,6 +54,7 @@ describe("the dot in words", () => {
     // A finished turn is not told here.
     const quiet = { className: "team-dot team-dot--idle", state: "quiet", go: { ...go, name: "impl-1's agent is quiet. Go to impl-1's pane" } };
     for (const activity of [{ state: "done", at: 1, interrupted: false } as const, undefined]) expect(holderDotView(at, UP, activity)).toMatchObject(quiet);
+    expect(holderDotView(at, { kind: "restarting" }, WAITING)).toMatchObject({ state: "restarting", words: "impl-1's agent is restarting" });
     expect(holderDotView(at, { kind: "starting" }, undefined)).toMatchObject({ className: "team-dot team-dot--starting", state: "starting" });
   });
 

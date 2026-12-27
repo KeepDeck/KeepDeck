@@ -81,6 +81,7 @@ export function holderDotView({ role, pane }: AgentAt, reach: AgentLifecycle | n
         const how = AGENT_DOWN_WORDS[reach.kind];
         return told("stopped", how, how);
       }
+      if (reach?.kind === "restarting") return told("starting", "restarting", "is restarting");
       const mark = agentMark(reach, activity);
       const dot = mark === "done" || mark === "stopped" ? "idle" : mark;
       const { state, said } = STATE_WORDS[dot];

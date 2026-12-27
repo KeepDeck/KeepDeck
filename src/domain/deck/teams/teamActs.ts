@@ -74,7 +74,7 @@ export type TeamResumeSkip = PaneResumeBlock | "waking" | "remote" | "blocked" |
  * any other reason is a state, not a way to one. */
 function between(reach: AgentLifecycle | null): boolean {
   if (reach === null) return false;
-  return reach.kind === "starting" || reach.kind === "restarting" || reach.kind === "suspending" || reach.kind === "closing";
+  return reach.kind === "unconfirmed" || reach.kind === "starting" || reach.kind === "restarting" || reach.kind === "suspending" || reach.kind === "closing";
 }
 
 /** Whether a team act has to wait: some member is still on its way up or
