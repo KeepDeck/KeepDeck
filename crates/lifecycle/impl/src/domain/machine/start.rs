@@ -587,6 +587,7 @@ fn judge(state: &State, pane: PaneId, row: Option<&StartRow>) -> Decision {
 #[ts(export, export_to = "lifecycle/")]
 pub struct StartProjection {
     pub seq: u32,
+    pub teams: BTreeMap<TeamId, super::teams::TeamControls>,
     /// Teams with a member confirmed running in this snapshot, including
     /// workspaces off screen. Activity and previous turns have no say.
     pub running_teams: BTreeMap<TeamId, Vec<PaneId>>,
@@ -723,7 +724,8 @@ pub fn projection(state: &State) -> Option<StartProjection> {
             Some((pane, view))
         })
         .collect();
-    Some(StartProjection { seq: facts.seq, running_teams, panes })
+    let teams = super::teams::controls(state, facts, &panes);
+    Some(StartProjection { seq: facts.seq, teams, running_teams, panes })
 }
 
 /// Whether the pane's agent can be reached: what the lifecycle does to it
@@ -740,7 +742,13 @@ pub(super) fn status(state: &State, pane: PaneId, cause: Cause) -> Option<AgentL
     if super::launch::unconfirmed(state, pane) {
         return Some(AgentLifecycle::Unconfirmed);
     }
+    // A Wake is in progress from acceptance, even before the deck
+    // clears its previous idle marker. A second Wake joins that operation.
+    let waking = || super::capture::joined(state, pane).is_some();
     if let Some(held) = held_down(state, pane) {
+        if held == Cause::Suspended && waking() {
+            return Some(AgentLifecycle::Starting);
+        }
         return status_for(held);
     }
     let facts = state.starts.facts.as_ref()?;
@@ -754,6 +762,7 @@ pub(super) fn status(state: &State, pane: PaneId, cause: Cause) -> Option<AgentL
             return Some(AgentLifecycle::WorktreeMissing);
         }
         match fact.idle {
+            StartIdle::Parked | StartIdle::Suspended { .. } if waking() => return Some(AgentLifecycle::Starting),
             StartIdle::Parked => return Some(AgentLifecycle::Stopped),
             StartIdle::Suspended { .. } => return Some(AgentLifecycle::Suspended),
             StartIdle::Ready | StartIdle::Waking { .. } => {}

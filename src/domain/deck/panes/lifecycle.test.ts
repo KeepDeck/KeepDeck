@@ -5,7 +5,6 @@ import {
   paneHasProcess,
   idleReadsAsStopped,
   suspensionWriteBlock,
-  paneResumeBlock,
   paneResumeSessionId,
   paneSessionHandle,
   paneWakesAutomatically,
@@ -63,29 +62,6 @@ describe("suspensionWriteBlock", () => {
     expect(suspensionWriteBlock(root, pane)).toBeNull();
     expect(suspensionWriteBlock(root, { ...pane, idle: { reason: "parked" } })).toBeNull();
     expect(suspensionWriteBlock(root, { ...pane, idle: { reason: "suspended", at: "t" } })).toBe("stopped");
-  });
-});
-
-describe("paneResumeBlock — the one reading behind a single Resume and a team's", () => {
-  const AT = "2026-11-19T10:00:00.000Z";
-  const parked: Pane = { id: "p", agentType: "claude", team: ON_ROOT, idle: { reason: "parked" } };
-  const suspended: Pane = { id: "p", agentType: "claude", team: ON_ROOT, idle: { reason: "suspended", at: AT } };
-  const live: Pane = { id: "p", agentType: "claude", team: ON_ROOT };
-  const archived = { archived: { at: AT, phase: "archived" as const } };
-
-  it("asks back a pane that is down — parked, suspended or rising — when its agent is there", () => {
-    expect(paneResumeBlock(root,parked, true)).toBeNull();
-    expect(paneResumeBlock(root,suspended, true)).toBeNull();
-    expect(paneResumeBlock(root,{ ...live, idle: { reason: "waking", origin: "restore" } }, true)).toBeNull();
-  });
-
-  it("names why not, in the order the person needs it", () => {
-    // An archived workspace outranks everything: restoring comes first.
-    expect(paneResumeBlock(archived, live, false)).toBe("archived");
-    // A directory still being created outranks "it is not down".
-    expect(paneResumeBlock(creating, { ...creatingMember }, true)).toBe("provisioning");
-    expect(paneResumeBlock(root,live, false)).toBe("running");
-    expect(paneResumeBlock(root,parked, false)).toBe("unavailable");
   });
 });
 

@@ -16,6 +16,7 @@ mod rows;
 pub mod queries;
 pub mod snapshot;
 pub mod start;
+pub mod teams;
 mod teardown;
 
 use crate::domain::command::{Cmd, Command, Outcome, Owner, Revision, WakeEdit, Why};

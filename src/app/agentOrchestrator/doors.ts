@@ -20,7 +20,7 @@ import {
   teamWorkingIn,
   workspaceName,
   worktreeBaseDirOf,
-  type TeamActFacts,
+  type PaneSuspendRefusal,
   type TeamActs,
   type Workspace,
 } from "../../domain/deck";
@@ -57,7 +57,7 @@ export interface LifecycleDoorsDeps {
   transcripts: TranscriptLocatorPort;
   teamActs(wsId: string, teamId: string): TeamActs | null;
   /** The same gate a team reads for each member. */
-  facts: Pick<TeamActFacts, "suspendBlock">;
+  suspendBlock(paneId: string): PaneSuspendRefusal | null;
   /** Panes the person asked back: the page's old notes about them go. */
   askedBack(paneIds: readonly string[]): void;
   /** A start fresh that did not go ahead: the pane keeps what it had, and
@@ -230,7 +230,7 @@ export function createLifecycleDoors(deps: LifecycleDoorsDeps): LifecycleDoors {
       const ws = findWorkspace(workspaces(), wsId);
       const pane = ws?.panes.find((candidate) => candidate.id === paneId);
       if (!ws || !pane) return { kind: "blocked", why: "gone" };
-      const refusal = deps.facts.suspendBlock(paneId);
+      const refusal = deps.suspendBlock(paneId);
       if (refusal) return { kind: "blocked", why: refusal };
       return suspendResultOf(await ask({ kind: "suspend", workspace: wsId, pane: paneId }));
     },

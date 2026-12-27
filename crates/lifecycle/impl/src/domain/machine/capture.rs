@@ -175,7 +175,7 @@ fn refuse(fx: &mut Fx, ask: AskId, refusal: Refusal) {
 /// The workspace is put away — archived, being archived, or being restored
 /// and not back yet: nothing new is made or started in it. The workspace
 /// refusal's reading, not a second one.
-fn put_away(state: &State, workspace: &WorkspaceId) -> bool {
+pub(super) fn put_away(state: &State, workspace: &WorkspaceId) -> bool {
     workspace_refusal(state, workspace) == Some(Refusal::Archived)
 }
 
@@ -621,7 +621,7 @@ fn suspended(state: &State, pane: PaneId) -> bool {
 /// What a wake by name joins, by the id its ask is told: a resume of the
 /// suspended pane under way, or — of one not suspended — a start the person
 /// asked for already.
-fn joined(state: &State, pane: PaneId) -> Option<OpId> {
+pub(super) fn joined(state: &State, pane: PaneId) -> Option<OpId> {
     if suspended(state, pane) {
         resume_of(state, pane)
     } else {
@@ -741,9 +741,8 @@ fn suspend_block(state: &State, pane: PaneId, status: Option<start::AgentLifecyc
     let Some(status) = status else { return state.starts.facts.is_some().then_some(SuspendBlock::Busy) };
     match status {
         AgentLifecycle::Running | AgentLifecycle::Starting => None,
-        // The page can still show the marker the accepted wake is clearing,
-        // or the missing directory a Start Fresh is moving the pane out of.
-        AgentLifecycle::Stopped | AgentLifecycle::Suspended if start::asked(state, pane).is_some() => None,
+        // The page may still show the missing directory a Start Fresh
+        // is moving the pane out of.
         AgentLifecycle::WorktreeMissing if state.ops.values().any(|op| {
             matches!(&op.kind, Kind::Relocate(moving) if moving.pane == pane && !moving.outrun)
         }) => None,

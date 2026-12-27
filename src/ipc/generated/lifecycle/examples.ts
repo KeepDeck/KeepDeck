@@ -1247,5 +1247,38 @@ export const starts: StartProjection = {
       "pane-2"
     ]
   },
-  "seq": 2
+  "seq": 2,
+  "teams": {
+    "team-1": {
+      "resume": {
+        "skip": [
+          "running",
+          "running"
+        ],
+        "take": []
+      },
+      "suspend": {
+        "skip": [
+          "stopped"
+        ],
+        "take": [
+          "pane-2"
+        ]
+      }
+    },
+    "team-r": {
+      "resume": {
+        "skip": [
+          "running"
+        ],
+        "take": []
+      },
+      "suspend": {
+        "skip": [
+          "stopped"
+        ],
+        "take": []
+      }
+    }
+  }
 };

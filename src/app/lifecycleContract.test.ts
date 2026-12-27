@@ -14,7 +14,8 @@ import {
   type Site,
   type TeamGates,
 } from "../domain/lifecycle";
-import type { AgentLifecycle } from "../domain/deck";
+import type { TeamControls } from "../ipc/generated/lifecycle/TeamControls";
+import type { AgentLifecycle, TeamActs } from "../domain/deck";
 import type { AgentLifecycle as WireAgentLifecycle } from "../ipc/generated/lifecycle/AgentLifecycle";
 import type { PanePhase as WirePanePhase } from "../ipc/generated/lifecycle/PanePhase";
 import type { TeamGates as WireTeamGates } from "../ipc/generated/lifecycle/TeamGates";
@@ -48,6 +49,7 @@ describe("the lifecycle's wire, as the page takes it", () => {
     expectTypeOf<Consent>().toEqualTypeOf<WireConsent>();
     expectTypeOf<Site>().toEqualTypeOf<WireSite>();
     expectTypeOf<PanePhase>().toEqualTypeOf<WirePanePhase>();
+    expectTypeOf<TeamControls>().toEqualTypeOf<Omit<TeamActs, "gates">>();
     expectTypeOf<AgentLifecycle>().toEqualTypeOf<WireAgentLifecycle>();
     expectTypeOf<Claim>().toEqualTypeOf<WireClaim>();
     expectTypeOf<TeamGates>().toEqualTypeOf<WireTeamGates>();

@@ -7,7 +7,7 @@ describe("the run view's notes", () => {
   it("replaces the running team filter on each publication, including disconnect", () => {
     const store = createDeckStore(deckState({ workspaces: [teamedWorkspace("ws-1", ["pane-1"])], activeId: "ws-1" }));
     let ready = true;
-    const view = createRunViewStore(store, () => ready ? { seq: 1, runningTeams: { "team-1": ["pane-1"] }, panes: {} } : null);
+    const view = createRunViewStore(store, () => ready ? { seq: 1, teams: {}, runningTeams: { "team-1": ["pane-1"] }, panes: {} } : null);
     view.publish();
     expect(view.get().runningTeams["team-1"]).toEqual(["pane-1"]);
     ready = false;
@@ -20,7 +20,7 @@ describe("the run view's notes", () => {
     let run = 4;
     const view = createRunViewStore(store, () => ({
       seq: 1,
-      runningTeams: {},
+      teams: {}, runningTeams: {},
       panes: {
         "pane-1": {
           run, status: { kind: "failed-to-start" }, cause: "planFailed",

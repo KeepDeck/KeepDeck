@@ -4843,6 +4843,7 @@ fn a_creation_git_refused_is_failed_with_retry_and_the_retry_makes_it() {
 }
 
 mod planting;
+mod team_controls;
 
 #[test]
 fn a_planting_lease_is_granted_on_a_live_folder_and_refused_on_one_a_close_holds() {

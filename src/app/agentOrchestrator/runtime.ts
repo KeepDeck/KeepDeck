@@ -1,7 +1,7 @@
 import { sameCommand } from "../lifecycleSnapshot";
 import { seatOf } from "../../domain/mail";
 import { matchesPlannedRole } from "../spawnSpecs/role";
-import { findTeam, findWorkspace, teamActsOf, type AgentLifecycle, type Pane, type TeamActFacts, type TeamActs, type Workspace } from "../../domain/deck";
+import { findTeam, findWorkspace, type AgentLifecycle, type Pane, type PaneSuspendRefusal, type TeamActs, type Workspace } from "../../domain/deck";
 import type { ExitReport } from "../../ipc/generated/lifecycle/ExitReport";
 import type { Intent } from "../../ipc/generated/lifecycle/Intent";
 import type { Reply } from "../../ipc/generated/lifecycle/Reply";
@@ -76,25 +76,17 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
     return startView(paneId)?.status ?? null;
   }
 
-  /** What a team act reads beyond the deck: whether a pane's folder is gone
-   * and where each agent stands, as the machine shows them, the live agent
-   * catalog, whether the machine is suspending a pane, and what the machine
-   * says the team's own actions would meet. */
-  const teamFacts: TeamActFacts = {
-    blocked: (paneId) => (startView(paneId)?.missingDir ?? null) !== null,
-    agentAvailable: (agentType) => agents.commands().has(agentType),
-    suspendBlock: (paneId) => {
-      const view = startView(paneId);
-      return view ? view.actions.suspendBlock : "busy";
-    },
-    reach: reachOf,
-    canWake: (paneId) => startView(paneId)?.actions.canWake ?? false,
-    gates: (teamId) => machine.snapshot()?.gates[teamId] ?? null,
-  };
+  function suspendBlock(paneId: string): PaneSuspendRefusal | null {
+    const view = startView(paneId);
+    return view ? view.actions.suspendBlock : "busy";
+  }
 
   function teamActs(wsId: string, teamId: string): TeamActs | null {
     const workspace = findWorkspace(deck.getSnapshot().workspaces, wsId);
-    return workspace && findTeam(workspace, teamId) ? teamActsOf(workspace, teamId, teamFacts) : null;
+    if (!workspace || !findTeam(workspace, teamId)) return null;
+    const snapshot = machine.snapshot();
+    const controls = snapshot?.starts?.teams[teamId];
+    return controls ? { ...controls, gates: snapshot?.gates[teamId] ?? null } : null;
   }
 
   /**
@@ -279,7 +271,7 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
     continuations,
     transcripts: deps.transcripts,
     teamActs,
-    facts: teamFacts,
+    suspendBlock,
     askedBack(paneIds) {
       if (paneIds.filter((paneId) => runView.clearNotes(paneId)).length > 0) publish();
     },
@@ -344,7 +336,7 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
     getView: runView.get,
     subscribe: runView.subscribe,
     reachOf,
-    canSuspend: (paneId) => teamFacts.suspendBlock(paneId) === null,
+    canSuspend: (paneId) => suspendBlock(paneId) === null,
     ...doors,
     exitObserved(_wsId, paneId, code) {
       // Read as it ends: by the time the ends before it are decided, its

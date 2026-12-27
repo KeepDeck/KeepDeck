@@ -41,7 +41,7 @@ function doors(ws: Workspace = deck()) {
     continuations,
     transcripts: { locateTranscript: async () => null },
     teamActs: () => null,
-    facts: { suspendBlock: () => null },
+    suspendBlock: () => null,
     askedBack,
     startRefused: vi.fn(),
   });

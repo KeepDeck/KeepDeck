@@ -1,7 +1,7 @@
 import { idleReadsAsStopped, suspensionWriteBlock } from "./panes";
 import { createWorkspaceInstance } from "../workspaceInstance";
 import { initialDeckState, type DeckState } from "./reducer";
-import { findTeam, teamActsOf, type Team, type TeamActFacts, type TeamActs } from "./teams";
+import { findTeam, membersOf, type Team, type TeamActs } from "./teams";
 import type { Workspace } from "./workspaces";
 
 /** A team on the workspace root, named after its id. */
@@ -43,28 +43,21 @@ export const deckState = (partial: Partial<DeckState>): DeckState => ({
   ...partial,
 });
 
-/** A stage's `teamActsOf` over `workspaces` — the orchestrator's answer
- * with every folder present, every agent installed, no suspend reaping,
- * nothing known of any agent's process, every wake by name taken and no
- * word from the machine yet, unless `facts` says otherwise. */
+/** Menu fixtures for local panes. Lifecycle decides actual eligibility. */
 export const teamActsIn =
-  (workspaces: readonly Workspace[], facts: Partial<TeamActFacts> & { suspending?(id: string): boolean } = {}) =>
+  (workspaces: readonly Workspace[], facts: { blocked?(id: string): boolean; suspending?(id: string): boolean } = {}) =>
   (wsId: string, teamId: string): TeamActs | null => {
     const ws = workspaces.find((candidate) => candidate.id === wsId);
-    return ws && findTeam(ws, teamId)
-      ? teamActsOf(ws, teamId, {
-          blocked: () => false,
-          agentAvailable: () => true,
-          suspendBlock(id) {
-            if (facts.suspending?.(id)) return "in-flight";
-            const pane = ws.panes.find((pane) => pane.id === id);
-            if (!pane) return "busy";
-            return idleReadsAsStopped(pane.idle, facts.blocked?.(id) ?? false) ? "stopped" : suspensionWriteBlock(ws, pane);
-          },
-          reach: () => null,
-          canWake: () => true,
-          gates: () => null,
-          ...facts,
-        })
-      : null;
+    if (!ws || !findTeam(ws, teamId)) return null;
+    const acts: TeamActs = { suspend: { take: [], skip: [] }, resume: { take: [], skip: [] }, gates: null };
+    for (const pane of membersOf(ws, teamId)) {
+      const blocked = facts.blocked?.(pane.id) ?? false;
+      const down = idleReadsAsStopped(pane.idle, blocked);
+      const refusal = facts.suspending?.(pane.id) ? "in-flight" : down ? "stopped" : suspensionWriteBlock(ws, pane);
+      if (refusal) acts.suspend.skip.push(refusal);
+      else acts.suspend.take.push(pane.id);
+      if (down && !blocked) acts.resume.take.push(pane.id);
+      else acts.resume.skip.push(blocked ? "blocked" : "running");
+    }
+    return acts;
   };
