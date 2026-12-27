@@ -589,6 +589,7 @@ export function useBoardDialog(
   const linkTexts = useRef(new Map<string, string>());
   const linking = (foundShown ?? layer)?.kind === "link";
   const linkDraft = useMemo(() => ({
+    uid: windowUid,
     read: () => windowUid === undefined ? "" : linkTexts.current.get(windowUid) ?? "",
     keep(text: string) {
       if (windowUid === undefined) return;

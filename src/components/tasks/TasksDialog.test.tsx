@@ -1422,6 +1422,10 @@ describe("TasksDialog", () => {
     expect([document.querySelector(".palette"), document.querySelector('aside[aria-label="Task task-5"]') !== null]).toEqual([null, true]);
   });
 
+  const reassigned = () => shownWith(3, 4, (tasks) => tasks.map((task) => task.head.id === "task-5"
+    ? { ...task, head: { ...task.head, assignmentV: 1, assignee: "impl-1" } }
+    : task));
+
   it("restores only the link text after reassignment and forgets it on Escape", async () => {
     onTestFinished(pinListViewport("palette__list", 400, 640, 34));
     focus = on("task-5");
@@ -1432,14 +1436,31 @@ describe("TasksDialog", () => {
     await flush();
     expect(paletteRows()).toEqual(["Another's task", "Create “task”"]);
     offered.blockers = ["task-1"];
-    publish(shownWith(3, 4, (tasks) => tasks.map((task) => task.head.id === "task-5"
-      ? { ...task, head: { ...task.head, assignmentV: 1, assignee: "impl-1" } }
-      : task)));
+    publish(reassigned());
     await flush();
     expect(document.querySelector(".palette")).toBeNull();
     await linksAs("Blocker");
     expect([paletteField().value, paletteRows()]).toEqual(["task", ["Write the whole brief", "Create “task”"]]);
     escapeOn(paletteField());
+    await flush();
+    await linksAs("Blocker");
+    expect(paletteField().value).toBe("");
+  });
+
+  it("forgets an interrupted link title when its creation succeeds after reassignment", async () => {
+    onTestFinished(pinListViewport("palette__list", 400, 640, 34));
+    focus = on("task-5");
+    const answers: ((asked: Asked) => void)[] = [];
+    const rig = offeringRig({}, { intent: () => new Promise((resolve) => answers.push(resolve)) });
+    const { publish } = await shown(shownAt(3, 3), rig);
+    await linksAs("Blocker");
+    typeInto(paletteField(), "Fix the index");
+    await flush();
+    await paletteEnter();
+    publish(reassigned());
+    await flush();
+    expect(document.querySelector(".palette")).toBeNull();
+    act(() => present(answers[0], "the linked task")(appliedAs("task-9", viewAt(3, 3, "task-1"))));
     await flush();
     await linksAs("Blocker");
     expect(paletteField().value).toBe("");

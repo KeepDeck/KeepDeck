@@ -450,6 +450,22 @@ describe("an open task's pickers", () => {
     expect(open.candidates().blocks).toEqual({ offered: ["task-4"], refused: [] });
   });
 
+  it("ignore replies from the previous opening even when the same picker is already back", async () => {
+    const { open, send, of } = opened(heard.slice(0, heardAt(1, 3) + 1), "task-1");
+    open.pickFor(["blocked-by"]);
+    send(heard[heardAt(1, 4)]);
+    open.pickFor([]);
+    open.pickFor(["blocked-by"]);
+    const [old, refreshing, current] = of("candidates");
+    old.answer(offer(1, 3, ["task-2"]));
+    refreshing.refuse({ kind: "board", refusal: { kind: "loading" } });
+    await settle();
+    expect(open.candidates()["blocked-by"]).toBeUndefined();
+    current.answer(offer(1, 4, ["task-4"]));
+    await settle();
+    expect(open.candidates()["blocked-by"]).toEqual({ offered: ["task-4"], refused: [] });
+  });
+
   it("say when the board did not answer, until it does, and keep an answer over a later failure", async () => {
     const { open, of, send, warn } = opened(heard.slice(0, heardAt(1, 3) + 1), "task-1");
     open.pickFor(["blocks", "blocked-by"]);

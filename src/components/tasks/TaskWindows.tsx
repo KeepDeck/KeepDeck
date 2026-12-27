@@ -78,6 +78,7 @@ export function TaskWindows({
       )}
       {layer?.kind === "link" && (
         <LinkWindow
+          key={linkDraft.uid}
           draft={linkDraft}
           viewOf={(text, making) => view.linking(layer.as, text, making)}
           onAs={onLinkAs}

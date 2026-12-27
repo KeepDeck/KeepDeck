@@ -120,9 +120,9 @@ export function openTask(deps: OpenTaskDeps, ws: string, id: string, known: Ment
    * clear it, and it never stands over them. */
   let linksRefused: { why: NotRead; ask: number } | null = null;
   let linkAsks = 0;
-  /** The pickers that are up, and the state each was answered at last. */
-  let wanted: readonly TaskPick[] = [];
-  const offered = new Map<TaskPick, { life: number; version: number }>();
+  /** One entry per opening. A late reply cannot supply the next opening
+   * of the same picker, even before its first answer arrives. */
+  const wanted = new Map<TaskPick, { latest?: { life: number; version: number } }>();
   let candidates: OpenRead["candidates"] = {};
   /** The act whose confirm is up, and the newest plan of it taken. */
   let planned: PlannedAct | null = null;
@@ -195,21 +195,23 @@ export function openTask(deps: OpenTaskDeps, ws: string, id: string, known: Ment
   /** The candidates of `picks`, asked under `asked`. One not answered is said
    * so while there is no answer from before; it is asked again with the next
    * change of the board. */
-  function askCandidates(asked: string, picks: readonly TaskPick[]): void {
+  function askCandidates(asked: string, picks: Iterable<TaskPick>): void {
     for (const name of picks) {
+      const opening = wanted.get(name);
+      if (!opening) continue;
       deps.task(ws, asked, { kind: "candidates", pick: PICKERS[name] }).then(
         (answered) => {
-          if (closed || !wanted.includes(name) || answered.answer.kind !== "candidates") return;
-          const was = offered.get(name);
+          if (closed || wanted.get(name) !== opening || answered.answer.kind !== "candidates") return;
+          const was = opening.latest;
           if (was && !before(was.life, was.version, answered.life, answered.version)) return;
-          offered.set(name, { life: answered.life, version: answered.version });
+          opening.latest = { life: answered.life, version: answered.version };
           candidates = { ...candidates, [name]: answered.answer.candidates };
           changed();
         },
         (error: unknown) => {
-          if (closed) return;
+          if (closed || wanted.get(name) !== opening) return;
           if (!isNotRead(error)) warned(error, "candidates");
-          if (!wanted.includes(name) || offered.has(name)) return;
+          if (opening.latest) return;
           candidates = { ...candidates, [name]: "failed" };
           changed();
         },
@@ -238,7 +240,7 @@ export function openTask(deps: OpenTaskDeps, ws: string, id: string, known: Ment
   function askLinks(): void {
     const ask = ++linkAsks;
     const asked = keyNow();
-    askCandidates(asked, wanted);
+    askCandidates(asked, wanted.keys());
     askPlan(asked);
     deps.task(ws, asked, { kind: "links" }).then(
       (answered) => {
@@ -350,12 +352,13 @@ export function openTask(deps: OpenTaskDeps, ws: string, id: string, known: Ment
     details: () => details?.task ?? null,
     links: () => links?.links ?? null,
     pickFor(picks) {
-      const opened = picks.filter((name) => !wanted.includes(name));
-      for (const name of wanted.filter((one) => !picks.includes(one))) {
-        offered.delete(name);
+      const opened = picks.filter((name) => !wanted.has(name));
+      for (const name of wanted.keys()) {
+        if (picks.includes(name)) continue;
+        wanted.delete(name);
         candidates = { ...candidates, [name]: undefined };
       }
-      wanted = picks;
+      for (const name of opened) wanted.set(name, {});
       askCandidates(keyNow(), opened);
     },
     candidates: () => candidates,
