@@ -127,6 +127,10 @@ fn a_link_put_back_with_new_metadata_is_written_and_one_taken_away_is_removed() 
 
 #[test]
 fn a_link_whose_time_alone_or_author_alone_changed_is_written() {
+    let original = linked(100, "lead");
+    let new_author = TaskRelation { by_team_id: Some("other-team".into()), ..original.relations()[0].clone() };
+    let changed = Board::new(original.next_id(), original.tasks().to_vec(), vec![new_author]);
+    assert_eq!(board_diff(&original, &changed).unwrap().unwrap().relations_put, changed.relations());
     assert_eq!(board_diff(&linked(100, "lead"), &linked(500, "lead")).unwrap().unwrap().relations_put[0].at, 500);
     assert_eq!(board_diff(&linked(100, "lead"), &linked(100, "user")).unwrap().unwrap().relations_put[0].by.as_deref(), Some("user"));
 }

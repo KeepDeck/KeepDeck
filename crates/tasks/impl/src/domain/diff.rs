@@ -95,7 +95,7 @@ pub fn board_diff(confirmed: &Board, next: &Board) -> Result<Option<BoardDiff>, 
     // A link is compared whole: taken off and put back in one change, its
     // time and author are new though its ends are the same.
     let relations_put: Vec<TaskRelation> =
-        next.relations().iter().filter(|link| before.get(&link_key(link)).is_none_or(|old| old.at != link.at || old.by != link.by)).cloned().collect();
+        next.relations().iter().filter(|link| before.get(&link_key(link)).is_none_or(|old| old != link)).cloned().collect();
     let relations_removed: Vec<TaskRelation> = confirmed.relations().iter().filter(|link| !now.contains(&link_key(link))).cloned().collect();
     let unchanged = tasks.is_empty() && removed.is_empty() && relations_put.is_empty() && relations_removed.is_empty() && next.next_id() == confirmed.next_id();
     Ok((!unchanged).then_some(BoardDiff { next_id: next.next_id(), tasks, removed, relations_put, relations_removed }))
