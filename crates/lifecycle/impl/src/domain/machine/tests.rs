@@ -4345,9 +4345,8 @@ fn an_owed_archive_settles_again_once_its_retry_is_done_and_not_while_it_still_f
     let entries: Vec<Entry> = first.disk.values().cloned().collect();
     let mut facts = deck();
     facts.workspaces[0].archived = true;
-    for pane in &mut facts.workspaces[0].panes {
-        pane.suspended = true;
-    }
+    // Cold hydration keeps the archive and drops the previous session's pauses.
+    assert!(facts.workspaces[0].panes.iter().all(|pane| !pane.suspended));
 
     let mut failing_again = Sim::booted_with(facts.clone(), entries.clone());
     failing_again.drive_with(&disarm_fails);
@@ -4359,6 +4358,11 @@ fn an_owed_archive_settles_again_once_its_retry_is_done_and_not_while_it_still_f
     assert!(done.carried.contains(&Cmd::SettleArchive { workspace: ws(), disarm_owed: false }), "{:?}", done.carried);
     assert!(done.state.ops.is_empty());
     assert!(done.disk.is_empty());
+    let ask = done.intent(Intent::Restore { workspace: ws() });
+    done.drive();
+    done.accepted_op(ask);
+    assert!(!done.state.world.workspaces[&ws()].archived);
+    assert!(done.state.world.panes.values().all(|pane| !pane.suspended));
 }
 
 /// A Restore takes an owed archive over: the archive ends and its entry

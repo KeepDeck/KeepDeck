@@ -207,7 +207,13 @@ fn restore(state: &mut State, entry: &Entry, journal: &[Entry], closing: &Closin
                 (None, false) => None,
             };
             let lapsed = outcome.is_none() && sent.command.cmd.builds_a_plan();
-            Sent { cmd: sent.command.cmd.clone(), outcome, lapsed }
+            let mut cmd = sent.command.cmd.clone();
+            // The archive survives a relaunch. Its list of session-local
+            // pauses must reach neither the page nor the world on replay.
+            if let Cmd::MarkArchived { panes, .. } = &mut cmd {
+                panes.clear();
+            }
+            Sent { cmd, outcome, lapsed }
         })
         .collect();
     let book = Some(Book { written: Some(entry.clone()), ..Book::default() });

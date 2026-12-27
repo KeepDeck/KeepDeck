@@ -455,7 +455,7 @@ fn begin_stopping(state: &mut State, id: OpId) {
         Rows::RemoveTeam => teams.iter().map(|team| Cmd::RemoveTeam { workspace: workspace.clone(), team: team.clone() }).collect(),
         Rows::RemoveWorkspace => vec![Cmd::RemoveWorkspace { workspace: workspace.clone() }],
         Rows::MarkArchived if marked => Vec::new(),
-        Rows::MarkArchived => vec![Cmd::MarkArchived { workspace: workspace.clone(), panes: suspends }],
+        Rows::MarkArchived => vec![Cmd::MarkArchived { workspace: workspace.clone(), panes: if teardown.restored { Vec::new() } else { suspends } }],
         Rows::MarkSuspended => panes.iter().map(|&pane| Cmd::MarkSuspended { workspace: workspace.clone(), pane, put_back: teardown.put_back }).collect(),
         Rows::Keep => Vec::new(),
     };
