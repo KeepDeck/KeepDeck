@@ -251,6 +251,11 @@ impl PtySession {
         self.reaper.wait()
     }
 
+    /// A pid whose child was reaped or lost can be reused by the OS.
+    pub fn retired(&self) -> bool {
+        self.reaper.status.retired.load(Ordering::Acquire)
+    }
+
     /// The child's pid — the leader of the terminal's session and of the
     /// process group every signal below is aimed at — when there is one.
     pub fn pid(&self) -> Option<u32> {
@@ -274,7 +279,7 @@ impl PtySession {
     pub fn signal_stop(&self) -> io::Result<()> {
         #[cfg(unix)]
         if let Some(pid) = self.pid {
-            if self.reaper.status.retired.load(Ordering::Acquire) {
+            if self.retired() {
                 return Ok(());
             }
             self.stop.send(pid as i32);
@@ -290,7 +295,7 @@ impl PtySession {
     pub fn force_stop(&self) {
         #[cfg(unix)]
         if let Some(pid) = self.pid {
-            if self.reaper.status.retired.load(Ordering::Acquire) {
+            if self.retired() {
                 return;
             }
             signal_tree(pid as i32, libc::SIGKILL);

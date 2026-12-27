@@ -142,6 +142,7 @@ pub fn link(
 /// after a successful send must retire the exact same session too.
 struct Handoff {
     sessions: SessionMachine,
+    screens: Option<Arc<dyn Screens>>,
     session: Option<SessionId>,
 }
 
@@ -155,6 +156,9 @@ impl Drop for Handoff {
     fn drop(&mut self) {
         if let Some(id) = self.session {
             self.sessions.stop(id);
+            if let Some(screens) = &self.screens {
+                screens.release(id);
+            }
         }
     }
 }
@@ -178,8 +182,9 @@ pub async fn open(
     // A blocking OS spawn cannot be dropped halfway through. Drive it to
     // registration or failure even if the command has been cancelled.
     tokio::spawn(async move {
+        let unclaimed = (spec.mode == keepdeck_pty_sessions::domain::mode::SessionMode::Pane).then(|| screens.clone());
         let result = launch(&sessions, &lifecycle, (permit, owner), spec, on_event, screens, send.closed()).await;
-        let _ = send.send(result.map(|id| Handoff { sessions, session: Some(id) }));
+        let _ = send.send(result.map(|id| Handoff { sessions, screens: unclaimed, session: Some(id) }));
     });
     receive.await.unwrap_or(Err(OpenError::Unavailable)).map(Handoff::take)
 }

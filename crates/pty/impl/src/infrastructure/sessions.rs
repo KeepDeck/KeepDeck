@@ -24,8 +24,8 @@ use serde::Serialize;
 use std::io;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use ts_rs::TS;
 
@@ -60,6 +60,20 @@ pub struct SessionMachine<T> {
     page_epoch: Arc<AtomicU64>,
     launching_page: Option<u64>,
     grace: Duration,
+}
+
+/// A supervisor can rule out a child before the spawn call. From that
+/// call on it needs the original handle and a confirmed wait.
+#[derive(Default)]
+struct SpawnProgress {
+    entered: AtomicBool,
+    child: OnceLock<Arc<PtySession>>,
+}
+
+struct Spawned {
+    id: SessionId,
+    child: Arc<PtySession>,
+    output: PtyOutput,
 }
 
 struct Handler {
@@ -374,8 +388,12 @@ where
         } else {
             None
         };
-        let (crossed, lease) = supervised(move || {
-            let mut read: Option<PtyOutput> = None;
+        let id = self.table.reserve();
+        let retained = Arc::new(SpawnProgress::default());
+        let worker = retained.clone();
+        let result = supervised(move || {
+            let mut spawned = None;
+            let mut refused = None;
             let crossed = this.boundary.cross(attempt, || {
                 // From the OS spawn until the handle is in the table, the
                 // process may run where no terminal places it: an early
@@ -401,39 +419,50 @@ where
                 } else {
                     StopSignal::Terminate
                 };
+                worker.entered.store(true, Ordering::Release);
                 let (session, output) =
                     PtySession::spawn_without(pty, exclude, stop).map_err(|e| e.to_string())?;
-                // No machine to own the session, or the app going: the door
-                // stops what it started itself, and reaps it.
+                let child = worker.child.get_or_init(|| Arc::new(session)).clone();
                 if !this.alive() {
-                    session.force_stop();
-                    let _ = output.abandon(this.grace);
-                    return Err("the sessions machine is gone".into());
+                    refused = Some(NotStarted::Failed("the sessions machine is gone".into()));
+                } else if !this.table.track(id, &child, pane) {
+                    refused = Some(NotStarted::Failed("the app is exiting".into()));
                 }
-                let id = match this.table.insert(session, pane) {
-                    Ok(id) => id,
-                    Err(refused) => {
-                        refused.force_stop();
-                        let _ = output.abandon(this.grace);
-                        return Err("the app is exiting".to_string());
-                    }
-                };
-                read = Some(output);
+                // Even a refused child crossed the boundary. Cancel must
+                // keep waiting until we have the result of its reap.
+                spawned = Some(Spawned { id, child, output });
                 Ok(id)
             });
-            let opened = match (crossed, read) {
-                (Ok(id), Some(output)) if this.page_epoch.load(Ordering::Acquire) != epoch => {
-                    Err(this.let_go(id, output, NotStarted::Cancelled))
+            let opened = match (crossed, spawned) {
+                (Ok(_), Some(child)) => {
+                    if let Some(reason) = refused {
+                        Err(this.let_go(child, reason))
+                    } else if this.page_epoch.load(Ordering::Acquire) != epoch {
+                        Err(this.let_go(child, NotStarted::Cancelled))
+                    } else {
+                        this.screen(mode, cols, rows, child, &*screen)
+                    }
                 }
-                (Ok(id), Some(output)) => this.screen(mode, id, cols, rows, output, &*screen),
                 (Err(why), _) => Err(why),
-                (Ok(_), None) => Err(NotStarted::Failed("the spawn did not finish".into())),
+                (Ok(_), None) => Err(NotStarted::Unconfirmed(id)),
             };
             Ok((opened, lease))
         })
-        .await
-        .map_err(|_| NotStarted::Failed("the spawn did not finish".into()))?;
-        let (id, output) = match crossed {
+        .await;
+        let (crossed, lease) = match result {
+            Ok(answer) => answer,
+            Err(_) if !retained.entered.load(Ordering::Acquire) => {
+                return Err(NotStarted::Failed("the spawn worker stopped before launch".into()));
+            }
+            Err(_) => {
+                let reason = self.worker_failed(id, retained.child.get().cloned()).await;
+                if mode == SessionMode::Pane {
+                    screens.release(id);
+                }
+                (Err(reason), None)
+            }
+        };
+        let Spawned { child, output, .. } = match crossed {
             Ok(opened) => opened,
             Err(error) => {
                 if let NotStarted::Unconfirmed(id) = &error {
@@ -472,8 +501,7 @@ where
                 .is_ok();
         if !published {
             // No machine to own the session: the app is going.
-            self.unstart(mode, id, output, &*screens).await;
-            return Err(NotStarted::Failed("the sessions machine is gone".into()));
+            return Err(self.unstart(mode, Spawned { id, child, output }, &*screens).await);
         }
         let runtime = tokio::runtime::Handle::current();
         if let Some(service) = &lease {
@@ -499,7 +527,7 @@ where
             };
             // A callback can fail after consuming Exit. Only the child's
             // own wait result distinguishes that from losing the producer.
-            let Some(status) = this.confirm_exit(id) else { return };
+            let Some(status) = this.confirm_exit(id, &child) else { return };
             if matches!(end, DeliveryEnd::Fell | DeliveryEnd::ProducerGone) {
                 let exited = if end == DeliveryEnd::ProducerGone { Some(status) } else { drained };
                 let _ = panic::catch_unwind(AssertUnwindSafe(|| {
@@ -516,8 +544,7 @@ where
     /// Called only after delivery has consumed the exit or the reader
     /// has gone. A lost reader leaves the slot held until this same child
     /// is reaped. An unsuccessful second wait keeps the handle in the table.
-    fn confirm_exit(&self, id: SessionId) -> Option<ExitInfo> {
-        let session = self.table.get(id)?;
+    fn confirm_exit(&self, id: SessionId, session: &PtySession) -> Option<ExitInfo> {
         if !session.has_exited() {
             self.machine.send(Event::ReaderLost { id: id.0 });
         }
@@ -526,57 +553,67 @@ where
         }).ok()
     }
 
-    /// A session started and never handed out: its process
-    /// let go, and a Pane session's screen — open already — told it ended.
-    async fn unstart(
-        &self,
-        mode: SessionMode,
-        id: SessionId,
-        output: PtyOutput,
-        screens: &dyn Screens,
-    ) {
+    /// The machine closed before publishing the row. Preserve cleanup
+    /// uncertainty even if the blocking worker itself fails.
+    async fn unstart(&self, mode: SessionMode, spawned: Spawned, screens: &dyn Screens) -> NotStarted {
         let this = self.clone();
-        let _ = supervised(move || {
-            this.let_go(id, output, NotStarted::Cancelled);
-            Ok(())
-        })
-        .await;
+        let id = spawned.id;
+        let child = spawned.child.clone();
+        let result = supervised(move || {
+            Ok(this.let_go(spawned, NotStarted::Failed("the sessions machine is gone".into())))
+        }).await;
         if mode == SessionMode::Pane {
-            screens.exited(id);
+            screens.release(id);
         }
+        match result {
+            Ok(reason) => reason,
+            Err(_) => self.worker_failed(id, Some(child)).await,
+        }
+    }
+
+    /// A worker failure proves nothing about the child. After it unwinds
+    /// no reader remains. Only a wait on the retained handle can settle it.
+    async fn worker_failed(&self, id: SessionId, child: Option<Arc<PtySession>>) -> NotStarted {
+        let Some(child) = child else { return NotStarted::Unconfirmed(id) };
+        child.force_stop();
+        let waited = supervised(move || child.wait_after_reader().map_err(|e| e.to_string())).await;
+        self.after_wait(id, waited.is_ok(), NotStarted::Failed("the spawn did not finish".into()))
     }
 }
 
 impl<T> SessionMachine<T> {
-    /// A Pane session's screen, opened at its first size before any of its
-    /// output. Refused, the door stops what it started, reaps it and lets it
-    /// go: nothing is registered. A Bytes session has none.
     fn screen(
         &self,
         mode: SessionMode,
-        id: SessionId,
         cols: u16,
         rows: u16,
-        output: PtyOutput,
+        spawned: Spawned,
         screens: &dyn Screens,
-    ) -> Result<(SessionId, PtyOutput), NotStarted> {
+    ) -> Result<Spawned, NotStarted> {
         if mode == SessionMode::Pane {
+            let id = spawned.id;
             let opened = panic::catch_unwind(AssertUnwindSafe(|| screens.open(id, cols, rows)));
             if !matches!(opened, Ok(Ok(()))) {
-                return Err(self.let_go(id, output, NotStarted::NoScreen));
+                let reason = self.let_go(spawned, NotStarted::NoScreen);
+                if opened.is_err() {
+                    screens.release(id);
+                }
+                return Err(reason);
             }
         }
-        Ok((id, output))
+        Ok(spawned)
     }
 
-    /// A process the spawn door started and hands to nobody: stopped, out
-    /// of the table, reaped and let go. Blocks until it is.
-    fn let_go(&self, id: SessionId, output: PtyOutput, reason: NotStarted) -> NotStarted {
-        let session = self.table.get(id);
-        if let Some(session) = &session {
-            session.force_stop();
-        }
-        if output.abandon(self.grace).is_err() && !session.is_some_and(|s| s.wait_after_reader().is_ok()) {
+    /// Stop an unpublished child even if the table has already drained.
+    fn let_go(&self, spawned: Spawned, reason: NotStarted) -> NotStarted {
+        let Spawned { id, child, output } = spawned;
+        child.force_stop();
+        let reaped = output.abandon(self.grace).or_else(|_| child.wait_after_reader());
+        self.after_wait(id, reaped.is_ok(), reason)
+    }
+
+    fn after_wait(&self, id: SessionId, confirmed: bool, reason: NotStarted) -> NotStarted {
+        if !confirmed {
             return NotStarted::Unconfirmed(id);
         }
         self.table.remove(id);

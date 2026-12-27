@@ -958,6 +958,52 @@ async fn while_the_window_is_not_settled_its_program_hears_no_size_and_then_one(
     sessions.stop_and_wait(id).await;
 }
 
+/// Poll the open once so it starts, but never collect its reply. The
+/// program exits first. Dropping the queued reply has to free the terminal
+/// even though the window is still claimed and no stop remains to do.
+#[tokio::test]
+async fn an_unclaimed_open_releases_its_screen_on_a_live_page() {
+    use crate::session_machine::{open, tests::{rig_told, ws}};
+    use std::future::{poll_fn, Future};
+    use std::task::Poll;
+
+    let rig = rig_told(|_| |_, _| {}).await;
+    let (core, _told, _) = recorded(&rig.sessions);
+    let (facts, heard) = sink();
+    core.claim(theme(), TEXT, facts).unwrap();
+    let lifecycle = rig.lifecycle();
+    let cwd = lifecycle.machine().state().borrow().value.world.workspaces[&ws()].cwd.as_str().to_owned();
+    let permit = rig.permit(1).await;
+    let spec = SpawnSpec {
+        service: None,
+        command: Some("/bin/sh".into()),
+        args: vec!["-c".into(), "exit 0".into()],
+        env: vec![],
+        env_defaults: vec![],
+        cwd: Some(cwd),
+        cols: 80,
+        rows: 24,
+        secret: None,
+        mode: SessionMode::Pane,
+    };
+    let mut pending = Box::pin(open(
+        &rig.sessions, &lifecycle, permit, LaunchOwner::Pane { pane: PaneId(1) },
+        spec, |_| true, Arc::new(core.clone()),
+    ));
+    poll_fn(|cx| {
+        assert!(pending.as_mut().poll(cx).is_pending());
+        Poll::Ready(())
+    }).await;
+    let mut states = rig.sessions.machine.state();
+    let exited = states.wait_for(|at| at.value.rows.values().any(|row| row.exit_confirmed()));
+    let id = SessionId(*tokio::time::timeout(WAIT, exited).await.unwrap().unwrap().value.rows.keys().next().unwrap());
+    assert_eq!(core.input(id, enter()), Took::Taken);
+    drop(pending);
+    tokio::task::spawn_blocking(move || hear(&heard, &TerminalFact::Freed { session: id })).await.unwrap();
+    assert_eq!(core.input(id, enter()), Took::NoTerminal);
+    assert_eq!(core.release(id), Released::Nothing);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_release_frees_a_terminal_its_program_left_and_then_nothing() {
     let sessions = SessionMachine::start(STOP_GRACE);

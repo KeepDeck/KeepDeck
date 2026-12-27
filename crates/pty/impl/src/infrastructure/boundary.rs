@@ -111,7 +111,18 @@ impl Boundary {
             Attempt::Cancelled | Attempt::Cancelling => Err(NotStarted::Cancelled),
             Attempt::Exists(_) | Attempt::Registered => Err(NotStarted::AlreadyStarted),
             Attempt::Admitted | Attempt::Preparing => {
-                let session = start().map_err(NotStarted::Failed)?;
+                // A failed worker may already have spawned its child. Keep
+                // the attempt claimed while the owner reconciles its handle,
+                // and never poison the lock needed by a concurrent cancel.
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(start));
+                let session = match result {
+                    Ok(result) => result.map_err(NotStarted::Failed)?,
+                    Err(panic) => {
+                        *state = Attempt::Cancelling;
+                        drop(state);
+                        std::panic::resume_unwind(panic);
+                    }
+                };
                 *state = Attempt::Exists(session);
                 Ok(session)
             }
@@ -215,6 +226,18 @@ mod tests {
             Err(NotStarted::Failed("no such program".into()))
         );
         assert_eq!(boundary.state(AttemptId(3)), Some(Attempt::Admitted));
+    }
+
+    #[test]
+    fn a_worker_unwinding_inside_the_boundary_keeps_the_attempt_claimed() {
+        let boundary = Boundary::default();
+        let attempt = AttemptId(8);
+        let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            boundary.cross(attempt, || panic!("worker lost after spawn"))
+        }));
+        assert!(failed.is_err());
+        assert_eq!(boundary.cancel(&[attempt]), [attempt]);
+        assert_eq!(boundary.check(attempt), Err(NotStarted::Cancelled));
     }
 
     #[test]

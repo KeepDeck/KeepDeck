@@ -14,6 +14,9 @@ pub trait Screens: Send + Sync {
     fn output(&self, session: SessionId, bytes: Vec<u8>);
     /// The program ended, after all its output.
     fn exited(&self, session: SessionId);
+    /// The caller never received this terminal. Free its resources even
+    /// if its page is still active and would normally keep the history.
+    fn release(&self, _session: SessionId) {}
 }
 
 /// No screen to open: a Pane session needs one, and there is none yet.
