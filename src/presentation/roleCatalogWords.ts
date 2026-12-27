@@ -57,7 +57,7 @@ function labelIdWords(problem: IdProblem): string {
     case "tooLong":
       return `The id made from the label is too long. ${NEW_ROLE_LABEL_HINT}`;
     case "numberedTail":
-      return "The id made from the label cannot end in a hyphen followed by digits. Use Reviewer2 instead of Reviewer 2.";
+      return "KeepDeck reserves a hyphen followed by digits at the end of an id for numbered team members. Try a label like Reviewer2 instead of Reviewer 2.";
     case "reserved":
       return "that label makes a name the deck reads as something other than a role";
   }
