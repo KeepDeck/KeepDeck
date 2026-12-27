@@ -1,3 +1,4 @@
+import { sameCommand } from "../lifecycleSnapshot";
 import { seatOf } from "../../domain/mail";
 import { matchesPlannedRole } from "../spawnSpecs/role";
 import { findTeam, findWorkspace, teamActsOf, type AgentLifecycle, type Pane, type TeamActFacts, type TeamActs, type Workspace } from "../../domain/deck";
@@ -12,6 +13,7 @@ import {
   askedPlanOf,
   buildStartPlan,
   dropPaneSpawnSpec,
+  deliverContinuation,
   markPaneResumeOrigin,
   paneSpawnFacts,
   peekPaneSpawnSpec,
@@ -197,6 +199,7 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
       return built;
     },
     planOf: askedPlanOf,
+    deliverContinuation,
     claimed: () => firstSize.claimed(),
     measure(workspace, pane) {
       const at = paneAt(workspace, pane);
@@ -237,11 +240,13 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
     return reply.kind === "answered" && reply.answer.kind === "exitObserved" && reply.answer.action === "handled";
   }
   const runState = createPaneRunState({
+    due: (id) => machine.due(id),
     buildResume: continuations.buildResume,
     buildFork: continuations.buildFork,
     // A pane's plan, and what its process bound, end together: the
     // machine retires both before each stop.
-    dropPlan(pane) {
+    dropPlan(pane, expectedPlan) {
+      if (expectedPlan && !sameCommand(askedPlanOf(pane)?.command ?? null, expectedPlan)) return;
       dropPaneSpawnSpec(pane);
       deps.lifecycle.retire(pane);
     },

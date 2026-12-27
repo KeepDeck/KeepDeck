@@ -59,6 +59,7 @@ export interface StartStepPorts {
   /** The plan the machine asked for, as the pane's plan was built — by
    * whichever command built it — while it stands. */
   planOf(pane: string): AskedPlan | null;
+  deliverContinuation(pane: string, plan: CommandId, command: CommandId, cwd: string, stands: () => boolean): Promise<void>;
   /** Settles once this page life's terminals are claimed: a session opened
    * before has no screen for good. */
   claimed(): Promise<void>;
@@ -157,7 +158,7 @@ export function createStartSteps(ports: StartStepPorts): StartSteps {
    * measured from what `epoch` names. A size known before the permit waits
    * for this page life's terminals too — a session opened before they are
    * claimed has no screen for good — and is checked again after. */
-  async function measure(id: CommandId, target: StartTarget, before: boolean, epoch: number): Promise<Outcome> {
+  async function measure(id: CommandId, target: StartTarget, plan: CommandId, before: boolean, epoch: number): Promise<Outcome> {
     const measured = (result: MeasureResult) => held(id, target, epoch) ?? start({ kind: "measured", result });
     let answer: TileAnswer;
     try {
@@ -173,6 +174,10 @@ export function createStartSteps(ports: StartStepPorts): StartSteps {
       if (stale) return stale;
       try {
         await ports.claimed();
+        const cwd = ports.facts.localCwd(target.pane);
+        if (cwd !== null && !held(id, target, epoch)) {
+          await ports.deliverContinuation(target.pane, plan, id, cwd, () => held(id, target) === null);
+        }
       } catch {
         return measured({ kind: "fault", code: "claimed", epoch });
       }
@@ -234,7 +239,7 @@ export function createStartSteps(ports: StartStepPorts): StartSteps {
         case "preparePlan":
           return waits(id, cmd.target, () => preparePlan(id, cmd));
         case "measure":
-          return waits(id, cmd.target, () => measure(id, cmd.target, cmd.pass.kind === "before", cmd.epoch), cmd.epoch);
+          return waits(id, cmd.target, () => measure(id, cmd.target, cmd.plan, cmd.pass.kind === "before", cmd.epoch), cmd.epoch);
         case "openPane":
           return Promise.resolve(openPane(id, cmd));
         case "readRegistry":

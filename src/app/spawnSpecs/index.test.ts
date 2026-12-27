@@ -17,6 +17,7 @@ import {
   buildForkSpec,
   buildResumeSpec,
   dropPaneSpawnSpec,
+  deliverContinuation,
   markPaneResumeOrigin,
   peekPaneSpawnSpec,
   buildStartPlan,
@@ -407,6 +408,8 @@ describe("the plan builders — live pane, resume, fork", () => {
       },
     };
     await buildResumeSpec(plugins, "claude", facts, ctx, "old-id", "manual", false, { op: 13, index: 0 });
+    expect(standsAtPlanting).toBeNull();
+    await deliverContinuation("pane-11", { op: 13, index: 0 }, { op: 14, index: 0 }, "/repo", () => true);
     expect(standsAtPlanting).toBe(false);
     expect(askedPlanOf("pane-11")).toBeNull();
   });

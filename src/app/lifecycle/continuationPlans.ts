@@ -56,8 +56,8 @@ export interface ContinuationPlans {
   expect(workspace: string, source: SessionKey, facts: ContinuationFacts): void;
   /** `draft`: the member the command's own ask carried. */
   /** `plan`: the machine's command the plan is built for. */
-  buildResume(args: { workspace: string; pane: string; source: SessionKey; draft: unknown; plan: CommandId }): Promise<Built<null>>;
-  buildFork(args: { workspace: string; pane: string; source: SessionKey; cwd: string; draft: unknown; plan: CommandId; preparation?: ForkScope }): Promise<Built<DeclaredDiscard>>;
+  buildResume(args: { workspace: string; pane: string; source: SessionKey; draft: unknown; plan: CommandId; stands?: () => boolean }): Promise<Built<null>>;
+  buildFork(args: { workspace: string; pane: string; source: SessionKey; cwd: string; draft: unknown; plan: CommandId; stands?: () => boolean; preparation?: ForkScope }): Promise<Built<DeclaredDiscard>>;
 }
 
 const keyOf = (workspace: string, source: SessionKey) => `${workspace}\u0000${source.agent}\u0000${source.session}`;
@@ -102,7 +102,7 @@ export function createContinuationPlans(deps: ContinuationPlansDeps): Continuati
         ...(transcriptPath !== undefined && { transcriptPath }),
       });
     },
-    async buildResume({ workspace, pane, source, draft, plan }) {
+    async buildResume({ workspace, pane, source, draft, plan, stands }) {
       const inputs = inputsOf(workspace, source, draft);
       if ("kind" in inputs) return { kind: "refused", why: inputs };
       const { facts, yolo } = inputs;
@@ -125,11 +125,12 @@ export function createContinuationPlans(deps: ContinuationPlansDeps): Continuati
         "manual",
         false,
         plan,
+        stands,
       );
       if (!built) throw new Error("the agent could not prepare a resume plan");
       return { kind: "built", value: null };
     },
-    async buildFork({ workspace, pane, source, cwd, draft, plan, preparation }) {
+    async buildFork({ workspace, pane, source, cwd, draft, plan, stands, preparation }) {
       const inputs = inputsOf(workspace, source, draft);
       if ("kind" in inputs) return { kind: "refused", why: inputs };
       const { facts, yolo } = inputs;
@@ -149,6 +150,7 @@ export function createContinuationPlans(deps: ContinuationPlansDeps): Continuati
         context(),
         { sessionId: source.session, sourceCwd: facts.cwd, ...(preparation && { preparation }), ...(facts.transcriptPath !== undefined && { transcriptPath: facts.transcriptPath }) },
         plan,
+        stands,
       );
       return { kind: "built", value: discard };
     },

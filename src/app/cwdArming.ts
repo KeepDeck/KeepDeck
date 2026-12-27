@@ -33,17 +33,18 @@ function noLease(reply: Reply): string {
 }
 
 export function createCwdArming(deps: CwdArmingDeps): CwdArmAsk {
-  return async (agentId, request, stands) => {
+  return async (agentId, request, stands, command) => {
+    if (!command || !stands?.()) return;
     const reply = await deps.lease({ kind: "arm", workspace: request.workspaceId, dir: request.cwd });
     let refused: { path: string; reason: string }[];
     if (reply.kind === "answered" && reply.answer.kind === "leased") {
       const permit = reply.answer.permit;
-      if (stands && !stands()) {
+      if (!stands()) {
         void deps.release(permit).catch(() => {});
         return;
       }
       try {
-        refused = (await deps.worktrees.armCwd(request)).refused;
+        refused = (await deps.worktrees.armCwd(request, permit, command)).refused;
       } finally {
         void deps.release(permit).catch(() => {});
       }
@@ -51,6 +52,7 @@ export function createCwdArming(deps: CwdArmingDeps): CwdArmAsk {
       const reason = noLease(reply);
       refused = request.arms.map(({ path }) => ({ path, reason }));
     }
+    if (!stands()) return;
     for (const { path, reason } of refused) {
       log.warn("web:arming", `${agentId}: ${request.cwd}/${path} not planted: ${reason}`);
     }

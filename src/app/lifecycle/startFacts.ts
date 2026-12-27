@@ -93,6 +93,7 @@ export interface StartFactsPort {
   /** What the pane's first size is measured from, as the newest set shows
    * it; none for a pane it does not show. */
   sizeEpoch(pane: string): number | null;
+  localCwd(pane: string): string | null;
 }
 
 /** A start step's answer when it is not to go on — stale, as of the newest
@@ -245,6 +246,10 @@ export function createStartFacts(sources: StartFactsSources): StartFactsOwner {
     names(target) {
       const pane = current().panes[target.pane];
       return pane !== undefined && pane.workspace === target.workspace && pane.instance === target.instance && pane.input === target.input;
+    },
+    localCwd(pane) {
+      const fact = current().panes[pane];
+      return fact && !fact.remote ? fact.cwd : null;
     },
     sizeEpoch: (pane) => current().panes[pane]?.sizeEpoch ?? null,
     clearing(pane, conversation) {

@@ -3,6 +3,7 @@ import type { Reply } from "../ipc/generated/lifecycle/Reply";
 import { refusalText } from "../presentation/lifecycleWords";
 import { createCwdArming } from "./cwdArming";
 
+const COMMAND = { op: 3, index: 0 };
 const REQUEST = {
   pluginId: "p",
   workspaceId: "ws-a",
@@ -35,16 +36,17 @@ function rig(reply: Reply) {
 describe("createCwdArming", () => {
   it("plants only under the folder's arm lease, and lets the lease go once it is done", async () => {
     const r = rig({ kind: "answered", answer: { kind: "leased", permit: 5 } });
-    await r.arm("agent-a", REQUEST);
+    await r.arm("agent-a", REQUEST, () => true, COMMAND);
     expect(r.deps.lease).toHaveBeenCalledWith({ kind: "arm", workspace: "ws-a", dir: "/wt/a" });
     expect(r.order).toEqual(["lease", "arm", "release"]);
+    expect(r.deps.worktrees.armCwd).toHaveBeenCalledWith(REQUEST, 5, COMMAND);
     expect(r.deps.release).toHaveBeenCalledWith(5);
     expect(r.deps.refusals.record).toHaveBeenCalledWith("agent-a", "/wt/a", []);
   });
 
   it("plants nothing in a folder the machine will not lease, and says why for every path", async () => {
     const r = rig({ kind: "answered", answer: { kind: "refused", refusal: { kind: "targetLeaving" } } });
-    await r.arm("agent-a", REQUEST);
+    await r.arm("agent-a", REQUEST, () => true, COMMAND);
     expect(r.deps.worktrees.armCwd).not.toHaveBeenCalled();
     expect(r.deps.release).not.toHaveBeenCalled();
     expect(r.deps.refusals.record).toHaveBeenCalledWith("agent-a", "/wt/a", [
@@ -60,7 +62,7 @@ describe("createCwdArming", () => {
       stands = false;
       return { kind: "answered", answer: { kind: "leased", permit: 7 } };
     });
-    await r.arm("agent-a", REQUEST, () => stands);
+    await r.arm("agent-a", REQUEST, () => stands, COMMAND);
     expect(r.order).toEqual(["lease", "release"]);
     expect(r.deps.worktrees.armCwd).not.toHaveBeenCalled();
     expect(r.deps.refusals.record).not.toHaveBeenCalled();
@@ -69,7 +71,7 @@ describe("createCwdArming", () => {
   it("lets the lease go even when the planting throws", async () => {
     const r = rig({ kind: "answered", answer: { kind: "leased", permit: 6 } });
     r.deps.worktrees.armCwd.mockRejectedValueOnce(new Error("disk"));
-    await expect(r.arm("agent-a", REQUEST)).rejects.toThrow("disk");
+    await expect(r.arm("agent-a", REQUEST, () => true, COMMAND)).rejects.toThrow("disk");
     expect(r.deps.release).toHaveBeenCalledWith(6);
   });
 });

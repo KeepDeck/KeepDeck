@@ -36,6 +36,7 @@ export {
   bindPaneSpawnSpecSession,
   buildAndCache,
   dropPaneSpawnSpec,
+  deliverContinuation,
   hasPaneSpawnSpec,
   isPaneSpawnSpecPending,
   markPaneResumeOrigin,
@@ -100,6 +101,7 @@ export async function buildResumeSpec(
   origin: ResumeOrigin,
   retry = false,
   plan?: CommandId,
+  stands?: () => boolean,
 ): Promise<boolean> {
   const agent = findAgent(plugins, agentType);
   if (!agent) return false; // unavailable — the card keeps the pane idle
@@ -119,7 +121,7 @@ export async function buildResumeSpec(
         origin,
         retry,
       }),
-    plan && { command: plan, cwd: facts.cwd },
+    plan && { command: plan, cwd: facts.cwd, continued: true, ...(stands && { stands }) },
   );
 }
 
@@ -173,6 +175,7 @@ export async function buildForkSpec(
   ctx: SpawnPlanContext,
   fork: Pick<ForkPlanInput, "sessionId" | "sourceCwd" | "transcriptPath"> & { preparation?: ForkScope },
   plan?: CommandId,
+  stands?: () => boolean,
 ): Promise<DeclaredDiscard> {
   const agent = findAgent(plugins, agentType);
   if (!agent) throw new Error(`no installed plugin provides ${agentType}`);
@@ -187,7 +190,7 @@ export async function buildForkSpec(
     const built = await buildPlan(plugins, agent, facts, ctx, { kind: "fork", ...fork });
     if (built.discard) declared = built.discard;
     return built;
-  }, plan && { command: plan, cwd: facts.cwd });
+  }, plan && { command: plan, cwd: facts.cwd, continued: true, ...(stands && { stands }) });
   return declared;
 }
 

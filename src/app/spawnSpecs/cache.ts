@@ -7,6 +7,7 @@
  * generation per pane is what makes invalidation real (dropping a spec while
  * its build is in flight must make that build land nowhere).
  */
+import { sameCommand } from "../lifecycleSnapshot";
 import type { ResumeOrigin } from "../../domain/agents";
 import type { CommandId } from "../../ipc/generated/lifecycle/CommandId";
 import type { BuiltPlan } from "./plan";
@@ -52,11 +53,27 @@ export interface AskedPlan {
  * build that says nothing of it is taken back only by a drop. */
 export interface AskedBuild extends AskedPlan {
   stands?(): boolean;
+  /** A continuation has no seat yet. Its landing owns the write. */
+  continued?: boolean;
 }
 
 /** The plan each pane's was built as, when the machine asked for it. It
  * goes with the plan — replaced, dropped, or about to be by a later build. */
 const askedPlans = new Map<string, AskedPlan>();
+const deliveries = new WeakMap<AskedPlan, BuiltPlan["deliver"]>();
+
+/** A continued conversation may land away from its recorded folder.
+ * Only the measure of the installed plan can deliver it there. */
+export async function deliverContinuation(pane: string, plan: CommandId, command: CommandId, cwd: string, stands: () => boolean): Promise<void> {
+  const installed = askedPlans.get(pane);
+  if (!installed || !sameCommand(installed.command, plan)) return;
+  const deliver = deliveries.get(installed);
+  if (!deliver) return;
+  const current = () => askedPlans.get(pane) === installed && stands();
+  if (!current()) return;
+  await deliver(current, command, cwd).catch(() => {});
+  if (current()) deliveries.delete(installed);
+}
 
 /**
  * Who to tell when the answer to "what does this pane run" changes.
@@ -130,13 +147,16 @@ export async function buildAndCache(
     // rather than trusted: the contract says it never rejects, but a rejection
     // reaching the catch below would leave this pane cached and its build
     // failed at once.
-    await built.deliver(() => ours() && stands()).catch(() => {});
+    if (!asked?.continued) await built.deliver(() => ours() && stands(), asked?.command).catch(() => {});
     if (asked && ours()) {
       // Named by the machine's command only once delivered, and only while
       // nothing overtook it on the way; taken back on the way, the plan
       // goes again — this build's own, and nothing a later one installed.
-      if (stands()) askedPlans.set(paneId, { command: asked.command, cwd: asked.cwd });
-      else specs.delete(paneId);
+      if (stands()) {
+        const installed = { command: asked.command, cwd: asked.cwd };
+        if (asked.continued) deliveries.set(installed, built.deliver);
+        askedPlans.set(paneId, installed);
+      } else specs.delete(paneId);
     }
     notifySpecs();
     return true;

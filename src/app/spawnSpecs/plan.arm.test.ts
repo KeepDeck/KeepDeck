@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { AgentContribution, CwdArm, SpawnArmOutput } from "@keepdeck/plugin-api";
-import { buildForkSpec, buildResumeSpec, buildStartPlan, dropPaneSpawnSpec, paneSpawnFacts } from ".";
+import { buildForkSpec, buildResumeSpec, buildStartPlan, deliverContinuation, dropPaneSpawnSpec, paneSpawnFacts } from ".";
 import {
   adopting,
   armCwd,
@@ -64,6 +64,22 @@ describe("cwd plantings through the plan", () => {
     dropPaneSpawnSpec("pane-9");
     await buildForkSpec(plugins, "claude", facts, ctx, { sessionId: "src", sourceCwd: "/elsewhere" });
     expect(armState.calls.map(([, request]) => request.arms)).toEqual([planted, planted]);
+  });
+
+  it.each(["resume", "fork"])("delivers a prepared %s only to the landing for its own plan", async (mode) => {
+    const seen: string[] = [];
+    h.register(arming({ "arm.plan": (input) => { seen.push(input.cwd); } }));
+    const plan = { op: 4, index: 1 };
+    const measure = { op: 9, index: 0 };
+    if (mode === "resume") await buildResumeSpec(plugins, "claude", facts, ctx, "old-id", "manual", false, plan);
+    else await buildForkSpec(plugins, "claude", facts, ctx, { sessionId: "src", sourceCwd: "/old" }, plan);
+    await deliverContinuation("pane-9", measure, measure, "/other", () => true);
+    await deliverContinuation("pane-9", plan, measure, "/closed", () => false);
+    expect(seen).toEqual([]);
+    await deliverContinuation("pane-9", plan, measure, "/landing", () => true);
+    await deliverContinuation("pane-9", plan, measure, "/landing", () => true);
+    expect(seen).toEqual(["/landing"]);
+    expect(armState.calls.map(([, request]) => request.cwd)).toEqual(["/landing"]);
   });
 
   it("plants for the bare launch a throwing spawn.plan degrades to", async () => {
