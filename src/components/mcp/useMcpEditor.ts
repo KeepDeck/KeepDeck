@@ -28,6 +28,14 @@ export interface McpEditorDeps {
   canClose: boolean;
 }
 
+/** Every field in the MCP form is a string and both forms have the same keys. */
+function sameFields<T extends McpForm>(current: T, saved: T): boolean {
+  for (const key in current) {
+    if (current[key] !== saved[key]) return false;
+  }
+  return true;
+}
+
 export function useMcpEditor({ activeWs, onClose, canClose }: McpEditorDeps) {
   const { servers, ...state } = useMcpLibrary(true);
   const tier = useBundledMcp();
@@ -52,7 +60,7 @@ export function useMcpEditor({ activeWs, onClose, canClose }: McpEditorDeps) {
     emptyForm: EMPTY_MCP_FORM,
     formOf: formOfRow,
     draftOf: draftOfForm,
-    sameForm: (a, b) => (Object.keys(a) as (keyof McpForm)[]).every((key) => a[key] === b[key]),
+    sameForm: sameFields,
     afterSave: (form) => formOfDraft(draftOfForm(form)),
     rowAt: mcpRowAt,
     // The bundled tier is read-only: its rows open the view panel.
