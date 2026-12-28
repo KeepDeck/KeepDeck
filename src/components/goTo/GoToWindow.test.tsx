@@ -105,10 +105,10 @@ describe("GoToWindow", () => {
     const button = [...document.querySelectorAll("button")].find((item) => (item.querySelector(".palette__name") ?? item).textContent === name);
     present(button, name).click();
   });
-  const board = (rig: ReturnType<typeof boardRig>, workspaces = teamedWorkspaces()) => {
+  const board = (rig: ReturnType<typeof boardRig>, workspaces = teamedWorkspaces(), teamOpen?: string) => {
     tasks = rig.access;
     rig.publish(shownAt(4, 27));
-    store = createDeckStore(deckState({ workspaces, activeId: "ws-1" }));
+    store = createDeckStore(deckState({ workspaces, activeId: "ws-1", viewByWs: teamOpen ? { "ws-1": { teamOpen } } : {} }));
     draw();
     cmdK();
   };
@@ -303,10 +303,63 @@ describe("GoToWindow", () => {
     expect(document.body.textContent).not.toContain("Previous tasks");
   });
 
+  it("keeps the title separate from the destination search and sends only the confirmed assignment", async () => {
+    const rig = boardRig({ intent: async () => ({ kind: "not-sent" }) });
+    board(rig, teamedWorkspaces(), "team-2");
+    key("Tab");
+    const names = () => [...document.querySelectorAll(".palette__name")].map((item) => item.textContent);
+    expect(names().filter((name) => name === "New task…")).toHaveLength(1);
+    type("Fix [CI]");
+    click("New task “Fix [CI]”…");
+    expect([field()?.value, active()]).toEqual(["", "web"]);
+    expect(names()[1]).toBe("No team");
+    type("api");
+    key("Tab");
+    type("web");
+    key("Tab");
+    expect([field()?.value, active()]).toEqual(["api", "api"]);
+    key("Enter");
+    expect(field()?.value).toBe("Fix [CI]");
+    type("Fix [CI] today");
+    key("Escape");
+    expect([field()?.value, active()]).toEqual(["api", "api"]);
+    key("Enter", { metaKey: true });
+    expect(field()?.value).toBe("Fix [CI] today");
+    click("New task “Fix [CI] today”…");
+    click("No team");
+    expect(field()?.value).toBe("Fix [CI] today");
+    expect(rig.intents).toEqual([]);
+    key("Enter");
+    await act(async () => {});
+    expect(rig.intents).toEqual([expect.objectContaining({
+      kind: "create", task: expect.objectContaining({ title: "Fix [CI] today", assignment: "none" }),
+    })]);
+  });
+
+  it("keeps the agent as assignee and refuses to retry on a replacement board", async () => {
+    const rig = boardRig({ intent: async () => ({ kind: "not-sent" }) });
+    board(rig);
+    type("impl-1");
+    key("Enter", { metaKey: true });
+    click("New task…");
+    expect(field()?.placeholder).toBe("Task title…");
+    type("Check the roster");
+    key("Enter");
+    await act(async () => {});
+    expect(rig.intents).toEqual([expect.objectContaining({
+      kind: "create", task: expect.objectContaining({ teamId: "team-1", assignee: "impl-1" }),
+    })]);
+    act(() => rig.publish({ kind: "board", ws: "ws-1", life: 5, version: 1, stage: { kind: "ready", board: heldAt(4, 27).snapshot } }));
+    key("Enter");
+    await act(async () => {});
+    expect(rig.intents).toHaveLength(1);
+  });
+
   it("preserves a parked title when a separate scoped search starts a different task", () => {
     board(boardRig());
     key("Tab");
     click("New task…");
+    click("api");
     type("Draft 1");
     key("Tab");
     type("web");
@@ -330,6 +383,7 @@ describe("GoToWindow", () => {
     board(boardRig());
     key("Tab");
     click("New task…");
+    click("api");
     type("Keep this draft");
     key("Tab");
     type("web");
@@ -363,6 +417,7 @@ describe("GoToWindow", () => {
     board(rig);
     key("Tab");
     click("New task…");
+    click("api");
     type("Check [C++]");
     key("Enter");
     key("Enter");
@@ -388,6 +443,7 @@ describe("GoToWindow", () => {
     board(rig);
     key("Tab");
     click("New task…");
+    click("api");
     type("Draft for web");
     key("Tab");
     type("web");
@@ -400,6 +456,7 @@ describe("GoToWindow", () => {
     if (action === "create") {
       key("Enter");
       await act(async () => {});
+      expect(document.querySelector(".palette__scope")?.textContent).toContain(" · web");
       expect(rig.intents).toEqual([expect.objectContaining({
         kind: "create", task: expect.objectContaining({ title: "Draft for web", teamId: "team-2" }),
       })]);

@@ -1,3 +1,4 @@
+import type { TeamChoice } from "../tasks/teamOnScreen";
 import type { GoToFacts } from "../goTo/goToView";
 import type { Workspace } from "../../domain/deck";
 import type { RowSection } from "../rowSearch";
@@ -30,7 +31,11 @@ export interface PaletteContext {
   answer: TextAnswer | null;
   recent: readonly string[];
   managed?: { uid: string; acts: PaletteView; card: TaskDetailView } | null;
-  tracker?: (text: string, answer: TextAnswer | null) => SpotlightView;
+  tracker?: {
+    choice: TeamChoice;
+    stageTeam: string | null;
+    viewOf(text: string, answer: TextAnswer | null): SpotlightView;
+  };
 }
 
 export interface PageView {

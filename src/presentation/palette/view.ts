@@ -6,7 +6,7 @@ import { goToActions, navigationRows, teamStep } from "./goTo";
 import { group, option, unavailable, type PageView, type PaletteContext } from "./rows";
 import type { Mode } from "./session";
 import type { Shortcut } from "./shortcuts";
-import { taskRows, taskStep } from "./taskRows";
+import { destinationRows, taskRows, taskStep } from "./taskRows";
 
 interface Section {
   rows(ctx: PaletteContext, now: number): PageView;
@@ -37,6 +37,7 @@ function currentView(ctx: PaletteContext, typed: TypedLabel, now: number): PageV
   switch (page.kind) {
     case "root": return sections[mode].rows(ctx, now);
     case "members": return navigationRows(ctx, now);
+    case "destination": return destinationRows(ctx);
     case "tasks": return ctx.workspace ? taskRows(ctx, now) : unavailable();
     case "task":
     case "preview":

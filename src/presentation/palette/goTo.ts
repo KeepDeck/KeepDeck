@@ -1,4 +1,4 @@
-import { findTeam, findTeamByName, membersOf, visibleWorkspaces } from "../../domain/deck";
+import { findTeam, findTeamByName, membersOf, teamsOf, visibleWorkspaces } from "../../domain/deck";
 import { anyDestinationMatches, goToView, teamVisible, type GoToRow } from "../goTo/goToView";
 import { matching, type RowSection } from "../rowSearch";
 import { group, option, step, unavailable, type PageView, type PaletteContext, type Row } from "./rows";
@@ -6,7 +6,8 @@ import type { Scope } from "./session";
 import type { Shortcut } from "./shortcuts";
 import { teamResumeOffer } from "../resumeWords";
 import { TEAM_MENU_WORDS } from "../teamMenuView";
-import { NO_TEAM } from "../tasks/teamOnScreen";
+import { teamNameIn } from "../tasks/words";
+import { assignmentOf, NO_TEAM } from "../tasks/teamOnScreen";
 import { inScope, taskRows } from "./taskRows";
 
 export function goToActions(onlyRunning: boolean, toggle: () => void): Shortcut[] {
@@ -101,8 +102,13 @@ export function teamStep(ctx: PaletteContext): PageView {
     return { placeholder: "New team name…", crumbs, sections: [group("Rename team", [{ ...row, refusal }])] };
   }
   if (page.kind === "create") {
+    if (page.life !== ctx.life) return unavailable();
     const item = option(q ? "Create “" + q + "”" : "New task…", { kind: "create", scope }, scope.role);
-    return { placeholder: "Task title…", crumbs, sections: [group(team.id === NO_TEAM.id ? team.name : "Create in " + team.name, [{ ...item, makes: true, busy: !board || !q }])] };
+    const target = teamNameIn(teamsOf(workspace), assignmentOf(team.id));
+    return {
+      placeholder: "Task title…", crumbs: [scope.role ? target + " · " + scope.role : target],
+      sections: [group(team.id === NO_TEAM.id ? target : "Create in " + target, [{ ...item, makes: true, busy: !board || !q }])],
+    };
   }
   const own = Object.values(board?.tasks ?? {}).filter((task) => task.head.teamId === team.id);
   if (page.kind === "assign" && agent) {
@@ -116,7 +122,7 @@ export function teamStep(ctx: PaletteContext): PageView {
   const rows = [
     agent ? option("Go to agent", { kind: "navigate", place: { kind: "agent", wsId, paneId: agent.id } }, team.name)
       : option("Go to team", { kind: "navigate", place: { kind: "team", wsId, teamId: team.id } }, team.name),
-    option("New task…", step({ kind: "create", scope }), name),
+    { ...option("New task…", step({ kind: "create", scope, life: ctx.life }), name), busy: !board },
     option("Show tasks", step({ kind: "tasks", scope }), board ? String(own.filter((task) => inScope(task, scope)).length) : undefined),
   ];
   if (agent) rows.push(option("Assign task…", step({ kind: "assign", scope })));

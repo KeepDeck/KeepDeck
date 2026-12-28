@@ -17,7 +17,7 @@ import { PERSON, refusalWords } from "./refusalWords";
 import { progressOf, statusRing } from "./taskRowView";
 import { countsLine } from "./teamCardTasksLine";
 import { EVERY_TEAM, EVERY_TEAM_LABEL, choiceKey, countsOf, teamKey, NO_TEAM, teamFacts, teamsShown, type ShownTeam, type TeamChoice } from "./teamOnScreen";
-import { FIELD_WORDS, LOADING, NOT_READ, NO_PARENT_CHOICE, POOL_LABEL, POOL_PICK, STATUS_LABEL, shownName, teamNameIn } from "./words";
+import { FIELD_WORDS, LOADING, NOT_READ, NO_PARENT_CHOICE, POOL_LABEL, POOL_PICK, STATUS_LABEL, shownName, teamNameIn, teamNamesIn } from "./words";
 
 /** What is picked for a task on the board and for one still in the form:
  * the task it is under, who does it, its labels, the tasks it waits on and
@@ -84,6 +84,7 @@ const WORDS = {
   noLabel: (text: string) => (text === "" ? "No label yet — type one to create it" : `No label matches “${text}”`),
   boardOf: "Show the board of…",
   newTaskOn: "Put the new task on…",
+  currentTeam: "Current team",
   transfer: "Change team",
   transferTo: (id: string) => `Choose a team for ${id}…`,
   otherTeams: "Assignment",
@@ -423,20 +424,22 @@ export function teamPick(workspace: string, current: TeamChoice, teams: readonly
   };
 }
 
-/** Destinations for a new task in the project, in deck order. */
-export function newTaskTeams(teams: readonly ShownTeam[]): ShownTeam[] {
-  return [...teams, NO_TEAM];
-}
-
-/** The team of `workspace` a new task is put on, where the list shows them
- * all. */
-export function newTaskTeamPick(workspace: string, teams: readonly ShownTeam[], board: HeldBoard | null): PaletteView {
+/** Only a team still in the workspace goes ahead of the unassigned option. */
+export function newTaskTeamPick(workspace: string, teams: readonly ShownTeam[], board: HeldBoard | null, currentTeamId?: string | null): PaletteView {
+  const nameOf = teamNamesIn(teams);
+  const named = teams.map(({ id }) => ({ id, name: nameOf(id) }));
+  const items = teamRows([NO_TEAM, ...named], board);
+  const current = items.findIndex((row) => row.value === currentTeamId);
+  if (current > 0) {
+    const [row] = items.splice(current, 1);
+    items.unshift({ ...row, aside: WORDS.currentTeam });
+  }
   return {
     label: FIELD_WORDS.team,
     placeholder: WORDS.newTaskOn,
     empty: WORDS.noTeam,
     read: true,
-    sections: [{ title: workspace, items: teamRows(newTaskTeams(teams), board) }],
+    sections: [{ title: workspace, items }],
     several: false,
   };
 }

@@ -757,7 +757,7 @@ export function useBoardDialog(
     /** The choice of whose board is shown, while it is open. */
     teamPick: choosingTeam && workspace && choice !== null ? teamPick(workspace.name, choice, teams, held) : null,
     /** The choice of the team a new task goes to, while it is open. */
-    newTaskTeamPick: newTaskBegun && workspace ? newTaskTeamPick(workspace.name, teams, held) : null,
+    newTaskTeamPick: newTaskBegun && workspace ? newTaskTeamPick(workspace.name, teamsOf(workspace), held, openedOn.stageTeam) : null,
     pickNewTaskTeam: (id: string) => {
       if (newTaskBegun && (id === NO_TEAM.id || teamIds.includes(id))) composeOn(id, newTaskBegun);
     },
@@ -768,6 +768,8 @@ export function useBoardDialog(
       opensOn !== null && held && choice !== null && workspaceId !== null
         ? {
             workspaceId,
+            stageTeam: openedOn.stageTeam,
+            choice,
             managed,
             opensOn,
             startsOn: managed?.back.row ?? spotlightRow(screen),
