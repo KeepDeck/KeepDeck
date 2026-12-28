@@ -288,7 +288,7 @@ export function createStartFacts(sources: StartFactsSources): StartFactsOwner {
 }
 
 export interface StartFactsSenderDeps {
-  facts: Pick<StartFactsOwner, "current">;
+  facts: Pick<StartFactsOwner, "seq" | "current">;
   /** Hand the machine a set. */
   send(facts: StartFacts): Promise<void>;
   /** The number of the set the machine took, as its newest snapshot says;
@@ -320,8 +320,7 @@ export function createStartFactsSender(deps: StartFactsSenderDeps): StartFactsSe
   let queued = false;
   let disposed = false;
 
-  function send(waitMs: number): void {
-    const facts = deps.facts.current();
+  function send(facts: StartFacts, waitMs: number): void {
     const sent: { seq: number; timer: ReturnType<typeof setTimeout> | null } = { seq: facts.seq, timer: null };
     out = sent;
     flying = true;
@@ -354,7 +353,9 @@ export function createStartFactsSender(deps: StartFactsSenderDeps): StartFactsSe
       out = null;
     }
     if (out || flying) return;
-    if (deps.facts.current().seq > taken) send(waitMs);
+    // A snapshot can just acknowledge an earlier send. Reading seq
+    // doesn't materialize a new wire payload when nothing moved.
+    if (deps.facts.seq() > taken) send(deps.facts.current(), waitMs);
   }
 
   // Changes close together make one set.

@@ -293,8 +293,9 @@ describe("sending the start facts", () => {
       sent.push(facts.seq);
       return Promise.resolve();
     });
+    const current = vi.fn((): StartFacts => ({ seq: made.seq, deckRev: 0, active: null, catalogReady: true, contextReady: true, panes: {} }));
     const handle = createStartFactsSender({
-      facts: { current: (): StartFacts => ({ seq: made.seq, deckRev: 0, active: null, catalogReady: true, contextReady: true, panes: {} }) },
+      facts: { seq: () => made.seq, current },
       send,
       taken: () => machine.taken,
       subscribe(listener) {
@@ -309,7 +310,7 @@ describe("sending the start facts", () => {
       for (const listener of [...listeners]) listener();
       await vi.advanceTimersByTimeAsync(0);
     };
-    return { made, machine, sent, send, handle, moved, listeners };
+    return { made, machine, sent, send, handle, moved, listeners, current };
   }
 
   it("sends nothing while the machine holds no facts of the page: the handshake brings the first set", async () => {
@@ -321,7 +322,7 @@ describe("sending the start facts", () => {
   });
 
   it("sends the newest set one at a time, and the next only once the machine took the last or the wait ran out", async () => {
-    const { made, machine, sent, moved } = sender(1);
+    const { made, machine, sent, moved, current } = sender(1);
     expect(sent).toEqual([]);
     made.seq = 2;
     await moved();
@@ -340,6 +341,7 @@ describe("sending the start facts", () => {
     await moved();
     await vi.advanceTimersByTimeAsync(10_000);
     expect(sent).toEqual([2, 4]);
+    expect(current).toHaveBeenCalledTimes(2);
   });
 
   it("sends nothing while the last set is on its way, and the newest once it landed", async () => {
