@@ -171,8 +171,18 @@ pub fn branch_created_at(repo: &Path, branch: &str) -> Result<Option<String>, Gi
 /// or not a commit sits behind it, and exits 1, silently, when HEAD is
 /// detached.
 pub fn current_branch(repo: &Path) -> Result<Option<String>, GitError> {
-    match run_git(repo, ["symbolic-ref", "--short", "-q", "HEAD"]) {
-        Ok(out) => Ok(Some(out.trim().to_string())),
+    // --short disambiguates a branch from a tag with the same name by
+    // returning "heads/name". Only strip the branch namespace ourselves.
+    match crate::cmd::run_git_capped_bytes(repo, ["symbolic-ref", "-q", "HEAD"], 64 * 1024) {
+        Ok(out) => {
+            let name = std::str::from_utf8(&out.bytes)
+                .ok()
+                .and_then(|line| line.strip_suffix('\n'))
+                .and_then(|line| line.strip_prefix("refs/heads/"))
+                .filter(|name| !out.truncated && !name.is_empty())
+                .ok_or_else(|| GitError::InvalidInput("invalid HEAD reference".into()))?;
+            Ok(Some(name.to_owned()))
+        }
         Err(GitError::Command {
             status: Some(1), ..
         }) => Ok(None),
