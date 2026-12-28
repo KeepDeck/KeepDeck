@@ -133,6 +133,7 @@ pub fn run() {
     let home = single::own_home(&context.config().identifier);
     // Trim past runs' log files before the plugin opens this run's own.
     let collected = logging::collect_garbage();
+    let mcp_accounts = keepdeck_mcp_connections::Accounts::new(paths::mcp_library());
     let builder = tauri::Builder::default()
         .plugin(logging::plugin())
         .plugin(tauri_plugin_dialog::init())
@@ -367,7 +368,7 @@ fn compose<R: tauri::Runtime>(
         .manage(voice::VoiceState::default())
         .manage(mcp::server::McpServer::default())
         .manage(mcp::bridge::McpBridge::default())
-        .manage(mcp::library::McpLibraryLock::default())
+        .manage(mcp::library::McpLibraryLock::new(mcp_accounts))
         // The app's window's changes, told to its machine.
         .on_window_event(window_frame::on_window_event)
         .setup(move |app| {

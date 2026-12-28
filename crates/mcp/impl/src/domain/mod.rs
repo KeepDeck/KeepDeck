@@ -5,6 +5,7 @@ use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+pub(crate) mod account;
 pub(crate) mod joined;
 pub(crate) mod oauth;
 

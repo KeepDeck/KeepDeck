@@ -13,6 +13,7 @@ use tokio::task::JoinSet;
 use tokio::time::{timeout, timeout_at, Instant};
 use tokio_util::sync::CancellationToken;
 
+pub(crate) mod accounts;
 pub mod oauth;
 #[cfg(test)]
 mod tests;

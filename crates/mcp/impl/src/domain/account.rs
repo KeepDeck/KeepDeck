@@ -1,0 +1,58 @@
+//! A grant is a generation of one library entry. Neither the name of
+//! a replacement file nor a reference copied from another row conveys access.
+use keepdeck_fsm::{stay, to, Next};
+use std::collections::BTreeMap;
+
+#[derive(Clone, Default)]
+pub(crate) enum Status {
+    #[default]
+    Ready,
+    More(Vec<String>),
+    Expired,
+    Closed,
+}
+
+pub(crate) enum Event {
+    Refused(Option<Vec<String>>),
+    Remove,
+}
+
+pub(crate) enum Effect {
+    Close,
+}
+
+pub(crate) fn update(status: &Status, event: Event) -> Next<Status, Effect> {
+    match (status, event) {
+        (Status::Closed, _) => stay(),
+        (_, Event::Remove) => to(Status::Closed).run(Effect::Close),
+        (Status::Expired, _) => stay(),
+        (_, Event::Refused(None)) => to(Status::Expired).run(Effect::Close),
+        (_, Event::Refused(Some(extra))) => to(Status::More(extra)),
+    }
+}
+
+#[derive(serde::Deserialize)]
+pub(crate) struct Entry {
+    pub transport: String,
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub headers: BTreeMap<String, String>,
+    #[serde(rename = "bearerToken")]
+    bearer_token: Option<String>,
+    pub oauth: Option<String>,
+}
+
+impl Entry {
+    pub fn matches(&self, id: &str, url: &str) -> bool {
+        self.transport == "http"
+            && self.oauth.as_deref() == Some(id)
+            && self.url == url
+            && self.bearer_token.is_none()
+            && !self.headers.keys().any(|key| {
+                ["authorization", "host", "proxy-authorization"]
+                    .iter()
+                    .any(|reserved| reserved.eq_ignore_ascii_case(key.trim()))
+            })
+    }
+}
