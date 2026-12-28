@@ -153,8 +153,8 @@ pub fn run() {
     #[cfg(target_os = "macos")]
     let builder = builder.on_web_content_process_terminate(|webview| {
         dock_window::page_gone(webview.app_handle(), webview.label());
+        git_operations::page_gone(webview.app_handle(), webview.label());
         if webview.label() == window_frame::MAIN {
-            git_operations::page_gone(webview);
             terminal_core::web_content_gone(webview);
         }
     });
@@ -353,7 +353,7 @@ fn compose<R: tauri::Runtime>(
         .manage(keepdeck_window::infrastructure::dock::DockWindow::default())
         .on_page_load(|view, load| {
             if matches!(load.event(), tauri::webview::PageLoadEvent::Started) {
-                git_operations::page_gone(view);
+                git_operations::page_gone(view.app_handle(), view.label());
             }
         })
         .manage(history::HistoryIndex::default())

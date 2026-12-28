@@ -55,9 +55,9 @@ pub fn start(mut states: Lifecycle) -> GitOperations {
     service
 }
 
-pub fn page_gone<R: Runtime>(view: &Webview<R>) {
-    if view.label() == MAIN {
-        if let Some(service) = view.try_state::<GitOperations>() {
+pub fn page_gone<R: Runtime>(app: &tauri::AppHandle<R>, label: &str) {
+    if label == MAIN {
+        if let Some(service) = app.try_state::<GitOperations>() {
             service.page_gone();
         }
     }
@@ -121,7 +121,7 @@ mod tests {
     fn git_operations_open_only_the_directory_published_by_the_lifecycle() {
         test_app::meet(
             |home| crate::tests::mock_app(home, test_app::screens),
-            |_, window| {
+            |app, window| {
                 let call = |name: &str, body: Value| -> Result<Value, Value> {
                     let request = tauri::webview::InvokeRequest {
                         cmd: name.into(),
@@ -177,12 +177,22 @@ mod tests {
                 .unwrap();
                 assert_eq!(opened["head"], json!({"kind":"unborn","branch":"main"}));
                 let check = json!({"owner":owner, "scope":opened["scope"]});
+                super::page_gone(app, "secondary");
                 assert_eq!(
                     call("git_operations_inspect", check.clone()).unwrap(),
                     opened
                 );
                 call("git_operations_revoke", json!({"owner":owner})).unwrap();
                 assert_eq!(call("git_operations_inspect", check), Err(json!("revoked")));
+                let owner = call("git_operations_bind", json!({})).unwrap();
+                super::page_gone(app, window.label());
+                assert_eq!(
+                    call(
+                        "git_operations_discover",
+                        json!({"owner":owner, "target":target, "selection":1})
+                    ),
+                    Err(json!("revoked"))
+                );
             },
         );
     }
