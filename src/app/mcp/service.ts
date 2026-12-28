@@ -12,6 +12,7 @@ import { readAppInfo } from "../appInfo";
 
 import { mcpConnectionCommand, mcpDisable, mcpEnable, mcpRestart } from "../../ipc/mcp";
 import { commands } from "../commandRegistry";
+import { bindCommands, type BuiltinAccess } from "./builtinAccess";
 import type { McpPaneIdentity } from "./paneIdentity";
 import {
   keepdeckServer,
@@ -32,9 +33,6 @@ import {
   type McpTransition,
   type McpTransportPort,
 } from "./policy";
-
-/** The transport every external call is journaled under. */
-const MCP_TRANSPORT = "mcp";
 
 /** What the app knows about the transport as of the LAST SETTLED enable —
  * confirmed by the backend, not assumed, and not re-probed in between.
@@ -101,6 +99,7 @@ export interface McpServiceDeps {
    * statement the composition root makes, never a default it fell into. */
   library: McpServerSource;
   registry?: CommandRegistry;
+  builtinAccess?: BuiltinAccess;
   transport?: McpTransportPort;
   pumpPorts?: McpPumpPorts;
   identitySource?: () => Promise<{ name: string; version: string }>;
@@ -156,11 +155,10 @@ export function createMcpService(deps: McpServiceDeps): McpService {
    * The socket door judged who the caller is; a pane that left the deck while
    * the request crossed is refused here, and nothing is answered. */
   const port: McpCommandPort = {
-    list: () => registry.list(),
     bind: (caller) => {
       const pane = deps.identify(caller);
       if (!pane) return { refused: "pane-gone", message: mcpRefusalText("pane-gone") };
-      return { execute: (id, args) => registry.execute(id, args, { kind: "external", client: MCP_TRANSPORT, pane }) };
+      return bindCommands(registry, caller, pane, deps.builtinAccess);
     },
   };
   // The bundled tier: the deck's own server, reading the CONFIRMED status

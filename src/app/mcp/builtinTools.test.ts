@@ -13,6 +13,8 @@ function fixture() {
     id: "keepdeck.files.preview",
     title: "Preview a file",
     args: [{ name: "path", type: "string" as const, description: "File path", required: true }],
+    visible: () => true,
+    authorize: () => true,
     run: vi.fn(() => "agent"),
   };
 }

@@ -38,8 +38,7 @@ async function projectSkillTools(
 ): Promise<Map<string, unknown>> {
   const reply = await handleMcpLine(
     {
-      list: () => registry.list(),
-      bind: () => ({ execute: (id, args) => registry.execute(id, args, PERSON) }),
+      bind: () => ({ list: registry.list, execute: (id, args) => registry.execute(id, args, PERSON) }),
     },
     () => ({ name: "KeepDeck", version: "test" }),
     JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
@@ -73,6 +72,7 @@ describe("the skills set as MCP tools", () => {
     ]);
     expect(tools.get("skills_create")).toEqual({
       type: "object",
+      additionalProperties: false,
       properties: {
         scope: { type: "string", description: expect.stringContaining("global") },
         name: { type: "string", description: expect.any(String) },
@@ -84,6 +84,7 @@ describe("the skills set as MCP tools", () => {
     // `skills_list` takes only the scope, so an agent cannot be asked for more.
     expect(tools.get("skills_list")).toEqual({
       type: "object",
+      additionalProperties: false,
       properties: { scope: { type: "string", description: expect.stringContaining("global") } },
       required: ["scope"],
     });

@@ -4,18 +4,34 @@ import {
   type CommandArgs,
   type CommandArgSpec,
 } from "@keepdeck/plugin-api";
-import type { CommandSource } from "../../domain/commands";
+import type { WorkspaceInstance } from "../../domain/workspaceInstance";
 import { toolNameOf } from "../../domain/mcp";
 import { builtinCatalog } from "../../plugins/host/enabledPolicy";
 
-/** Host code only. The agent port must authorize the owner and supply the
- * bound caller before invoking the handler. No PluginContext receives it. */
+/** Snapshot constructed from the admitted terminal and the current deck. */
+export interface BuiltinCaller {
+  readonly paneId: string;
+  readonly session: number;
+  readonly conversation: string | null;
+  readonly agentType: string;
+  readonly workspaceId: string;
+  readonly workspaceInstance: WorkspaceInstance;
+  readonly teamId: string;
+  readonly role: string;
+  readonly roleId: string | null;
+}
+
+/** Host-only declarations. Visibility grants no resource access. The owner
+ * checks the actual target in its domain and calls assertCurrent after any
+ * await before committing an effect. No PluginContext receives this port. */
 export interface BuiltinTool {
   readonly owner: string;
   readonly id: string;
   readonly title: string;
   readonly args: readonly Readonly<CommandArgSpec>[];
-  readonly run: (args: CommandArgs, caller: Extract<CommandSource, { kind: "external" }>) => unknown;
+  readonly visible: (caller: BuiltinCaller) => boolean;
+  readonly authorize: (caller: BuiltinCaller, args: Readonly<CommandArgs>) => boolean;
+  readonly run: (args: Readonly<CommandArgs>, caller: BuiltinCaller, assertCurrent: () => void) => unknown;
 }
 
 /** All registered system commands reserve their wire names, even when the
@@ -38,9 +54,11 @@ export function checkToolNames(ids: readonly string[]): Iterable<string> {
 /** Snapshot each schema together with its handler. No reference to a
  * mutable declaration or argument bag survives assembly. */
 export function defineBuiltinTools(entries: readonly BuiltinTool[]): readonly BuiltinTool[] {
-  const tools = entries.map(({ owner, id, title, args, run }) => {
+  const tools = entries.map(({ owner, id, title, args, visible, authorize, run }) => {
     if (!builtinCatalog.has(owner)) throw new Error(`Unknown built-in owner "${owner}"`);
-    if (!title.trim() || typeof run !== "function") throw new Error(`Incomplete MCP tool "${id}"`);
+    if (!title.trim() || [visible, authorize, run].some((fn) => typeof fn !== "function")) {
+      throw new Error(`Incomplete MCP tool "${id}"`);
+    }
     const seen = new Set<string>();
     const schema = args.map(({ name, type, description, required }) => {
       if (!name.trim() || name in Object.prototype || seen.has(name) ||
@@ -51,7 +69,7 @@ export function defineBuiltinTools(entries: readonly BuiltinTool[]): readonly Bu
       seen.add(name);
       return Object.freeze({ name, type, description, required });
     });
-    return Object.freeze({ owner, id, title, args: Object.freeze(schema), run });
+    return Object.freeze({ owner, id, title, args: Object.freeze(schema), visible, authorize, run });
   });
   checkToolNames(tools.map((tool) => tool.id));
   return Object.freeze(tools);

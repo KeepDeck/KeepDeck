@@ -115,10 +115,12 @@ import {
   acquirePane,
   closePane,
   isPaneLaunched,
+  livePaneSession,
   paneLaunched,
   paneOfSession,
   paneOpened,
   paneSessionState,
+  paneUsesSharedService,
   subscribeSessions,
   onPaneStarting,
 } from "./ptyManager";
@@ -321,6 +323,13 @@ export function createAppRuntime(
   const mcp = createMcp({
     storage: ipcMcpStorage,
     registry,
+    builtinAccess: {
+      workspaces: () => deckStore.getSnapshot().workspaces,
+      liveSession: livePaneSession,
+      shared: paneUsesSharedService,
+      reachOf: (pane) => orchestrator.reachOf(pane),
+      activation: (id) => plugins.pluginHost.builtinActivation(id),
+    },
     identify: createPaneIdentity({
       workspaces: () => deckStore.getSnapshot().workspaces,
       agents: agentLabels,

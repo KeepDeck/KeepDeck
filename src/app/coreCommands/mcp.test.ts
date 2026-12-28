@@ -43,8 +43,7 @@ const row = (over: Partial<McpLibraryRow> = {}): McpLibraryRow => ({
 async function projectMcpTools(registry: CommandRegistry): Promise<Map<string, unknown>> {
   const reply = await handleMcpLine(
     {
-      list: () => registry.list(),
-      bind: () => ({ execute: (id, args) => registry.execute(id, args, PERSON) }),
+      bind: () => ({ list: registry.list, execute: (id, args) => registry.execute(id, args, PERSON) }),
     },
     () => ({ name: "KeepDeck", version: "test" }),
     JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
@@ -76,6 +75,7 @@ describe("the MCP-library set as MCP tools", () => {
     // in their fields and the projection's arguments are flat primitives.
     expect(tools.get("mcp_create")).toEqual({
       type: "object",
+      additionalProperties: false,
       properties: {
         scope: { type: "string", description: expect.stringContaining("global") },
         name: { type: "string", description: expect.any(String) },

@@ -39,6 +39,8 @@ interface HostEntry {
   status: PluginStatus;
   /** Set while active — the module whose `deactivate` hook we owe a call. */
   plugin: KeepDeckPlugin | null;
+  /** Unique even when the loader returns the same built-in module again. */
+  activation?: symbol;
   /** Set while active — the cascade cleanup for this activation's context. */
   disposeAll: (() => void) | null;
   revokeViews?: () => void;
@@ -209,6 +211,7 @@ export class PluginHost {
         disposeAll();
       } else {
         entry.plugin = plugin;
+        if (entry.source === "builtin") entry.activation = Symbol();
         entry.disposeAll = disposeAll;
         entry.status = { kind: "active" };
         this.notify();
@@ -330,6 +333,12 @@ export class PluginHost {
     await this.activate(id);
   }
 
+  /** A host-only lifetime token. During teardown the UI may still show
+   * active, but the outgoing instance has already lost its authority. */
+  builtinActivation(id: string): symbol | undefined {
+    return this.entries.get(id)?.activation;
+  }
+
   /** The installed-plugins snapshot for the Experiments UI — stable between
    * changes, a new reference after each one (the `useSyncExternalStore`
    * contract). Bound so it can be passed to the hook by reference. */
@@ -354,6 +363,7 @@ export class PluginHost {
    * leak the plugin's contributions. Clears the live handles either way. */
   private async teardown(entry: HostEntry): Promise<void> {
     const { plugin, disposeAll } = entry;
+    delete entry.activation;
     entry.plugin = null;
     entry.disposeAll = null;
     this.revokeViews(entry);
@@ -372,6 +382,7 @@ export class PluginHost {
   /** Mark an entry failed with a reason, clear any live handles, log it, and
    * publish. The single path to `failed` so the reason is always recorded. */
   private fail(entry: HostEntry, reason: string): void {
+    delete entry.activation;
     entry.plugin = null;
     entry.disposeAll = null;
     entry.status = { kind: "failed", reason };

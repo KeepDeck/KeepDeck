@@ -54,13 +54,13 @@ export interface McpRefused {
 
 /** The registry's commands, run as one caller's pane. */
 export interface McpBound {
+  list(): CommandInfo[];
   execute(id: string, args: RawArgs): Promise<CommandResult>;
 }
 
 /** What the projection needs from the registry: the list, and the commands
  * as one caller runs them. */
 export interface McpCommandPort {
-  list(): CommandInfo[];
   /** The pane THIS line was admitted for, as the deck holds it now — or why
    * the deck holds it no more. Asked once per request, before anything is
    * answered. */
@@ -85,6 +85,7 @@ function schemaOf(args: ArgSpec[]): Record<string, unknown> {
   }
   return {
     type: "object",
+    additionalProperties: false,
     properties,
     ...(required.length > 0 ? { required } : {}),
   };
@@ -178,14 +179,14 @@ export async function handleMcpLine(
       return resultReply(line, {});
 
     case "tools/list":
-      return resultReply(line, { tools: projectTools(port.list()).tools });
+      return resultReply(line, { tools: projectTools(bound.list()).tools });
 
     case "tools/call": {
       const name = params.name;
       if (typeof name !== "string") {
         return errorReply(line, INVALID_PARAMS, "tools/call names no tool");
       }
-      const listed = port.list();
+      const listed = bound.list();
       const command = projectTools(listed).byName.get(name);
       if (!command) {
         // Called by name, a plugin's command is refused as such: it was

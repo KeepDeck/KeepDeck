@@ -660,19 +660,27 @@ describe("PluginHost", () => {
     const load = vi.fn(async () => registrar(deactivate));
     host.install({ manifest: manifest("p"), load }, "builtin");
     await host.activate("p");
+    const first = host.builtinActivation("p");
+    expect(first).toBeDefined();
 
     const restarting = host.restart("p");
+    expect(host.builtinActivation("p")).toBeUndefined();
     await host.setEnabled("p", false);
     await host.setEnabled("p", true);
+    const next = host.builtinActivation("p");
+    expect(next).toBeDefined();
+    expect(next).not.toBe(first);
     finish();
     await restarting;
 
+    expect(host.builtinActivation("p")).toBe(next);
     expect(load).toHaveBeenCalledTimes(2);
     expect(statusOf(host, "p")?.kind).toBe("active");
     expect(viewOwners(registries)).toEqual(["p"]);
     expect(outgoing.dispose).toHaveBeenCalledOnce();
     expect(current.dispose).not.toHaveBeenCalled();
     await host.setEnabled("p", false);
+    expect(host.builtinActivation("p")).toBeUndefined();
     expect(deactivate).toHaveBeenCalledTimes(2);
     expect(current.dispose).toHaveBeenCalledOnce();
     expect(allEmpty(registries)).toBe(true);

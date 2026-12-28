@@ -4,6 +4,7 @@ export class CommandRefusal extends Error {}
 
 export const commandFailed = "The command failed. Check its effect before retrying.";
 export const unknownCommand = "Unknown command.";
+export const toolAccessDenied = "This tool is unavailable for this request.";
 export const unknownArgument = "Unknown argument. Check the command's argument names.";
 
 export const artifactFailure = {
