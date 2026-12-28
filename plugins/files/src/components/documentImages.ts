@@ -18,17 +18,20 @@ export function documentImages(fs: PluginFs, path: string) {
   const reads = new Map<string, ImageRead>();
   let active = 0;
   let remaining = MAX_CHARS;
+  let stopped = false;
 
   async function load(source: string, read: ImageRead) {
     active++;
     read.started = true;
     try {
       const data = await fs.readImage?.(path, source);
-      if (data && data.length <= remaining && /^data:image\/(?:png|jpeg|gif|webp);base64,/i.test(data)) {
-        remaining -= data.length;
-        read.data = data;
-        for (const listener of read.listeners) listener(data);
-      }
+      if (!data || !/^data:image\/(?:png|jpeg|gif|webp);base64,/i.test(data)) return;
+      // Stop requesting more payloads. A smaller in-flight result may still fit.
+      if (data.length >= remaining) stopped = true;
+      if (data.length > remaining) return;
+      remaining -= data.length;
+      read.data = data;
+      for (const listener of read.listeners) listener(data);
     } catch {
       // The image is missing or outside the grant. Keep its description.
     } finally {
@@ -39,7 +42,7 @@ export function documentImages(fs: PluginFs, path: string) {
 
   function drain() {
     for (const [source, read] of reads) {
-      if (active >= MAX_READS || remaining === 0) break;
+      if (active >= MAX_READS || stopped) break;
       if (!read.started && read.listeners.size) void load(source, read);
     }
   }
