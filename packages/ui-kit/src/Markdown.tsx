@@ -1,7 +1,8 @@
-import { createContext, memo, useContext, type ComponentType, type MouseEvent } from "react";
+import { memo, useContext, type ComponentType, type MouseEvent } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { cutRefs, REF_ELEMENT, type FoundRef } from "./markdownRefs";
+import { CODE_COMPONENTS, CodeClipboard, FoldLongText, InLink, type CopyCode } from "./MarkdownCode";
 
 export type { Components } from "react-markdown";
 
@@ -17,6 +18,8 @@ export interface MarkdownProps {
   /** Messages keep images inert until the reader opens a link. Documents
    * keep their usual image rendering. */
   mode?: "document" | "message";
+  /** Interactive code blocks write through the surface's native clipboard. */
+  onCopyCode?: CopyCode;
   /** A link was followed: an http(s) address, and no other. */
   onOpenUrl(url: string): void;
   /** What this surface draws its own way. The same object every time, or
@@ -43,7 +46,7 @@ export interface MarkdownProps {
  * Parsing a long text takes milliseconds, so it is `memo`: a surface that
  * renders on every keystroke draws the same text once.
  */
-export const Markdown = memo(function Markdown({ text, mode = "document", onOpenUrl, components, refs, className }: MarkdownProps) {
+export const Markdown = memo(function Markdown({ text, mode = "document", onOpenUrl, onCopyCode, components, refs, className }: MarkdownProps) {
   const follow = (event: MouseEvent<HTMLElement>) => {
     const link = event.target instanceof Element ? event.target.closest("a") : null;
     if (!link) return;
@@ -53,15 +56,22 @@ export const Markdown = memo(function Markdown({ text, mode = "document", onOpen
     if (event.button !== RIGHT_BUTTON && /^https?:\/\//i.test(href)) onOpenUrl(href);
   };
   const parts = {
+    ...(onCopyCode && CODE_COMPONENTS),
     ...components,
-    ...(mode === "message" && MESSAGE_COMPONENTS),
+    ...((onCopyCode || mode === "message") && { a: Link }),
+    ...(mode === "message" && { img: ImageLink }),
     ...(refs && { [REF_ELEMENT]: refs.Ref }),
   };
+  const body = (
+    <ReactMarkdown remarkPlugins={PLUGINS} rehypePlugins={refs && [[cutRefs, refs.keysIn]]} components={parts}>
+      {text}
+    </ReactMarkdown>
+  );
   return (
     <div className={className} onClick={follow} onAuxClick={follow}>
-      <ReactMarkdown remarkPlugins={PLUGINS} rehypePlugins={refs && [[cutRefs, refs.keysIn]]} components={parts}>
-        {text}
-      </ReactMarkdown>
+      <CodeClipboard value={onCopyCode}>
+        {mode === "message" && onCopyCode ? <FoldLongText message text={text}>{body}</FoldLongText> : body}
+      </CodeClipboard>
     </div>
   );
 });
@@ -71,22 +81,15 @@ const RIGHT_BUTTON = 2;
 /** Tables, task lists, strikethrough and bare addresses. */
 const PLUGINS = [remarkGfm];
 
-const InLink = createContext(false);
+const Link: Components["a"] = ({ node: _node, ...props }) => (
+  <InLink value><a {...props} /></InLink>
+);
 
 /** Opening a message must not fetch an image. Show its description or
  * address as a link. A badge inside a link uses that link's destination,
  * even when emphasis or other markup separates the two. */
-const MESSAGE_COMPONENTS = {
-  a({ href, title, children }) {
-    return (
-      <a href={href} title={title}>
-        <InLink value>{children}</InLink>
-      </a>
-    );
-  },
-  img: function ImageLink({ src, alt }) {
-    const inLink = useContext(InLink);
-    const words = alt || src;
-    return inLink ? <>{words}</> : <a href={src}>{words}</a>;
-  },
-} satisfies Components;
+const ImageLink: Components["img"] = ({ src, alt }) => {
+  const inLink = useContext(InLink);
+  const words = alt || src;
+  return inLink ? <>{words}</> : <a href={src}>{words}</a>;
+};
