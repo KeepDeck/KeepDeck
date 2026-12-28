@@ -15,7 +15,7 @@ import { useMcpLibrary } from "../../app/useMcpLibrary";
 import type { McpScope, McpServerDraft } from "../../domain/mcp";
 import { useLibraryEditor, type LibraryConfirm } from "../library/useLibraryEditor";
 import { bundledMcpRows } from "./bundledTier";
-import { EMPTY_MCP_FORM, draftOfForm, formOfRow, type McpForm } from "./mcpForm";
+import { EMPTY_MCP_FORM, draftOfForm, formOfDraft, formOfRow, type McpForm } from "./mcpForm";
 import { mcpFormVerdicts } from "./mcpFormVerdicts";
 import { buildMcpGroups, type GroupWorkspace, type McpNavGroup } from "./mcpGroups";
 import { mcpRowAt, sameMcpEditorScope, type McpEditorScope, type McpRow } from "./mcpRows";
@@ -52,6 +52,7 @@ export function useMcpEditor({ activeWs, onClose, canClose }: McpEditorDeps) {
     emptyForm: EMPTY_MCP_FORM,
     formOf: formOfRow,
     draftOf: draftOfForm,
+    afterSave: (form) => formOfDraft(draftOfForm(form)),
     rowAt: mcpRowAt,
     // The bundled tier is read-only: its rows open the view panel.
     writeScopeOf: (row) => (row.scope.kind === "bundled" ? null : row.scope),

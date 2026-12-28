@@ -45,7 +45,10 @@ export function mcpFormVerdicts(world: EditorWorld<McpScope, McpRow, McpForm>): 
   const { form, selection, rows } = world;
   const open = selection?.mode === "edit" ? mcpRowAt(rows, selection.scope, selection.name) : undefined;
   const repairReason = open?.verdict.kind === "malformed" ? open.verdict.reason : null;
-  const bodyProblem = mcpServerBodyProblem(draftOfForm(form).body);
+  const { body } = draftOfForm(form);
+  const bodyProblem = body.transport === "http" && form.authentication === "none" &&
+    Object.keys(body.headers).some((key) => key.toLowerCase() === "authorization")
+    ? "two-credentials" : mcpServerBodyProblem(body);
   const badLine =
     form.transport === "stdio"
       ? keyValueLinesProblem(form.env, "=")

@@ -81,6 +81,8 @@ export interface LibraryEditorConfig<
   formOf(row: Row): Form;
   /** The form as the library takes it. Identity when the two coincide. */
   draftOf(form: Form): Draft;
+  /** Drop transient inputs that were deliberately excluded from the saved draft. */
+  afterSave?(form: Form): Form;
   /** The listed row at (scope, name). */
   rowAt(rows: Row[] | null, scope: WriteScope, name: string): Row | undefined;
   /** The scope a row can be written back to — `null` for a row of the
@@ -355,7 +357,10 @@ export function useLibraryEditor<
       setSelection({ mode: "edit", scope, name: captured.name });
       // Keystrokes typed DURING the save are on screen but not on disk —
       // marking them clean would silently drop them at the next navigation.
-      if (formRef.current === captured) setDirty(false);
+      if (formRef.current === captured) {
+        if (config.afterSave) setForm(config.afterSave(captured));
+        setDirty(false);
+      }
     }
   };
 

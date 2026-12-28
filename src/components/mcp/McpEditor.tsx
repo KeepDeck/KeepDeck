@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { MCP_SERVER_NAME_RULE, type McpServerBodyProblem } from "../../domain/mcp";
 import { EditorFrame } from "../library/EditorFrame";
-import type { McpForm } from "./mcpForm";
+import { keyValueLinesProblem, type McpForm } from "./mcpForm";
 import { Segmented } from "@keepdeck/ui-kit/Segmented";
 
 /** What the dialog decided about the current form — the editor renders
@@ -106,15 +106,18 @@ export function McpEditor({
       <>
         <h3 className="library__editor-title">Advanced · HTTP headers</h3>
         <div className="library__meta">
-          <HeaderField value={advanced} onChange={setAdvanced} />
+          <HeaderField value={form.headers} onChange={(value) => onField("headers", value)} />
+          {keyValueLinesProblem(form.headers, ":") !== null && (
+            <div className="form__error">Use one Name: value pair per line.</div>
+          )}
         </div>
         <div className="library__actions">
           <span className="library__actions-gap" />
-          <button type="button" className="form__cancel" onClick={() => setAdvanced(null)}>Cancel</button>
-          <button type="button" className="form__create" onClick={() => {
+          <button type="button" className="form__cancel" disabled={busy} onClick={() => {
             onField("headers", advanced);
             setAdvanced(null);
-          }}>Done</button>
+          }}>Cancel</button>
+          <button type="button" className="form__create" disabled={busy} onClick={() => setAdvanced(null)}>Done</button>
         </div>
       </>
     );
@@ -212,7 +215,7 @@ export function McpEditor({
             )}
             {validation.bodyProblem === "two-credentials" && (
               <div className="form__error">
-                One credential per server — drop the Authorization header or the bearer token
+                Remove Authorization in Advanced or select Custom headers.
               </div>
             )}
           </>

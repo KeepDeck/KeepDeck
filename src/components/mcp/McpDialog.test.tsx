@@ -247,6 +247,22 @@ describe("McpDialog", () => {
     );
   });
 
+  it("includes Advanced edits when saving with the keyboard", async () => {
+    render();
+    act(() => present(buttonByTitle("New workspace server"), "buttonByTitle \"New workspace server\"").click());
+    type(input("mcp-name"), "gh-remote");
+    act(() => present(button("Remote endpoint"), "button \"Remote endpoint\"").click());
+    expect(present(button("Create"), "button \"Create\"").disabled).toBe(true); // no url yet
+    type(input("mcp-url"), "https://api.githubcopilot.com/mcp/");
+    expect(document.querySelector("#mcp-token")).toBeNull();
+    act(() => present(button("Advanced…"), "advanced").click());
+    type(textarea("mcp-headers"), "X-Org: test");
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "s", code: "KeyS", metaKey: true }));
+    });
+    expect(lib.save.mock.calls[0]?.[1].body).toMatchObject({ headers: { "X-Org": "test" } });
+  });
+
   it("keeps existing credentials visible and discards cancelled header edits", () => {
     const body = { transport: "http" as const, url: "https://example.test", headers: { Org: "x" }, bearerToken: "secret" };
     lib.servers = [landed({ kind: "global" }, { name: "original", body })];
@@ -261,6 +277,17 @@ describe("McpDialog", () => {
     expect(document.body.textContent).toContain("remove the bearer token");
     act(() => present(button("Bearer token"), "token").click());
     expect(input("mcp-token").value).toBe("secret");
+  });
+
+  it("does not save an Authorization header under None", () => {
+    lib.servers = [landed({ kind: "global" }, { name: "original", body: {
+      transport: "http", url: "https://example.test", headers: { AUTHORIZATION: "Basic sample" },
+    } })];
+    render();
+    act(() => present(row("original"), "server").click());
+    act(() => present(button("None"), "none").click());
+    expect(present(button("Save"), "save").disabled).toBe(true);
+    expect(document.body.textContent).toContain("Remove Authorization");
   });
 
   it("creates a private server once sharing is turned off", async () => {
