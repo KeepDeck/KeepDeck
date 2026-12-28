@@ -17,12 +17,23 @@ export function teamsOf(ws: Pick<Workspace, "teams">): readonly Team[] {
   return ws.teams ?? [];
 }
 
+// Deck transitions replace the arrays. Keep indexes for exactly that
+// version, including when a workspace is reused across deck revisions.
+const teamsById = new WeakMap<readonly Team[], Map<string, Team>>();
+const rosters = new WeakMap<readonly Pane[], Map<string, Pane[]>>();
+
 /** The team with `id`, if the workspace has it. */
 export function findTeam(
   ws: Pick<Workspace, "teams">,
   id: string,
 ): Team | undefined {
-  return teamsOf(ws).find((team) => team.id === id);
+  if (!ws.teams) return undefined;
+  let index = teamsById.get(ws.teams);
+  if (!index) {
+    index = new Map(ws.teams.map((team) => [team.id, team]));
+    teamsById.set(ws.teams, index);
+  }
+  return index.get(id);
 }
 
 /** Whether no team id repeats anywhere in the deck. A team id routes mail
@@ -77,7 +88,19 @@ export function membersOf(
   ws: Pick<Workspace, "panes">,
   teamId: string,
 ): Pane[] {
-  return ws.panes.filter((pane) => pane.team.teamId === teamId);
+  let index = rosters.get(ws.panes);
+  if (!index) {
+    index = new Map();
+    for (const pane of ws.panes) {
+      const id = pane.team.teamId;
+      const group = index.get(id);
+      if (group) group.push(pane);
+      else index.set(id, [pane]);
+    }
+    rosters.set(ws.panes, index);
+  }
+  // Existing callers own the returned list, never the cached roster.
+  return index.get(teamId)?.slice() ?? [];
 }
 
 /** Every team id the deck holds, across workspaces — what a fresh id

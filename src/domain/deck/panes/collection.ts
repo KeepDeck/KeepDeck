@@ -6,6 +6,7 @@
  * operations free of "may this pane…" questions. What a pane is CALLED is
  * [`./titles`] — a different reason to change entirely.
  */
+import { listsPane } from "../paneVisibility";
 import type { Pane } from "./model";
 
 /**
@@ -39,5 +40,5 @@ export function resolveFocus(
   focused: readonly string[] | undefined,
 ): string | null {
   if (!focused || panes.length <= 1) return null;
-  return panes.find((pane) => focused.includes(pane.id))?.id ?? null;
+  return panes.find((pane) => listsPane(focused, pane.id))?.id ?? null;
 }

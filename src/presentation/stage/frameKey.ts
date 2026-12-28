@@ -80,6 +80,10 @@ export function askOf(ws: Workspace, view: WorkspaceView | undefined): FrameAsk 
   return team === undefined ? null : teamAsk(ws, view, team.id);
 }
 
+/** All first-size asks for a team share a frame. Keep just the latest
+ * view per roster. A stage resize changes the tile, not its membership. */
+const frames = new WeakMap<readonly Pane[], { view: WorkspaceView | undefined; asks: Map<string, FrameAsk> }>();
+
 /** What `pane`'s first size is asked for: its tile in its team's frame
  * (`teamAsk`) — open on the stage or not — at the `stage` as last measured,
  * if it was. */
@@ -89,7 +93,18 @@ export function tileAskOf(
   pane: Pick<Pane, "id" | "team">,
   stage: StageMeasure | null,
 ): TileAsk {
-  return { ...teamAsk(ws, view, pane.team.teamId), pane: pane.id, stage };
+  let entry = frames.get(ws.panes);
+  if (!entry || entry.view !== view) {
+    entry = { view, asks: new Map() };
+    frames.set(ws.panes, entry);
+  }
+  const id = pane.team.teamId;
+  let frame = entry.asks.get(id);
+  if (!frame) {
+    frame = teamAsk(ws, view, id);
+    entry.asks.set(id, frame);
+  }
+  return { ...frame, pane: pane.id, stage };
 }
 
 /** The key a frame is held by: everything its ask holds, and nothing else —

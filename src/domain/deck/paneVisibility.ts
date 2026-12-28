@@ -26,6 +26,18 @@ export type HideReason = "minimized" | "suspendedTray";
 const HIDE_REASONS = { minimized: true, suspendedTray: true } satisfies Record<HideReason, true>;
 const REASONS_IN_ORDER: readonly HideReason[] = keyList<typeof HIDE_REASONS>()(["minimized", "suspendedTray"]);
 
+// The same immutable view lists are queried for every pane in a frame.
+const listed = new WeakMap<readonly string[], ReadonlySet<string>>();
+export function listsPane(ids: readonly string[] | undefined, paneId: string): boolean {
+  if (!ids?.length) return false;
+  let index = listed.get(ids);
+  if (!index) {
+    index = new Set(ids);
+    listed.set(ids, index);
+  }
+  return index.has(paneId);
+}
+
 /** Every reason `paneId` is off the grid; empty when it is on it. The one
  * reading of the view's two lists: the layout keeps a pane with no reason,
  * and a reveal removes each reason it finds by that reason's own action. */
@@ -33,5 +45,5 @@ export function hiddenBy(
   view: Pick<WorkspaceView, HideReason> | undefined,
   paneId: string,
 ): readonly HideReason[] {
-  return REASONS_IN_ORDER.filter((reason) => view?.[reason]?.includes(paneId) ?? false);
+  return REASONS_IN_ORDER.filter((reason) => listsPane(view?.[reason], paneId));
 }
