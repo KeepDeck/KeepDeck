@@ -3,7 +3,7 @@ import { useBrowserLogin } from "./useBrowserLogin";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { MCP_SERVER_NAME_RULE, type McpServerBodyProblem } from "../../domain/mcp";
 import { EditorFrame } from "../library/EditorFrame";
-import { keyValueLinesProblem, type McpForm } from "./mcpForm";
+import { keyValueLinesProblem, suggestedName, type McpForm } from "./mcpForm";
 import { Segmented } from "@keepdeck/ui-kit/Segmented";
 
 /** What the dialog decided about the current form — the editor renders
@@ -240,6 +240,9 @@ export function McpEditor({
               className="form__input"
               value={form.url}
               onChange={field("url")}
+              onBlur={() => {
+                if (creating && !form.name) onField("name", suggestedName(form.url));
+              }}
               readOnly={readOnly}
               aria-readonly={readOnly}
               placeholder="https://…/mcp/"
@@ -310,6 +313,7 @@ export function McpEditor({
           <>
             <span className="form__label">Authentication</span>
             <Segmented
+              className="mcp-authentication"
               ariaLabel="Authentication"
               options={AUTHENTICATION}
               value={form.authentication}

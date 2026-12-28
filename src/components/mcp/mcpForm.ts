@@ -10,9 +10,22 @@
 import {
   NEW_MCP_SERVER_SHARES_CONNECTION,
   mcpConnectionOptions,
+  isValidMcpServerName,
   type McpServerDraft,
 } from "../../domain/mcp";
 import type { McpRow } from "./mcpRows";
+
+/** Propose a short label only when the user leaves a new URL field. */
+export function suggestedName(endpoint: string): string {
+  try {
+    const url = new URL(endpoint);
+    if (!["http:", "https:"].includes(url.protocol)) return "";
+    const part = url.hostname.split(".").find((label) => !["api", "www", "mcp"].includes(label));
+    return part && isValidMcpServerName(part) ? part : "";
+  } catch {
+    return "";
+  }
+}
 
 export interface McpForm {
   name: string;

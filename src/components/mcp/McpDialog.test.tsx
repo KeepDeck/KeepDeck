@@ -282,6 +282,7 @@ describe("McpDialog", () => {
     act(() => present(button("Advanced…"), "advanced").click());
     type(textarea("mcp-headers"), "Org: changed");
     act(() => present(button("Cancel"), "cancel").click());
+    expect(present(button("Save"), "save").disabled).toBe(true);
     act(() => present(button("Custom headers"), "custom").click());
     expect(textarea("mcp-headers").value).toBe("Org: x");
     expect(document.body.textContent).toContain("remove the bearer token");
@@ -310,8 +311,10 @@ describe("McpDialog", () => {
     const click = async (label: string) => act(async () => present(button(label), label).click());
     act(() => present(buttonByTitle("New workspace server"), "workspace").click());
     await click("Remote endpoint");
-    type(input("mcp-name"), "files");
     type(input("mcp-url"), "https://example.test/mcp");
+    act(() => input("mcp-url").blur());
+    expect(input("mcp-name").value).toBe("example");
+    type(input("mcp-name"), "files");
     await click("Browser sign-in");
     expect(mcp.login.run).not.toHaveBeenCalled();
     await click("Sign in…");
@@ -332,7 +335,7 @@ describe("McpDialog", () => {
     await act(async () => { window.dispatchEvent(new Event("focus")); });
     mcp.login.run.mockResolvedValueOnce({ kind: "review", available, required: ["files:73", "files:write"], requested: ["files:73", "files:write"] });
     await click("Review access");
-    expect(mcp.login.run.mock.calls.at(-1)?.[0]).toMatchObject({ selection: null, confirmed: null, previous: "reference" });
+    expect(mcp.login.run.mock.lastCall?.[0]).toMatchObject({ selection: null, confirmed: null, previous: "reference" });
     type(input("mcp-url"), "https://different.test");
     expect(button("Save")).toBeUndefined();
     expect(button("Sign in…")).toBeDefined();

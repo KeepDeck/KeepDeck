@@ -52,6 +52,7 @@ export function useMcpEditor({ activeWs, onClose, canClose }: McpEditorDeps) {
     emptyForm: EMPTY_MCP_FORM,
     formOf: formOfRow,
     draftOf: draftOfForm,
+    sameForm: (a, b) => (Object.keys(a) as (keyof McpForm)[]).every((key) => a[key] === b[key]),
     afterSave: (form) => formOfDraft(draftOfForm(form)),
     rowAt: mcpRowAt,
     // The bundled tier is read-only: its rows open the view panel.

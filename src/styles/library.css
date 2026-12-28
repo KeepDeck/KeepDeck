@@ -337,6 +337,10 @@
   overflow-wrap: anywhere;
 }
 
+.mcp-authentication {
+  flex-wrap: wrap;
+}
+
 .mcp-access {
   display: flex;
   align-items: center;
