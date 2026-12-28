@@ -6,7 +6,7 @@ import { log } from "../ipc/log";
 import { onAgentStatus } from "../ipc/status";
 import type { AgentStatusTracker } from "./agentStatusTracker";
 import type { DeckWatch } from "./deckStore";
-import type { PaneAttribution } from "./paneAttribution";
+import { reportingPane, type PaneAttribution } from "./paneAttribution";
 import type { PaneSessionState } from "./ptyManager";
 import { attributedEvent } from "./statusPayloadLabel";
 import { createVerifiedPaneReports } from "./verifiedPaneReports";
@@ -175,13 +175,7 @@ export function createAgentStatusChannel(
     syncProcesses();
   });
 
-  const conversationOf = (paneId: string) => {
-    for (const workspace of deck.getSnapshot().workspaces) {
-      const pane = workspace.panes.find(({ id }) => id === paneId);
-      if (pane) return pane.session?.id;
-    }
-    return undefined;
-  };
+  const paneOf = (paneId: string) => reportingPane(deck.getSnapshot().workspaces, paneId);
 
   const reports = createVerifiedPaneReports(attribution, {
     label: "status report",
@@ -191,7 +185,7 @@ export function createAgentStatusChannel(
       // Handover reads a fresh preview, but observers see only the resolved
       // state: a delivered continuation is not a completed turn.
       const process = sessions.state(paneId);
-      const bound = conversationOf(paneId);
+      const bound = paneOf(paneId)?.session?.id;
       const store = storeSession(payload);
       if ((store && bound && store !== bound) ||
           (process.kind === "live" && terminalId !== undefined && terminalId !== process.session)) {
@@ -213,7 +207,7 @@ export function createAgentStatusChannel(
           const current = sessions.state(paneId);
           if (terminalId !== undefined && current.kind === "live" && current.session !== terminalId) return;
           if (live && current.kind !== "live") return;
-          if (conversation && conversationOf(paneId) !== conversation) return;
+          if (conversation && paneOf(paneId)?.session?.id !== conversation) return;
           pending.finish(reply);
         } finally {
           answered();
@@ -249,8 +243,8 @@ export function createAgentStatusChannel(
   function saysBlocked(paneId: string, session: SessionId | null | undefined): boolean {
     const record = session == null ? undefined : roots.get(session)?.record;
     if (record?.state !== "blocked") return false;
-    return deck.getSnapshot().workspaces.some(({ panes }) =>
-      panes.some(({ id, agentType }) => id === paneId && declaring.get(agentType)?.program?.app === record.app));
+    const pane = paneOf(paneId);
+    return pane !== undefined && declaring.get(pane.agentType)?.program?.app === record.app;
   }
 
   // What a pane's process tells the tracker, in both directions.

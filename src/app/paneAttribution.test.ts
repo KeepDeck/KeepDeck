@@ -300,12 +300,19 @@ describe("createPaneAttribution", () => {
   });
 
   it("admits a report only from the pane's own agent, while the pane holds a plan that reports", () => {
-    const owner = attribution();
+    let current = workspaces;
+    const owner = createPaneAttribution({ workspaces: () => current, reports: () => true, swapSources: () => CONTINUED });
     expect(owner.admitsReport("pane-1", "claude", "4021")).toBe(true);
     expect(owner.admitsReport("pane-1", "kimi", "4021")).toBe(false);
     expect(owner.admitsReport("pane-1", undefined, "4021")).toBe(false);
     // A pane the deck no longer holds has no agent to speak for.
     expect(owner.admitsReport("pane-gone", "claude", "4021")).toBe(false);
+    // The same pane id now runs another agent.
+    current = workspaces.map((ws) => ({
+      ...ws, panes: ws.panes.map((pane) => pane.id === "pane-1" ? { ...pane, agentType: "kimi" } : pane),
+    }));
+    expect(owner.admitsReport("pane-1", "claude", "4021")).toBe(false);
+    expect(owner.admitsReport("pane-1", "kimi", "4021")).toBe(true);
     // A teardown retired the plan before stopping the process: the door still
     // takes what that process says, and the pane takes none of it.
     const retired = createPaneAttribution({ workspaces: () => workspaces, reports: () => false, swapSources: () => CONTINUED });

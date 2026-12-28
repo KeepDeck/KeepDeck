@@ -5,14 +5,30 @@ import {
   type BindingOrigin,
   type BindingVerdict,
 } from "../domain/agents";
-import {
-  findWorkspaceOfPane,
-  type Workspace,
-} from "../domain/deck";
+import type { Pane, Workspace } from "../domain/deck";
 import type { AgentBindingReport } from "@keepdeck/plugin-api";
 import { log } from "../ipc/log";
 import type { SessionBound } from "../ipc/sessions";
 import type { PaneSessionState } from "./ptyManager";
+
+// Deck updates replace the workspaces array. Share only the pane lookup for
+// that version. A terminal, reporter pin or plan can change independently.
+const panesByDeck = new WeakMap<readonly Workspace[], Map<string, Pane>>();
+
+export function reportingPane(workspaces: readonly Workspace[], paneId: string): Pane | undefined {
+  let panes = panesByDeck.get(workspaces);
+  if (!panes) {
+    panes = new Map<string, Pane>();
+    for (const workspace of workspaces) {
+      for (const pane of workspace.panes) {
+        const id = pane.id;
+        if (!panes.has(id)) panes.set(id, pane);
+      }
+    }
+    panesByDeck.set(workspaces, panes);
+  }
+  return panes.get(paneId);
+}
 
 /**
  * The one owner of "may this report speak for that pane?".
@@ -123,15 +139,7 @@ export function createPaneAttribution(
   const companionChanged = (paneId: string) => {
     for (const listener of [...companionListeners]) listener(paneId);
   };
-  // Through the catalog's accessor, never the raw field: a pane with no
-  // recorded type RUNS the default agent and arms its reporter under that
-  // name, so reading the field raw would refuse every report the pane makes.
-  const agentOf = (paneId: string): string | undefined => {
-    const pane = findWorkspaceOfPane(deps.workspaces(), paneId)?.panes.find(
-      (candidate) => candidate.id === paneId,
-    );
-    return pane ? pane.agentType : undefined;
-  };
+  const agentOf = (paneId: string) => reportingPane(deps.workspaces(), paneId)?.agentType;
 
   /** The pane's agent on this report, asked safely: its contribution is a
    * plugin's code, and a throw there must cost the binding nothing but the

@@ -127,7 +127,7 @@ describe("a failure belongs to one launch and conversation", () => {
       },
       attribution, { subscribe: () => () => {} }, answer);
     return {
-      answer, available, attribution,
+      answer, available, attribution, actions: createDeckActions(deck),
       move(next: typeof kind, id = session) { kind = next; session = id; sync(); },
       activity: () => tracker.getSnapshot().panes.get("p"),
       start: (terminalId = session) => hear({ paneId: "p", terminalId, payload: { agent: "test", event: "start" } }),
@@ -167,16 +167,29 @@ describe("a failure belongs to one launch and conversation", () => {
     expect(h.answer).toHaveBeenCalledOnce();
   });
 
-  it("rechecks reporting rights when a hook reply arrives before the process exits", async () => {
+  it.each(["plan retired", "terminal replaced", "conversation replaced", "role renamed"])("rechecks the live pane after an awaited hook reply (%s)", async (change) => {
     const h = launch();
     let finish!: () => void;
     const pending = new Promise<undefined>((resolve) => { finish = () => resolve(undefined); });
     h.answer.mockReturnValueOnce(pending);
     h.start();
-    h.available.mockReturnValue(false);
+    switch (change) {
+      case "plan retired":
+        h.available.mockReturnValue(false);
+        break;
+      case "terminal replaced":
+        h.move("live", 8);
+        break;
+      case "conversation replaced":
+        h.actions.setPaneSession("ws-1", "p", { id: "new", boundAt: "2026-12-25T00:01:00Z" });
+        break;
+      case "role renamed":
+        h.actions.settleRoster("ws-1", "root-ws-1", "ws", [{ paneId: "p", role: "writer", roleId: null }]);
+        break;
+    }
     finish();
     await pending;
-    expect(h.activity()?.state).toBe("started");
+    expect(h.activity()?.state).toBe(change === "role renamed" ? "working" : "started");
   });
 
   it("drops a prior terminal's result on replacement, during startup, after exit and on redelivery", () => {
