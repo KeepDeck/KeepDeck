@@ -16,6 +16,7 @@ use std::path::Path;
 pub(super) struct Intent {
     cleanup: Cleanup,
     scope: (u64, u64),
+    marker: (u64, u64),
     file: (u64, u64),
     digest: [u8; 32],
 }
@@ -70,24 +71,40 @@ impl Intent {
         bytes: &[u8],
     ) -> io::Result<Self> {
         let file = path(dir, id)?;
+        let scope = scope(dir)?;
+        let grant = identity(&private(&file)?);
+        let marker = file.with_extension("pending");
+        let mut out = create(&marker)?;
         let intent = Self {
             cleanup: Cleanup {
                 id: id.into(),
                 server: server.into(),
                 expected_row: expected.map(digest),
             },
-            scope: scope(dir)?,
-            file: identity(&private(&file)?),
+            scope,
+            marker: identity(&out.metadata()?),
+            file: grant,
             digest: digest(bytes),
         };
-        let marker = file.with_extension("pending");
         let body = serde_json::to_vec(&intent).map_err(|_| invalid())?;
-        let mut out = create(&marker)?;
         out.write_all(&body)
             .and_then(|_| out.sync_all())
             .inspect_err(|_| {
                 let _ = fs::remove_file(&marker);
             })?;
+        Ok(intent)
+    }
+
+    fn load(dir: &Path, id: &str) -> io::Result<Self> {
+        let marker = path(dir, id)?.with_extension("pending");
+        let meta = private(&marker)?;
+        let intent: Self = serde_json::from_slice(&fs::read(marker)?).map_err(|_| invalid())?;
+        if intent.cleanup.id != id
+            || intent.scope != scope(dir)?
+            || intent.marker != identity(&meta)
+        {
+            return Err(invalid());
+        }
         Ok(intent)
     }
 
@@ -129,17 +146,27 @@ impl Intent {
         scope(dir)?;
         let file = path(dir, id)?;
         private(&file)?;
-        let bytes = fs::read(file)?;
+        let bytes = fs::read(&file)?;
         let stored: Stored = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
         if !row.matches(id, &stored.url) {
             return Err(invalid());
+        }
+        // The current row proves publication even if boot deferred the scan.
+        // Consume only our own matching intent before reserving this id again.
+        if file.with_extension("pending").try_exists()? {
+            let previous = Self::load(dir, id)?;
+            previous.verify(dir)?;
+            previous.clear(dir);
         }
         Self::record(dir, id, name, after.map(str::as_bytes), &bytes)
     }
 
     pub(super) fn clear(&self, dir: &Path) {
         if let Ok(file) = path(dir, &self.cleanup.id) {
-            let _ = fs::remove_file(file.with_extension("pending"));
+            let marker = file.with_extension("pending");
+            if private(&marker).is_ok_and(|meta| identity(&meta) == self.marker) {
+                let _ = fs::remove_file(marker);
+            }
         }
     }
 
@@ -213,6 +240,7 @@ pub(super) fn snapshot(dir: &Path) -> io::Result<Snapshot> {
 pub(super) fn sweep(dir: &Path) -> io::Result<()> {
     scope(dir)?;
     let mut intents = Vec::new();
+    let mut grants = std::collections::BTreeSet::new();
     for entry in fs::read_dir(dir.join(".oauth"))? {
         let file = entry?.path();
         private(&file)?;
@@ -221,22 +249,32 @@ pub(super) fn sweep(dir: &Path) -> io::Result<()> {
             .and_then(|s| s.to_str())
             .ok_or_else(invalid)?;
         if let Some(id) = name.strip_suffix(".pending") {
-            let intent: Intent =
-                serde_json::from_slice(&fs::read(&file)?).map_err(|_| invalid())?;
-            if intent.cleanup.id != id {
-                return Err(invalid());
-            }
-            intent.verify(dir)?;
-            intents.push(intent);
+            intents.push(Intent::load(dir, id)?);
         } else {
             path(dir, name)?;
+            grants.insert(name.to_owned());
         }
     }
-    if !intents.is_empty() {
-        let rows = snapshot(dir)?;
-        for intent in intents {
+    if intents.is_empty() {
+        return Ok(());
+    }
+    let rows = snapshot(dir)?;
+    for id in &grants {
+        super::read(&path(dir, id)?).map_err(|_| invalid())?;
+    }
+    for intent in &intents {
+        if grants.contains(&intent.cleanup.id) {
+            intent.verify(dir)?;
+        }
+    }
+    for intent in intents {
+        // A crash between unlink and clear leaves only a marker. A complete
+        // directory listing distinguishes absence from a failed read.
+        if grants.contains(&intent.cleanup.id) {
             // An interrupted operation is never authority for a network request.
             intent.finish(dir, &rows)?;
+        } else {
+            intent.clear(dir);
         }
     }
     Ok(())

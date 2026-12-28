@@ -98,6 +98,11 @@ fn an_uncertain_scope_does_not_block_others_or_lose_an_unmarked_secret() {
         assert!(!live.exists());
         fs::remove_file(row).unwrap();
     }
+    let saved = fs::read(&legacy).unwrap();
+    fs::write(&legacy, b"{").unwrap();
+    accounts.recover(&[]);
+    assert!(global.exists() && legacy.exists());
+    fs::write(&legacy, saved).unwrap();
     let alias = dir.join("alias.json");
     symlink("missing", &alias).unwrap();
     accounts.recover(&[]);
@@ -119,6 +124,12 @@ fn recovery_never_follows_links_or_removes_a_replaced_or_edited_file() {
     let (file, _) = interrupt(root, None, false);
     let private = file.parent().unwrap();
     let backup = root.join("copy");
+    let marker = file.with_extension("pending");
+    fs::rename(&marker, &backup).unwrap();
+    fs::copy(&backup, &marker).unwrap();
+    accounts.recover(&[]);
+    assert!(file.exists() && marker.exists());
+    fs::rename(&backup, &marker).unwrap();
     fs::hard_link(&file, &backup).unwrap();
     accounts.recover(&[]);
     assert!(file.exists());
@@ -198,4 +209,37 @@ async fn only_an_explicit_last_detach_revokes_at_the_provider() {
     assert!(timeout(Duration::from_millis(150), server.request())
         .await
         .is_err());
+}
+
+#[test]
+fn an_interruption_after_unlink_does_not_block_the_next_recovery() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path();
+    let (gone, _) = interrupt(root, None, false);
+    fs::remove_file(&gone).unwrap();
+    let (other, _) = interrupt(root, None, false);
+    Accounts::new(Some(root.into())).recover(&[]);
+    assert!(!gone.with_extension("pending").exists());
+    assert!(!other.exists());
+}
+
+#[test]
+fn sign_out_finishes_a_published_login_when_boot_could_not_scan_the_scope() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path();
+    let (file, _) = interrupt(root, None, true);
+    let accounts = Accounts::new(Some(root.into()));
+    let dir = directory(root, None).unwrap();
+    let bad = dir.join("bad.json");
+    fs::write(&bad, "{").unwrap();
+    accounts.recover(&[]);
+    assert!(file.with_extension("pending").exists());
+    fs::remove_file(bad).unwrap();
+    let row = json!({"transport":"http","url":tests::URL,"oauth":"signed-out"}).to_string();
+    accounts
+        .commit(&dir, "s", Some(&row), false, || {
+            fs::write(dir.join("s.json"), &row)
+        })
+        .unwrap();
+    assert!(!file.exists() && !file.with_extension("pending").exists());
 }
