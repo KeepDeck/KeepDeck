@@ -29,11 +29,13 @@ export interface McpRoute {
  * MCP transport.
  */
 export function routeMcp(entries: McpAccess["entries"], { bridge, managed, joined, remote }: McpRoute) {
-  const throughDeck = ({ spec }: McpAccess["entries"][number]) =>
-    isDeckServer(spec) || managed || joined || spec.shareConnection === true;
+  const throughDeck = ({ spec, oauth }: McpAccess["entries"][number]) =>
+    oauth !== undefined || isDeckServer(spec) || managed || joined || spec.shareConnection === true;
   const deck = entries.map(({ spec }) => spec).find(isDeckServer);
   const served = bridge && (deck !== undefined || !joined || remote);
-  const given = entries.filter((item) => served || !throughDeck(item));
+  const given = entries.filter((item) =>
+    item.oauth !== undefined ? !remote && bridge && deck !== undefined : served || !throughDeck(item),
+  );
   const withheld = entries.filter((item) => !given.includes(item)).map(({ spec }) => spec.name);
   const library: NonNullable<SpawnPlan["library"]> = [];
   if (remote) return { injected: given, library, withheld };
@@ -58,7 +60,8 @@ export function routeMcp(entries: McpAccess["entries"], { bridge, managed, joine
     } else {
       const bearerToken = env.find(([key]) => key === spec.bearerTokenEnv)?.[1];
       if (spec.bearerTokenEnv && !bearerToken) throw new Error("Missing MCP server credential.");
-      library.push({ ...identity, transport: "http", url: spec.url, headers: spec.headers ?? {}, bearerToken });
+      library.push({ ...identity, transport: "http", url: spec.url, headers: spec.headers ?? {}, bearerToken,
+        ...(item.oauth && { oauth: item.oauth }) });
     }
     return reference(deck, spec.name, "--library", spec.name);
   });

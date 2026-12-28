@@ -59,6 +59,7 @@ export function injectableOf(name: string, body: McpServerBody): McpInjectable {
     };
     return {
       spec,
+      ...(body.oauth && { oauth: body.oauth }),
       env: tokenVar && body.bearerToken !== undefined ? [[tokenVar, body.bearerToken]] : [],
     };
   }

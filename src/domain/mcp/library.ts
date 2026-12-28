@@ -84,6 +84,8 @@ export interface McpHttpBody extends McpConnectionOptions {
   url: string;
   headers: Record<string, string>;
   bearerToken?: string;
+  /** A host-only login reference. Never a token or a plugin option. */
+  oauth?: string;
 }
 
 export type McpServerBody = McpStdioBody | McpHttpBody;
@@ -121,8 +123,9 @@ export function mcpServerNameProblem(name: string): "empty" | "invalid" | null {
  * the dialects would otherwise disagree on which wins: two of them fold the
  * token into the header, two hand the CLI both. */
 const carriesTwoCredentials = (body: McpHttpBody): boolean =>
-  body.bearerToken !== undefined &&
-  Object.keys(body.headers).some((key) => key.toLowerCase() === "authorization");
+  (body.oauth !== undefined && body.bearerToken !== undefined) ||
+  ((body.oauth !== undefined || body.bearerToken !== undefined) &&
+    Object.keys(body.headers).some((key) => key.toLowerCase() === "authorization"));
 
 /** What is wrong with a body a caller authored, or `null` when nothing is.
  * The stored-file reader refuses the same things; this is the authoring-time
@@ -147,7 +150,7 @@ export function mcpServerBodyProblem(body: McpServerBody): McpServerBodyProblem 
  * token as a yes or no. The one statement of which fields are secrets. */
 export type McpServerSummary = { shareConnection: boolean } & (
   | { transport: "stdio"; command: string; args: string[]; env: string[] }
-  | { transport: "http"; url: string; headers: Record<string, string>; bearerToken: boolean }
+  | { transport: "http"; url: string; headers: Record<string, string>; bearerToken: boolean; browserSignIn?: true }
 );
 
 export function mcpServerSummary(body: McpServerBody): McpServerSummary {
@@ -165,7 +168,8 @@ export function mcpServerSummary(body: McpServerBody): McpServerSummary {
     : {
         transport: "http",
         url: body.url,
-        headers: body.headers,
+        headers: body.oauth ? {} : body.headers,
+        ...(body.oauth && { browserSignIn: true as const }),
         bearerToken: body.bearerToken !== undefined,
         ...connection,
       };
@@ -248,7 +252,7 @@ export function parseMcpServerFile(content: string): McpServerVerdict {
   if (transport !== "stdio" && transport !== "http") {
     return malformed('"transport" must be "stdio" or "http"');
   }
-  const unknown = Object.keys(raw).find((key) => !KNOWN_KEYS[transport].includes(key));
+  const unknown = Object.keys(raw).find((key) => !(transport === "http" && key === "oauth") && !KNOWN_KEYS[transport].includes(key));
   if (unknown !== undefined) return malformed(`unknown field "${unknown}"`);
   if (raw.shareConnection !== undefined && typeof raw.shareConnection !== "boolean") {
     return malformed('"shareConnection" must be a boolean');
@@ -279,7 +283,11 @@ export function parseMcpServerFile(content: string): McpServerVerdict {
   if (token !== undefined && (typeof token !== "string" || token === "")) {
     return malformed('"bearerToken" must be a non-empty string');
   }
+  if (raw.oauth !== undefined && (typeof raw.oauth !== "string" || !raw.oauth.trim())) {
+    return malformed('"oauth" must be a non-empty reference');
+  }
   const body: McpHttpBody = {
+    ...(typeof raw.oauth === "string" ? { oauth: raw.oauth } : {}),
     transport,
     url: url.value,
     headers: headers.value,
@@ -304,6 +312,9 @@ export function parseMcpServerSpec(content: string, sharing: boolean): McpServer
   const verdict = parseMcpServerFile(content);
   if (verdict.kind !== "ok") return verdict;
   const raw: unknown = JSON.parse(content);
+  if (verdict.body.transport === "http" && verdict.body.oauth !== undefined) {
+    return malformed('unknown field "oauth"');
+  }
   if (isJsonRecord(raw) && raw.shareConnection !== undefined) return verdict;
   return { kind: "ok", body: { ...verdict.body, ...mcpConnectionOptions(sharing) } };
 }
@@ -325,6 +336,7 @@ export function composeMcpServerFile(body: McpServerBody): string {
       : {
           transport: body.transport,
           url: body.url,
+          ...(body.oauth !== undefined ? { oauth: body.oauth } : {}),
           ...(nonEmpty(body.headers) ? { headers: body.headers } : {}),
           ...(body.bearerToken !== undefined ? { bearerToken: body.bearerToken } : {}),
         };
