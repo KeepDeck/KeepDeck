@@ -22,6 +22,7 @@ export function useMcpLibrary(open: boolean): McpEditorState {
     open,
     {
       sameRef: sameMcpRef,
+      refreshOnFocus: true,
       noun: "MCP servers",
       logTag: "web:mcp",
     },
