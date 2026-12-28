@@ -8,7 +8,9 @@ const outdated = Symbol("outdated library entry");
 
 /** Restarts belong to saved servers and outlive edits to the open form. */
 export function useMcpRestart(
-  server: McpServerRef | null, servers: readonly McpServerRef[] | null, listTrusted: boolean,
+  server: McpServerRef | null,
+  servers: readonly McpServerRef[] | null,
+  { listTrusted, vanished }: { listTrusted: boolean; vanished: boolean },
 ) {
   const mcp = useRuntimePart("mcp");
   const library = useRuntimePart("mcpLibrary");
@@ -33,13 +35,17 @@ export function useMcpRestart(
     }
     publish(next);
   }), [library, keys, publish]);
+  // A dirty draft can outlive its server. Keep that absence across a failed
+  // refresh or a pending save, when the list cannot establish it again.
+  const missing = server && vanished ? keyOf(server) : null;
   useEffect(() => {
     if (!listTrusted) return;
     const all = latest.current;
     const kept = new Map([...all].filter(([key, state]) => keys.has(key) && state !== outdated));
-    if (kept.size !== all.size) publish(kept);
-  }, [keys, listTrusted, publish]);
-  if (!server) return null;
+    if (missing) kept.set(missing, outdated);
+    if (kept.size !== all.size || (missing && all.get(missing) !== outdated)) publish(kept);
+  }, [keys, listTrusted, missing, publish]);
+  if (!server || vanished) return null;
 
   const { scope, name } = server;
   const key = keyOf(server);

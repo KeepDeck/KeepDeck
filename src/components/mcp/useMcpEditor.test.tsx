@@ -141,3 +141,43 @@ it("restarts the saved new name while the list is stale and keeps the guard when
   expect(editor.verdicts.vanished).toBe(true);
   expect(editor.restart).toBeNull();
 });
+
+it.each(["failed refresh", "save under a new name"])(
+  "keeps Restart unavailable for a confirmed removal during a %s",
+  async (step) => {
+    const original = present(editor.restart, "original server");
+    act(() => editor.onField("name", "unsaved"));
+    await act(async () => library.remove(scope, "one", null));
+    expect(editor.verdicts.vanished).toBe(true);
+    expect(editor.restart).toBeNull();
+
+    let recover: () => Promise<void>;
+    if (step === "failed refresh") {
+      fetchRows.mockRejectedValueOnce(new Error("Cannot list"));
+      await act(async () => { window.dispatchEvent(new Event("focus")); });
+      expect(editor.listTrusted).toBe(false);
+      recover = async () => {
+        await act(async () => library.create(scope, draft("one", "https://replacement.test"), null));
+      };
+    } else {
+      let release = () => {};
+      fetchRows.mockImplementationOnce(() => new Promise((resolve) => { release = () => resolve(stored); }));
+      let save!: Promise<void>;
+      await act(async () => { save = editor.submit(); });
+      expect(editor.busy).toBe(true);
+      recover = async () => {
+        await act(async () => { release(); await save; });
+      };
+    }
+
+    await act(async () => editor.restart?.restart());
+    await act(async () => original.restart());
+    expect(restart).not.toHaveBeenCalled();
+    expect(editor.restart).toBeNull();
+    await recover();
+    expect(editor.restart?.state.phase).toBe("idle");
+    restart.mockResolvedValueOnce(1);
+    await act(async () => present(editor.restart, "saved server").restart());
+    expect(restart).toHaveBeenCalledWith(scope, step === "failed refresh" ? "one" : "unsaved");
+  },
+);
