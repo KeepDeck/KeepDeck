@@ -324,6 +324,53 @@ describe("a pane's reports through the bridge, on the host", () => {
       spawned.release();
     });
 
+    it.each(["prepared", "starting"])("ignores an old hook during the next spawn (%s) even when both spawn replies are held", async (phase) => {
+      const d = await open({ startsWaiting: true });
+      const ws = await d.workspaceUp();
+      const spawning = host().hold({ reply: "pty_open" });
+      const holdHooks = () => {
+        const binding = host().hold({ nextEvent: "deck://session/bound" });
+        const status = host().hold({ nextEvent: "deck://agent/status" });
+        return {
+          caught: Promise.all([binding.caught, status.caught]),
+          release() { binding.release(); status.release(); },
+        };
+      };
+      // The page sees neither the first terminal's id nor its reports
+      // before it gives the slot back.
+      const first = holdHooks();
+      const paneId = await d.addAgent({ role: "lead" });
+      await Promise.all([spawning.caught, first.caught]);
+      expect(d.slot(paneId)).toBe("starting");
+      await d.deckSaved();
+      expect(await d.runtime.orchestrator.suspend(ws.id, paneId)).toEqual({ kind: "suspending" });
+      await host().until("the first slot is gone", () =>
+        d.phase(paneId) === "suspended" && d.settled() && d.slot(paneId) === "none", 15_000);
+
+      d.stub.startsWaiting = false;
+      const second = holdHooks();
+      const prepared = phase === "prepared"
+        ? host().hold({ request: "lifecycle_applied", carrying: '"kind":"prepared"' })
+        : undefined;
+      expect(await d.runtime.orchestrator.resume(ws.id, paneId)).toEqual({ kind: "resuming" });
+      await (prepared ?? second).caught;
+      expect(d.slot(paneId)).toBe(prepared ? "none" : "starting");
+      first.release();
+      await roundTrip();
+      expect(activityOf(d, paneId)).toBeUndefined();
+      expect(d.pane(paneId).session).toBeUndefined();
+
+      prepared?.release();
+      await second.caught;
+      second.release();
+      await host().until("the new agent reports before live", () =>
+        activityOf(d, paneId) === "ready" && d.pane(paneId).session !== undefined);
+      expect(d.slot(paneId)).toBe("starting");
+      spawning.release();
+      await d.upAndBound(paneId);
+      expect(activityOf(d, paneId)).toBe("ready");
+    });
+
     it("is refused at the bridge when it names no agent", async () => {
       const d = await open();
       const { paneId } = await ready(d);

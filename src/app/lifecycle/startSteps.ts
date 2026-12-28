@@ -80,6 +80,7 @@ export interface StartStepPorts {
     permit: PermitId;
     owner: LaunchOwner;
     open: CommandId;
+    afterTerminal?: number;
     origin: "restore" | "manual" | null;
   }): { postbackMark: number } | null;
   /** The machine's command that opened the pane's process, while the page
@@ -206,7 +207,7 @@ export function createStartSteps(ports: StartStepPorts): StartSteps {
     // A remote pane's permit names no folder; it runs where its plan was
     // built for.
     const cwd = cmd.dir ?? plan.cwd;
-    const launched = ports.launch({ workspace: target.workspace, pane, cwd, cols: cmd.cols, rows: cmd.rows, permit: cmd.permit, owner: cmd.owner, open: id, origin });
+    const launched = ports.launch({ workspace: target.workspace, pane, cwd, cols: cmd.cols, rows: cmd.rows, permit: cmd.permit, owner: cmd.owner, open: id, afterTerminal: cmd.afterTerminal, origin });
     if (!launched) return stale;
     // A launch whose slot no longer holds it has ended: told or not, no
     // end of it is reported any more.

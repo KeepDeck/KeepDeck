@@ -483,10 +483,7 @@ export function createAppRuntime(
   const attribution = createPaneAttribution({
     workspaces: () => deckStore.getSnapshot().workspaces,
     reports: paneReports,
-    liveTerminal: (id) => {
-      const current = paneSessionState(id);
-      return current.kind === "live" ? current.session : undefined;
-    },
+    slot: paneSessionState,
     restartsConversation: (agentId, report) =>
       agentEntry(agentId)?.binding?.restartsConversation?.(report) ?? false,
     swapSources: (agentId) => agentEntry(agentId)?.binding?.swapSources ?? [],
@@ -664,6 +661,7 @@ export function createAppRuntime(
   });
   const orchestrator = createAgentOrchestrator({
     deck: deckStore,
+    releaseTerminal: attribution.releaseTerminal,
     seatOf: assignments.observe,
     spawnContext,
     agents: agentCatalogPort(plugins),

@@ -339,6 +339,7 @@ export interface BindingsPort {
 }
 
 export interface AgentOrchestratorDeps {
+  releaseTerminal(paneId: string, through: number): void;
   seatOf: import("../lifecycle/reassign").AssignmentPort["observe"];
   deck: DeckStore;
   spawnContext: SpawnContextSource;

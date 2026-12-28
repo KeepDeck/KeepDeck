@@ -1797,7 +1797,11 @@ fn issue(state: &mut State, pane: PaneId, id: OpId, next: &NextStart) {
             let Stage::Measured { plan, mode, permit, cols, rows: lines, epoch } = row.stage.clone() else { unreachable!("opened once measured") };
             let (owner, dir) = launch_target(pane, fact);
             row.stage = Stage::Opening { launch: Launch { open: CommandId { op: id, index: 0 }, plan, mode: mode.clone(), epoch }, permit: Some(permit), handed: false };
-            Cmd::OpenPane { target, plan, mode, permit, owner, dir, cols, rows: lines, epoch }
+            // The PTY table can only reserve this launch's id after the
+            // page receives OpenPane. Every id already observed (including
+            // ended sessions) is therefore too old for this launch.
+            let after_terminal = state.sessions.last_key_value().map(|(&id, _)| id);
+            Cmd::OpenPane { target, after_terminal, plan, mode, permit, owner, dir, cols, rows: lines, epoch }
         }
         NextStart::ReadRegistry => {
             let Stage::Registry { launch, .. } = &row.stage else { unreachable!("asked once its launch ended") };

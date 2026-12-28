@@ -24,8 +24,8 @@ export interface TapeLine {
  * those whose line carries `carrying`, with it; the host's reply to a
  * command before it reaches the page; or the first message on a channel
  * that carries `heard` — and, the channel delivering in order, every later
- * one on it with it. */
-export type Hold = { request: string; carrying?: string } | { reply: string } | { heard: string };
+ * one on it with it. A named window event can be held for one delivery. */
+export type Hold = { request: string; carrying?: string } | { reply: string } | { heard: string } | { nextEvent: string };
 
 /** Messages held until released, in their order. */
 export interface Held {
@@ -294,7 +294,8 @@ export async function startHost({ stopGraceMs }: HostOptions = {}): Promise<Host
 
   /** Run `go` now, or queue it on the first holding it matches. */
   function through(matches: (what: Hold) => boolean, go: () => void): void {
-    const holding = holdings.find((candidate) => !candidate.released && matches(candidate.what));
+    const holding = holdings.find((candidate) => !candidate.released &&
+      (!("nextEvent" in candidate.what) || candidate.queued.length === 0) && matches(candidate.what));
     if (!holding) return go();
     holding.queued.push(go);
     holding.caught();
@@ -342,8 +343,13 @@ export async function startHost({ stopGraceMs }: HostOptions = {}): Promise<Host
       }
       const event = field(said, "event");
       if (typeof event === "string") {
-        for (const handler of listeners.get(event) ?? []) runCallback(handler, { event, payload: field(said, "payload"), id: ++nextEvent });
-        return;
+        const handlers = [...(listeners.get(event) ?? [])];
+        return through(
+          (what) => "nextEvent" in what && what.nextEvent === event,
+          () => {
+            for (const handler of handlers) runCallback(handler, { event, payload: field(said, "payload"), id: ++nextEvent });
+          },
+        );
       }
       const id = field(said, "id");
       if (typeof id !== "number") return;

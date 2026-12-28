@@ -215,6 +215,11 @@ pub enum Cmd {
     /// command's id, and admitted by that permit.
     OpenPane {
         target: StartTarget,
+        /// Reports for terminals through this id predate this open, even
+        /// when the page never received the previous spawn's reply.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        after_terminal: Option<keepdeck_lifecycle_api::SessionId>,
         plan: CommandId,
         mode: PlanMode,
         permit: PermitId,
@@ -502,7 +507,7 @@ mod tests {
         assert_eq!(Cmd::PreparePlan { target: target.clone(), mode: PlanMode::Fresh, cwd: Dir::new("/wt") }.owner(), Owner::RunState);
         let plan = CommandId { op: OpId(6), index: 0 };
         assert_eq!(Cmd::Measure { target: target.clone(), plan, pass: Pass::Before, epoch: 1 }.owner(), Owner::RunState);
-        let open = Cmd::OpenPane { target, plan, mode: PlanMode::Fresh, permit: PermitId(1), owner: LaunchOwner::Pane { pane }, dir: Some(Dir::new("/wt")), cols: 80, rows: 24, epoch: 1 };
+        let open = Cmd::OpenPane { target, after_terminal: None, plan, mode: PlanMode::Fresh, permit: PermitId(1), owner: LaunchOwner::Pane { pane }, dir: Some(Dir::new("/wt")), cols: 80, rows: 24, epoch: 1 };
         assert_eq!(open.owner(), Owner::RunState);
         assert_eq!(Cmd::DeleteTeamTasks { workspace: ws(), team }.owner(), Owner::Boards);
         assert_eq!(Cmd::ForgetPaneMail { workspace: ws(), pane }.owner(), Owner::Mail);
@@ -579,7 +584,7 @@ mod tests {
         let wire = json!({ "kind": "measure", "target": wire_target, "plan": { "op": 9, "index": 0 }, "pass": { "kind": "after", "permit": 4 }, "epoch": 3 });
         assert_eq!(serde_json::to_value(&measure).unwrap(), wire);
         assert_eq!(serde_json::from_value::<Cmd>(wire).unwrap(), measure);
-        let open = Cmd::OpenPane { target, plan, mode: PlanMode::Fresh, permit: PermitId(4), owner: LaunchOwner::Remote { pane: PaneId(3) }, dir: None, cols: 120, rows: 40, epoch: 3 };
+        let open = Cmd::OpenPane { target, after_terminal: None, plan, mode: PlanMode::Fresh, permit: PermitId(4), owner: LaunchOwner::Remote { pane: PaneId(3) }, dir: None, cols: 120, rows: 40, epoch: 3 };
         let wire = json!({
             "kind": "openPane",
             "target": wire_target,

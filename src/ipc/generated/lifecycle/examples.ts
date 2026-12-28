@@ -964,6 +964,7 @@ export const dues: Due[] = [
   },
   {
     "cmd": {
+      "afterTerminal": 42,
       "cols": 120,
       "dir": "/wt/kd-app-1",
       "epoch": 5,

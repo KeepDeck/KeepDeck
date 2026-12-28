@@ -177,6 +177,19 @@ fn rejection_of_release_abandons_the_restart_even_when_the_slot_later_clears() {
 }
 
 #[test]
+fn a_replacement_excludes_the_ended_terminal_before_its_own_id_is_known() {
+    let (mut sim, _) = restarting_bound(RestartMode::Resume);
+    let previous = *sim.state.sessions.keys().next().unwrap();
+    let plan = sim.steps(1).remove(0).id;
+    sim.apply(|cmd| is_plan(cmd) && for_pane(cmd, 1));
+    sim.pane_facts(1, |pane| pane.plan = Some(plan));
+    for _ in 0..2 {
+        sim.apply(|cmd| is_measure(cmd) && for_pane(cmd, 1));
+    }
+    assert!(matches!(sim.steps(1)[0].cmd, Cmd::OpenPane { after_terminal: Some(last), .. } if last == previous));
+}
+
+#[test]
 fn a_failed_resume_cannot_be_retried_as_fresh_or_with_a_different_binding() {
     let (mut sim, _) = restarting_bound(RestartMode::Resume);
     sim.reply(|cmd| is_plan(cmd) && for_pane(cmd, 1), prepared(PlanResult::Failed));

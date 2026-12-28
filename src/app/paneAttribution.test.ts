@@ -83,13 +83,26 @@ describe("createPaneAttribution", () => {
       workspaces: () => workspaces,
       reports: () => true,
       swapSources: () => CONTINUED,
-      liveTerminal: () => 17,
+      slot: () => ({ kind: "live", session: 17 }),
     });
     expect(owner.judge(report({ terminalId: 16 })).accepted).toBe(false);
     expect(owner.admitsReport("pane-1", "claude", "4021", 16)).toBe(false);
     expect(owner.judge(report({ terminalId: 17 })).accepted).toBe(true);
     expect(owner.admitsReport("pane-1", "claude", "4021", 17)).toBe(true);
     expect(owner.judge(report()).accepted).toBe(true);
+  });
+
+  it("rejects terminal reports before opening but keeps the exiting terminal's final report", () => {
+    const owner = createPaneAttribution({
+      workspaces: () => workspaces,
+      reports: () => true,
+      swapSources: () => CONTINUED,
+      slot: (pane) => pane === "pane-1" ? { kind: "none" } : { kind: "exited", code: 0, session: 17 },
+    });
+    expect(owner.judge(report({ terminalId: 17 })).accepted).toBe(false);
+    expect(owner.admitsReport("pane-1", "claude", "4021", 17)).toBe(false);
+    expect(owner.admitsReport("pane-2", "claude", "4021", 17)).toBe(true);
+    expect(owner.admitsReport("pane-2", "claude", "4021", 16)).toBe(false);
   });
 
   it("keeps released terminals out of both bindings and reports across plan changes", () => {

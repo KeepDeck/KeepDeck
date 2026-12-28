@@ -12,6 +12,7 @@ import {
 import type { AgentBindingReport } from "@keepdeck/plugin-api";
 import { log } from "../ipc/log";
 import type { SessionBound } from "../ipc/sessions";
+import type { PaneSessionState } from "./ptyManager";
 
 /**
  * The one owner of "may this report speak for that pane?".
@@ -59,9 +60,9 @@ export interface PaneAttribution {
    * a retirement. A pin that moves is announced by its binding, which every
    * reader of this already follows. */
   subscribeCompanions(listener: (paneId: string) => void): () => void;
-  /** A terminal has left the pane's slot. Even during the next spawn,
-   * reports admitted for that terminal can no longer speak for the pane. */
-  releaseTerminal(paneId: string, terminalId: number): void;
+  /** The slot or a new open has ruled out all terminals through this id.
+   * Their delayed reports cannot speak for the pane during a spawn. */
+  releaseTerminal(paneId: string, through: number): void;
   /** The pane's process is retiring — the next fresh session it reports is
    * legitimately its own again. */
   retire(paneId: string): void;
@@ -99,9 +100,8 @@ export interface PaneAttributionDeps {
    * it armed no reporter, or once a teardown has retired its plan — before it
    * stops the process, which can still speak in between. */
   reports(paneId: string): boolean;
-  /** A hook can beat the spawn reply. Compare terminal identities once
-   * the pane has a live process, leaving old unlabelled reports alone. */
-  liveTerminal?(paneId: string): number | undefined;
+  /** A prepared plan can exist before a process is even requested. */
+  slot?(paneId: string): PaneSessionState;
   /** The agent's own word on a fresh session from the pane's bound process
    * (`AgentContribution.binding`): its user's new conversation, or not.
    * Absent, or an agent with nothing to say, means not — the strict side. */
@@ -159,8 +159,12 @@ export function createPaneAttribution(
     if (terminal === undefined) return true;
     const released = releasedThrough.get(pane);
     if (released !== undefined && terminal <= released) return false;
-    const current = deps.liveTerminal?.(pane);
-    return current === undefined || current === terminal;
+    const slot = deps.slot?.(pane);
+    // A hook can beat the spawn reply, including for a fast exit. Only
+    // an occupied slot can receive it, even if a new plan already exists.
+    if (!slot || slot.kind === "starting") return true;
+    if (slot.kind === "live" || slot.kind === "exited") return slot.session === null || slot.session === terminal;
+    return false;
   }
 
   return {

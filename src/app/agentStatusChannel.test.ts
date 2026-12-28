@@ -50,7 +50,7 @@ describe("a compaction on its way to the role", () => {
       { list: () => [{ entry: { id: "kimi", status } }], subscribe: () => () => {} },
       tracker,
       { subscribe: () => () => {}, state: () => ({ kind: "live", session: 7 }), canReport: () => true },
-      createPaneAttribution({ workspaces: () => deck.getSnapshot().workspaces, reports: () => true, liveTerminal: () => 7, swapSources: () => [] }),
+      createPaneAttribution({ workspaces: () => deck.getSnapshot().workspaces, reports: () => true, slot: () => ({ kind: "live", session: 7 }), swapSources: () => [] }),
       { subscribe: () => () => {} },
       undefined,
       undefined,
@@ -98,7 +98,11 @@ describe("a failure belongs to one launch and conversation", () => {
     let kind: "live" | "starting" | "exited" | "none" = "live";
     const answer = vi.fn<HookReplies["answer"]>();
     const available = vi.fn(() => true);
-    const liveTerminal = () => kind === "live" ? session : undefined;
+    const slot = () => {
+      if (kind === "live") return { kind, session } as const;
+      if (kind === "exited") return { kind, session, code: 0 } as const;
+      return { kind } as const;
+    };
     const deck = createDeckStore();
     createDeckActions(deck).createWorkspace(seatOnRoot({
       id: "ws-1", instance: createWorkspaceInstance(), name: "ws", cwd: "/repo", worktreeBaseDir: null,
@@ -112,12 +116,12 @@ describe("a failure belongs to one launch and conversation", () => {
         : { kind: "turn-failed", at, error: "APIError", httpStatus: 429 },
     };
     const attribution = createPaneAttribution({
-      workspaces: () => deck.getSnapshot().workspaces, reports: available, liveTerminal, swapSources: () => [],
+      workspaces: () => deck.getSnapshot().workspaces, reports: available, slot, swapSources: () => [],
     });
     createAgentStatusChannel(deck,
       { list: () => [{ entry: { id: "test", status: reports } }], subscribe: () => () => {} }, tracker,
       {
-        state: () => ({ kind, session: kind === "exited" ? session : liveTerminal() }),
+        state: slot,
         canReport: available,
         subscribe(fn) { sync = fn; return () => {}; },
       },

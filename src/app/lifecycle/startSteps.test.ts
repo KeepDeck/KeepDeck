@@ -186,8 +186,9 @@ describe("the start steps, as the machine commands them", () => {
       expect(ports.launch, why).not.toHaveBeenCalled();
     }
     const { ports, carry } = rig();
-    expect(await carry(open, OPEN)).toEqual({ kind: "start", result: { kind: "handedOff", open: OPEN } });
+    expect(await carry({ ...open, afterTerminal: 42 }, OPEN)).toEqual({ kind: "start", result: { kind: "handedOff", open: OPEN } });
     expect(ports.launch).toHaveBeenCalledWith({
+      afterTerminal: 42,
       workspace: "ws-a",
       pane: "pane-1",
       cwd: "/wt/kd-app-1",

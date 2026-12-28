@@ -198,7 +198,7 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
       return at ? firstSize.ask(at.ws, at.pane) : Promise.reject(new Error("the pane is not on the deck"));
     },
     slotFree: (pane) => sessions.state(pane).kind === "none",
-    launch({ workspace, pane, cwd, cols, rows, permit, owner, open, origin }) {
+    launch({ workspace, pane, cwd, cols, rows, permit, owner, open, afterTerminal, origin }) {
       const at = paneAt(workspace, pane);
       const plan = peekPaneSpawnSpec(pane);
       if (!at || !plan) return null;
@@ -207,6 +207,7 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
         return null;
       }
       if (origin) markPaneResumeOrigin(pane, origin);
+      if (afterTerminal !== undefined) deps.releaseTerminal(pane, afterTerminal);
       openSession(at.pane, plan, cwd, { cols, rows }, { permit, owner, open });
       return { postbackMark: plan.postbackMark ?? postbackCount(pane) };
     },

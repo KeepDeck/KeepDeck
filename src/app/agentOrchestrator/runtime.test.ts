@@ -117,6 +117,7 @@ function orchestratorOver(state: DeckState, store: DeckStore = createDeckStore(s
     close: async () => {},
   } satisfies SessionRegistryPort;
   const orchestrator = createAgentOrchestratorRuntime({
+    releaseTerminal: vi.fn(),
     seatOf: () => undefined,
     deck: store,
     spawnContext: { get: () => EMPTY_SPAWN_CONTEXT, subscribe: () => () => {} },

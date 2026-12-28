@@ -5134,6 +5134,7 @@ fn every_due() -> Vec<Due> {
             epoch: 5,
         },
         Cmd::OpenPane {
+            after_terminal: Some(keepdeck_lifecycle_api::SessionId(42)),
             target: crate::domain::command::StartTarget { workspace: w(), instance: "ws-a#1".into(), pane: p(1), run: model::RunId(OpId(2)), input: 3 },
             plan: crate::domain::ids::CommandId { op: OpId(4), index: 0 },
             mode: crate::domain::command::PlanMode::Fresh,
