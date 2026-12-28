@@ -178,7 +178,17 @@ fn the_reference_snapshot_distinguishes_same_named_tags_tracking_and_local_heads
         assert_eq!(refs[0].oid.len(), if format == "sha1" { 40 } else { 64 });
         assert_eq!(refs[3].name, b"refs/tags/main");
         assert_ne!(refs[3].oid, refs[0].oid);
-        assert_eq!(repo::list_branches(dir).unwrap(), vec!["main"]);
+        git(dir, &["commit", "-q", "--allow-empty", "-m", "branch advanced"]);
+        let tip = repo::resolve_commit(dir, "HEAD").unwrap();
+        git(dir, &["checkout", "-q", "--detach", "refs/tags/main"]);
+        assert_ne!(repo::resolve_commit(dir, "HEAD").unwrap(), tip);
+        let choices = repo::list_branches(dir).unwrap();
+        assert_eq!(choices.len(), 1);
+        assert_eq!(repo::resolve_commit(dir, &choices[0]).unwrap(), tip);
+        assert_eq!(
+            repo::local_branch_ref(dir, &choices[0]).unwrap().as_deref(),
+            Some("refs/heads/main")
+        );
         assert!(repo::list_branches_up_to(dir, 0).unwrap().is_empty());
         git(dir, &["update-ref", "-d", "refs/remotes/origin/main"]);
         let removed = keepdeck_git::refs::read(dir).unwrap();

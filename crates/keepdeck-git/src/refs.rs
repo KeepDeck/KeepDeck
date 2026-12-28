@@ -47,7 +47,8 @@ pub fn read(repo: &Path) -> Result<Vec<Reference>, GitError> {
     parse(&raw)
 }
 
-/// The branch picker only needs names and intentionally asks for a prefix.
+/// The picker sends these strings back as revisions, just like a typed
+/// base. Let Git retain enough of the namespace to disambiguate a tag.
 pub(crate) fn branches(repo: &Path, count: usize) -> Result<Vec<String>, GitError> {
     if count == 0 {
         return Ok(Vec::new());
@@ -55,9 +56,11 @@ pub(crate) fn branches(repo: &Path, count: usize) -> Result<Vec<String>, GitErro
     let bytes = records(
         repo,
         &[
+            "-c",
+            "core.warnAmbiguousRefs=true",
             "for-each-ref",
             "--sort=refname",
-            "--format=%(refname:strip=2)",
+            "--format=%(refname:short)",
             &format!("--count={count}"),
             "refs/heads/",
         ],
