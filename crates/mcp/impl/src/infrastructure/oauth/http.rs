@@ -53,19 +53,22 @@ pub(super) struct Http {
     policy: OAuthAddressPolicy,
 }
 
+pub(in crate::infrastructure) fn builder(server: &Url) -> Result<reqwest::ClientBuilder, Error> {
+    if !safe(server) {
+        return Err(Error::Invalid);
+    }
+    Ok(Client::builder()
+        .no_proxy()
+        .dns_resolver(Arc::new(Resolver(OAuthAddressPolicy::new(server))))
+        .redirect(Policy::none())
+        .retry(reqwest::retry::never()))
+}
+
 impl Http {
     pub fn new(url: &str) -> Result<Arc<Self>, Error> {
         let server = Url::parse(url).map_err(|_| Error::Invalid)?;
-        if !safe(&server) {
-            return Err(Error::Invalid);
-        }
         let policy = OAuthAddressPolicy::new(&server);
-        let client = Client::builder()
-            .no_proxy()
-            .dns_resolver(Arc::new(Resolver(policy)))
-            .redirect(Policy::none())
-            .build()
-            .map_err(|_| Error::Unavailable)?;
+        let client = builder(&server)?.build().map_err(|_| Error::Unavailable)?;
         Ok(Arc::new(Self {
             client,
             server,

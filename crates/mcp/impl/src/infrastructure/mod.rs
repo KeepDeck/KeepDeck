@@ -39,6 +39,7 @@ struct Pool {
 pub struct Connections {
     pool: Arc<Mutex<Pool>>,
     version: &'static str,
+    accounts: crate::Accounts,
 }
 
 pub struct Lease {
@@ -72,7 +73,13 @@ impl Connections {
         Self {
             pool: Default::default(),
             version,
+            accounts: Default::default(),
         }
+    }
+
+    pub fn with_accounts(mut self, accounts: crate::Accounts) -> Self {
+        self.accounts = accounts;
+        self
     }
 
     pub fn attach(
@@ -112,7 +119,9 @@ impl Connections {
         let (closed, binding, connection) = {
             let mut pool = self.pool.lock().unwrap();
             let (id, binding) = pool.state.resolve(token, server)?;
-            let connection = pool.clients.entry(binding.id).or_default().clone();
+            let connection = pool.clients.entry(binding.id)
+                .or_insert_with(|| Arc::new(Connection::new(self.accounts.clone())))
+                .clone();
             (pool.terminals[&id].clone(), binding, connection)
         };
         let recipe = &binding.recipe;

@@ -3253,6 +3253,7 @@ name = "keepdeck-mcp-connections"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "futures-util",
  "httparse",
  "keepdeck-env",
  "keepdeck-fs",
@@ -3267,6 +3268,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "sse-stream",
  "tempfile",
  "tokio",
  "tokio-util",

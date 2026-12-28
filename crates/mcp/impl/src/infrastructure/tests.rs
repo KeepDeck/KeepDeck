@@ -1,5 +1,8 @@
 use super::*;
 
+pub(super) mod http;
+mod authorized;
+
 /// Shell: hold until the test writes `ready`. The loop reads no stdin, so it
 /// would not see a test that failed or was killed: it ends with its parent.
 const UNTIL_READY: &str =

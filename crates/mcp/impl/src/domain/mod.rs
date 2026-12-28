@@ -23,6 +23,7 @@ pub(crate) enum Target {
         headers: BTreeMap<String, String>,
         #[serde(rename = "bearerToken")]
         bearer_token: Option<String>,
+        oauth: Option<String>,
     },
 }
 

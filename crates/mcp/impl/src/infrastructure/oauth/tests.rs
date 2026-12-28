@@ -1,65 +1,17 @@
 use super::*;
+use crate::infrastructure::tests::http::Server;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use oauth2::url::form_urlencoded;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
-use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
-    net::TcpListener,
-    sync::oneshot,
-};
-
-struct Server {
-    socket: TcpListener,
-    issuer: String,
-    url: String,
-}
+use tokio::{net::TcpListener, sync::oneshot};
 
 impl Server {
-    async fn new() -> Self {
-        let socket = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let issuer = format!("http://{}", socket.local_addr().unwrap());
-        Self {
-            socket,
-            url: format!("{issuer}/mcp"),
-            issuer,
-        }
-    }
-
     async fn respond(&self, route: &str, status: &str, body: Value) -> Vec<u8> {
-        let (mut stream, _) = self.socket.accept().await.unwrap();
-        let mut buf = Vec::new();
-        let data = loop {
-            assert_ne!(stream.read_buf(&mut buf).await.unwrap(), 0);
-            let mut headers = [httparse::EMPTY_HEADER; 32];
-            let mut request = httparse::Request::new(&mut headers);
-            if let httparse::Status::Complete(start) = request.parse(&buf).unwrap() {
-                assert_eq!(
-                    format!("{} {}", request.method.unwrap(), request.path.unwrap()),
-                    route
-                );
-                let length = request
-                    .headers
-                    .iter()
-                    .find(|h| h.name.eq_ignore_ascii_case("content-length"))
-                    .map(|h| {
-                        std::str::from_utf8(h.value)
-                            .unwrap()
-                            .parse::<usize>()
-                            .unwrap()
-                    })
-                    .unwrap_or_default();
-                if buf.len() >= start + length {
-                    break buf[start..].to_vec();
-                }
-            }
-        };
-        let response = format!(
-            "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Type: application/json\r\n\r\n{body}"
-        );
-        stream.write_all(response.as_bytes()).await.unwrap();
-        data
+        let request = self.request().await;
+        assert_eq!(request.route, route);
+        request.respond(status, body).await
     }
 
     async fn discovery(&self, cimd: bool) {

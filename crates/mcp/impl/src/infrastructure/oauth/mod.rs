@@ -1,7 +1,7 @@
 //! OAuth for a library entry. The caller serializes access and persists
 //! credentials. No MCP operation is sent or replayed by this adapter.
 mod callback;
-mod http;
+pub(super) mod http;
 
 #[cfg(test)]
 mod tests;
