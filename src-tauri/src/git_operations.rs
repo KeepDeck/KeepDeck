@@ -1,0 +1,189 @@
+//! Host-only Git port. The trusted main page holds the activation key.
+//! External plugin guests have no RPC route to these commands.
+
+use crate::window_frame::MAIN;
+use keepdeck_fsm_runtime::At;
+use keepdeck_git_operations::domain::wire::{GitFailure, GitScope, GitTarget};
+use keepdeck_git_operations::domain::Roots;
+use keepdeck_git_operations::infrastructure::GitOperations;
+use keepdeck_lifecycle::domain::machine::State;
+use tauri::{Manager, Runtime, Webview};
+use tokio::sync::watch;
+
+type Lifecycle = watch::Receiver<At<State>>;
+
+fn latest(states: &Lifecycle) -> Roots {
+    if states.has_changed().is_err() {
+        return Roots {
+            version: u64::MAX,
+            ..Roots::default()
+        };
+    }
+    let at = states.borrow();
+    Roots {
+        version: at.version,
+        live: at.value.live_roots().clone(),
+    }
+}
+
+pub fn start(mut states: Lifecycle) -> GitOperations {
+    let source = states.clone();
+    let service = GitOperations::start(move || latest(&source));
+    let link = service.clone();
+    tokio::spawn(async move {
+        let mut sent = None;
+        loop {
+            {
+                let at = states.borrow_and_update();
+                let roots = at.value.live_roots();
+                if sent.as_ref() != Some(roots) {
+                    if !link.refresh(Roots {
+                        version: at.version,
+                        live: roots.clone(),
+                    }) {
+                        return;
+                    }
+                    sent = Some(roots.clone());
+                }
+            }
+            if states.changed().await.is_err() {
+                link.refresh(latest(&states));
+                return;
+            }
+        }
+    });
+    service
+}
+
+pub fn page_gone<R: Runtime>(view: &Webview<R>) {
+    if view.label() == MAIN {
+        if let Some(service) = view.try_state::<GitOperations>() {
+            service.page_gone();
+        }
+    }
+}
+
+fn main_page<R: Runtime>(view: &Webview<R>) -> Result<(), GitFailure> {
+    (view.label() == MAIN)
+        .then_some(())
+        .ok_or(GitFailure::Revoked)
+}
+
+#[tauri::command]
+pub fn git_operations_bind<R: Runtime>(
+    webview: Webview<R>,
+    git: tauri::State<'_, GitOperations>,
+) -> Result<String, GitFailure> {
+    main_page(&webview)?;
+    git.bind()
+}
+
+#[tauri::command]
+pub fn git_operations_revoke<R: Runtime>(
+    webview: Webview<R>,
+    git: tauri::State<'_, GitOperations>,
+    owner: String,
+) -> Result<(), GitFailure> {
+    main_page(&webview)?;
+    git.revoke(owner);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn git_operations_discover<R: Runtime>(
+    webview: Webview<R>,
+    git: tauri::State<'_, GitOperations>,
+    owner: String,
+    target: GitTarget,
+    selection: u64,
+) -> Result<GitScope, GitFailure> {
+    main_page(&webview)?;
+    git.discover(owner, target, selection).await
+}
+
+#[tauri::command]
+pub async fn git_operations_inspect<R: Runtime>(
+    webview: Webview<R>,
+    git: tauri::State<'_, GitOperations>,
+    owner: String,
+    scope: String,
+) -> Result<GitScope, GitFailure> {
+    main_page(&webview)?;
+    git.inspect(owner, scope).await
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::test_app;
+    use serde_json::{json, Value};
+
+    #[test]
+    fn git_operations_open_only_the_directory_published_by_the_lifecycle() {
+        test_app::meet(
+            |home| crate::tests::mock_app(home, test_app::screens),
+            |_, window| {
+                let call = |name: &str, body: Value| -> Result<Value, Value> {
+                    let request = tauri::webview::InvokeRequest {
+                        cmd: name.into(),
+                        callback: tauri::ipc::CallbackFn(0),
+                        error: tauri::ipc::CallbackFn(1),
+                        url: "tauri://localhost".parse().unwrap(),
+                        body: tauri::ipc::InvokeBody::Json(body),
+                        headers: Default::default(),
+                        invoke_key: tauri::test::INVOKE_KEY.to_string(),
+                    };
+                    tauri::test::get_ipc_response(window, request)
+                        .map(|body| body.deserialize().unwrap())
+                };
+                let tmp = tempfile::tempdir().unwrap();
+                let repo = tmp.path();
+                assert!(std::process::Command::new("git")
+                    .env_clear()
+                    .env("PATH", std::env::var_os("PATH").unwrap())
+                    .env("GIT_CONFIG_NOSYSTEM", "1")
+                    .env("GIT_TEMPLATE_DIR", "")
+                    .env("HOME", repo)
+                    .current_dir(repo)
+                    .args(["init", "-q", "-b", "main"])
+                    .status()
+                    .unwrap()
+                    .success());
+                call(
+                    "lifecycle_boot_handshake",
+                    json!({
+                        "load": "loaded",
+                        "deck": {"workspaces": [{
+                            "id": "ws-git", "name": "Git", "cwd": repo,
+                            "archived": false, "teams": [], "panes": []
+                        }]},
+                        "starts": {
+                            "seq": 1, "deckRev": 4, "catalogReady": true, "contextReady": true,
+                            "panes": {}, "workspaces": {"ws-git": {
+                                "instance": "first", "cwd": repo, "assignedAt": 4, "teams": {}
+                            }}
+                        }
+                    }),
+                )
+                .unwrap();
+                let owner = call("git_operations_bind", json!({})).unwrap();
+                let target =
+                    json!({"workspace":"ws-git", "instance":"first", "assignedAt":4, "team":null});
+                let opened = call(
+                    "git_operations_discover",
+                    json!({
+                        "owner": owner, "selection": 1, "target": target
+                    }),
+                )
+                .unwrap();
+                assert_eq!(opened["head"], json!({"kind":"unborn","branch":"main"}));
+                let check = json!({"owner":owner, "scope":opened["scope"]});
+                assert_eq!(
+                    call("git_operations_inspect", check.clone()).unwrap(),
+                    opened
+                );
+                call("git_operations_revoke", json!({"owner":owner})).unwrap();
+                assert_eq!(call("git_operations_inspect", check), Err(json!("revoked")));
+            },
+        );
+    }
+}

@@ -50,6 +50,7 @@ mod skills;
 mod tasks;
 mod unix_door;
 mod voice;
+mod git_operations;
 mod history;
 mod recent_projects;
 mod journal;
@@ -153,6 +154,7 @@ pub fn run() {
     let builder = builder.on_web_content_process_terminate(|webview| {
         dock_window::page_gone(webview.app_handle(), webview.label());
         if webview.label() == window_frame::MAIN {
+            git_operations::page_gone(webview);
             terminal_core::web_content_gone(webview);
         }
     });
@@ -349,6 +351,11 @@ fn compose<R: tauri::Runtime>(
     let mcp_accounts = keepdeck_mcp_connections::Accounts::new(paths::mcp_library());
     builder
         .manage(keepdeck_window::infrastructure::dock::DockWindow::default())
+        .on_page_load(|view, load| {
+            if matches!(load.event(), tauri::webview::PageLoadEvent::Started) {
+                git_operations::page_gone(view);
+            }
+        })
         .manage(history::HistoryIndex::default())
         .manage(artifacts::ArtifactsState::new())
         .manage(exec_once::OnceRunner::new())
@@ -407,6 +414,8 @@ fn compose<R: tauri::Runtime>(
             // The tasks' boards follow the machine's facts of their
             // workspaces, and write through the same gate.
             let states = lifecycle.requester().machine().state();
+            let git_states = states.clone();
+            app.manage(tauri::async_runtime::block_on(async move { git_operations::start(git_states) }));
             let tasks_gate = gate.clone();
             let carried_from = lifecycle.requester();
             let answer: tasks::Answer = std::sync::Arc::new(move |id, outcome| {
@@ -459,6 +468,10 @@ fn compose<R: tauri::Runtime>(
         })
         .invoke_handler(tauri::generate_handler![
             app_info,
+            git_operations::git_operations_bind,
+            git_operations::git_operations_revoke,
+            git_operations::git_operations_discover,
+            git_operations::git_operations_inspect,
             banners::banner_show,
             banners::banner_permission,
             banners::banner_permission_ask,
