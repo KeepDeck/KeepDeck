@@ -271,6 +271,39 @@ impl<'a> Reading<'a> {
     }
 }
 
+/// Borrow only the commands that may be delivered now. Native owners and
+/// the page observe the same barriers even when no page snapshot is built.
+pub fn due_commands(state: &State) -> impl Iterator<Item = (CommandId, &Cmd)> {
+    let saved = state.saved;
+    state.ops.iter().flat_map(move |(&op_id, op)| {
+        op.sent.iter().enumerate().filter_map(move |(index, sent)| {
+            // A forgetting restored from the journal into a launch whose deck
+            // did not load for work stays owed: kept, under its id, and not
+            // handed to its owner until a launch that reads the deck whole.
+            // Older journals can contain cleanup alongside a still unpaid
+            // row write. Replaying a command must respect the same barrier.
+            if op.teardown().is_some_and(|t| t.restored && t.phase != TearPhase::Abandoned && match sent.cmd {
+                Cmd::SettleArchive { .. } => t.phase != TearPhase::Cleaning,
+                Cmd::Release { .. } | Cmd::ReleasePlugins { .. } => matches!(t.phase, TearPhase::Retiring | TearPhase::Stopping),
+                _ => sent.cmd.forgets() && t.phase != TearPhase::Cleaning,
+            }) {
+                return None;
+            }
+            if matches!(op.kind, Kind::Fork(_)) && matches!(sent.cmd, Cmd::Release { .. }) && !super::rows::saved(op, saved) {
+                return None;
+            }
+            if sent.cmd.forgets() && !state.boot.cleans() {
+                return None;
+            }
+            if !sent.settled(saved) && !matches!(sent.outcome, Some(crate::domain::command::Outcome::Rejected { .. })) {
+                Some((CommandId { op: op_id, index: index as u32 }, &sent.cmd))
+            } else {
+                None
+            }
+        })
+    })
+}
+
 pub fn snapshot(state: &State) -> Snapshot {
     let mut read = Reading::batch(state);
     read.workspaces = state.world.workspaces.keys().filter_map(|id| Some((id.clone(), read.workspace_phase(id)?))).collect();
@@ -291,34 +324,7 @@ pub fn snapshot(state: &State) -> Snapshot {
     }
     let starts = super::start::projection(&read);
     let Reading { workspaces, teams, panes, .. } = read;
-    let saved = state.saved;
-    let mut commands = Vec::new();
-    for (&op_id, op) in &state.ops {
-        for (index, sent) in op.sent.iter().enumerate() {
-            // A forgetting restored from the journal into a launch whose deck
-            // did not load for work stays owed: kept, under its id, and not
-            // handed to its owner until a launch that reads the deck whole.
-            // Older journals can contain cleanup alongside a still unpaid
-            // row write. Replaying a command must respect the same barrier.
-            if op.teardown().is_some_and(|t| t.restored && t.phase != TearPhase::Abandoned && match sent.cmd {
-                Cmd::SettleArchive { .. } => t.phase != TearPhase::Cleaning,
-                Cmd::Release { .. } | Cmd::ReleasePlugins { .. } => matches!(t.phase, TearPhase::Retiring | TearPhase::Stopping),
-                _ => sent.cmd.forgets() && t.phase != TearPhase::Cleaning,
-            }) {
-                continue;
-            }
-            if matches!(op.kind, Kind::Fork(_)) && matches!(sent.cmd, Cmd::Release { .. }) && !super::rows::saved(op, saved) {
-                continue;
-            }
-            if sent.cmd.forgets() && !state.boot.cleans() {
-                continue;
-            }
-            if !sent.settled(saved) && !matches!(sent.outcome, Some(crate::domain::command::Outcome::Rejected { .. })) {
-                let id = CommandId { op: op_id, index: index as u32 };
-                commands.push(Due { id, owner: sent.cmd.owner(), cmd: sent.cmd.clone() });
-            }
-        }
-    }
+    let commands = due_commands(state).map(|(id, cmd)| Due { id, owner: cmd.owner(), cmd: cmd.clone() }).collect();
     Snapshot {
         open: state.open(),
         sessions_down: state.sessions_down,

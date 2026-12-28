@@ -25,10 +25,12 @@ fn the_boards_commands_are_taken_once_each_while_they_are_due() {
     let forget = due(1, Cmd::ForgetBoards { workspace: workspace("ws-a") });
     let mail = due(2, Cmd::RetainPanes { panes: vec![] });
     let ids = |taken: Vec<Due>| taken.into_iter().map(|due| due.id).collect::<Vec<_>>();
-    assert_eq!(ids(carrying.take(vec![forget.clone(), mail.clone()])), [forget.id], "the boards' only");
-    assert!(carrying.take(vec![forget.clone(), mail]).is_empty(), "taken once while it is due");
-    assert!(carrying.take(vec![]).is_empty());
+    let commands = || [(forget.id, &forget.cmd), (mail.id, &mail.cmd)].into_iter();
+    assert_eq!(ids(carrying.take(commands())), [forget.id], "the boards' only");
+    assert!(carrying.take(commands()).is_empty(), "taken once while it is due");
+    assert!(carrying.take(std::iter::empty()).is_empty());
     assert!(carrying.0.is_empty(), "let go of once it is no longer due");
+    assert_eq!(ids(carrying.take(commands())), [forget.id]);
 }
 
 #[tokio::test]

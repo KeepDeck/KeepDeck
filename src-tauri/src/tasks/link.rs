@@ -14,7 +14,7 @@ use keepdeck_fsm_runtime::At;
 use keepdeck_lifecycle::domain::command::{Cmd, Outcome, Owner, Why};
 use keepdeck_lifecycle::domain::ids::{CommandId, WorkspaceId};
 use keepdeck_lifecycle::domain::machine::queries::board_facts;
-use keepdeck_lifecycle::domain::machine::snapshot::{snapshot, Due};
+use keepdeck_lifecycle::domain::machine::snapshot::{due_commands, Due};
 use keepdeck_lifecycle::domain::machine::State;
 use keepdeck_tasks::domain::machine::Forgot;
 use keepdeck_tasks::infrastructure::board::registry::{Registry, WorkspaceFacts, Workspaces};
@@ -80,8 +80,8 @@ pub fn carry_boards(mut states: watch::Receiver<At<State>>, registry: Option<Reg
     tokio::spawn(async move {
         let mut carrying = Carrying::default();
         loop {
-            let due = snapshot(&states.borrow_and_update().value).commands;
-            for due in carrying.take(due) {
+            let pending = carrying.take(due_commands(&states.borrow_and_update().value));
+            for due in pending {
                 dispatch(due, registry.clone(), Arc::clone(&answer));
             }
             if states.changed().await.is_err() {
@@ -98,10 +98,16 @@ struct Carrying(BTreeSet<CommandId>);
 
 impl Carrying {
     /// Of `due`, the boards' commands not carried yet.
-    fn take(&mut self, due: Vec<Due>) -> Vec<Due> {
-        let due: Vec<Due> = due.into_iter().filter(|due| due.owner == Owner::Boards).collect();
-        self.0.retain(|id| due.iter().any(|due| due.id == *id));
-        due.into_iter().filter(|due| self.0.insert(due.id)).collect()
+    fn take<'a>(&mut self, due: impl Iterator<Item = (CommandId, &'a Cmd)>) -> Vec<Due> {
+        let mut next = BTreeSet::new();
+        let mut pending = Vec::new();
+        for (id, cmd) in due {
+            if cmd.owner() == Owner::Boards && next.insert(id) && !self.0.contains(&id) {
+                pending.push(Due { id, owner: Owner::Boards, cmd: cmd.clone() });
+            }
+        }
+        self.0 = next;
+        pending
     }
 }
 
