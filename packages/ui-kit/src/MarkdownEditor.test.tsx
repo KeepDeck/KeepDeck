@@ -36,6 +36,38 @@ function edit(initial: string) {
   return { host, field, click, key };
 }
 
+function typeInto(input: HTMLInputElement | HTMLTextAreaElement, value: string) {
+  const proto = input instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+  const setter = present(Object.getOwnPropertyDescriptor(proto, "value")?.set, "value setter");
+  act(() => {
+    setter.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+it.each(["click", "key"])("wraps multiline inline selections without an invalid language by %s", (how) => {
+  const code = "one\n\ntwo";
+  const { host, field, click, key } = edit(code);
+  typeInto(present(host.querySelector("input"), "code language"), "bad name");
+  expect(host.querySelector('[role="status"]')?.textContent).toContain("omit the language");
+  field.setSelectionRange(0, code.length);
+  if (how === "click") click("Inline code");
+  else expect(key({})).toBe(true);
+  expect(field.value).toBe("```\n" + code + "\n```");
+  expect(field.value.slice(field.selectionStart, field.selectionEnd)).toBe(code);
+});
+
+it("keeps a long preview expanded while editing the same draft", () => {
+  const draft = "line\n".repeat(205);
+  const { host, field, click } = edit(draft);
+  click("Preview");
+  click("Show full message");
+  typeInto(field, draft + "**changed**");
+  expect(host.querySelector("strong")?.textContent).toBe("changed");
+  click("Collapse message");
+  expect(host.querySelector("strong")).toBeNull();
+});
+
 it.each(["`name`", "two``ticks", " a ", "   ", "🧭"])("previews the exact inline selection %j", (code) => {
   const { host, field, click } = edit("See " + code + " now");
   field.setSelectionRange(4, 4 + code.length, "backward");

@@ -7,15 +7,19 @@ import { CheckIcon, CopyIcon } from "./icons";
 export type CopyCode = (text: string) => Promise<void>;
 export const CodeClipboard = createContext<CopyCode | undefined>(undefined);
 export const InLink = createContext(false);
+/** The preview stays mounted for edits to a single draft. Other snapshots
+ * start folded when their content changes. */
+export const DraftPreview = createContext(false);
 const Expanded = createContext(false);
 
 /** Bound the initial work of both a long single line and a many-line log.
  * The child stays unmounted until requested. Messages defer Markdown itself,
  * documents defer just the highlighting of each large example. */
 export function FoldLongText({ text, message, children }: { text: string; message?: boolean; children: ReactNode }) {
+  const preview = useContext(DraftPreview);
   if (useContext(Expanded) || !isLong(text)) return children;
   return (
-    <Disclosure key={text} label={message ? "message" : "code"} text={text}>
+    <Disclosure key={preview && message ? undefined : text} label={message ? "message" : "code"} text={text}>
       {children}
     </Disclosure>
   );

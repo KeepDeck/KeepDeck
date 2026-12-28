@@ -1,5 +1,6 @@
-import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Button } from "./Button";
+import { DraftPreview } from "./MarkdownCode";
 import { composes } from "./composing";
 import { noAutoCorrect } from "./inputProps";
 
@@ -43,6 +44,7 @@ function wrap(text: string, from: number, to: number, block: boolean, language: 
  * previewing so the browser retains its selection and composition. */
 export function MarkdownEditor({ field, value, onChange, label, placeholder, describedBy, className, preview }: Props) {
   const [language, setLanguage] = useState("");
+  const languageHint = useId();
   const [previewing, setPreviewing] = useState(false);
   const [composing, setComposing] = useState(false);
   const selection = useRef<{ start: number; end: number; direction: HTMLTextAreaElement["selectionDirection"] } | null>(null);
@@ -62,8 +64,7 @@ export function MarkdownEditor({ field, value, onChange, label, placeholder, des
     if (!input || composing) return;
     const { selectionStart: from, selectionEnd: to, selectionDirection: direction } = input;
     const fence = block || value.slice(from, to).includes("\n");
-    if (fence && !valid) return;
-    const { text, start, end } = wrap(value, from, to, fence, lang);
+    const { text, start, end } = wrap(value, from, to, fence, valid ? lang : "");
     selection.current = { start, end, direction };
     onChange(text);
   }
@@ -92,7 +93,7 @@ export function MarkdownEditor({ field, value, onChange, label, placeholder, des
         <Button size="sm" variant="ghost" title="Inline code (⌘E)" label="Inline code" disabled={composing} onClick={() => insert(false)}>
           Inline code
         </Button>
-        <Button size="sm" variant="ghost" title="Code block (⇧⌘E)" label="Code block" disabled={composing || !valid} onClick={() => insert(true)}>
+        <Button size="sm" variant="ghost" title="Code block (⇧⌘E)" label="Code block" disabled={composing} onClick={() => insert(true)}>
           Code block
         </Button>
         <input
@@ -100,8 +101,9 @@ export function MarkdownEditor({ field, value, onChange, label, placeholder, des
           className="kd-md-language"
           aria-label="Code language"
           placeholder="Language"
-          title={valid ? "Optional language, e.g. ts or rust" : "Use a single language name, e.g. ts or rust"}
+          title="Optional language, e.g. ts or rust"
           aria-invalid={!valid}
+          aria-describedby={valid ? undefined : languageHint}
           value={language}
           onChange={(event) => setLanguage(event.target.value)}
         />
@@ -109,7 +111,12 @@ export function MarkdownEditor({ field, value, onChange, label, placeholder, des
           Preview
         </Button>
       </div>
-      {previewing && <div className="kd-md-rendered" role="region" aria-label="Preview">{preview}</div>}
+      {!valid && <span id={languageHint} role="status">Invalid language. Code blocks will omit the language.</span>}
+      {previewing && (
+        <div className="kd-md-rendered" role="region" aria-label="Preview">
+          <DraftPreview value>{preview}</DraftPreview>
+        </div>
+      )}
     </>
   );
 }

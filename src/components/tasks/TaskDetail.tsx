@@ -644,7 +644,7 @@ export function TaskDetail({
                 describedBy={`${activityId}-count`}
                 value={composer.draft}
                 onChange={composer.type}
-                preview={<TaskText text={composer.draft} className="" onOpenUrl={onOpenUrl} onCopyCode={onCopyCode} />}
+                preview={<TaskText text={composer.draft.trim()} className="" onOpenUrl={onOpenUrl} onCopyCode={onCopyCode} />}
               />
               <span id={`${activityId}-count`} className={composer.count?.className}>
                 {composer.count?.text}
