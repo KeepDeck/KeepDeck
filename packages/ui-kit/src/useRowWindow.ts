@@ -6,6 +6,7 @@ import {
   type VirtualItem,
   type VirtualizerOptions,
 } from "@tanstack/react-virtual";
+import type { LaidRow, Layout } from "./foldMotion";
 import { correctedScroll } from "./rowAnchor";
 import { movedItselfTo, scrolledTo, SPARE_ROWS, type ScrollRun } from "./spareRows";
 import { useRowAnchoring } from "./useRowAnchoring";
@@ -51,10 +52,9 @@ export interface RowWindow {
   /** The measured height of every row — the spacer's height. */
   totalSize: number;
   /** Every row as laid out now — key, start, end, in index order: the
-   * final layout a fold is painted toward. A COPY: the virtualizer keeps
-   * its layout in one buffer it rewrites in place, so a layout kept from
-   * an earlier render must not be a view of it. */
-  readLayout(): { rows: { key: string; start: number; end: number }[]; total: number };
+   * final layout a fold is painted toward. The snapshot is shared until
+   * the rows or their measurements change. */
+  readLayout(): Layout;
   /** While a fold paints the list, a row measured for the first time must
    * not move the scroll: the virtualizer corrects it as if the row stood
    * at its FINAL place above the view, while the fold draws it elsewhere —
@@ -209,6 +209,7 @@ export function useRowWindow<Row>({
   const revealEnd = () => {
     if (rows.length > 0) virtualizer.scrollToIndex(rows.length - 1, { align: "end" });
   };
+  const snapshot = useRef<{ rows: readonly Row[]; measurements: readonly VirtualItem[]; layout: Layout } | null>(null);
   return {
     items,
     lastIndex,
@@ -218,14 +219,22 @@ export function useRowWindow<Row>({
       virtualizer.shouldAdjustScrollPositionOnItemSizeChange = on ? () => false : undefined;
     },
     readLayout: () => {
+      // Flush pending measurements first. TanStack replaces the cache view
+      // on each rebuild, even if the total height stayed the same. Its
+      // backing buffer is reused, so the fold still needs its own copy.
+      const total = virtualizer.getTotalSize();
       const cache = virtualizer.measurementsCache;
-      const laid: { key: string; start: number; end: number }[] = [];
+      const last = snapshot.current;
+      if (last?.rows === rows && last.measurements === cache && last.layout.total === total) return last.layout;
+      const laid: LaidRow[] = [];
       for (let index = 0; index < rows.length; index++) {
         const item = cache[index];
         // Keys are the consumer's strings (`keyOf`).
         if (item) laid.push({ key: String(item.key), start: item.start, end: item.end });
       }
-      return { rows: laid, total: virtualizer.getTotalSize() };
+      const layout = { rows: laid, total };
+      snapshot.current = { rows, measurements: cache, layout };
+      return layout;
     },
     movedItself,
     measure,

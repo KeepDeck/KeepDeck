@@ -1,11 +1,12 @@
 // @vitest-environment happy-dom
-import { act, createElement } from "react";
+import { act, createElement, createRef, useLayoutEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FOLD_MOTION_MS } from "./useFoldMotion";
 import { headingAt } from "./listHeading";
 import type { ListPlace } from "./useListPlace";
 import { VirtualList } from "./VirtualList";
+import { useRowWindow, type RowWindow } from "./useRowWindow";
 import { installResizeObserver, pinListViewport } from "./virtualGeometry.test-support";
 import { present } from "@keepdeck/plugin-api/testing";
 import { elementOf, FakeMediaQueryList } from "./testDom.test-support";
@@ -106,6 +107,47 @@ describe("VirtualList", () => {
     renderLaid(true);
     // The third row, read from 50 down, starts at 540 now.
     expect(list.scrollTop).toBe(590);
+  });
+
+  it("reuses the fold layout across scrolling but refreshes it even when measured heights cancel out", () => {
+    restore = pinListViewport("list", 200, 300, ROW);
+    const scrollRef = createRef<HTMLDivElement>();
+    const keyOf = (item: string) => item;
+    let current: RowWindow;
+    function Rows({ rows }: { rows: readonly string[] }) {
+      const view = useRowWindow({ rows, keyOf, scrollRef, estimate: ROW });
+      useLayoutEffect(() => {
+        current = view;
+      });
+      return createElement("div", { ref: scrollRef, className: "list" },
+        view.items.map(({ index }) => createElement("div", { key: index, "data-index": index })));
+    }
+    const layout = () => current.readLayout();
+    act(() => root.render(createElement(Rows, { rows: items })));
+    const before = layout();
+    const list = present(scrollRef.current, "the list");
+    act(() => {
+      list.scrollTop = 100 * ROW;
+      list.dispatchEvent(new Event("scroll"));
+    });
+    expect(layout()).toBe(before);
+
+    for (const [index, height] of [[101, ROW + 5], [102, ROW - 5]]) {
+      const row = elementOf(list, `[data-index="${index}"]`, HTMLElement);
+      row.getBoundingClientRect = () => new DOMRect(0, 0, 300, height);
+    }
+    act(() => {
+      current.measureDrawn();
+      // The fold can read the new positions before the next render.
+      const after = layout();
+      expect(after.total).toBe(before.total);
+      expect(after.rows[102].start).toBe(102 * ROW + 5);
+      expect(after.rows[102].end).toBe(before.rows[102].end);
+    });
+    expect(before.rows[102].start).toBe(102 * ROW);
+
+    act(() => root.render(createElement(Rows, { rows: ["new", ...items.slice(1)] })));
+    expect(layout().rows[0].key).toBe("new");
   });
 
   it("mounts only the rows in view and a few beyond, over a spacer the height of all", () => {
