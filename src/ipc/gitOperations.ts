@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { GitNotice } from "./generated/gitOperations/GitNotice";
 import type { GitScope } from "./generated/gitOperations/GitScope";
 import type { GitSnapshot } from "./generated/gitOperations/GitSnapshot";
 import type { GitTarget } from "./generated/gitOperations/GitTarget";
@@ -9,6 +10,8 @@ export const gitOperations = {
   revoke: (owner: string) => invoke<void>("git_operations_revoke", { owner }),
   discover: (owner: string, target: GitTarget, selection: number) =>
     invoke<GitScope>("git_operations_discover", { owner, target, selection }),
+  wait: (owner: string, scope: string) =>
+    invoke<GitNotice>("git_operations_wait", { owner, scope }),
   snapshot: (owner: string, scope: string) =>
     invoke<GitSnapshot>("git_operations_snapshot", { owner, scope }),
 };

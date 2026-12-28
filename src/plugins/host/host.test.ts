@@ -459,6 +459,7 @@ describe("PluginHost", () => {
       revoke: vi.fn(async () => {}),
       discover: vi.fn().mockResolvedValue({ scope: "a" }),
       snapshot: vi.fn(),
+      wait: vi.fn(),
     };
     deps.gitOperations = createGitOperations(() => roots, ipc);
     const host = new PluginHost(deps, createContributionRegistries());

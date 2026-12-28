@@ -63,7 +63,7 @@ async fn an_existing_scope_observes_commits_but_never_follows_a_replacement_inde
     let dir = tmp.path();
     git(dir, &["init", "-q", "-b", "main"]);
     let state = roots(dir);
-    let git_ops = GitOperations::start(move || state.clone());
+    let git_ops = GitOperations::start(move || state.clone(), |_, _| None);
     let owner = git_ops.bind().unwrap();
     let scope = git_ops.discover(owner.clone(), target(), 1).await.unwrap();
     assert_eq!(
@@ -122,7 +122,7 @@ async fn a_team_has_its_own_detached_checkout_and_never_uses_a_workspace_fallbac
         );
     let shared = Arc::new(Mutex::new(state));
     let current = shared.clone();
-    let service = GitOperations::start(move || current.lock().unwrap().clone());
+    let service = GitOperations::start(move || current.lock().unwrap().clone(), |_, _| None);
     let owner = service.bind().unwrap();
     let selection = GitTarget {
         team: Some(GitTeam {
@@ -172,7 +172,7 @@ async fn delayed_revocation_cannot_displace_a_new_owner() {
     let tmp = tempfile::tempdir().unwrap();
     git(tmp.path(), &["init", "-q", "-b", "main"]);
     let state = roots(tmp.path());
-    let service = GitOperations::start(move || state.clone());
+    let service = GitOperations::start(move || state.clone(), |_, _| None);
     let old = service.bind().unwrap();
     let owner = service.bind().unwrap();
     service.revoke(old.clone());
@@ -195,7 +195,7 @@ async fn distinct_non_utf8_head_names_survive_discovery_and_refresh() {
     let dir = tmp.path();
     git(dir, &["init", "-q", "-b", "main"]);
     let state = roots(dir);
-    let service = GitOperations::start(move || state.clone());
+    let service = GitOperations::start(move || state.clone(), |_, _| None);
     let owner = service.bind().unwrap();
     let point_at = |byte: u8| {
         let name = [b"refs/heads/topic/".as_slice(), &[byte]].concat();
@@ -231,7 +231,7 @@ async fn refresh_preserves_both_sides_of_a_staged_rename_with_worktree_edits() {
     git(dir, &["mv", "old", "new"]);
     std::fs::write(dir.join("new"), "edited\n").unwrap();
     let state = roots(dir);
-    let git_ops = GitOperations::start(move || state.clone());
+    let git_ops = GitOperations::start(move || state.clone(), |_, _| None);
     let owner = git_ops.bind().unwrap();
     let scope = git_ops.discover(owner.clone(), target(), 1).await.unwrap();
     let current = git_ops
@@ -258,4 +258,47 @@ async fn refresh_preserves_both_sides_of_a_staged_rename_with_worktree_edits() {
     let next = git_ops.snapshot(owner, scope.scope).await.unwrap();
     assert_eq!(current.changes, next.changes);
     assert_ne!(current.version, next.version);
+}
+
+#[tokio::test]
+async fn notices_survive_a_gap_between_waiters_and_stop_when_the_owner_leaves() {
+    use keepdeck_git_operations::domain::wire::GitNotice;
+    use keepdeck_git_operations::infrastructure::Signal;
+    let tmp = tempfile::tempdir().unwrap();
+    git(tmp.path(), &["init", "-q", "-b", "main"]);
+    let state = roots(tmp.path());
+    let saved = Arc::new(Mutex::new(None::<Signal>));
+    let watch = saved.clone();
+    let service = GitOperations::start(
+        move || state.clone(),
+        move |_, signal| {
+            *watch.lock().unwrap() = Some(signal);
+            Some(Box::new(()))
+        },
+    );
+    let owner = service.bind().unwrap();
+    let scope = service
+        .discover(owner.clone(), target(), 1)
+        .await
+        .unwrap()
+        .scope;
+    let signal = saved.lock().unwrap().take().unwrap();
+    let wait = || {
+        tokio::time::timeout(
+            std::time::Duration::from_secs(3),
+            service.wait(owner.clone(), scope.clone()),
+        )
+    };
+    for _ in 0..500 {
+        signal(false);
+    }
+    assert_eq!(wait().await.unwrap(), Ok(GitNotice::Changed));
+    signal(false);
+    assert_eq!(wait().await.unwrap(), Ok(GitNotice::Changed));
+    signal(true);
+    assert_eq!(wait().await.unwrap(), Ok(GitNotice::Lost));
+    assert!(service.snapshot(owner.clone(), scope.clone()).await.is_ok());
+    service.revoke(owner.clone());
+    signal(false);
+    assert_eq!(wait().await.unwrap(), Err(GitFailure::Revoked));
 }

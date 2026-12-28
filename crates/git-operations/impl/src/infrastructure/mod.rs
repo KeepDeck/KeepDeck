@@ -3,16 +3,32 @@
 
 mod snapshot;
 
-use crate::domain::wire::{GitExtent, GitFailure, GitHead, GitScope, GitSnapshot, GitTarget};
+use crate::domain::wire::{
+    GitExtent, GitFailure, GitHead, GitNotice, GitScope, GitSnapshot, GitTarget,
+};
 use crate::domain::{update, work, Effect, Event, Observed, Read, Reply, Roots, State};
 use keepdeck_fsm_runtime::request::{PendingReplies, Requester, Response};
 use keepdeck_fsm_runtime::{supervised, Effects, Events, Runtime};
 use keepdeck_git::{checkout::Checkout, repo};
 use std::path::Path;
-use std::sync::{Arc, OnceLock};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use uuid::Uuid;
 
 type Source = Arc<dyn Fn() -> Roots + Send + Sync>;
+
+/// Keep the OS subscription alive exactly as long as this checkout.
+/// The callback receives true if the source can no longer be trusted.
+pub type Signal = Box<dyn Fn(bool) + Send + Sync>;
+pub type Subscription = Box<dyn Send>;
+type Watch = Arc<dyn Fn(&Checkout, Signal) -> Option<Subscription> + Send + Sync>;
+
+#[derive(Default)]
+struct Pin {
+    checkout: OnceLock<Checkout>,
+    subscription: Mutex<Option<Subscription>>,
+    queued: Arc<AtomicBool>,
+}
 
 #[derive(Clone)]
 pub struct GitOperations {
@@ -23,13 +39,17 @@ pub struct GitOperations {
 impl GitOperations {
     /// The link also supplies a fresh snapshot at admission and completion
     /// so a delayed watch task cannot extend a directory's lifetime.
-    pub fn start(latest: impl Fn() -> Roots + Send + Sync + 'static) -> Self {
+    pub fn start(
+        latest: impl Fn() -> Roots + Send + Sync + 'static,
+        watch: impl Fn(&Checkout, Signal) -> Option<Subscription> + Send + Sync + 'static,
+    ) -> Self {
         let latest: Source = Arc::new(latest);
         let pending = PendingReplies::default();
         let handler = Handler {
             latest: latest.clone(),
             pending: pending.clone(),
             pin: None,
+            watch: Arc::new(watch),
         };
         let machine = Runtime::start(State::new(latest()), update, work, handler);
         Self {
@@ -76,7 +96,7 @@ impl GitOperations {
             .await?
         {
             Observed::Selected(scope) => Ok(scope),
-            Observed::Snapshot(_) => Err(GitFailure::Unavailable),
+            _ => Err(GitFailure::Unavailable),
         }
     }
 
@@ -91,7 +111,22 @@ impl GitOperations {
             .await?
         {
             Observed::Snapshot(snapshot) => Ok(*snapshot),
-            Observed::Selected(_) => Err(GitFailure::Unavailable),
+            _ => Err(GitFailure::Unavailable),
+        }
+    }
+
+    pub async fn wait(&self, owner: String, key: String) -> Result<GitNotice, GitFailure> {
+        match self
+            .request(|ask| Event::Wait {
+                ask,
+                owner,
+                key,
+                roots: (self.latest)(),
+            })
+            .await?
+        {
+            Observed::Notice(notice) => Ok(notice),
+            _ => Err(GitFailure::Unavailable),
         }
     }
 
@@ -106,7 +141,8 @@ impl GitOperations {
 struct Handler {
     latest: Source,
     pending: PendingReplies<u64, Reply>,
-    pin: Option<(String, Arc<OnceLock<Checkout>>)>,
+    watch: Watch,
+    pin: Option<(String, Arc<Pin>)>,
 }
 
 impl Effects<Effect, Event> for Handler {
@@ -115,26 +151,42 @@ impl Effects<Effect, Event> for Handler {
             Effect::Answer(ask, result) => {
                 self.pending.complete(ask, result);
             }
+            Effect::Listen(key) => {
+                if let Some((_, pin)) = self.pin.as_ref().filter(|(active, _)| *active == key) {
+                    pin.queued.store(false, Ordering::Release);
+                }
+            }
             Effect::Release(key) => {
                 if self.pin.as_ref().is_some_and(|(active, _)| *active == key) {
-                    self.pin = None;
+                    // A native watcher can join a thread on drop.
+                    let old = self.pin.take();
+                    events.spawn(async move {
+                        let _ = supervised(move || {
+                            drop(old);
+                            Ok(())
+                        })
+                        .await;
+                        None
+                    });
                 }
             }
             Effect::Probe { ask, key, read } => {
                 if matches!(read, Read::Open(_)) {
-                    self.pin = Some((key.clone(), Arc::new(OnceLock::new())));
+                    self.pin = Some((key.clone(), Arc::new(Pin::default())));
                 }
                 let pin = self
                     .pin
                     .as_ref()
                     .filter(|(active, _)| *active == key)
                     .map(|(_, pin)| Arc::downgrade(pin));
+                let watch = self.watch.clone();
+                let notify = events.clone();
                 let latest = self.latest.clone();
                 events.spawn(async move {
                     let scope = key.clone();
                     let result = supervised(move || {
                         Ok(match pin.and_then(|pin| pin.upgrade()) {
-                            Some(pin) => probe(&pin, scope, read),
+                            Some(pin) => probe(&pin, scope, read, watch, notify),
                             None => Err(GitFailure::Revoked),
                         })
                     })
@@ -152,11 +204,11 @@ impl Effects<Effect, Event> for Handler {
     }
 }
 
-fn probe(pin: &OnceLock<Checkout>, scope: String, read: Read) -> Reply {
+fn probe(pin: &Pin, scope: String, read: Read, watch: Watch, events: Events<Event>) -> Reply {
     let path = match read {
         Read::Open(path) => path,
         Read::Snapshot { include_shared } => {
-            let checkout = pin.get().ok_or(GitFailure::Revoked)?;
+            let checkout = pin.checkout.get().ok_or(GitFailure::Revoked)?;
             return snapshot::read(checkout, scope, include_shared)
                 .map(|value| Observed::Snapshot(Box::new(value)));
         }
@@ -167,8 +219,32 @@ fn probe(pin: &OnceLock<Checkout>, scope: String, read: Read) -> Reply {
         }
         _ => GitFailure::NotCheckout,
     })?;
-    pin.set(checkout).map_err(|_| GitFailure::Changed)?;
-    let checkout = pin.get().ok_or(GitFailure::Revoked)?;
+    pin.checkout
+        .set(checkout)
+        .map_err(|_| GitFailure::Changed)?;
+    let checkout = pin.checkout.get().ok_or(GitFailure::Revoked)?;
+    let key = scope.clone();
+    let queued = pin.queued.clone();
+    let notify = events.clone();
+    let signal = Box::new(move |lost: bool| {
+        if lost || !queued.swap(true, Ordering::AcqRel) {
+            notify.send(Event::Invalidate {
+                key: key.clone(),
+                lost,
+            });
+        }
+    });
+    let subscription = watch(checkout, signal);
+    if subscription.is_none() {
+        // Manual reads still work when native watching is unavailable.
+        events.send(Event::Invalidate {
+            key: scope.clone(),
+            lost: true,
+        });
+    }
+    *pin.subscription
+        .lock()
+        .map_err(|_| GitFailure::Unavailable)? = subscription;
     let dir = checkout.selected();
     let branch = repo::current_branch_bytes(dir).map_err(|_| GitFailure::Changed)?;
     let oid = repo::head_commit(dir).map_err(|_| GitFailure::Changed)?;

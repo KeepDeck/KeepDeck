@@ -114,7 +114,11 @@ Conflicts can persist without an operation marker. Staging a resolution can clea
 
 The reader compares two observations. The version covers visible index entries, worktree metadata and the returned repository state. Use it for display invalidation only. It is not a content digest, a lock or authority to write. A busy response means another read is pending. On other failures rediscover before retrying.
 
-The handle can survive a new commit. A directory replacement, loss of a live attachment or plugin restart invalidates it. Discard invalid handles and discover the target again. These two operations grant no write permission. Verification around a read cannot exclude a concurrent external write.
+Observation starts when the checkout opens. While the view is visible, take a snapshot, await `waitForChange(scope)`, then read again on `"changed"`. There is one outstanding read and one outstanding wait at most. A burst is grouped over 100 ms. A change during a read stays pending for the next wait. Only the signal crosses IPC, without a path. On `"lost"`, stop waiting and rediscover or refresh manually. A manual refresh also covers changes outside the observed directories.
+
+Call `close(scope)` when the view lets go of its selection. It releases the subscription and revokes pending requests. Closing an earlier scope leaves the current one alone.
+
+The handle can survive a new commit. A directory replacement, loss of a live attachment or plugin restart invalidates it. Discard invalid handles and discover the target again. These operations grant no write permission. Verification around a read cannot exclude a concurrent external write.
 
 ## The right dock
 

@@ -70,6 +70,7 @@ export type GitOperation =
   | { kind: "incomplete" }
   | { kind: "ambiguous" };
 
+export type GitNotice = "changed" | "lost";
 export type GitFailure = "unavailable" | "revoked" | "changed" | "notCheckout" | "busy";
 export type GitResult<T> = { ok: true; value: T } | { ok: false; error: GitFailure };
 
@@ -79,4 +80,8 @@ export type GitResult<T> = { ok: true; value: T } | { ok: false; error: GitFailu
 export interface GitOperations {
   discover(workspace: WorkspaceRef, teamId?: string): Promise<GitResult<GitScope>>;
   snapshot(scope: string): Promise<GitResult<GitSnapshot>>;
+  /** A single pending wait per selection. On "lost", rediscover or refresh manually. */
+  waitForChange(scope: string): Promise<GitResult<GitNotice>>;
+  /** End observation and discard pending replies for this selection. */
+  close(scope: string): void;
 }

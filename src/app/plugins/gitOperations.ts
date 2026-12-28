@@ -5,7 +5,7 @@ import { gitOperations } from "../../ipc/gitOperations";
 import type { DeckStore } from "../deckStore";
 
 type Roots = DeckStore["workspaceRoots"];
-type Selection = { target: GitTarget; scope?: string };
+type Selection = { target: GitTarget; scope?: string; reading?: boolean; waiting?: boolean };
 
 function failure(error: unknown): GitResult<never> {
   switch (error) {
@@ -77,7 +77,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations) {
       });
     }
 
-    async function query<T extends { scope: string }>(
+    async function query<T extends string | { scope: string }>(
       selection: Selection, execute: (key: string) => Promise<T>,
     ): Promise<GitResult<T>> {
       if (!current(selection)) return failure("revoked");
@@ -92,12 +92,32 @@ export function createGitOperations(roots: Roots, ipc = gitOperations) {
         if (!key || !current(selection)) return failure("revoked");
         const value = await execute(key);
         if (!current(selection)) return failure("revoked");
-        selection.scope = value.scope;
+        if (typeof value !== "string") selection.scope = value.scope;
         return { ok: true, value };
       } catch (error) {
         if (!current(selection)) return failure("revoked");
-        if (error !== "busy") selected = undefined;
+        if (error !== "busy") {
+          selected = undefined;
+          retireOwner();
+        }
         return failure(error);
+      }
+    }
+
+    // Keep each request single-flight through IPC delivery as well as native execution.
+    async function read<T extends string | { scope: string }>(
+      scope: string,
+      flag: "reading" | "waiting",
+      action: (key: string, scope: string) => Promise<T>,
+    ): Promise<GitResult<T>> {
+      const selection = selected;
+      if (!selection || typeof scope !== "string" || selection.scope !== scope) return failure("revoked");
+      if (selection[flag]) return failure("busy");
+      selection[flag] = true;
+      try {
+        return await query(selection, (key) => action(key, scope));
+      } finally {
+        selection[flag] = false;
       }
     }
 
@@ -113,9 +133,12 @@ export function createGitOperations(roots: Roots, ipc = gitOperations) {
         selected = { target };
         return query(selected, (key) => ipc.discover(key, target, ++sequence));
       },
-      async snapshot(scope) {
-        if (!selected || typeof scope !== "string" || selected.scope !== scope) return failure("revoked");
-        return query(selected, (key) => ipc.snapshot(key, scope));
+      snapshot: (scope) => read(scope, "reading", ipc.snapshot),
+      waitForChange: (scope) => read(scope, "waiting", ipc.wait),
+      close(scope) {
+        if (!selected || typeof scope !== "string" || selected.scope !== scope) return;
+        selected = undefined;
+        retireOwner();
       },
     };
 

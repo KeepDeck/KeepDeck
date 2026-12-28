@@ -1,7 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { describe, expect, expectTypeOf, it, vi } from "vitest";
-import type { GitFailure, GitScope, GitSnapshot } from "@keepdeck/plugin-api";
+import type { GitFailure, GitNotice, GitScope, GitSnapshot } from "@keepdeck/plugin-api";
 import type { GitFailure as WireFailure } from "../../ipc/generated/gitOperations/GitFailure";
+import type { GitNotice as WireNotice } from "../../ipc/generated/gitOperations/GitNotice";
 import type { GitSnapshot as WireSnapshot } from "../../ipc/generated/gitOperations/GitSnapshot";
 import type { GitScope as WireScope } from "../../ipc/generated/gitOperations/GitScope";
 import { gitOperations } from "../../ipc/gitOperations";
@@ -35,6 +36,7 @@ function fixture() {
     bind: vi.fn<typeof gitOperations.bind>().mockResolvedValue("owner"),
     revoke: vi.fn<typeof gitOperations.revoke>().mockResolvedValue(undefined),
     discover: vi.fn<typeof gitOperations.discover>().mockResolvedValue(result("first")),
+    wait: vi.fn<typeof gitOperations.wait>().mockResolvedValue("changed"),
     snapshot: vi.fn<typeof gitOperations.snapshot>().mockResolvedValue(snapshot("first")),
   };
   const open = createGitOperations(() => roots, ipc);
@@ -44,24 +46,27 @@ function fixture() {
 
 describe("Git activation and scope", () => {
   it("passes only the host's stamps, activation key and ordered selections across IPC", async () => {
+    expectTypeOf<GitNotice>().toEqualTypeOf<WireNotice>();
     expectTypeOf<GitSnapshot>().toEqualTypeOf<WireSnapshot>();
     expectTypeOf<GitScope>().toEqualTypeOf<WireScope>();
     expectTypeOf<GitFailure>().toEqualTypeOf<WireFailure>();
     const { roots } = fixture();
     const bridge = vi.mocked(invoke);
     bridge.mockResolvedValueOnce("owner").mockResolvedValueOnce(result("a")).mockResolvedValueOnce(result("b"))
-      .mockResolvedValueOnce(snapshot("b"));
+      .mockResolvedValueOnce(snapshot("b")).mockResolvedValueOnce("changed");
     const { service } = createGitOperations(() => roots)(() => true);
     const supplied = { ...workspace, cwd: "/forged", owner: "forged", assignedAt: 300 };
     expect(await service.discover(supplied, "review")).toEqual({ ok: true, value: result("a") });
     expect(await service.discover(supplied)).toEqual({ ok: true, value: result("b") });
     expect(await service.snapshot("b")).toEqual({ ok: true, value: snapshot("b") });
+    expect(await service.waitForChange("b")).toEqual({ ok: true, value: "changed" });
     const target = { workspace: "ws", instance: "instance", assignedAt: 4 };
     expect(bridge.mock.calls).toEqual([
       ["git_operations_bind"],
       ["git_operations_discover", { owner: "owner", selection: 1, target: { ...target, team: { id: "review", assignedAt: 8 } } }],
       ["git_operations_discover", { owner: "owner", selection: 2, target: { ...target, team: null } }],
       ["git_operations_snapshot", { owner: "owner", scope: "b" }],
+      ["git_operations_wait", { owner: "owner", scope: "b" }],
     ]);
   });
 
@@ -102,6 +107,31 @@ describe("Git activation and scope", () => {
     expect(await service.snapshot("late")).toEqual(revoked);
     expect((await service.snapshot("first")).ok).toBe(true);
     expect(ipc.bind).toHaveBeenCalledOnce();
+  });
+
+  it("keeps a single wait alongside a read and retires both when the scope closes", async () => {
+    const { ipc, service } = fixture();
+    await service.discover(workspace);
+    const notice = deferred<"changed">();
+    const waiting = deferred<void>();
+    ipc.wait.mockImplementationOnce(() => { waiting.resolve(); return notice.promise; });
+    const first = service.waitForChange("first");
+    await waiting.promise;
+    expect(await service.waitForChange("first")).toEqual({ ok: false, error: "busy" });
+    service.close("stale");
+    const slow = deferred<GitSnapshot>();
+    const started = deferred<void>();
+    ipc.snapshot.mockImplementationOnce(() => { started.resolve(); return slow.promise; });
+    const read = service.snapshot("first");
+    await started.promise;
+    expect(await service.snapshot("first")).toEqual({ ok: false, error: "busy" });
+    service.close("first");
+    notice.resolve("changed");
+    slow.resolve(snapshot("first"));
+    expect(await first).toEqual(revoked);
+    expect(await read).toEqual(revoked);
+    expect(ipc.revoke).toHaveBeenCalledExactlyOnceWith("owner");
+    expect(await service.waitForChange("first")).toEqual(revoked);
   });
 
   it("drops a pending snapshot after a new selection even in the same workspace", async () => {

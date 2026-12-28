@@ -200,3 +200,11 @@ pub enum GitRebaseBackend {
     Merge,
     Apply,
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "gitOperations/")]
+pub enum GitNotice {
+    Changed,
+    Lost,
+}

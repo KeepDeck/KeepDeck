@@ -5,7 +5,7 @@ pub mod wire;
 
 use keepdeck_fsm::{stay, to, Next, Owed};
 use keepdeck_lifecycle_api::{LiveDirectory, LiveRoots};
-use wire::{GitExtent, GitFailure, GitScope, GitSnapshot, GitTarget};
+use wire::{GitExtent, GitFailure, GitNotice, GitScope, GitSnapshot, GitTarget};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Roots {
@@ -36,6 +36,34 @@ struct Selection {
     generation: u64,
     pending: Option<u64>,
     extent: Option<GitExtent>,
+    waiting: Option<u64>,
+    notice: Notice,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Notice {
+    Quiet,
+    Grouping,
+    Ready,
+    Lost,
+}
+
+impl Selection {
+    fn deliver(&mut self, effects: &mut Vec<Effect>) {
+        let Some(ask) = self.waiting else { return };
+        let notice = match self.notice {
+            Notice::Ready => {
+                self.notice = Notice::Quiet;
+                // Reopen the event gate before the client can start a read.
+                effects.push(Effect::Listen(self.key.clone()));
+                GitNotice::Changed
+            }
+            Notice::Lost => GitNotice::Lost,
+            _ => return,
+        };
+        self.waiting = None;
+        effects.push(Effect::Answer(ask, Ok(Observed::Notice(notice))));
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -49,6 +77,7 @@ pub(crate) struct State {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Observed {
     Selected(GitScope),
+    Notice(GitNotice),
     Snapshot(Box<GitSnapshot>),
 }
 
@@ -77,6 +106,17 @@ pub(crate) enum Event {
         key: String,
         roots: Roots,
     },
+    Wait {
+        ask: u64,
+        owner: String,
+        key: String,
+        roots: Roots,
+    },
+    Invalidate {
+        key: String,
+        lost: bool,
+    },
+    Flush(String),
     Observed {
         ask: u64,
         key: String,
@@ -91,6 +131,7 @@ pub(crate) type Reply = Result<Observed, GitFailure>;
 pub(crate) enum Effect {
     Probe { ask: u64, key: String, read: Read },
     Release(String),
+    Listen(String),
     Answer(u64, Reply),
 }
 
@@ -104,7 +145,7 @@ impl State {
 
     fn clear(&mut self, effects: &mut Vec<Effect>) {
         if let Some(old) = self.selected.take() {
-            if let Some(ask) = old.pending {
+            for ask in [old.pending, old.waiting].into_iter().flatten() {
                 effects.push(Effect::Answer(ask, Err(GitFailure::Revoked)));
             }
             effects.push(Effect::Release(old.key));
@@ -172,12 +213,54 @@ impl State {
                     generation: at.generation,
                     pending: Some(ask),
                     extent: None,
+                    waiting: None,
+                    notice: Notice::Quiet,
                 });
                 effects.push(Effect::Probe {
                     ask,
                     key,
                     read: Read::Open(at.cwd.clone()),
                 });
+            }
+            Event::Invalidate { key, lost } => {
+                if let Some(selected) = self.selected.as_mut().filter(|s| s.key == key) {
+                    if lost {
+                        selected.notice = Notice::Lost;
+                        selected.deliver(effects);
+                    } else if selected.notice == Notice::Quiet {
+                        selected.notice = Notice::Grouping;
+                    }
+                }
+            }
+            Event::Flush(key) => {
+                if let Some(selected) = self.selected.as_mut().filter(|s| s.key == key) {
+                    if selected.notice == Notice::Grouping {
+                        selected.notice = Notice::Ready;
+                        selected.deliver(effects);
+                    }
+                }
+            }
+            Event::Wait {
+                ask,
+                owner,
+                key,
+                roots,
+            } => {
+                self.observe(roots, effects);
+                let Some(selected) = self
+                    .selected
+                    .as_mut()
+                    .filter(|s| s.key == key && self.owner.as_ref() == Some(&owner))
+                else {
+                    effects.push(Effect::Answer(ask, Err(GitFailure::Revoked)));
+                    return;
+                };
+                if selected.waiting.is_some() {
+                    effects.push(Effect::Answer(ask, Err(GitFailure::Busy)));
+                    return;
+                }
+                selected.waiting = Some(ask);
+                selected.deliver(effects);
             }
             Event::Snapshot {
                 ask,
@@ -243,9 +326,17 @@ pub(crate) fn update(state: &State, event: Event) -> Next<State, Effect> {
     effects.into_iter().fold(transition, Next::run)
 }
 
-// A new caller asks for a fresh read. None is owed after a restart.
-pub(crate) fn work(_: &State) -> Owed<Effect, Event> {
-    Owed::nothing()
+// Group a burst from its first event so a busy checkout cannot postpone
+// the last notification forever. A change during a read stays ready.
+pub(crate) fn work(state: &State) -> Owed<Effect, Event> {
+    let owed = Owed::nothing();
+    match state.selected.as_ref() {
+        Some(s) if s.notice == Notice::Grouping => owed.after(
+            std::time::Duration::from_millis(100),
+            Event::Flush(s.key.clone()),
+        ),
+        _ => owed,
+    }
 }
 
 #[cfg(test)]
@@ -360,5 +451,64 @@ mod tests {
             .filter(|e| matches!(e, Effect::Answer(..)))
             .collect();
         assert_eq!(replies, [&Effect::Answer(1, Err(GitFailure::Revoked))]);
+    }
+
+    fn wait(ask: u64) -> Event {
+        Event::Wait {
+            ask,
+            owner: "owner".into(),
+            key: "1".into(),
+            roots: roots(1),
+        }
+    }
+
+    #[test]
+    fn a_change_during_a_read_remains_ready_and_a_new_selection_cancels_the_wait() {
+        let opened = update(&reading(1), finish(1, 1)).state.unwrap();
+        let reading = update(
+            &opened,
+            Event::Snapshot {
+                ask: 2,
+                owner: "owner".into(),
+                key: "1".into(),
+                roots: roots(1),
+            },
+        )
+        .state
+        .unwrap();
+        let dirty = Event::Invalidate {
+            key: "1".into(),
+            lost: false,
+        };
+        let burst = update(&reading, dirty.clone()).state.unwrap();
+        assert!(update(&burst, dirty).state.is_none());
+        let ready = update(&burst, Event::Flush("1".into())).state.unwrap();
+        let delivery = update(&ready, wait(3));
+        assert_eq!(
+            delivery.effects,
+            [
+                Effect::Listen("1".into()),
+                Effect::Answer(3, Ok(Observed::Notice(GitNotice::Changed)))
+            ]
+        );
+        let waiting = update(&delivery.state.unwrap(), wait(4)).state.unwrap();
+        assert_eq!(
+            update(&waiting, wait(5)).effects,
+            [Effect::Answer(5, Err(GitFailure::Busy))]
+        );
+        let moved = update(&waiting, discover(6));
+        for n in [2, 4] {
+            assert!(moved
+                .effects
+                .contains(&Effect::Answer(n, Err(GitFailure::Revoked))));
+        }
+        let stale = update(
+            &moved.state.unwrap(),
+            Event::Invalidate {
+                key: "1".into(),
+                lost: true,
+            },
+        );
+        assert!(stale.effects.is_empty() && stale.state.is_none());
     }
 }

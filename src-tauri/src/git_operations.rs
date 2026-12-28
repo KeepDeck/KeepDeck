@@ -3,7 +3,9 @@
 
 use crate::window_frame::MAIN;
 use keepdeck_fsm_runtime::At;
-use keepdeck_git_operations::domain::wire::{GitFailure, GitScope, GitSnapshot, GitTarget};
+use keepdeck_git_operations::domain::wire::{
+    GitFailure, GitNotice, GitScope, GitSnapshot, GitTarget,
+};
 use keepdeck_git_operations::domain::Roots;
 use keepdeck_git_operations::infrastructure::GitOperations;
 use keepdeck_lifecycle::domain::machine::State;
@@ -28,7 +30,20 @@ fn latest(states: &Lifecycle) -> Roots {
 
 pub fn start(mut states: Lifecycle) -> GitOperations {
     let source = states.clone();
-    let service = GitOperations::start(move || latest(&source));
+    let service = GitOperations::start(
+        move || latest(&source),
+        |checkout, signal| {
+            let layout = checkout.layout();
+            let watchers = crate::project_git::watch_checkout(
+                checkout.selected(),
+                &layout.private,
+                &layout.common,
+                signal,
+            )
+            .ok()?;
+            Some(Box::new(watchers))
+        },
+    );
     let link = service.clone();
     tokio::spawn(async move {
         let mut sent = None;
@@ -112,10 +127,22 @@ pub async fn git_operations_snapshot<R: Runtime>(
     git.snapshot(owner, scope).await
 }
 
+#[tauri::command]
+pub async fn git_operations_wait<R: Runtime>(
+    webview: Webview<R>,
+    git: tauri::State<'_, GitOperations>,
+    owner: String,
+    scope: String,
+) -> Result<GitNotice, GitFailure> {
+    main_page(&webview)?;
+    git.wait(owner, scope).await
+}
+
 #[cfg(test)]
 mod tests {
     use crate::test_app;
     use serde_json::{json, Value};
+    use tauri::Manager;
 
     #[test]
     fn git_operations_open_only_the_directory_published_by_the_lifecycle() {
@@ -192,6 +219,19 @@ mod tests {
                     .unwrap()
                     .success());
                 std::fs::write(repo.join("test.txt"), b"first").unwrap();
+                let changed = tauri::async_runtime::block_on(async {
+                    let service = app.state::<super::GitOperations>();
+                    tokio::time::timeout(
+                        std::time::Duration::from_secs(10),
+                        service.wait(
+                            owner.as_str().unwrap().into(),
+                            opened["scope"].as_str().unwrap().into(),
+                        ),
+                    )
+                    .await
+                    .expect("the external edit must wake a subscriber")
+                });
+                assert_eq!(changed, Ok(super::GitNotice::Changed));
                 let snapshot = call("git_operations_snapshot", check.clone()).unwrap();
                 assert_eq!(snapshot["scope"], opened["scope"]);
                 assert_eq!(
@@ -202,6 +242,10 @@ mod tests {
                 assert_eq!(snapshot["repository"]["operation"], json!({"kind":"none"}));
                 assert!(snapshot["version"].is_string());
                 call("git_operations_revoke", json!({"owner":owner})).unwrap();
+                assert_eq!(
+                    call("git_operations_wait", check.clone()),
+                    Err(json!("revoked"))
+                );
                 assert_eq!(
                     call("git_operations_snapshot", check),
                     Err(json!("revoked"))
