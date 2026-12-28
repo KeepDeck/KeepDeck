@@ -4,51 +4,59 @@ import type { McpRestartState } from "../../presentation/mcpWords";
 import { useRuntimePart } from "../runtimeContext";
 
 const keyOf = ({ scope, name }: McpServerRef) => JSON.stringify([mcpScopeKey(scope), name]);
+const outdated = Symbol("outdated library entry");
 
 /** Restarts belong to saved servers and outlive edits to the open form. */
-export function useMcpRestart(server: McpServerRef | null, servers: readonly McpServerRef[] | null) {
+export function useMcpRestart(
+  server: McpServerRef | null, servers: readonly McpServerRef[] | null, listTrusted: boolean,
+) {
   const mcp = useRuntimePart("mcp");
   const library = useRuntimePart("mcpLibrary");
-  const [states, setStates] = useState(() => new Map<string, McpRestartState>());
-  const running = useRef(new Map<string, symbol>());
-  const forget = useCallback((matches: (key: string) => boolean) => {
-    for (const key of running.current.keys()) {
-      if (matches(key)) running.current.delete(key);
-    }
-    setStates((all) => {
-      const kept = new Map([...all].filter(([key]) => !matches(key)));
-      return kept.size === all.size ? all : kept;
-    });
+  const [states, setStates] = useState(() => new Map<string, McpRestartState | typeof outdated>());
+  // Event handlers need the same snapshot synchronously, before React renders.
+  const latest = useRef(states);
+  const publish = useCallback((next: typeof states) => {
+    latest.current = next;
+    setStates(next);
   }, []);
-  // A later read can overtake the one that would have shown the deletion.
-  useEffect(() => library.subscribe((...replaced) => {
-    if (!replaced.length) return;
-    const removed = new Set(replaced.map(keyOf));
-    forget((key) => removed.has(key));
-  }), [library, forget]);
   const keys = useMemo(() => new Set(servers?.map(keyOf)), [servers]);
-  useEffect(() => forget((key) => !keys.has(key)), [keys, forget]);
+  // Invalidate late replies immediately. Also block the old row while a
+  // replacement or removal is known but the list still shows that row.
+  useEffect(() => library.subscribe((change) => {
+    if (!change) return;
+    const next = new Map(latest.current);
+    if (change.removed) next.set(keyOf(change.removed), outdated);
+    if (change.added) {
+      const key = keyOf(change.added);
+      if (keys.has(key)) next.set(key, outdated);
+      else next.delete(key);
+    }
+    publish(next);
+  }), [library, keys, publish]);
+  useEffect(() => {
+    if (!listTrusted) return;
+    const all = latest.current;
+    const kept = new Map([...all].filter(([key, state]) => keys.has(key) && state !== outdated));
+    if (kept.size !== all.size) publish(kept);
+  }, [keys, listTrusted, publish]);
   if (!server) return null;
 
   const { scope, name } = server;
   const key = keyOf(server);
-  if (!keys.has(key)) return null;
-  const state: McpRestartState = states.get(key) ?? { phase: "idle" };
-  const setState = (next: McpRestartState) => setStates((all) => new Map(all).set(key, next));
+  const state: McpRestartState | typeof outdated = states.get(key) ?? { phase: "idle" };
+  if (state === outdated) return null;
   const restart = async () => {
-    if (running.current.has(key)) return;
-    const attempt = Symbol();
-    running.current.set(key, attempt);
-    setState({ phase: "running" });
+    const current = latest.current.get(key);
+    if (current === outdated || current?.phase === "running") return;
+    const attempt = { phase: "running" } as const;
+    publish(new Map(latest.current).set(key, attempt));
     let outcome: McpRestartState;
     try {
       outcome = { phase: "done", restarted: await mcp.restart(scope, name) };
     } catch (error) {
       outcome = { phase: "failed", reason: error instanceof Error ? error.message : String(error) };
     }
-    if (running.current.get(key) !== attempt) return;
-    running.current.delete(key);
-    setState(outcome);
+    if (latest.current.get(key) === attempt) publish(new Map(latest.current).set(key, outcome));
   };
   return { state, restart };
 }

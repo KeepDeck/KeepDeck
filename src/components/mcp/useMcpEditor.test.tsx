@@ -60,6 +60,16 @@ afterEach(() => {
   act(() => root.unmount());
 });
 
+function delayDeletionRead() {
+  // remove reads the row first. Hold only the notification's list refresh.
+  let release = () => {};
+  fetchRows.mockResolvedValueOnce(stored).mockImplementationOnce(() => {
+    const snapshot = stored;
+    return new Promise((resolve) => { release = () => resolve(snapshot); });
+  });
+  return () => act(async () => release());
+}
+
 it("invalidates a restart when an external replacement overtakes the deletion read", async () => {
   let finish = (_: number) => {};
   restart.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
@@ -72,18 +82,62 @@ it("invalidates a restart when an external replacement overtakes the deletion re
   expect(editor.restart?.state.phase).toBe("running");
   open("two");
 
-  // remove reads the row first. Hold only the notification's list refresh.
-  let release = () => {};
-  fetchRows.mockResolvedValueOnce(stored).mockImplementationOnce(() => {
-    const snapshot = stored;
-    return new Promise((resolve) => { release = () => resolve(snapshot); });
-  });
+  const release = delayDeletionRead();
   await act(async () => library.remove(scope, "one", null));
   await act(async () => library.create(scope, draft("one", "https://replacement.test"), null));
-  await act(async () => release());
+  await release();
   open("one");
   expect(editor.form.url).toBe("https://replacement.test");
   expect(editor.restart?.state.phase).toBe("idle");
   await act(async () => finish(5));
   expect(editor.restart?.state.phase).toBe("idle");
+});
+
+async function renameWithFailedReload() {
+  // The rename and update both read before writing. Fail the subsequent reload.
+  fetchRows.mockImplementationOnce(async () => stored).mockImplementationOnce(async () => stored)
+    .mockRejectedValueOnce(new Error("Cannot list"));
+  act(() => editor.onField("name", "renamed"));
+  await act(async () => editor.submit());
+  expect(editor.listTrusted).toBe(false);
+  expect(editor.selection).toMatchObject({ mode: "edit", name: "renamed" });
+}
+
+it.each(["one", "renamed"])("blocks restarting the open server %s as soon as removal lands", async (name) => {
+  if (name === "renamed") await renameWithFailedReload();
+  let finish = (_: number) => {};
+  restart.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  const original = present(editor.restart, "restart");
+  act(() => { void original.restart(); });
+  const release = delayDeletionRead();
+  await act(async () => library.remove(scope, name, null));
+  expect(editor.form.name).toBe(name);
+  await act(async () => editor.restart?.restart());
+  await act(async () => original.restart());
+  expect(restart).toHaveBeenCalledTimes(1);
+  expect(editor.restart).toBeNull();
+  await act(async () => finish(1));
+  expect(editor.restart).toBeNull();
+  await release();
+  expect(editor.selection).toBeNull();
+});
+
+it("restarts the saved new name while the list is stale and keeps the guard when it recovers", async () => {
+  await renameWithFailedReload();
+  let finish = (_: number) => {};
+  restart.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  act(() => { void present(editor.restart, "saved server").restart(); });
+  expect(restart).toHaveBeenCalledWith(scope, "renamed");
+  await act(async () => { window.dispatchEvent(new Event("focus")); });
+  expect(editor.listTrusted).toBe(true);
+  expect(editor.restart?.state.phase).toBe("running");
+  act(() => { void present(editor.restart, "running").restart(); });
+  expect(restart).toHaveBeenCalledTimes(1);
+  await act(async () => finish(2));
+  expect(editor.restart?.state).toEqual({ phase: "done", restarted: 2 });
+  act(() => editor.onField("name", "unsaved"));
+  stored = stored.filter((row) => row.name !== "renamed");
+  await act(async () => { window.dispatchEvent(new Event("focus")); });
+  expect(editor.verdicts.vanished).toBe(true);
+  expect(editor.restart).toBeNull();
 });
