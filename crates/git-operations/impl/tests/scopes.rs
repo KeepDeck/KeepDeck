@@ -1,4 +1,6 @@
-use keepdeck_git_operations::domain::wire::{GitExtent, GitFailure, GitHead, GitTarget, GitTeam};
+use keepdeck_git_operations::domain::wire::{
+    GitExtent, GitFailure, GitHead, GitName, GitTarget, GitTeam,
+};
 use keepdeck_git_operations::domain::Roots;
 use keepdeck_git_operations::infrastructure::GitOperations;
 use keepdeck_lifecycle_api::{LiveDirectory, LiveRoots, LiveWorkspace, TeamId, WorkspaceId};
@@ -7,9 +9,9 @@ use std::path::Path;
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 
-fn git(dir: &Path, args: &[&str]) {
-    let output = Command::new("git")
-        .current_dir(dir)
+fn command(dir: &Path) -> Command {
+    let mut git = Command::new("git");
+    git.current_dir(dir)
         .env_clear()
         .env("PATH", std::env::var_os("PATH").unwrap())
         .env("HOME", dir)
@@ -21,10 +23,12 @@ fn git(dir: &Path, args: &[&str]) {
             "user.name=Test",
             "-c",
             "user.email=test@example.invalid",
-        ])
-        .args(args)
-        .output()
-        .unwrap();
+        ]);
+    git
+}
+
+fn git(dir: &Path, args: &[&str]) {
+    let output = command(dir).args(args).output().unwrap();
     assert!(output.status.success(), "{args:?}: {:?}", output.stderr);
 }
 
@@ -65,7 +69,7 @@ async fn an_existing_scope_observes_commits_but_never_follows_a_replacement_inde
     assert_eq!(
         scope.head,
         GitHead::Unborn {
-            branch: "main".into()
+            branch: GitName::Text("main".into())
         }
     );
     assert_eq!(scope.extent, GitExtent::Checkout);
@@ -76,7 +80,7 @@ async fn an_existing_scope_observes_commits_but_never_follows_a_replacement_inde
         .await
         .unwrap();
     assert!(
-        matches!(updated.head, GitHead::Branch { ref branch, .. } if branch == "main"),
+        matches!(updated.head, GitHead::Branch { branch: GitName::Text(ref branch), .. } if branch == "main"),
         "{updated:?}"
     );
     std::fs::rename(dir.join(".git"), dir.join("old.git")).unwrap();
@@ -173,4 +177,35 @@ async fn delayed_revocation_cannot_displace_a_new_owner() {
         service.inspect(owner, scope.scope).await,
         Err(GitFailure::Revoked)
     );
+}
+
+#[tokio::test]
+async fn distinct_non_utf8_head_names_survive_discovery_and_refresh() {
+    use std::os::unix::ffi::OsStrExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    git(dir, &["init", "-q", "-b", "main"]);
+    let state = roots(dir);
+    let service = GitOperations::start(move || state.clone());
+    let owner = service.bind().unwrap();
+    let point_at = |byte: u8| {
+        let name = [b"refs/heads/topic/".as_slice(), &[byte]].concat();
+        assert!(command(dir)
+            .args(["symbolic-ref", "HEAD"])
+            .arg(std::ffi::OsStr::from_bytes(&name))
+            .status()
+            .unwrap()
+            .success());
+        GitHead::Unborn {
+            branch: GitName::Raw {
+                bytes: name[b"refs/heads/".len()..].to_vec(),
+            },
+        }
+    };
+    let first = point_at(0xfe);
+    let scope = service.discover(owner.clone(), target(), 1).await.unwrap();
+    assert_eq!(scope.head, first);
+    let second = point_at(0xff);
+    let refreshed = service.inspect(owner, scope.scope).await.unwrap();
+    assert_eq!(refreshed.head, second);
 }

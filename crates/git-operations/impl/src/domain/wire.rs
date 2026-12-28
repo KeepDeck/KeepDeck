@@ -45,9 +45,29 @@ pub enum GitExtent {
 #[serde(tag = "kind", rename_all = "camelCase")]
 #[ts(export, export_to = "gitOperations/")]
 pub enum GitHead {
-    Unborn { branch: String },
-    Branch { branch: String, oid: String },
+    Unborn { branch: GitName },
+    Branch { branch: GitName, oid: String },
     Detached { oid: String },
+}
+
+/// Ref names and paths are bytes in Git. Text is the common compact case.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(untagged)]
+#[ts(export, export_to = "gitOperations/")]
+pub enum GitName {
+    Text(String),
+    Raw { bytes: Vec<u8> },
+}
+
+impl From<Vec<u8>> for GitName {
+    fn from(bytes: Vec<u8>) -> Self {
+        match String::from_utf8(bytes) {
+            Ok(name) => Self::Text(name),
+            Err(error) => Self::Raw {
+                bytes: error.into_bytes(),
+            },
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]

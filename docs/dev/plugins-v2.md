@@ -106,6 +106,8 @@ Call `discover(workspace, teamId?)` to select a directory. The host resolves the
 | `linked: true` | The private Git directory and shared repository differ. HEAD and the index belong to the selected worktree. |
 | `head.kind` | An unborn branch has a name, a checked-out branch has a name and a commit, and a detached checkout has only a commit. |
 
+A `GitName` is a string for UTF-8 names or `{ bytes: number[] }` for other names. Keep the original value alongside any display label. Different byte sequences may look identical after decoding.
+
 Call `inspect(scope)` to read HEAD again. The handle can survive a new commit. A directory replacement, loss of a live attachment or plugin restart invalidates it. Discard invalid handles and discover the target again. These two operations grant no write permission. Verification around a read cannot exclude a concurrent external write.
 
 ## The right dock

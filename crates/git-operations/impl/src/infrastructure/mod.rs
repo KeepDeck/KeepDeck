@@ -151,12 +151,12 @@ fn probe(pin: &OnceLock<Checkout>, open: Option<String>) -> Result<Observed, Git
     }
     let checkout = pin.get().ok_or(GitFailure::Revoked)?;
     let dir = checkout.selected();
-    let branch = repo::current_branch(dir).map_err(|_| GitFailure::Changed)?;
+    let branch = repo::current_branch_bytes(dir).map_err(|_| GitFailure::Changed)?;
     let oid = repo::head_commit(dir).map_err(|_| GitFailure::Changed)?;
-    if branch != repo::current_branch(dir).map_err(|_| GitFailure::Changed)? {
+    if branch != repo::current_branch_bytes(dir).map_err(|_| GitFailure::Changed)? {
         return Err(GitFailure::Changed);
     }
-    let head = match (branch, oid) {
+    let head = match (branch.map(|b| b.into_vec().into()), oid) {
         (Some(branch), Some(oid)) => GitHead::Branch { branch, oid },
         (Some(branch), None) => GitHead::Unborn { branch },
         (None, Some(oid)) => GitHead::Detached { oid },

@@ -1,8 +1,11 @@
 import type { WorkspaceRef } from "./snapshots.ts";
 
+/** Never use a decoded display label as the identity of a raw Git name. */
+export type GitName = string | { bytes: number[] };
+
 export type GitHead =
-  | { kind: "unborn"; branch: string }
-  | { kind: "branch"; branch: string; oid: string }
+  | { kind: "unborn"; branch: GitName }
+  | { kind: "branch"; branch: GitName; oid: string }
   | { kind: "detached"; oid: string };
 
 export type GitExtent = "folder" | "checkout";

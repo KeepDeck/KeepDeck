@@ -301,7 +301,7 @@ mod tests {
                 at_root: true,
                 linked: false,
                 head: GitHead::Unborn {
-                    branch: "main".into(),
+                    branch: wire::GitName::Text("main".into()),
                 },
             }),
         }

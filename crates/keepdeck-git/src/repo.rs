@@ -177,7 +177,8 @@ pub fn current_branch(repo: &Path) -> Result<Option<String>, GitError> {
         .transpose()
 }
 
-pub(crate) fn current_branch_bytes(repo: &Path) -> Result<Option<Box<[u8]>>, GitError> {
+/// The same branch identity before a text-only consumer decodes it.
+pub fn current_branch_bytes(repo: &Path) -> Result<Option<Box<[u8]>>, GitError> {
     // --short disambiguates a branch from a tag with the same name by
     // returning "heads/name". Only strip the branch namespace ourselves.
     match crate::cmd::run_git_capped_bytes(repo, ["symbolic-ref", "-q", "HEAD"], 64 * 1024) {
