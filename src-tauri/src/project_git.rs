@@ -20,27 +20,9 @@
 //!
 //! ## The watch
 //!
-//! "The repo changed" has several sources, so a watch registers a SET:
-//!
-//! - the WORKING TREE, recursively — edits anywhere in it change status; on
-//!   macOS this is one FSEvents stream per root, the OS walks the tree.
-//!   Everything under a `.git` component is dropped here (lockfile churn,
-//!   object writes — noise for status);
-//! - the repo's private GITDIR, non-recursively — `index` (stage/unstage,
-//!   commit), `HEAD` (checkout) and `packed-refs` change state without
-//!   touching the working tree. For a linked worktree the gitdir lives
-//!   OUTSIDE the working tree (under the main repo's `.git/worktrees/<n>`),
-//!   which is exactly why the recursive watcher alone would miss it;
-//! - the COMMON gitdir's `refs/`, recursively — branches are SHARED state: a
-//!   fetch, reset or merge in another checkout moves a ref without touching
-//!   this worktree at all. For linked worktrees the common dir itself is
-//!   watched too (packed-refs swaps from gc/pack-refs); the main checkout's
-//!   gitdir watcher already covers that file.
-//!
-//! Delivery is throttled (leading edge, [`MIN_EVENT_GAP`]): a checkout or a
-//! build can fire thousands of raw events in a burst, and the webview only
-//! needs to learn "something changed" often enough for its own trailing
-//! debounce to schedule one fresh status read.
+//! The shared checkout adapter reports each relevant filesystem change or
+//! loss of observation. Only the project bridge applies its existing rate
+//! limit before emitting to the page. Other subscribers group their own reads.
 
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -49,7 +31,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use keepdeck_git::{blob, diff, fork, head, log, repo, status};
-use notify::{Event, EventKind, RecommendedWatcher};
+use notify::event::{AccessKind, AccessMode, ModifyKind};
+use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, State};
 
@@ -61,9 +44,7 @@ use crate::fswatch;
 /// webview. Payload is [`ProjectGitChange`]; mirrored by `src/ipc/projectGit.ts`.
 pub const PROJECT_GIT_CHANGE_EVENT: &str = "deck://project-git/change";
 
-/// Minimum gap between two deliveries for one watched repo. Trailing-edge
-/// correctness lives in the webview's debounce: whatever burst gets swallowed
-/// here is picked up by the status read that follows the LAST delivered event.
+/// Minimum gap for project bridge emissions only.
 const MIN_EVENT_GAP: Duration = Duration::from_millis(100);
 
 /// One repo-changed notification. `path` is the repo AS REGISTERED by the
@@ -410,21 +391,23 @@ pub fn project_git_changed_files(
 #[derive(Default)]
 pub struct ProjectGitWatchers(fswatch::WatchRegistry<Vec<RecommendedWatcher>>);
 
-/// Does a working-tree event matter to git status? Content writes DO (unlike
-/// the file tree's structural filter — status is about bytes, not listings);
-/// pure access never does; anything under a `.git` component is the
-/// gitdir's business, not the working tree's (for the main repo the `.git`
-/// dir sits inside the watched root, so the recursive stream reports its
-/// lockfile/object churn — all noise for status); and a path git ignores
-/// (`skipped`, see [`IgnoredTrees`]) cannot change what status shows.
-fn worktree_event_matters(event: &Event, skipped: &dyn Fn(&Path) -> bool) -> bool {
-    if matches!(event.kind, EventKind::Access(_)) {
-        return false;
+// A close after writing may be the last signal that a file has settled.
+fn mutation(event: &Event) -> bool {
+    match event.kind {
+        EventKind::Access(AccessKind::Close(AccessMode::Write)) => true,
+        EventKind::Access(_) => false,
+        _ => true,
     }
-    event
-        .paths
-        .iter()
-        .any(|p| !p.components().any(|c| c.as_os_str() == ".git") && !skipped(p))
+}
+
+fn worktree_event_matters(event: &Event, skipped: &dyn Fn(&Path) -> bool) -> bool {
+    mutation(event)
+        && event.paths.iter().any(|path| {
+            // The .git entry itself can change checkout routing. Its contents
+            // are handled by the metadata watches, excluding object churn.
+            path.file_name().is_some_and(|name| name == ".git")
+                || (!path.components().any(|c| c.as_os_str() == ".git") && !skipped(path))
+        })
 }
 
 /// Which top-level entries of a working tree git ignores — asked once per
@@ -442,10 +425,8 @@ fn worktree_event_matters(event: &Event, skipped: &dyn Fn(&Path) -> bool) -> boo
 /// The memory is emptied whenever the answer could have changed: a
 /// `.gitignore` written anywhere in the tree (the rules are what they say
 /// now; it passes as an event of its own), and any index or ref move the
-/// gitdir watcher reports — a `git add -f` inside a tree remembered as
-/// skipped makes its files tracked. What it cannot see is a rule changed
-/// OUTSIDE the tree — `.git/info/exclude`, the global excludes file — until
-/// the next of those; a tree un-ignored that way stays skipped until then.
+/// gitdir watcher reports. The project bridge alone uses this cache.
+/// The checkout adapter never runs git in its notification callbacks.
 struct IgnoredTrees {
     worktree: PathBuf,
     known: Mutex<HashMap<OsString, bool>>,
@@ -480,11 +461,13 @@ impl IgnoredTrees {
         if let Some(&skipped) = self.known().get(top) {
             return skipped;
         }
-        let name = top.to_string_lossy();
+        let Some(name) = top.to_str() else {
+            return false;
+        };
         // A git that cannot answer (the tree gone mid-event) skips nothing:
         // a spare read beats a missed one.
-        let skipped = repo::is_ignored(&self.worktree, &name).unwrap_or(false)
-            && !repo::has_tracked_files(&self.worktree, &name).unwrap_or(true);
+        let skipped = repo::is_ignored(&self.worktree, name).unwrap_or(false)
+            && !repo::has_tracked_files(&self.worktree, name).unwrap_or(true);
         self.known().insert(top.to_owned(), skipped);
         skipped
     }
@@ -500,41 +483,180 @@ impl IgnoredTrees {
     }
 }
 
-/// Does a gitdir event matter to git status? `index` (stage/unstage/commit),
-/// `HEAD` (checkout) and anything under `refs` do; lockfiles are the
-/// mid-operation swap — the settled rename follows a moment later.
+// Observe the metadata roots shallowly. The selected subdirectories have
+// their own watches, so subscribing to common never walks objects or logs.
+const METADATA_DIRS: &[&str] = &[
+    "refs",
+    "reftable",
+    "info",
+    "rebase-merge",
+    "rebase-apply",
+    "sequencer",
+];
+
 fn gitdir_event_matters(event: &Event) -> bool {
-    if matches!(event.kind, EventKind::Access(_)) {
-        return false;
+    mutation(event)
+        && event.paths.iter().any(|path| {
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                return true;
+            };
+            METADATA_DIRS.contains(&name)
+                || matches!(
+                    name,
+                    "index"
+                        | "HEAD"
+                        | "packed-refs"
+                        | "config"
+                        | "config.worktree"
+                        | "commondir"
+                        | "gitdir"
+                        | "shallow"
+                        | "MERGE_HEAD"
+                        | "CHERRY_PICK_HEAD"
+                        | "REVERT_HEAD"
+                        | "REBASE_HEAD"
+                )
+        })
+}
+
+fn metadata_child_matters(event: &Event) -> bool {
+    mutation(event)
+        && event.paths.iter().any(|p| {
+            !p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.ends_with(".lock"))
+        })
+}
+
+type Signal = Arc<dyn Fn(bool) + Send + Sync>;
+
+/// A lost stream needs recovery even if the event has no paths or would
+/// normally be filtered. A coarse change without paths still invalidates.
+fn dispatch(
+    result: notify::Result<Event>,
+    root: &Path,
+    changed: &Signal,
+    matters: impl FnOnce(&Event) -> bool,
+) {
+    let Ok(event) = result else {
+        return changed(true);
+    };
+    if event.need_rescan()
+        || (matches!(
+            event.kind,
+            EventKind::Remove(_) | EventKind::Modify(ModifyKind::Name(_))
+        ) && event.paths.iter().any(|p| p == root))
+    {
+        changed(true);
+    } else if event.paths.is_empty() || matters(&event) {
+        changed(false);
     }
-    event.paths.iter().any(|p| {
-        let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        if name.ends_with(".lock") {
-            return false;
+}
+
+fn watch_metadata(root: &Path, changed: Signal) -> Result<RecommendedWatcher, String> {
+    // The shallow watch owns its children. A rebase can create its directory
+    // long after registration, or replace it for a subsequent operation.
+    let children = Arc::new(Mutex::new(HashMap::new()));
+    let refresh = {
+        let changed = changed.clone();
+        let root = root.to_path_buf();
+        move |name: &str| -> Result<(), String> {
+            let mut children = children.lock().expect("Git watches poisoned");
+            let path = root.join(name);
+            let mode = if name == "refs" {
+                RecursiveMode::Recursive
+            } else {
+                RecursiveMode::NonRecursive
+            };
+            match std::fs::symlink_metadata(&path) {
+                Ok(metadata) if metadata.is_dir() => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    children.remove(name);
+                    return Ok(());
+                }
+                _ => return Err("Git metadata directory unavailable".into()),
+            }
+            let signal = changed.clone();
+            let info = name == "info";
+            let root = root.clone();
+            let child = fswatch::watch(&path, mode, move |result| {
+                // Parent handles directory replacement. The child forwards
+                // writes to files already inside it.
+                dispatch(result, &root, &signal, |event| {
+                    metadata_child_matters(event)
+                        && (!info || event.paths.iter().any(|p| p.ends_with("exclude")))
+                });
+            })?;
+            children.insert(name.to_owned(), child);
+            Ok(())
         }
-        name == "index"
-            || name == "HEAD"
-            || name == "packed-refs"
-            || p.components().any(|c| c.as_os_str() == "refs")
-    })
-}
-
-/// Does a shared-refs event matter? Anything but pure access and lockfile
-/// churn — a loose ref written, moved or deleted at any depth under `refs/`
-/// is a branch moving.
-fn refs_event_matters(event: &Event) -> bool {
-    if matches!(event.kind, EventKind::Access(_)) {
-        return false;
+    };
+    let update = refresh.clone();
+    let watched = root.to_path_buf();
+    let parent = fswatch::watch(root, RecursiveMode::NonRecursive, move |result| {
+        dispatch(result, &watched, &changed, |event| {
+            if !gitdir_event_matters(event) {
+                return false;
+            }
+            for path in &event.paths {
+                if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                    if METADATA_DIRS.contains(&name) && update(name).is_err() {
+                        changed(true);
+                        return false;
+                    }
+                }
+            }
+            true
+        });
+    })?;
+    for name in METADATA_DIRS {
+        refresh(name)?;
     }
-    event.paths.iter().any(|p| {
-        let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        !name.ends_with(".lock")
-    })
+    Ok(parent)
 }
 
-/// Wire the two watchers for one repo, throttling delivery to one
-/// notification per `min_gap`. Split from the command so the pipeline is
-/// testable without a Tauri app.
+/// Report every change to this checkout. True means observation was lost.
+/// The receiver owns coalescing, retries and the lifetime of the returned set.
+pub(crate) fn watch_checkout(
+    worktree: &Path,
+    private: &Path,
+    common: &Path,
+    changed: impl Fn(bool) + Send + Sync + 'static,
+) -> Result<Vec<RecommendedWatcher>, String> {
+    checkout_watchers(worktree, private, common, None, Arc::new(changed))
+        .map_err(|_| "Git watch unavailable".to_owned())
+}
+
+fn checkout_watchers(
+    worktree: &Path,
+    private: &Path,
+    common: &Path,
+    ignored: Option<Arc<IgnoredTrees>>,
+    changed: Signal,
+) -> Result<Vec<RecommendedWatcher>, String> {
+    let root = std::fs::canonicalize(worktree).map_err(|e| e.to_string())?;
+    let tree_signal = changed.clone();
+    let tree_ignored = ignored.clone();
+    let tree = fswatch::watch(worktree, RecursiveMode::Recursive, move |result| {
+        dispatch(result, &root, &tree_signal, |event| {
+            worktree_event_matters(event, &|p| {
+                tree_ignored.as_ref().is_some_and(|cache| cache.skips(p))
+            })
+        });
+    })?;
+    let metadata: Signal = Arc::new(move |lost| {
+        if let Some(cache) = &ignored {
+            cache.forget();
+        }
+        changed(lost);
+    });
+    let mut set = vec![tree, watch_metadata(private, metadata.clone())?];
+    if common != private {
+        set.push(watch_metadata(common, metadata)?);
+    }
+    Ok(set)
+}
+
 fn spawn_git_watch(
     worktree: &Path,
     gitdir: &Path,
@@ -543,66 +665,20 @@ fn spawn_git_watch(
     min_gap: Duration,
     deliver: impl Fn(String) + Send + Sync + 'static,
 ) -> Result<Vec<RecommendedWatcher>, String> {
-    let deliver = Arc::new(deliver);
-    // Primed in the past so the first real event always passes the throttle.
-    let last_sent = Arc::new(Mutex::new(Instant::now() - min_gap));
-    // A plain closure: its captures are Arcs, so it clones per watcher.
-    let notify = {
-        let deliver = deliver.clone();
-        move || {
+    let last_sent = Mutex::new(Instant::now() - min_gap);
+    checkout_watchers(
+        worktree,
+        gitdir,
+        common_dir,
+        Some(Arc::new(IgnoredTrees::new(worktree))),
+        Arc::new(move |_| {
             let mut last = last_sent.lock().expect("git watch throttle poisoned");
             if last.elapsed() >= min_gap {
                 *last = Instant::now();
                 deliver(registered.clone());
             }
-        }
-    };
-
-    let ignored = Arc::new(IgnoredTrees::new(worktree));
-    let tree_notify = notify.clone();
-    let tree_ignored = ignored.clone();
-    let tree_watcher = fswatch::watch_dir_recursive(worktree, move |event| {
-        if worktree_event_matters(event, &|path| tree_ignored.skips(path)) {
-            tree_notify();
-        }
-    })?;
-    let gitdir_notify = notify.clone();
-    let gitdir_watcher = fswatch::watch_dir(gitdir, move |event| {
-        if gitdir_event_matters(event) {
-            // The index or a ref moved: what was ignored may be tracked now.
-            ignored.forget();
-            gitdir_notify();
-        }
-    })?;
-    let mut watchers = vec![tree_watcher, gitdir_watcher];
-
-    // SHARED refs live in the COMMON gitdir — a branch moved from another
-    // checkout (a fetch, a reset, a merge elsewhere) touches nothing the two
-    // watchers above can see. Recursive: loose refs nest (`refs/heads/kd/…`),
-    // and the gitdir watcher above is deliberately non-recursive.
-    let refs_notify = notify.clone();
-    watchers.push(fswatch::watch_dir_recursive(
-        &common_dir.join("refs"),
-        move |event| {
-            if refs_event_matters(event) {
-                refs_notify();
-            }
-        },
-    )?);
-
-    // A linked worktree's private gitdir is NOT the common one — watch the
-    // common dir too, for the `packed-refs` swaps (gc/pack-refs) that replace
-    // loose refs without touching `refs/`. The main checkout's own gitdir
-    // watcher already covers this (same directory).
-    if common_dir != gitdir {
-        let common_notify = notify.clone();
-        watchers.push(fswatch::watch_dir(common_dir, move |event| {
-            if gitdir_event_matters(event) {
-                common_notify();
-            }
-        })?);
-    }
-    Ok(watchers)
+        }),
+    )
 }
 
 /// Start watching one repo for status-relevant changes, emitting
@@ -663,7 +739,7 @@ pub fn project_git_unwatch(watchers: State<ProjectGitWatchers>, path: String) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use notify::event::{AccessKind, CreateKind, DataChange, ModifyKind};
+    use notify::event::{CreateKind, DataChange, Flag, RemoveKind};
     use std::fs;
     use std::path::PathBuf;
     use std::process::Command;
@@ -1575,7 +1651,7 @@ mod tests {
 
         let reflog = Event::new(EventKind::Modify(ModifyKind::Any))
             .add_path(PathBuf::from("/repo/.git/refs/heads/main"));
-        assert!(gitdir_event_matters(&reflog));
+        assert!(metadata_child_matters(&reflog));
 
         let lock = Event::new(EventKind::Create(CreateKind::File))
             .add_path(PathBuf::from("/repo/.git/index.lock"));
@@ -1584,6 +1660,110 @@ mod tests {
         let editmsg = Event::new(EventKind::Modify(ModifyKind::Any))
             .add_path(PathBuf::from("/repo/.git/COMMIT_EDITMSG"));
         assert!(!gitdir_event_matters(&editmsg));
+    }
+
+    #[test]
+    fn checkout_signals_preserve_the_last_write_and_distinguish_loss() {
+        let root = Path::new("/checkout");
+        let file = root.join("modified");
+        let (tx, rx) = mpsc::channel();
+        let signal: Signal = Arc::new(move |lost| tx.send(lost).unwrap());
+        let send = |result| {
+            dispatch(result, root, &signal, |event| {
+                worktree_event_matters(event, &|_| false)
+            })
+        };
+        let write = Event::new(EventKind::Modify(ModifyKind::Data(DataChange::Content)))
+            .add_path(file.clone());
+        send(Ok(write.clone()));
+        send(Ok(write));
+        send(Ok(Event::new(EventKind::Access(AccessKind::Close(
+            AccessMode::Write,
+        )))
+        .add_path(file)));
+        send(Ok(Event::new(EventKind::Any)));
+        send(Ok(Event::new(EventKind::Other).set_flag(Flag::Rescan)));
+        send(Err(notify::Error::generic("backend failed")));
+        send(Ok(
+            Event::new(EventKind::Remove(RemoveKind::Folder)).add_path(root.to_owned())
+        ));
+        assert_eq!(
+            rx.try_iter().collect::<Vec<_>>(),
+            [false, false, false, false, true, true, true]
+        );
+    }
+
+    #[test]
+    fn checkout_metadata_includes_routing_config_and_operations() {
+        for name in [
+            "config",
+            "config.worktree",
+            "commondir",
+            "gitdir",
+            "packed-refs",
+            "MERGE_HEAD",
+            "CHERRY_PICK_HEAD",
+            "REVERT_HEAD",
+            "REBASE_HEAD",
+            "rebase-apply",
+            "rebase-merge",
+            "sequencer",
+            "info",
+            "reftable",
+        ] {
+            let event = Event::new(EventKind::Any).add_path(Path::new("/git").join(name));
+            assert!(gitdir_event_matters(&event), "{name}");
+        }
+        let moved = Event::new(EventKind::Any).add_path(PathBuf::from("/checkout/.git"));
+        assert!(worktree_event_matters(&moved, &|_| false));
+    }
+
+    #[test]
+    fn checkout_watch_follows_new_operation_directories_and_both_reftables() {
+        let worktree = unique_dir("tree");
+        let private = unique_dir("private");
+        let common = unique_dir("common");
+        fs::create_dir(common.join("info")).unwrap();
+        fs::create_dir(private.join("reftable")).unwrap();
+        fs::create_dir(common.join("reftable")).unwrap();
+        let (tx, rx) = mpsc::channel();
+        let set = watch_checkout(&worktree, &private, &common, move |lost| {
+            let _ = tx.send(lost);
+        })
+        .unwrap();
+        let received = |why: &str| {
+            assert!(
+                !rx.recv_timeout(Duration::from_secs(10)).expect(why),
+                "{why}"
+            );
+            while let Ok(lost) = rx.recv_timeout(Duration::from_millis(300)) {
+                assert!(!lost, "{why}");
+            }
+        };
+        let rebase = private.join("rebase-merge");
+        fs::create_dir(&rebase).unwrap();
+        received("rebase started");
+        for file in [
+            rebase.join("msgnum"),
+            private.join("reftable/tables.list"),
+            common.join("reftable/tables.list"),
+            common.join("info/exclude"),
+            private.join("config.worktree"),
+            common.join("config"),
+            worktree.join("edit"),
+        ] {
+            fs::write(&file, "change").unwrap();
+            received(file.to_str().unwrap());
+        }
+        fs::rename(&rebase, private.join("finished")).unwrap();
+        fs::create_dir(&rebase).unwrap();
+        received("rebase replaced");
+        fs::write(rebase.join("end"), "3\n").unwrap();
+        received("progress in replacement");
+        drop(set);
+        for dir in [worktree, private, common] {
+            fs::remove_dir_all(dir).unwrap();
+        }
     }
 
     // ---- watch pipeline end-to-end ----
@@ -1662,15 +1842,15 @@ mod tests {
     fn refs_filter_keeps_ref_writes_drops_locks_and_access() {
         let loose = Event::new(EventKind::Create(CreateKind::File))
             .add_path(PathBuf::from("/repo/.git/refs/heads/kd/app/1"));
-        assert!(refs_event_matters(&loose));
+        assert!(metadata_child_matters(&loose));
 
         let lock = Event::new(EventKind::Create(CreateKind::File))
             .add_path(PathBuf::from("/repo/.git/refs/heads/main.lock"));
-        assert!(!refs_event_matters(&lock));
+        assert!(!metadata_child_matters(&lock));
 
         let access = Event::new(EventKind::Access(AccessKind::Any))
             .add_path(PathBuf::from("/repo/.git/refs/heads/main"));
-        assert!(!refs_event_matters(&access));
+        assert!(!metadata_child_matters(&access));
     }
 
     #[test]

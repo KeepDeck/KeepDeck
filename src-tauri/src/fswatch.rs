@@ -28,34 +28,21 @@ pub fn watch_dir(
     dir: &Path,
     on_event: impl Fn(&Event) + Send + 'static,
 ) -> Result<RecommendedWatcher, String> {
-    watch(dir, RecursiveMode::NonRecursive, on_event)
+    watch(dir, RecursiveMode::NonRecursive, move |result| {
+        if let Ok(event) = result {
+            on_event(&event);
+        }
+    })
 }
 
-/// Watch `dir` and its WHOLE subtree. The recursive variant exists for the one
-/// consumer that genuinely means "anything in this tree" — a git working tree
-/// whose status must follow edits landing anywhere inside it. On macOS this is
-/// a single FSEvents stream per root (the OS walks the tree, not us), so depth
-/// costs nothing; the caller still filters kinds/paths and MUST debounce, since
-/// a build or checkout can fire thousands of events in a burst.
-pub fn watch_dir_recursive(
-    dir: &Path,
-    on_event: impl Fn(&Event) + Send + 'static,
-) -> Result<RecommendedWatcher, String> {
-    watch(dir, RecursiveMode::Recursive, on_event)
-}
-
-fn watch(
+/// Subscribers that must recover lost observations receive the entire result,
+/// including backend errors and rescan flags. No throttling here.
+pub(crate) fn watch(
     dir: &Path,
     mode: RecursiveMode,
-    on_event: impl Fn(&Event) + Send + 'static,
+    on_event: impl FnMut(notify::Result<Event>) + Send + 'static,
 ) -> Result<RecommendedWatcher, String> {
-    let mut watcher =
-        notify::recommended_watcher(move |result: notify::Result<Event>| {
-            if let Ok(event) = result {
-                on_event(&event);
-            }
-        })
-        .map_err(|e| e.to_string())?;
+    let mut watcher = notify::recommended_watcher(on_event).map_err(|e| e.to_string())?;
     watcher.watch(dir, mode).map_err(|e| e.to_string())?;
     Ok(watcher)
 }
@@ -144,7 +131,8 @@ mod tests {
         fs::create_dir_all(&nested).unwrap();
 
         let (tx, rx) = mpsc::channel::<PathBuf>();
-        let _watcher = watch_dir_recursive(&dir, move |event| {
+        let _watcher = watch(&dir, RecursiveMode::Recursive, move |result| {
+            let Ok(event) = result else { return };
             for p in &event.paths {
                 let _ = tx.send(p.clone());
             }
