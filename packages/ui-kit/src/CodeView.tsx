@@ -1,6 +1,6 @@
 import { useMemo, type RefObject } from "react";
 import { sourceFile, useHighlight } from "@keepdeck/code-kit";
-import { LINE_HEIGHT, useCodeLayout } from "./useCodeLayout";
+import { LINE_HEIGHT, revealCodeLine, useCodeLayout } from "./useCodeLayout";
 import { CodeLine } from "./CodeLine";
 import { useCodeSelection } from "./useCodeSelection";
 import { useRowWindow } from "./useRowWindow";
@@ -31,8 +31,8 @@ export function CodeView({ text, lang, wrap, scrollRef }: CodeViewProps) {
   const { findBar, selection, onMouseDown } = useCodeSelection({
     after: source,
     scrollRef,
-    firstLine: () => rows.rowAt(scrollRef.current?.scrollTop ?? 0)?.index ?? 0,
-    reveal: (_, line) => rows.reveal(line),
+    firstLine: (side) => ({ side, line: rows.rowAt(scrollRef.current?.scrollTop ?? 0)?.index ?? 0 }),
+    reveal: (_, line) => revealCodeLine(rows, scrollRef.current, line),
   });
   return (
     <div

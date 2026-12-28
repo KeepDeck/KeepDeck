@@ -9,8 +9,9 @@ interface Options {
   after: SourceFile;
   before?: SourceFile;
   reveal: (side: Side, line: number) => void;
-  firstLine: (side: Side) => number;
-  initialSide?: Side;
+  firstLine: (side: Side) => { side: Side; line: number } | null;
+  active?: Side;
+  onSide?: (side: Side) => void;
 }
 
 function position(cell: HTMLElement, x: number, y: number, source: SourceFile) {
@@ -31,9 +32,8 @@ function position(cell: HTMLElement, x: number, y: number, source: SourceFile) {
 
 /** Keep coordinates in one immutable side of the file, never in the
  * recycled DOM. Only a pointer hit needs a browser caret measurement. */
-export function useCodeSelection({ scrollRef, after, before, reveal, firstLine, initialSide = "after" }: Options) {
+export function useCodeSelection({ scrollRef, after, before, reveal, firstLine, active = "after", onSide }: Options) {
   const [range, setRange] = useState<SourceSelection | null>(null);
-  const [active, setActive] = useState<Side>(initialSide);
   const [missed, setMissed] = useState(false);
   const [query, setQuery] = useState<string | null>(null);
   const pendingMatch = useRef<SourceSelection | null>(null);
@@ -58,13 +58,20 @@ export function useCodeSelection({ scrollRef, after, before, reveal, firstLine, 
   useLayoutEffect(() => {
     const panel = scrollRef.current;
     if (!panel || !selection || pendingMatch.current !== selection) return;
-    const mark = panel.querySelector(`[data-line][data-side="${side}"] mark`);
-    if (!mark) return;
+    const marks = panel.querySelectorAll(`[data-line][data-side="${side}"] mark`);
+    if (!marks.length) return;
     pendingMatch.current = null;
-    const rect = mark.getClientRects()[0] ?? mark.getBoundingClientRect();
+    // A hit can cross token boundaries or span multiple visual lines.
+    const rects = Array.from(marks, (mark) => {
+      const parts = Array.from(mark.getClientRects());
+      return parts.length ? parts : [mark.getBoundingClientRect()];
+    }).flat();
+    const rect = rects[0];
     const box = panel.getBoundingClientRect();
-    const gutter = 64;
-    if (rect.left < box.left + gutter || rect.right > box.left + panel.clientWidth) {
+    const gutter = panel.querySelector(".kd-code__number")?.getBoundingClientRect().width || 64;
+    const right = rects.reduce((x, part) => Math.max(x, part.right), rect.right);
+    const bottom = rects.reduce((y, part) => Math.max(y, part.bottom), rect.bottom);
+    if (rect.left < box.left + gutter || right > box.left + panel.clientWidth) {
       panel.scrollLeft += rect.left - box.left - gutter - 16;
     }
     const bar = findInput.current?.parentElement;
@@ -73,8 +80,8 @@ export function useCodeSelection({ scrollRef, after, before, reveal, firstLine, 
     if (rect.top < box.top + header) {
       panel.scrollTop += rect.top - box.top - header;
       if (panel.scrollTop === 0 && bar) bar.style.transform = "translateY(" + (header + 20) + "px)";
-    } else if (rect.bottom > box.top + panel.clientHeight) {
-      panel.scrollTop += rect.bottom - box.top - panel.clientHeight;
+    } else if (bottom > box.top + panel.clientHeight - 16) {
+      panel.scrollTop += Math.min(rect.top - box.top - header, bottom - box.top - panel.clientHeight + 16);
     }
   });
 
@@ -89,12 +96,11 @@ export function useCodeSelection({ scrollRef, after, before, reveal, firstLine, 
 
   useLayoutEffect(() => {
     setRange(null);
-    setActive(initialSide);
     setQuery(null);
     setMissed(false);
     pendingMatch.current = null;
     return () => drag.current?.();
-  }, [before, after, initialSide]);
+  }, [before, after]);
 
   useLayoutEffect(() => {
     const panel = scrollRef.current;
@@ -121,9 +127,13 @@ export function useCodeSelection({ scrollRef, after, before, reveal, firstLine, 
         event.stopPropagation();
         closeFind();
       } else if (event.shiftKey || selection) {
-        const at = selection?.focus ?? source.starts[firstLine(side)];
+        const start = selection ? null : firstLine(side);
+        if (!selection && !start) return;
+        const revision = start?.side ?? side;
+        const file = revision === "before" && before ? before : after;
+        const at = selection?.focus ?? file.starts[start?.line ?? 0];
         const page = Math.max(1, Math.floor(panel.clientHeight / 20) - 1);
-        let focus = moveCaret(source, at, event.key, page, command);
+        let focus = moveCaret(file, at, event.key, page, command);
         if (!event.shiftKey && !command && selection && selection.anchor !== selection.focus) {
           if (event.key === "ArrowLeft") focus = Math.min(selection.anchor, selection.focus);
           if (event.key === "ArrowRight") focus = Math.max(selection.anchor, selection.focus);
@@ -131,8 +141,9 @@ export function useCodeSelection({ scrollRef, after, before, reveal, firstLine, 
         if (focus === null) return;
         event.preventDefault();
         const anchor = event.shiftKey ? selection?.anchor ?? at : focus;
-        setRange({ source, side, anchor, focus });
-        reveal(side, rowFor(source, focus));
+        onSide?.(revision);
+        setRange({ source: file, side: revision, anchor, focus });
+        reveal(revision, rowFor(file, focus));
       }
     }
     panel.addEventListener("copy", copy);
@@ -159,7 +170,7 @@ export function useCodeSelection({ scrollRef, after, before, reveal, firstLine, 
       setQuery(null);
       setMissed(false);
     }
-    setActive(side);
+    onSide?.(side);
     const at = position(cell, event.clientX, event.clientY, source);
     if (event.detail >= 3) {
       const row = rowFor(source, at);

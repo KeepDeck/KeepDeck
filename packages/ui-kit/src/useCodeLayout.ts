@@ -48,3 +48,17 @@ export function useCodeLayout(rows: RowWindow, scrollRef: RefObject<HTMLElement 
     }
   }, [first, last, scrollRef, wrap, mode]);
 }
+
+/** Bring a logical line into the mounted slice. A persistent scrollToIndex
+ * target would later pull a tall line back to its edge, undoing the
+ * precise scroll to the matching glyph inside it. */
+export function revealCodeLine(rows: RowWindow, panel: HTMLElement | null, index: number) {
+  const row = rows.rowOf(index);
+  if (!row || !panel) return;
+  const top = panel.scrollTop;
+  const height = panel.clientHeight;
+  if (row.start >= top && row.end <= top + height) return;
+  const offset = row.start - Math.max(0, (height - row.size) / 2);
+  panel.scrollTop = Math.max(0, Math.min(offset, rows.readTotal() - height));
+  rows.movedItself();
+}

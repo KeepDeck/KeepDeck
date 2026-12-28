@@ -1,9 +1,9 @@
 import { useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { sourceFile, useHighlights } from "@keepdeck/code-kit";
+import { sourceFile, useHighlights, type SourceFile } from "@keepdeck/code-kit";
 import { CodeLine } from "./CodeLine";
 import { diffIndex, diffKey, diffRows, type DiffMode, type DiffRow, type LineChange } from "./diffRows";
 import { rowFor, type SourceSelection } from "./sourceSelection";
-import { LINE_HEIGHT, useCodeLayout } from "./useCodeLayout";
+import { LINE_HEIGHT, revealCodeLine, useCodeLayout } from "./useCodeLayout";
 import { useCodeSelection } from "./useCodeSelection";
 import { useRowWindow } from "./useRowWindow";
 
@@ -20,18 +20,20 @@ interface DiffViewProps {
 }
 
 type Side = SourceSelection["side"];
-const empty: DiffRow[] = [];
+type Sources = Record<Side, SourceFile>;
 
 /** One vertical window. In split mode the two cells are laid out in a
  * single grid row so the taller side determines both positions. */
-export function DiffView({ before, after, changes, mode, scrollRef, wrap, lang }: DiffViewProps) {
+export function DiffView(props: DiffViewProps) {
+  const { before, after } = props;
   const sources = useMemo(() => ({ before: sourceFile(before), after: sourceFile(after) }), [before, after]);
-  const colors = useHighlights([before, after], lang);
-  const { selection, findBar, onMouseDown, side } = useCodeSelection({
-    after: sources.after, before: sources.before, scrollRef, reveal,
-    initialSide: after ? "after" : "before",
-    firstLine: (side) => lines[rows.rowAt(scrollRef.current?.scrollTop ?? 0)?.index ?? 0]?.[side] ?? 0,
-  });
+  const [current, setCurrent] = useState({ sources, revision: 0 });
+  if (sources !== current.sources) setCurrent({ sources, revision: current.revision + 1 });
+  return <Revision key={current.revision} {...props} sources={sources} />;
+}
+
+function Revision({ sources, changes, mode, scrollRef, wrap, lang }: DiffViewProps & { sources: Sources }) {
+  const [side, setSide] = useState<Side>(sources.after.text ? "after" : "before");
   // File follows the inspected revision, including deleted lines.
   const showOriginal = mode === "file" && side === "before";
   const [opened, setOpened] = useState<ReadonlySet<number>>(new Set());
@@ -42,12 +44,24 @@ export function DiffView({ before, after, changes, mode, scrollRef, wrap, lang }
     }
     return diffRows(sources.before, sources.after, changes, mode, opened);
   }, [sources, changes, mode, opened, showOriginal]);
-  const lines = model ?? empty;
+  if (!model) return <p role="alert">Changes do not match these files.</p>;
+  return <WindowedDiff {...{ lines: model, sources, mode, scrollRef, wrap, lang, side, setSide }}
+    expand={(start) => setOpened((last) => new Set(last).add(start))} />;
+}
+
+function WindowedDiff({ lines, sources, mode, scrollRef, wrap, lang, side, setSide, expand }:
+  Pick<DiffViewProps, "mode" | "scrollRef" | "wrap" | "lang"> & {
+    lines: DiffRow[];
+    sources: Sources;
+    side: Side;
+    setSide: (side: Side) => void;
+    expand: (start: number) => void;
+  }) {
+  const colors = useHighlights([sources.before.text, sources.after.text], lang);
   const rows = useRowWindow({ rows: lines, keyOf: diffKey, estimate: LINE_HEIGHT, scrollRef });
   useCodeLayout(rows, scrollRef, wrap, mode);
   const waiting = useRef<{ side: Side; line: number } | null>(null);
   const previous = useRef(mode);
-  const expand = (start: number) => setOpened((last) => new Set(last).add(start));
   function reveal(side: Side, line: number) {
     const index = diffIndex(lines, side, line);
     const target = lines[index];
@@ -55,8 +69,22 @@ export function DiffView({ before, after, changes, mode, scrollRef, wrap, lang }
     if (target.kind === "hidden") {
       waiting.current = { side, line };
       expand(target.after);
-    } else rows.reveal(index);
+    } else revealCodeLine(rows, scrollRef.current, index);
   }
+  const { selection, findBar, onMouseDown } = useCodeSelection({
+    after: sources.after, before: sources.before, scrollRef, reveal, active: side, onSide: setSide,
+    firstLine: (active) => {
+      const first = rows.rowAt(scrollRef.current?.scrollTop ?? 0)?.index ?? 0;
+      for (let i = first; i <= rows.lastIndex; i++) {
+        const row = lines[i];
+        if (!row || row.kind === "hidden") continue;
+        const side = row[active] !== undefined ? active : active === "before" ? "after" : "before";
+        const line = row[side];
+        if (line !== undefined) return { side, line };
+      }
+      return null;
+    },
+  });
   useLayoutEffect(() => {
     const changed = previous.current !== mode;
     previous.current = mode;
@@ -66,7 +94,6 @@ export function DiffView({ before, after, changes, mode, scrollRef, wrap, lang }
     else if (changed && selection) reveal(selection.side, rowFor(selection.source, selection.focus));
   });
 
-  if (!model) return <p role="alert">Changes do not match these files.</p>;
   const split = mode === "split";
   const gutter = split || mode === "file" ? 64 : 116;
   const width = Math.max(sources.before.columns, sources.after.columns);

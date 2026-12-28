@@ -49,6 +49,10 @@ export function diffRows(
   let a = 0;
   let b = 0;
   const context = (length: number, last: boolean) => {
+    // Equal line counts alone cannot prove a patch belongs to this pair.
+    // Check whole unchanged spans, including omitted context and EOLs.
+    if (length && before.text.slice(before.starts[a], before.starts[a + length])
+      !== after.text.slice(after.starts[b], after.starts[b + length])) return false;
     const lead = mode === "hunks" && changes.length ? (a || b ? CONTEXT : 0) : length;
     const tail = last ? 0 : CONTEXT;
     const skip = length - lead - tail;
@@ -63,13 +67,14 @@ export function diffRows(
         n++;
       }
     }
+    return true;
   };
   for (const change of changes) {
     const { before, after, removed, added } = change;
     if (![before, after, removed, added].every((n) => Number.isSafeInteger(n) && n >= 0)
       || before < a || before - a !== after - b || removed + added === 0
       || before + removed > left || after + added > right) return null;
-    context(before - a, false);
+    if (!context(before - a, false)) return null;
     if (mode === "split") {
       for (let i = 0; i < Math.max(removed, added); i++) {
         rows.push({ kind: "change", before: i < removed ? a++ : undefined, after: i < added ? b++ : undefined });
@@ -83,7 +88,7 @@ export function diffRows(
     }
   }
   if (left - a !== right - b) return null;
-  context(left - a, true);
+  if (!context(left - a, true)) return null;
   return rows;
 }
 

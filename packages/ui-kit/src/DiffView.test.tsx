@@ -103,6 +103,40 @@ describe("DiffView", () => {
     expect(panel.querySelector(".kd-diff__expand")).toBeNull();
   });
 
+  it("starts keyboard selection on a visible deletion, not at the top of the other side", async () => {
+    const prefix = "item\n".repeat(80);
+    const suffix = "context\n".repeat(80);
+    await show("inline", prefix + "deleted\n" + suffix, prefix + suffix,
+      [{ before: 80, removed: 1, after: 80, added: 0 }]);
+    act(() => {
+      panel.scrollTop = 1600;
+      panel.dispatchEvent(new Event("scroll"));
+    });
+    act(() => {
+      panel.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", shiftKey: true }));
+    });
+    expect(copy()).toBe("d");
+    expect(panel.scrollTop).toBe(1600);
+  });
+
+  it("rejects stale context even with matching counts, detaching copy and select all", async () => {
+    await show("inline", "z\nold\n", "z\nnew\n", [{ before: 1, after: 1, removed: 1, added: 1 }]);
+    key("a");
+    expect(copy()).toBe("z\nnew\n");
+    await show("inline", "z\nold\n", "w\nnew\n", [{ before: 1, after: 1, removed: 1, added: 1 }]);
+    expect(panel.querySelector('[role="alert"]')).not.toBeNull();
+    key("a");
+    expect(copy()).toBe("");
+  });
+
+  it("does not keep expanded regions across revisions", async () => {
+    await show("hunks");
+    act(() => panel.querySelector("button")?.click());
+    expect(panel.querySelector(".kd-diff__expand")).toBeNull();
+    await show("hunks", before.replace("before", "left"), after.replace("after", "right"));
+    expect(panel.querySelector(".kd-diff__expand")).not.toBeNull();
+  });
+
   it("aligns both columns below a tall replacement and handles an entirely deleted file", async () => {
     const rect = Element.prototype.getBoundingClientRect;
     Element.prototype.getBoundingClientRect = function () {
