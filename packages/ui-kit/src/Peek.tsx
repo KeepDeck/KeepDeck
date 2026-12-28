@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type ReactNode, type Ref } from "react";
+import { useCallback, useLayoutEffect, useRef, type ReactNode, type Ref } from "react";
 import { dropBlocker } from "./dropBlocker.ts";
 
 /**
@@ -76,11 +76,11 @@ export function Peek({
   children,
 }: PeekProps) {
   const bodyRef = useRef<HTMLDivElement>(null);
-  const attachBody = (node: HTMLDivElement | null) => {
+  const attachBody = useCallback((node: HTMLDivElement | null) => {
     bodyRef.current = node;
     if (typeof exposedBodyRef === "function") exposedBodyRef(node);
     else if (exposedBodyRef) exposedBodyRef.current = node;
-  };
+  }, [exposedBodyRef]);
 
   // New content, fresh viewport — and the keys that scroll it aimed back at
   // it. Both axes: the body scrolls horizontally too (a diff is sized to its

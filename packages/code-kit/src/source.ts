@@ -41,7 +41,7 @@ export function sourceFile(text: string) {
   }
   return {
     text, starts, columns, end,
-    line: (row: number) => text.slice(starts[row], end(row)),
+    line: (row: number) => starts[row] === undefined ? "" : text.slice(starts[row], end(row)),
   };
 }
 

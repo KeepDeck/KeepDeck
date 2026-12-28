@@ -25,14 +25,30 @@ export function CodeView({ text, lang, wrap, scrollRef }: CodeViewProps) {
     scrollRef,
   });
   const lastWrap = useRef(wrap);
+  const latest = useRef(rows);
+  useLayoutEffect(() => {
+    latest.current = rows;
+  }, [rows]);
+  // Install before the rows mount. A width change can shorten the line
+  // spanning the viewport so much that scrollTop would pass its end.
+  useLayoutEffect(() => {
+    const panel = scrollRef.current;
+    if (!panel) return;
+    let width = panel.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (width === panel.clientWidth) return;
+      width = panel.clientWidth;
+      if (lastWrap.current) latest.current.measureDrawn("reset");
+    });
+    observer.observe(panel);
+    return () => observer.disconnect();
+  }, [scrollRef]);
   useLayoutEffect(() => {
     if (lastWrap.current === wrap) return;
     lastWrap.current = wrap;
     const panel = scrollRef.current;
     if (!panel) return;
-    const first = rows.rowAt(panel.scrollTop);
-    rows.measureDrawn();
-    if (first) rows.reveal(first.index, "start");
+    rows.measureDrawn("reset");
     if (wrap) panel.scrollLeft = 0;
   }, [rows, scrollRef, wrap]);
 

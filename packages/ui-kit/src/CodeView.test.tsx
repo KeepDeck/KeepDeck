@@ -55,6 +55,65 @@ describe("CodeView", () => {
     expect(requests.slice(before)).toEqual([{ text, lang: "typescript" }]);
   });
 
+  it("drops offscreen wrapped heights and keeps the line at the top", async () => {
+    const rect = Element.prototype.getBoundingClientRect;
+    Element.prototype.getBoundingClientRect = function () {
+      return this.matches('.kd-code--wrap [data-index="0"]')
+        ? new DOMRect(0, 0, 800, 200) : rect.call(this);
+    };
+    const text = "wide" + "\n".repeat(199);
+    await show(text, true);
+    expect(panel.scrollHeight).toBe(4180);
+    scroll(2180);
+    expect(panel.querySelector('[data-index="0"]')).toBeNull();
+    await show(text, false);
+    expect(panel.scrollHeight).toBe(4000);
+    expect(panel.scrollTop).toBe(2000);
+    expect(panel.querySelector<HTMLElement>('[data-index="100"]')?.style.top).toBe("2000px");
+  });
+
+  it("finishes a correction clamped by the previous scroll height", async () => {
+    const rect = Element.prototype.getBoundingClientRect;
+    Element.prototype.getBoundingClientRect = function () {
+      return this.matches('.kd-code--wrap [data-index="77"]')
+        ? new DOMRect(0, 0, 800, 120) : rect.call(this);
+    };
+    let top = 0;
+    Object.defineProperty(panel, "scrollTop", {
+      get: () => top,
+      set: (y: number) => { top = Math.min(y, panel.scrollHeight - panel.clientHeight); },
+    });
+    const text = "line\n".repeat(99);
+    await show(text);
+    scroll(1600);
+    await show(text, true);
+    expect(panel.scrollHeight).toBe(2100);
+    expect(panel.scrollTop).toBe(1700);
+  });
+
+  it("holds the same logical row when a resize shortens it past the reading point", async () => {
+    let width = 400;
+    const rect = Element.prototype.getBoundingClientRect;
+    Element.prototype.getBoundingClientRect = function () {
+      return this.matches('[data-index="0"]')
+        ? new DOMRect(0, 0, width, width === 400 ? 800 : 360) : rect.call(this);
+    };
+    Object.defineProperty(panel, "clientWidth", { get: () => width });
+    const resize: (() => void)[] = [];
+    globalThis.ResizeObserver = class extends ResizeObserver {
+      constructor(cb: ResizeObserverCallback) {
+        super(cb);
+        resize.push(() => cb([], this));
+      }
+    };
+    await show("wide" + "\n".repeat(199), true);
+    scroll(550);
+    width = 800;
+    act(() => resize.forEach((notify) => notify()));
+    expect(panel.scrollTop).toBeLessThan(360);
+    expect(panel.querySelector('[data-index="0"]')).not.toBeNull();
+  });
+
   it("keeps the width of unseen lines, but clears horizontal scroll on wrap", async () => {
     const text = "\t" + "x".repeat(160) + "\n".repeat(200);
     await show(text);
