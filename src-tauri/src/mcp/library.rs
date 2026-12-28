@@ -27,7 +27,7 @@ use std::sync::{Mutex, MutexGuard};
 
 use crate::forgotten::{Gate, Source};
 use keepdeck_fs::{require_safe, write_atomic_mode};
-use keepdeck_mcp_connections::{directory, Accounts};
+use keepdeck_mcp_connections::{directory, Accounts, Logins, McpLoginRequest, McpLoginResult, oauth};
 
 const SERVER_FILE_EXT: &str = "json";
 /// Owner-only from the first byte: the file may hold a token.
@@ -42,11 +42,11 @@ const LIBRARY_DIR_MODE: u32 = 0o700;
 /// recovered — every operation is a single file step and leaves nothing to
 /// unwind.
 #[derive(Default)]
-pub struct McpLibraryLock(Mutex<()>, pub(crate) Accounts);
+pub struct McpLibraryLock(Mutex<()>, Accounts, Logins);
 
 impl McpLibraryLock {
     pub fn new(accounts: Accounts) -> Self {
-        Self(Mutex::new(()), accounts)
+        Self(Mutex::new(()), accounts, Logins::default())
     }
 
     fn hold(&self) -> MutexGuard<'_, ()> {
@@ -272,6 +272,7 @@ pub(crate) fn forget_scope(lock: &McpLibraryLock, ws_id: &str) -> Result<(), Str
     let _held = lock.hold();
     let root = library_root()?;
     let dir = scope_dir(&root, "workspace", Some(ws_id))?;
+    lock.2.forget(ws_id);
     lock.1.forget(&dir, || forget_workspace(&root, ws_id)).map_err(|e| e.to_string())
 }
 
@@ -283,6 +284,34 @@ pub(crate) fn retain_scopes(lock: &McpLibraryLock, live: &[String]) -> Result<()
 
 fn library_root() -> Result<PathBuf, String> {
     crate::paths::mcp_library().ok_or_else(|| "no home directory for the MCP library".to_string())
+}
+
+// Only the editor invokes these commands. No browser intent is registered
+// on the agent MCP command surface.
+#[tauri::command]
+pub async fn mcp_login<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>, lock: tauri::State<'_, McpLibraryLock>, request: McpLoginRequest,
+) -> Result<McpLoginResult, ()> {
+    use tauri_plugin_opener::OpenerExt;
+    Ok(lock.2.run(&lock.1, request, move |url| {
+        app.opener().open_url(url, None::<&str>).map_err(|_| oauth::Error::Browser)
+    }).await)
+}
+
+#[tauri::command]
+pub fn mcp_login_cancel(lock: tauri::State<'_, McpLibraryLock>, attempt: String) {
+    lock.2.cancel(&attempt);
+}
+
+#[tauri::command(async)]
+pub fn mcp_login_discard(lock: tauri::State<'_, McpLibraryLock>, id: String) {
+    lock.1.discard(&id);
+}
+
+#[tauri::command(async)]
+pub fn mcp_login_status(lock: tauri::State<'_, McpLibraryLock>, workspace: Option<String>,
+    url: String, id: String) -> McpLoginResult {
+    lock.1.status(workspace.as_deref(), &url, &id)
 }
 
 /// Every server in the library, in the order [`list`] gives.
@@ -346,7 +375,9 @@ pub fn mcp_library_rename(
     from: String,
     to: String,
 ) -> Result<(), String> {
-    write_in(&lock, &gate, &library_root()?, writer.as_ref(), &scope, ws_id.as_deref(), |dir| rename(dir, &from, &to))
+    write_in(&lock, &gate, &library_root()?, writer.as_ref(), &scope, ws_id.as_deref(), |dir| {
+        lock.1.rename(dir, &from, &to, || rename(dir, &from, &to))
+    })
 }
 
 #[cfg(test)]
