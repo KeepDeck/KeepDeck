@@ -257,7 +257,8 @@ fn probe(pin: &Pin, scope: String, read: Read, watch: Watch, events: Events<Even
         }
     });
     let subscription = watch(checkout, signal);
-    if subscription.is_none() {
+    // A watcher that partially started may already have reported its loss.
+    if subscription.is_none() && pin.gate.accept(true) {
         // Manual reads still work when native watching is unavailable.
         events.send(Event::Invalidate {
             key: scope.clone(),
