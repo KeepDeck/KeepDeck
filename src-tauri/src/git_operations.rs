@@ -4,7 +4,7 @@
 use crate::window_frame::MAIN;
 use keepdeck_fsm_runtime::At;
 use keepdeck_git_operations::domain::wire::{
-    GitFailure, GitNotice, GitScope, GitSnapshot, GitTarget,
+    GitFailure, GitGraphPage, GitGraphRequest, GitNotice, GitScope, GitSnapshot, GitTarget,
 };
 use keepdeck_git_operations::domain::Roots;
 use keepdeck_git_operations::infrastructure::GitOperations;
@@ -128,6 +128,18 @@ pub async fn git_operations_snapshot<R: Runtime>(
 }
 
 #[tauri::command]
+pub async fn git_operations_graph<R: Runtime>(
+    webview: Webview<R>,
+    git: tauri::State<'_, GitOperations>,
+    owner: String,
+    scope: String,
+    request: GitGraphRequest,
+) -> Result<GitGraphPage, GitFailure> {
+    main_page(&webview)?;
+    git.graph(owner, scope, request).await
+}
+
+#[tauri::command]
 pub async fn git_operations_wait<R: Runtime>(
     webview: Webview<R>,
     git: tauri::State<'_, GitOperations>,
@@ -241,7 +253,55 @@ mod tests {
                 assert_eq!(snapshot["changes"][0]["path"], "test.txt");
                 assert_eq!(snapshot["repository"]["operation"], json!({"kind":"none"}));
                 assert!(snapshot["version"].is_string());
+
+                let graph = |state: &Value, attempt: u64| {
+                    call(
+                        "git_operations_graph",
+                        json!({
+                            "owner": owner, "scope": opened["scope"],
+                            "request": {
+                                "version": state["repository"]["graphVersion"],
+                                "attempt": attempt, "next": null
+                            }
+                        }),
+                    )
+                };
+                assert!(git()
+                    .args(["symbolic-ref", "HEAD", "refs/heads/main"])
+                    .status()
+                    .unwrap()
+                    .success());
+                assert!(git()
+                    .args([
+                        "-c",
+                        "user.name=Alice",
+                        "-c",
+                        "user.email=alice@example.invalid",
+                        "commit",
+                        "-q",
+                        "--allow-empty",
+                        "-m",
+                        "First commit",
+                    ])
+                    .status()
+                    .unwrap()
+                    .success());
+                let fresh = call("git_operations_snapshot", check.clone()).unwrap();
+                assert_eq!(graph(&snapshot, 1), Err(json!("stale")));
+                let page = graph(&fresh, 2).unwrap();
+                assert_eq!(page["scope"], opened["scope"]);
+                assert_eq!(page["version"], fresh["repository"]["graphVersion"]);
+                assert_eq!(page.get("next"), Some(&Value::Null));
+                let row = &page["rows"][0];
+                assert_eq!(row["oid"], fresh["head"]["oid"]);
+                assert_eq!(row["parents"], json!([]));
+                assert_eq!(row["subject"], "First commit");
+                assert_eq!(row["author"], "Alice");
+                assert_eq!(row["authorTruncated"], false);
+                assert_eq!(row["subjectTruncated"], false);
+                assert!(row["timestamp"].is_i64());
                 call("git_operations_revoke", json!({"owner":owner})).unwrap();
+                assert_eq!(graph(&fresh, 3), Err(json!("revoked")));
                 assert_eq!(
                     call("git_operations_wait", check.clone()),
                     Err(json!("revoked"))
