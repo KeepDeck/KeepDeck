@@ -38,6 +38,22 @@ fn the_exact_running_target_and_a_supported_conversation_are_required_for_resume
 }
 
 #[test]
+fn restart_reappears_only_after_the_extra_session_has_a_confirmed_exit() {
+    let (mut sim, _, session) = fresh_and_running();
+    let target = view(&sim, 1).unwrap().actions.restart.unwrap();
+    let other = sim.appear(own(1), None, Some("/wt/kd-app-1"));
+    assert!(view(&sim, 1).unwrap().actions.restart.is_none());
+    sim.send(Event::SessionUnconfirmed { session: other });
+    assert!(view(&sim, 1).unwrap().actions.restart.is_none());
+    for _ in 0..2 {
+        sim.send(Event::SessionEnded { session: other });
+        assert_eq!(view(&sim, 1).unwrap().actions.restart.as_ref(), Some(&target));
+    }
+    sim.send(Event::SessionEnded { session });
+    assert!(view(&sim, 1).unwrap().actions.restart.is_none());
+}
+
+#[test]
 fn committing_before_retire_never_leaves_a_process_running_without_its_reports() {
     for case in ["rejected", "timeout", "new input", "unsupported", "new binding", "new process", "unconfirmed"] {
         let (mut sim, launch, session) = resumed_and_running(WakeOrigin::Manual);

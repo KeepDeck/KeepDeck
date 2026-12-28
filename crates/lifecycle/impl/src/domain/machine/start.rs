@@ -828,8 +828,7 @@ pub(super) fn restart_target(state: &State, pane: PaneId, status: AgentLifecycle
         _ => return None,
     };
     if let Slot::Live { session, .. } = fact.slot {
-        if shown(state, pane, fact) != Some(Cause::Running)
-            || state.sessions.iter().any(|(id, process)| *id != session && process.owner.pane() == Some(pane) && !process.ended()) {
+        if shown(state, pane, fact) != Some(Cause::Running) || !launch::sessions_match(state, pane, Some(session)) {
             return None;
         }
     } else if launch::pane_busy(state, &launch_owner(pane, fact)) {

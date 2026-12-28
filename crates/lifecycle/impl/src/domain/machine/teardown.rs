@@ -363,15 +363,13 @@ fn leave_queue(state: &mut State, id: OpId, fx: &mut Fx) {
     }
     if let Some(assignment) = &teardown.assignment {
         let pane = teardown.panes[0];
-        let mut live = state.sessions.iter().filter(|(_, row)| !row.ended() && row.owner.pane() == Some(pane));
-        let current = live.next().map(|(session, _)| *session);
         let starting = state.attempts.values().any(|attempt| attempt.owner.pane() == Some(pane));
-        let preparing = current.is_none() && state.starts.rows.get(&pane).is_some_and(|row| {
+        let preparing = assignment.terminal.is_none() && state.starts.rows.get(&pane).is_some_and(|row| {
             // A normal exit retains Started for the exit verdict. An admitted
             // launch still about to appear is covered by attempts above.
             row.debt.is_some() || row.step.is_some() || !matches!(row.stage, super::start::Stage::Held { .. } | super::start::Stage::Started { .. })
         });
-        if super::launch::unconfirmed(state, pane) || current != assignment.terminal || live.next().is_some() || starting || preparing {
+        if super::launch::unconfirmed(state, pane) || !super::launch::sessions_match(state, pane, assignment.terminal) || starting || preparing {
             answer_op(state.ops.get_mut(&id).expect("the op"), fx, Answer::refused(model::Refusal::Busy));
             finish(state, id);
             return;

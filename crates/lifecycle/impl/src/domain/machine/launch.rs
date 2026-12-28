@@ -101,6 +101,15 @@ impl Session {
     }
 }
 
+/// Exact ownership of the pane, including any unconfirmed sessions.
+/// The index drops an id only on a confirmed exit and has no empty sets.
+pub(super) fn sessions_match(state: &State, pane: PaneId, expected: Option<SessionId>) -> bool {
+    match state.open_by_pane.get(&pane) {
+        None => expected.is_none(),
+        Some(ids) => ids.len() == 1 && ids.first().copied() == expected,
+    }
+}
+
 pub(super) fn unconfirmed(state: &State, pane: PaneId) -> bool {
     state.open_by_pane.get(&pane).is_some_and(|ids| ids.iter().any(|id| state.sessions[id].state == SessionState::Unconfirmed))
 }
