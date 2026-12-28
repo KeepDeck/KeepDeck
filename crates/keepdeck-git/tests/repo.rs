@@ -109,6 +109,17 @@ fn ignore_rules_are_read_the_way_status_reads_them() {
 }
 
 #[test]
+fn a_missing_commit_object_does_not_make_the_repository_unborn() {
+    let dir = init_unborn();
+    commit_readme(&dir);
+    let head = repo::head_commit(&dir).unwrap().unwrap();
+    let object = dir.join(".git/objects").join(&head[..2]).join(&head[2..]);
+    fs::rename(object, dir.join("held")).unwrap();
+    assert!(repo::head_commit(&dir).is_err());
+    fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
 fn a_branch_and_a_detached_head_read_as_themselves() {
     let dir = init_unborn();
     commit_readme(&dir);

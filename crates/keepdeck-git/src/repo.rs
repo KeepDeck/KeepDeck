@@ -201,11 +201,11 @@ pub fn head_commit(repo: &Path) -> Result<Option<String>, GitError> {
         ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
     ) {
         Ok(out) => Ok(Some(out.trim().to_string())),
-        // `--quiet --verify` exits 1, silently, when the revision does not
-        // resolve — for HEAD, that is the unborn branch.
+        // A missing object behind an existing ref also fails to peel.
+        // Only a missing ref means that there has been no first commit.
         Err(GitError::Command {
             status: Some(1), ..
-        }) => Ok(None),
+        }) if !ref_exists(repo, "HEAD")? => Ok(None),
         Err(other) => Err(other),
     }
 }
@@ -277,11 +277,13 @@ pub fn has_tracked_files(repo: &Path, path: &str) -> Result<bool, GitError> {
 
 /// Whether a local branch named `name` already exists in `repo`.
 pub fn branch_exists(repo: &Path, name: &str) -> Result<bool, GitError> {
-    let reference = format!("refs/heads/{name}");
-    match run_git(repo, ["show-ref", "--verify", "--quiet", &reference]) {
+    ref_exists(repo, &format!("refs/heads/{name}"))
+}
+
+fn ref_exists(repo: &Path, reference: &str) -> Result<bool, GitError> {
+    match run_git(repo, ["show-ref", "--verify", "--quiet", reference]) {
         Ok(_) => Ok(true),
-        // `--quiet` exits non-zero (no output) when the ref is absent.
-        Err(GitError::Command { .. }) => Ok(false),
+        Err(GitError::Command { status: Some(1), .. }) => Ok(false),
         Err(other) => Err(other),
     }
 }
