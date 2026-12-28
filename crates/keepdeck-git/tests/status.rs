@@ -450,3 +450,26 @@ fn moves_across_a_subfolder_boundary_expose_only_the_selected_side() {
     );
     fs::remove_dir_all(&repo).unwrap();
 }
+
+#[test]
+fn configured_stash_count_never_changes_the_porcelain_headers() {
+    let repo = init_repo();
+    let sub = repo.join("app");
+    fs::create_dir(&sub).unwrap();
+    fs::write(sub.join("file"), "first\n").unwrap();
+    git(&repo, &["add", "app/file"]);
+    git(&repo, &["commit", "-qm", "file"]);
+    git(&repo, &["config", "status.showStash", "true"]);
+    fs::write(repo.join("README.md"), "stashed\n").unwrap();
+    git(&repo, &["stash", "push", "-q"]);
+    let before = keepdeck_git::spawns();
+    assert!(status::status(&repo).unwrap().entries.is_empty());
+    assert_eq!(keepdeck_git::spawns() - before, 1);
+    fs::write(sub.join("file"), "changed\n").unwrap();
+    let st = status::status(&sub).unwrap();
+    assert_eq!(st.entries.len(), 1);
+    let entry = &st.entries[0];
+    assert_eq!(entry.path.as_ref(), b"file");
+    assert_eq!((entry.staged, entry.unstaged), ('.', 'M'));
+    fs::remove_dir_all(&repo).unwrap();
+}

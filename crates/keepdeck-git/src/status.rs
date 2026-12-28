@@ -88,14 +88,25 @@ pub fn status(path: &Path) -> Result<RepoStatus, GitError> {
             "--untracked-files=all",
             "--find-renames=50%",
             "--ahead-behind",
+            "--no-show-stash",
             "--",
             ".",
         ],
         MAX_BYTES,
     )?;
-    // Even with a pathspec, porcelain names are relative to the checkout.
-    let prefix = probe_paths(path, &["--show-prefix"])?;
-    let prefix = prefix.strip_suffix(b"\n").ok_or_else(invalid)?;
+    // Only headers on a clean checkout. Otherwise names are relative to
+    // the checkout root even when Git limits the result to a pathspec.
+    let response;
+    let prefix = if output
+        .bytes
+        .split(|b| *b == 0)
+        .all(|r| r.is_empty() || r.starts_with(b"# "))
+    {
+        b"".as_slice()
+    } else {
+        response = probe_paths(path, &["--show-prefix"])?;
+        response.strip_suffix(b"\n").ok_or_else(invalid)?
+    };
     let mut result = parse_status(&output, prefix)?;
     // A real branch can also be named "(detached)".
     if result.branch.as_deref() == Some(b"(detached)") {
