@@ -76,7 +76,7 @@ async fn an_existing_scope_observes_commits_but_never_follows_a_replacement_inde
     git(dir, &["commit", "-q", "--allow-empty", "-m", "root"]);
     git(dir, &["tag", "main"]);
     let updated = git_ops
-        .inspect(owner.clone(), scope.scope.clone())
+        .snapshot(owner.clone(), scope.scope.clone())
         .await
         .unwrap();
     assert!(
@@ -86,11 +86,11 @@ async fn an_existing_scope_observes_commits_but_never_follows_a_replacement_inde
     std::fs::rename(dir.join(".git"), dir.join("old.git")).unwrap();
     git(dir, &["init", "-q", "-b", "main"]);
     assert_eq!(
-        git_ops.inspect(owner.clone(), scope.scope.clone()).await,
+        git_ops.snapshot(owner.clone(), scope.scope.clone()).await,
         Err(GitFailure::Changed)
     );
     assert_eq!(
-        git_ops.inspect(owner, scope.scope).await,
+        git_ops.snapshot(owner, scope.scope).await,
         Err(GitFailure::Revoked)
     );
 }
@@ -137,6 +137,15 @@ async fn a_team_has_its_own_detached_checkout_and_never_uses_a_workspace_fallbac
         .unwrap();
     assert_eq!(scope.extent, GitExtent::Folder);
     assert!(scope.linked && matches!(scope.head, GitHead::Detached { .. }));
+    std::fs::write(folder.join("visible"), "a").unwrap();
+    std::fs::write(dir.join("copy/outside"), "b").unwrap();
+    let snapshot = service
+        .snapshot(owner.clone(), scope.scope.clone())
+        .await
+        .unwrap();
+    assert!(snapshot.repository.is_none());
+    assert_eq!(snapshot.changes.len(), 1);
+    assert_eq!(snapshot.changes[0].path, GitName::Text("visible".into()));
     // Do not deliver a watch update. Admission must sample current facts.
     {
         let mut next = shared.lock().unwrap();
@@ -149,7 +158,7 @@ async fn a_team_has_its_own_detached_checkout_and_never_uses_a_workspace_fallbac
             .clear();
     }
     assert_eq!(
-        service.inspect(owner.clone(), scope.scope).await,
+        service.snapshot(owner.clone(), scope.scope).await,
         Err(GitFailure::Revoked)
     );
     assert_eq!(
@@ -169,12 +178,12 @@ async fn delayed_revocation_cannot_displace_a_new_owner() {
     service.revoke(old.clone());
     let scope = service.discover(owner.clone(), target(), 1).await.unwrap();
     assert_eq!(
-        service.inspect(old, scope.scope.clone()).await,
+        service.snapshot(old, scope.scope.clone()).await,
         Err(GitFailure::Revoked)
     );
     service.page_gone();
     assert_eq!(
-        service.inspect(owner, scope.scope).await,
+        service.snapshot(owner, scope.scope).await,
         Err(GitFailure::Revoked)
     );
 }
@@ -206,6 +215,47 @@ async fn distinct_non_utf8_head_names_survive_discovery_and_refresh() {
     let scope = service.discover(owner.clone(), target(), 1).await.unwrap();
     assert_eq!(scope.head, first);
     let second = point_at(0xff);
-    let refreshed = service.inspect(owner, scope.scope).await.unwrap();
+    let refreshed = service.snapshot(owner, scope.scope).await.unwrap();
     assert_eq!(refreshed.head, second);
+}
+
+#[tokio::test]
+async fn refresh_preserves_both_sides_of_a_staged_rename_with_worktree_edits() {
+    use keepdeck_git_operations::domain::wire::GitDetail;
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    git(dir, &["init", "-q", "-b", "main", "--object-format=sha256"]);
+    std::fs::write(dir.join("old"), "original\n").unwrap();
+    git(dir, &["add", "old"]);
+    git(dir, &["commit", "-qm", "root"]);
+    git(dir, &["mv", "old", "new"]);
+    std::fs::write(dir.join("new"), "edited\n").unwrap();
+    let state = roots(dir);
+    let git_ops = GitOperations::start(move || state.clone());
+    let owner = git_ops.bind().unwrap();
+    let scope = git_ops.discover(owner.clone(), target(), 1).await.unwrap();
+    let current = git_ops
+        .snapshot(owner.clone(), scope.scope.clone())
+        .await
+        .unwrap();
+    assert_eq!(current.scope, scope.scope);
+    assert_eq!(current.repository.unwrap().refs.len(), 1);
+    assert_eq!(current.changes.len(), 1);
+    let change = &current.changes[0];
+    assert_eq!(change.path, GitName::Text("new".into()));
+    assert_eq!((change.staged, change.unstaged), ('R', 'M'));
+    let GitDetail::Tracked {
+        index,
+        movement: Some(movement),
+        ..
+    } = &change.detail
+    else {
+        panic!("missing rename");
+    };
+    assert_eq!(movement.from, GitName::Text("old".into()));
+    assert_eq!(index.oid.len(), 64);
+    std::fs::write(dir.join("new"), "a second edit\n").unwrap();
+    let next = git_ops.snapshot(owner, scope.scope).await.unwrap();
+    assert_eq!(current.changes, next.changes);
+    assert_ne!(current.version, next.version);
 }

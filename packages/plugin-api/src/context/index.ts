@@ -219,7 +219,11 @@ export type {
   PluginSessions,
   PluginSpawnOptions,
 } from "./services.ts";
-export type { GitExtent, GitFailure, GitHead, GitName, GitOperations, GitResult, GitScope } from "./gitOperations.ts";
+export type {
+  GitChange, GitDetail, GitExtent, GitFailure, GitHead, GitMovement, GitName,
+  GitOperation, GitOperations, GitRebaseBackend, GitReference, GitRepository,
+  GitResult, GitScope, GitSnapshot, GitStage,
+} from "./gitOperations.ts";
 export {
   chained,
   createSessionStore,

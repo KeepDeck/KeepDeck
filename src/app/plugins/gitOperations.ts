@@ -7,7 +7,7 @@ import type { DeckStore } from "../deckStore";
 type Roots = DeckStore["workspaceRoots"];
 type Selection = { target: GitTarget; scope?: string };
 
-function failure(error: unknown): GitResult {
+function failure(error: unknown): GitResult<never> {
   switch (error) {
     case "revoked":
     case "changed":
@@ -77,7 +77,9 @@ export function createGitOperations(roots: Roots, ipc = gitOperations) {
       });
     }
 
-    async function query(selection: Selection, scope?: string): Promise<GitResult> {
+    async function query<T extends { scope: string }>(
+      selection: Selection, execute: (key: string) => Promise<T>,
+    ): Promise<GitResult<T>> {
       if (!current(selection)) return failure("revoked");
       try {
         // Even a bound owner may already be queued for retirement.
@@ -88,9 +90,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations) {
           return owner;
         });
         if (!key || !current(selection)) return failure("revoked");
-        const value = scope === undefined
-          ? await ipc.discover(key, selection.target, ++sequence)
-          : await ipc.inspect(key, scope);
+        const value = await execute(key);
         if (!current(selection)) return failure("revoked");
         selection.scope = value.scope;
         return { ok: true, value };
@@ -111,11 +111,11 @@ export function createGitOperations(roots: Roots, ipc = gitOperations) {
           return failure("revoked");
         }
         selected = { target };
-        return query(selected);
+        return query(selected, (key) => ipc.discover(key, target, ++sequence));
       },
-      async inspect(scope) {
+      async snapshot(scope) {
         if (!selected || typeof scope !== "string" || selected.scope !== scope) return failure("revoked");
-        return query(selected, scope);
+        return query(selected, (key) => ipc.snapshot(key, scope));
       },
     };
 

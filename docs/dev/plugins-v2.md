@@ -108,7 +108,13 @@ Call `discover(workspace, teamId?)` to select a directory. The host resolves the
 
 A `GitName` is a string for UTF-8 names or `{ bytes: number[] }` for other names. Keep the original value alongside any display label. Different byte sequences may look identical after decoding.
 
-Call `inspect(scope)` to read HEAD again. The handle can survive a new commit. A directory replacement, loss of a live attachment or plugin restart invalidates it. Discard invalid handles and discover the target again. These two operations grant no write permission. Verification around a read cannot exclude a concurrent external write.
+Call `snapshot(scope)` for a fresh observation. It returns HEAD, changes relative to the selection, and a process-local version. Each change includes the separate index and working-tree codes. Renames retain the old path. Unmerged entries carry the base, ours and theirs stages. For a checkout, `repository` includes the upstream, divergence when known, local and remote-tracking refs, tags, and operation markers. For a subfolder it is null.
+
+Conflicts can persist without an operation marker. Staging a resolution can clear conflicts while an operation is still stopped. Never select a continuation from an ambiguous or incomplete operation.
+
+The reader compares two observations. The version covers visible index entries, worktree metadata and the returned repository state. Use it for display invalidation only. It is not a content digest, a lock or authority to write. A busy response means another read is pending. On other failures rediscover before retrying.
+
+The handle can survive a new commit. A directory replacement, loss of a live attachment or plugin restart invalidates it. Discard invalid handles and discover the target again. These two operations grant no write permission. Verification around a read cannot exclude a concurrent external write.
 
 ## The right dock
 

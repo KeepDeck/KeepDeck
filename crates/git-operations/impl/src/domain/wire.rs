@@ -80,3 +80,123 @@ pub enum GitFailure {
     NotCheckout,
     Busy,
 }
+
+/// A refresh token is only for invalidating the UI. A write requires its own
+/// admission and preconditions.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "gitOperations/")]
+pub struct GitSnapshot {
+    pub scope: String,
+    pub version: String,
+    pub head: GitHead,
+    pub changes: Vec<GitChange>,
+    pub repository: Option<GitRepository>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "gitOperations/")]
+pub struct GitRepository {
+    pub upstream: Option<GitName>,
+    pub ahead: Option<u32>,
+    pub behind: Option<u32>,
+    pub refs: Vec<GitReference>,
+    pub operation: GitOperation,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[ts(export, export_to = "gitOperations/")]
+pub struct GitReference {
+    pub name: GitName,
+    pub oid: String,
+    pub symbolic: Option<GitName>,
+    pub upstream: Option<GitName>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[ts(export, export_to = "gitOperations/")]
+pub struct GitChange {
+    pub path: GitName,
+    pub staged: char,
+    pub unstaged: char,
+    pub detail: GitDetail,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+#[ts(export, export_to = "gitOperations/")]
+pub enum GitDetail {
+    Untracked,
+    Tracked {
+        head: GitStage,
+        index: GitStage,
+        sub: String,
+        worktree_mode: u32,
+        movement: Option<GitMovement>,
+    },
+    Unmerged {
+        base: GitStage,
+        ours: GitStage,
+        theirs: GitStage,
+        sub: String,
+        worktree_mode: u32,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[ts(export, export_to = "gitOperations/")]
+pub struct GitMovement {
+    pub from: GitName,
+    pub code: char,
+    pub score: u8,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[ts(export, export_to = "gitOperations/")]
+pub struct GitStage {
+    pub mode: u32,
+    pub oid: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = "gitOperations/")]
+pub enum GitOperation {
+    None,
+    Merge {
+        heads: Vec<String>,
+    },
+    Rebase {
+        backend: GitRebaseBackend,
+        step: u32,
+        total: u32,
+        head: Option<String>,
+    },
+    Am {
+        step: u32,
+        total: u32,
+    },
+    CherryPick {
+        head: Option<String>,
+        sequenced: bool,
+    },
+    Revert {
+        head: Option<String>,
+        sequenced: bool,
+    },
+    Incomplete,
+    Ambiguous,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "gitOperations/")]
+pub enum GitRebaseBackend {
+    Merge,
+    Apply,
+}

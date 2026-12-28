@@ -5,7 +5,7 @@ pub mod wire;
 
 use keepdeck_fsm::{stay, to, Next, Owed};
 use keepdeck_lifecycle_api::{LiveDirectory, LiveRoots};
-use wire::{GitExtent, GitFailure, GitHead, GitScope, GitTarget};
+use wire::{GitExtent, GitFailure, GitScope, GitSnapshot, GitTarget};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Roots {
@@ -35,6 +35,7 @@ struct Selection {
     target: GitTarget,
     generation: u64,
     pending: Option<u64>,
+    extent: Option<GitExtent>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -46,10 +47,15 @@ pub(crate) struct State {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Observed {
-    pub at_root: bool,
-    pub linked: bool,
-    pub head: GitHead,
+pub(crate) enum Observed {
+    Selected(GitScope),
+    Snapshot(Box<GitSnapshot>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Read {
+    Open(String),
+    Snapshot { include_shared: bool },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -65,7 +71,7 @@ pub(crate) enum Event {
         target: GitTarget,
         roots: Roots,
     },
-    Inspect {
+    Snapshot {
         ask: u64,
         owner: String,
         key: String,
@@ -75,19 +81,15 @@ pub(crate) enum Event {
         ask: u64,
         key: String,
         roots: Roots,
-        result: Result<Observed, GitFailure>,
+        result: Reply,
     },
 }
 
-pub(crate) type Reply = Result<GitScope, GitFailure>;
+pub(crate) type Reply = Result<Observed, GitFailure>;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Effect {
-    Probe {
-        ask: u64,
-        key: String,
-        open: Option<String>,
-    },
+    Probe { ask: u64, key: String, read: Read },
     Release(String),
     Answer(u64, Reply),
 }
@@ -169,14 +171,15 @@ impl State {
                     target,
                     generation: at.generation,
                     pending: Some(ask),
+                    extent: None,
                 });
                 effects.push(Effect::Probe {
                     ask,
                     key,
-                    open: Some(at.cwd.clone()),
+                    read: Read::Open(at.cwd.clone()),
                 });
             }
-            Event::Inspect {
+            Event::Snapshot {
                 ask,
                 owner,
                 key,
@@ -199,7 +202,9 @@ impl State {
                 effects.push(Effect::Probe {
                     ask,
                     key,
-                    open: None,
+                    read: Read::Snapshot {
+                        include_shared: current.extent == Some(GitExtent::Checkout),
+                    },
                 });
             }
             Event::Observed {
@@ -218,20 +223,13 @@ impl State {
                     return;
                 }
                 current.pending = None;
+                if let Ok(Observed::Selected(scope)) = &result {
+                    current.extent = Some(scope.extent);
+                }
                 if result.is_err() {
                     self.clear(effects);
                 }
-                let reply = result.map(|observation| GitScope {
-                    scope: key,
-                    extent: if observation.at_root {
-                        GitExtent::Checkout
-                    } else {
-                        GitExtent::Folder
-                    },
-                    linked: observation.linked,
-                    head: observation.head,
-                });
-                effects.push(Effect::Answer(ask, reply));
+                effects.push(Effect::Answer(ask, result));
             }
         }
     }
@@ -297,13 +295,14 @@ mod tests {
             ask: n,
             key: n.to_string(),
             roots: roots(version),
-            result: Ok(Observed {
-                at_root: true,
+            result: Ok(Observed::Selected(GitScope {
+                scope: n.to_string(),
+                extent: GitExtent::Checkout,
                 linked: false,
-                head: GitHead::Unborn {
+                head: wire::GitHead::Unborn {
                     branch: wire::GitName::Text("main".into()),
                 },
-            }),
+            })),
         }
     }
 

@@ -1,8 +1,10 @@
 //! One local service per host. Only its handler holds directory descriptors.
 //! A late open cannot overwrite the descriptor of a newer selection.
 
-use crate::domain::wire::{GitFailure, GitHead, GitTarget};
-use crate::domain::{update, work, Effect, Event, Observed, Reply, Roots, State};
+mod snapshot;
+
+use crate::domain::wire::{GitExtent, GitFailure, GitHead, GitScope, GitSnapshot, GitTarget};
+use crate::domain::{update, work, Effect, Event, Observed, Read, Reply, Roots, State};
 use keepdeck_fsm_runtime::request::{PendingReplies, Requester, Response};
 use keepdeck_fsm_runtime::{supervised, Effects, Events, Runtime};
 use keepdeck_git::{checkout::Checkout, repo};
@@ -56,26 +58,41 @@ impl GitOperations {
         self.requests.send(Event::Revoke(None));
     }
 
-    pub async fn discover(&self, owner: String, target: GitTarget, selection: u64) -> Reply {
-        self.request(|ask| Event::Discover {
-            selection,
-            ask,
-            owner,
-            key: Uuid::new_v4().to_string(),
-            target,
-            roots: (self.latest)(),
-        })
-        .await
+    pub async fn discover(
+        &self,
+        owner: String,
+        target: GitTarget,
+        selection: u64,
+    ) -> Result<GitScope, GitFailure> {
+        match self
+            .request(|ask| Event::Discover {
+                selection,
+                ask,
+                owner,
+                key: Uuid::new_v4().to_string(),
+                target,
+                roots: (self.latest)(),
+            })
+            .await?
+        {
+            Observed::Selected(scope) => Ok(scope),
+            Observed::Snapshot(_) => Err(GitFailure::Unavailable),
+        }
     }
 
-    pub async fn inspect(&self, owner: String, key: String) -> Reply {
-        self.request(|ask| Event::Inspect {
-            ask,
-            owner,
-            key,
-            roots: (self.latest)(),
-        })
-        .await
+    pub async fn snapshot(&self, owner: String, key: String) -> Result<GitSnapshot, GitFailure> {
+        match self
+            .request(|ask| Event::Snapshot {
+                ask,
+                owner,
+                key,
+                roots: (self.latest)(),
+            })
+            .await?
+        {
+            Observed::Snapshot(snapshot) => Ok(*snapshot),
+            Observed::Selected(_) => Err(GitFailure::Unavailable),
+        }
     }
 
     async fn request(&self, event: impl FnOnce(u64) -> Event) -> Reply {
@@ -103,8 +120,8 @@ impl Effects<Effect, Event> for Handler {
                     self.pin = None;
                 }
             }
-            Effect::Probe { ask, key, open } => {
-                if open.is_some() {
+            Effect::Probe { ask, key, read } => {
+                if matches!(read, Read::Open(_)) {
                     self.pin = Some((key.clone(), Arc::new(OnceLock::new())));
                 }
                 let pin = self
@@ -114,9 +131,10 @@ impl Effects<Effect, Event> for Handler {
                     .map(|(_, pin)| Arc::downgrade(pin));
                 let latest = self.latest.clone();
                 events.spawn(async move {
+                    let scope = key.clone();
                     let result = supervised(move || {
                         Ok(match pin.and_then(|pin| pin.upgrade()) {
-                            Some(pin) => probe(&pin, open),
+                            Some(pin) => probe(&pin, scope, read),
                             None => Err(GitFailure::Revoked),
                         })
                     })
@@ -134,21 +152,22 @@ impl Effects<Effect, Event> for Handler {
     }
 }
 
-fn probe(pin: &OnceLock<Checkout>, open: Option<String>) -> Result<Observed, GitFailure> {
-    if let Some(path) = open {
-        let checkout = Checkout::open(Path::new(&path)).map_err(|error| match error {
-            keepdeck_git::GitError::Spawn(_) | keepdeck_git::GitError::Timeout { .. } => {
-                GitFailure::Unavailable
-            }
-            _ => GitFailure::NotCheckout,
-        })?;
-        pin.set(checkout).map_err(|_| GitFailure::Changed)?;
-    } else {
-        pin.get()
-            .ok_or(GitFailure::Revoked)?
-            .verify()
-            .map_err(|_| GitFailure::Changed)?;
-    }
+fn probe(pin: &OnceLock<Checkout>, scope: String, read: Read) -> Reply {
+    let path = match read {
+        Read::Open(path) => path,
+        Read::Snapshot { include_shared } => {
+            let checkout = pin.get().ok_or(GitFailure::Revoked)?;
+            return snapshot::read(checkout, scope, include_shared)
+                .map(|value| Observed::Snapshot(Box::new(value)));
+        }
+    };
+    let checkout = Checkout::open(Path::new(&path)).map_err(|error| match error {
+        keepdeck_git::GitError::Spawn(_) | keepdeck_git::GitError::Timeout { .. } => {
+            GitFailure::Unavailable
+        }
+        _ => GitFailure::NotCheckout,
+    })?;
+    pin.set(checkout).map_err(|_| GitFailure::Changed)?;
     let checkout = pin.get().ok_or(GitFailure::Revoked)?;
     let dir = checkout.selected();
     let branch = repo::current_branch_bytes(dir).map_err(|_| GitFailure::Changed)?;
@@ -156,17 +175,26 @@ fn probe(pin: &OnceLock<Checkout>, open: Option<String>) -> Result<Observed, Git
     if branch != repo::current_branch_bytes(dir).map_err(|_| GitFailure::Changed)? {
         return Err(GitFailure::Changed);
     }
-    let head = match (branch.map(|b| b.into_vec().into()), oid) {
+    let head = git_head(branch, oid)?;
+    checkout.verify().map_err(|_| GitFailure::Changed)?;
+    let layout = checkout.layout();
+    Ok(Observed::Selected(GitScope {
+        scope,
+        extent: if dir == layout.root {
+            GitExtent::Checkout
+        } else {
+            GitExtent::Folder
+        },
+        linked: layout.private != layout.common,
+        head,
+    }))
+}
+
+fn git_head(branch: Option<Box<[u8]>>, oid: Option<String>) -> Result<GitHead, GitFailure> {
+    Ok(match (branch.map(|b| b.into_vec().into()), oid) {
         (Some(branch), Some(oid)) => GitHead::Branch { branch, oid },
         (Some(branch), None) => GitHead::Unborn { branch },
         (None, Some(oid)) => GitHead::Detached { oid },
         (None, None) => return Err(GitFailure::Changed),
-    };
-    checkout.verify().map_err(|_| GitFailure::Changed)?;
-    let layout = checkout.layout();
-    Ok(Observed {
-        at_root: dir == layout.root,
-        linked: layout.private != layout.common,
-        head,
     })
 }

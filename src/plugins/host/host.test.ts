@@ -458,7 +458,7 @@ describe("PluginHost", () => {
       bind: vi.fn().mockResolvedValueOnce("first").mockResolvedValueOnce("second"),
       revoke: vi.fn(async () => {}),
       discover: vi.fn().mockResolvedValue({ scope: "a" }),
-      inspect: vi.fn(),
+      snapshot: vi.fn(),
     };
     deps.gitOperations = createGitOperations(() => roots, ipc);
     const host = new PluginHost(deps, createContributionRegistries());
@@ -475,7 +475,7 @@ describe("PluginHost", () => {
         if (ports.length === 1) throw new Error("failed activation");
       },
       async deactivate() {
-        during.push(await ports[1].inspect("a"));
+        during.push(await ports[1].snapshot("a"));
       },
     };
     host.install({ manifest: manifest(id), load: async () => plugin }, "builtin");
@@ -490,7 +490,7 @@ describe("PluginHost", () => {
     expect((await ports[2].discover(ref)).ok).toBe(true);
     expect(ipc.revoke).toHaveBeenCalledExactlyOnceWith("first");
     expect(ipc.discover.mock.calls.map(([owner]) => owner)).toEqual(["first", "second"]);
-    expect(ipc.inspect).not.toHaveBeenCalled();
+    expect(ipc.snapshot).not.toHaveBeenCalled();
   });
 
   it("keeps the private Git port out of another built-in and an external namesake", async () => {

@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { GitScope } from "./generated/gitOperations/GitScope";
+import type { GitSnapshot } from "./generated/gitOperations/GitSnapshot";
 import type { GitTarget } from "./generated/gitOperations/GitTarget";
 
 /** Only the host holds the activation key. */
@@ -8,6 +9,6 @@ export const gitOperations = {
   revoke: (owner: string) => invoke<void>("git_operations_revoke", { owner }),
   discover: (owner: string, target: GitTarget, selection: number) =>
     invoke<GitScope>("git_operations_discover", { owner, target, selection }),
-  inspect: (owner: string, scope: string) =>
-    invoke<GitScope>("git_operations_inspect", { owner, scope }),
+  snapshot: (owner: string, scope: string) =>
+    invoke<GitSnapshot>("git_operations_snapshot", { owner, scope }),
 };

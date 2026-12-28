@@ -18,13 +18,65 @@ export interface GitScope {
   head: GitHead;
 }
 
+/** Refresh token for the visible state. It cannot authorize a write. */
+export interface GitSnapshot {
+  scope: string;
+  version: string;
+  head: GitHead;
+  changes: GitChange[];
+  /** A folder selection never includes checkout-wide information. */
+  repository: GitRepository | null;
+}
+
+export interface GitRepository {
+  upstream: GitName | null;
+  ahead: number | null;
+  behind: number | null;
+  refs: GitReference[];
+  operation: GitOperation;
+}
+
+export interface GitReference {
+  name: GitName;
+  oid: string;
+  symbolic: GitName | null;
+  upstream: GitName | null;
+}
+
+export interface GitChange {
+  path: GitName;
+  /** Porcelain v2 X and Y codes. Untracked paths have a separate kind. */
+  staged: string;
+  unstaged: string;
+  detail: GitDetail;
+}
+
+export interface GitStage { mode: number; oid: string }
+export interface GitMovement { from: GitName; code: string; score: number }
+
+export type GitDetail =
+  | { kind: "untracked" }
+  | { kind: "tracked"; head: GitStage; index: GitStage; sub: string; worktreeMode: number; movement: GitMovement | null }
+  | { kind: "unmerged"; base: GitStage; ours: GitStage; theirs: GitStage; sub: string; worktreeMode: number };
+
+export type GitRebaseBackend = "merge" | "apply";
+export type GitOperation =
+  | { kind: "none" }
+  | { kind: "merge"; heads: string[] }
+  | { kind: "rebase"; backend: GitRebaseBackend; step: number; total: number; head: string | null }
+  | { kind: "am"; step: number; total: number }
+  | { kind: "cherryPick"; head: string | null; sequenced: boolean }
+  | { kind: "revert"; head: string | null; sequenced: boolean }
+  | { kind: "incomplete" }
+  | { kind: "ambiguous" };
+
 export type GitFailure = "unavailable" | "revoked" | "changed" | "notCheckout" | "busy";
-export type GitResult = { ok: true; value: GitScope } | { ok: false; error: GitFailure };
+export type GitResult<T> = { ok: true; value: T } | { ok: false; error: GitFailure };
 
 /** Available to the shipped Git plugin after activation. Each discovery
  * supersedes the last selection, including when discovery fails. Omit the
  * team for the workspace folder. A missing team never selects its parent. */
 export interface GitOperations {
-  discover(workspace: WorkspaceRef, teamId?: string): Promise<GitResult>;
-  inspect(scope: string): Promise<GitResult>;
+  discover(workspace: WorkspaceRef, teamId?: string): Promise<GitResult<GitScope>>;
+  snapshot(scope: string): Promise<GitResult<GitSnapshot>>;
 }

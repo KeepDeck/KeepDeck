@@ -3,7 +3,7 @@
 
 use crate::window_frame::MAIN;
 use keepdeck_fsm_runtime::At;
-use keepdeck_git_operations::domain::wire::{GitFailure, GitScope, GitTarget};
+use keepdeck_git_operations::domain::wire::{GitFailure, GitScope, GitSnapshot, GitTarget};
 use keepdeck_git_operations::domain::Roots;
 use keepdeck_git_operations::infrastructure::GitOperations;
 use keepdeck_lifecycle::domain::machine::State;
@@ -102,14 +102,14 @@ pub async fn git_operations_discover<R: Runtime>(
 }
 
 #[tauri::command]
-pub async fn git_operations_inspect<R: Runtime>(
+pub async fn git_operations_snapshot<R: Runtime>(
     webview: Webview<R>,
     git: tauri::State<'_, GitOperations>,
     owner: String,
     scope: String,
-) -> Result<GitScope, GitFailure> {
+) -> Result<GitSnapshot, GitFailure> {
     main_page(&webview)?;
-    git.inspect(owner, scope).await
+    git.snapshot(owner, scope).await
 }
 
 #[cfg(test)]
@@ -137,13 +137,17 @@ mod tests {
                 };
                 let tmp = tempfile::tempdir().unwrap();
                 let repo = tmp.path();
-                assert!(std::process::Command::new("git")
-                    .env_clear()
-                    .env("PATH", std::env::var_os("PATH").unwrap())
-                    .env("GIT_CONFIG_NOSYSTEM", "1")
-                    .env("GIT_TEMPLATE_DIR", "")
-                    .env("HOME", repo)
-                    .current_dir(repo)
+                let git = || {
+                    let mut cmd = std::process::Command::new("git");
+                    cmd.env_clear()
+                        .env("PATH", std::env::var_os("PATH").unwrap())
+                        .env("GIT_CONFIG_NOSYSTEM", "1")
+                        .env("GIT_TEMPLATE_DIR", "")
+                        .env("HOME", repo)
+                        .current_dir(repo);
+                    cmd
+                };
+                assert!(git()
                     .args(["init", "-q", "-b", "main"])
                     .status()
                     .unwrap()
@@ -178,12 +182,30 @@ mod tests {
                 assert_eq!(opened["head"], json!({"kind":"unborn","branch":"main"}));
                 let check = json!({"owner":owner, "scope":opened["scope"]});
                 super::page_gone(app, "secondary");
+                use std::os::unix::ffi::OsStrExt;
+                // APFS rejects a raw file name. An unborn HEAD stores its name in a file.
+                let raw = std::ffi::OsStr::from_bytes(b"refs/heads/topic-\xff");
+                assert!(git()
+                    .args(["symbolic-ref", "HEAD"])
+                    .arg(raw)
+                    .status()
+                    .unwrap()
+                    .success());
+                std::fs::write(repo.join("test.txt"), b"first").unwrap();
+                let snapshot = call("git_operations_snapshot", check.clone()).unwrap();
+                assert_eq!(snapshot["scope"], opened["scope"]);
                 assert_eq!(
-                    call("git_operations_inspect", check.clone()).unwrap(),
-                    opened
+                    snapshot["head"],
+                    json!({"kind":"unborn","branch":{"bytes":b"topic-\xff"}})
                 );
+                assert_eq!(snapshot["changes"][0]["path"], "test.txt");
+                assert_eq!(snapshot["repository"]["operation"], json!({"kind":"none"}));
+                assert!(snapshot["version"].is_string());
                 call("git_operations_revoke", json!({"owner":owner})).unwrap();
-                assert_eq!(call("git_operations_inspect", check), Err(json!("revoked")));
+                assert_eq!(
+                    call("git_operations_snapshot", check),
+                    Err(json!("revoked"))
+                );
                 let owner = call("git_operations_bind", json!({})).unwrap();
                 super::page_gone(app, window.label());
                 assert_eq!(

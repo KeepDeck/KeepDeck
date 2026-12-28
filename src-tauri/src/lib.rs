@@ -471,7 +471,7 @@ fn compose<R: tauri::Runtime>(
             git_operations::git_operations_bind,
             git_operations::git_operations_revoke,
             git_operations::git_operations_discover,
-            git_operations::git_operations_inspect,
+            git_operations::git_operations_snapshot,
             banners::banner_show,
             banners::banner_permission,
             banners::banner_permission_ask,

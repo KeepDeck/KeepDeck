@@ -592,7 +592,7 @@ describe("file-open handlers over the RPC seam", () => {
 
 it("offers no private Git operations over external RPC", async () => {
   const dispatch = createHostDispatch(fakePluginContext(), () => {});
-  for (const method of ["discover", "inspect"]) {
+  for (const method of ["discover", "snapshot"]) {
     await expect(dispatch.call(`services.gitOperations.${method}`, [])).rejects.toThrow("unknown method");
   }
   dispatch.dispose();

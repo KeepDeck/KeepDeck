@@ -1,0 +1,137 @@
+//! Convert a completed checkout observation to the public wire types.
+//! Paths never cross this boundary as lossy strings.
+
+use crate::domain::wire::{
+    GitChange, GitDetail, GitFailure, GitMovement, GitOperation, GitRebaseBackend, GitReference,
+    GitRepository, GitSnapshot, GitStage,
+};
+use keepdeck_git::checkout::Checkout;
+use keepdeck_git::operation::{Operation, RebaseBackend};
+use keepdeck_git::snapshot::{self, SnapshotError};
+use keepdeck_git::status::{Stage, StatusEntry, StatusKind, Tracked};
+
+pub(super) fn read(
+    checkout: &Checkout,
+    scope: String,
+    include_shared: bool,
+) -> Result<GitSnapshot, GitFailure> {
+    let observation = snapshot::read(checkout, include_shared).map_err(|error| match error {
+        SnapshotError::Changed => GitFailure::Changed,
+        SnapshotError::Unavailable => GitFailure::Unavailable,
+    })?;
+    let status = observation.status;
+    let repository = match (include_shared, observation.refs, observation.operation) {
+        (true, Some(refs), Some(operation)) => Some(GitRepository {
+            upstream: status.upstream.map(|s| s.into_vec().into()),
+            ahead: status.ahead,
+            behind: status.behind,
+            refs: refs
+                .into_iter()
+                .map(|reference| GitReference {
+                    name: reference.name.into(),
+                    oid: reference.oid,
+                    symbolic: reference.symbolic.map(Into::into),
+                    upstream: reference.upstream.map(Into::into),
+                })
+                .collect(),
+            operation: operation.into(),
+        }),
+        (false, None, None) => None,
+        _ => return Err(GitFailure::Changed),
+    };
+    Ok(GitSnapshot {
+        scope,
+        head: super::git_head(status.branch, status.oid)?,
+        version: observation.version,
+        changes: status
+            .entries
+            .into_iter()
+            .map(change)
+            .collect::<Result<_, _>>()?,
+        repository,
+    })
+}
+
+fn tracked(t: Tracked, movement: Option<GitMovement>) -> GitDetail {
+    GitDetail::Tracked {
+        head: t.head.into(),
+        index: t.index.into(),
+        sub: t.sub.into_iter().map(char::from).collect(),
+        worktree_mode: t.worktree_mode,
+        movement,
+    }
+}
+
+fn change(entry: StatusEntry) -> Result<GitChange, GitFailure> {
+    let detail = match entry.kind {
+        StatusKind::Untracked => GitDetail::Untracked,
+        StatusKind::Ordinary(t) => tracked(*t, None),
+        StatusKind::RenameOrCopy {
+            tracked: t,
+            code,
+            score,
+        } => {
+            let from = entry.orig_path.ok_or(GitFailure::Unavailable)?;
+            tracked(
+                *t,
+                Some(GitMovement {
+                    from: from.into_vec().into(),
+                    code,
+                    score,
+                }),
+            )
+        }
+        StatusKind::Unmerged(c) => GitDetail::Unmerged {
+            base: c.base.into(),
+            ours: c.ours.into(),
+            theirs: c.theirs.into(),
+            worktree_mode: c.worktree_mode,
+            sub: c.sub.into_iter().map(char::from).collect(),
+        },
+    };
+    Ok(GitChange {
+        path: entry.path.into_vec().into(),
+        staged: entry.staged,
+        unstaged: entry.unstaged,
+        detail,
+    })
+}
+
+impl From<Stage> for GitStage {
+    fn from(stage: Stage) -> Self {
+        Self {
+            mode: stage.mode,
+            oid: stage.oid.into(),
+        }
+    }
+}
+
+impl From<Operation> for GitOperation {
+    fn from(operation: Operation) -> Self {
+        match operation {
+            Operation::None => Self::None,
+            Operation::Merge { heads } => Self::Merge { heads },
+            Operation::Rebase {
+                backend,
+                progress,
+                head,
+            } => Self::Rebase {
+                backend: match backend {
+                    RebaseBackend::Apply => GitRebaseBackend::Apply,
+                    RebaseBackend::Merge => GitRebaseBackend::Merge,
+                },
+                step: progress.step,
+                total: progress.total,
+                head,
+            },
+            Operation::Am { progress } => Self::Am {
+                step: progress.step,
+                total: progress.total,
+            },
+            Operation::CherryPick { head, sequenced } => Self::CherryPick { head, sequenced },
+            Operation::Revert { head, sequenced } => Self::Revert { head, sequenced },
+            Operation::Incomplete => Self::Incomplete,
+            Operation::Ambiguous => Self::Ambiguous,
+        }
+    }
+}
