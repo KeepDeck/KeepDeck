@@ -1,0 +1,124 @@
+import type { GitOperations, GitResult, WorkspaceRef } from "@keepdeck/plugin-api";
+import type { GitFailure } from "../../ipc/generated/gitOperations/GitFailure";
+import type { GitTarget } from "../../ipc/generated/gitOperations/GitTarget";
+import { gitOperations } from "../../ipc/gitOperations";
+import type { DeckStore } from "../deckStore";
+
+type Roots = DeckStore["workspaceRoots"];
+type Selection = { target: GitTarget; scope?: string };
+
+function failure(error: unknown): GitResult {
+  switch (error) {
+    case "revoked":
+    case "changed":
+    case "notCheckout":
+    case "busy":
+    case "unavailable":
+      return { ok: false, error: error satisfies GitFailure };
+    default:
+      return { ok: false, error: "unavailable" };
+  }
+}
+
+/** Copy only the host's assignment stamps. A team must be attached at
+ * the time of selection, even if the workspace itself is still open. */
+function targetOf(roots: Roots, ref: WorkspaceRef, teamId?: string): GitTarget | null {
+  const { id: workspace, instance } = ref;
+  const root = roots().get(workspace);
+  if (!root || root.instance !== instance) return null;
+  let team = null;
+  if (teamId !== undefined) {
+    if (typeof teamId !== "string" || !Object.prototype.hasOwnProperty.call(root.teams, teamId)) return null;
+    team = { id: teamId, assignedAt: root.teams[teamId].assignedAt };
+  }
+  return { workspace, instance, assignedAt: root.assignedAt, team };
+}
+
+/** One queue per host. Only ownership changes are serialized. A slow
+ * discovery must never hold up revocation or the next selection. */
+export function createGitOperations(roots: Roots, ipc = gitOperations) {
+  let tail = Promise.resolve();
+  let retiring: string | undefined;
+  function enqueue<T>(job: () => Promise<T>): Promise<T> {
+    const result = tail.then(job);
+    tail = result.then(() => {}, () => {});
+    return result;
+  }
+
+  // Retain a failed release for retry before allowing another bind.
+  async function release() {
+    if (retiring === undefined) return;
+    await ipc.revoke(retiring);
+    retiring = undefined;
+  }
+
+  return (active: () => boolean) => {
+    let owner: string | undefined;
+    let selected: Selection | undefined;
+    // Rust can receive concurrent invocations out of order.
+    let sequence = 0;
+    let revoked = false;
+
+    function current(selection: Selection) {
+      if (revoked || !active() || selected !== selection) return false;
+      const { target } = selection;
+      const now = targetOf(roots, { id: target.workspace, instance: target.instance }, target.team?.id);
+      return now?.assignedAt === target.assignedAt && now.team?.assignedAt === target.team?.assignedAt;
+    }
+
+    async function query(selection: Selection, scope?: string): Promise<GitResult> {
+      if (!current(selection)) return failure("revoked");
+      try {
+        const key = owner ?? await enqueue(async () => {
+          await release();
+          if (!current(selection)) return undefined;
+          owner ??= await ipc.bind();
+          return owner;
+        });
+        if (!key || !current(selection)) return failure("revoked");
+        const value = scope === undefined
+          ? await ipc.discover(key, selection.target, ++sequence)
+          : await ipc.inspect(key, scope);
+        if (!current(selection)) return failure("revoked");
+        selection.scope = value.scope;
+        return { ok: true, value };
+      } catch (error) {
+        if (!current(selection)) return failure("revoked");
+        if (error !== "busy") selected = undefined;
+        return failure(error);
+      }
+    }
+
+    const service: GitOperations = {
+      async discover(workspace, teamId) {
+        if (revoked || !active()) return failure("revoked");
+        selected = undefined;
+        const target = targetOf(roots, workspace, teamId);
+        if (!target) return failure("revoked");
+        selected = { target };
+        return query(selected);
+      },
+      async inspect(scope) {
+        if (!selected || typeof scope !== "string" || selected.scope !== scope) return failure("revoked");
+        return query(selected, scope);
+      },
+    };
+
+    return {
+      service,
+      revoke() {
+        if (revoked) return;
+        revoked = true;
+        selected = undefined;
+        // A pending bind also belongs to this activation. Its key is
+        // available here even when its original caller has already left.
+        void enqueue(async () => {
+          if (owner === undefined) return;
+          retiring = owner;
+          owner = undefined;
+          await release();
+        });
+      },
+    };
+  };
+}

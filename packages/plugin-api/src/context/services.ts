@@ -2,6 +2,7 @@ import type { SharedClientPlan } from "./agents.ts";
 import type { JsonValue } from "../json.ts";
 import type { WatchHandle } from "./disposable.ts";
 import type { PluginDownloads } from "./downloads.ts";
+import type { GitOperations } from "./gitOperations.ts";
 import type { PluginSessionStore } from "./sessionRead.ts";
 import type { WorkspaceRef } from "./snapshots.ts";
 import type { PluginSpeech } from "./speech.ts";
@@ -39,6 +40,8 @@ export interface PluginServices {
    * be resident to be read. */
   readonly sessionStore: PluginSessionStore;
   readonly git: PluginGit;
+  /** Private to the activated built-in Git plugin. */
+  readonly gitOperations?: GitOperations;
   /** Generic host-managed network transfers into private plugin storage. */
   readonly downloads: PluginDownloads;
   /** One bounded GET to a `net` domain, optionally signed with a token the

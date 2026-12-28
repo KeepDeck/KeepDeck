@@ -1,0 +1,13 @@
+import { invoke } from "@tauri-apps/api/core";
+import type { GitScope } from "./generated/gitOperations/GitScope";
+import type { GitTarget } from "./generated/gitOperations/GitTarget";
+
+/** Only the host holds the activation key. */
+export const gitOperations = {
+  bind: () => invoke<string>("git_operations_bind"),
+  revoke: (owner: string) => invoke<void>("git_operations_revoke", { owner }),
+  discover: (owner: string, target: GitTarget, selection: number) =>
+    invoke<GitScope>("git_operations_discover", { owner, target, selection }),
+  inspect: (owner: string, scope: string) =>
+    invoke<GitScope>("git_operations_inspect", { owner, scope }),
+};

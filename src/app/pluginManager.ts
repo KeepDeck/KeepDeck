@@ -93,6 +93,8 @@ import { allocatePorts } from "../ipc/ports";
 import { scanPlugins } from "../ipc/plugins";
 import { openSession } from "../ipc/session";
 import { createPluginSessions, type PluginSessionsDeps } from "./plugins/pluginSessions";
+import { createGitOperations } from "./plugins/gitOperations";
+import type { DeckStore } from "./deckStore";
 import { pluginTerminalView } from "./plugins/pluginTerminalView";
 import { DEFAULT_SETTINGS } from "../domain/settings";
 import {
@@ -265,6 +267,7 @@ export function createPluginManager(
    * registered beside them, and run from it. */
   commandRegistry: CommandRegistry,
   builtinPlugins?: BuiltinPlugins,
+  workspaceRoots?: DeckStore["workspaceRoots"],
 ) {
   const pluginRegistries = createContributionRegistries();
 
@@ -568,6 +571,7 @@ export function createPluginManager(
         onDeckChanged: (cb) => deckChanged.on(cb),
       },
       processes: { stop: (pluginId) => serviceBackend.rpc.stop(pluginId) },
+      gitOperations: workspaceRoots && createGitOperations(workspaceRoots),
       services: (manifest, source) =>
         createCapabilityGate(manifest, serviceBackend, {
           // Both tiers enforce the manifest. Built-ins additionally log a

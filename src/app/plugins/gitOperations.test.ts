@@ -1,0 +1,141 @@
+import { invoke } from "@tauri-apps/api/core";
+import { describe, expect, expectTypeOf, it, vi } from "vitest";
+import type { GitFailure, GitScope } from "@keepdeck/plugin-api";
+import type { GitFailure as WireFailure } from "../../ipc/generated/gitOperations/GitFailure";
+import type { GitScope as WireScope } from "../../ipc/generated/gitOperations/GitScope";
+import { gitOperations } from "../../ipc/gitOperations";
+import { createGitOperations } from "./gitOperations";
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+
+const workspace = { id: "ws", instance: "instance" };
+const revoked = { ok: false, error: "revoked" };
+const result = (scope: string): GitScope => ({
+  scope, extent: "checkout", linked: false, head: { kind: "unborn", branch: "main" },
+});
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => { resolve = done; });
+  return { promise, resolve };
+}
+
+function fixture() {
+  const root = {
+    instance: workspace.instance, cwd: "/private", assignedAt: 4,
+    teams: { review: { cwd: "/other", assignedAt: 8 } },
+  };
+  const roots = new Map([[workspace.id, root]]);
+  const ipc = {
+    bind: vi.fn<typeof gitOperations.bind>().mockResolvedValue("owner"),
+    revoke: vi.fn<typeof gitOperations.revoke>().mockResolvedValue(undefined),
+    discover: vi.fn<typeof gitOperations.discover>().mockResolvedValue(result("first")),
+    inspect: vi.fn<typeof gitOperations.inspect>().mockResolvedValue(result("first")),
+  };
+  const open = createGitOperations(() => roots, ipc);
+  const first = open(() => true);
+  return { ipc, root, roots, open, first, service: first.service };
+}
+
+describe("Git activation and scope", () => {
+  it("passes only the host's stamps, activation key and ordered selections across IPC", async () => {
+    expectTypeOf<GitScope>().toEqualTypeOf<WireScope>();
+    expectTypeOf<GitFailure>().toEqualTypeOf<WireFailure>();
+    const { roots } = fixture();
+    const bridge = vi.mocked(invoke);
+    bridge.mockResolvedValueOnce("owner").mockResolvedValueOnce(result("a")).mockResolvedValueOnce(result("b"))
+      .mockResolvedValueOnce(result("b"));
+    const { service } = createGitOperations(() => roots)(() => true);
+    const supplied = { ...workspace, cwd: "/forged", owner: "forged", assignedAt: 300 };
+    expect(await service.discover(supplied, "review")).toEqual({ ok: true, value: result("a") });
+    expect(await service.discover(supplied)).toEqual({ ok: true, value: result("b") });
+    expect(await service.inspect("b")).toEqual({ ok: true, value: result("b") });
+    const target = { workspace: "ws", instance: "instance", assignedAt: 4 };
+    expect(bridge.mock.calls).toEqual([
+      ["git_operations_bind"],
+      ["git_operations_discover", { owner: "owner", selection: 1, target: { ...target, team: { id: "review", assignedAt: 8 } } }],
+      ["git_operations_discover", { owner: "owner", selection: 2, target: { ...target, team: null } }],
+      ["git_operations_inspect", { owner: "owner", scope: "b" }],
+    ]);
+  });
+
+  it("revokes a late bind before binding a replacement and never starts the retired probe", async () => {
+    const { first, ipc, open } = fixture();
+    const bound = deferred<string>();
+    const entered = deferred<void>();
+    const release = deferred<void>();
+    const releasing = deferred<void>();
+    ipc.bind.mockImplementationOnce(() => { entered.resolve(); return bound.promise; });
+    ipc.revoke.mockImplementationOnce(() => { releasing.resolve(); return release.promise; });
+    const stale = first.service.discover(workspace);
+    await entered.promise;
+    first.revoke();
+    const second = open(() => true).service.discover(workspace);
+    bound.resolve("late");
+    await releasing.promise;
+    expect(ipc.revoke).toHaveBeenCalledWith("late");
+    expect(ipc.bind).toHaveBeenCalledOnce();
+    expect(ipc.discover).not.toHaveBeenCalled();
+    release.resolve();
+    expect(await stale).toEqual(revoked);
+    expect((await second).ok).toBe(true);
+    expect(ipc.discover).toHaveBeenCalledExactlyOnceWith("owner", expect.anything(), 1);
+  });
+
+  it("does not overwrite the latest scope when two discoveries settle in reverse order", async () => {
+    const { ipc, service } = fixture();
+    const slow = deferred<GitScope>();
+    const entered = deferred<void>();
+    ipc.discover.mockImplementationOnce(() => { entered.resolve(); return slow.promise; });
+    const prior = service.discover(workspace, "review");
+    await entered.promise;
+    expect((await service.discover(workspace)).ok).toBe(true);
+    slow.resolve(result("late"));
+    expect(await prior).toEqual(revoked);
+    expect(ipc.discover.mock.calls.map((call) => call[2])).toEqual([1, 2]);
+    expect(await service.inspect("late")).toEqual(revoked);
+    expect((await service.inspect("first")).ok).toBe(true);
+    expect(ipc.bind).toHaveBeenCalledOnce();
+  });
+
+  it("forgets the previous selection on a failed discovery and refuses a missing team without fallback", async () => {
+    const { ipc, service } = fixture();
+    await service.discover(workspace);
+    expect(await service.discover(workspace, "missing")).toEqual(revoked);
+    expect(await service.inspect("first")).toEqual(revoked);
+    expect(await service.discover({ ...workspace, instance: "old" })).toEqual(revoked);
+    expect(ipc.discover).toHaveBeenCalledOnce();
+    expect(ipc.inspect).not.toHaveBeenCalled();
+    ipc.discover.mockRejectedValueOnce("notCheckout").mockRejectedValueOnce(new Error("/private"));
+    expect(await service.discover(workspace)).toEqual({ ok: false, error: "notCheckout" });
+    expect(await service.discover(workspace)).toEqual({ ok: false, error: "unavailable" });
+  });
+
+  it("checks a team's original assignment after binding and the workspace again after inspection", async () => {
+    const { ipc, service, root } = fixture();
+    ipc.bind.mockImplementationOnce(async () => { root.teams.review.assignedAt++; return "owner"; });
+    expect(await service.discover(workspace, "review")).toEqual(revoked);
+    expect(ipc.discover).not.toHaveBeenCalled();
+    await service.discover(workspace);
+    ipc.inspect.mockRejectedValueOnce("busy").mockImplementationOnce(async () => {
+      root.assignedAt++;
+      return result("first");
+    });
+    expect(await service.inspect("first")).toEqual({ ok: false, error: "busy" });
+    expect(await service.inspect("first")).toEqual(revoked);
+    expect(await service.inspect("first")).toEqual(revoked);
+    expect(ipc.inspect).toHaveBeenCalledTimes(2);
+  });
+
+  it("retries a failed revoke before any new bind", async () => {
+    const { first, ipc, open } = fixture();
+    await first.service.discover(workspace);
+    ipc.revoke.mockRejectedValueOnce("unavailable").mockRejectedValueOnce("unavailable");
+    first.revoke();
+    const second = open(() => true);
+    expect(await second.service.discover(workspace)).toEqual({ ok: false, error: "unavailable" });
+    expect(ipc.bind).toHaveBeenCalledOnce();
+    expect((await second.service.discover(workspace)).ok).toBe(true);
+    expect(ipc.revoke.mock.calls).toEqual([["owner"], ["owner"], ["owner"]]);
+  });
+});

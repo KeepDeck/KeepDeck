@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   API_VERSION,
   MIN_COMPATIBLE_API_VERSION,
+  type GitOperations,
   type KeepDeckPlugin,
   type PluginContext,
   type PluginManifest,
@@ -16,6 +17,7 @@ import type { InstalledPlugin, PluginStatus } from "../model/installed";
 import type { PluginHostDeps } from "./deps";
 import { PluginHost } from "./host";
 import { speechTranscript, speechCapture } from "@keepdeck/plugin-api/testing";
+import { createGitOperations } from "../../app/plugins/gitOperations";
 
 const manifest = (
   id: string,
@@ -446,6 +448,62 @@ describe("PluginHost", () => {
 
     await host.activate("p");
     expect(host.getInstalled()).not.toBe(afterInstall);
+  });
+
+  it("binds Git to a committed activation only and revokes before deactivation", async () => {
+    const { deps } = fakeDeps();
+    const ref = { id: "ws", instance: "current" };
+    const roots = new Map([["ws", { instance: "current", cwd: "/repo", assignedAt: 1, teams: {} }]]);
+    const ipc = {
+      bind: vi.fn().mockResolvedValueOnce("first").mockResolvedValueOnce("second"),
+      revoke: vi.fn(async () => {}),
+      discover: vi.fn().mockResolvedValue({ scope: "a" }),
+      inspect: vi.fn(),
+    };
+    deps.gitOperations = createGitOperations(() => roots, ipc);
+    const host = new PluginHost(deps, createContributionRegistries());
+    const ports: GitOperations[] = [];
+    const revoked = { ok: false, error: "revoked" };
+    const id = "keepdeck.git";
+    const during: unknown[] = [];
+    const plugin: KeepDeckPlugin = {
+      async activate(ctx) {
+        const port = ctx.services.gitOperations;
+        if (!port) throw new Error("Missing Git service");
+        ports.push(port);
+        during.push(await port.discover(ref));
+        if (ports.length === 1) throw new Error("failed activation");
+      },
+      async deactivate() {
+        during.push(await ports[1].inspect("a"));
+      },
+    };
+    host.install({ manifest: manifest(id), load: async () => plugin }, "builtin");
+    await host.activate(id);
+    await host.activate(id);
+    expect(await ports[0].discover(ref)).toEqual(revoked);
+    expect(ipc.bind).not.toHaveBeenCalled();
+    expect((await ports[1].discover(ref)).ok).toBe(true);
+    await host.restart(id);
+    expect(during).toEqual([revoked, revoked, revoked, revoked]);
+    expect(await ports[1].discover(ref)).toEqual(revoked);
+    expect((await ports[2].discover(ref)).ok).toBe(true);
+    expect(ipc.revoke).toHaveBeenCalledExactlyOnceWith("first");
+    expect(ipc.discover.mock.calls.map(([owner]) => owner)).toEqual(["first", "second"]);
+    expect(ipc.inspect).not.toHaveBeenCalled();
+  });
+
+  it("keeps the private Git port out of another built-in and an external namesake", async () => {
+    const { deps } = fakeDeps();
+    deps.gitOperations = vi.fn();
+    const host = new PluginHost(deps, createContributionRegistries());
+    const seen: unknown[] = [];
+    const load = async () => ({ activate(ctx: PluginContext) { seen.push(ctx.services.gitOperations); } });
+    host.install({ manifest: manifest("keepdeck.files"), load }, "builtin");
+    host.install({ manifest: manifest("keepdeck.git"), load }, "external");
+    await host.activateAll();
+    expect(seen).toEqual([undefined, undefined]);
+    expect(deps.gitOperations).not.toHaveBeenCalled();
   });
 
   it("protects the required built-in through load, activation and use, while restart still cleans up", async () => {

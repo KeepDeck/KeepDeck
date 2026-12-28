@@ -43,7 +43,7 @@ interface HostEntry {
   activation?: symbol;
   /** Set while active — the cascade cleanup for this activation's context. */
   disposeAll: (() => void) | null;
-  revokeViews?: () => void;
+  revokeContext?: () => void;
   /** An activation is in flight (`load()`/`activate` awaited). Guards a
    * concurrent second `activate` from double-loading, and lets the commit
    * point detect a mid-flight disable. */
@@ -179,13 +179,15 @@ export class PluginHost {
     }
 
     // Built before load so a throwing loader still has a (no-op) cleanup.
-    const { ctx, revokeViews, disposeAll } = buildPluginContext(
+    const candidate = entry.source === "builtin" ? Symbol() : undefined;
+    const { ctx, revokeContext, disposeAll } = buildPluginContext(
       entry.manifest,
       entry.source,
       this.registries,
       this.deps,
+      () => candidate !== undefined && this.builtinActivation(id) === candidate,
     );
-    entry.revokeViews = revokeViews;
+    entry.revokeContext = revokeContext;
     let settledActivation!: () => void;
     entry.activating = new Promise((resolve) => { settledActivation = resolve; });
     try {
@@ -195,7 +197,7 @@ export class PluginHost {
         return;
       }
       await plugin.activate(ctx);
-      if (entry.revokeViews !== revokeViews || wasDisabledMidFlight(entry) || this.entries.get(id) !== entry) {
+      if (entry.revokeContext !== revokeContext || wasDisabledMidFlight(entry) || this.entries.get(id) !== entry) {
         // Disabled OR uninstalled while load()/activate were in flight —
         // committing would resurrect what the user just removed. Unwind the
         // fresh activation and leave the removal in force.
@@ -211,7 +213,7 @@ export class PluginHost {
         disposeAll();
       } else {
         entry.plugin = plugin;
-        if (entry.source === "builtin") entry.activation = Symbol();
+        entry.activation = candidate;
         entry.disposeAll = disposeAll;
         entry.status = { kind: "active" };
         this.notify();
@@ -272,7 +274,7 @@ export class PluginHost {
       await this.activate(id);
     } else {
       if (entry.status.kind === "active") await this.teardown(entry);
-      else this.revokeViews(entry);
+      else this.revokeContext(entry);
       if (this.entries.get(id) !== entry) return;
       entry.status = { kind: "disabled" };
       this.deps.onEnabledChanged?.(id, false);
@@ -308,7 +310,7 @@ export class PluginHost {
     if (!entry) return;
     this.entries.delete(id);
     if (entry.status.kind === "active") await this.teardown(entry);
-    else this.revokeViews(entry);
+    else this.revokeContext(entry);
   }
 
   /**
@@ -352,9 +354,9 @@ export class PluginHost {
     };
   };
 
-  private revokeViews(entry: HostEntry): void {
-    const revoke = entry.revokeViews;
-    delete entry.revokeViews;
+  private revokeContext(entry: HostEntry): void {
+    const revoke = entry.revokeContext;
+    delete entry.revokeContext;
     revoke?.();
   }
 
@@ -366,7 +368,7 @@ export class PluginHost {
     delete entry.activation;
     entry.plugin = null;
     entry.disposeAll = null;
-    this.revokeViews(entry);
+    this.revokeContext(entry);
     if (plugin?.deactivate) {
       try {
         await plugin.deactivate();

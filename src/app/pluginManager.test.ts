@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, expect, it, vi } from "vitest";
-import { API_VERSION, type PluginManifest } from "@keepdeck/plugin-api";
+import { API_VERSION, MIN_COMPATIBLE_API_VERSION, type PluginManifest } from "@keepdeck/plugin-api";
 import { connectPluginGuest } from "../../packages/plugin-guest/src/connect";
 import { createWorkspaceInstance } from "../domain/workspaceInstance";
 import { DEFAULT_SETTINGS } from "../domain/settings";
@@ -172,7 +172,7 @@ it("quarantines an incompatible package and rechecks consent when a supported bu
     { lease: vi.fn(), workspace: () => null, claimed: vi.fn() }, commands,
     async () => [{
       manifest: {
-        ...manifest, id: "dev.old", category: "cli", minApiVersion: API_VERSION - 1,
+        ...manifest, id: "dev.old", category: "cli", minApiVersion: MIN_COMPATIBLE_API_VERSION - 1,
         contributes: {
           agents: ["owner", "alias"].map((agent) => ({
             id: agent, label: agent, bin: "legacy",
@@ -194,7 +194,7 @@ it("quarantines an incompatible package and rechecks consent when a supported bu
   expect(detect).toHaveBeenCalledExactlyOnceWith([]);
   expect(manager.historyStores().storeId("alias")).toBe("alias");
   expect(grant).toHaveBeenCalledExactlyOnceWith(id, []);
-  next("old", { minApiVersion: API_VERSION - 1 });
+  next("old", { minApiVersion: MIN_COMPATIBLE_API_VERSION - 1 });
   await manager.rescanPlugins();
   expect(status()).toBe("failed");
   expect(close).toHaveBeenCalledOnce();

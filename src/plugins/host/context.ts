@@ -38,7 +38,8 @@ export function buildPluginContext(
   source: PluginSource,
   registries: ContributionRegistries,
   deps: PluginHostDeps,
-): { ctx: PluginContext; revokeViews(): void; disposeAll(): void } {
+  active?: () => boolean,
+): { ctx: PluginContext; revokeContext(): void; disposeAll(): void } {
   const pluginId = manifest.id;
   const log = deps.log(pluginId);
   const settingsPort = deps.settings(pluginId);
@@ -77,17 +78,18 @@ export function buildPluginContext(
     });
   }
 
-  // Stop accepting views before handing control to an async deactivate.
+  // Revoke authority and stop accepting views before async deactivate.
   // An old context can finish after a replacement has claimed the same id.
   let revoked = false;
-  function revokeViews(): void {
+  function revokeContext(): void {
     if (revoked) return;
     revoked = true;
+    git?.revoke();
     registries.views.removeAllFor(pluginId);
   }
 
   function disposeAll(): void {
-    revokeViews();
+    revokeContext();
     for (const run of [...disposers]) {
       disposers.delete(run);
       try {
@@ -104,10 +106,11 @@ export function buildPluginContext(
    * plugin gets neither, and its processes' bytes stay its own. The view is
    * made once per activation: one made per render would remount its hole. */
   const builtin = source === "builtin";
+  const git = builtin && pluginId === "keepdeck.git" && active ? deps.gitOperations?.(active) : undefined;
   const terminalView = builtin ? deps.terminalView(pluginId) : null;
 
-  function ofTier(services: PluginContext["services"]): PluginContext["services"] {
-    if (builtin) return services;
+  function ofTier({ gitOperations: _private, ...services }: PluginContext["services"]): PluginContext["services"] {
+    if (builtin) return git ? { ...services, gitOperations: git.service } : services;
     const { sessions } = services;
     return { ...services, sessions: { spawn: (opts, onEvent) => sessions.spawn(opts, onEvent) } };
   }
@@ -338,5 +341,5 @@ export function buildPluginContext(
     notify: deps.notifications(manifest, source),
   };
 
-  return { ctx, revokeViews, disposeAll };
+  return { ctx, revokeContext, disposeAll };
 }

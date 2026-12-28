@@ -3,6 +3,7 @@ import type {
   CommandInfo,
   CommandResult,
   Disposable,
+  GitOperations,
   PluginCommandSpec,
   PluginEvents,
   PluginHostFacts,
@@ -63,6 +64,8 @@ export interface PluginHostDeps {
    * plugin never declared; `source` picks the gate's TIER — a trusted
    * built-in warns on a violation, an untrusted external throws (enforce). */
   services(manifest: PluginManifest, source: PluginSource): PluginServices;
+  /** A separate host port, bound to one successful built-in activation. */
+  gitOperations?(active: () => boolean): { service: GitOperations; revoke(): void };
   /** The processes the host keeps on a plugin's behalf (`services.rpc`'s
    * children): stopped when the plugin goes away — deactivated, disabled,
    * uninstalled, or failed mid-activation. */

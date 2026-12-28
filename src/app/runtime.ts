@@ -231,6 +231,7 @@ export function createAppRuntime(
     },
     registry,
     builtins,
+    () => deckStore.workspaceRoots(),
   );
   /** How a pane reads, for anything that has to name one. Read per call — a
    * plugin can be installed or removed while the deck is up. */

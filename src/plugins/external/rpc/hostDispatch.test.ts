@@ -590,6 +590,14 @@ describe("file-open handlers over the RPC seam", () => {
   });
 });
 
+it("offers no private Git operations over external RPC", async () => {
+  const dispatch = createHostDispatch(fakePluginContext(), () => {});
+  for (const method of ["discover", "inspect"]) {
+    await expect(dispatch.call(`services.gitOperations.${method}`, [])).rejects.toThrow("unknown method");
+  }
+  dispatch.dispose();
+});
+
 describe("git diffs over the RPC seam", () => {
   const diff: GitDiff = { text: "@@ -1 +1 @@\n", truncated: true };
 
