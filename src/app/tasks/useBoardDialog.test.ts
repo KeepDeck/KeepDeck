@@ -1056,7 +1056,7 @@ describe("the board dialog over the feed", () => {
       const { intents } = everyTeam();
       act(() => dialog().toggleCompose());
       expect(dialog().composing).toBe(false);
-      expect(dialog().newTaskTeamPick?.sections[0]?.items.map((row) => row.value)).toEqual(["team-1", "team-2", "team-r", "none"]);
+      expect(dialog().newTaskTeamPick?.sections[0]?.items.map((row) => row.value)).toEqual(["team-1", "none", "team-2", "team-r"]);
       act(() => dialog().pickNewTaskTeam("team-2"));
       expect([dialog().composing, dialog().newTaskTeamPick, dialog().form?.title]).toEqual([true, null, "New task · web"]);
       act(() => dialog().changeDraft((now) => ({ ...now, title: "Ship it" })));

@@ -1797,24 +1797,65 @@ describe("TasksDialog", () => {
       expect(drawn).toEqual([["img", expect.stringMatching(/^\d+\/\d+$/), "palette__aside"]]);
     });
 
-    it("opens no form by an Enter before the answer; by one after it, the form with the text as its title and the keyboard in it", async () => {
-      await shown(shownAt(4, 27), boardRig({ search: () => Promise.resolve({ life: 4, version: 27, rev: 1, answer: { hits: [], more: false } }) }));
+    it("waits for search, then confirms the title in the palette for the selected team", async () => {
+      const { rig } = await shown(shownAt(4, 27), boardRig({
+        search: async () => ({ life: 4, version: 27, rev: 1, answer: { hits: [], more: false } }),
+        intent: async () => ({ kind: "not-sent" }),
+      }));
       await cmdK();
       typeInto(present(field(), "the field"), "A wallet");
       await enter();
-      expect([field() !== null, title()]).toEqual([true, null]);
+      expect([field()?.value, title()]).toEqual(["A wallet", null]);
       await act(() => new Promise((resolve) => setTimeout(resolve, SEARCH_DELAY_MS + 20)));
       expect(document.querySelector(".palette__note")?.textContent).toBe("No task matches “A wallet”");
       await enter();
-      expect([field(), title()?.value]).toEqual([null, "A wallet"]);
-      expect(document.activeElement).toBe(title());
-      // Put away, it is gone on with, whatever is typed.
+      expect([field()?.placeholder, field()?.value, title()]).toEqual(["Task title…", "A wallet", null]);
+      expect(document.activeElement).toBe(field());
+      typeInto(present(field(), "the title"), "A red wallet");
       escapeOn();
       await flush();
+      expect([field()?.placeholder, field()?.value]).toEqual(["Find a task or create one…", "A red wallet"]);
+      act(() => paletteOption("New task “A red wallet”…").click());
+      expect(rig.intents).toEqual([]);
+      await enter();
+      expect(rig.intents).toEqual([expect.objectContaining({
+        kind: "create", task: expect.objectContaining({ title: "A red wallet", teamId: "team-1" }),
+      })]);
+    });
+
+    it("picks a destination in All teams and uses that team's roster", async () => {
+      stageTeam = null;
+      const { rig } = await shown(shownAt(4, 27), boardRig({ intent: async () => ({ kind: "not-sent" }) }));
+      const submit = vi.spyOn(rig.access.doors, "intent");
       await cmdK();
-      act(() => paletteOption("Go on with the new task").click());
+      act(() => paletteOption("New task…").click());
+      expect(field()?.placeholder).toBe("Put the new task on…");
+      expect(document.querySelector(".palette__name")?.textContent).toBe("No team");
+      act(() => paletteOption("web").click());
+      typeInto(present(field(), "the title"), "Watch the build");
+      await enter();
+      expect(submit).toHaveBeenCalledWith(expect.anything(), expect.anything(), ["lead"],
+        expect.objectContaining({ kind: "create", task: expect.objectContaining({ title: "Watch the build", teamId: "team-2" }) }),
+        { life: 4, uid: null });
+    });
+
+    it("keeps a full draft with only a brief separate from the quick task", async () => {
+      const { rig } = await shown(shownAt(4, 27), boardRig({ intent: async () => ({ kind: "not-sent" }) }));
+      await press("+ Task");
+      const brief = () => present(document.querySelector<HTMLTextAreaElement>(`.tasks__compose textarea[aria-label="${FIELD_WORDS.brief}"]`), "brief");
+      typeInto(brief(), "Unfinished notes");
+      await cmdK();
+      act(() => paletteOption("New task…").click());
+      typeInto(present(field(), "the title"), "A separate task");
+      await enter();
+      expect(rig.intents).toEqual([expect.objectContaining({
+        kind: "create", task: expect.objectContaining({ title: "A separate task", body: "" }),
+      })]);
+      escapeOn();
       await flush();
-      expect(title()?.value).toBe("A wallet");
+      escapeOn();
+      await flush();
+      expect([field(), title()?.value, brief().value]).toEqual([null, "", "Unfinished notes"]);
     });
 
     it("comes up over the form and leaves it as it is, and does nothing under a window", async () => {

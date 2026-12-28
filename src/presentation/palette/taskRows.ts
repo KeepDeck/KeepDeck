@@ -83,7 +83,7 @@ export function inScope(task: TaskView, scope: Scope): boolean {
 export function destinationRows(ctx: PaletteContext): PageView {
   const { workspace, board, facts, frame: { page, text } } = ctx;
   if (page.kind !== "destination" || !workspace || !board || page.life !== ctx.life) return unavailable();
-  const current = workspace.id === facts.activeId ? facts.openTeamId : null;
+  const current = ctx.tracker ? ctx.tracker.stageTeam : workspace.id === facts.activeId ? facts.openTeamId : null;
   const pick = newTaskTeamPick(workspace.name, teamsOf(workspace), board, current);
   return {
     placeholder: pick.placeholder, crumbs: ["New task"], empty: pick.empty(text),
@@ -104,7 +104,7 @@ export function taskRows(ctx: PaletteContext, now: number): PageView {
   const belongs = (uid: string) => !scope || (board.tasks[uid] && inScope(board.tasks[uid], scope));
   const recent = ctx.recent.filter(belongs);
   const words = text.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  const view = tracker ? tracker(text, answer) : spotlightView({
+  const view = tracker ? tracker.viewOf(text, answer) : spotlightView({
     text, board, shown: teamsShown(teams, EVERY_TEAM, board.teams), teams, answer, listAnswer: null, openId: null, values: () => [], acts: [],
     query: NO_QUERY, labels: 0, people: [], writing: null,
     recent: words.length ? [] : !scope && recent.length ? recent : Object.keys(board.tasks).reverse().filter(belongs),
@@ -121,9 +121,10 @@ export function taskRows(ctx: PaletteContext, now: number): PageView {
         words.some((word) => label.toLowerCase().includes(word))) : null;
       return [{ ...row, pick, more, matchingLabels: labels?.join(" · ") }];
     }
-    if (!tracker && !ctx.startAt && mode === "Tasks" && row.pick.kind === "compose" && row.pick.parent === null) {
+    if (!ctx.startAt && mode === "Tasks" && row.pick.kind === "compose" && row.pick.parent === null) {
       const wsId = workspace.id;
-      const to = scope ?? (teams.length === 0 ? { wsId, teamId: NO_TEAM.id } : null);
+      const teamId = tracker?.choice.kind === "team" ? tracker.choice.id : teams.length === 0 ? NO_TEAM.id : null;
+      const to = scope ?? (teamId ? { wsId, teamId } : null);
       const title = row.pick.title;
       const pick = to ? step({ kind: "create", scope: to, life }, title) : step({ kind: "destination", wsId, life, title });
       return [{ ...row, pick, more: undefined, aside: to ? teamNameIn(teams, assignmentOf(to.teamId)) : undefined }];

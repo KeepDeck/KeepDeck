@@ -53,7 +53,8 @@ export function useWorkspacePalette({ navigation, tasks, recent, tracker, onClos
   const frame = session.current;
   const { mode, text, page, back } = frame;
   const scope = scopeOf(frame);
-  const workspace = visibleWorkspaces(facts.workspaces).find((ws) => ws.id === (scope?.wsId ?? facts.activeId));
+  const workspaceId = scope?.wsId ?? (mode === "Tasks" && tracker ? tracker.workspaceId : facts.activeId);
+  const workspace = visibleWorkspaces(facts.workspaces).find((ws) => ws.id === workspaceId);
   const ws = workspace?.id;
   const { feed } = tasks;
   const snapshot = useSyncExternalStore(feed.subscribe, () => ws ? feed.view(ws) : null);
@@ -91,7 +92,13 @@ export function useWorkspacePalette({ navigation, tasks, recent, tracker, onClos
   const listAnswer = useTaskSearch(tasks, ws ?? null, listQuery, board);
   const label = page.kind === "field" && page.field === "label" ? text : "";
   const measured = useMeasure(label, async (of) => ({ ...await tasks.doors.measureLabel(of), of }), !!label);
-  const ctx = { frame, facts, workspace, board, life, startAt, answer, recent, managed: tracker?.managed, tracker: tracker && ((text: string, hits: typeof answer) => tracker.viewOf(text, hits, listAnswer)) };
+  const ctx = {
+    frame, facts, workspace, board, life, startAt, answer, recent, managed: tracker?.managed,
+    tracker: tracker && {
+      choice: tracker.choice, stageTeam: tracker.stageTeam,
+      viewOf: (text: string, hits: typeof answer) => tracker.viewOf(text, hits, listAnswer),
+    },
+  };
   const view = paletteView(ctx, measured?.of === label ? measured : NO_LABEL_TYPED, now);
   const glances = useGlances(tasks, ws ?? null, board, null, teamsOf({ teams: roster }), now);
   const transition = (next: Session) => { set(next); say(null); };

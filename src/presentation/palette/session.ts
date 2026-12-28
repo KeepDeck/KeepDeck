@@ -86,6 +86,9 @@ export function previousFrame({ page, text, back }: Frame): Frame | null {
     return { ...back, page: { ...back.page, title: text } };
   }
   if (page.kind === "destination") return { ...back, text: page.title };
+  if (page.kind === "create" && (back.page.kind === "root" || back.page.kind === "tasks")) {
+    return { ...back, text };
+  }
   return back;
 }
 

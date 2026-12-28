@@ -323,7 +323,9 @@ describe("GoToWindow", () => {
     type("Fix [CI] today");
     key("Escape");
     expect([field()?.value, active()]).toEqual(["api", "api"]);
-    type("");
+    key("Enter", { metaKey: true });
+    expect(field()?.value).toBe("Fix [CI] today");
+    click("New task “Fix [CI] today”…");
     click("No team");
     expect(field()?.value).toBe("Fix [CI] today");
     expect(rig.intents).toEqual([]);
@@ -332,6 +334,25 @@ describe("GoToWindow", () => {
     expect(rig.intents).toEqual([expect.objectContaining({
       kind: "create", task: expect.objectContaining({ title: "Fix [CI] today", assignment: "none" }),
     })]);
+  });
+
+  it("keeps the agent as assignee and refuses to retry on a replacement board", async () => {
+    const rig = boardRig({ intent: async () => ({ kind: "not-sent" }) });
+    board(rig);
+    type("impl-1");
+    key("Enter", { metaKey: true });
+    click("New task…");
+    expect(field()?.placeholder).toBe("Task title…");
+    type("Check the roster");
+    key("Enter");
+    await act(async () => {});
+    expect(rig.intents).toEqual([expect.objectContaining({
+      kind: "create", task: expect.objectContaining({ teamId: "team-1", assignee: "impl-1" }),
+    })]);
+    act(() => rig.publish({ kind: "board", ws: "ws-1", life: 5, version: 1, stage: { kind: "ready", board: heldAt(4, 27).snapshot } }));
+    key("Enter");
+    await act(async () => {});
+    expect(rig.intents).toHaveLength(1);
   });
 
   it("preserves a parked title when a separate scoped search starts a different task", () => {
