@@ -262,7 +262,12 @@ pub async fn token(url: &str, credentials: &mut Credentials) -> Result<String, E
             .token_response
             .as_ref()
             .and_then(|token| token.scopes())
-            .map(|scopes| scopes.iter().map(ToString::to_string).collect::<Vec<_>>());
+            .map(|scopes| {
+                scopes
+                    .iter()
+                    .map(|scope| scope.to_string())
+                    .collect::<Vec<_>>()
+            });
         let access_scopes = actual.as_deref().unwrap_or(&refreshed.granted_scopes);
         if !crate::domain::consent::within_request(
             &credentials.stored.granted_scopes,
