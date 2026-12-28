@@ -19,7 +19,8 @@
 import { isJsonRecord } from "@keepdeck/plugin-api";
 import HighlightWorker from "./worker?worker&inline";
 import { isHighlightReply, type HighlightRequest } from "./protocol";
-import { highlightedDocument, indexSource, type HighlightedDocument } from "./packed";
+import { indexSource } from "./source";
+import { highlightedDocument, type HighlightedDocument } from "./packed";
 
 /** How long a tokenize may go unanswered. Far past any real document under
  * limits.ts — a whole cold file compiles in well under a second. */

@@ -1,3 +1,4 @@
+import { lineEnd } from "./source";
 import { isJsonRecord } from "@keepdeck/plugin-api";
 import type { LineTokens, ThemedTokenLike, Token } from "./tokens";
 
@@ -13,20 +14,6 @@ export interface PackedLines {
   rows: Uint32Array<ArrayBuffer>;
   runs: Uint32Array<ArrayBuffer>;
   palette: Style[];
-}
-
-/** Keep source boundaries on the reader's side. A bad worker range must
- * never substitute, drop or reorder source characters. */
-export function indexSource(text: string): Uint32Array {
-  const starts = [0];
-  for (let i = text.indexOf("\n"); i !== -1; i = text.indexOf("\n", i + 1)) {
-    starts.push(i + 1);
-  }
-  return Uint32Array.from(starts);
-}
-
-function lineEnd(text: string, lf: number): number {
-  return lf < text.length && text.charCodeAt(lf - 1) === 13 ? lf - 1 : lf;
 }
 
 function splitsPair(text: string, at: number): boolean {

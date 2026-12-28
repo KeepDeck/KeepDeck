@@ -198,6 +198,9 @@ importers:
 
   packages/ui-kit:
     dependencies:
+      '@keepdeck/code-kit':
+        specifier: workspace:*
+        version: link:../code-kit
       '@tanstack/react-virtual':
         specifier: ^3.14.10
         version: 3.14.10(react-dom@19.2.7(react@19.2.7))(react@19.2.7)

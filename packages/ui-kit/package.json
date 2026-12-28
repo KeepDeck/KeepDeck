@@ -6,6 +6,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./CodeView": "./src/CodeView.tsx",
     "./AgentGlyph": "./src/AgentGlyph.tsx",
     "./badges": "./src/badges.tsx",
     "./teamWords": "./src/teamWords.ts",
@@ -58,6 +59,7 @@
     "typescript": "~5.8.3"
   },
   "dependencies": {
+    "@keepdeck/code-kit": "workspace:*",
     "@tanstack/react-virtual": "^3.14.10",
     "react-markdown": "^10.1.0",
     "remark-gfm": "^4.0.1"

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { highlightedDocument, indexSource, isPackedLines, packThemed, RangeBuilder, readLine } from "./packed";
+import { indexSource } from "./source";
+import { highlightedDocument, isPackedLines, packThemed, RangeBuilder, readLine } from "./packed";
 
 describe("packed highlights", () => {
   it("transfers one multiline style without splitting CRLF or surrogate pairs", () => {

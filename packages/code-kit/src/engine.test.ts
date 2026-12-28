@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { tokenize, warm } from "./engine";
-import { indexSource, readLine } from "./packed";
+import { indexSource } from "./source";
+import { readLine } from "./packed";
 import { present } from "@keepdeck/plugin-api/testing";
 
 async function highlighted(text: string, lang: string) {

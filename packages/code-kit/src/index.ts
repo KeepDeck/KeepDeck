@@ -5,3 +5,4 @@ export { useHighlight, useHighlights } from "./useHighlight";
 export { useWarmHighlighter } from "./warm";
 export { TokenLine } from "./TokenLine";
 export type { LineTokens, Token } from "./tokens";
+export { sourceFile, type SourceFile } from "./source";
