@@ -51,7 +51,8 @@ export interface StatusDeclarationsPort {
 /** The slice of the session registry the channel needs: when processes
  * change, whether one is dead — and whether it can speak at all. */
 export interface SessionLivenessPort {
-  subscribe(listener: () => void): () => void;
+  paneOf(session: SessionId): string | null;
+  subscribe(listener: (paneId: string) => void): () => void;
   /** After replacing a conversation inside the same terminal. */
   onSessionBegan?(listener: (paneId: string) => void): () => void;
   state(paneId: string): { kind: PaneSessionState["kind"]; session?: SessionId | null };
@@ -263,36 +264,35 @@ export function createAgentStatusChannel(
   // plan armed to report. `started` promises that a turn, when one comes,
   // will report itself, and an agent that reports nothing would read
   // "Started" through every turn it ever ran.
-  let terminalsByPane = new Map<string, SessionId>();
-  function syncProcesses(rebound?: string): void {
-    const occupied = new Map<string, SessionId>();
-    // Metadata can exist before a published activity. Sweep the pane roster,
-    // not the activity snapshot, or a restarted pane inherits the old mode.
-    for (const workspace of deck.getSnapshot().workspaces) {
-      for (const { id, agentType } of workspace.panes) {
-        const { kind, session } = sessions.state(id);
-        const previous = terminalsByPane.get(id);
-        // A fast exit can be the first time we learn the terminal id.
-        if ((kind === "live" || kind === "exited") && session != null) occupied.set(id, session);
-        const released = previous !== undefined && previous !== occupied.get(id);
-        if (released) attribution.releaseTerminal(id, previous);
-        if (kind === "exited" || kind === "failed" || released) {
-          tracker.clear(id);
-        }
-        if (kind === "live" && declaring.has(agentType)) {
-          if (sessions.canReport(id)) tracker.started(id);
-          const root = session == null ? undefined : roots.get(session);
-          if (root && (!root.delivered || rebound === id)) {
-            root.delivered = true;
-            deliver(id, agentType, root.record);
-          }
-        }
-      }
+  const terminalsByPane = new Map<string, SessionId>();
+  function syncProcess(id: string, agentType: string | undefined, rebound = false): void {
+    const { kind, session } = sessions.state(id);
+    const previous = terminalsByPane.get(id);
+    // A fast exit can be the first time we learn the terminal id.
+    const current = (kind === "live" || kind === "exited") ? session : null;
+    if (current != null) terminalsByPane.set(id, current);
+    else terminalsByPane.delete(id);
+    const released = previous !== undefined && previous !== current;
+    if (released) attribution.releaseTerminal(id, previous);
+    if (kind === "exited" || kind === "failed" || released) tracker.clear(id);
+    if (kind !== "live" || !agentType || !declaring.has(agentType)) return;
+    if (sessions.canReport(id)) tracker.started(id);
+    const root = session == null ? undefined : roots.get(session);
+    if (root && (!root.delivered || rebound)) {
+      root.delivered = true;
+      deliver(id, agentType, root.record);
     }
-    terminalsByPane = occupied;
   }
-  const unsubscribeSessions = sessions.subscribe(() => syncProcesses());
-  const unsubscribeBegun = sessions.onSessionBegan?.(syncProcesses);
+
+  // Only initial registration and a changed set of agent contributions
+  // need the whole roster. Process and conversation signals name one pane.
+  function syncProcesses(): void {
+    for (const workspace of deck.getSnapshot().workspaces) {
+      for (const pane of workspace.panes) syncProcess(pane.id, pane.agentType);
+    }
+  }
+  const unsubscribeSessions = sessions.subscribe((id) => syncProcess(id, paneOf(id)?.agentType));
+  const unsubscribeBegun = sessions.onSessionBegan?.((id) => syncProcess(id, paneOf(id)?.agentType, true));
   syncProcesses();
 
   // PTY ids are unique per launch. Even a late fact from the same pane's
@@ -309,15 +309,14 @@ export function createAgentStatusChannel(
       if (state === "working" || state === "blocked") roots.set(fact.session, root);
       else roots.delete(fact.session);
     }
-    for (const workspace of deck.getSnapshot().workspaces) {
-      for (const { id, agentType } of workspace.panes) {
-        const process = sessions.state(id);
-        if (process.kind !== "live" || process.session !== fact.session) continue;
-        root.delivered = true;
-        deliver(id, agentType, record);
-        return;
-      }
-    }
+    const id = sessions.paneOf(fact.session);
+    if (id === null) return;
+    const process = sessions.state(id);
+    if (process.kind !== "live" || process.session !== fact.session) return;
+    const pane = paneOf(id);
+    if (!pane) return;
+    root.delivered = true;
+    deliver(id, pane.agentType, record);
   });
 
   // The user's own approval answer. Some CLIs report the prompt but not

@@ -147,7 +147,7 @@ export function createAgentStatusTracker(): AgentStatusTracker {
   let statuses: ReadonlyMap<string, PaneStatus> = new Map();
   // The mode each pane's agent last said, with when — the time stays here,
   // only the mode reaches the snapshot.
-  let modes: ReadonlyMap<string, PaneMode> = new Map();
+  const modes = new Map<string, PaneMode>();
   let snapshot: StatusSnapshot = { panes: new Map(), modes: new Map() };
   const listeners = new Set<() => void>();
   const rebuilt = new Set<(paneId: string) => void>();
@@ -184,18 +184,14 @@ export function createAgentStatusTracker(): AgentStatusTracker {
 
   /**
    * The ONE way this store moves: adopt the next state, project it, and
-   * notify — but only when the projection actually differs. Every mutator
+   * notify — but only when the projection actually differs. Every visible change
    * goes through here, because the visibility test is the step that is easy
    * to forget at a call site, and forgetting it either wakes every
    * subscriber for a change nobody can see (a bracket opening) or, worse,
    * hides one they can.
    */
-  function commit(
-    next: ReadonlyMap<string, PaneStatus>,
-    nextModes: ReadonlyMap<string, PaneMode> = modes,
-  ): void {
+  function commit(next: ReadonlyMap<string, PaneStatus>): void {
     statuses = next;
-    modes = nextModes;
     const panes = new Map<string, PaneActivity>();
     for (const [id, status] of statuses) panes.set(id, status.activity);
     const said = new Map<string, AgentPermissionMode>();
@@ -229,6 +225,10 @@ export function createAgentStatusTracker(): AgentStatusTracker {
       explain(paneId, before, edge, next, cause);
     }
     if (next === previous && mode === modeBefore) return;
+    // Only the private watermark moves on a repeat. Keep it so an
+    // older report cannot roll the mode back, without copying the fleet.
+    if (mode && mode !== modeBefore) modes.set(paneId, mode);
+    if (next === previous && mode?.mode === modeBefore?.mode) return;
     if (mode && mode.mode !== modeBefore?.mode) {
       log.info(
         "web:status",
@@ -242,7 +242,7 @@ export function createAgentStatusTracker(): AgentStatusTracker {
       else changed.delete(paneId);
       panes = changed;
     }
-    commit(panes, mode && mode !== modeBefore ? new Map(modes).set(paneId, mode) : modes);
+    commit(panes);
   }
 
   /**
@@ -443,9 +443,8 @@ export function createAgentStatusTracker(): AgentStatusTracker {
       if (!statuses.has(paneId) && !modes.has(paneId)) return;
       const next = new Map(statuses);
       next.delete(paneId);
-      const nextModes = new Map(modes);
-      nextModes.delete(paneId);
-      commit(next, nextModes);
+      modes.delete(paneId);
+      commit(next);
     },
 
     started(paneId, at = receivedNow()) {
@@ -473,9 +472,8 @@ export function createAgentStatusTracker(): AgentStatusTracker {
       else panes.delete(paneId);
       // The mode, as at a retire: what the old conversation's agent said of
       // itself is restated by the new one.
-      const nextModes = new Map(modes);
-      nextModes.delete(paneId);
-      commit(panes, nextModes);
+      modes.delete(paneId);
+      commit(panes);
     },
 
     getSnapshot() {

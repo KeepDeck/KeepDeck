@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { isJsonRecord, type AgentStatus } from "@keepdeck/plugin-api";
 import { onAgentStatus } from "../ipc/status";
 import type { BridgeReport } from "../ipc/bridgeReport";
+import type { TerminalFact } from "../ipc/generated/terminal/TerminalFact";
+import { deckState, teamedWorkspace } from "../domain/deck/reducer.testSupport";
 import { createAgentStatusChannel } from "./agentStatusChannel";
 import type { HookReplies } from "./mail/hookReply";
 import { createAgentStatusTracker } from "./agentStatusTracker";
@@ -49,7 +51,7 @@ describe("a compaction on its way to the role", () => {
       deck,
       { list: () => [{ entry: { id: "kimi", status } }], subscribe: () => () => {} },
       tracker,
-      { subscribe: () => () => {}, state: () => ({ kind: "live", session: 7 }), canReport: () => true },
+      { paneOf: () => "pane-1", subscribe: () => () => {}, state: () => ({ kind: "live", session: 7 }), canReport: () => true },
       createPaneAttribution({ workspaces: () => deck.getSnapshot().workspaces, reports: () => true, slot: () => ({ kind: "live", session: 7 }), swapSources: () => [] }),
       { subscribe: () => () => {} },
       undefined,
@@ -86,6 +88,27 @@ describe("a compaction on its way to the role", () => {
   });
 });
 
+it("reads only the named slot for process, conversation and terminal updates", () => {
+  vi.mocked(onAgentStatus).mockResolvedValue(() => {});
+  const deck = createDeckStore(deckState({ workspaces: [teamedWorkspace("ws-1", ["p", "q"])] }));
+  let changed!: (id: string) => void;
+  let began!: (id: string) => void;
+  let tell!: (fact: TerminalFact) => void;
+  const state = vi.fn((id: string) => ({ kind: "live" as const, session: id === "p" ? 7 : 8 }));
+  const channel = createAgentStatusChannel(deck, { list: () => [], subscribe: () => () => {} }, createAgentStatusTracker(), {
+    subscribe(fn) { changed = fn; return () => {}; },
+    onSessionBegan(fn) { began = fn; return () => {}; },
+    paneOf: (id) => id === 8 ? "q" : null, state, canReport: () => true,
+  }, createPaneAttribution({ workspaces: () => deck.getSnapshot().workspaces, reports: () => true, swapSources: () => [] }),
+  { subscribe: () => () => {} }, undefined, undefined, { subscribe(fn) { tell = fn; return () => {}; } });
+  state.mockClear();
+  changed("q");
+  began("q");
+  for (const session of [8, 77]) tell({ kind: "programStatus", session, state: "clear", app: null, id: null, reason: null, progress: null });
+  expect(state.mock.calls).toEqual([["q"], ["q"], ["q"]]);
+  channel.dispose();
+});
+
 describe("a failure belongs to one launch and conversation", () => {
   function launch() {
     let hear!: (report: BridgeReport) => void;
@@ -93,7 +116,7 @@ describe("a failure belongs to one launch and conversation", () => {
       hear = handler;
       return () => {};
     });
-    let sync!: () => void;
+    let sync!: (paneId: string) => void;
     let session = 7;
     let kind: "live" | "starting" | "exited" | "none" = "live";
     const answer = vi.fn<HookReplies["answer"]>();
@@ -122,13 +145,14 @@ describe("a failure belongs to one launch and conversation", () => {
       { list: () => [{ entry: { id: "test", status: reports } }], subscribe: () => () => {} }, tracker,
       {
         state: slot,
+        paneOf: (id) => id === session ? "p" : null,
         canReport: available,
         subscribe(fn) { sync = fn; return () => {}; },
       },
       attribution, { subscribe: () => () => {} }, answer);
     return {
       answer, available, attribution, actions: createDeckActions(deck),
-      move(next: typeof kind, id = session) { kind = next; session = id; sync(); },
+      move(next: typeof kind, id = session) { kind = next; session = id; sync("p"); },
       activity: () => tracker.getSnapshot().panes.get("p"),
       start: (terminalId = session) => hear({ paneId: "p", terminalId, payload: { agent: "test", event: "start" } }),
       fail: (terminalId?: number, source = "same") => hear({

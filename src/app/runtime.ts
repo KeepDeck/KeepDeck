@@ -909,6 +909,7 @@ export function createAppRuntime(
         statusTracker,
         {
           subscribe: subscribeSessions,
+          paneOf: paneOfSession,
           onSessionBegan,
           state: paneSessionState,
           canReport: paneReports,

@@ -93,7 +93,7 @@ async function setup(dialect = dialects[0], prompt = true) {
   let began: (paneId: string) => void = () => {};
   let key: Parameters<PaneKeyPort["subscribe"]>[0] = () => {};
   const channel = createAgentStatusChannel(deck, agents, tracker,
-    { state: () => ({ kind: live ? "live" : "exited", session: 9 }), subscribe: () => () => {}, canReport: () => true,
+    { paneOf: (id) => id === 9 ? "pane" : null, state: () => ({ kind: live ? "live" : "exited", session: 9 }), subscribe: () => () => {}, canReport: () => true,
       onSessionBegan(fn) { began = fn; return () => { began = () => {}; }; } },
     createPaneAttribution({ workspaces: () => deck.getSnapshot().workspaces, reports: () => true, swapSources: () => [] }),
     { subscribe(fn) { key = fn; return () => { key = () => {}; }; } }, replies.answer, () => released,

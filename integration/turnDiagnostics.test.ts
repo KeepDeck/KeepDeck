@@ -38,7 +38,7 @@ function pane(agent: keyof typeof adapters) {
   const tracker = createAgentStatusTracker();
   const channel = createAgentStatusChannel(deck,
     { list: () => [{ entry: { id: agent, status } }], subscribe: () => () => {} }, tracker,
-    { state: () => ({ kind: "live", session: 9 }), subscribe: () => () => {}, canReport: () => true },
+    { paneOf: (id) => id === 9 ? "p" : null, state: () => ({ kind: "live", session: 9 }), subscribe: () => () => {}, canReport: () => true },
     createPaneAttribution({ workspaces: () => deck.getSnapshot().workspaces, reports: () => true, swapSources: () => [] }),
     { subscribe: () => () => {} }, undefined, undefined,
     { subscribe(listener) { tell = listener; return () => {}; } });
