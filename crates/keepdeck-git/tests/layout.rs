@@ -106,3 +106,70 @@ fn aliases_and_unusual_path_bytes_keep_the_same_identity() {
     assert_eq!(head::git_dir(&alias).unwrap(), through_alias.private);
     assert!(repo::is_worktree_root(&alias));
 }
+
+#[cfg(unix)]
+#[test]
+fn replacing_a_folder_at_the_same_path_invalidates_a_read() {
+    use keepdeck_git::checkout::Checkout;
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().canonicalize().unwrap();
+    git(&dir, &["init", "-q", "-b", "main"]);
+    let sub = dir.join("search");
+    fs::create_dir(&sub).unwrap();
+    let root = Checkout::open(&dir).unwrap();
+    let held = Checkout::open(&sub).unwrap();
+    assert_eq!(held.selected(), sub);
+    assert_eq!(held.layout(), root.layout());
+    fs::rename(&sub, dir.join("old")).unwrap();
+    fs::create_dir(&sub).unwrap();
+    assert!(held.verify().is_err());
+    root.verify().unwrap();
+    fs::rename(dir.join(".git"), dir.join("former.git")).unwrap();
+    git(&dir, &["init", "-q", "-b", "main"]);
+    assert_eq!(&layout::discover(&dir).unwrap(), root.layout());
+    assert!(root.verify().is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn switching_a_symlink_or_nesting_another_repository_revokes_the_checkout() {
+    use keepdeck_git::checkout::Checkout;
+    use std::os::unix::fs::symlink;
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().canonicalize().unwrap();
+    git(&dir, &["init", "-q", "-b", "main"]);
+    let sub = dir.join("search");
+    let link = dir.join("current");
+    fs::create_dir(&sub).unwrap();
+    symlink(&sub, &link).unwrap();
+    let held = Checkout::open(&link).unwrap();
+    assert_eq!(held.selected(), sub);
+    fs::remove_file(&link).unwrap();
+    symlink(&dir, &link).unwrap();
+    assert!(held.verify().is_err());
+    let nested = Checkout::open(&sub).unwrap();
+    git(&sub, &["init", "-q", "-b", "topic"]);
+    assert!(nested.verify().is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_linked_checkout_tracks_its_private_directory_and_shared_repository() {
+    use keepdeck_git::checkout::Checkout;
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().canonicalize().unwrap();
+    git(&dir, &["init", "-q", "-b", "main"]);
+    git(&dir, &["commit", "-q", "--allow-empty", "-m", "root"]);
+    git(&dir, &["worktree", "add", "-q", "--detach", "copy"]);
+    git(&dir, &["worktree", "add", "-q", "--detach", "other"]);
+    let copy = dir.join("copy");
+    let held = Checkout::open(&copy).unwrap();
+    let other = Checkout::open(&dir.join("other")).unwrap();
+    assert_eq!(held.layout().common, other.layout().common);
+    assert_ne!(held.layout().private, other.layout().private);
+    fs::copy(dir.join("other/.git"), copy.join(".git")).unwrap();
+    assert!(held.verify().is_err());
+    other.verify().unwrap();
+    fs::rename(dir.join(".git"), dir.join("former.git")).unwrap();
+    assert!(other.verify().is_err());
+}
