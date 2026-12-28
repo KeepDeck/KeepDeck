@@ -216,7 +216,7 @@ export function useRowAnchoring<Row>({
       if (held !== scrollTop && !holdWalk?.(scrollTop, held)) {
         list.scrollTop = held;
         movedItself();
-        list.dispatchEvent(new Event("scroll"));
+        queueMicrotask(() => list.dispatchEvent(new Event("scroll")));
       }
       arm(list, holdKey, heldStart, heldIndex);
       return;
@@ -251,7 +251,7 @@ export function useRowAnchoring<Row>({
           // it CLEARS every measured height, the mounted rows report
           // none again (an observer speaks on a resize, a ref on a
           // mount), and each stays at the estimate — a gap under it.
-          list.dispatchEvent(new Event("scroll"));
+          queueMicrotask(() => list.dispatchEvent(new Event("scroll")));
         }
         // Seen anew: the row where it starts now, and the scroll as the
         // browser set it, which differs from the target when it clamped it.

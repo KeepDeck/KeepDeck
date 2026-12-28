@@ -1,3 +1,4 @@
+import { flushSync } from "react-dom";
 import { useCallback, useLayoutEffect, useRef, type RefObject } from "react";
 import {
   elementScroll,
@@ -144,6 +145,9 @@ export function useRowWindow<Row>({
     if (scrollRef.current) scrollRun.current = movedItselfTo(scrollRun.current, scrollRef.current.scrollTop);
   }, [scrollRef]);
   const virtualizer = useVirtualizer<HTMLElement, HTMLElement>({
+    // React can receive measurements from refs inside its own commit.
+    // Only the scroll listener below needs to force a synchronous render.
+    useFlushSync: false,
     count: rows.length,
     getScrollElement: () => scrollRef.current,
     estimateSize: (index) => (typeof estimate === "number" ? estimate : estimate(rows[index])),
@@ -154,7 +158,10 @@ export function useRowWindow<Row>({
         scrollRun.current = isScrolling
           ? scrolledTo(scrollRun.current, offset, performance.now(), count > 0 ? instance.getTotalSize() / count : 0)
           : null;
-        heard(offset, isScrolling);
+        // The browser can move the viewport by more than one whole window
+        // per frame. Waiting for the next render would expose a blank pane.
+        if (isScrolling) flushSync(() => heard(offset, true));
+        else heard(offset, false);
       }),
     getItemKey: useCallback((index: number) => keyOf(rows[index]), [rows, keyOf]),
     scrollPaddingStart: covered.current,
