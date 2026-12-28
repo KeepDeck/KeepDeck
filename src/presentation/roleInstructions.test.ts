@@ -52,8 +52,8 @@ describe("what a role is told", () => {
 
   it("explains board writes without asking agents for assignment versions", () => {
     const text = told("lead");
-    for (const command of ["task.update", "task.comment", "task.transfer"]) expect(text).toContain(command);
-    expect(text).toContain("take it with task.transfer to=<your teamId>");
+    for (const command of ["task.update", "task.comment", "task.transfer to=<your teamId>"]) expect(text).toContain(command);
+    expect(text).toContain("plan open tasks without a team");
     expect(told("impl")).not.toContain("plan open tasks without a team");
     expect(text).not.toMatch(/assignmentV/i);
   });
@@ -107,12 +107,13 @@ describe("the two forms", () => {
     const own = { charter: [], coreLines: 0 };
     const core = (assign: Section) => roleForms([assign], own).reminder;
     const manages = core({ kind: "assignWork", board: true });
-    expect(manages).toContain("Before each assignment, create or find its board task.");
-    expect(manages).toContain("Start every task mail body with the real task id");
+    const create = "Find or create the board task first.";
+    expect(manages).toContain(create);
+    expect(manages).toContain("Start each task message with its real ID");
     const asks = core({ kind: "assignWork", board: false });
-    expect(asks).toContain("Name the task's id in the assignment.");
-    expect(asks).toContain("ask whoever runs the board to add it first");
-    expect(asks).toContain("only when nobody runs the board, assign it without an id");
-    expect(asks).not.toContain("create or find its board task");
+    expect(asks).toContain("Start with the task ID.");
+    expect(asks).toContain("ask whoever manages the board to add the task");
+    expect(asks).toContain("Omit an unavailable ID only if nobody manages the board");
+    expect(asks).not.toContain(create);
   });
 });
