@@ -82,15 +82,17 @@ describe("useHighlights", () => {
 
   it("keeps an oversized side while visible and recomputes it after eviction", async () => {
     const large = "x".repeat(3000).concat("\n").repeat(100);
-    await render([large]);
+    await render([large, "a"]);
     const original = last()?.[0];
+    const small = last()?.[1];
     expect(original).toHaveLength(101);
     await render([large, "b"]);
     expect(last()?.[0]).toBe(original);
     await render(["b"]);
-    await render([large, "b"]);
+    await render([large, "a"]);
     expect(last()?.[0]).not.toBe(original);
     expect(last()?.[0]).toEqual(original);
+    expect(last()?.[1]).toBe(small);
   });
 
   it("never shows the previous texts' colors for new ones", async () => {

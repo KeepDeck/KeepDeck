@@ -36,8 +36,12 @@ function release(entry: Entry): void {
   readers--;
   entry.readers--;
   if (entry.readers === 0 && languages.get(entry.lang)?.get(entry.text) === entry) {
-    idle.add(entry);
-    idleUnits += weight(entry);
+    const units = weight(entry);
+    if (units > MAX_IDLE_UNITS) forget(entry);
+    else {
+      idle.add(entry);
+      idleUnits += units;
+    }
   }
   for (const oldest of idle) {
     if (readers > 0 && idleUnits <= MAX_IDLE_UNITS) break;
