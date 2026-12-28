@@ -365,7 +365,7 @@
   max-height: min(36vh, 300px);
   overflow-y: auto;
   border: 1px solid var(--kd-seam);
-  border-radius: 8px;
+  border-radius: var(--kd-radius-pop);
   color: var(--kd-text-2);
   font-size: var(--kd-font-small);
 }
