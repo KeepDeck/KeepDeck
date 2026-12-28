@@ -87,6 +87,7 @@ beforeEach(() => {
   lib.servers = [];
   lib.error = null;
   lib.listTrusted = true;
+  mcp.restart.mockReset();
   mcp.login.run.mockReset();
   mcp.login.status.mockReset();
   mcp.login.discard.mockClear();
@@ -139,6 +140,54 @@ describe("McpDialog", () => {
     expect(button("Restart")).toBeUndefined();
     act(() => present(buttonByTitle("New global server"), "new").click());
     expect(button("Restart")).toBeUndefined();
+  });
+
+  it.each(["success", "failure"])("keeps a restart and its %s across discarded edits", async (result) => {
+    lib.servers = [server("fs")];
+    render();
+    act(() => present(row("fs"), "server").click());
+    type(input("mcp-name"), "renamed");
+    let finish = () => {};
+    mcp.restart.mockImplementationOnce(() => new Promise((resolve, reject) => {
+      finish = () => result === "success" ? resolve(2) : reject(new Error("Cannot restart"));
+    }));
+    act(() => {
+      const restart = present(button("Restart"), "restart");
+      restart.click();
+      restart.click();
+    });
+    expect(mcp.restart).toHaveBeenCalledWith({ kind: "global" }, "fs");
+    await click("Discard changes");
+    expect(input("mcp-name").value).toBe("fs");
+    expect(present(button("Restart"), "restart").disabled).toBe(true);
+    await click("Restart");
+    expect(mcp.restart).toHaveBeenCalledTimes(1);
+    await act(async () => finish());
+    const outcome = mcpRestartText(result === "success"
+      ? { phase: "done", restarted: 2 }
+      : { phase: "failed", reason: "Cannot restart" });
+    expect(document.querySelector(".library__outcome")?.textContent).toBe(outcome);
+    expect(present(button("Restart"), "restart").disabled).toBe(false);
+    act(() => input("mcp-share-connection").click());
+    await click("Discard changes");
+    expect(document.querySelector(".library__outcome")?.textContent).toBe(outcome);
+  });
+
+  it("keeps late restart results separate for servers with the same name in different scopes", async () => {
+    lib.servers = [server("fs"), server("fs", { kind: "workspace", wsId: "ws-1" })];
+    render();
+    const [global, workspace] = document.querySelectorAll<HTMLButtonElement>(".library__item");
+    act(() => present(global, "global").click());
+    let finish = (_: number) => {};
+    mcp.restart.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    await click("Restart");
+    act(() => present(workspace, "workspace").click());
+    expect(document.querySelector(".library__outcome")?.textContent).toBe("");
+    mcp.restart.mockResolvedValueOnce(1);
+    await click("Restart");
+    expect(mcp.restart).toHaveBeenLastCalledWith({ kind: "workspace", wsId: "ws-1" }, "fs");
+    await act(async () => finish(3));
+    expect(document.querySelector(".library__outcome")?.textContent).toBe(mcpRestartText({ phase: "done", restarted: 1 }));
   });
 
   it("lists Global, the workspace and the Bundled tier, the tier without + New", () => {

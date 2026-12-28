@@ -87,15 +87,7 @@ export function McpDialog({ activeWs, onClose, canClose = true }: McpDialogProps
             busy={busy}
             onDelete={editor.requestDelete}
             onDiscard={editor.discardChanges}
-            headingActions={
-              selection.mode === "edit" && (
-                <McpRestart
-                  key={JSON.stringify([selection.scope, selection.name])}
-                  scope={selection.scope}
-                  name={selection.name}
-                />
-              )
-            }
+            headingActions={editor.restart && <McpRestart {...editor.restart} />}
           />
         )
       }

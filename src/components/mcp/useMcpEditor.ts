@@ -11,6 +11,7 @@
  */
 import { useMemo } from "react";
 import { useBundledMcp } from "../../app/mcp/useBundledMcp";
+import { useMcpRestart } from "../../app/mcp/useMcpRestart";
 import { useMcpLibrary } from "../../app/useMcpLibrary";
 import type { McpScope, McpServerDraft } from "../../domain/mcp";
 import { useLibraryEditor, type LibraryConfirm } from "../library/useLibraryEditor";
@@ -89,6 +90,7 @@ export function useMcpEditor({ activeWs, onClose, canClose }: McpEditorDeps) {
     [servers, bundled, activeIdentity],
   );
 
+  const restart = useMcpRestart(editor.selection?.mode === "edit" ? editor.selection : null);
   const { rows: _rows, ...machine } = editor;
-  return { ...machine, servers, groups, loginRequest };
+  return { ...machine, servers, groups, loginRequest, restart };
 }
