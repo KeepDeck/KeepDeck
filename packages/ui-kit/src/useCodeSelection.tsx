@@ -10,6 +10,7 @@ interface Options {
   before?: SourceFile;
   reveal: (side: Side, line: number) => void;
   firstLine: (side: Side) => number;
+  initialSide?: Side;
 }
 
 function position(cell: HTMLElement, x: number, y: number, source: SourceFile) {
@@ -30,22 +31,52 @@ function position(cell: HTMLElement, x: number, y: number, source: SourceFile) {
 
 /** Keep coordinates in one immutable side of the file, never in the
  * recycled DOM. Only a pointer hit needs a browser caret measurement. */
-export function useCodeSelection({ scrollRef, after, before, reveal, firstLine }: Options) {
+export function useCodeSelection({ scrollRef, after, before, reveal, firstLine, initialSide = "after" }: Options) {
   const [range, setRange] = useState<SourceSelection | null>(null);
+  const [active, setActive] = useState<Side>(initialSide);
+  const [missed, setMissed] = useState(false);
   const [query, setQuery] = useState<string | null>(null);
+  const pendingMatch = useRef<SourceSelection | null>(null);
   const findInput = useRef<HTMLInputElement>(null);
   const drag = useRef<(() => void) | null>(null);
   const selection = range && range.source === (range.side === "before" ? before : after) ? range : null;
-  const side = selection?.side ?? "after";
-  const source = selection?.source ?? after;
+  const side = active === "before" && before ? "before" : "after";
+  const source = side === "before" && before ? before : after;
 
   function find(value: string, backwards = false, initial = false) {
     setQuery(value);
     const from = !selection || initial ? 0 : backwards ? selection.anchor : selection.focus;
     const found = findText(source, value, from, backwards);
-    setRange(found ? { source, side, ...found } : null);
+    setMissed(!found);
+    pendingMatch.current = found ? { source, side, ...found } : null;
+    setRange(pendingMatch.current);
     if (found) reveal(side, rowFor(source, found.anchor));
   }
+
+  // The target may be many virtual windows away. Once mounted, the
+  // actual glyph position also accounts for tabs and wrapped fragments.
+  useLayoutEffect(() => {
+    const panel = scrollRef.current;
+    if (!panel || !selection || pendingMatch.current !== selection) return;
+    const mark = panel.querySelector(`[data-line][data-side="${side}"] mark`);
+    if (!mark) return;
+    pendingMatch.current = null;
+    const rect = mark.getClientRects()[0] ?? mark.getBoundingClientRect();
+    const box = panel.getBoundingClientRect();
+    const gutter = 64;
+    if (rect.left < box.left + gutter || rect.right > box.left + panel.clientWidth) {
+      panel.scrollLeft += rect.left - box.left - gutter - 16;
+    }
+    const bar = findInput.current?.parentElement;
+    if (bar) bar.style.transform = "";
+    const header = bar?.getBoundingClientRect().height ?? 0;
+    if (rect.top < box.top + header) {
+      panel.scrollTop += rect.top - box.top - header;
+      if (panel.scrollTop === 0 && bar) bar.style.transform = "translateY(" + (header + 20) + "px)";
+    } else if (rect.bottom > box.top + panel.clientHeight) {
+      panel.scrollTop += rect.bottom - box.top - panel.clientHeight;
+    }
+  });
 
   function closeFind() {
     setQuery(null);
@@ -56,7 +87,14 @@ export function useCodeSelection({ scrollRef, after, before, reveal, firstLine }
     if (query !== null) findInput.current?.focus({ preventScroll: true });
   }, [query]);
 
-  useLayoutEffect(() => () => drag.current?.(), [before, after]);
+  useLayoutEffect(() => {
+    setRange(null);
+    setActive(initialSide);
+    setQuery(null);
+    setMissed(false);
+    pendingMatch.current = null;
+    return () => drag.current?.();
+  }, [before, after, initialSide]);
 
   useLayoutEffect(() => {
     const panel = scrollRef.current;
@@ -68,14 +106,15 @@ export function useCodeSelection({ scrollRef, after, before, reveal, firstLine }
     }
     function keyDown(event: KeyboardEvent) {
       if (!panel || event.target !== panel || event.isComposing) return;
+      if (event.altKey || (event.metaKey && event.ctrlKey)) return;
       const command = event.metaKey || event.ctrlKey;
-      const key = event.key.toLowerCase();
-      if (command && key === "f") {
+      const key = event.code || "Key" + event.key.toUpperCase();
+      if (command && !event.shiftKey && key === "KeyF") {
         event.preventDefault();
         event.stopPropagation();
         setQuery(query ?? "");
         findInput.current?.select();
-      } else if (command && key === "a") {
+      } else if (command && !event.shiftKey && key === "KeyA") {
         event.preventDefault();
         setRange({ source, side, anchor: 0, focus: source.text.length });
       } else if (event.key === "Escape" && query !== null) {
@@ -84,7 +123,11 @@ export function useCodeSelection({ scrollRef, after, before, reveal, firstLine }
       } else if (event.shiftKey || selection) {
         const at = selection?.focus ?? source.starts[firstLine(side)];
         const page = Math.max(1, Math.floor(panel.clientHeight / 20) - 1);
-        const focus = moveCaret(source, at, event.key, page, command);
+        let focus = moveCaret(source, at, event.key, page, command);
+        if (!event.shiftKey && !command && selection && selection.anchor !== selection.focus) {
+          if (event.key === "ArrowLeft") focus = Math.min(selection.anchor, selection.focus);
+          if (event.key === "ArrowRight") focus = Math.max(selection.anchor, selection.focus);
+        }
         if (focus === null) return;
         event.preventDefault();
         const anchor = event.shiftKey ? selection?.anchor ?? at : focus;
@@ -112,6 +155,11 @@ export function useCodeSelection({ scrollRef, after, before, reveal, firstLine }
     panel.focus({ preventScroll: true });
     document.getSelection()?.removeAllRanges();
     drag.current?.();
+    if (side !== active && query !== null) {
+      setQuery(null);
+      setMissed(false);
+    }
+    setActive(side);
     const at = position(cell, event.clientX, event.clientY, source);
     if (event.detail >= 3) {
       const row = rowFor(source, at);
@@ -130,9 +178,13 @@ export function useCodeSelection({ scrollRef, after, before, reveal, firstLine }
       const rect = panel.getBoundingClientRect();
       const y = Math.max(rect.top + 1, Math.min(rect.bottom - 1, event.clientY));
       const x = Math.max(rect.left + 1, Math.min(rect.right - 1, event.clientX));
-      const target = document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-line][data-side]");
+      const hit = document.elementFromPoint(x, y);
+      const target = hit?.closest<HTMLElement>("[data-line][data-side]") ??
+        hit?.closest(".kd-code__number")?.parentElement?.querySelector<HTMLElement>(`[data-line][data-side="${side}"]`);
       if (target && panel.contains(target) && target.dataset.side === side) {
-        const focus = position(target, x, y, source);
+        const focus = hit?.closest(".kd-code__number")
+          ? source.starts[Number(target.dataset.line)]
+          : position(target, x, y, source);
         setRange({ source, side, anchor, focus });
       }
       if (event.clientY !== y || event.clientX !== x) {
@@ -167,12 +219,12 @@ export function useCodeSelection({ scrollRef, after, before, reveal, firstLine }
             event.stopPropagation();
             event.preventDefault();
           }} />
-        {query && !selection && <span role="status">No match</span>}
+        {query && missed && <span role="status">No match</span>}
         <button type="button" aria-label="Previous match" onClick={() => find(query, true)}>↑</button>
         <button type="button" aria-label="Next match" onClick={() => find(query)}>↓</button>
         <button type="button" aria-label="Close find" onClick={closeFind}>×</button>
       </div>
     </div>
   );
-  return { selection, onMouseDown, findBar };
+  return { selection, onMouseDown, findBar, side };
 }

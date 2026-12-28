@@ -116,6 +116,36 @@ describe("CodeView", () => {
     expect(copy()).toBe("found");
   });
 
+  it("matches physical shortcuts on non-Latin layouts and leaves system chords alone", async () => {
+    await show("abcde");
+    key("а", { metaKey: true, ctrlKey: true, code: "KeyF" });
+    expect(panel.querySelector("input")).toBeNull();
+    key("ф", { metaKey: true, code: "KeyA" });
+    expect(copy()).toBe("abcde");
+    key("ArrowLeft");
+    key("ArrowRight", { shiftKey: true });
+    expect(copy()).toBe("a");
+    key("а", { metaKey: true, code: "KeyF" });
+    expect(panel.querySelector("input")).not.toBeNull();
+  });
+
+  it("scrolls horizontally to a match even far beyond the visible columns", async () => {
+    await show("x".repeat(3000) + "needle");
+    Object.defineProperty(panel, "clientWidth", { value: 800 });
+    key("f", { metaKey: true });
+    const input = panel.querySelector("input");
+    if (!input) throw new Error("Missing search");
+    const original = Element.prototype.getBoundingClientRect;
+    Element.prototype.getBoundingClientRect = function () {
+      return this.tagName === "MARK" ? new DOMRect(20000, 0, 40, 20) : original.call(this);
+    };
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, "needle");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(panel.scrollLeft).toBeGreaterThan(19000);
+  });
+
   it("only mounts a viewport plus overscan and reuses the color request across 60k lines", async () => {
     const requests = installTokenWorker();
     const before = requests.length;
