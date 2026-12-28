@@ -33,6 +33,7 @@ pub mod layout;
 pub mod log;
 pub mod project;
 pub mod provenance;
+pub mod refs;
 pub mod repo;
 pub mod status;
 pub mod worktree;

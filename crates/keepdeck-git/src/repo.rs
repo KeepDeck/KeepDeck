@@ -171,17 +171,22 @@ pub fn branch_created_at(repo: &Path, branch: &str) -> Result<Option<String>, Gi
 /// or not a commit sits behind it, and exits 1, silently, when HEAD is
 /// detached.
 pub fn current_branch(repo: &Path) -> Result<Option<String>, GitError> {
+    current_branch_bytes(repo)?
+        .map(|name| String::from_utf8(name.into_vec())
+            .map_err(|_| GitError::InvalidInput("invalid UTF-8 in branch name".into())))
+        .transpose()
+}
+
+pub(crate) fn current_branch_bytes(repo: &Path) -> Result<Option<Box<[u8]>>, GitError> {
     // --short disambiguates a branch from a tag with the same name by
     // returning "heads/name". Only strip the branch namespace ourselves.
     match crate::cmd::run_git_capped_bytes(repo, ["symbolic-ref", "-q", "HEAD"], 64 * 1024) {
         Ok(out) => {
-            let name = std::str::from_utf8(&out.bytes)
-                .ok()
-                .and_then(|line| line.strip_suffix('\n'))
-                .and_then(|line| line.strip_prefix("refs/heads/"))
+            let name = out.bytes.strip_suffix(b"\n")
+                .and_then(|line| line.strip_prefix(b"refs/heads/"))
                 .filter(|name| !out.truncated && !name.is_empty())
                 .ok_or_else(|| GitError::InvalidInput("invalid HEAD reference".into()))?;
-            Ok(Some(name.to_owned()))
+            Ok(Some(name.into()))
         }
         Err(GitError::Command {
             status: Some(1), ..
@@ -232,21 +237,7 @@ pub fn list_branches(repo: &Path) -> Result<Vec<String>, GitError> {
 /// [`list_branches`] with the cap as a parameter — the cap's own tests need
 /// not create a thousand branches.
 pub fn list_branches_up_to(repo: &Path, cap: usize) -> Result<Vec<String>, GitError> {
-    let count = format!("--count={cap}");
-    let out = run_git(
-        repo,
-        [
-            "for-each-ref",
-            "refs/heads",
-            "--format=%(refname:short)",
-            count.as_str(),
-        ],
-    )?;
-    Ok(out
-        .lines()
-        .filter(|line| !line.is_empty())
-        .map(str::to_string)
-        .collect())
+    crate::refs::branches(repo, cap)
 }
 
 /// Whether `path` (relative to the repo) is ignored by the repository's

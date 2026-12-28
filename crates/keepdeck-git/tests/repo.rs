@@ -150,3 +150,38 @@ fn a_ref_is_created_where_none_is_and_never_moved_once_there() {
     assert_eq!(repo::resolve_commit(&dir, "refs/tags/kept").unwrap(), first);
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn the_reference_snapshot_distinguishes_same_named_tags_tracking_and_local_heads() {
+    for format in ["sha1", "sha256"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        git(dir, &["init", "-q", "-b", "main", &format!("--object-format={format}")]);
+        assert!(keepdeck_git::refs::read(dir).unwrap().is_empty());
+        git(dir, &["config", "user.email", "test@example.invalid"]);
+        git(dir, &["config", "user.name", "Ref test"]);
+        commit_readme(dir);
+        git(dir, &["remote", "add", "origin", "."]);
+        git(dir, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        git(dir, &["branch", "--set-upstream-to=origin/main", "main"]);
+        git(dir, &["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"]);
+        git(dir, &["tag", "-a", "main", "-m", "annotated"]);
+        git(dir, &["update-ref", "refs/private/hidden", "HEAD"]);
+        let refs = keepdeck_git::refs::read(dir).unwrap();
+        assert_eq!(refs.len(), 4);
+        assert_eq!(refs[0].name, b"refs/heads/main");
+        assert_eq!(refs[0].upstream.as_deref(), Some(&b"refs/remotes/origin/main"[..]));
+        assert_eq!(refs[1].name, b"refs/remotes/origin/HEAD");
+        assert_eq!(refs[1].symbolic.as_deref(), Some(&b"refs/remotes/origin/main"[..]));
+        assert_eq!(refs[2].name, b"refs/remotes/origin/main");
+        assert_eq!(refs[0].oid, refs[2].oid);
+        assert_eq!(refs[0].oid.len(), if format == "sha1" { 40 } else { 64 });
+        assert_eq!(refs[3].name, b"refs/tags/main");
+        assert_ne!(refs[3].oid, refs[0].oid);
+        assert_eq!(repo::list_branches(dir).unwrap(), vec!["main"]);
+        assert!(repo::list_branches_up_to(dir, 0).unwrap().is_empty());
+        git(dir, &["update-ref", "-d", "refs/remotes/origin/main"]);
+        let removed = keepdeck_git::refs::read(dir).unwrap();
+        assert_eq!(removed[0].upstream, refs[0].upstream);
+    }
+}
