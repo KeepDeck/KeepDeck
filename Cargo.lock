@@ -3071,6 +3071,7 @@ dependencies = [
  "keepdeck-fs",
  "keepdeck-fsm-runtime",
  "keepdeck-git",
+ "keepdeck-git-operations",
  "keepdeck-index",
  "keepdeck-lifecycle",
  "keepdeck-lifecycle-api",
@@ -3204,6 +3205,22 @@ dependencies = [
  "keepdeck-fs",
  "keepdeck-proc",
  "tempfile",
+]
+
+[[package]]
+name = "keepdeck-git-operations"
+version = "0.1.0"
+dependencies = [
+ "keepdeck-fsm",
+ "keepdeck-fsm-runtime",
+ "keepdeck-git",
+ "keepdeck-lifecycle-api",
+ "keepdeck-purity",
+ "serde",
+ "tempfile",
+ "tokio",
+ "ts-rs",
+ "uuid",
 ]
 
 [[package]]

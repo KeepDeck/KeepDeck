@@ -1,0 +1,176 @@
+use keepdeck_git_operations::domain::wire::{GitExtent, GitFailure, GitHead, GitTarget, GitTeam};
+use keepdeck_git_operations::domain::Roots;
+use keepdeck_git_operations::infrastructure::GitOperations;
+use keepdeck_lifecycle_api::{LiveDirectory, LiveRoots, LiveWorkspace, TeamId, WorkspaceId};
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::process::Command;
+use std::sync::{Arc, Mutex};
+
+fn git(dir: &Path, args: &[&str]) {
+    let output = Command::new("git")
+        .current_dir(dir)
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap())
+        .env("HOME", dir)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_TEMPLATE_DIR", "")
+        .args([
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+        ])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{args:?}: {:?}", output.stderr);
+}
+
+fn target() -> GitTarget {
+    GitTarget {
+        workspace: WorkspaceId("ws-1".into()),
+        instance: "first".into(),
+        assigned_at: 4,
+        team: None,
+    }
+}
+
+fn roots(dir: &Path) -> Roots {
+    let workspace = LiveWorkspace {
+        instance: "first".into(),
+        directory: LiveDirectory {
+            cwd: dir.to_str().unwrap().into(),
+            assigned_at: 4,
+            generation: 1,
+        },
+        teams: BTreeMap::new(),
+    };
+    Roots {
+        version: 1,
+        live: LiveRoots(BTreeMap::from([(target().workspace, workspace)])),
+    }
+}
+
+#[tokio::test]
+async fn an_existing_scope_observes_commits_but_never_follows_a_replacement_index() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    git(dir, &["init", "-q", "-b", "main"]);
+    let state = roots(dir);
+    let git_ops = GitOperations::start(move || state.clone());
+    let owner = git_ops.bind().unwrap();
+    let scope = git_ops.discover(owner.clone(), target(), 1).await.unwrap();
+    assert_eq!(
+        scope.head,
+        GitHead::Unborn {
+            branch: "main".into()
+        }
+    );
+    assert_eq!(scope.extent, GitExtent::Checkout);
+    git(dir, &["commit", "-q", "--allow-empty", "-m", "root"]);
+    git(dir, &["tag", "main"]);
+    let updated = git_ops
+        .inspect(owner.clone(), scope.scope.clone())
+        .await
+        .unwrap();
+    assert!(
+        matches!(updated.head, GitHead::Branch { ref branch, .. } if branch == "main"),
+        "{updated:?}"
+    );
+    std::fs::rename(dir.join(".git"), dir.join("old.git")).unwrap();
+    git(dir, &["init", "-q", "-b", "main"]);
+    assert_eq!(
+        git_ops.inspect(owner.clone(), scope.scope.clone()).await,
+        Err(GitFailure::Changed)
+    );
+    assert_eq!(
+        git_ops.inspect(owner, scope.scope).await,
+        Err(GitFailure::Revoked)
+    );
+}
+
+#[tokio::test]
+async fn a_team_has_its_own_detached_checkout_and_never_uses_a_workspace_fallback() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    git(dir, &["init", "-q", "-b", "main"]);
+    git(dir, &["commit", "-q", "--allow-empty", "-m", "root"]);
+    git(dir, &["worktree", "add", "-q", "--detach", "copy"]);
+    let folder = dir.join("copy/src");
+    std::fs::create_dir(&folder).unwrap();
+    let mut state = roots(dir);
+    let team = TeamId("team-a".into());
+    state
+        .live
+        .0
+        .get_mut(&target().workspace)
+        .unwrap()
+        .teams
+        .insert(
+            team.clone(),
+            LiveDirectory {
+                cwd: folder.to_str().unwrap().into(),
+                assigned_at: 5,
+                generation: 2,
+            },
+        );
+    let shared = Arc::new(Mutex::new(state));
+    let current = shared.clone();
+    let service = GitOperations::start(move || current.lock().unwrap().clone());
+    let owner = service.bind().unwrap();
+    let selection = GitTarget {
+        team: Some(GitTeam {
+            id: team,
+            assigned_at: 5,
+        }),
+        ..target()
+    };
+    let scope = service
+        .discover(owner.clone(), selection.clone(), 1)
+        .await
+        .unwrap();
+    assert_eq!(scope.extent, GitExtent::Folder);
+    assert!(scope.linked && matches!(scope.head, GitHead::Detached { .. }));
+    // Do not deliver a watch update. Admission must sample current facts.
+    {
+        let mut next = shared.lock().unwrap();
+        next.version += 1;
+        next.live
+            .0
+            .get_mut(&target().workspace)
+            .unwrap()
+            .teams
+            .clear();
+    }
+    assert_eq!(
+        service.inspect(owner.clone(), scope.scope).await,
+        Err(GitFailure::Revoked)
+    );
+    assert_eq!(
+        service.discover(owner, selection, 2).await,
+        Err(GitFailure::Revoked)
+    );
+}
+
+#[tokio::test]
+async fn delayed_revocation_cannot_displace_a_new_owner() {
+    let tmp = tempfile::tempdir().unwrap();
+    git(tmp.path(), &["init", "-q", "-b", "main"]);
+    let state = roots(tmp.path());
+    let service = GitOperations::start(move || state.clone());
+    let old = service.bind().unwrap();
+    let owner = service.bind().unwrap();
+    service.revoke(old.clone());
+    let scope = service.discover(owner.clone(), target(), 1).await.unwrap();
+    assert_eq!(
+        service.inspect(old, scope.scope.clone()).await,
+        Err(GitFailure::Revoked)
+    );
+    service.page_gone();
+    assert_eq!(
+        service.inspect(owner, scope.scope).await,
+        Err(GitFailure::Revoked)
+    );
+}

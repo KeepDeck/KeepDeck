@@ -1,0 +1,19 @@
+[package]
+name = "keepdeck-git-operations"
+version = "0.1.0"
+edition = "2021"
+description = "Keep Git operations bound to the selected live workspace or team directory."
+
+[dependencies]
+keepdeck-fsm = { path = "../../keepdeck-fsm" }
+keepdeck-fsm-runtime = { path = "../../keepdeck-fsm-runtime" }
+keepdeck-git = { path = "../../keepdeck-git" }
+keepdeck-lifecycle-api = { path = "../../lifecycle/api" }
+serde = { version = "1", features = ["derive"] }
+ts-rs = "12"
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+keepdeck-purity = { path = "../../keepdeck-purity" }
+tempfile = "3"
+tokio = { version = "1", features = ["macros", "rt"] }
