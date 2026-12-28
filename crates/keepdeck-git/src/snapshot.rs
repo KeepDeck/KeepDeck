@@ -105,43 +105,38 @@ fn observe(
     })
 }
 
-// A rename's old name is an index fact. If it has reappeared in the
-// worktree, Git lists it separately. Never dereference a symlink target.
+// A zero worktree mode leaves only the index change in this entry. After
+// rm --cached a visible file at that path has its own untracked entry.
 fn hash_worktree(
     dir: &File,
     entry: &StatusEntry,
     hash: &mut impl Hasher,
 ) -> Result<(), SnapshotError> {
-    let path = Path::new(OsStr::from_bytes(&entry.path));
-    let stat = match stat_beneath(dir, path) {
-        Ok(stat) => Some(stat),
-        Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
-            let absent = match &entry.kind {
-                StatusKind::Untracked => false,
-                StatusKind::Ordinary(pair) | StatusKind::RenameOrCopy { tracked: pair, .. } => {
-                    pair.worktree_mode == 0
-                }
-                StatusKind::Unmerged(conflict) => conflict.worktree_mode == 0,
-            };
-            if !absent {
-                return Err(Changed);
-            }
-            None
+    let absent = match &entry.kind {
+        StatusKind::Untracked => false,
+        StatusKind::Ordinary(pair) | StatusKind::RenameOrCopy { tracked: pair, .. } => {
+            pair.worktree_mode == 0
         }
-        Err(_) => return Err(Unavailable),
+        StatusKind::Unmerged(conflict) => conflict.worktree_mode == 0,
     };
-    stat.map(|s| {
-        (
-            std::mem::discriminant(&s.kind),
-            s.dev,
-            s.ino,
-            s.len,
-            s.runnable,
-            s.modified,
-            s.changed,
-        )
-    })
-    .hash(hash);
+    if absent {
+        return Ok(());
+    }
+    let path = Path::new(OsStr::from_bytes(&entry.path));
+    let stat = stat_beneath(dir, path).map_err(|error| match error.kind() {
+        ErrorKind::NotFound | ErrorKind::NotADirectory => Changed,
+        _ => Unavailable,
+    })?;
+    (
+        std::mem::discriminant(&stat.kind),
+        stat.dev,
+        stat.ino,
+        stat.len,
+        stat.runnable,
+        stat.modified,
+        stat.changed,
+    )
+        .hash(hash);
     Ok(())
 }
 

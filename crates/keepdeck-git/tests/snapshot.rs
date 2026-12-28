@@ -100,6 +100,47 @@ fn updates_mm_on_another_edit_a_new_index_blob_and_replacement() {
 }
 
 #[test]
+fn cached_removal_ignores_hidden_edits_but_tracks_the_visible_path_again() {
+    let dir = committed();
+    let repo = dir.path();
+    let checkout = Checkout::open(repo).unwrap();
+    let file = repo.join("app/file");
+    let exclude = repo.join(".git/info/exclude");
+    fs::create_dir_all(repo.join(".git/info")).unwrap();
+    fs::write(&exclude, "/app/file\n").unwrap();
+    git(repo, &["rm", "--cached", "--", "app/file"]);
+
+    let removed = read(&checkout, true).unwrap();
+    assert_eq!(removed.status.entries.len(), 1);
+    let deletion = &removed.status.entries[0];
+    assert_eq!((deletion.staged, deletion.unstaged), ('D', '.'));
+    fs::write(&file, "ignored edit\n").unwrap();
+    assert_eq!(read(&checkout, true).unwrap(), removed);
+    fs::remove_file(&file).unwrap();
+    assert_eq!(read(&checkout, true).unwrap(), removed);
+
+    fs::write(&exclude, "").unwrap();
+    fs::write(&file, "visible\n").unwrap();
+    let visible = read(&checkout, true).unwrap();
+    assert_ne!(visible.version, removed.version);
+    assert_eq!(visible.status.entries.len(), 2);
+    assert!(visible
+        .status
+        .entries
+        .iter()
+        .any(|e| { e.path == deletion.path && matches!(e.kind, StatusKind::Untracked) }));
+    fs::write(&file, "visible again\n").unwrap();
+    let edited = read(&checkout, true).unwrap();
+    assert_eq!(edited.status, visible.status);
+    assert_ne!(edited.version, visible.version);
+
+    git(repo, &["restore", "--staged", "--", "app/file"]);
+    let restored = read(&checkout, true).unwrap();
+    assert_ne!(restored.version, edited.version);
+    assert_eq!(restored.status.entries[0].unstaged, 'M');
+}
+
+#[test]
 fn a_subdirectory_limits_even_requested_shared_data_and_tracks_untracked_files() {
     let dir = committed();
     let repo = dir.path();
