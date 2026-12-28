@@ -6,6 +6,7 @@ use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use keepdeck_git::status::StatusKind;
 use keepdeck_git::{blob, diff, status};
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -80,7 +81,7 @@ fn sees_staged_unstaged_untracked_and_renames() {
     let by_path = |p: &str| {
         st.entries
             .iter()
-            .find(|e| e.path == p)
+            .find(|e| e.path.as_ref() == p.as_bytes())
             .unwrap_or_else(|| panic!("entry for {p} in {:?}", st.entries))
     };
 
@@ -89,10 +90,10 @@ fn sees_staged_unstaged_untracked_and_renames() {
 
     let staged = by_path("staged.txt");
     assert_eq!(staged.staged, 'A');
-    assert!(!staged.untracked);
+    assert!(matches!(staged.kind, StatusKind::Ordinary(_)));
 
     let scratch = by_path("scratch.txt");
-    assert!(scratch.untracked);
+    assert!(matches!(scratch.kind, StatusKind::Untracked));
 
     // Commit, then a staged rename carries the old path.
     git(&repo, &["add", "."]);
@@ -102,10 +103,10 @@ fn sees_staged_unstaged_untracked_and_renames() {
     let renamed = st
         .entries
         .iter()
-        .find(|e| e.path == "renamed.txt")
+        .find(|e| e.path.as_ref() == b"renamed.txt")
         .expect("renamed entry");
     assert_eq!(renamed.staged, 'R');
-    assert_eq!(renamed.orig_path.as_deref(), Some("staged.txt"));
+    assert_eq!(renamed.orig_path.as_deref(), Some(b"staged.txt".as_slice()));
 
     fs::remove_dir_all(&repo).ok();
 }
@@ -128,9 +129,13 @@ fn subfolder_paths_round_trip_from_status_and_history_to_the_same_file() {
     fs::write(app.join("new.txt"), "new\n").unwrap();
 
     let status = status::status(&app).unwrap();
-    let paths: Vec<_> = status.entries.iter().map(|e| e.path.as_str()).collect();
+    let paths: Vec<_> = status
+        .entries
+        .iter()
+        .map(|e| std::str::from_utf8(&e.path).unwrap())
+        .collect();
     assert_eq!(paths, ["app/x.txt", "x.txt", "new.txt"]);
-    let file = &status.entries[1].path;
+    let file = paths[1];
     let patch = diff::diff_file(&app, file, false, None).unwrap();
     assert!(patch.text.contains("+working"), "{}", patch.text);
     assert_eq!(
@@ -160,9 +165,9 @@ fn subfolder_paths_round_trip_from_status_and_history_to_the_same_file() {
     let moved = status
         .entries
         .iter()
-        .find(|e| e.path == "moved.txt")
+        .find(|e| e.path.as_ref() == b"moved.txt")
         .unwrap();
-    assert_eq!(moved.orig_path.as_deref(), Some("x.txt"));
+    assert_eq!(moved.orig_path.as_deref(), Some(b"x.txt".as_slice()));
     let files = diff::changed_files(&app, "HEAD", None).unwrap();
     assert_eq!(
         files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(),
@@ -187,19 +192,29 @@ fn untracked_directories_expand_to_their_files() {
     fs::create_dir_all(repo.join("empty")).unwrap();
 
     let st = status::status(&repo).expect("status");
-    let paths: Vec<&str> = st.entries.iter().map(|e| e.path.as_str()).collect();
+    let paths: Vec<&str> = st
+        .entries
+        .iter()
+        .map(|e| std::str::from_utf8(&e.path).unwrap())
+        .collect();
 
     assert!(paths.contains(&"pkg/README.md"), "files inside: {paths:?}");
-    assert!(paths.contains(&"pkg/src/lib.rs"), "nested files too: {paths:?}");
     assert!(
-        st.entries.iter().all(|e| !e.path.ends_with('/')),
+        paths.contains(&"pkg/src/lib.rs"),
+        "nested files too: {paths:?}"
+    );
+    assert!(
+        st.entries.iter().all(|e| !e.path.ends_with(b"/")),
         "no collapsed directory entries: {paths:?}"
     );
     assert!(
         !paths.iter().any(|p| p.starts_with("empty")),
         "an empty dir produces nothing: {paths:?}"
     );
-    assert!(st.entries.iter().all(|e| e.untracked));
+    assert!(st
+        .entries
+        .iter()
+        .all(|e| matches!(e.kind, StatusKind::Untracked)));
 
     fs::remove_dir_all(&repo).ok();
 }
@@ -222,7 +237,11 @@ fn reports_ahead_behind_against_an_upstream() {
     );
     git(&repo, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
     let branch = status::status(&repo).unwrap().branch.expect("on a branch");
-    git(&repo, &["config", &format!("branch.{branch}.remote"), "origin"]);
+    let branch = std::str::from_utf8(&branch).unwrap();
+    git(
+        &repo,
+        &["config", &format!("branch.{branch}.remote"), "origin"],
+    );
     git(
         &repo,
         &[
@@ -236,9 +255,14 @@ fn reports_ahead_behind_against_an_upstream() {
     git(&repo, &["commit", "-q", "-m", "ahead"]);
 
     let st = status::status(&repo).expect("status");
-    assert_eq!(st.upstream.as_deref(), Some("origin/main"));
+    assert_eq!(st.upstream.as_deref(), Some(b"origin/main".as_slice()));
     assert_eq!(st.ahead, Some(1));
     assert_eq!(st.behind, Some(0));
+
+    git(&repo, &["update-ref", "-d", "refs/remotes/origin/main"]);
+    let gone = status::status(&repo).unwrap();
+    assert_eq!(gone.upstream, st.upstream);
+    assert_eq!((gone.ahead, gone.behind), (None, None));
 
     fs::remove_dir_all(&repo).ok();
 }
@@ -255,7 +279,7 @@ fn status_takes_no_index_lock() {
     fs::write(gitdir.join("index.lock"), "").unwrap();
 
     let st = status::status(&repo).expect("status must not need index.lock");
-    assert!(st.entries.iter().any(|e| e.path == "README.md"));
+    assert!(st.entries.iter().any(|e| e.path.as_ref() == b"README.md"));
 
     fs::remove_dir_all(&repo).ok();
 }
@@ -305,4 +329,124 @@ fn diffs_worktree_and_staged_changes() {
     assert!(unstaged.text.is_empty(), "everything staged → no worktree diff");
 
     fs::remove_dir_all(&repo).ok();
+}
+
+#[test]
+fn distinguishes_a_literal_detached_branch_from_detached_head() {
+    let repo = init_repo();
+    git(&repo, &["checkout", "-qb", "(detached)"]);
+    let branch = status::status(&repo).unwrap();
+    assert_eq!(branch.branch.as_deref(), Some(b"(detached)".as_slice()));
+    assert!(!branch.detached);
+    git(&repo, &["checkout", "-q", "--detach"]);
+    let detached = status::status(&repo).unwrap();
+    assert_eq!(detached.branch, None);
+    assert!(detached.detached);
+    assert_eq!(branch.oid, detached.oid);
+    fs::remove_dir_all(&repo).unwrap();
+}
+
+#[test]
+fn a_sha256_rename_keeps_index_and_worktree_changes_even_when_renames_are_disabled() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path();
+    git(
+        repo,
+        &["init", "-q", "--object-format=sha256", "-b", "main"],
+    );
+    git(repo, &["config", "status.renames", "false"]);
+    git(repo, &["config", "user.email", "test@keepdeck.ai"]);
+    git(repo, &["config", "user.name", "KeepDeck Test"]);
+    fs::write(repo.join("old"), "initial\n").unwrap();
+    git(repo, &["add", "old"]);
+    git(repo, &["commit", "-qm", "root"]);
+    git(repo, &["mv", "old", "new"]);
+    fs::write(repo.join("new"), "edited after mv\n").unwrap();
+    let st = status::status(repo).unwrap();
+    assert_eq!(st.oid.unwrap().len(), 64);
+    assert_eq!(st.entries.len(), 1);
+    let e = &st.entries[0];
+    assert_eq!((e.staged, e.unstaged), ('R', 'M'));
+    assert_eq!(e.path.as_ref(), b"new");
+    assert_eq!(e.orig_path.as_deref(), Some(b"old".as_slice()));
+    let StatusKind::RenameOrCopy {
+        tracked,
+        code: 'R',
+        score: 100,
+    } = &e.kind
+    else {
+        panic!("{e:?}");
+    };
+    assert_eq!(tracked.head.oid.len(), 64);
+    assert_eq!(tracked.head, tracked.index);
+    assert_eq!(tracked.worktree_mode, 0o100644);
+}
+
+#[cfg(unix)]
+#[test]
+fn preserves_distinct_non_utf8_index_names_inside_a_subfolder() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    git(dir.path(), &["init", "-q", "-b", "main"]);
+    let sub = dir.path().join("sub\n");
+    fs::create_dir(&sub).unwrap();
+    // APFS rejects these names on disk. They can still arrive in the index.
+    let hash = Command::new("git")
+        .current_dir(dir.path())
+        .args(["hash-object", "-w", "--stdin"])
+        .output()
+        .unwrap();
+    assert!(hash.status.success());
+    let oid = std::str::from_utf8(&hash.stdout).unwrap().trim();
+    let names = [b" \t\n\xfe ".as_slice(), b" \t\n\xff ".as_slice()];
+    for name in names {
+        let added = Command::new("git")
+            .current_dir(dir.path())
+            .args(["update-index", "--add", "--cacheinfo", "100644", oid])
+            .arg(Path::new("sub\n").join(OsStr::from_bytes(name)))
+            .status()
+            .unwrap();
+        assert!(added.success());
+    }
+    fs::write(dir.path().join("outside"), "other").unwrap();
+    let st = status::status(&sub).unwrap();
+    assert_eq!(st.oid, None);
+    let paths: Vec<_> = st.entries.iter().map(|e| e.path.as_ref()).collect();
+    assert_eq!(paths, names);
+}
+
+#[test]
+fn records_a_nested_repository_as_one_untracked_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    git(dir.path(), &["init", "-q", "-b", "main"]);
+    git(dir.path(), &["init", "-q", "-b", "nested", "child"]);
+    let st = status::status(dir.path()).unwrap();
+    assert_eq!(st.entries.len(), 1);
+    assert_eq!(st.entries[0].path.as_ref(), b"child/");
+    assert_eq!(st.entries[0].kind, StatusKind::Untracked);
+}
+
+#[test]
+fn moves_across_a_subfolder_boundary_expose_only_the_selected_side() {
+    let repo = init_repo();
+    let sub = repo.join("app");
+    fs::create_dir(&sub).unwrap();
+    fs::write(sub.join("out"), "leaving\n").unwrap();
+    git(&repo, &["add", "app/out"]);
+    git(&repo, &["commit", "-qm", "start"]);
+    git(&repo, &["mv", "app/out", "away"]);
+    git(&repo, &["mv", "README.md", "app/in"]);
+    let st = status::status(&sub).unwrap();
+    let entries: Vec<_> = st
+        .entries
+        .iter()
+        .map(|e| (e.path.as_ref(), e.staged, e.orig_path.as_deref()))
+        .collect();
+    assert_eq!(
+        entries,
+        [(b"in".as_slice(), 'A', None), (b"out".as_slice(), 'D', None)]
+    );
+    fs::remove_dir_all(&repo).unwrap();
 }

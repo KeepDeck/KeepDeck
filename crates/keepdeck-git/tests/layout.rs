@@ -181,7 +181,7 @@ fn the_callers_environment_cannot_redirect_checkout_or_index() {
         let path = Path::new(&selected);
         assert_eq!(layout::discover(path).unwrap().root, path);
         let status = keepdeck_git::status::status(path).unwrap();
-        assert_eq!(status.branch.as_deref(), Some("selected"));
+        assert_eq!(status.branch.as_deref(), Some(b"selected".as_slice()));
         assert_eq!(status.entries.len(), 1);
         assert_eq!(status.entries[0].staged, 'A');
         return;

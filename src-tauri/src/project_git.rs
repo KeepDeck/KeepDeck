@@ -74,8 +74,7 @@ pub struct ProjectGitChange {
     pub path: String,
 }
 
-/// A working tree's status, as reported to the plugin. Mirrors
-/// `keepdeck_git::RepoStatus` 1:1 — the crate type stays serde-free.
+/// The string-only status exposed by the project Git bridge.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GitStatus {
@@ -101,28 +100,37 @@ pub struct GitStatusEntry {
     pub conflicted: bool,
 }
 
-impl From<keepdeck_git::RepoStatus> for GitStatus {
-    fn from(st: keepdeck_git::RepoStatus) -> Self {
-        GitStatus {
-            branch: st.branch,
-            detached: st.detached,
-            oid: st.oid,
-            upstream: st.upstream,
-            ahead: st.ahead,
-            behind: st.behind,
-            entries: st
-                .entries
-                .into_iter()
-                .map(|e| GitStatusEntry {
-                    path: e.path,
-                    orig_path: e.orig_path,
+impl TryFrom<keepdeck_git::RepoStatus> for GitStatus {
+    type Error = String;
+
+    fn try_from(st: keepdeck_git::RepoStatus) -> Result<Self, Self::Error> {
+        // Lossy conversion could turn two different files into one action target.
+        fn name(raw: Box<[u8]>) -> Result<String, String> {
+            String::from_utf8(raw.into_vec()).map_err(|_| "invalid UTF-8 in Git status".to_owned())
+        }
+        let entries = st
+            .entries
+            .into_iter()
+            .map(|e| {
+                Ok(GitStatusEntry {
+                    path: name(e.path)?,
+                    orig_path: e.orig_path.map(name).transpose()?,
                     staged: e.staged,
                     unstaged: e.unstaged,
-                    untracked: e.untracked,
-                    conflicted: e.conflicted,
+                    untracked: matches!(e.kind, status::StatusKind::Untracked),
+                    conflicted: matches!(e.kind, status::StatusKind::Unmerged(_)),
                 })
-                .collect(),
-        }
+            })
+            .collect::<Result<_, String>>()?;
+        Ok(GitStatus {
+            branch: st.branch.map(name).transpose()?,
+            detached: st.detached,
+            oid: st.oid,
+            upstream: st.upstream.map(name).transpose()?,
+            ahead: st.ahead,
+            behind: st.behind,
+            entries,
+        })
     }
 }
 
@@ -137,7 +145,7 @@ pub fn project_git_status(
     everywhere: bool,
 ) -> Result<GitStatus, String> {
     let repo = resolve_within(&path, &roots, everywhere)?;
-    status::status(&repo).map(GitStatus::from).map_err(|e| e.to_string())
+    GitStatus::try_from(status::status(&repo).map_err(|e| e.to_string())?)
 }
 
 /// What one diff asks for, apart from where the repo is: the file and its
