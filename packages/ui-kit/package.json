@@ -33,6 +33,7 @@
     "./paths": "./src/paths.ts",
     "./rootSelection": "./src/rootSelection.ts",
     "./Markdown": "./src/Markdown.tsx",
+    "./MarkdownEditor": "./src/MarkdownEditor.tsx",
     "./VirtualList": "./src/VirtualList.tsx",
     "./listHeading": "./src/listHeading.ts",
     "./composing": "./src/composing.ts",

@@ -4234,6 +4234,31 @@ describe("TasksDialog", () => {
     expect(document.activeElement).toBe(taken);
   });
 
+  it("previews a review reply with its task link and sends the exact Markdown draft", async () => {
+    focus = on("task-1");
+    const { rig } = await shown(shownAt(1, 9));
+    const field = present(document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Comment"]'), "the comment field");
+    const language = present(document.querySelector<HTMLInputElement>('input[aria-label="Code language"]'), "the code language");
+    const prose = "task-2 · Уточните ожидаемый результат для этого вызова.\n";
+    const code = 'find(["ATLAS"], "atlas")';
+    typeInto(field, prose + code);
+    field.setSelectionRange(prose.length, field.value.length);
+    typeInto(language, "ts");
+    act(() => button("Code block").click());
+    const draft = prose + "```ts\n" + code + "\n```";
+    expect(field.value).toBe(draft);
+    act(() => button("Preview").click());
+    await flush();
+    const preview = present(document.querySelector('[role="region"][aria-label="Preview"]'), "the preview");
+    expect(preview.querySelector(".tasks__ref")?.textContent).toContain("task-2");
+    expect(preview.querySelector("pre code.language-ts")?.textContent).toBe(code);
+    act(() => button("Preview").click());
+    expect(field.value.slice(field.selectionStart, field.selectionEnd)).toBe(code);
+    act(() => button("Comment").click());
+    await flush();
+    expect(lastOf(rig.intents)).toMatchObject({ id: "task-1", changes: [{ kind: "comment", body: draft }] });
+  });
+
   it("keeps a comment being written while Tasks is closed", async () => {
     focus = on("task-1");
     const { rig } = await shown(shownAt(1, 9));

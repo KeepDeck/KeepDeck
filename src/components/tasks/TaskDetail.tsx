@@ -55,6 +55,7 @@ import { TipButton } from "../../ui/TipButton";
 import { BackIcon, CloseIcon, ForwardIcon, MaximizeIcon, RestoreIcon } from "@keepdeck/ui-kit/icons";
 import { BY_KEY } from "@keepdeck/ui-kit/focusShown";
 import { Segmented } from "@keepdeck/ui-kit/Segmented";
+import { MarkdownEditor } from "@keepdeck/ui-kit/MarkdownEditor";
 import type { ListPlace } from "@keepdeck/ui-kit/useListPlace";
 import { VirtualList } from "@keepdeck/ui-kit/VirtualList";
 import { BoardLine } from "./BoardLine";
@@ -635,15 +636,15 @@ export function TaskDetail({
           )}
           <div className="tasks__composer-row">
             <div className="tasks__field tasks__field--grow">
-              <textarea
-                ref={commentField}
-                rows={1}
+              <MarkdownEditor
+                field={commentField}
                 className="form__input tasks__comment-input"
                 placeholder={TASK_DETAIL_WORDS.commentPlaceholder}
-                aria-label={TASK_DETAIL_WORDS.comment}
-                aria-describedby={`${activityId}-count`}
+                label={TASK_DETAIL_WORDS.comment}
+                describedBy={`${activityId}-count`}
                 value={composer.draft}
-                onChange={(e) => composer.type(e.target.value)}
+                onChange={composer.type}
+                preview={<TaskText text={composer.draft} className="" onOpenUrl={onOpenUrl} onCopyCode={onCopyCode} />}
               />
               <span id={`${activityId}-count`} className={composer.count?.className}>
                 {composer.count?.text}

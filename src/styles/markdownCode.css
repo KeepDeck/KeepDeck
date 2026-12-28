@@ -47,3 +47,36 @@ pre.kd-md-preview {
   padding: 0;
   white-space: pre;
 }
+
+.kd-md-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.kd-md-language {
+  width: 10ch;
+  min-width: 0;
+  padding: 3px 6px;
+  border: 1px solid var(--kd-seam);
+  border-radius: var(--kd-radius-control);
+  background-color: var(--kd-hover);
+  color: var(--kd-text);
+  font: inherit;
+  font-size: var(--kd-font-small);
+}
+
+.kd-md-language[aria-invalid="true"] {
+  border-color: var(--kd-warn);
+}
+
+.kd-md-rendered {
+  max-height: min(20vh, 160px);
+  overflow: auto;
+  overflow-wrap: break-word;
+  padding: 8px;
+  border: 1px solid var(--kd-seam);
+  border-radius: var(--kd-radius-control);
+  font-size: var(--kd-font-normal);
+}
