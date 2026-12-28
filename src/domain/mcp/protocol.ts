@@ -53,9 +53,11 @@ export interface McpRefused {
 }
 
 /** The registry's commands, run as one caller's pane. */
+export type McpOutcome = CommandResult | (() => CommandResult);
+
 export interface McpBound {
   list(): CommandInfo[];
-  execute(id: string, args: RawArgs): Promise<CommandResult>;
+  execute(id: string, args: RawArgs): Promise<McpOutcome>;
 }
 
 /** What the projection needs from the registry: the list, and the commands
@@ -116,6 +118,14 @@ function projectTools(list: CommandInfo[]): {
 }
 
 
+/** A guarded result or a caller-specific list is read synchronously at
+ * the transport handoff, after all promise continuations have run. */
+export type McpReply = string | null | (() => string);
+
+export function readMcpReply(reply: McpReply): string | null {
+  return typeof reply === "function" ? reply() : reply;
+}
+
 /**
  * Answer one MCP line. `null` means "no reply" — notifications never get
  * one. Unparseable input is treated as a failed REQUEST (parse-error reply,
@@ -129,7 +139,7 @@ export async function handleMcpLine(
   /** The pane this line was admitted for — handed to the port's `bind`,
    * because resolving a pane is not this projection's business. */
   caller: McpCaller,
-): Promise<string | null> {
+): Promise<McpReply> {
   let message: unknown;
   try {
     message = JSON.parse(line);
@@ -179,7 +189,7 @@ export async function handleMcpLine(
       return resultReply(line, {});
 
     case "tools/list":
-      return resultReply(line, { tools: projectTools(bound.list()).tools });
+      return () => resultReply(line, { tools: projectTools(bound.list()).tools });
 
     case "tools/call": {
       const name = params.name;
@@ -207,7 +217,7 @@ export async function handleMcpLine(
       // Value types are the registry's own validation — it answers with the
       // exact problem list, which maps below.
       const args: RawArgs = rawArgs ?? {};
-      let outcome: CommandResult;
+      let outcome: McpOutcome;
       try {
         outcome = await bound.execute(command.id, args);
       } catch {
@@ -219,27 +229,31 @@ export async function handleMcpLine(
           "The command could not be executed.",
         );
       }
-      if (outcome.ok) {
-        return resultReply(line, {
-          content: [{ type: "text", text: JSON.stringify(outcome.value) }],
-          isError: false,
-        });
-      }
-      // Argument problems are protocol errors; a command that ran and
-      // failed is a tool result that says so.
-      if (
-        outcome.error.code === "invalid-args" ||
-        outcome.error.code === "unknown-command"
-      ) {
-        return errorReply(line, INVALID_PARAMS, outcome.error.message);
-      }
-      return resultReply(line, {
-        content: [{ type: "text", text: outcome.error.message }],
-        isError: true,
-      });
+      return typeof outcome === "function" ? () => callReply(line, outcome()) : callReply(line, outcome);
     }
 
     default:
       return errorReply(line, METHOD_NOT_FOUND, "unknown method");
   }
+}
+
+function callReply(line: string, outcome: CommandResult): string {
+  if (outcome.ok) {
+    return resultReply(line, {
+      content: [{ type: "text", text: JSON.stringify(outcome.value) }],
+      isError: false,
+    });
+  }
+  // Argument problems are protocol errors; a command that ran and
+  // failed is a tool result that says so.
+  if (
+    outcome.error.code === "invalid-args" ||
+    outcome.error.code === "unknown-command"
+  ) {
+    return errorReply(line, INVALID_PARAMS, outcome.error.message);
+  }
+  return resultReply(line, {
+    content: [{ type: "text", text: outcome.error.message }],
+    isError: true,
+  });
 }

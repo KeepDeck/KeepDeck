@@ -5,6 +5,7 @@ import { CALLER_REFUSED } from "./jsonrpc";
 import {
   MCP_PROTOCOL_VERSION,
   handleMcpLine,
+  readMcpReply,
   toolNameOf,
   type McpBound,
   type McpCommandPort,
@@ -15,7 +16,7 @@ const IDENTITY = () => ({ name: "KeepDeck", version: "1.2.3" });
 /** The pane the socket door admitted every line here for. */
 const CALLER = { pane: "pane-1" };
 
-const answer = (p: McpCommandPort, line: string) => handleMcpLine(p, IDENTITY, line, CALLER);
+const answer = (p: McpCommandPort, line: string) => handleMcpLine(p, IDENTITY, line, CALLER).then(readMcpReply);
 
 const SPAWN: CommandInfo = {
   id: "agent.spawn",

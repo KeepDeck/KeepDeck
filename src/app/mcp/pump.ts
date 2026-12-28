@@ -1,4 +1,4 @@
-import { INTERNAL_ERROR, errorReply, type McpCaller } from "../../domain/mcp";
+import { INTERNAL_ERROR, errorReply, readMcpReply, type McpCaller, type McpReply } from "../../domain/mcp";
 import { log } from "../../ipc/log";
 import { onMcpRequest, respondMcp, type McpRequest } from "../../ipc/mcpBridge";
 
@@ -8,7 +8,7 @@ import { onMcpRequest, respondMcp, type McpRequest } from "../../ipc/mcpBridge";
 export type McpLineHandler = (
   line: string,
   caller: McpCaller,
-) => Promise<string | null> | string | null;
+) => Promise<McpReply> | McpReply;
 
 /** The transport legs the pump sits between — injectable for tests. */
 export interface McpPumpPorts {
@@ -55,7 +55,8 @@ export function createMcpRequestPump(
       void (async () => {
         let reply: string | null;
         try {
-          reply = await handleLine(line, { pane, session, viaService });
+          // No await between the final access check and handing the bytes to the bridge.
+          reply = readMcpReply(await handleLine(line, { pane, session, viaService }));
         } catch {
           reply = errorReply(line, INTERNAL_ERROR, "The request could not be processed.");
         }

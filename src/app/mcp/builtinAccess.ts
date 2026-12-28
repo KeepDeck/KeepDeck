@@ -1,6 +1,6 @@
 import type { CommandInfo, CommandRegistry, CommandResult, RawArgs } from "../../domain/commands";
 import type { AgentLifecycle, Workspace } from "../../domain/deck";
-import { toolNameOf, type McpBound, type McpCaller } from "../../domain/mcp";
+import { toolNameOf, type McpBound, type McpCaller, type McpOutcome } from "../../domain/mcp";
 import { commandFailed, CommandRefusal, toolAccessDenied } from "../../presentation/commandFailure";
 import { checkedArgs, validateArgs } from "../commands/args";
 import { agentCaller } from "../tasks/boardCaller";
@@ -53,7 +53,7 @@ async function invoke(
   raw: RawArgs,
   caller: BuiltinCaller,
   current: () => boolean,
-): Promise<CommandResult> {
+): Promise<McpOutcome> {
   const problems = validateArgs([...tool.args], raw);
   if (problems.length) return { ok: false, error: { code: "invalid-args", message: problems.join("; ") } };
   const args = Object.freeze(checkedArgs(raw));
@@ -61,22 +61,24 @@ async function invoke(
   function assertCurrent() {
     if (!current() || tool.authorize(caller, args) !== true) throw revoked;
   }
+  let outcome: CommandResult;
   try {
     assertCurrent();
     const value = await tool.run(args, caller, assertCurrent);
-    assertCurrent();
-    return { ok: true, value: value ?? null };
+    outcome = { ok: true, value: value ?? null };
   } catch (error) {
     if (error === revoked) return denied();
-    if (error instanceof CommandRefusal) {
-      try {
-        assertCurrent();
-      } catch {
-        return denied();
-      }
-    }
-    return { ok: false, error: { code: "failed", message: error instanceof CommandRefusal ? error.message : commandFailed } };
+    outcome = { ok: false, error: { code: "failed", message: error instanceof CommandRefusal ? error.message : commandFailed } };
   }
+  // Both the value and an intentional refusal can describe a protected resource.
+  return () => {
+    try {
+      assertCurrent();
+      return outcome;
+    } catch {
+      return denied();
+    }
+  };
 }
 
 const reserved = new Map(builtinTools.map((tool) => [toolNameOf(tool.id), tool]));
@@ -90,7 +92,7 @@ export function bindCommands(
   access?: BuiltinAccess,
 ): McpBound {
   const admitted = Object.freeze({ ...admission });
-  const offered = new Map<string, (raw: RawArgs) => Promise<CommandResult>>();
+  const offered = new Map<string, (raw: RawArgs) => Promise<McpOutcome>>();
   return {
     list() {
       const collisions = new Set<string>();

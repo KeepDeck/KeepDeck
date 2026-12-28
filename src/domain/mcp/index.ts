@@ -13,6 +13,9 @@ export {
 export {
   MCP_PROTOCOL_VERSION,
   handleMcpLine,
+  readMcpReply,
+  type McpReply,
+  type McpOutcome,
   toolNameOf,
   type McpBound,
   type McpCaller,

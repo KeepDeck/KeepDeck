@@ -221,4 +221,23 @@ describe("agent tools over the host request pump", () => {
     expect((await h.call()).result.content[0].text).toBe(toolAccessDenied);
     h.service.dispose();
   });
+
+  it("projects the list against the activation still live at handoff", async () => {
+    const h = harness();
+    const listing = h.list();
+    delete h.state.activation;
+    expect(await listing).toEqual(["deck_base"]);
+    h.service.dispose();
+  });
+
+  it("checks again after the handler settles, at the transport handoff", async () => {
+    const h = harness();
+    let finish!: (value: string) => void;
+    run.mockReturnValueOnce(new Promise<string>((resolve) => { finish = resolve; }));
+    const reply = h.call();
+    finish("private");
+    queueMicrotask(() => { delete h.state.activation; });
+    expect((await reply).result.content[0].text).toBe(toolAccessDenied);
+    h.service.dispose();
+  });
 });

@@ -9,7 +9,7 @@ import {
 } from "./testSupport";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CommandRegistry, CommandSource } from "../../domain/commands";
-import { handleMcpLine, type McpServerBody } from "../../domain/mcp";
+import { readMcpReply, handleMcpLine, type McpServerBody } from "../../domain/mcp";
 import type { McpLibraryRow } from "../mcpLibrary";
 import { recordsOf, recordOf, stringOf } from "../../testing/values.test-support";
 
@@ -48,7 +48,7 @@ async function projectMcpTools(registry: CommandRegistry): Promise<Map<string, u
     () => ({ name: "KeepDeck", version: "test" }),
     JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
     { pane: "pane-1" },
-  );
+  ).then(readMcpReply);
   const parsed = recordOf(JSON.parse(reply ?? "{}"), "tools reply");
   const tools = recordsOf(recordOf(parsed.result, "tools result").tools, "tools");
   return new Map(
