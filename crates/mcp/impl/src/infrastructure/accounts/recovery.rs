@@ -6,6 +6,7 @@ use crate::domain::account::{recover, Action, Cleanup, Snapshot};
 use keepdeck_fs::require_safe;
 use keepdeck_fsm_runtime::step;
 use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
 use std::fs::{self, File, Metadata};
 use std::io::{self, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
@@ -245,21 +246,30 @@ pub(super) fn snapshot(dir: &Path) -> io::Result<Snapshot> {
 pub(super) fn sweep(dir: &Path) -> io::Result<()> {
     scope(dir)?;
     let mut intents = Vec::new();
-    let mut grants = std::collections::BTreeSet::new();
+    let mut grants = BTreeSet::new();
+    let mut reserved = BTreeSet::new();
     for entry in fs::read_dir(dir.join(".oauth"))? {
         let file = entry?.path();
-        private(&file)?;
+        let meta = private(&file)?;
         let name = file
             .file_name()
             .and_then(|s| s.to_str())
             .ok_or_else(invalid)?;
-        if let Some(id) = name.strip_suffix(".pending") {
+        let marker = name.strip_suffix(".pending");
+        let id = marker.unwrap_or(name);
+        path(dir, id)?;
+        // create_new reserves each inode before the first write. A readable
+        // empty file contains no grant or intent. Keep it and its counterpart
+        // untouched. Read errors and malformed nonempty files still stop us.
+        if meta.len() == 0 && fs::read(&file)?.is_empty() {
+            reserved.insert(id.to_owned());
+        } else if marker.is_some() {
             intents.push(Intent::load(dir, id)?);
         } else {
-            path(dir, name)?;
             grants.insert(name.to_owned());
         }
     }
+    intents.retain(|intent| !reserved.contains(&intent.cleanup.id));
     if intents.is_empty() {
         return Ok(());
     }

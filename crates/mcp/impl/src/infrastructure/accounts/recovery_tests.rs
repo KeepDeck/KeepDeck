@@ -252,3 +252,33 @@ fn sign_out_finishes_a_published_login_when_boot_could_not_scan_the_scope() {
         assert!(!file.exists() && !file.with_extension("pending").exists());
     }
 }
+
+#[test]
+fn empty_reservations_cannot_authorize_or_block_another_cleanup() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path();
+    let accounts = Accounts::new(Some(root.into()));
+    // Stop after creating a grant, after reserving a marker for an existing
+    // grant, and after writing the marker but before the first secret byte.
+    let (reserved, _) = interrupt(root, None, false);
+    fs::remove_file(reserved.with_extension("pending")).unwrap();
+    fs::write(&reserved, []).unwrap();
+    let (existing, _) = interrupt(root, None, false);
+    fs::write(existing.with_extension("pending"), []).unwrap();
+    let (marked, _) = interrupt(root, None, false);
+    fs::write(&marked, []).unwrap();
+    let keep = [
+        reserved,
+        existing.with_extension("pending"),
+        existing,
+        marked.with_extension("pending"),
+        marked,
+    ];
+    let before = keep.each_ref().map(|file| fs::read(file).unwrap());
+    for _ in 0..2 {
+        let (orphan, _) = interrupt(root, None, false);
+        accounts.recover(&[]);
+        assert!(!orphan.exists() && !orphan.with_extension("pending").exists());
+        assert_eq!(keep.each_ref().map(|file| fs::read(file).unwrap()), before);
+    }
+}
