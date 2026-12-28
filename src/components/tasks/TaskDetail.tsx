@@ -56,6 +56,7 @@ import { BackIcon, CloseIcon, ForwardIcon, MaximizeIcon, RestoreIcon } from "@ke
 import { BY_KEY } from "@keepdeck/ui-kit/focusShown";
 import { Segmented } from "@keepdeck/ui-kit/Segmented";
 import { MarkdownEditor } from "@keepdeck/ui-kit/MarkdownEditor";
+import { MessageDisclosure } from "@keepdeck/ui-kit/Markdown";
 import type { ListPlace } from "@keepdeck/ui-kit/useListPlace";
 import { VirtualList } from "@keepdeck/ui-kit/VirtualList";
 import { BoardLine } from "./BoardLine";
@@ -293,6 +294,15 @@ export function TaskDetail({
   const activityId = useId();
   useGrowingField(commentField, composer.draft);
   const [openLines, setOpenLines] = useState<ReadonlySet<string>>(returnTo?.openLines ?? NONE_OPEN);
+  // Comments have an ordinal but no revision field. The existing body is
+  // the exact version, retained only for an open comment on this card.
+  const [expandedComments, setExpandedComments] = useState<ReadonlyMap<number, string>>(() => new Map());
+  const toggleComment = (n: number, body: string) => setExpandedComments((current) => {
+    const next = new Map(current);
+    if (next.get(n) === body) next.delete(n);
+    else next.set(n, body);
+    return next;
+  });
   const toggleLine = (key: string) =>
     setOpenLines((open) => {
       const next = new Set(open);
@@ -411,7 +421,12 @@ export function TaskDetail({
               <span className="tasks__comment-who">
                 <b>{row.comment.who}</b> · {row.comment.name} · <MomentText moment={row.comment.at} />
               </span>
-              <TaskText text={row.comment.body} className="tasks__comment-body" onOpenUrl={onOpenUrl} onCopyCode={onCopyCode} />
+              <MessageDisclosure value={{
+                open: expandedComments.get(row.comment.n) === row.comment.body,
+                toggle: () => toggleComment(row.comment.n, row.comment.body),
+              }}>
+                <TaskText text={row.comment.body} className="tasks__comment-body" onOpenUrl={onOpenUrl} onCopyCode={onCopyCode} />
+              </MessageDisclosure>
             </div>
           </div>
         );

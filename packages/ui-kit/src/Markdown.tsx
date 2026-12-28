@@ -5,6 +5,7 @@ import { cutRefs, REF_ELEMENT, type FoundRef } from "./markdownRefs";
 import { CODE_COMPONENTS, CodeClipboard, FoldLongText, InLink, type CopyCode } from "./MarkdownCode";
 
 export type { Components } from "react-markdown";
+export { MessageDisclosure } from "./MarkdownCode";
 
 /** Words of a text that name something the surface knows: what finds them,
  * and what draws one. Code and links are left as they are. */

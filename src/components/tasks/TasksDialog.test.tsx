@@ -2683,7 +2683,7 @@ describe("TasksDialog", () => {
      * `said` comments, the last of them by `last`, and the last hand-in it
      * is given; the card is shorter than
      * such a thread. */
-    function lateThreads() {
+    function lateThreads(first?: () => string) {
       onTestFinished(pinListViewport("tasks__detail-body", FOOT, 440, 40));
       const thread: { said: number; last: string; handIn: HandIn | null } = { said: 60, last: "lead", handIn: null };
       let waiting: (() => void)[] = [];
@@ -2693,7 +2693,10 @@ describe("TasksDialog", () => {
           await new Promise<void>((resolve) => waiting.push(resolve));
           const answered = await exampleDetails(rig.feed, ws, id);
           if (answered.answer.kind !== "details") return answered;
-          const comments = Array.from({ length: thread.said }, (_, i) => ({ n: i + 1, at: 1_000 + i, from: i + 1 === thread.said ? thread.last : "lead", body: `note ${i + 1}` }));
+          const comments = Array.from({ length: thread.said }, (_, i) => ({
+            n: i + 1, at: 1_000 + i, from: i + 1 === thread.said ? thread.last : "lead",
+            body: i === 0 && first ? first() : `note ${i + 1}`,
+          }));
           return { ...answered, answer: { kind: "details", task: { ...answered.answer.task, comments, handIn: thread.handIn } } };
         },
       });
@@ -2707,6 +2710,47 @@ describe("TasksDialog", () => {
       };
       return { rig, thread, answer };
     }
+
+    it("remembers a long comment across virtual rows only for this card and this text", async () => {
+      const parsed = vi.spyOn(TASK_REFS, "keysIn");
+      onTestFinished(() => parsed.mockRestore());
+      let first = "line\n".repeat(200) + "**last**";
+      const { rig, answer } = lateThreads(() => first);
+      focus = on("task-2");
+      const { publish } = await shown(shownAt(1, 9), rig);
+      await answer();
+      const comment = () => present(card().querySelector(".tasks__comment-body"), "first comment");
+      const toggle = () => act(() => present(comment().querySelector("button"), "disclosure").click());
+      expect(comment().querySelector("strong")).toBeNull();
+      toggle();
+      const original = comment();
+      expect(original.querySelector("strong")?.textContent).toBe("last");
+      scrollToFoot();
+      expect(original.isConnected).toBe(false);
+      scrollCard(0);
+      expect(comment().querySelector("strong")?.textContent).toBe("last");
+      const before = parsed.mock.calls.length;
+      typeInto(present(document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Comment"]'), "reply"), "typing");
+      await flush();
+      expect(parsed.mock.calls.length).toBe(before);
+      toggle();
+      scrollToFoot();
+      scrollCard(0);
+      expect(comment().querySelector("strong")).toBeNull();
+      toggle();
+      first = first.replace("last", "next");
+      publish(shownAt(1, 10));
+      await flush();
+      await answer();
+      expect(comment().querySelector("strong")).toBeNull();
+      toggle();
+      expect(comment().querySelector("strong")?.textContent).toBe("next");
+      act(() => present(document.querySelector<HTMLButtonElement>(".tasks__link-row .tasks__link-open"), "the blocker's row").click());
+      await flush();
+      await answer();
+      expect(focus).toEqual(on("task-1"));
+      expect(comment().querySelector("strong")).toBeNull();
+    });
 
     it("stands at its start when the thread is read after it opened, and says it is loading until then", async () => {
       const { rig, answer } = lateThreads();

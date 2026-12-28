@@ -10,6 +10,9 @@ export const InLink = createContext(false);
 /** The preview stays mounted for edits to a single draft. Other snapshots
  * start folded when their content changes. */
 export const DraftPreview = createContext(false);
+/** A virtualized surface can retain its choice when a message scrolls out
+ * of the mounted range. Document code blocks keep their own controls. */
+export const MessageDisclosure = createContext<{ open: boolean; toggle(): void } | null>(null);
 const Expanded = createContext(false);
 
 /** Bound the initial work of both a long single line and a many-line log.
@@ -19,7 +22,7 @@ export function FoldLongText({ text, message, children }: { text: string; messag
   const preview = useContext(DraftPreview);
   if (useContext(Expanded) || !isLong(text)) return children;
   return (
-    <Disclosure key={preview && message ? undefined : text} label={message ? "message" : "code"} text={text}>
+    <Disclosure key={preview && message ? undefined : text} message={message} text={text}>
       {children}
     </Disclosure>
   );
@@ -34,12 +37,15 @@ function isLong(text: string): boolean {
   return false;
 }
 
-function Disclosure({ text, label, children }: { text: string; label: string; children: ReactNode }) {
-  const [open, setOpen] = useState(false);
+function Disclosure({ text, message, children }: { text: string; message?: boolean; children: ReactNode }) {
+  const disclosure = useContext(MessageDisclosure);
+  const [local, setLocal] = useState(false);
+  const control = message ? disclosure : null;
+  const open = control?.open ?? local;
   return (
     <>
-      <Button size="sm" expanded={open} onClick={() => setOpen(!open)} className="kd-inert">
-        {open ? "Collapse" : "Show full"} {label}
+      <Button size="sm" expanded={open} onClick={control?.toggle ?? (() => setLocal(!local))} className="kd-inert">
+        {open ? "Collapse" : "Show full"} {message ? "message" : "code"}
       </Button>
       {open ? <Expanded value>{children}</Expanded> : <pre className="kd-md-preview">{text.slice(0, 360).split("\n", 4).join("\n")}…</pre>}
     </>
