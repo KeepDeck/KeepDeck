@@ -3,7 +3,7 @@
 use keepdeck_fsm::{stay, to, Next};
 use std::collections::BTreeMap;
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) enum Status {
     #[default]
     Ready,

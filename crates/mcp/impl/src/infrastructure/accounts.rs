@@ -35,6 +35,8 @@ struct Pending {
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Stored {
+    #[serde(default)]
+    status: Status,
     url: String,
     credentials: Credentials,
 }
@@ -151,7 +153,7 @@ impl Accounts {
             .active
             .get(&file)
             .map(|g| g.status.lock().unwrap().clone())
-            .unwrap_or_default();
+            .unwrap_or(stored.status);
         match status {
             Status::More(extra) => account(&stored.credentials, false, extra),
             Status::Ready => account(&stored.credentials, false, vec![]),
@@ -234,6 +236,7 @@ impl Accounts {
     pub fn discard(&self, id: &str) {
         if let Some(pending) = self.inner.lock().unwrap().pending.remove(id) {
             revoke(Stored {
+                status: Status::Ready,
                 url: pending.url,
                 credentials: pending.credentials,
             });
@@ -298,6 +301,7 @@ impl Accounts {
                 write(
                     &file,
                     &Stored {
+                        status: Status::Ready,
                         url: pending.url.clone(),
                         credentials: pending.credentials.clone(),
                     },
@@ -359,10 +363,24 @@ impl Accounts {
         let row = entry(&dir, name)
             .map_err(|_| Error::Unavailable)?
             .ok_or(Error::Expired)?;
-        if !row.matches(id, url) || row.headers != *headers || read(&file)?.url != url {
+        let stored = read(&file)?;
+        if !row.matches(id, url)
+            || row.headers != *headers
+            || stored.url != url
+            || matches!(stored.status, Status::Expired | Status::Closed)
+        {
             return Err(Error::Expired);
         }
-        let grant = state.active.entry(file.clone()).or_default().clone();
+        let grant = state
+            .active
+            .entry(file.clone())
+            .or_insert_with(|| {
+                Arc::new(Grant {
+                    status: Mutex::new(stored.status),
+                    ..Default::default()
+                })
+            })
+            .clone();
         Ok(Access {
             accounts: self.clone(),
             path: file,
@@ -384,7 +402,21 @@ impl Access {
     }
 
     pub fn refused(&self, extra: Option<Vec<String>>) {
+        let _guard = self.accounts.inner.lock().unwrap();
+        self.record_refusal(extra);
+    }
+
+    fn record_refusal(&self, extra: Option<Vec<String>>) {
+        if self.grant.closed.is_cancelled() {
+            return;
+        }
         self.grant.send(Event::Refused(extra));
+        if let Ok(mut stored) = read(&self.path) {
+            stored.status = self.grant.status.lock().unwrap().clone();
+            if write(&self.path, &stored).is_err() {
+                log::warn!("mcp: could not persist account status");
+            }
+        }
     }
 
     pub async fn token(&self) -> Result<String, Error> {
@@ -403,9 +435,10 @@ impl Access {
             return Err(Error::Expired);
         }
         if result == Err(Error::Expired) {
-            self.refused(None);
+            self.record_refusal(None);
         }
         let token = result?;
+        stored.status = self.grant.status.lock().unwrap().clone();
         if serde_json::to_vec(&stored).map_err(|_| Error::Invalid)? != before {
             write(&self.path, &stored).map_err(|_| Error::Unavailable)?;
         }
@@ -489,6 +522,11 @@ mod tests {
             .commit(&dir, "copy", Some(&body), false, || Ok(()))
             .is_err());
         let client = access(Some("w"), "s", URL).unwrap();
+        client.refused(Some(vec!["write".into()]));
+        let reopened = Accounts::new(Some(home.path().into()));
+        assert!(
+            matches!(reopened.status(Some("w"), URL, &id), McpLoginResult::Account { extra, .. } if extra == ["write"])
+        );
         let renamed = dir.join("new.json");
         fs::rename(server, &renamed).unwrap();
         assert!(access(Some("w"), "new", URL).is_ok());
@@ -496,6 +534,7 @@ mod tests {
             .commit(&dir, "new", None, false, || fs::remove_file(renamed))
             .unwrap();
         assert!(client.closed().is_cancelled());
+        client.refused(None);
         assert!(!file.exists());
         assert!(access(Some("w"), "new", URL).is_err());
     }
