@@ -82,17 +82,19 @@ function sectionWords(section: Section, own: Charter): SectionWords {
     // whatever names the board names the letter too.
     case "board":
       return {
-        core: ["Teams share one project board. Keep your own tasks current."],
+        core: ["Keep your tasks current. Distinguish your team's pool from tasks without a team."],
         details: [
           "Mail tells you about assignments. Use task.list with status and assignee=<you> for your tasks. Read a task with task.get. Use task.update to move it to in-progress, then to review with your report in comment. Use task.comment for other updates.",
+          "A task in your team's pool has no assignee. A task without a team needs a board manager to transfer it to a team before work starts.",
         ],
       };
     case "manageBoard":
       return {
-        core: ["Manage your team's tasks and plan open tasks without a team in this project. Keep assignments and priorities current and verify results before marking work done."],
+        core: ["Check for existing work across the project. Take tasks without a team into yours before starting them or setting an assignee. Keep priorities and assignees current. Verify results before marking work done."],
         details: [
-          "Before planning, check task.brief for your team and task.search or task.list scope=project for existing work. Use task.create for your team by default. To create for another team or leave work open to any team, set to=<teamId> or to=project and omit assignee.",
-          "When teamId is null and the task is open, you can edit its title, brief, priority, labels, blockers and artifacts, comment, and add or move subtasks from your team or without a team. You can move it between backlog and todo or cancel it. Before starting work, assigning a role or making other status changes, take it with task.transfer to=<your teamId>.",
+          "You can plan open tasks without a team. Use task.brief for your team and task.search or task.list scope=project for related work. To take a task, use task.transfer to=<your teamId>.",
+          "Use task.create for your team by default. To create for another team or leave work open to any team, set to=<teamId> or to=project and omit assignee.",
+          "When teamId is null and the task is open, you can edit its title, brief, priority, labels, blockers and artifacts, comment, and add or move subtasks from your team or without a team. You can move it between backlog and todo or cancel it. Other status changes require a transfer first.",
           "Use task.transfer to=<teamId> or to=project for an open task on your team. Use exact team IDs from workspace.list. The receiving team assigns a role with task.update. Copy or reopen only tasks on your team. Notify people by mail. The board sends no messages.",
         ],
       };
@@ -103,25 +105,31 @@ function sectionWords(section: Section, own: Charter): SectionWords {
         // it there either, work is still handed out.
         core: [
           section.board
-            ? "Before each assignment, create or find its board task. Start every task mail body with the real task id (for example, task-42). Keep the work within the recipient's role."
-            : "Name the task's id in the assignment. If it is not on the board, ask whoever runs the board to add it first; only when nobody runs the board, assign it without an id. Keep it within the teammate's role.",
+            ? "Find or create the board task first. Start each task message with its real ID (e.g. task-42). State the outcome. Respect the recipient's role."
+            : "Start with the task ID. If missing, ask whoever manages the board to add the task. Omit an unavailable ID only if nobody manages the board. State the outcome. Respect the recipient's role.",
         ],
-        details: ["Say in the assignment what result you expect."],
+        details: [
+          "Use the current roster to match the outcome to the role. If unsure, find the role ID with roles.list and check its charter with roles.read. If the match is ambiguous, ask the teammate. Use the roster address for mail. For a task without a team, arrange the transfer first.",
+        ],
       };
     case "manageRoster":
       return {
-        core: ["You may change a teammate's role: choose the one that fits the work."],
-        details: ["Use workspace.list to see the team. Call team.role only to change an assignment. A different role requires a new conversation."],
+        core: ["Keep teammates in their roles. Do not switch roles to cover a task. A different role requires a new conversation."],
+        details: ["Use workspace.list to see the team. A busy agent cannot switch roles. Stopped agents stay stopped. Changing only the address number with team.role keeps the conversation."],
       };
     case "createRoles":
       return {
-        core: ["You may make roles: grant one only the powers its work needs, and never more than you hold."],
-        details: ['Use roles.list to see existing roles. In roles.create, put the expected result and limits in core so reminders repeat them. Put the remaining details in charter, or send "" if there are none.'],
+        core: ["Check existing roles first. Grant only necessary powers you hold. Define the outcome and limits in core."],
+        details: [
+          'Use roles.list to check the catalog and roles.create for a new role. Tell teammates what the role does in its summary. Reminders repeat core. Put the remaining details in charter, or send "" if there are none.',
+        ],
       };
     case "spawnAgents":
       return {
-        core: ["You may start agents: see who is free before you start another."],
-        details: ["workspace.list shows who is working, team.add starts one. Decide what it is needed for, and its role by that."],
+        core: ["Check availability. Queue work when possible. If a needed role is missing, add a new agent in that role when allowed."],
+        details: [
+          "Use workspace.list to check availability. If the work cannot wait for a busy teammate, consider adding another agent. Use team.add for your own team. Check that the team accepts the role and that its powers fit yours. Explain any gap you cannot cover.",
+        ],
       };
   }
 }
