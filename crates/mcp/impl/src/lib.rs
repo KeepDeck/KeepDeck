@@ -4,4 +4,4 @@ mod domain;
 mod infrastructure;
 
 pub use domain::{Definition, Failure};
-pub use infrastructure::{Connections, Lease};
+pub use infrastructure::{oauth, Connections, Lease};

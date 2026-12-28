@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 pub(crate) mod joined;
+pub(crate) mod oauth;
 
 #[derive(Clone, Deserialize, Eq, PartialEq)]
 #[serde(tag = "transport", rename_all = "camelCase")]
