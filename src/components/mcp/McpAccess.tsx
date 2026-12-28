@@ -19,14 +19,16 @@ export function AccountNotice({ login, scope, onLimit, onSignOut }: {
   }
   return (
     <div className="library__hint">
-      {login.signedIn ? (
+      {login.signedIn || account?.expired ? (
         <div className="mcp-access">
           <span>
-            Signed in · {account?.granted.length ? `${account.granted.length} permissions granted` : "Access managed by provider"}
+            {account?.expired ? "Sign-in expired." : account?.granted.length
+              ? `Signed in · ${account.granted.length} permissions granted`
+              : "Signed in · Access managed by provider"}
           </span>
           <button type="button" className="form__cancel" onClick={onSignOut}>Sign out</button>
         </div>
-      ) : account?.expired ? "Sign-in expired." : "Your browser will open when you choose Sign in."}
+      ) : "Your browser will open when you choose Sign in."}
       <p>Agents with access to this server in {scope} use this account, even with separate connections.</p>
       {extra.length > 0 && !review && (
         <div role="status">

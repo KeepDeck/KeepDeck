@@ -328,6 +328,11 @@ describe("McpDialog", () => {
     expect(lib.save.mock.calls[0]?.[1].body).toStrictEqual({
       transport: "http", url: "https://example.test/mcp", headers: {}, shareConnection: true, oauth: "reference",
     });
+    mcp.login.status.mockResolvedValue({ ...account, extra: ["files:write"] });
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    mcp.login.run.mockResolvedValueOnce({ kind: "review", available, required: ["files:73", "files:write"], requested: ["files:73", "files:write"] });
+    await click("Review access");
+    expect(mcp.login.run.mock.calls.at(-1)?.[0]).toMatchObject({ selection: null, confirmed: null, previous: "reference" });
     type(input("mcp-url"), "https://different.test");
     expect(button("Save")).toBeUndefined();
     expect(button("Sign in…")).toBeDefined();
@@ -350,13 +355,18 @@ describe("McpDialog", () => {
     expect(button("Sign in…")).toBeDefined();
   });
 
-  it("keeps a signed-out entry private and asks for a fresh login on reopening", async () => {
+  it.each([true, false])("clears consent and disconnects on save even when expired=%s", async (expired) => {
     lib.servers = [landed({ kind: "global" }, { name: "original", body: {
       transport: "http", url: "https://example.test", headers: {}, oauth: "original-id",
     } })];
-    mcp.login.status.mockResolvedValue({ kind: "account", id: "original-id", granted: ["read"], extra: [], expired: false });
+    mcp.login.status.mockResolvedValue({ kind: "account", id: "original-id", granted: ["read"], extra: expired ? [] : ["write"], expired });
     render();
     await act(async () => present(row("original"), "server").click());
+    if (!expired) {
+      mcp.login.run.mockResolvedValueOnce({ kind: "review", available: ["read", "write"], required: ["read", "write"], requested: ["read", "write"] });
+      await act(async () => present(button("Review access"), "review").click());
+      expect(button("Continue in browser")).toBeDefined();
+    }
     act(() => present(button("Sign out"), "sign out").click());
     expect(lib.save).not.toHaveBeenCalled();
     await act(async () => present(button("Save"), "save").click());

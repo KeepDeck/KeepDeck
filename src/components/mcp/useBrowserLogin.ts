@@ -40,7 +40,7 @@ export function useBrowserLogin(form: McpForm, workspace: string | null, savedNa
       if (current.current) void login.cancel(current.current).catch(() => undefined);
       current.current = null;
     };
-  }, [login, workspace, url, enabled]);
+  }, [login, workspace, url, enabled, form.oauth]);
 
   // Discard is a no-op for a credential already committed by the library.
   useEffect(() => () => {
