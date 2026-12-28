@@ -10,7 +10,7 @@ import {
   CATALOG_NOT_READ,
   formFaultWords,
   noSuchRoleWords,
-  roleNotDoneWords,
+  roleCommandFailure,
   ROLES_NOT_A_PANE,
 } from "../../presentation/roleCatalogWords";
 import { readRole, ROLE_COMMAND_WORDS as words, roleCatalogWarning, rolesListed } from "../../presentation/roleCommandView";
@@ -106,7 +106,7 @@ export function registerRoleCommands(registry: CommandRegistry, deps: RoleComman
         if (answer.kind === "badForm") throw new CommandRefusal(formFaultWords(answer.fault));
         const { asked } = answer;
         if (asked.kind === "done") return { id: asked.id };
-        throw new CommandRefusal(roleNotDoneWords(asked));
+        throw new CommandRefusal(roleCommandFailure(asked));
       },
     }),
   ];

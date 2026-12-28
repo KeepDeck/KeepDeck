@@ -139,7 +139,7 @@ function oneOf<const T extends string>(args: CommandArgs, name: string, values: 
   const value = args[name];
   if (typeof value !== "string") return undefined;
   const named = value.trim();
-  if (!isOneOf(values, named)) throw new CommandRefusal(BAD_ARGUMENT.notOneOf(name, values, named));
+  if (!isOneOf(values, named)) throw new CommandRefusal(BAD_ARGUMENT.notOneOf(name, values));
   return named;
 }
 
@@ -166,7 +166,7 @@ function changedTo(args: CommandArgs, name: keyof typeof BAD_ARGUMENT.blankChang
  * argument, so a call that passed a role or prose is told what it did. */
 function taskIdArg(args: CommandArgs): string {
   const value = str(args, "id") ?? "";
-  if (!isTaskKey(value)) throw new CommandRefusal(BAD_ARGUMENT.notATaskId(value));
+  if (!isTaskKey(value)) throw new CommandRefusal(BAD_ARGUMENT.notATaskId);
   return value;
 }
 
@@ -324,7 +324,7 @@ function statusesArg(args: CommandArgs, required: boolean): TaskStatus[] | undef
   if (named === undefined || named.length === 0) throw new CommandRefusal(BAD_ARGUMENT.noStatuses(RULES));
   const statuses: TaskStatus[] = [];
   for (const status of named) {
-    if (!isOneOf(TASK_STATUSES, status)) throw new CommandRefusal(BAD_ARGUMENT.notOneOf("status", TASK_STATUSES, status));
+    if (!isOneOf(TASK_STATUSES, status)) throw new CommandRefusal(BAD_ARGUMENT.notOneOf("status", TASK_STATUSES));
     statuses.push(status);
   }
   return statuses;
@@ -428,7 +428,7 @@ function historyCommand(deps: TaskCommandDeps): CommandSpec {
     run: async (args, source) => {
       const who = caller(source, deps);
       const kind = str(args, "kind") ?? "log";
-      if (!isOneOf(HISTORY_KINDS, kind)) throw new CommandRefusal(BAD_ARGUMENT.notAPast(HISTORY_KINDS, kind));
+      if (!isOneOf(HISTORY_KINDS, kind)) throw new CommandRefusal(BAD_ARGUMENT.notAPast(HISTORY_KINDS));
       const id = taskIdArg(args);
       const after = afterArg(args, kind);
       const field = str(args, "field") ?? null;
@@ -460,7 +460,7 @@ function sinceCommand(deps: TaskCommandDeps): CommandSpec {
       const who = caller(source, deps);
       const text = str(args, "since") ?? "";
       const mark = markOf(text);
-      if (mark === null) throw new CommandRefusal(BAD_ARGUMENT.notAMark(text));
+      if (mark === null) throw new CommandRefusal(BAD_ARGUMENT.notAMark);
       const done = await read(deps, who, { kind: "since", mark, scope: oneOf(args, "scope", SCOPES) });
       const { tasks, cursor } = answerOf(done, "since");
       return answered(sinceAnswer(tasks, cursor), done.rev);

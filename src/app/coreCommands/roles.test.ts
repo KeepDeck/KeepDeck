@@ -158,6 +158,12 @@ describe("roles.create", () => {
     const refused = await registry.execute("roles.create", args, from("p2"));
     expect(refused.ok).toBe(false);
     if (!refused.ok) expect(refused.error.message).toBe(roleNotDoneWords({ kind: "refused", refusal }));
+    roles.create.mockResolvedValueOnce({ kind: "asked", asked: {
+      kind: "refused", refusal: { kind: "writeFailed", code: { fault: { kind: "failed", detail: "private-marker" } } },
+    } });
+    const failed = await registry.execute("roles.create", args, from("p2"));
+    expect(failed).toMatchObject({ ok: false, error: { message: expect.stringContaining("role file") } });
+    expect(JSON.stringify(failed)).not.toContain("private-marker");
     roles.create.mockResolvedValueOnce({ kind: "asked", asked: { kind: "unanswered" } });
     const unanswered = await registry.execute("roles.create", args, from("p2"));
     expect(unanswered.ok).toBe(false);

@@ -210,7 +210,7 @@ describe("registerArtifactCommands", () => {
         { title: "T", format: "pdf", content: "x" },
         paneSource(),
       ),
-    ).rejects.toThrow(/unknown format.*pdf/);
+    ).rejects.toThrow(/unknown format.*html pages/i);
     expect(artifactPublish).not.toHaveBeenCalled();
 
     // THE REMOVAL'S OWN PIN: md is refused at the same door, by the same
@@ -221,8 +221,18 @@ describe("registerArtifactCommands", () => {
         { title: "T", format: "md", content: "# hi" },
         paneSource(),
       ),
-    ).rejects.toThrow(/unknown format.*md.*html pages/);
+    ).rejects.toThrow(/unknown format.*html pages/i);
     expect(artifactPublish).not.toHaveBeenCalled();
+  });
+
+  it("gives operation-specific guidance without quoting storage exceptions", async () => {
+    const { run } = setup([pane()]);
+    vi.mocked(artifactRead).mockRejectedValueOnce("private-marker");
+    vi.mocked(artifactPublish).mockRejectedValueOnce(new Error("private-marker"));
+    await expect(run("artifact.read", { id: "x", version: "3" }, paneSource()))
+      .rejects.toThrow(/^Could not read this version[^]*latest\.$/);
+    await expect(run("artifact.publish", { title: "Test", format: "html", path: "x" }, paneSource()))
+      .rejects.toThrow(/^Could not confirm publication[^]*working directory\.$/);
   });
 
   it("read parses a numeric version and rejects junk by NAME", async () => {

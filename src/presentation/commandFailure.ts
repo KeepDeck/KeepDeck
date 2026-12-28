@@ -5,3 +5,11 @@ export class CommandRefusal extends Error {}
 export const commandFailed = "The command failed. Check its effect before retrying.";
 export const unknownCommand = "Unknown command.";
 export const unknownArgument = "Unknown argument. Check the command's argument names.";
+
+export const artifactFailure = {
+  format: "Unknown format. Artifacts are HTML pages.",
+  read: "Could not read the artifact. Check the ID in artifact.list.",
+  version: "Could not read this version. Check the ID and version in artifact.list or omit the version for the latest.",
+  publish: "Could not confirm publication. Check artifact.list before retrying.",
+  path: "Could not confirm publication. Check artifact.list and make sure the file is inside the pane's working directory.",
+} as const;

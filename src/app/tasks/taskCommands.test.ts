@@ -147,7 +147,7 @@ describe("task commands", () => {
     expect(await refused("task.create", { title: "x" }, NO_PANE)).toContain("not attached to one");
     // The project and acting team come from the pane.
     for (const id of ["task.create", "task.list", "task.search", "task.since", "task.brief"]) expect(await refused(id, { team: "web" }, LEAD), id).toContain("Unknown argument");
-    expect(await refused("task.get", { id: "one" }, LEAD)).toContain("is not a task id");
+    expect(await refused("task.get", { id: "one" }, LEAD)).toContain("Use task-N");
     expect(await refused("task.since", { since: "yesterday" }, LEAD)).toContain("cursor from task.list");
     expect(await refused("task.update", { id: "task-1" }, LEAD)).toContain("nothing to change");
     expect(await refused("task.transfer", { id: "task-1" }, LEAD)).toContain('"to"');
@@ -307,9 +307,9 @@ describe("the writes", () => {
 
   it("refuse a blank status or priority, which names none", async () => {
     const { run, refused, calls } = setup();
-    expect(await refused("task.update", { id: "task-1", title: "T", status: "" }, LEAD)).toBe(BAD_ARGUMENT.notOneOf("status", TASK_STATUSES, ""));
+    expect(await refused("task.update", { id: "task-1", title: "T", status: "" }, LEAD)).toBe(BAD_ARGUMENT.notOneOf("status", TASK_STATUSES));
     for (const [id, args] of [["task.update", { id: "task-1", title: "T" }], ["task.create", { title: "T" }], ["task.list", { status: "todo" }]] as const) {
-      expect(await refused(id, { ...args, priority: " " }, LEAD), id).toBe(BAD_ARGUMENT.notOneOf("priority", TASK_PRIORITIES, ""));
+      expect(await refused(id, { ...args, priority: " " }, LEAD), id).toBe(BAD_ARGUMENT.notOneOf("priority", TASK_PRIORITIES));
     }
     expect(await refused("task.search", { query: "x", status: "" }, LEAD)).toContain("name the statuses you want");
     expect(calls.intents).toEqual([]);

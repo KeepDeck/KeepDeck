@@ -223,7 +223,7 @@ export const BAD_ARGUMENT = {
   conflictingAssignment: 'omit assignee when using to=project or assignment="none"',
   badExpectedParent: 'expectedParent must be a task id (task-N) or "none"',
   notAnAgent: "only an agent pane can use the task board — this connection is not attached to one",
-  notOneOf: (name: string, values: readonly string[], sent: string) => `${name} must be ${values.length > SAID_AS_A_CHOICE ? `one of ${values.join(", ")}` : listed(values, "or")}, not "${sent}"`,
+  notOneOf: (name: string, values: readonly string[]) => `${name} must be ${values.length > SAID_AS_A_CHOICE ? `one of ${values.join(", ")}` : listed(values, "or")}`,
   /** A blank in a change: whether it was meant is not known, and what the task
    * has would be lost by it. */
   blankChange: {
@@ -231,13 +231,13 @@ export const BAD_ARGUMENT = {
     body: () => "body is empty — give the new brief whole, or leave the argument out to keep the one it has",
     parent: () => 'parent is empty — name a task, or "none" to take this one out from under its parent',
   },
-  notATaskId: (sent: string) => `"${sent}" is not a task id — ids look like task-N`,
+  notATaskId: "Invalid task id. Use task-N.",
   noStatuses: (rules: Pick<ToolRules, "statuses" | "open">) => `name the statuses you want — one or several of ${rules.statuses.join(", ")} (closed work is ${closedOf(rules)})`,
   noQuery: "say what to find",
-  notAPast: (kinds: readonly string[], sent: string) => `kind must be ${kinds.join(", ")}, not "${sent}"`,
+  notAPast: (kinds: readonly string[]) => `kind must be ${kinds.join(", ")}`,
   /** An argument of one part of a past, sent with another. */
   ofAnotherPast: (name: string, its: string, kind: string) => `${name} is for kind=${its}, not for ${kind}`,
   notACommentNumber: (sent: number) => `after must be a comment's number, not ${sent}`,
-  notAMark: (sent: string) => `"${sent}" is invalid. Pass a cursor from task.list or task.since, a rev or an ISO time`,
+  notAMark: "Pass a cursor from task.list or task.since, a rev or an ISO time",
   nothingToChange: "nothing to change — pass at least one of status, assignee, priority, title, body, blockedBy, artifacts, labels, parent, comment",
 } as const;
