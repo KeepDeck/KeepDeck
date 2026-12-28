@@ -98,7 +98,7 @@ export function inView(row: Pick<AnchorRow, "start" | "end">, view: View): boole
 /** The first row whose top is in view; with none, the one that stands over
  * all of it, as a long text does. `rows` may arrive in any order; those
  * outside the view are never the anchor. */
-export function pickAnchor(rows: readonly AnchorRow[], view: View): AnchorRow | undefined {
+export function pickAnchor<Row extends AnchorRow>(rows: readonly Row[], view: View): Row | undefined {
   const sorted = [...rows].sort((a, b) => a.start - b.start);
   return sorted.find((row) => starts(row, view)) ?? sorted.find((row) => covers(row, view));
 }

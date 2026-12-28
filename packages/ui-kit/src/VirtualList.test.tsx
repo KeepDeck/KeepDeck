@@ -749,12 +749,12 @@ describe("VirtualList's measured heights", () => {
     restore();
   });
 
-  const render = (list: readonly string[]) =>
+  const render = (list: readonly string[], itemKey = (item: string) => item) =>
     act(() =>
       root.render(
         createElement(VirtualList<string>, {
           items: list,
-          itemKey: (item) => item,
+          itemKey,
           estimate: ESTIMATE,
           render: (item) => createElement("span", { className: "row" }, item),
           className: "list",
@@ -846,6 +846,21 @@ describe("VirtualList's measured heights", () => {
     render([...items]);
     await act(async () => {});
     expect(list().scrollTop).toBe(READ_AT);
+  });
+
+  it("does not scan the intervening rows when scrolling to a distant anchor", async () => {
+    restore();
+    restore = pinListViewport("list", 200, 300, ESTIMATE);
+    const read = new Set<string>();
+    render(items, (item) => {
+      read.add(item);
+      return item;
+    });
+    read.clear();
+    await scrollTo(300 * ESTIMATE + 5);
+    await scrollTo(list().scrollTop + 1);
+    expect(tops().has("row 301")).toBe(true);
+    expect(read.has("row 150")).toBe(false);
   });
 
   it("holds the row being read where the person has it when rows land above", async () => {
