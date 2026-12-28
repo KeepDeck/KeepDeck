@@ -1,7 +1,7 @@
 /**
- * Path → Shiki language id. Pure string work, no engine: the id this returns
+ * Path → language id. Pure string work, no engine: the id this returns
  * must be one the kit's highlighter actually loaded (see highlighter.ts —
- * `tokenizeLines` re-checks and returns null otherwise), so an id here that
+ * the worker re-checks and returns null otherwise), so an id here that
  * drifts from the grammar set degrades to plain text, never to a crash.
  *
  * `null` means "no known language" — the viewer renders plain. Matching is

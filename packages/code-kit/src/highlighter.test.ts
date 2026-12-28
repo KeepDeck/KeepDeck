@@ -1,3 +1,4 @@
+import { packThemed } from "./packed";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { isHighlightRequest } from "./protocol";
 
@@ -32,7 +33,8 @@ vi.mock("./worker?worker&inline", () => ({ default: FakeWorker }));
 /** A fresh client per test: the worker and what waits on it are module state. */
 async function load() {
   vi.resetModules();
-  return import("./highlighter");
+  const kit = await import("./highlighter");
+  return { ...kit, requestDocument: (text: string, lang: string) => kit.scheduleHighlight(text, lang).result };
 }
 
 /** The id of the last tokenize `worker` was asked. */
@@ -58,56 +60,58 @@ describe("the highlight client", () => {
   });
 
   it("keeps queued work local and advances after an engine error", async () => {
-    const { tokenizeLines } = await load();
-    const first = tokenizeLines("a", "typescript");
-    const second = tokenizeLines("b", "rust");
+    const { requestDocument } = await load();
+    const first = requestDocument("a", "typescript");
+    const second = requestDocument("b", "rust");
     const worker = only();
     expect(worker.posted).toEqual([{ kind: "tokenize", id: 0, text: "a", lang: "typescript" }]);
     worker.reply({ id: 1, lines: null });
     worker.reply({ id: 0, error: "invalid input" });
     await expect(first).rejects.toThrow("invalid input");
     expect(worker.posted[1]).toEqual({ kind: "tokenize", id: 1, text: "b", lang: "rust" });
-    worker.reply({ id: 1, lines: [[{ text: "b", color: "#fff" }]] });
-    await expect(second).resolves.toEqual([[{ text: "b", color: "#fff" }]]);
+    worker.reply({ id: 1, lines: packThemed("b", [[{ content: "b", color: "#fff" }]]) });
+    expect((await second)?.line(0)).toEqual([{ text: "b", color: "#fff" }]);
   });
 
-  it("rejects on an engine failure and ignores a reply it cannot read", async () => {
-    const { tokenizeLines } = await load();
-    const request = tokenizeLines("a", "typescript");
+  it("drops a malformed payload without stalling the next request", async () => {
+    const { requestDocument } = await load();
+    const request = requestDocument("a", "typescript");
     const worker = only();
-    worker.reply({ id: 0, lines: [[{ text: 1 }]] });
+    const next = requestDocument("b", "typescript");
     worker.reply("noise");
-    worker.reply({ id: 0, error: "grammar exploded" });
-    await expect(request).rejects.toThrow("grammar exploded");
+    worker.reply({ id: 0, lines: { version: 0 } });
+    await expect(request).resolves.toBeNull();
+    worker.reply({ id: 1, lines: packThemed("wrong", []) });
+    await expect(next).resolves.toBeNull();
   });
 
   it("drops a failed worker with everything waiting on it, and spawns a fresh one next time", async () => {
-    const { tokenizeLines } = await load();
-    const waiting = tokenizeLines("a", "typescript");
-    const queued = tokenizeLines("queued", "typescript");
+    const { requestDocument } = await load();
+    const waiting = requestDocument("a", "typescript");
+    const queued = requestDocument("queued", "typescript");
     const failed = only();
     failed.fail("out of memory");
     await expect(waiting).rejects.toThrow("highlight worker failed: out of memory");
     await expect(queued).rejects.toThrow("out of memory");
     expect(failed.terminated).toBe(true);
 
-    const next = tokenizeLines("b", "typescript");
+    const next = requestDocument("b", "typescript");
     expect(FakeWorker.spawned).toHaveLength(2);
     failed.reply({ id: 2, lines: null });
-    FakeWorker.spawned[1].reply({ id: 2, lines: [[{ text: "b" }]] });
-    await expect(next).resolves.toEqual([[{ text: "b" }]]);
+    FakeWorker.spawned[1].reply({ id: 2, lines: packThemed("b", [[{ content: "b" }]]) });
+    expect((await next)?.line(0)).toEqual([{ text: "b" }]);
   });
 
   it("drops a worker that leaves a request unanswered past the deadline", async () => {
     vi.useFakeTimers();
     try {
-      const { tokenizeLines, REPLY_DEADLINE_MS } = await load();
-      const stuck = tokenizeLines("a", "typescript");
+      const { requestDocument, REPLY_DEADLINE_MS } = await load();
+      const stuck = requestDocument("a", "typescript");
       const settled = expect(stuck).rejects.toThrow("no answer in 30s");
       await vi.advanceTimersByTimeAsync(REPLY_DEADLINE_MS);
       await settled;
       expect(only().terminated).toBe(true);
-      void tokenizeLines("b", "typescript");
+      void requestDocument("b", "typescript");
       expect(FakeWorker.spawned).toHaveLength(2);
     } finally {
       vi.useRealTimers();
@@ -117,8 +121,8 @@ describe("the highlight client", () => {
   it("an answer in time clears its deadline", async () => {
     vi.useFakeTimers();
     try {
-      const { tokenizeLines, REPLY_DEADLINE_MS } = await load();
-      const answered = tokenizeLines("a", "typescript");
+      const { requestDocument, REPLY_DEADLINE_MS } = await load();
+      const answered = requestDocument("a", "typescript");
       only().reply({ id: 0, lines: null });
       await expect(answered).resolves.toBeNull();
       await vi.advanceTimersByTimeAsync(REPLY_DEADLINE_MS * 2);
@@ -129,25 +133,25 @@ describe("the highlight client", () => {
   });
 
   it("gives up after failures in a row, and an answer between them resets the count", async () => {
-    const { tokenizeLines, MAX_FAILURES } = await load();
+    const { requestDocument, MAX_FAILURES } = await load();
     // Two failures, then an answer, then MAX_FAILURES - 1 more: still alive.
     for (let i = 0; i < MAX_FAILURES - 1; i++) {
-      const request = tokenizeLines("a", "typescript");
+      const request = requestDocument("a", "typescript");
       FakeWorker.spawned[FakeWorker.spawned.length - 1].fail("boom");
       await expect(request).rejects.toThrow("boom");
     }
-    const answered = tokenizeLines("ok", "typescript");
+    const answered = requestDocument("ok", "typescript");
     const live = FakeWorker.spawned[FakeWorker.spawned.length - 1];
     live.reply({ id: lastTokenizeId(live), lines: null });
     await expect(answered).resolves.toBeNull();
     for (let i = 0; i < MAX_FAILURES; i++) {
-      const request = tokenizeLines("a", "typescript");
+      const request = requestDocument("a", "typescript");
       FakeWorker.spawned[FakeWorker.spawned.length - 1].fail("boom");
       await expect(request).rejects.toThrow("boom");
     }
     // Now off for the session: plain, and no worker spawned.
     const spawned = FakeWorker.spawned.length;
-    await expect(tokenizeLines("a", "typescript")).resolves.toBeNull();
+    await expect(requestDocument("a", "typescript")).resolves.toBeNull();
     expect(FakeWorker.spawned).toHaveLength(spawned);
   });
 
@@ -173,8 +177,8 @@ describe("the highlight client", () => {
       { kind: "tokenize", id: 3, text: "shown", lang: "rust" },
     ]);
     await expect(old.result).resolves.toBeNull();
-    worker.reply({ id: 3, lines: [[{ text: "shown" }]] });
-    await expect(right.result).resolves.toEqual([[{ text: "shown" }]]);
+    worker.reply({ id: 3, lines: packThemed("shown", [[{ content: "shown" }]]) });
+    expect((await right.result)?.line(0)).toEqual([{ text: "shown" }]);
     expect(worker.posted[2]).toEqual({ kind: "warm", id: 1, lang: "cpp" });
     worker.reply({ id: 1, lines: null });
     right.release();
@@ -182,8 +186,8 @@ describe("the highlight client", () => {
 
   it("renders plain where there is no worker to ask", async () => {
     vi.stubGlobal("Worker", undefined);
-    const { tokenizeLines, warmLanguage } = await load();
-    await expect(tokenizeLines("a", "typescript")).resolves.toBeNull();
+    const { requestDocument, warmLanguage } = await load();
+    await expect(requestDocument("a", "typescript")).resolves.toBeNull();
     warmLanguage("cpp");
     expect(FakeWorker.spawned).toEqual([]);
   });

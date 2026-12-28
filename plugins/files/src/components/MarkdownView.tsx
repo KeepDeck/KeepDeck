@@ -44,11 +44,11 @@ function FencedCode({ code, lang }: { code: string; lang: string }) {
   if (!tokens) return <>{code}</>;
   return (
     <>
-      {tokens.map((line, index) => (
+      {Array.from({ length: tokens.lineCount }, (_, index) => (
         // Lines are positional within one immutable block — index is stable.
         <Fragment key={index}>
           {index > 0 ? "\n" : null}
-          <TokenLine tokens={line} />
+          <TokenLine tokens={tokens.line(index)} />
         </Fragment>
       ))}
     </>

@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest";
-import { tokenizeLines, type LineTokens } from "@keepdeck/code-kit";
-import { installTokenWorker, STAND_IN_COMMENT as COMMENT } from "@keepdeck/code-kit/testing";
+import type { HighlightedDocument } from "@keepdeck/code-kit";
+import { highlightForTest, installTokenWorker, STAND_IN_COMMENT as COMMENT } from "@keepdeck/code-kit/testing";
 import { parseDiff, newFileDiff } from "../domain/diff";
 import { diffHighlightPlan, lineTokens, type DiffHighlightPlan } from "./diffHighlight";
 
@@ -51,10 +51,10 @@ describe("diffHighlightPlan", () => {
   it("forgives the CR a working file has where the diff shows none, and drops it from the colors", () => {
     const plan = diffHighlightPlan(parseDiff(ONE_HUNK), { old: OLD, new: "a\r\nB\r\nc\r\n" }, fitsAll);
     expect(plan.sources[0][2]).toEqual({ doc: 0, line: 1, dropCr: true });
-    const docs: LineTokens[][] = [
-      [[{ text: "a" }, { text: "\r" }], [{ text: "B", color: "#f00" }, { text: "\r" }], [{ text: "c\r" }]],
-      [[], [], []],
-    ];
+    const docs: HighlightedDocument[] = [{
+      lineCount: 3,
+      line: (i) => i === 1 ? [{ text: "B", color: "#f00" }] : [{ text: "a" }],
+    }];
     expect(lineTokens(plan, docs, 0, 2)).toEqual([{ text: "B", color: "#f00" }]);
     expect(lineTokens(plan, docs, 0, 0)).toEqual([{ text: "a" }]);
   });
@@ -86,7 +86,7 @@ describe("diffHighlightPlan through the highlighter", () => {
   async function colorsOf(raw: string, sides: { old: string | null; new: string | null }) {
     const diff = parseDiff(raw);
     const plan = diffHighlightPlan(diff, sides, fitsAll);
-    const docs = await Promise.all(plan.texts.map((text) => tokenizeLines(text, "typescript")));
+    const docs = await Promise.all(plan.texts.map((text) => highlightForTest(text, "typescript")));
     const ready = docs.filter((doc) => doc !== null);
     expect(ready).toHaveLength(docs.length);
     /** The color of the keyword at the start of the line reading `text` —

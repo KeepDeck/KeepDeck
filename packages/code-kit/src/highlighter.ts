@@ -1,6 +1,6 @@
 /**
  * The main thread's side of highlighting: a client of the highlight worker
- * (worker.ts), which owns the one Shiki instance this bundle has. Nothing here
+ * (worker.ts), which owns the parsers. Nothing here
  * compiles or tokenizes — a grammar's cold compile is one uninterruptible task
  * of up to ~650 ms, and on the main thread that is a frozen UI however it is
  * scheduled. The main thread sends text and receives colored runs.
@@ -16,9 +16,10 @@
  * between them, highlighting stays off for the session: a document that
  * kills every worker would otherwise respawn one per render.
  */
+import { isJsonRecord } from "@keepdeck/plugin-api";
 import HighlightWorker from "./worker?worker&inline";
 import { isHighlightReply, type HighlightRequest } from "./protocol";
-import type { LineTokens } from "./tokens";
+import { highlightedDocument, indexSource, type HighlightedDocument } from "./packed";
 
 /** How long a tokenize may go unanswered. Far past any real document under
  * limits.ts — a whole cold file compiles in well under a second. */
@@ -29,7 +30,8 @@ export const MAX_FAILURES = 3;
 
 interface Pending {
   request: HighlightRequest;
-  resolve: (lines: LineTokens[] | null) => void;
+  starts?: Uint32Array;
+  resolve: (lines: HighlightedDocument | null) => void;
   reject: (cause: Error) => void;
 }
 
@@ -91,14 +93,17 @@ function getWorker(): Worker | null {
   }
   spawned.addEventListener("message", (event: MessageEvent<unknown>) => {
     const reply = event.data;
-    if (worker !== spawned || !active || !isHighlightReply(reply)) return;
+    if (worker !== spawned || !active || !isJsonRecord(reply)) return;
     const { job, deadline } = active;
     if (reply.id !== job.request.id) return;
     clearTimeout(deadline);
     active = null;
     if (job.request.kind === "tokenize") failures = 0;
-    if ("error" in reply) job.reject(new Error(reply.error));
-    else job.resolve(reply.lines);
+    if (!isHighlightReply(reply)) job.resolve(null);
+    else if ("error" in reply) job.reject(new Error(reply.error));
+    else if (reply.lines && job.request.kind === "tokenize" && job.starts) {
+      job.resolve(highlightedDocument(job.request.text, job.starts, reply.lines));
+    } else job.resolve(null);
     dispatch(spawned);
   });
   spawned.addEventListener("error", (event) => {
@@ -113,12 +118,13 @@ function enqueue(request: HighlightRequest) {
   const target = getWorker();
   const queue = request.kind === "tokenize" ? visible : warming;
   let cancelQueued = () => false;
-  const result = new Promise<LineTokens[] | null>((resolve, reject) => {
+  const result = new Promise<HighlightedDocument | null>((resolve, reject) => {
     if (!target) {
       resolve(null);
       return;
     }
-    const job = { request, resolve, reject };
+    const starts = request.kind === "tokenize" ? indexSource(request.text) : undefined;
+    const job = { request, starts, resolve, reject };
     queue.add(job);
     cancelQueued = () => {
       if (!queue.delete(job)) return false;
@@ -134,17 +140,6 @@ function enqueue(request: HighlightRequest) {
  * Running and completed jobs have already left the queue. */
 export function scheduleHighlight(text: string, lang: string) {
   return enqueue({ kind: "tokenize", id: nextId++, text, lang });
-}
-
-/**
- * Tokenize `text` into per-line colored runs, aligned to `text.split("\n")`
- * (see tokens.ts for the alignment guarantees). `lang` may be a canonical id
- * (what `langFor` emits) or any grammar alias — "bash", "ts", "py" — which is
- * what a Markdown fence names. Return null for an unavailable language or
- * worker, or when aborted before dispatch. Running work can still complete.
- */
-export function tokenizeLines(text: string, lang: string): Promise<LineTokens[] | null> {
-  return scheduleHighlight(text, lang).result;
 }
 
 /** A foreground request waits for at most one running warm-up. */

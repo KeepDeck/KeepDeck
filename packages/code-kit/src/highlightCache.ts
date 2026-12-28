@@ -1,12 +1,12 @@
 import { scheduleHighlight } from "./highlighter";
-import type { LineTokens } from "./tokens";
+import type { HighlightedDocument } from "./packed";
 
 // The engine, grammars and theme are fixed for the lifetime of this bundle.
 // Key by both remaining inputs, without concatenating or hashing a group.
 interface Entry {
   text: string;
   lang: string;
-  result: Promise<LineTokens[] | null>;
+  result: Promise<HighlightedDocument | null>;
   readers: number;
   cancelQueued: () => boolean;
 }

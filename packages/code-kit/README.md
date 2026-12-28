@@ -1,9 +1,11 @@
 # Code views
 
-This is the target contract for moving Files, Git and Markdown to windowed
-rendering. The current public surface is in [src/index.ts](src/index.ts).
-Migrate consumers independently. Keep the existing hooks working during the
-transition, including their all-or-plain result for a group of documents.
+Files, Markdown and Git read the same [public API](src/index.ts).
+`useHighlight(text, lang)` returns a document with `lineCount` and
+`line(index)`. The group hook `useHighlights(texts, lang)` returns documents
+in input order. Both return null while pending or if any input is unavailable.
+Show the original text then. Ask only for rows being rendered. A line omits
+LF and CRLF, including when styling fails. Copy from the original source.
 
 ## What identifies a result
 
@@ -84,16 +86,13 @@ These are targets, not measurements.
   Copy from the fence source. A missing grammar, excessive size or parser
   failure leaves the code legible and selectable.
 
-First separate reuse and cancellation from transport. Then introduce the
-validated range representation with the chosen parser behind the same client.
-Move Files and the Git views to indexed rows and migrate fenced code through
-the shared renderer. Remove old adapters when their last callers move.
+## Parser selection
 
-## Parser choice for the first adapter
-
-Use Lezer for TypeScript, TSX and Rust. Keep Shiki with Oniguruma for the
-other languages, including Markdown and JSON. This is the integration plan.
-The shipped worker still uses Shiki for all languages.
+Lezer handles TypeScript, TSX and Rust. The worker keeps one previous tree
+per grammar. It verifies an unchanged prefix and suffix of whole lines for
+incremental parsing. Shiki with Oniguruma handles the other languages,
+including Markdown and JSON. The app ships the identical MIT notice for
+@lezer/common, highlight, javascript, lr and rust as `licenses/Lezer-MIT.txt`.
 
 The [isolated benchmark](../../benchmarks/highlight/README.md) on an M2 Pro
 with WKWebView 20621.3.11.11.3 measured the following times in milliseconds.

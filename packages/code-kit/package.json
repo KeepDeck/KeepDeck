@@ -2,7 +2,7 @@
   "name": "@keepdeck/code-kit",
   "version": "0.0.1",
   "private": true,
-  "description": "Shared code-rendering kit: Shiki-backed syntax highlighting \u2014 language detection from a path, a lazy highlighter singleton, per-line token alignment and rendering \u2014 bundled into the plugins that show code (files preview, git diff).",
+  "description": "Shared syntax highlighting and rendering for code views using Lezer and Shiki.",
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
@@ -10,6 +10,10 @@
   },
   "dependencies": {
     "@keepdeck/plugin-api": "workspace:*",
+    "@lezer/common": "1.5.7",
+    "@lezer/highlight": "1.2.5",
+    "@lezer/javascript": "1.5.8",
+    "@lezer/rust": "1.0.3",
     "@shikijs/core": "^4.3.1",
     "@shikijs/engine-oniguruma": "^4.3.1",
     "@shikijs/langs": "^4.3.1",

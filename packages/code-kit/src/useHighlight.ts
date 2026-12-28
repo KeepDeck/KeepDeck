@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { acquireHighlight } from "./highlightCache";
 import { canHighlight } from "./limits";
-import type { LineTokens } from "./tokens";
+import type { HighlightedDocument } from "./packed";
 
 interface Group {
   texts: readonly string[] | null;
   lang: string | null;
-  docs: LineTokens[][] | null;
+  docs: HighlightedDocument[] | null;
 }
 
 function sameTexts(a: Group["texts"], b: Group["texts"]): boolean {
@@ -19,7 +19,7 @@ function sameTexts(a: Group["texts"], b: Group["texts"]): boolean {
 export function useHighlights(
   texts: readonly string[] | null,
   lang: string | null,
-): LineTokens[][] | null {
+): HighlightedDocument[] | null {
   const [group, setGroup] = useState<Group>({ texts, lang, docs: null });
   const { texts: sources, lang: language } = group;
 
@@ -58,7 +58,7 @@ export function useHighlights(
 export function useHighlight(
   text: string | null,
   lang: string | null,
-): LineTokens[] | null {
+): HighlightedDocument | null {
   const texts = useMemo(() => (text === null ? null : [text]), [text]);
   const docs = useHighlights(texts, lang);
   return docs?.[0] ?? null;

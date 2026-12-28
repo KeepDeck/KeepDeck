@@ -1,3 +1,4 @@
+import { packThemed } from "./packed";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { serve } from "./serve";
 import type { HighlightReply } from "./protocol";
@@ -23,7 +24,7 @@ afterEach(() => {
 
 describe("serve", () => {
   it("answers a tokenize under its own id with what the engine made of it", async () => {
-    const lines = [[{ text: "const", color: "#c678dd" }]];
+    const lines = packThemed("const", [[{ content: "const", color: "#c678dd" }]]);
     engine.tokenize.mockResolvedValueOnce(lines).mockResolvedValueOnce(null);
 
     expect(await ask({ kind: "tokenize", id: 7, text: "const", lang: "typescript" })).toEqual({ id: 7, lines });

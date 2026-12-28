@@ -5,7 +5,7 @@
  * `unknown`.
  */
 import { isJsonRecord } from "@keepdeck/plugin-api";
-import type { LineTokens, Token } from "./tokens";
+import { isPackedLines, type PackedLines } from "./packed";
 
 /** Every job acknowledges completion so visible work can go next. */
 export type HighlightRequest =
@@ -15,7 +15,7 @@ export type HighlightRequest =
 /** Worker → main thread: one reply per job. `lines` is null for a
  * warm-up or a language the kit didn't load; `error` is an engine failure, as text. */
 export type HighlightReply =
-  | { id: number; lines: LineTokens[] | null }
+  | { id: number; lines: PackedLines | null }
   | { id: number; error: string };
 
 export function isHighlightRequest(value: unknown): value is HighlightRequest {
@@ -28,21 +28,8 @@ export function isHighlightRequest(value: unknown): value is HighlightRequest {
   );
 }
 
-function isToken(value: unknown): value is Token {
-  return (
-    isJsonRecord(value) &&
-    typeof value.text === "string" &&
-    (value.color === undefined || typeof value.color === "string") &&
-    (value.italic === undefined || typeof value.italic === "boolean")
-  );
-}
-
-function isLines(value: unknown): value is LineTokens[] {
-  return Array.isArray(value) && value.every((line) => Array.isArray(line) && line.every(isToken));
-}
-
 export function isHighlightReply(value: unknown): value is HighlightReply {
   if (!isJsonRecord(value) || typeof value.id !== "number") return false;
   if ("error" in value) return typeof value.error === "string";
-  return value.lines === null || isLines(value.lines);
+  return value.lines === null || isPackedLines(value.lines);
 }

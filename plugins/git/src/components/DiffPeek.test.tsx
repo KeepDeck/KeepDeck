@@ -17,9 +17,13 @@ vi.mock("@keepdeck/code-kit", async (importOriginal) => {
   const useHighlights: typeof kit.useHighlights = vi.fn(
     (texts: readonly string[] | null, lang: string | null) =>
       texts !== null && lang !== null
-        ? texts.map((text) =>
-            text.split("\n").map((line) => (line === "" ? [] : [{ text: line, color: "#c00" }])),
-          )
+        ? texts.map((text) => {
+            const lines = text.split(/\r?\n/);
+            return {
+              lineCount: lines.length,
+              line: (i: number) => lines[i] === "" ? [] : [{ text: lines[i], color: "#c00" }],
+            };
+          })
         : null,
   );
   return { ...kit, useHighlights };

@@ -203,7 +203,7 @@ function TextView({
    * toggle can keep the reader's line across it. */
   codeRef?: Ref<HTMLDivElement>;
 }) {
-  const lines = text.split("\n");
+  const lines = text.split(/\r?\n/);
   const tokens = useHighlight(text, langFor(path));
   return (
     <>
@@ -219,7 +219,7 @@ function TextView({
             </span>
             {/* A space keeps an empty line's row height under white-space: pre. */}
             <span className="files__linetext">
-              {tokens ? <TokenLine tokens={tokens[index]} /> : line || " "}
+              {tokens ? <TokenLine tokens={tokens.line(index)} /> : line || " "}
             </span>
           </div>
         ))}

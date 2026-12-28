@@ -1,45 +1,47 @@
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { tokenize, warm } from "./engine";
+import { indexSource, readLine } from "./packed";
 import { present } from "@keepdeck/plugin-api/testing";
 
-/**
- * These run the REAL grammars through the real Oniguruma engine — the kit's
- * contract is exactly the part a fake would hide: that the engine's output,
- * after alignment, reconstructs the viewer's lines byte for byte.
- */
-// The instance — every grammar registered — is this file's one cold cost,
-// paid once before its cases rather than inside the first of them.
-beforeAll(() => warm(null));
+async function highlighted(text: string, lang: string) {
+  const packed = present(await tokenize(text, lang), "the packed highlighting");
+  const starts = indexSource(text);
+  return Array.from(starts, (_, index) => readLine(text, packed, index, starts));
+}
 
 describe("the engine's tokenize", () => {
-  it("returns one entry per split line, reconstructing each verbatim", async () => {
-    const text = 'const x: number = 1\n\nexport function f() {\n  return "s"\n}\n';
-    const lines = await tokenize(text, "typescript");
-    expect(lines).not.toBeNull();
-    const raw = text.split("\n");
-    expect(present(lines, "the highlighted lines").length).toBe(raw.length);
-    for (let i = 0; i < raw.length; i++) {
-      expect(present(lines, "the highlighted lines")[i].map((run) => run.text).join("")).toBe(raw[i]);
-    }
+  it.each(["ts", "tsx", "rs", "js"])("preserves source lines through %s", async (lang) => {
+    const text = '// 🧭\r\n\r\n/* π\nβ */ let x = "é";\r\n// lone\rCR\n';
+    const lines = await highlighted(text, lang);
+    expect(lines.map((line) => line.map((run) => run.text).join(""))).toEqual(text.split(/\r?\n/));
+    expect(lines[0][0]).toMatchObject({ color: "#7F848E", italic: true });
+    expect(await highlighted("", lang)).toEqual([[]]);
   });
 
-  it("actually colors code (not one monochrome run per line)", async () => {
-    const lines = await tokenize('const s = "hi" // note', "typescript");
-    expect(lines).not.toBeNull();
-    const colors = new Set(present(lines, "the highlighted lines")[0].map((run) => run.color));
-    // Keyword vs string vs comment must differ — that's the whole feature.
-    expect(colors.size).toBeGreaterThan(1);
+  it("keeps the JSX comment distinct from the expression that follows it", async () => {
+    const [line] = await highlighted('const C = () => <b>{/* note */}{42}</b>', "tsx");
+    expect(line.find((run) => run.text.includes("note"))).toMatchObject({ color: "#7F848E", italic: true });
+    expect(line.find((run) => run.text === "42")?.color).toBe("#D19A66");
   });
 
-  it("keeps CRLF text byte-identical to the plain path", async () => {
-    const text = "const a = 1\r\nlet b = 2\r\n";
-    const lines = await tokenize(text, "typescript");
-    expect(lines).not.toBeNull();
-    const raw = text.split("\n");
-    expect(present(lines, "the highlighted lines").length).toBe(raw.length);
-    for (let i = 0; i < raw.length; i++) {
-      expect(present(lines, "the highlighted lines")[i].map((run) => run.text).join("")).toBe(raw[i]);
-    }
+  it("updates unchanged lines when an edit changes the enclosing syntax", async () => {
+    const prefix = "const a = 1;\r\n".repeat(150);
+    const suffix = "const b = 2;\r\n".repeat(150);
+    const plain = prefix + "/* 🧭 */\r\n" + suffix;
+    const before = await highlighted(plain, "typescript");
+    const edited = await highlighted(prefix + "/* 🧭\r\n" + suffix, "ts");
+    expect(before[230][0].color).toBe("#C678DD");
+    expect(edited[230][0]).toMatchObject({ color: "#7F848E", italic: true });
+    expect(await highlighted(plain, "typescript")).toEqual(before);
+  });
+
+  it.each(["typescript", "tsx", "rust"])("can still color the next %s file after deep nesting", async (lang) => {
+    const text = "(\n".repeat(6000) + "0" + "\n)".repeat(6000);
+    const result = await tokenize(text, lang);
+    // Stack limits differ across JS engines. Either plain or complete is safe.
+    if (result) expect(readLine(text, result, 6000, indexSource(text)).map((run) => run.text).join("")).toBe("0");
+    const [next] = await highlighted('let x = "hi";', lang);
+    expect(next.find((run) => run.text.includes("hi"))?.color).toBe("#98C379");
   });
 
   it("returns null for a language the kit did not load", async () => {
@@ -60,11 +62,11 @@ describe("the engine's tokenize", () => {
     // longer than Shiki's default 500 ms. The clock here says every line took
     // 600 ms.
     const text = "/** One-line doc. */\nexport const answer = 1;\n/** Next doc. */\nexport const after = 2;";
-    const plain = present(await tokenize(text, "typescript"), "the highlighted lines");
+    const plain = await highlighted(text, "javascript");
     let calls = 0;
     const clock = vi.spyOn(Date, "now").mockImplementation(() => (calls++ < 2 ? 0 : 600));
     try {
-      const slow = present(await tokenize(text, "typescript"), "the highlighted lines");
+      const slow = await highlighted(text, "javascript");
       expect(slow).toEqual(plain);
     } finally {
       clock.mockRestore();
@@ -78,10 +80,7 @@ describe("the engine's tokenize", () => {
     // A line's colors depend on the lines before it in the same text — what
     // the token stand-in (testing.ts) models, and what a caller choosing
     // which lines make one document is tested against.
-    const lines = present(
-      await tokenize("/* opened\nstill open */ const after = 1;", "typescript"),
-      "the highlighted lines",
-    );
+    const lines = await highlighted("/* opened\nstill open */ const after = 1;", "typescript");
     const comment = lines[0].find((run) => run.text.includes("opened"))?.color;
     expect(comment).toBeDefined();
     expect(lines[1].find((run) => run.text.includes("still"))?.color).toBe(comment);

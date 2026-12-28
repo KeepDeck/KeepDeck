@@ -1,4 +1,4 @@
-import type { LineTokens } from "@keepdeck/code-kit";
+import type { HighlightedDocument, LineTokens } from "@keepdeck/code-kit";
 import type { DiffHunk, DiffLine, FileDiff } from "../domain/diff";
 
 /**
@@ -129,12 +129,12 @@ function hunkSide(hunk: DiffHunk, side: Side): DiffLine[] {
  * tokenized; undefined while they are not, or for a meta line. */
 export function lineTokens(
   plan: DiffHighlightPlan,
-  docs: LineTokens[][] | null,
+  docs: HighlightedDocument[] | null,
   h: number,
   i: number,
 ): LineTokens | undefined {
   const source = plan.sources[h]?.[i];
-  const runs = source ? docs?.[source.doc]?.[source.line] : undefined;
+  const runs = source ? docs?.[source.doc]?.line(source.line) : undefined;
   return runs && source?.dropCr ? withoutCr(runs) : runs;
 }
 

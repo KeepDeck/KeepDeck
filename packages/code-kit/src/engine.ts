@@ -1,6 +1,5 @@
 /**
- * The kit's Shiki instance — the ENGINE half of highlighting, which runs in
- * the highlight worker (worker.ts) and nowhere else: compiling a grammar is a
+ * The kit's parsers run in the highlight worker (worker.ts): compiling a grammar is a
  * single synchronous task of up to ~650 ms (cpp), and no amount of scheduling
  * on the main thread keeps that from freezing the UI. highlighter.ts is the
  * main-thread client.
@@ -22,7 +21,7 @@
  * time; limits.ts already keeps pathological input (huge files, minified
  * lines) from reaching the engine at all.
  *
- * Lazy singleton: nothing compiles until the first request.
+ * Lezer has its own static tables. Only other languages need a Shiki instance.
  */
 import {
   createHighlighterCore,
@@ -32,7 +31,8 @@ import { createOnigurumaEngine } from "@shikijs/engine-oniguruma";
 import getWasmInstance from "@shikijs/engine-oniguruma/wasm-inlined";
 import themeOneDarkPro from "@shikijs/themes/one-dark-pro";
 import { GRAMMARS } from "./grammars";
-import { alignTokens, type LineTokens } from "./tokens";
+import { lezerFor } from "./lezer";
+import { packThemed, type PackedLines } from "./packed";
 
 /** How every call tokenizes: the one theme, and no time limit (see above). */
 const TOKENIZE = { theme: "one-dark-pro", tokenizeTimeLimit: 0 };
@@ -55,8 +55,8 @@ function getHighlighter(): Promise<HighlighterCore> {
 }
 
 /**
- * Tokenize `text` into per-line colored runs, aligned to `text.split("\n")`
- * (see tokens.ts for the alignment guarantees). `lang` may be a canonical id
+ * Tokenize `text` into packed ranges in the original UTF-16 source
+ * (see packed.ts for the alignment guarantees). `lang` may be a canonical id
  * (what `langFor` emits) or any grammar alias — "bash", "ts", "py" — which is
  * what a Markdown fence names. Returns null for a language the kit didn't
  * load — the caller renders plain, exactly as if `langFor` had said null in
@@ -66,11 +66,13 @@ function getHighlighter(): Promise<HighlighterCore> {
 export async function tokenize(
   text: string,
   lang: string,
-): Promise<LineTokens[] | null> {
+): Promise<PackedLines | null> {
+  const lezer = lezerFor(lang);
+  if (lezer) return lezer(text);
   const highlighter = await getHighlighter();
   if (!isLoaded(highlighter, lang)) return null;
   const { tokens } = highlighter.codeToTokens(text, { lang, ...TOKENIZE });
-  return alignTokens(text.split("\n"), tokens);
+  return packThemed(text, tokens);
 }
 
 /** What a warm-up tokenizes. A grammar compiles its rules as the text first
@@ -81,14 +83,12 @@ export async function tokenize(
 const WARM_SAMPLE =
   'import x from "y";\n#include <z>\nfun main(a: int) { return f("s", 1.5) } // c\n/* b */ def g(): pass\n';
 
-/**
- * Pay the highlighter's cold cost now rather than on the first file or diff
- * a person opens: the instance itself, then `lang`'s grammar when given. A
- * language the kit didn't load is a no-op, as in `tokenize`.
- */
+/** Starting the worker already loads the Lezer tables. Defer the WASM
+ * instance until a request names a language that might need Shiki. */
 export async function warm(lang: string | null): Promise<void> {
+  if (lang === null || lezerFor(lang)) return;
   const highlighter = await getHighlighter();
-  if (lang === null || !isLoaded(highlighter, lang)) return;
+  if (!isLoaded(highlighter, lang)) return;
   highlighter.codeToTokens(WARM_SAMPLE, { lang, ...TOKENIZE });
 }
 
