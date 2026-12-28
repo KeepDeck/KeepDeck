@@ -1,5 +1,5 @@
 import { AccountNotice, Permissions } from "./McpAccess";
-import { useBrowserLogin } from "./useBrowserLogin";
+import { useBrowserLogin, type LoginRequest } from "./useBrowserLogin";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { MCP_SERVER_NAME_RULE, type McpServerBodyProblem } from "../../domain/mcp";
 import { EditorFrame } from "../library/EditorFrame";
@@ -20,6 +20,7 @@ export interface McpValidation {
 interface McpEditorProps {
   workspace: string | null;
   canSignIn: boolean;
+  loginRequest: LoginRequest;
   creating: boolean;
   savedName: string | null;
   scopeLabel: string;
@@ -79,6 +80,7 @@ export function McpEditor({
   creating,
   workspace,
   canSignIn,
+  loginRequest,
   savedName,
   scopeLabel,
   readOnly = false,
@@ -98,7 +100,7 @@ export function McpEditor({
   onDiscard,
 }: McpEditorProps) {
   const [environment, showEnvironment] = useState(Boolean(form.env));
-  const login = useBrowserLogin(form, workspace, savedName, onField);
+  const login = useBrowserLogin(form, workspace, savedName, onField, loginRequest);
   const [panel, setPanel] = useState<
     | { kind: "headers"; original: string }
     | { kind: "permissions"; selected: string[] | null }
@@ -167,10 +169,10 @@ export function McpEditor({
       readOnly={readOnly}
       readOnlyNotice={readOnlyNotice}
       noun="server"
-      dirty={dirty || login.selection !== null}
+      dirty={dirty}
       vanished={validation.vanished}
       error={error}
-      canSave={canSave && !login.review}
+      canSave={canSave}
       busy={busy || login.pending}
       onSubmit={onSubmit}
       onDelete={onDelete}
@@ -336,7 +338,7 @@ export function McpEditor({
                 onPermissions={() => openPermissions()}
                 onLimit={() => openPermissions(true)}
                 onSignOut={login.signOut}
-                onUndo={() => onField("oauth", form.originalOauth)}
+                onUndo={login.undoSignOut}
               />
             )}
             {!login.enabled && form.originalOauth && (

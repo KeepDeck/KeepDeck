@@ -16,46 +16,59 @@ const problems = {
   cancelled: "Sign-in cancelled.",
 };
 
+/** The library must guard permission edits and suspend saves during consent. */
+export function useLoginRequest() {
+  const [review, setReview] = useState<Review | null>(null);
+  const [selection, select] = useState<string[] | null>(null);
+  const [pending, setPending] = useState(false);
+  return { review, setReview, selection, select, pending, setPending };
+}
+
+export type LoginRequest = ReturnType<typeof useLoginRequest>;
+
 export function useBrowserLogin(form: McpForm, workspace: string | null, savedName: string | null,
-  onField: (key: keyof McpForm, value: string) => void) {
+  onField: (key: keyof McpForm, value: string) => void, request: LoginRequest) {
   const { login } = useRuntimePart("mcp");
   const url = form.url.trim();
   const enabled = form.transport === "http" && form.authentication === "browser";
   const [account, setAccount] = useState<Account | null>(null);
   const [catalog, setCatalog] = useState<Review | null>(null);
-  const [review, setReview] = useState<Review | null>(null);
-  const [selection, select] = useState<string[] | null>(null);
-  const [pending, setPending] = useState(false);
+  const { review, setReview, selection, select, pending, setPending } = request;
   const [error, setError] = useState<string | null>(null);
   const current = useRef<string | null>(null);
   const staged = useRef<string | null>(null);
 
   useEffect(() => {
     setCatalog(null);
-    setReview(null);
-    setPending(false);
-    select(null);
     setError(null);
     return () => {
+      setReview(null);
+      setPending(false);
+      select(null);
       if (current.current) void login.cancel(current.current).catch(() => undefined);
       current.current = null;
     };
-  }, [login, workspace, url, enabled, form.oauth]);
+  }, [login, workspace, url, enabled, form.oauth, setReview, setPending, select]);
 
-  // Discard is a no-op for a credential already committed by the library.
+  // Sign-out keeps a replacement available for Undo. Once the draft and
+  // saved credential agree, the replacement was either committed or abandoned.
+  useEffect(() => {
+    if (!staged.current || form.oauth !== form.originalOauth) return;
+    if (staged.current !== form.oauth) void login.discard(staged.current).catch(() => undefined);
+    staged.current = null;
+  }, [login, form.oauth, form.originalOauth]);
+
   useEffect(() => () => {
     if (staged.current) void login.discard(staged.current).catch(() => undefined);
+    staged.current = null;
   }, [login]);
 
   const signedOut = form.oauth === MCP_SIGNED_OUT;
   const id = enabled && !signedOut && form.oauthUrl === url ? form.oauth : "";
   const signingOut = enabled && signedOut && form.originalOauth !== MCP_SIGNED_OUT && form.oauthUrl === url;
-  const signOut = () => {
-    onField("oauth", form.originalOauth ? MCP_SIGNED_OUT : "");
-    if (staged.current) {
-      void login.discard(staged.current).catch(() => undefined);
-      staged.current = null;
-    }
+  const signOut = () => onField("oauth", form.originalOauth ? MCP_SIGNED_OUT : "");
+  const undoSignOut = () => {
+    if (signingOut) onField("oauth", staged.current ?? form.originalOauth);
   };
   useEffect(() => {
     let live = true;
@@ -126,7 +139,7 @@ export function useBrowserLogin(form: McpForm, workspace: string | null, savedNa
 
   const signedIn = Boolean(id && !account?.expired);
   return {
-    enabled, pending, signingOut, signOut, account: id && account?.id === id ? account : null, error,
+    enabled, pending, signingOut, signOut, undoSignOut, account: id && account?.id === id ? account : null, error,
     cancel, run, review, catalog, selection, select, signedIn, viewingGrants: signedIn && !review,
     inspect: () => { if (!catalog && (!id || account?.expired)) void run(true); },
   };

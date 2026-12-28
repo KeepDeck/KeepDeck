@@ -19,6 +19,7 @@ import { EMPTY_MCP_FORM, draftOfForm, formOfDraft, formOfRow, type McpForm } fro
 import { mcpFormVerdicts } from "./mcpFormVerdicts";
 import { buildMcpGroups, type GroupWorkspace, type McpNavGroup } from "./mcpGroups";
 import { mcpRowAt, sameMcpEditorScope, type McpEditorScope, type McpRow } from "./mcpRows";
+import { useLoginRequest } from "./useBrowserLogin";
 
 export type McpConfirm = LibraryConfirm<McpScope>;
 
@@ -48,6 +49,7 @@ export function useMcpEditor({ activeWs, onClose, canClose }: McpEditorDeps) {
     [servers, bundled],
   );
 
+  const loginRequest = useLoginRequest();
   const editor = useLibraryEditor<
     McpEditorScope,
     McpScope,
@@ -61,13 +63,14 @@ export function useMcpEditor({ activeWs, onClose, canClose }: McpEditorDeps) {
     formOf: formOfRow,
     draftOf: draftOfForm,
     sameForm: sameFields,
+    pendingEdits: loginRequest.selection !== null,
     afterSave: (form) => formOfDraft(draftOfForm(form)),
     rowAt: mcpRowAt,
     // The bundled tier is read-only: its rows open the view panel.
     writeScopeOf: (row) => (row.scope.kind === "bundled" ? null : row.scope),
     viewRowAt: (all, name) => mcpRowAt(all, { kind: "bundled" }, name),
     sameRef: (a, b) => a.name === b.name && sameMcpEditorScope(a.scope, b.scope),
-    verdicts: mcpFormVerdicts,
+    verdicts: (world) => mcpFormVerdicts(world, loginRequest),
     onClose,
     canClose,
   });
@@ -87,5 +90,5 @@ export function useMcpEditor({ activeWs, onClose, canClose }: McpEditorDeps) {
   );
 
   const { rows: _rows, ...machine } = editor;
-  return { ...machine, servers, groups };
+  return { ...machine, servers, groups, loginRequest };
 }
