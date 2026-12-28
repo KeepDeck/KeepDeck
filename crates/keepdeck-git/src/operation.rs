@@ -11,19 +11,19 @@ use std::io::{ErrorKind, Read};
 use std::path::Path;
 use std::str;
 
-#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+#[derive(Debug, Clone, Copy, Eq, PartialEq, Hash)]
 pub enum RebaseBackend {
     Merge,
     Apply,
 }
 
-#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+#[derive(Debug, Clone, Copy, Eq, PartialEq, Hash)]
 pub struct Progress {
     pub step: u32,
     pub total: u32,
 }
 
-#[derive(Debug, Clone, Eq, PartialEq)]
+#[derive(Debug, Clone, Eq, PartialEq, Hash)]
 pub enum Operation {
     None,
     Merge {
@@ -59,10 +59,15 @@ fn unavailable() -> GitError {
 /// routing or the directory identity changed during the read.
 pub fn read(checkout: &Checkout) -> Result<Operation, GitError> {
     checkout.verify().map_err(|_| unavailable())?;
-    let dir = open_dir(&checkout.layout().private).map_err(|_| unavailable())?;
-    let operation = inspect(&dir, checkout.selected())?;
+    let operation = read_inside_verification(checkout)?;
     checkout.verify().map_err(|_| unavailable())?;
     Ok(operation)
+}
+
+/// The enclosing read verifies the checkout before and after its observations.
+pub(crate) fn read_inside_verification(checkout: &Checkout) -> Result<Operation, GitError> {
+    let dir = open_dir(&checkout.layout().private).map_err(|_| unavailable())?;
+    inspect(&dir, checkout.selected())
 }
 
 fn exists(dir: &File, name: &str, expected: Kind) -> Result<bool, GitError> {

@@ -1,0 +1,237 @@
+#![cfg(unix)]
+
+use keepdeck_git::checkout::Checkout;
+use keepdeck_git::operation::Operation;
+use keepdeck_git::snapshot::{read, SnapshotError};
+use keepdeck_git::status::StatusKind;
+use std::fs;
+use std::os::unix::fs::symlink;
+use std::path::Path;
+use std::process::Command;
+use std::time::{Duration, SystemTime};
+use tempfile::{tempdir, TempDir};
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let output = Command::new("git")
+        .current_dir(dir)
+        .env_clear()
+        .env("PATH", keepdeck_env::augmented_path())
+        .env("HOME", dir)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_TEMPLATE_DIR", "")
+        .args([
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+        ])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout)
+        .unwrap()
+        .trim_end()
+        .to_owned()
+}
+
+fn committed() -> TempDir {
+    let dir = tempdir().unwrap();
+    let repo = dir.path();
+    git(repo, &["init", "-q", "-b", "main"]);
+    fs::create_dir(repo.join("app")).unwrap();
+    fs::write(repo.join("app/file"), "base\n").unwrap();
+    git(repo, &["add", "app/file"]);
+    git(repo, &["commit", "-qm", "root"]);
+    dir
+}
+
+#[test]
+fn updates_mm_on_another_edit_a_new_index_blob_and_replacement() {
+    let dir = committed();
+    let repo = dir.path();
+    let checkout = Checkout::open(repo).unwrap();
+    let file = repo.join("app/file");
+    fs::write(&file, "stage\n").unwrap();
+    git(repo, &["add", "app/file"]);
+    fs::write(&file, "first\n").unwrap();
+    let before = keepdeck_git::spawns();
+    let first = read(&checkout, true).unwrap();
+    // Two identity checks bracket both passes. Each reads status, HEAD,
+    // refs and the marker format, without a separate prefix or index scan.
+    assert_eq!(keepdeck_git::spawns() - before, 10);
+    assert_eq!(read(&checkout, true).unwrap(), first);
+    let entry = &first.status.entries[0];
+    assert_eq!((entry.staged, entry.unstaged), ('M', 'M'));
+
+    fs::write(&file, "other\n").unwrap();
+    let time = SystemTime::now() - Duration::from_secs(60);
+    fs::File::open(&file).unwrap().set_modified(time).unwrap();
+    let edit = read(&checkout, true).unwrap();
+    assert_eq!(edit.status, first.status);
+    assert_ne!(edit.version, first.version);
+
+    let replacement = repo.join("replacement");
+    fs::write(&replacement, "third\n").unwrap();
+    fs::File::open(&replacement)
+        .unwrap()
+        .set_modified(time)
+        .unwrap();
+    fs::rename(replacement, &file).unwrap();
+    let replaced = read(&checkout, true).unwrap();
+    assert_eq!(replaced.status, edit.status);
+    assert_ne!(replaced.version, edit.version);
+
+    // Replace only the staged blob with the empty blob, leaving mode and WIP alone.
+    let id = git(repo, &["hash-object", "-w", "--stdin"]);
+    git(
+        repo,
+        &["update-index", "--cacheinfo", "100644", &id, "app/file"],
+    );
+    let staged = read(&checkout, true).unwrap();
+    assert_ne!(staged.version, replaced.version);
+    assert_eq!(staged.status.entries[0].staged, 'M');
+    assert_eq!(staged.status.entries[0].unstaged, 'M');
+}
+
+#[test]
+fn a_subdirectory_limits_even_requested_shared_data_and_tracks_untracked_files() {
+    let dir = committed();
+    let repo = dir.path();
+    let sub = repo.join("app");
+    let checkout = Checkout::open(&sub).unwrap();
+    fs::write(sub.join("new"), "new").unwrap();
+    let first = read(&checkout, true).unwrap();
+    assert_eq!(first.refs, None);
+    assert_eq!(first.operation, None);
+    assert_eq!(first.status.entries.len(), 1);
+    assert_eq!(first.status.entries[0].path.as_ref(), b"new");
+    fs::write(repo.join("outside"), "untracked").unwrap();
+    git(repo, &["tag", "elsewhere"]);
+    fs::write(repo.join(".git/MERGE_HEAD"), "invalid").unwrap();
+    assert_eq!(read(&checkout, true).unwrap(), first);
+    fs::write(sub.join("new"), "longer").unwrap();
+    let next = read(&checkout, false).unwrap();
+    assert_eq!(first.status, next.status);
+    assert_ne!(first.version, next.version);
+}
+
+#[test]
+fn changes_in_refs_and_operation_are_visible_only_when_included() {
+    let dir = committed();
+    let repo = dir.path();
+    git(repo, &["commit", "--allow-empty", "-qm", "tip"]);
+    let checkout = Checkout::open(repo).unwrap();
+    let first = read(&checkout, true).unwrap();
+    let restricted = read(&checkout, false).unwrap();
+    assert_eq!(restricted.refs, None);
+    assert_eq!(restricted.operation, None);
+    git(repo, &["tag", "main", "HEAD~1"]);
+    let tagged = read(&checkout, true).unwrap();
+    assert_eq!(tagged.status.branch.as_deref(), Some(b"main".as_slice()));
+    assert_eq!(
+        tagged.status.oid,
+        Some(git(repo, &["rev-parse", "refs/heads/main"]))
+    );
+    assert_eq!(tagged.status, first.status);
+    assert_ne!(tagged.version, first.version);
+    assert!(tagged
+        .refs
+        .unwrap()
+        .iter()
+        .any(|r| r.name == b"refs/tags/main" && Some(&r.oid) != first.status.oid.as_ref()));
+    let oid = git(repo, &["rev-parse", "HEAD"]);
+    fs::write(repo.join(".git/MERGE_HEAD"), format!("{oid}\n")).unwrap();
+    let merging = read(&checkout, true).unwrap();
+    assert_eq!(merging.status, first.status);
+    assert_ne!(merging.version, tagged.version);
+    assert_eq!(
+        merging.operation,
+        Some(Operation::Merge { heads: vec![oid] })
+    );
+    assert_eq!(read(&checkout, false).unwrap(), restricted);
+}
+
+#[test]
+fn handles_deletions_and_renames_and_never_follows_a_symlink_target() {
+    let dir = committed();
+    let repo = dir.path();
+    let checkout = Checkout::open(repo).unwrap();
+    fs::remove_file(repo.join("app/file")).unwrap();
+    assert_eq!(
+        read(&checkout, true).unwrap().status.entries[0].unstaged,
+        'D'
+    );
+    git(repo, &["restore", "app/file"]);
+    git(repo, &["mv", "app/file", "renamed"]);
+    let outside = tempdir().unwrap();
+    let target = outside.path().join("elsewhere");
+    symlink(&target, repo.join("link")).unwrap();
+    let first = read(&checkout, true).unwrap();
+    assert!(matches!(
+        first.status.entries[0].kind,
+        StatusKind::RenameOrCopy { .. }
+    ));
+    fs::write(target, "was absent").unwrap();
+    assert_eq!(read(&checkout, true).unwrap(), first);
+}
+
+#[test]
+fn distinguishes_unborn_detached_and_missing_commits_and_detects_a_replaced_selection() {
+    let dir = tempdir().unwrap();
+    let repo = dir.path();
+    git(
+        repo,
+        &["init", "-q", "-b", "main", "--object-format=sha256"],
+    );
+    let checkout = Checkout::open(repo).unwrap();
+    assert_eq!(read(&checkout, true).unwrap().status.oid, None);
+    git(repo, &["commit", "--allow-empty", "-qm", "first"]);
+    git(repo, &["checkout", "-q", "--detach"]);
+    let detached = read(&checkout, true).unwrap();
+    assert!(detached.status.detached);
+    assert_eq!(detached.status.oid.unwrap().len(), 64);
+    fs::write(repo.join(".git/HEAD"), format!("{}\n", "a".repeat(64))).unwrap();
+    assert_eq!(read(&checkout, true), Err(SnapshotError::Unavailable));
+    fs::rename(repo.join(".git"), repo.join("old.git")).unwrap();
+    git(repo, &["init", "-q", "-b", "other"]);
+    assert_eq!(read(&checkout, true), Err(SnapshotError::Changed));
+}
+
+#[test]
+fn absent_non_utf8_index_paths_stay_distinct_under_the_selected_folder() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let dir = committed();
+    let repo = dir.path();
+    let id = git(repo, &["rev-parse", "HEAD:app/file"]);
+    for name in [b"app/ \t\n\xfe ", b"app/ \t\n\xff "] {
+        let status = Command::new("git")
+            .current_dir(repo)
+            .env_clear()
+            .env("PATH", keepdeck_env::augmented_path())
+            .env("HOME", repo)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .args(["update-index", "--add", "--cacheinfo", "100644", &id])
+            .arg(OsStr::from_bytes(name))
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+    let checkout = Checkout::open(&repo.join("app")).unwrap();
+    let result = read(&checkout, true).unwrap();
+    let entries = &result.status.entries;
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[0].path.as_ref(), b" \t\n\xfe ");
+    assert_eq!(entries[1].path.as_ref(), b" \t\n\xff ");
+    assert!(entries
+        .iter()
+        .all(|e| matches!(&e.kind, StatusKind::Ordinary(pair) if pair.worktree_mode == 0)));
+    assert_eq!(read(&checkout, true).unwrap(), result);
+}

@@ -1,0 +1,202 @@
+//! Two matching observations for a UI refresh. Neither an atomic read nor
+//! authority for a write. In particular Git can change after the last probe.
+
+use crate::checkout::Checkout;
+use crate::operation::{self, Operation};
+use crate::refs::{self, Reference};
+use crate::repo;
+use crate::status::{self, RepoStatus, StatusEntry, StatusKind};
+use keepdeck_fs::beneath::{open_dir, stat_beneath};
+use std::collections::hash_map::RandomState;
+use std::ffi::OsStr;
+use std::fs::File;
+use std::hash::{BuildHasher, Hash, Hasher};
+use std::io::ErrorKind;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::MetadataExt;
+use std::path::Path;
+use std::sync::OnceLock;
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Snapshot {
+    pub status: RepoStatus,
+    pub refs: Option<Vec<Reference>>,
+    pub operation: Option<Operation>,
+    /// Process-local change detector for the visible state, including WIP
+    /// metadata. Does not fingerprint file contents or the entire index.
+    pub version: String,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SnapshotError {
+    Changed,
+    Unavailable,
+}
+
+use SnapshotError::{Changed, Unavailable};
+
+/// Only a full checkout can include refs and operation markers. A selection
+/// below it always keeps the original status pathspec, whatever the caller asks.
+pub fn read(checkout: &Checkout, include_shared: bool) -> Result<Snapshot, SnapshotError> {
+    checkout.verify().map_err(|_| Changed)?;
+    let result = open_dir(checkout.selected())
+        .map_err(|_| Unavailable)
+        .and_then(|dir| twice(|| observe(checkout, &dir, include_shared)));
+    checkout.verify().map_err(|_| Changed)?;
+    result
+}
+
+fn twice(
+    mut observe: impl FnMut() -> Result<Snapshot, SnapshotError>,
+) -> Result<Snapshot, SnapshotError> {
+    let first = observe()?;
+    let second = observe()?;
+    if first != second {
+        return Err(Changed);
+    }
+    Ok(second)
+}
+
+fn observe(
+    checkout: &Checkout,
+    dir: &File,
+    include_shared: bool,
+) -> Result<Snapshot, SnapshotError> {
+    let path = checkout.selected();
+    let root = path == checkout.layout().root;
+    let status = status::read(path, root).map_err(|_| Unavailable)?;
+    // A ref alone doesn't guarantee its commit still exists. None is valid
+    // for an unborn branch only.
+    if repo::head_commit(path).map_err(|_| Unavailable)? != status.oid {
+        return Err(Changed);
+    }
+    let (refs, operation) = if root && include_shared {
+        let refs = refs::read(path).map_err(|_| Unavailable)?;
+        if let Some(branch) = status.branch.as_deref() {
+            let current = refs
+                .iter()
+                .find(|r| r.name.strip_prefix(b"refs/heads/") == Some(branch))
+                .map(|r| &r.oid);
+            if current != status.oid.as_ref() {
+                return Err(Changed);
+            }
+        }
+        let operation = operation::read_inside_verification(checkout).map_err(|_| Unavailable)?;
+        (Some(refs), Some(operation))
+    } else {
+        (None, None)
+    };
+
+    static SEED: OnceLock<RandomState> = OnceLock::new();
+    let mut hash = SEED.get_or_init(RandomState::new).build_hasher();
+    let selected = dir.metadata().map_err(|_| Unavailable)?;
+    (selected.dev(), selected.ino()).hash(&mut hash);
+    // HEAD plus the visible changes carry the staged modes, OIDs and conflict
+    // stages. Avoid listing the entire index on every refresh.
+    (&status, &refs, &operation).hash(&mut hash);
+    for entry in &status.entries {
+        hash_worktree(dir, entry, &mut hash)?;
+    }
+    Ok(Snapshot {
+        status,
+        refs,
+        operation,
+        version: format!("{:016x}", hash.finish()),
+    })
+}
+
+// A rename's old name is an index fact. If it has reappeared in the
+// worktree, Git lists it separately. Never dereference a symlink target.
+fn hash_worktree(
+    dir: &File,
+    entry: &StatusEntry,
+    hash: &mut impl Hasher,
+) -> Result<(), SnapshotError> {
+    let path = Path::new(OsStr::from_bytes(&entry.path));
+    let stat = match stat_beneath(dir, path) {
+        Ok(stat) => Some(stat),
+        Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+            let absent = match &entry.kind {
+                StatusKind::Untracked => false,
+                StatusKind::Ordinary(pair) | StatusKind::RenameOrCopy { tracked: pair, .. } => {
+                    pair.worktree_mode == 0
+                }
+                StatusKind::Unmerged(conflict) => conflict.worktree_mode == 0,
+            };
+            if !absent {
+                return Err(Changed);
+            }
+            None
+        }
+        Err(_) => return Err(Unavailable),
+    };
+    stat.map(|s| {
+        (
+            std::mem::discriminant(&s.kind),
+            s.dev,
+            s.ino,
+            s.len,
+            s.runnable,
+            s.modified,
+            s.changed,
+        )
+    })
+    .hash(hash);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{fs, process::Command};
+
+    #[test]
+    fn rejects_a_change_between_observations_even_when_porcelain_is_identical() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path();
+        assert!(Command::new("git")
+            .current_dir(path)
+            .env_clear()
+            .env("PATH", keepdeck_env::augmented_path())
+            .env("HOME", path)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_TEMPLATE_DIR", "")
+            .args(["init", "-q", "-b", "main"])
+            .status()
+            .unwrap()
+            .success());
+        let checkout = Checkout::open(path).unwrap();
+        let dir = open_dir(checkout.selected()).unwrap();
+        let file = path.join("new");
+        fs::write(&file, "first").unwrap();
+        let result = twice(|| {
+            let item = observe(&checkout, &dir, false)?;
+            fs::write(&file, "longer").unwrap();
+            Ok(item)
+        });
+        assert_eq!(result, Err(Changed));
+
+        let entry = status::status(path).unwrap().entries.remove(0);
+        fs::remove_file(file).unwrap();
+        let mut hash = RandomState::new().build_hasher();
+        assert_eq!(hash_worktree(&dir, &entry, &mut hash), Err(Changed));
+    }
+
+    #[test]
+    fn refuses_a_parent_replaced_with_a_symlink_even_if_the_child_exists_there() {
+        let selected = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        fs::write(outside.path().join("child"), "outside").unwrap();
+        std::os::unix::fs::symlink(outside.path(), selected.path().join("parent")).unwrap();
+        let entry = StatusEntry {
+            path: b"parent/child".as_slice().into(),
+            orig_path: None,
+            staged: '.',
+            unstaged: '.',
+            kind: StatusKind::Untracked,
+        };
+        let dir = open_dir(selected.path()).unwrap();
+        let mut hash = RandomState::new().build_hasher();
+        assert!(hash_worktree(&dir, &entry, &mut hash).is_err());
+    }
+}

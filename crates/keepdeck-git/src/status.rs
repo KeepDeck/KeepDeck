@@ -10,13 +10,13 @@ const MAX_BYTES: usize = 16 * 1024 * 1024;
 const MAX_ENTRIES: usize = 100_000;
 
 /// Git reports an absent stage as mode zero and a full-width zero OID.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Stage {
     pub mode: u32,
     pub oid: Box<str>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Tracked {
     pub sub: [u8; 4],
     pub head: Stage,
@@ -24,7 +24,7 @@ pub struct Tracked {
     pub worktree_mode: u32,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Conflict {
     pub sub: [u8; 4],
     pub base: Stage,
@@ -34,7 +34,7 @@ pub struct Conflict {
 }
 
 /// Keep tracked metadata out of the allocation for each untracked file.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum StatusKind {
     Untracked,
     Ordinary(Box<Tracked>),
@@ -46,7 +46,7 @@ pub enum StatusKind {
     Unmerged(Box<Conflict>),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct StatusEntry {
     /// Both names are relative to the selected directory, in Git's encoding.
     pub path: Box<[u8]>,
@@ -57,7 +57,7 @@ pub struct StatusEntry {
     pub kind: StatusKind,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct RepoStatus {
     pub branch: Option<Box<[u8]>>,
     pub detached: bool,
@@ -77,6 +77,10 @@ fn invalid() -> GitError {
 /// Read without refreshing the index or taking index.lock. A truncated
 /// listing must never make the missing paths appear clean.
 pub fn status(path: &Path) -> Result<RepoStatus, GitError> {
+    read(path, false)
+}
+
+pub(crate) fn read(path: &Path, known_root: bool) -> Result<RepoStatus, GitError> {
     let output = run_git_capped_bytes(
         path,
         [
@@ -97,10 +101,11 @@ pub fn status(path: &Path) -> Result<RepoStatus, GitError> {
     // Only headers on a clean checkout. Otherwise names are relative to
     // the checkout root even when Git limits the result to a pathspec.
     let response;
-    let prefix = if output
-        .bytes
-        .split(|b| *b == 0)
-        .all(|r| r.is_empty() || r.starts_with(b"# "))
+    let prefix = if known_root
+        || output
+            .bytes
+            .split(|b| *b == 0)
+            .all(|r| r.is_empty() || r.starts_with(b"# "))
     {
         b"".as_slice()
     } else {

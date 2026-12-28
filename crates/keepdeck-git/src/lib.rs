@@ -38,6 +38,8 @@ pub mod project;
 pub mod provenance;
 pub mod refs;
 pub mod repo;
+#[cfg(unix)]
+pub mod snapshot;
 pub mod status;
 pub mod worktree;
 pub mod worktree_base;

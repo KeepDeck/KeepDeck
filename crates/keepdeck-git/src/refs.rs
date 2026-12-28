@@ -6,7 +6,7 @@ use crate::head::is_commit_sha;
 use crate::GitError;
 use std::path::Path;
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub struct Reference {
     /// Fully qualified, including refs/heads/, refs/remotes/ or refs/tags/.
     pub name: Vec<u8>,
