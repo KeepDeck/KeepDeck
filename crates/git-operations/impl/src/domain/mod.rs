@@ -145,6 +145,10 @@ impl State {
                 target,
                 roots,
             } => {
+                // A watch update can overtake the request between sampling
+                // the lifecycle and enqueuing the event. Require the same
+                // attachment at both points, even when its path is unchanged.
+                let sampled = roots.resolve(&target).map(|d| d.generation);
                 self.observe(roots, effects);
                 if self.owner.as_ref() != Some(&owner) || selection <= self.last_selection {
                     effects.push(Effect::Answer(ask, Err(GitFailure::Revoked)));
@@ -152,7 +156,11 @@ impl State {
                 }
                 self.last_selection = selection;
                 self.clear(effects);
-                let Some(at) = self.roots.resolve(&target) else {
+                let Some(at) = self
+                    .roots
+                    .resolve(&target)
+                    .filter(|d| Some(d.generation) == sampled)
+                else {
                     effects.push(Effect::Answer(ask, Err(GitFailure::Revoked)));
                     return;
                 };
@@ -324,6 +332,23 @@ mod tests {
             update(&state, finish(3, 1)).effects.as_slice(),
             [Effect::Answer(3, Ok(_))]
         ));
+    }
+
+    #[test]
+    fn a_request_cannot_pick_up_a_directory_granted_while_it_waited() {
+        let current = update(&State::new(roots(2)), Event::Bound("owner".into()))
+            .state
+            .unwrap();
+        for earlier in [roots(1), Roots::default()] {
+            let mut request = discover(1);
+            if let Event::Discover { roots, .. } = &mut request {
+                *roots = earlier;
+            }
+            assert_eq!(
+                update(&current, request).effects,
+                [Effect::Answer(1, Err(GitFailure::Revoked))]
+            );
+        }
     }
 
     #[test]
