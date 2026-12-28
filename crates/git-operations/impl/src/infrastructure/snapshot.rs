@@ -20,8 +20,14 @@ pub(super) fn read(
         SnapshotError::Unavailable => GitFailure::Unavailable,
     })?;
     let status = observation.status;
-    let repository = match (include_shared, observation.refs, observation.operation) {
-        (true, Some(refs), Some(operation)) => Some(GitRepository {
+    let repository = match (
+        include_shared,
+        observation.refs,
+        observation.graph_version,
+        observation.operation,
+    ) {
+        (true, Some(refs), Some(graph_version), Some(operation)) => Some(GitRepository {
+            graph_version,
             upstream: status.upstream.map(|s| s.into_vec().into()),
             ahead: status.ahead,
             behind: status.behind,
@@ -36,7 +42,7 @@ pub(super) fn read(
                 .collect(),
             operation: operation.into(),
         }),
-        (false, None, None) => None,
+        (false, None, None, None) => None,
         _ => return Err(GitFailure::Changed),
     };
     Ok(GitSnapshot {

@@ -95,6 +95,8 @@ fn updates_mm_on_another_edit_a_new_index_blob_and_replacement() {
     );
     let staged = read(&checkout, true).unwrap();
     assert_ne!(staged.version, replaced.version);
+    assert!(first.graph_version.is_some());
+    assert_eq!(staged.graph_version, first.graph_version);
     assert_eq!(staged.status.entries[0].staged, 'M');
     assert_eq!(staged.status.entries[0].unstaged, 'M');
 }
@@ -149,6 +151,7 @@ fn a_subdirectory_limits_even_requested_shared_data_and_tracks_untracked_files()
     fs::write(sub.join("new"), "new").unwrap();
     let first = read(&checkout, true).unwrap();
     assert_eq!(first.refs, None);
+    assert_eq!(first.graph_version, None);
     assert_eq!(first.operation, None);
     assert_eq!(first.status.entries.len(), 1);
     assert_eq!(first.status.entries[0].path.as_ref(), b"new");
@@ -181,6 +184,7 @@ fn changes_in_refs_and_operation_are_visible_only_when_included() {
     );
     assert_eq!(tagged.status, first.status);
     assert_ne!(tagged.version, first.version);
+    assert_ne!(tagged.graph_version, first.graph_version);
     assert!(tagged
         .refs
         .unwrap()
@@ -191,11 +195,41 @@ fn changes_in_refs_and_operation_are_visible_only_when_included() {
     let merging = read(&checkout, true).unwrap();
     assert_eq!(merging.status, first.status);
     assert_ne!(merging.version, tagged.version);
+    assert_eq!(merging.graph_version, tagged.graph_version);
     assert_eq!(
         merging.operation,
         Some(Operation::Merge { heads: vec![oid] })
     );
     assert_eq!(read(&checkout, false).unwrap(), restricted);
+}
+
+#[test]
+fn deepening_a_shallow_clone_changes_the_graph_without_moving_a_ref() {
+    let source = committed();
+    for subject in ["second", "third"] {
+        git(source.path(), &["commit", "--allow-empty", "-qm", subject]);
+    }
+    let clone = tempdir().unwrap();
+    let repo = clone.path();
+    git(
+        repo,
+        &[
+            "clone",
+            "-q",
+            "--no-local",
+            "--depth=1",
+            source.path().to_str().unwrap(),
+            ".",
+        ],
+    );
+    let checkout = Checkout::open(repo).unwrap();
+    let first = read(&checkout, true).unwrap();
+    git(repo, &["fetch", "-q", "--deepen=1"]);
+    let next = read(&checkout, true).unwrap();
+    assert_eq!(git(repo, &["rev-list", "--count", "HEAD"]), "2");
+    assert_eq!(first.status, next.status);
+    assert_eq!(first.refs, next.refs);
+    assert_ne!(first.graph_version, next.graph_version);
 }
 
 #[test]
@@ -233,8 +267,12 @@ fn distinguishes_unborn_detached_and_missing_commits_and_detects_a_replaced_sele
     let checkout = Checkout::open(repo).unwrap();
     assert_eq!(read(&checkout, true).unwrap().status.oid, None);
     git(repo, &["commit", "--allow-empty", "-qm", "first"]);
+    let attached = read(&checkout, true).unwrap();
     git(repo, &["checkout", "-q", "--detach"]);
     let detached = read(&checkout, true).unwrap();
+    assert_eq!(attached.refs, detached.refs);
+    assert_eq!(attached.status.oid, detached.status.oid);
+    assert_ne!(attached.graph_version, detached.graph_version);
     assert!(detached.status.detached);
     assert_eq!(detached.status.oid.unwrap().len(), 64);
     fs::write(repo.join(".git/HEAD"), format!("{}\n", "a".repeat(64))).unwrap();

@@ -112,6 +112,8 @@ Call `snapshot(scope)` for a fresh observation. It returns HEAD, changes relativ
 
 Conflicts can persist without an operation marker. Staging a resolution can clear conflicts while an operation is still stopped. Never select a continuation from an ambiguous or incomplete operation.
 
+Within one scope, compare `repository.graphVersion` to detect changes to HEAD, visible refs or the shallow history boundary. Editing and staging files leave this token stable. Discard it when changing scopes.
+
 The reader compares two observations. The version covers visible index entries, worktree metadata and the returned repository state. Use it for display invalidation only. It is not a content digest, a lock or authority to write. A busy response means another read is pending. On other failures rediscover before retrying.
 
 Observation starts when the checkout opens. While the view is visible, take a snapshot, await `waitForChange(scope)`, then read again on `"changed"`. There is one outstanding read and one outstanding wait at most. A burst is grouped over 100 ms. A change during a read stays pending for the next wait. Only the signal crosses IPC, without a path. On `"lost"`, stop waiting and rediscover or refresh manually. A manual refresh also covers changes outside the observed directories.

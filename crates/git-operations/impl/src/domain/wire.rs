@@ -98,6 +98,7 @@ pub struct GitSnapshot {
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "gitOperations/")]
 pub struct GitRepository {
+    pub graph_version: String,
     pub upstream: Option<GitName>,
     pub ahead: Option<u32>,
     pub behind: Option<u32>,

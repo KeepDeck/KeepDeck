@@ -29,6 +29,8 @@ export interface GitSnapshot {
 }
 
 export interface GitRepository {
+  /** HEAD, refs and shallow boundary. Editing or staging a file preserves it. */
+  graphVersion: string;
   upstream: GitName | null;
   ahead: number | null;
   behind: number | null;
