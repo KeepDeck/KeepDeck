@@ -95,9 +95,15 @@ pub fn resolve_within_from(
     }
 }
 
-/// All workspace roots enclosing an already canonical path. A document
-/// inside a nested worktree can bind its dependencies to the closest one.
-pub(crate) fn containing_roots<'a>(
+/// Automatically opened dependencies must stay in the document's own
+/// worktree, even when the host also holds a grant for a wider directory.
+pub(crate) fn document_root(canonical: &Path, roots: &[String]) -> Option<PathBuf> {
+    containing_roots(canonical, roots)
+        .max_by_key(|path| path.components().count())
+        .filter(|root| !is_unbounded_root(root))
+}
+
+fn containing_roots<'a>(
     canonical: &'a Path,
     roots: &'a [String],
 ) -> impl Iterator<Item = PathBuf> + 'a {

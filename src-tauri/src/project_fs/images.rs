@@ -9,7 +9,7 @@ use keepdeck_fs::beneath::{open_beneath, open_dir};
 use url::Url;
 
 use super::read::MAX_FILE_BYTES;
-use crate::containment::{containing_roots, is_unbounded_root};
+use crate::containment::document_root;
 
 #[tauri::command(async)]
 pub fn project_fs_read_image(
@@ -29,10 +29,8 @@ pub fn project_fs_read_image(
     }
 
     let document = fs::canonicalize(document_path).map_err(|_| ())?;
-    let root = containing_roots(&document, &roots)
-        .max_by_key(|path| path.components().count())
-        .ok_or(())?;
-    if is_unbounded_root(&root) || !document.is_file() {
+    let root = document_root(&document, &roots).ok_or(())?;
+    if !document.is_file() {
         return Err(());
     }
 
@@ -56,7 +54,12 @@ pub fn project_fs_read_image(
     if bytes.len() as u64 > MAX_FILE_BYTES {
         return Err(());
     }
-    match image::guess_format(&bytes) {
+    encode_raster(&bytes)
+}
+
+/// Only raster payloads with known signatures can become inline image URLs.
+fn encode_raster(bytes: &[u8]) -> Result<String, ()> {
+    match image::guess_format(bytes) {
         Ok(
             format @ (ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::Gif | ImageFormat::WebP),
         ) => {
