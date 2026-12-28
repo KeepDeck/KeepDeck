@@ -5,7 +5,7 @@ import { present } from "@keepdeck/plugin-api/testing";
 import { taskByKey, type HeldBoard } from "./boardView";
 import { matching } from "../rowSearch";
 import { shownRows, type PaletteView } from "./palette";
-import { artifactPick, assigneeChoices, assigneePick, blockerPick, closeLabels, parentPick, filterOf, filterPick, labelPick, priorityPick, statusPick, teamPick, type TypedLabel } from "./picks";
+import { artifactPick, assigneeChoices, assigneePick, blockerPick, closeLabels, parentPick, filterOf, filterPick, labelPick, newTaskTeamPick, priorityPick, statusPick, teamPick, type TypedLabel } from "./picks";
 import { EVERY_TEAM, oneTeam } from "./teamOnScreen";
 import { PERSON, refusalWords } from "./refusalWords";
 import { NOT_NARROWED, matchesQuery } from "./queryView";
@@ -302,6 +302,22 @@ describe("what the list is narrowed to", () => {
     const rows = filterPick(NONE, people, [{ label: "impl-1", count: 1 }], null).sections.flatMap((section) => section.items);
     expect(rows.map((row) => filterOf(row.value))).toEqual([{ assignee: { role: "lead" } }, { assignee: { role: "impl-1" } }, { assignee: { role: "tester-1" } }, { assignee: { role: null } }, { label: "impl-1" }]);
   });
+});
+
+it("offers the current team named No team separately from leaving a new task unassigned", () => {
+  const teams = [
+    { id: "team-1", name: "api" },
+    { id: "team-2", name: "No team" },
+    { id: "team-3", name: "web" },
+  ];
+  const view = newTaskTeamPick("KeepDeck", teams, null, "team-2");
+  expect(shape(view)).toEqual([["KeepDeck", ["team-2", "none", "team-1", "team-3"]]]);
+  const matches = matching(view.sections, "No team").flatMap((section) => section.items);
+  expect(matches.map((row) => [row.value, row.name, row.aside])).toEqual([
+    ["team-2", "No team (team-2)", "Current team"],
+    ["none", "No team", undefined],
+  ]);
+  expect(shape(newTaskTeamPick("KeepDeck", teams, null, "gone"))).toEqual([["KeepDeck", ["none", "team-1", "team-2", "team-3"]]]);
 });
 
 describe("the team whose board is shown", () => {
