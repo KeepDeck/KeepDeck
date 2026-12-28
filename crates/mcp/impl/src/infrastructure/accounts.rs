@@ -331,14 +331,17 @@ impl Accounts {
                 )?);
             }
         }
-        let retiring = old
-            .filter(|_| old != new)
-            .and_then(|id| Intent::retire(dir, id, name, content, current.as_ref()?).ok());
+        let retiring = match (current.as_ref(), old) {
+            (Some(row), Some(id)) if old != new && id != "signed-out" => {
+                Intent::retire(dir, id, name, content, row).map(Some)
+            }
+            _ => Ok(None),
+        };
         if let Err(error) = publish() {
             if let Some(intent) = created {
                 intent.rollback(dir);
             }
-            if let Some(intent) = retiring {
+            if let Ok(Some(intent)) = retiring {
                 intent.clear(dir);
             }
             return Err(error);
@@ -355,11 +358,19 @@ impl Accounts {
                     grant.send(Event::Remove);
                 }
             }
-            if let Some(intent) = retiring {
-                match recovery::snapshot(dir).and_then(|rows| intent.finish(dir, &rows)) {
-                    Ok(Some(stored)) => revoke(stored),
-                    Ok(None) => {}
-                    Err(_) => log::warn!("mcp: account cleanup deferred"),
+            match retiring {
+                Ok(None) => {}
+                Err(_) => {
+                    log::warn!("mcp: account cleanup skipped, token revocation not attempted")
+                }
+                Ok(Some(intent)) => {
+                    match recovery::snapshot(dir).and_then(|rows| intent.finish(dir, &rows)) {
+                        Ok(Some(stored)) => revoke(stored),
+                        Ok(None) => {}
+                        Err(_) => log::warn!(
+                            "mcp: account cleanup deferred, token revocation not attempted"
+                        ),
+                    }
                 }
             }
         }

@@ -282,3 +282,55 @@ fn empty_reservations_cannot_authorize_or_block_another_cleanup() {
         assert_eq!(keep.each_ref().map(|file| fs::read(file).unwrap()), before);
     }
 }
+
+#[test]
+fn signing_out_reports_failed_cleanup_without_exposing_the_grant() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path();
+    let dir = directory(root, None).unwrap();
+    let (file, _) = interrupt(root, None, true);
+    let accounts = Accounts::new(Some(root.into()));
+    accounts.recover(&[]);
+    let marker = file.with_extension("pending");
+    assert!(!marker.exists());
+    let id = file.file_name().unwrap().to_str().unwrap();
+    let access = accounts
+        .access(None, "s", tests::URL, id, &BTreeMap::new())
+        .unwrap();
+    let before = fs::read(&file).unwrap();
+    // A dangling link occupies the marker name. create_new must refuse it,
+    // while publishing the signed-out row in the parent directory succeeds.
+    symlink("missing", &marker).unwrap();
+    let lines = crate::infrastructure::tests::logged();
+    let start = lines.lock().unwrap().len();
+    let row = json!({"transport":"http","url":tests::URL,"oauth":"signed-out"}).to_string();
+    accounts
+        .commit(&dir, "s", Some(&row), false, || Err(invalid()))
+        .unwrap_err();
+    assert!(!access.closed().is_cancelled());
+    let server = dir.join("s.json");
+    accounts
+        .commit(&dir, "s", Some(&row), false, || fs::write(&server, &row))
+        .unwrap();
+    assert!(access.closed().is_cancelled());
+    assert_eq!(fs::read_to_string(&server).unwrap(), row);
+    assert_eq!(fs::read(&file).unwrap(), before);
+    assert!(marker.is_symlink());
+    // Deleting an already signed-out row requires no cleanup.
+    accounts
+        .commit(&dir, "s", None, false, || {
+            fs::remove_file(dir.join("s.json"))
+        })
+        .unwrap();
+    let messages: Vec<_> = lines.lock().unwrap()[start..]
+        .iter()
+        .filter(|line| line.contains("account cleanup skipped"))
+        .cloned()
+        .collect();
+    assert_eq!(messages.len(), 1);
+    let message = &messages[0];
+    assert!(message.starts_with("WARN"));
+    for private in [id, tests::URL, "fake-token", root.to_str().unwrap()] {
+        assert!(!message.contains(private));
+    }
+}
