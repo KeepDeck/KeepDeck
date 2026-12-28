@@ -20,6 +20,7 @@ tokio = { version = "1", features = ["sync", "time", "process", "rt", "macros", 
 rmcp = { version = "3.16", default-features = false, features = ["client", "auth", "transport-async-rw", "transport-streamable-http-client-reqwest"] }
 reqwest = { version = "0.13", default-features = false, features = ["native-tls", "form"] }
 oauth2 = { version = "5", default-features = false }
+sha2 = "0.10"
 httparse = "1"
 futures-util = "0.3"
 sse-stream = "0.2"
@@ -29,5 +30,4 @@ tokio-util = "0.7"
 [dev-dependencies]
 tempfile = "3"
 base64 = "0.22"
-sha2 = "0.10"
 keepdeck-purity = { path = "../../keepdeck-purity" }

@@ -1,10 +1,12 @@
 //! Each scope owns an unlisted, private .oauth directory. A single mutex
 //! fences file changes against refresh completions. No network IO under it.
+mod recovery;
 use super::login::McpLoginResult;
 use super::oauth::{self, Credentials, Error};
 use crate::domain::account::{update, Effect, Entry, Event, Original, Status};
 use keepdeck_fs::{require_safe, write_atomic_mode};
 use keepdeck_fsm_runtime::step;
+use recovery::Intent;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
@@ -316,31 +318,33 @@ impl Accounts {
                 {
                     return Err(invalid());
                 }
-                let file = path(dir, id)?;
-                let mut builder = fs::DirBuilder::new();
-                builder.recursive(true);
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::DirBuilderExt;
-                    builder.mode(0o700);
-                }
-                builder.create(dir.join(".oauth"))?;
-                write(
-                    &file,
+                created = Some(Intent::stage(
+                    dir,
+                    id,
+                    name,
+                    bytes.as_deref(),
                     &Stored {
                         status: Status::Ready,
                         url: pending.url.clone(),
                         credentials: pending.credentials.clone(),
                     },
-                )?;
-                created = Some(file);
+                )?);
             }
         }
+        let retiring = old
+            .filter(|_| old != new)
+            .and_then(|id| Intent::retire(dir, id, name, content, current.as_ref()?).ok());
         if let Err(error) = publish() {
-            if let Some(file) = created {
-                let _ = fs::remove_file(file);
+            if let Some(intent) = created {
+                intent.rollback(dir);
+            }
+            if let Some(intent) = retiring {
+                intent.clear(dir);
             }
             return Err(error);
+        }
+        if let Some(intent) = created {
+            intent.clear(dir);
         }
         if old != new {
             if let Some(id) = new {
@@ -350,19 +354,41 @@ impl Accounts {
                 if let Some(grant) = state.active.remove(&file) {
                     grant.send(Event::Remove);
                 }
-                if let Ok(stored) = read(&file) {
-                    revoke(stored);
-                }
-                if let Err(error) = fs::remove_file(file) {
-                    if error.kind() != io::ErrorKind::NotFound {
-                        log::warn!("mcp: account cleanup failed");
-                    }
+            }
+            if let Some(intent) = retiring {
+                match recovery::snapshot(dir).and_then(|rows| intent.finish(dir, &rows)) {
+                    Ok(Some(stored)) => revoke(stored),
+                    Ok(None) => {}
+                    Err(_) => log::warn!("mcp: account cleanup deferred"),
                 }
             }
         }
         Ok(())
     }
 
+    /// Called only with the library gate held. Boot may overlap a new login.
+    /// A damaged scope must never hold up recovery in other workspaces.
+    pub fn recover(&self, live: &[String]) {
+        let state = self.inner.lock().unwrap();
+        for workspace in std::iter::once(None).chain(live.iter().map(|id| Some(id.as_str()))) {
+            let Ok(dir) = self.dir(workspace) else {
+                continue;
+            };
+            if state.pending.values().any(|p| p.dir == dir)
+                || state.active.keys().any(|file| file.starts_with(&dir))
+            {
+                continue;
+            }
+            if let Err(error) = recovery::sweep(&dir) {
+                if error.kind() != io::ErrorKind::NotFound {
+                    log::warn!("mcp: skipping uncertain account recovery");
+                }
+            }
+        }
+    }
+
+    /// Closing a workspace only withdraws local access. Its files may have
+    /// been copied from another scope, including the revocation endpoint.
     pub fn forget(&self, dir: &Path, remove: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
         let mut state = self.inner.lock().unwrap();
         state.pending.retain(|_, pending| pending.dir != dir);
@@ -478,8 +504,8 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    const URL: &str = "https://example.org/mcp";
-    fn credentials() -> Credentials {
+    pub(super) const URL: &str = "https://example.org/mcp";
+    pub(super) fn credentials() -> Credentials {
         serde_json::from_value(json!({
             "server": URL, "resource": URL,
             "metadata": {"issuer":"https://example.org","authorization_endpoint":"https://example.org/auth","token_endpoint":"https://example.org/token"},
@@ -574,3 +600,6 @@ mod tests {
         assert!(access(Some("w"), "new", URL).is_err());
     }
 }
+
+#[cfg(test)]
+mod recovery_tests;

@@ -77,3 +77,34 @@ impl Original {
         }
     }
 }
+
+/// Only a full snapshot can establish absence. A surviving reference (even
+/// under another name) retires the cleanup intent without touching the grant.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct Cleanup {
+    pub id: String,
+    pub server: String,
+    pub expected_row: Option<[u8; 32]>,
+}
+
+#[derive(Default)]
+pub(crate) struct Snapshot {
+    pub rows: BTreeMap<String, [u8; 32]>,
+    pub referenced: std::collections::BTreeSet<String>,
+}
+
+pub(crate) enum Action {
+    RemoveFile,
+    ClearIntent,
+}
+
+pub(crate) fn recover(intent: &Cleanup, scope: &Snapshot) -> Next<Cleanup, Action> {
+    let next = stay();
+    if scope.referenced.contains(&intent.id) {
+        next.run(Action::ClearIntent)
+    } else if scope.rows.get(&intent.server).copied() == intent.expected_row {
+        next.run(Action::RemoveFile).run(Action::ClearIntent)
+    } else {
+        next
+    }
+}

@@ -283,7 +283,9 @@ pub(crate) fn forget_scope(lock: &McpLibraryLock, ws_id: &str) -> Result<(), Str
 /// Keep only the `live` workspaces' scopes, under the library's lock.
 pub(crate) fn retain_scopes(lock: &McpLibraryLock, live: &[String]) -> Result<(), String> {
     let _held = lock.hold();
-    prune(&library_root()?, live).map_err(|e| e.to_string())
+    let pruned = prune(&library_root()?, live);
+    lock.1.recover(live);
+    pruned.map_err(|e| e.to_string())
 }
 
 fn library_root() -> Result<PathBuf, String> {
