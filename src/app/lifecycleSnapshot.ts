@@ -90,7 +90,7 @@ function nameOf(id: CommandId): string {
 /** Whether `a` names the command `b` does: the same operation's same
  * command. */
 export function sameCommand(a: CommandId | null, b: CommandId): boolean {
-  return a !== null && nameOf(a) === nameOf(b);
+  return a !== null && a.op === b.op && a.index === b.index;
 }
 
 export function createLifecycleSnapshot(deps: LifecycleSnapshotDeps): LifecycleSnapshot {

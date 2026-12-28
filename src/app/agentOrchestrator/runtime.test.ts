@@ -148,6 +148,99 @@ function orchestratorOver(state: DeckState, store: DeckStore = createDeckStore(s
 const ONE = deckState({ workspaces: [teamedWorkspace("ws-1", ["pane-1"])], activeId: "ws-1" });
 
 describe("a pane's start", () => {
+  it("skips acknowledgement-only publications but refreshes direct selectors and action targets", () => {
+    const { orchestrator, machine, machineMoved, store } = orchestratorOver(ONE);
+    const starts: NonNullable<Snapshot["starts"]> = {
+      seq: 1, runningTeams: {}, teams: {
+        "team-1": { suspend: { take: [], skip: ["stopped"] }, resume: { take: [], skip: ["running"] } },
+      },
+      panes: { "pane-1": {
+        run: 7, status: { kind: "exited" }, cause: "exited",
+        actions: { canWake: false, suspendBlock: "stopped", canStop: false, restart: null },
+        missingDir: null, failedBuild: null, wakeFailed: null, occupied: null, permit: null,
+      } },
+    };
+    const source: Snapshot = { ...OPEN, starts, gates: {} };
+    let current = structuredClone(source);
+    machine.snapshot = () => current;
+    const send = () => {
+      current = structuredClone(source);
+      machineMoved();
+    };
+    send();
+    const first = orchestrator.getView();
+    const heard = vi.fn();
+    const unsubscribe = orchestrator.subscribe(heard);
+    const reads = vi.spyOn(store, "getSnapshot");
+    for (let i = 0; i < 10; i++) {
+      starts.seq++;
+      starts.panes["pane-1"].permit = i;
+      source.operations = { begunBelow: i, open: [] };
+      send();
+    }
+    expect(heard).not.toHaveBeenCalled();
+    expect(reads).not.toHaveBeenCalled();
+    expect(orchestrator.getView()).toBe(first);
+    const changed = () => {
+      const before = orchestrator.getView();
+      heard.mockClear();
+      send();
+      expect(heard).toHaveBeenCalledOnce();
+      expect(orchestrator.getView()).not.toBe(before);
+    };
+    starts.panes["pane-1"].status = { kind: "stopping" };
+    changed();
+    expect(orchestrator.reachOf("pane-1")).toEqual({ kind: "stopping" });
+    source.gates["team-1"] = { addMember: { kind: "busy" }, close: null, retry: null };
+    changed();
+    starts.teams["team-1"].suspend.skip = ["settling"];
+    changed();
+    expect(orchestrator.teamActs("ws-1", "team-1")?.suspend.skip).toEqual(["settling"]);
+    const target = starts.panes["pane-1"].actions;
+    target.restart = { instance: "ws-1#1", run: 7, input: 1, slot: { kind: "empty" }, conversation: null, canResume: false };
+    changed();
+    target.restart.input++;
+    changed();
+    target.restart.slot = { kind: "live", open: { op: 1, index: 0 }, session: 8 };
+    target.restart.conversation = { agent: "claude", session: "a" };
+    changed();
+    heard.mockClear();
+    send();
+    expect(heard).not.toHaveBeenCalled();
+    target.restart.slot.open.index++;
+    changed();
+    target.restart.slot.session++;
+    changed();
+    target.restart.conversation.session = "b";
+    changed();
+    starts.runningTeams["team-1"] = ["pane-1"];
+    changed();
+    starts.runningTeams = { "team-2": ["pane-1"] };
+    changed();
+    source.starts = null;
+    changed();
+    expect(orchestrator.reachOf("pane-1")).toBeNull();
+    unsubscribe();
+  });
+
+  it("drops the last pane's controls when its team remains and there are no notes", () => {
+    const { orchestrator, machine, machineMoved, store } = orchestratorOver(ONE);
+    machine.snapshot = () => ({
+      ...OPEN,
+      starts: { seq: 1, teams: {}, runningTeams: {}, panes: { "pane-1": {
+        run: 1, status: { kind: "exited" }, cause: "exited",
+        actions: { canWake: false, suspendBlock: "stopped", canStop: false, restart: null },
+        missingDir: null, failedBuild: null, wakeFailed: null, occupied: null, permit: null,
+      } } },
+    });
+    machineMoved();
+    expect(orchestrator.getView().paneActions["pane-1"]).toBeDefined();
+    const ws = ONE.workspaces[0];
+    store.dispatch({ type: "hydrate", state: { ...ONE, workspaces: [{ ...ws, panes: [] }] } });
+    expect(store.getSnapshot().workspaces[0].teams).toBe(ws.teams);
+    expect(orchestrator.getView().paneActions).toEqual({});
+  });
+
   it("uses the machine's suspension gate even when the deck has no idle marker", async () => {
     const { orchestrator, machine } = orchestratorOver(ONE);
     machine.snapshot = () => ({

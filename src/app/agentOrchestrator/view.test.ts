@@ -7,7 +7,9 @@ describe("the run view's notes", () => {
   it("replaces the running team filter on each publication, including disconnect", () => {
     const store = createDeckStore(deckState({ workspaces: [teamedWorkspace("ws-1", ["pane-1"])], activeId: "ws-1" }));
     let ready = true;
-    const view = createRunViewStore(store, () => ready ? { seq: 1, teams: {}, runningTeams: { "team-1": ["pane-1"] }, panes: {} } : null);
+    const view = createRunViewStore(store, () => ready ? {
+      starts: { seq: 1, teams: {}, runningTeams: { "team-1": ["pane-1"] }, panes: {} }, gates: {},
+    } : null);
     view.publish();
     expect(view.get().runningTeams["team-1"]).toEqual(["pane-1"]);
     ready = false;
@@ -19,18 +21,22 @@ describe("the run view's notes", () => {
     const store = createDeckStore(deckState({ workspaces: [teamedWorkspace("ws-1", ["pane-1"])], activeId: "ws-1" }));
     let run = 4;
     const view = createRunViewStore(store, () => ({
-      seq: 1,
-      teams: {}, runningTeams: {},
-      panes: {
-        "pane-1": {
-          run, status: { kind: "failed-to-start" }, cause: "planFailed",
-          actions: { canWake: false, suspendBlock: "stopped", canStop: false, restart: null }, missingDir: null, failedBuild: { op: 9, index: 0 },
-          wakeFailed: null, occupied: null, permit: null,
+      gates: {},
+      starts: {
+        seq: 1,
+        teams: {}, runningTeams: {},
+        panes: {
+          "pane-1": {
+            run, status: { kind: "failed-to-start" }, cause: "planFailed",
+            actions: { canWake: false, suspendBlock: "stopped", canStop: false, restart: null }, missingDir: null, failedBuild: { op: 9, index: 0 },
+            wakeFailed: null, occupied: null, permit: null,
+          },
         },
       },
     }));
-    view.notePlanFailure("pane-1", run, "Enable the shared service.");
     view.publish();
+    view.notePlanFailure("pane-1", run, "Enable the shared service.");
+    view.machineChanged();
     expect(view.get().planFailed["pane-1"].why).toBe("Enable the shared service.");
     run++;
     view.publish();

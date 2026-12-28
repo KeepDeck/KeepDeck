@@ -51,7 +51,7 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
   /** The machine's start view of a pane, the newest — none before it names
    * it. */
   const startView = (paneId: string): StartView | null => machine.snapshot()?.starts?.panes[paneId] ?? null;
-  const runView = createRunViewStore(deck, () => machine.snapshot()?.starts ?? null);
+  const runView = createRunViewStore(deck, () => machine.snapshot());
   const publish = runView.publish;
   const startupSilence = createStartupSilenceWatch({
     sessions,
@@ -307,31 +307,39 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
   }
 
   /** The panes the view was last published for. */
+  let roster: readonly Workspace[] = [];
   let shown = new Set<string>();
   /** Drop notes about panes that are gone: ids are never reused, so the maps
    * would only ever grow. A pane that came — the deck loaded after the
    * first publish, an agent added — is published at once: its card offers
    * no wake before the machine says it would take one. */
   function reap(): void {
-    const live = new Set(deck.getSnapshot().workspaces.flatMap((w) => w.panes.map((p) => p.id)));
-    const came = [...live].some((paneId) => !shown.has(paneId));
+    const next = deck.getSnapshot().workspaces;
+    if (next === roster) return;
+    const teamsChanged = next.length !== roster.length ||
+      next.some((ws, i) => ws.id !== roster[i].id || ws.teams !== roster[i].teams);
+    const panesChanged = teamsChanged || next.some((ws, i) => ws.panes !== roster[i].panes);
+    roster = next;
+    if (!panesChanged) return;
+    const live = new Set(next.flatMap((w) => w.panes.map((p) => p.id)));
+    const changed = teamsChanged || shown.size !== live.size || [...live].some((id) => !shown.has(id));
     shown = live;
-    if (runView.forgetGone(live) || came) publish();
+    if (runView.forgetGone(live) || changed) publish();
   }
 
   deck.subscribe(reap);
   subscribeSpawnSpecs(() => publish());
   // What a team's acts and an agent's reach read — the machine's start
-  // views, phases and gates, the processes — moves on its own: whoever
+  // views and gates, the processes — moves on its own: whoever
   // renders them is told each time, or a menu would go on refusing for a
   // stop that has long ended. Both, because neither waits for the other: the
   // machine can have said its last before a process is up.
-  machine.subscribe(() => publish());
+  machine.subscribe(runView.machineChanged);
   sessions.subscribe(() => publish());
   // The view of the deck as it stands, before anything moves: no wake is
   // offered on a card the machine has not said it would take.
   reap();
-  publish();
+  if (!roster.length) publish();
   void agents.ready().then(() => {
     booted = true;
     for (const listener of [...bootListeners]) listener();
