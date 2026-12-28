@@ -1,6 +1,16 @@
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
+import { toolKey } from "../plugins/opencode-common/resources/keepdeck-plugin/deck-tools.js";
+import { isLibraryTool } from "../plugins/opencode-common/resources/keepdeck-plugin/library-tools.js";
 import { isEntryPoint } from "./lib/entry.mjs";
+
+/** OpenCode omits deck tools whose key routes to its own library.
+ * @param {Iterable<string>} names */
+export function checkLibraryCollisions(names) {
+  for (const name of names) {
+    if (isLibraryTool(toolKey(name))) throw new Error(`MCP name "${name}" is reserved by OpenCode`);
+  }
+}
 
 /** Load the same declarations as the app without starting its runtime.
  * Registration constructs closures. No command handler runs in the build. */
@@ -38,7 +48,8 @@ export async function checkBuiltinTools() {
   }
   /** @type {{ id: string }[]} */
   const system = registry.list();
-  checkToolNames([...system, ...builtinTools].map(({ id }) => id));
+  const names = checkToolNames([...system, ...builtinTools].map(({ id }) => id));
+  checkLibraryCollisions(names);
   return system.map(({ id }) => id);
 }
 

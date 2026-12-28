@@ -21,7 +21,7 @@ export interface BuiltinTool {
 /** All registered system commands reserve their wire names, even when the
  * feature that owns them is off. Check the actual projection before syntax
  * so a collision still fails if the id grammar ever widens. */
-export function checkToolNames(ids: readonly string[]): void {
+export function checkToolNames(ids: readonly string[]): Iterable<string> {
   const names = new Map<string, string>();
   for (const id of ids) {
     const name = toolNameOf(id);
@@ -32,6 +32,7 @@ export function checkToolNames(ids: readonly string[]): void {
   for (const id of ids) {
     if (!isCommandId(id)) throw new Error(`Invalid MCP command id "${id}"`);
   }
+  return names.keys();
 }
 
 /** Snapshot each schema together with its handler. No reference to a
