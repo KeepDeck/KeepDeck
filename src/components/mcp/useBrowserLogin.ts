@@ -29,7 +29,7 @@ export function useLoginRequest() {
 
 export type LoginRequest = ReturnType<typeof useLoginRequest>;
 
-export function useBrowserLogin(form: McpForm, workspace: string | null, savedName: string | null,
+export function useBrowserLogin(form: McpForm, savedOauth: string, workspace: string | null, savedName: string | null,
   onField: (key: keyof McpForm, value: string) => void, request: LoginRequest) {
   const { login } = useRuntimePart("mcp");
   const url = form.url.trim();
@@ -56,10 +56,10 @@ export function useBrowserLogin(form: McpForm, workspace: string | null, savedNa
   // Sign-out keeps a replacement available for Undo. Once the draft and
   // saved credential agree, the replacement was either committed or abandoned.
   useEffect(() => {
-    if (!staged.current || form.oauth !== form.originalOauth) return;
+    if (!staged.current || form.oauth !== savedOauth) return;
     if (staged.current !== form.oauth) void login.discard(staged.current).catch(() => undefined);
     staged.current = null;
-  }, [login, form.oauth, form.originalOauth]);
+  }, [login, form.oauth, savedOauth]);
 
   useEffect(() => () => {
     if (staged.current) void login.discard(staged.current).catch(() => undefined);
@@ -68,10 +68,10 @@ export function useBrowserLogin(form: McpForm, workspace: string | null, savedNa
 
   const signedOut = form.oauth === MCP_SIGNED_OUT;
   const id = enabled && !signedOut && form.oauthUrl === url ? form.oauth : "";
-  const signingOut = enabled && signedOut && form.originalOauth !== MCP_SIGNED_OUT && form.oauthUrl === url;
-  const signOut = () => onField("oauth", form.originalOauth ? MCP_SIGNED_OUT : "");
+  const signingOut = enabled && signedOut && savedOauth !== MCP_SIGNED_OUT && form.oauthUrl === url;
+  const signOut = () => onField("oauth", savedOauth ? MCP_SIGNED_OUT : "");
   const undoSignOut = () => {
-    if (signingOut) onField("oauth", staged.current ?? form.originalOauth);
+    if (signingOut) onField("oauth", staged.current ?? savedOauth);
   };
   // A new all-scopes prompt can reveal an account change before window focus.
   const broadened = review?.startedAsExtension === true && !review.additional;
@@ -122,7 +122,7 @@ export function useBrowserLogin(form: McpForm, workspace: string | null, savedNa
     setPending(true);
     try {
       const result = await login.run({
-        attempt, workspace, savedName, url, previous: form.originalOauth || null,
+        attempt, workspace, savedName, url, previous: savedOauth || null,
         selection: inspect ? null : selection, inspect, confirmed: inspect ? null : review?.requested ?? null,
       });
       if (current.current !== attempt) {

@@ -102,7 +102,7 @@ export function McpEditor({
   onDiscard,
 }: McpEditorProps) {
   const [environment, showEnvironment] = useState(Boolean(form.env));
-  const login = useBrowserLogin(form, workspace, savedName, onField, loginRequest);
+  const login = useBrowserLogin(form, baseline.oauth, workspace, savedName, onField, loginRequest);
   const [panel, setPanel] = useState<
     | { kind: "headers"; original: string; baseline: McpForm }
     | { kind: "permissions"; selected: string[] | null }
@@ -349,7 +349,7 @@ export function McpEditor({
                 onUndo={login.undoSignOut}
               />
             )}
-            {!login.enabled && form.originalOauth && (
+            {!login.enabled && baseline.oauth && (
               <div className="library__hint">Save to sign out and remove access for existing panes.</div>
             )}
             {form.authentication === "token" ? (
@@ -386,7 +386,7 @@ export function McpEditor({
             {`This line is not a pair: ${validation.badLine}`}
           </div>
         )}
-        {login.enabled && login.signedIn && form.originalOauth !== form.oauth && (
+        {login.enabled && login.signedIn && baseline.oauth !== form.oauth && (
           <div className="library__hint" role="status">Save this server, then relaunch existing agents to use this login.</div>
         )}
         {!readOnly && (

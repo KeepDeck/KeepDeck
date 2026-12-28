@@ -578,6 +578,45 @@ describe("McpDialog", () => {
     expect(mcp.login.discard).not.toHaveBeenCalled();
   });
 
+  it("uses the last saved account even when newer input survives the save", async () => {
+    lib.servers = [landed({ kind: "global" }, { name: "remote", body: {
+      transport: "http", url: "https://example.test", headers: {}, oauth: "original-id",
+    } })];
+    const account = { kind: "account" as const, granted: ["read"], extra: [], expired: false };
+    mcp.login.status.mockImplementation(async (_, __, id) => ({ ...account, id }));
+    mcp.login.run.mockResolvedValueOnce({ ...account, id: "replacement-id" });
+    render();
+    await act(async () => present(row("remote"), "server").click());
+    type(input("mcp-url"), "https://replacement.test");
+    await click("Sign in…");
+    const hint = "Save this server, then relaunch";
+    expect(document.body.textContent).toContain(hint);
+    lib.save.mockResolvedValueOnce(false);
+    await saveByKeyboard();
+    expect(document.body.textContent).toContain(hint);
+    const finish = delayNextSave();
+    await saveByKeyboard();
+    type(input("mcp-name"), "later");
+    await finish();
+    expect(input("mcp-name").value).toBe("later");
+    expect(button("Discard changes")).toBeDefined();
+    expect(document.body.textContent).not.toContain(hint);
+    type(input("mcp-name"), "remote");
+    expect(button("Discard changes")).toBeUndefined();
+    await click("Sign out");
+    await click("Undo");
+    expect(mcp.login.status).toHaveBeenLastCalledWith(null, "https://replacement.test", "replacement-id");
+    expect(present(button("Save"), "save").disabled).toBe(true);
+    type(input("mcp-url"), "https://next.test");
+    mcp.login.run.mockResolvedValueOnce({ ...account, id: "next-id" });
+    await click("Sign in…");
+    expect(mcp.login.run.mock.lastCall?.[0].previous).toBe("replacement-id");
+    expect(document.body.textContent).toContain(hint);
+    await click("Discard changes");
+    expect(mcp.login.discard).toHaveBeenCalledWith("next-id");
+    expect(mcp.login.discard).not.toHaveBeenCalledWith("replacement-id");
+  });
+
   it("guards permission-only edits until sign-in or an explicit discard", async () => {
     lib.servers = [landed({ kind: "global" }, { name: "remote", body: {
       transport: "http", url: "https://example.test", headers: {}, oauth: "signed-out",
