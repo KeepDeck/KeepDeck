@@ -2,7 +2,7 @@
 //! fences file changes against refresh completions. No network IO under it.
 use super::login::McpLoginResult;
 use super::oauth::{self, Credentials, Error};
-use crate::domain::account::{update, Effect, Entry, Event, Status};
+use crate::domain::account::{update, Effect, Entry, Event, Original, Status};
 use keepdeck_fs::{require_safe, write_atomic_mode};
 use keepdeck_fsm_runtime::step;
 use std::collections::BTreeMap;
@@ -26,6 +26,7 @@ struct Registry {
 }
 
 struct Pending {
+    original: Original,
     dir: PathBuf,
     url: String,
     previous: Option<String>,
@@ -158,18 +159,69 @@ impl Accounts {
         }
     }
 
-    pub fn stage(
+    pub(crate) fn original(
+        &self,
+        workspace: Option<&str>,
+        name: Option<&str>,
+    ) -> Result<Original, Error> {
+        let Some(name) = name else {
+            return Ok(Original::New);
+        };
+        require_safe(name, "server name").map_err(|_| Error::Invalid)?;
+        let dir = self.dir(workspace)?;
+        let _guard = self.inner.lock().unwrap();
+        let bytes = fs::read(dir.join(format!("{name}.json"))).map_err(|_| Error::Unavailable)?;
+        Ok(Original::Existing {
+            name: name.into(),
+            bytes,
+        })
+    }
+
+    pub fn rename(
+        &self,
+        dir: &Path,
+        from: &str,
+        to: &str,
+        publish: impl FnOnce() -> io::Result<()>,
+    ) -> io::Result<()> {
+        require_safe(from, "server name").map_err(io::Error::other)?;
+        let mut state = self.inner.lock().unwrap();
+        for pending in state.pending.values().filter(|pending| pending.dir == dir) {
+            if let Original::Existing { name, bytes } = &pending.original {
+                if name == from && &fs::read(dir.join(format!("{from}.json")))? != bytes {
+                    return Err(invalid());
+                }
+            }
+        }
+        publish()?;
+        for pending in state
+            .pending
+            .values_mut()
+            .filter(|pending| pending.dir == dir)
+        {
+            if let Original::Existing { name, .. } = &mut pending.original {
+                if name == from {
+                    *name = to.into();
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn stage_from(
         &self,
         workspace: Option<&str>,
         url: String,
         previous: Option<String>,
         credentials: Credentials,
+        original: Original,
     ) -> Result<String, Error> {
         let dir = self.dir(workspace)?;
         let id = Uuid::new_v4().to_string();
         self.inner.lock().unwrap().pending.insert(
             id.clone(),
             Pending {
+                original,
                 dir,
                 url,
                 previous,
@@ -218,7 +270,13 @@ impl Accounts {
                 }
             } else {
                 let pending = state.pending.get(id).ok_or_else(invalid)?;
-                if pending.dir != dir
+                let bytes = match fs::read(dir.join(format!("{name}.json"))) {
+                    Ok(bytes) => Some(bytes),
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+                    Err(e) => return Err(e),
+                };
+                if !pending.original.matches(name, bytes.as_deref())
+                    || pending.dir != dir
                     || pending.url != row.url
                     || pending.previous.as_deref() != old
                 {
@@ -367,12 +425,37 @@ mod tests {
     }
 
     #[test]
+    fn first_sign_in_cannot_overwrite_a_concurrently_replaced_entry() {
+        let home = tempfile::tempdir().unwrap();
+        let accounts = Accounts::new(Some(home.path().into()));
+        let dir = directory(home.path(), None).unwrap();
+        fs::create_dir(&dir).unwrap();
+        let row = dir.join("s.json");
+        fs::write(
+            &row,
+            br#"{"transport":"http","url":"https://example.org/mcp"}"#,
+        )
+        .unwrap();
+        let original = accounts.original(None, Some("s")).unwrap();
+        fs::write(&row, br#"{"transport":"stdio","command":"other"}"#).unwrap();
+        let id = accounts
+            .stage_from(None, URL.into(), None, credentials(), original)
+            .unwrap();
+        let body = json!({"transport":"http","url":URL,"oauth":id}).to_string();
+        assert!(accounts.rename(&dir, "s", "t", || panic!()).is_err());
+        assert!(accounts
+            .commit(&dir, "s", Some(&body), false, || panic!())
+            .is_err());
+        assert!(!path(&dir, &id).unwrap().exists());
+    }
+
+    #[test]
     fn only_a_committed_login_is_usable_and_rename_keeps_it() {
         let home = tempfile::tempdir().unwrap();
         let accounts = Accounts::new(Some(home.path().into()));
         let dir = directory(home.path(), Some("w")).unwrap();
         let id = accounts
-            .stage(Some("w"), URL.into(), None, credentials())
+            .stage_from(Some("w"), URL.into(), None, credentials(), Original::New)
             .unwrap();
         let body = json!({"transport":"http","url":URL,"oauth":id}).to_string();
         let file = path(&dir, &id).unwrap();

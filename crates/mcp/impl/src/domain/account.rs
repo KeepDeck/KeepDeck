@@ -56,3 +56,24 @@ impl Entry {
             })
     }
 }
+
+/// The file open when a human began signing in. The bytes stay in the
+/// host. An unchanged file can move to another name in the same scope.
+#[derive(Default)]
+pub(crate) enum Original {
+    #[default]
+    New,
+    Existing {
+        name: String,
+        bytes: Vec<u8>,
+    },
+}
+
+impl Original {
+    pub fn matches(&self, name: &str, content: Option<&[u8]>) -> bool {
+        match self {
+            Self::New => content.is_none(),
+            Self::Existing { name: was, bytes } => was == name && Some(bytes.as_slice()) == content,
+        }
+    }
+}

@@ -20,6 +20,7 @@ pub struct McpLoginRequest {
     workspace: Option<String>,
     url: String,
     previous: Option<String>,
+    saved_name: Option<String>,
     inspect: bool,
     selection: Option<Vec<String>>,
     confirmed: Option<Vec<String>>,
@@ -112,6 +113,7 @@ async fn authorize(
     open: impl FnOnce(String) -> Result<(), Error> + Send,
 ) -> Result<McpLoginResult, Error> {
     let ws = req.workspace.as_deref();
+    let original = accounts.original(ws, req.saved_name.as_deref())?;
     let (granted, extra) = match req
         .previous
         .as_deref()
@@ -148,7 +150,7 @@ async fn authorize(
     };
     let credentials = oauth::login(&req.url, scopes, open).await?;
     let granted = credentials.scopes();
-    let id = accounts.stage(ws, req.url, req.previous, credentials)?;
+    let id = accounts.stage_from(ws, req.url, req.previous, credentials, original)?;
     let owner = accounts.clone();
     let pending = id.clone();
     tokio::spawn(async move {

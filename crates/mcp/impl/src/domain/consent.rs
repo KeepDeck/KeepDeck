@@ -101,11 +101,12 @@ mod tests {
     fn challenge_beats_a_large_catalog_and_absent_metadata_omits_scope() {
         for minimum in [vec!["read".to_owned()], vec![]] {
             let mut state = Consent::Waiting;
-            step(
+            assert!(step(
                 &mut state,
                 request(minimum.clone(), if minimum.is_empty() { 0 } else { 100 }),
                 update,
-            );
+            )
+            .is_empty());
             assert!(matches!(state, Consent::Accepted(ref scopes) if *scopes == minimum));
         }
     }
@@ -119,7 +120,7 @@ mod tests {
         );
         let mut ask = request(vec![], 100);
         ask.selection = Some(vec!["s1".into()]);
-        step(&mut state, ask, update);
+        assert!(step(&mut state, ask, update).is_empty());
         assert!(matches!(state, Consent::Accepted(wanted) if wanted == ["s1"]));
     }
     #[test]
