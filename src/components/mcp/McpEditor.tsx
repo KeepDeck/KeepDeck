@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { MCP_SERVER_NAME_RULE, type McpServerBodyProblem } from "../../domain/mcp";
 import { EditorFrame } from "../library/EditorFrame";
 import type { McpForm } from "./mcpForm";
@@ -43,6 +43,30 @@ const TRANSPORTS: { value: McpForm["transport"]; label: string }[] = [
   { value: "http", label: "Remote endpoint" },
 ];
 
+const AUTHENTICATION: { value: McpForm["authentication"]; label: string }[] = [
+  { value: "none", label: "None" },
+  { value: "token", label: "Bearer token" },
+  { value: "headers", label: "Custom headers" },
+];
+
+export function HeaderField({ value, onChange }: { value: string; onChange(value: string): void }) {
+  return (
+    <>
+      <label className="form__label" htmlFor="mcp-headers">
+        Headers · Name: value per line
+      </label>
+      <textarea
+        id="mcp-headers"
+        className="form__input library__lines"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder="X-Org: …"
+        spellCheck={false}
+      />
+    </>
+  );
+}
+
 /** The server editor's fields inside the shared frame — a CONTROLLED form:
  * the dialog's state machine owns every decision; this only renders it. */
 export function McpEditor({
@@ -64,6 +88,8 @@ export function McpEditor({
   onDelete,
   actions,
 }: McpEditorProps) {
+  const [environment, showEnvironment] = useState(Boolean(form.env));
+  const [advanced, setAdvanced] = useState<string | null>(null);
   const nameField = useRef<HTMLInputElement>(null);
   // Focus on ENTERING create mode, not at mount: the panel is not remounted
   // per selection, so mount is not when the create form appears.
@@ -75,6 +101,24 @@ export function McpEditor({
     if (!readOnly) onField(key, e.target.value);
   };
 
+  if (advanced !== null) {
+    return (
+      <>
+        <h3 className="library__editor-title">Advanced · HTTP headers</h3>
+        <div className="library__meta">
+          <HeaderField value={advanced} onChange={setAdvanced} />
+        </div>
+        <div className="library__actions">
+          <span className="library__actions-gap" />
+          <button type="button" className="form__cancel" onClick={() => setAdvanced(null)}>Cancel</button>
+          <button type="button" className="form__create" onClick={() => {
+            onField("headers", advanced);
+            setAdvanced(null);
+          }}>Done</button>
+        </div>
+      </>
+    );
+  }
   return (
     <EditorFrame
       creating={creating}
@@ -91,7 +135,14 @@ export function McpEditor({
       busy={busy}
       onSubmit={onSubmit}
       onDelete={onDelete}
-      actions={actions}
+      actions={<>
+        {actions}
+        {form.transport === "http" && form.authentication !== "headers" && (
+          <button type="button" className="form__cancel" disabled={busy} onClick={() => setAdvanced(form.headers)}>
+            Advanced…
+          </button>
+        )}
+      </>}
     >
       {repairing && (
         <div className="library__hint" role="status">
@@ -99,30 +150,6 @@ export function McpEditor({
         </div>
       )}
       <div className="library__meta">
-        <label className="form__label" htmlFor="mcp-name">
-          Name
-        </label>
-        <input
-          id="mcp-name"
-          className="form__input"
-          ref={nameField}
-          value={form.name}
-          onChange={field("name")}
-          readOnly={readOnly}
-          aria-readonly={readOnly}
-          placeholder="server-name"
-          spellCheck={false}
-        />
-        {validation.nameProblem === "empty" && (
-          <div className="form__error">A server needs a name</div>
-        )}
-        {validation.nameProblem === "invalid" && (
-          <div className="form__error">{`Use ${MCP_SERVER_NAME_RULE}`}</div>
-        )}
-        {validation.nameTaken && (
-          <div className="form__error">A server with this name already exists in this scope</div>
-        )}
-
         <span className="form__label">Transport</span>
         <Segmented
           ariaLabel="Transport"
@@ -164,25 +191,6 @@ export function McpEditor({
               spellCheck={false}
             />
             {readOnlyHint && <p className="library__readonly-hint">{readOnlyHint}</p>}
-            {!readOnly && (
-              <>
-                <label className="form__label" htmlFor="mcp-env">
-                  Environment · NAME=value per line
-                </label>
-                <textarea
-                  id="mcp-env"
-                  className="form__input library__lines"
-                  value={form.env}
-                  onChange={field("env")}
-                  placeholder="API_TOKEN=…"
-                  spellCheck={false}
-                />
-                <div className="library__hint">
-                  Stored privately and handed to the server through its environment — never
-                  written into an agent's config.
-                </div>
-              </>
-            )}
           </>
         ) : (
           <>
@@ -202,41 +210,102 @@ export function McpEditor({
             {validation.bodyProblem === "empty-url" && (
               <div className="form__error">A remote server needs a URL</div>
             )}
-            <label className="form__label" htmlFor="mcp-headers">
-              Headers · Name: value per line
-            </label>
-            <textarea
-              id="mcp-headers"
-              className="form__input library__lines"
-              value={form.headers}
-              onChange={field("headers")}
-              readOnly={readOnly}
-              aria-readonly={readOnly}
-              placeholder="X-Org: …"
-              spellCheck={false}
-            />
-            <label className="form__label" htmlFor="mcp-token">
-              Bearer token
-            </label>
-            <input
-              id="mcp-token"
-              className="form__input"
-              type="password"
-              value={form.bearerToken}
-              onChange={field("bearerToken")}
-              readOnly={readOnly}
-              aria-readonly={readOnly}
-              autoComplete="off"
-              spellCheck={false}
-            />
-            <div className="library__hint">
-              Sent as an Authorization header. Stored privately and referenced through the
-              agent's environment — never written into a config.
-            </div>
             {validation.bodyProblem === "two-credentials" && (
               <div className="form__error">
                 One credential per server — drop the Authorization header or the bearer token
               </div>
+            )}
+          </>
+        )}
+        <label className="form__label" htmlFor="mcp-name">
+          Name
+        </label>
+        <input
+          id="mcp-name"
+          className="form__input"
+          ref={nameField}
+          value={form.name}
+          onChange={field("name")}
+          readOnly={readOnly}
+          aria-readonly={readOnly}
+          placeholder="server-name"
+          spellCheck={false}
+        />
+        {validation.nameProblem === "empty" && (
+          <div className="form__error">A server needs a name</div>
+        )}
+        {validation.nameProblem === "invalid" && (
+          <div className="form__error">{`Use ${MCP_SERVER_NAME_RULE}`}</div>
+        )}
+        {validation.nameTaken && (
+          <div className="form__error">A server with this name already exists in this scope</div>
+        )}
+
+        {!readOnly && form.transport === "stdio" && (
+          <>
+            <button type="button" className="form__cancel" aria-expanded={environment}
+              onClick={() => showEnvironment(!environment)}>
+              {environment ? "Hide environment variables" : "Show environment variables"}
+            </button>
+            {environment && (
+              <>
+                <label className="form__label" htmlFor="mcp-env">
+                  Environment · NAME=value per line
+                </label>
+                <textarea
+                  id="mcp-env"
+                  className="form__input library__lines"
+                  value={form.env}
+                  onChange={field("env")}
+                  placeholder="API_TOKEN=…"
+                  spellCheck={false}
+                />
+                <div className="library__hint">
+                  Stored privately and handed to the server through its environment — never
+                  written into an agent's config.
+                </div>
+              </>
+            )}
+          </>
+        )}
+        {!readOnly && form.transport === "http" && (
+          <>
+            <span className="form__label">Authentication</span>
+            <Segmented
+              ariaLabel="Authentication"
+              options={AUTHENTICATION}
+              value={form.authentication}
+              disabled={busy}
+              onChange={(value) => onField("authentication", value)}
+            />
+            {form.authentication === "token" ? (
+              <>
+                <label className="form__label" htmlFor="mcp-token">
+                  Bearer token
+                </label>
+                <input
+                  id="mcp-token"
+                  className="form__input"
+                  type="password"
+                  value={form.bearerToken}
+                  onChange={field("bearerToken")}
+                  readOnly={readOnly}
+                  aria-readonly={readOnly}
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+                <div className="library__hint">
+                  Sent as an Authorization header. Stored privately and referenced through the
+                  agent's environment — never written into a config.
+                </div>
+              </>
+            ) : form.bearerToken.trim() && (
+              <div className="library__hint">Saving will remove the bearer token.</div>
+            )}
+            {form.authentication === "headers" ? (
+              <HeaderField value={form.headers} onChange={(value) => onField("headers", value)} />
+            ) : form.headers.trim() && (
+              <div className="library__hint">Additional headers are set in Advanced and will be sent.</div>
             )}
           </>
         )}

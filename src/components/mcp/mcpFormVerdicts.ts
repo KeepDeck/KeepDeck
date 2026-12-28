@@ -59,6 +59,9 @@ export function mcpFormVerdicts(world: EditorWorld<McpScope, McpRow, McpForm>): 
     shared.nameProblem === null &&
     !shared.nameTaken &&
     bodyProblem === null &&
+    (form.transport !== "http" ||
+      (form.authentication !== "token" || form.bearerToken.trim() !== "") &&
+      (form.authentication !== "headers" || form.headers.trim() !== "")) &&
     badLine === null;
 
   return Object.freeze({ ...shared, bodyProblem, badLine, repairReason, canSave });

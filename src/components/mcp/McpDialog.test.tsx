@@ -192,6 +192,7 @@ describe("McpDialog", () => {
     type(input("mcp-name"), "github");
     type(input("mcp-command"), "npx");
     type(textarea("mcp-args"), "-y\n@modelcontextprotocol/server-github");
+    act(() => present(button("Show environment variables"), "environment").click());
     type(textarea("mcp-env"), "GITHUB_PERSONAL_ACCESS_TOKEN=ghp_x");
     expect(present(button("Create"), "button \"Create\"").disabled).toBe(false);
     await act(async () => present(button("Create"), "button \"Create\"").click());
@@ -222,7 +223,11 @@ describe("McpDialog", () => {
     act(() => present(button("Remote endpoint"), "button \"Remote endpoint\"").click());
     expect(present(button("Create"), "button \"Create\"").disabled).toBe(true); // no url yet
     type(input("mcp-url"), "https://api.githubcopilot.com/mcp/");
+    expect(document.querySelector("#mcp-token")).toBeNull();
+    act(() => present(button("Bearer token"), "authentication").click());
+    act(() => present(button("Advanced…"), "advanced").click());
     type(textarea("mcp-headers"), "X-Org: keepdeck");
+    act(() => present(button("Done"), "headers").click());
     type(input("mcp-token"), "ghp_y");
     await act(async () => present(button("Create"), "button \"Create\"").click());
 
@@ -240,6 +245,22 @@ describe("McpDialog", () => {
       },
       "create",
     );
+  });
+
+  it("keeps existing credentials visible and discards cancelled header edits", () => {
+    const body = { transport: "http" as const, url: "https://example.test", headers: { Org: "x" }, bearerToken: "secret" };
+    lib.servers = [landed({ kind: "global" }, { name: "original", body })];
+    render();
+    act(() => present(row("original"), "server").click());
+    expect(input("mcp-token").value).toBe("secret");
+    act(() => present(button("Advanced…"), "advanced").click());
+    type(textarea("mcp-headers"), "Org: changed");
+    act(() => present(button("Cancel"), "cancel").click());
+    act(() => present(button("Custom headers"), "custom").click());
+    expect(textarea("mcp-headers").value).toBe("Org: x");
+    expect(document.body.textContent).toContain("remove the bearer token");
+    act(() => present(button("Bearer token"), "token").click());
+    expect(input("mcp-token").value).toBe("secret");
   });
 
   it("creates a private server once sharing is turned off", async () => {
@@ -263,6 +284,7 @@ describe("McpDialog", () => {
     act(() => present(buttonByTitle("New global server"), "buttonByTitle \"New global server\"").click());
     type(input("mcp-name"), "x");
     type(input("mcp-command"), "npx");
+    act(() => present(button("Show environment variables"), "environment").click());
     type(textarea("mcp-env"), "TOKEN=1\nnot a pair");
     expect(present(button("Create"), "button \"Create\"").disabled).toBe(true);
     expect(document.body.textContent).toContain("This line is not a pair: not a pair");

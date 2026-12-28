@@ -57,6 +57,7 @@ export function McpDialog({ activeWs, onClose, canClose = true }: McpDialogProps
       editor={
         selection && (
           <McpEditor
+            key={JSON.stringify(selection)}
             creating={editor.creating}
             savedName={selection.mode === "create" ? null : selection.name}
             scopeLabel={labelForMcpScope(

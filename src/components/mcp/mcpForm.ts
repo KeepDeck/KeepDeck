@@ -26,6 +26,7 @@ export interface McpForm {
   url: string;
   /** One `Name: value` per line. */
   headers: string;
+  authentication: "none" | "token" | "headers";
   bearerToken: string;
 }
 
@@ -38,6 +39,7 @@ export const EMPTY_MCP_FORM: McpForm = {
   env: "",
   url: "",
   headers: "",
+  authentication: "none",
   bearerToken: "",
 };
 
@@ -69,6 +71,7 @@ export function formOfDraft(draft: McpServerDraft): McpForm {
   return {
     ...form,
     url: body.url,
+    authentication: body.bearerToken ? "token" : Object.keys(body.headers).length ? "headers" : "none",
     headers: linesOf(body.headers, ": "),
     bearerToken: body.bearerToken ?? "",
   };
@@ -129,7 +132,7 @@ export function draftOfForm(form: McpForm): McpServerDraft {
       },
     };
   }
-  const token = form.bearerToken.trim();
+  const token = form.authentication === "token" ? form.bearerToken.trim() : "";
   return {
     name: form.name,
     body: {
