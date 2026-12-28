@@ -163,6 +163,8 @@ export interface MailService {
    * leaves it.
    */
   expectAsk(paneId: string, payload: unknown): () => void;
+  /** A hook may already be starting a turn before its reply is folded. */
+  answering(paneId: string): boolean;
   /**
    * A pane's companion took its doorbell down, and its agent would not start
    * the turn the ring asked for. The nudge goes again now, through the
@@ -364,6 +366,7 @@ export function createMailService(deps: MailServiceDeps): MailService {
   return {
     current: () => (disposed ? null : manager),
     answerAsk: hookReplies.answer,
+    answering: (pane) => answering.has(pane),
     expectAsk(paneId, payload) {
       if (!correlationOf(payload)) return () => {};
       answering.set(paneId, (answering.get(paneId) ?? 0) + 1);

@@ -1038,6 +1038,13 @@ fn source_of(launch: &Launch) -> Option<&SessionKey> {
     }
 }
 
+/// The opening command of the exact host process observed by the caller.
+pub(super) fn running_open(state: &State, pane: PaneId, terminal: SessionId) -> Option<CommandId> {
+    let fact = state.starts.facts.as_ref()?.panes.get(&pane)?;
+    let Slot::Live { session, open } = fact.slot else { return None };
+    (session == terminal && shown(state, pane, fact) == Some(Cause::Running)).then_some(open)
+}
+
 /// What the pane's slot shows of a launch, if it holds one.
 fn shown(state: &State, pane: PaneId, fact: &StartPane) -> Option<Cause> {
     match &fact.slot {

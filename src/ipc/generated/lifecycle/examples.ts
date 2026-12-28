@@ -619,6 +619,7 @@ export const dues: Due[] = [
   {
     "cmd": {
       "assignment": {
+        "activity": null,
         "caller": "pane-2",
         "from": "impl-1",
         "fromRoleId": null,
@@ -875,6 +876,23 @@ export const dues: Due[] = [
   },
   {
     "cmd": {
+      "activity": "done",
+      "expectedOpen": {
+        "index": 0,
+        "op": 8
+      },
+      "kind": "retireSeat",
+      "pane": "pane-2",
+      "terminal": 5
+    },
+    "id": {
+      "index": 25,
+      "op": 1
+    },
+    "owner": "runState"
+  },
+  {
+    "cmd": {
       "dir": "/wt/kd-app-1",
       "kind": "probeDir",
       "target": {
@@ -886,7 +904,7 @@ export const dues: Due[] = [
       }
     },
     "id": {
-      "index": 25,
+      "index": 26,
       "op": 1
     },
     "owner": "runState"
@@ -913,7 +931,7 @@ export const dues: Due[] = [
       }
     },
     "id": {
-      "index": 26,
+      "index": 27,
       "op": 1
     },
     "owner": "runState"
@@ -939,7 +957,7 @@ export const dues: Due[] = [
       }
     },
     "id": {
-      "index": 27,
+      "index": 28,
       "op": 1
     },
     "owner": "runState"
@@ -972,7 +990,7 @@ export const dues: Due[] = [
       }
     },
     "id": {
-      "index": 28,
+      "index": 29,
       "op": 1
     },
     "owner": "runState"
@@ -985,7 +1003,7 @@ export const dues: Due[] = [
       "workspace": "ws-a"
     },
     "id": {
-      "index": 29,
+      "index": 30,
       "op": 1
     },
     "owner": "runState"
@@ -1001,7 +1019,7 @@ export const dues: Due[] = [
       "workspace": "ws-a"
     },
     "id": {
-      "index": 30,
+      "index": 31,
       "op": 1
     },
     "owner": "runState"
@@ -1018,7 +1036,7 @@ export const dues: Due[] = [
       "workspace": "ws-a"
     },
     "id": {
-      "index": 31,
+      "index": 32,
       "op": 1
     },
     "owner": "runState"
@@ -1043,7 +1061,7 @@ export const dues: Due[] = [
       }
     },
     "id": {
-      "index": 32,
+      "index": 33,
       "op": 1
     },
     "owner": "runState"
@@ -1062,7 +1080,7 @@ export const dues: Due[] = [
       "workspace": "ws-a"
     },
     "id": {
-      "index": 33,
+      "index": 34,
       "op": 1
     },
     "owner": "runState"
@@ -1073,7 +1091,7 @@ export const dues: Due[] = [
       "op": 3
     },
     "id": {
-      "index": 34,
+      "index": 35,
       "op": 1
     },
     "owner": "runState"
@@ -1086,7 +1104,7 @@ export const dues: Due[] = [
       "workspace": "ws-a"
     },
     "id": {
-      "index": 35,
+      "index": 36,
       "op": 1
     },
     "owner": "runState"
@@ -1099,7 +1117,7 @@ export const dues: Due[] = [
       "workspace": "ws-a"
     },
     "id": {
-      "index": 36,
+      "index": 37,
       "op": 1
     },
     "owner": "notices"
@@ -1119,7 +1137,7 @@ export const dues: Due[] = [
       "workspace": "ws-a"
     },
     "id": {
-      "index": 37,
+      "index": 38,
       "op": 1
     },
     "owner": "forkStep"
@@ -1130,7 +1148,7 @@ export const dues: Due[] = [
       "workspace": "ws-a"
     },
     "id": {
-      "index": 38,
+      "index": 39,
       "op": 1
     },
     "owner": "plugins"

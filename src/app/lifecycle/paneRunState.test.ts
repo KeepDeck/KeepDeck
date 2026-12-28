@@ -17,6 +17,7 @@ const BUILT: Built<null> = { kind: "built", value: null };
 function rig(build: RunStatePorts["buildFork"] = () => Promise.resolve({ kind: "built", value: DISCARD })) {
   let accept: (bound: { paneId: string }) => void = () => {};
   const ports: RunStatePorts = {
+    seatOf: () => undefined,
     due: vi.fn(() => true),
     buildFork: vi.fn(build),
     buildResume: vi.fn(() => Promise.resolve(BUILT)),
@@ -48,6 +49,25 @@ describe("the pane's run state, as the machine commands it", () => {
     expect(await carry(runState, { kind: "retire", workspace: "ws-a", pane: "pane-2" })).toEqual({ kind: "applied", revision: null });
     expect(ports.steps.carry).toHaveBeenCalledTimes(2);
     expect(ports.dropPlan).toHaveBeenCalledWith("pane-2");
+  });
+
+  it("compares the seat at retirement before revoking the running agent's reports", async () => {
+    const { ports, runState, carry } = rig();
+    const expectedOpen = { op: 7, index: 0 };
+    const cmd: Cmd = { kind: "retireSeat", pane: "pane-1", terminal: 11, expectedOpen, activity: "ready" };
+    const ready = { terminal: 11, activity: "ready" } as const;
+    ports.opened = () => expectedOpen;
+    for (const observed of [undefined, { ...ready, activity: "working" }, { ...ready, terminal: 12 }] as const) {
+      ports.seatOf = () => observed;
+      expect((await carry(runState, cmd)).kind).toBe("rejected");
+    }
+    ports.seatOf = () => ready;
+    ports.opened = () => ({ ...expectedOpen, op: 8 });
+    expect((await carry(runState, cmd)).kind).toBe("rejected");
+    expect(ports.dropPlan).not.toHaveBeenCalled();
+    ports.opened = () => expectedOpen;
+    expect((await carry(runState, cmd)).kind).toBe("applied");
+    expect(ports.dropPlan).toHaveBeenCalledExactlyOnceWith("pane-1");
   });
 
   it("keeps a late fork rollback until that operation retires the unbound pane", async () => {

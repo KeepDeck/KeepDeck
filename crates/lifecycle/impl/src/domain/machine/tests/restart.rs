@@ -91,6 +91,39 @@ fn committing_before_retire_never_leaves_a_process_running_without_its_reports()
 }
 
 #[test]
+fn a_role_change_cannot_claim_a_turn_or_an_unknown_activity() {
+    use model::SeatActivity::{Started, Working, Waiting};
+    let (mut sim, _, session) = fresh_and_running();
+    for state in [Some(Started), Some(Working), Some(Waiting), None] {
+        let mut change = assign(Some(session));
+        let Intent::Reassign { assignment, .. } = &mut change else { unreachable!() };
+        assignment.activity = state;
+        let ask = sim.intent(change);
+        assert_eq!(sim.refusal(ask), Some(Refusal::Busy));
+        assert_eq!(status_of(&sim, 1), Some(AgentLifecycle::Running));
+        assert!(sim.pending_matching(|cmd| matches!(cmd, Cmd::RetireSeat { .. })).is_empty());
+    }
+}
+
+#[test]
+fn the_original_run_remains_owned_until_the_page_has_retired_that_exact_seat() {
+    let (mut sim, launch, session) = resumed_and_running(WakeOrigin::Manual);
+    let original = sim.row(1).unwrap().clone();
+    let ask = sim.intent(assign(Some(session)));
+    let due = sim.pending_matching(|cmd| matches!(cmd, Cmd::RetireSeat { .. })).remove(0);
+    assert!(matches!(due.cmd, Cmd::RetireSeat { terminal, expected_open, .. } if terminal == session && expected_open == launch.open));
+    sim.send(Event::Timer(Timer::Retire { op: due.id.op }));
+    assert_eq!(sim.answer(ask), None);
+    assert!(!sim.owed().contains(&Effect::Stop { session }));
+    sim.send(Event::Answered { id: due.id, outcome: Outcome::Rejected { why: why("busy") } });
+    assert_eq!(sim.refusal(ask), Some(Refusal::Busy));
+    assert_eq!(sim.row(1), Some(&original));
+    assert_eq!(status_of(&sim, 1), Some(AgentLifecycle::Running));
+    assert!(!sim.owed().contains(&Effect::Stop { session }));
+    assert!(sim.pending_matching(|cmd| assigning(cmd) || matches!(cmd, Cmd::Release { .. })).is_empty());
+}
+
+#[test]
 fn reassigning_the_live_seat_expects_its_inputs_to_change_on_either_side_of_save() {
     for facts_first in [true, false] {
         let (mut sim, _, session) = resumed_and_running(WakeOrigin::Manual);

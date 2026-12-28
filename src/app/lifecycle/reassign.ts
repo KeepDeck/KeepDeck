@@ -7,10 +7,11 @@ import type { PaneSessionState } from "../ptyManager";
 import type { AcceptedBinding } from "../sessionBinding";
 
 type Change = Extract<Intent, { kind: "reassign" }>;
+type Observation = Pick<Change["assignment"], "terminal" | "activity">;
 type Launch = "stopped" | "starting" | "running" | "failed";
 export interface AssignmentPort {
-  /** undefined means unsafe to interrupt. null means already stopped. */
-  terminal(pane: string): number | undefined | null;
+  /** A missing observation cannot authorize a change of seat. */
+  observe(pane: string): Observation | undefined;
   assign(change: Change, previous?: string): Promise<Launch | "refused" | "busy" | "unknown">;
 }
 
@@ -26,19 +27,20 @@ interface Ports {
 /** The lifecycle answer confirms a saved assignment. Only a fresh binding
  * for the matching run can additionally confirm the new conversation. */
 export function createAssignmentPort(ports: Ports): AssignmentPort {
-  function terminal(pane: string) {
+  function observe(pane: string): Observation | undefined {
     const current = ports.state(pane);
     if (current.kind === "starting") return undefined;
-    if (current.kind !== "live") return null;
+    if (current.kind !== "live") return { terminal: null, activity: null };
     const activity = ports.activity(pane)?.state;
-    return activity === "ready" || activity === "done" || activity === "failed" ? current.session : undefined;
+    return activity ? { terminal: current.session, activity } : undefined;
   }
 
   return {
-    terminal,
+    observe,
     async assign(change, previous) {
       const { pane, assignment } = change;
-      if (terminal(pane) !== assignment.terminal) return "refused";
+      const current = observe(pane);
+      if (!current || current.terminal !== assignment.terminal || current.activity !== assignment.activity) return "refused";
       let bound: number | undefined;
       let check = () => {};
       const unbind = ports.onBound((binding) => {

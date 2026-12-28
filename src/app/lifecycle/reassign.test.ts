@@ -7,7 +7,7 @@ import { createAssignmentPort } from "./reassign";
 
 const change = {
   kind: "reassign" as const, workspace: "w", pane: "p",
-  assignment: { caller: "lead", from: "impl-1", fromRoleId: null, role: "reviewer", terminal: 7 },
+  assignment: { caller: "lead", from: "impl-1", fromRoleId: null, role: "reviewer", terminal: 7, activity: "done" as const },
 };
 
 function setup() {

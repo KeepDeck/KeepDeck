@@ -194,6 +194,14 @@ pub enum Cmd {
         #[ts(optional)]
         expected_open: Option<CommandId>,
     },
+    /// Compare and retire in one synchronous operation on the page.
+    /// A refusal must leave the plan and the reporting channel intact.
+    RetireSeat {
+        pane: PaneId,
+        terminal: keepdeck_lifecycle_api::SessionId,
+        expected_open: CommandId,
+        activity: crate::domain::model::SeatActivity,
+    },
     /// A start asks whether the folder the target wakes in is still there.
     ProbeDir { target: StartTarget, dir: Dir },
     /// A start asks for the target's launch plan, kept by the page under
@@ -307,6 +315,7 @@ impl Cmd {
             Cmd::DeleteTeamTasks { .. } | Cmd::ForgetBoards { .. } | Cmd::RetainTeams { .. } => Owner::Boards,
             Cmd::ForgetPaneMail { .. } | Cmd::RetainPanes { .. } => Owner::Mail,
             Cmd::Retire { .. }
+            | Cmd::RetireSeat { .. }
             | Cmd::ProbeDir { .. }
             | Cmd::PreparePlan { .. }
             | Cmd::Measure { .. }

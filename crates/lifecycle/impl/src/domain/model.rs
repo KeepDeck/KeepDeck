@@ -15,6 +15,12 @@ use ts_rs::TS;
 #[ts(export, export_to = "lifecycle/", type = "unknown")]
 pub struct Draft(pub serde_json::Value);
 
+/// Observation for a single role change. Never used as the pane's lifecycle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "lifecycle/")]
+pub enum SeatActivity { Started, Ready, Working, Waiting, Done, Failed }
+
 /// A role change is authorized by the catalog before stopping and checked
 /// again at the deck write. Only the exact process seen idle may be stopped.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -26,6 +32,7 @@ pub struct Assignment {
     pub from_role_id: Option<String>,
     pub role: String,
     pub terminal: Option<keepdeck_lifecycle_api::SessionId>,
+    pub activity: Option<SeatActivity>,
 }
 
 /// A new worktree's folder and branch.

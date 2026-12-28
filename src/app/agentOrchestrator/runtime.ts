@@ -232,6 +232,7 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
     return reply.kind === "answered" && reply.answer.kind === "exitObserved" && reply.answer.action === "handled";
   }
   const runState = createPaneRunState({
+    seatOf: deps.seatOf,
     due: (id) => machine.due(id),
     buildResume: continuations.buildResume,
     buildFork: continuations.buildFork,

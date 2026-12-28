@@ -179,6 +179,9 @@ impl Teardown {
     /// A named restart can stop only the session observed by its caller.
     /// A slot already finished has no process to stop.
     fn stops(&self, op: &Op, id: super::SessionId, row: &Session) -> bool {
+        if let Some(change) = &self.assignment {
+            return change.terminal == Some(id) && self.covers(op, row);
+        }
         self.covers(op, row) && self.restart_target.as_ref().is_none_or(|target| {
             matches!(target.slot, super::start::Slot::Live { session, .. } if session == id)
         })
@@ -310,6 +313,19 @@ pub fn advance(state: &mut State, id: OpId, fx: &mut Fx) {
         TearPhase::RollingBack => {}
         TearPhase::Retiring => {
             let op = &state.ops[&id];
+            // The page can have received a new prompt since admission.
+            // Keep the old run until the page confirms the conditional
+            // retirement. A timeout is never proof of retirement.
+            if let Some(sent) = op.sent.iter().find(|sent| matches!(sent.cmd, Cmd::RetireSeat { .. })) {
+                match sent.outcome {
+                    None => return,
+                    Some(Outcome::Applied { .. }) => {
+                        super::start::restarted(state, teardown.panes[0], id, RestartMode::Resume, None);
+                        return begin_stopping(state, id);
+                    }
+                    _ => return refuse_restart(state, id, fx),
+                }
+            }
             let retired = op.sent.iter().all(|sent| !matches!(sent.cmd, Cmd::Retire { .. }) || sent.answered());
             if retired || teardown.waited.retire {
                 begin_stopping(state, id);
@@ -370,8 +386,19 @@ fn leave_queue(state: &mut State, id: OpId, fx: &mut Fx) {
             row.debt.is_some() || row.step.is_some() || !matches!(row.stage, super::start::Stage::Held { .. } | super::start::Stage::Started { .. })
         });
         if super::launch::unconfirmed(state, pane) || !super::launch::sessions_match(state, pane, assignment.terminal) || starting || preparing {
-            answer_op(state.ops.get_mut(&id).expect("the op"), fx, Answer::refused(model::Refusal::Busy));
-            finish(state, id);
+            return refuse_restart(state, id, fx);
+        }
+        if let Some(terminal) = assignment.terminal {
+            use model::SeatActivity::{Ready, Done, Failed};
+            let Some(activity @ (Ready | Done | Failed)) = assignment.activity else {
+                return refuse_restart(state, id, fx);
+            };
+            let Some(expected_open) = super::start::running_open(state, pane, terminal) else {
+                return refuse_restart(state, id, fx);
+            };
+            let op = state.ops.get_mut(&id).expect("the op");
+            op.teardown_mut().expect("role change").phase = TearPhase::Retiring;
+            op.send(Cmd::RetireSeat { pane, terminal, expected_open, activity });
             return;
         }
     }
@@ -387,7 +414,7 @@ fn leave_queue(state: &mut State, id: OpId, fx: &mut Fx) {
         // leave a live process behind with its channel revoked.
         let target = teardown.restart_target.clone();
         let (kind, panes, mode, put_back) = (teardown.kind, teardown.panes.clone(), teardown.restart_mode, teardown.put_back);
-        let restart = teardown.assignment.as_ref().is_none_or(|change| change.terminal.is_some());
+        let restart = teardown.assignment.is_none();
         if teardown.assignment.is_none() {
             answer_op(state.ops.get_mut(&id).expect("the op"), fx, Answer::Accepted { op: id, minted: Minted::default() });
         }
@@ -628,7 +655,12 @@ fn release(state: &mut State, id: OpId) {
     // A teardown that keeps its rows replaces its pane's process in place.
     let in_place = teardown.strategy().rows == Rows::Keep;
     let plugins = teardown.strategy().forget == Forget::Workspace;
-    let expected_open = teardown.restart_target.as_ref().and_then(|target| target.slot.open());
+    let expected_open = teardown.restart_target.as_ref().and_then(|target| target.slot.open()).or_else(|| {
+        op.sent.iter().find_map(|sent| match sent.cmd {
+            Cmd::RetireSeat { expected_open, .. } => Some(expected_open),
+            _ => None,
+        })
+    });
     for pane in teardown.panes.clone() {
         op.send(Cmd::Release { workspace: workspace.clone(), pane, in_place, expected_open });
     }
@@ -927,7 +959,7 @@ pub fn waited(state: &mut State, id: OpId, timer: &Timer) {
 
 pub fn work(state: &State, id: OpId, op: &Op, teardown: &Teardown, mut owed: Owed<Effect, Event>) -> Owed<Effect, Event> {
     match teardown.phase {
-        TearPhase::Retiring if !teardown.waited.retire => {
+        TearPhase::Retiring if !teardown.waited.retire && teardown.assignment.as_ref().and_then(|change| change.terminal).is_none() => {
             owed = owed.after(RETIRE_WAIT, Event::Timer(Timer::Retire { op: id }));
         }
         TearPhase::Stopping => {

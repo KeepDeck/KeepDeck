@@ -5117,6 +5117,7 @@ fn every_due() -> Vec<Due> {
         Cmd::ForgetPaneMail { workspace: w(), pane: p(5) },
         Cmd::RetainPanes { panes: vec![p(1), p(2)] },
         Cmd::Retire { workspace: w(), pane: p(2), expected_open: None },
+        Cmd::RetireSeat { pane: p(2), terminal: SessionId(5), expected_open: CommandId { op: OpId(8), index: 0 }, activity: model::SeatActivity::Done },
         Cmd::ProbeDir {
             target: crate::domain::command::StartTarget { workspace: w(), instance: "ws-a#1".into(), pane: p(1), run: model::RunId(OpId(2)), input: 3 },
             dir: Dir::new("/wt/kd-app-1"),
@@ -5184,6 +5185,7 @@ fn every_due() -> Vec<Due> {
             | Cmd::ForgetPaneMail { .. }
             | Cmd::RetainPanes { .. }
             | Cmd::Retire { .. }
+            | Cmd::RetireSeat { .. }
             | Cmd::ProbeDir { .. }
             | Cmd::PreparePlan { .. }
             | Cmd::Measure { .. }
@@ -8981,7 +8983,7 @@ fn a_wake_is_offered_exactly_when_asking_for_it_would_be_taken() {
 }
 
 fn assignment(terminal: Option<SessionId>) -> model::Assignment {
-    model::Assignment { caller: PaneId(2), from: "impl-1".into(), from_role_id: None, role: "reviewer".into(), terminal }
+    model::Assignment { caller: PaneId(2), from: "impl-1".into(), from_role_id: None, role: "reviewer".into(), terminal, activity: terminal.map(|_| model::SeatActivity::Ready) }
 }
 
 fn assign(terminal: Option<SessionId>) -> Intent {
@@ -9011,16 +9013,15 @@ fn an_assignment_must_stop_only_the_terminal_the_caller_saw_idle() {
 #[test]
 fn an_assignment_waits_for_stop_and_the_saved_seat_before_starting_fresh() {
     for accepted in [false, true] {
-        let mut sim = Sim::starting(start_facts());
-        sim.pane_facts(1, |pane| pane.conversation = Some(conversation()));
-        let live = sim.appear(LaunchOwner::Pane { pane: PaneId(1) }, None, None);
+        let (mut sim, _, live) = resumed_and_running(WakeOrigin::Manual);
+        sim.facts(|facts| facts.active = Some(elsewhere()));
         let ask = sim.intent(assign(Some(live)));
         assert_eq!(sim.answer(ask), None);
         assert!(sim.pending_matching(assigning).is_empty());
         sim.drive_leaving(&assigning);
         assert_eq!(sim.pending_matching(assigning).len(), 1);
         assert_eq!(sim.answer(ask), None);
-        assert!(sim.pending_matching(is_plan).is_empty());
+        assert!(sim.pending_matching(|cmd| is_plan(cmd) && for_pane(cmd, 1)).is_empty());
         if accepted {
             sim.apply(assigning);
             assert_eq!(sim.answer(ask), None);

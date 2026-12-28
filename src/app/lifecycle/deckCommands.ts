@@ -555,9 +555,9 @@ export function createDeckCommands(
     const same = (given.address === before.address && given.roleId === before.roleId)
       || (current !== undefined && roleOfSeat(given)?.role.id === current);
     if (!assignment && !same) {
-      const terminal = ports.assignments.terminal(target);
-      if (terminal === undefined) return { ok: false, refusal: { kind: caller === target ? "selfBusy" : "busy" } };
-      return { previous: theirs.session?.id, assignment: { caller, from: before.address, fromRoleId: before.roleId, role, terminal } };
+      const observed = ports.assignments.observe(target);
+      if (!observed) return { ok: false, refusal: { kind: caller === target ? "selfBusy" : "busy" } };
+      return { previous: theirs.session?.id, assignment: { caller, from: before.address, fromRoleId: before.roleId, role, ...observed } };
     }
     if (assignment && same) return { ok: false, refusal: { kind: "notTaken" } };
     const seatOn = (pane: Pane) => (pane.id === target ? given : { address: pane.team.role, roleId: pane.team.roleId });
@@ -589,7 +589,7 @@ export function createDeckCommands(
       }, prepared.previous);
       live();
       if (launch === "failed") return { ok: false, refusal: { kind: "launchFailed" } };
-      if (launch === "busy") return { ok: false, refusal: { kind: "busy" } };
+      if (launch === "busy") return { ok: false, refusal: { kind: caller === target ? "selfBusy" : "busy" } };
       if (launch === "refused") return { ok: false, refusal: { kind: "notTaken" } };
       if (launch === "unknown") return { ok: false, refusal: { kind: "unknown" } };
       const ws = workspace(workspaceId);

@@ -347,6 +347,31 @@ describe("the agents' lifecycle commands, on the host", () => {
     /** The roles on the deck's first workspace, by pane. */
     const roles = (d: Deck) => d.workspace().panes.map((pane) => [pane.id, pane.team.role, pane.team.roleId]);
 
+    it("keeps a turn that began after the role request but before retirement", async () => {
+      const d = await open();
+      const { paneId: lead } = await d.agentUp();
+      const member = await d.memberUp(d.pane(lead).team.teamId, "impl-1");
+      await readyToReassign(d, member);
+      const session = d.session(member);
+      const original = d.pane(member).session;
+      const retirement = host().hold({ heard: '"kind":"retireSeat"' });
+      const result = asAgent(d, lead)("team.role", { agent: "impl-1", role: "reviewer" });
+      try {
+        await retirement.caught;
+        expect(await d.report(member, { type: "agent.status", payload: { event: "turn-start" } })).toBe(204);
+        await until("the original agent is working", () => d.runtime.statusTracker.getSnapshot().panes.get(member)?.state === "working");
+      } finally {
+        retirement.release();
+      }
+      expect(refused(await result)).toBe(reassignRefusalWords({ kind: "busy" }, "impl-1", ""));
+      expect(d.session(member)).toBe(session);
+      expect(d.pane(member).session).toEqual(original);
+      expect(d.pane(member).team.role).toBe("impl-1");
+      expect(await d.report(member, { type: "agent.status", payload: { event: "waiting", reason: "permission" } })).toBe(204);
+      await until("the original reporting channel is still active", () =>
+        d.runtime.statusTracker.getSnapshot().panes.get(member)?.state === "waiting");
+    });
+
     it("starts a fresh role on a new terminal and isolates its deliveries from the old terminal", async () => {
       const d = await open();
       const { paneId: lead } = await d.agentUp();

@@ -117,6 +117,7 @@ function orchestratorOver(state: DeckState, store: DeckStore = createDeckStore(s
     close: async () => {},
   } satisfies SessionRegistryPort;
   const orchestrator = createAgentOrchestratorRuntime({
+    seatOf: () => undefined,
     deck: store,
     spawnContext: { get: () => EMPTY_SPAWN_CONTEXT, subscribe: () => () => {} },
     agents: { entries: () => new Map([["claude", { command: "claude", supportsResume: true }]]), ready: async () => {}, subscribe: () => () => {} },

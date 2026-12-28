@@ -26,6 +26,7 @@ import type { Built, ContinuationPlans } from "./continuationPlans";
 import type { StartSteps } from "./startSteps";
 
 export interface RunStatePorts {
+  seatOf: import("./reassign").AssignmentPort["observe"];
   /** Build the fork plan of `pane` from `source`, into `cwd`, as its own
    * ask's `draft` says, through the plugin's fork hook — the scaffolding it
    * declared, under its plugin; or why it was not built. */
@@ -129,6 +130,15 @@ export function createPaneRunState(ports: RunStatePorts): PaneRunState {
       if (step) return step;
       const { id, cmd } = due;
       switch (cmd.kind) {
+        case "retireSeat": {
+          // No await between the comparison and retirement. The machine
+          // only authorizes the exact idle observation in this command.
+          const current = ports.seatOf(cmd.pane);
+          if (!current || current.terminal !== cmd.terminal || current.activity !== cmd.activity ||
+              !sameCommand(ports.opened(cmd.pane), cmd.expectedOpen)) return REPLACED;
+          ports.dropPlan(cmd.pane);
+          return DONE;
+        }
         case "retire": {
           const other = notOwn(cmd.pane, cmd.expectedOpen);
           if (other) return other;

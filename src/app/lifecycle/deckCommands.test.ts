@@ -57,7 +57,9 @@ function rig(toTray = false) {
   const process = { failed: false, terminal: null as number | null | undefined };
   const owner = createDeckCommands(store, queue.writes, roster, {
     assignments: {
-      terminal: () => process.terminal,
+      observe: () => process.terminal === undefined ? undefined : {
+        terminal: process.terminal, activity: process.terminal === null ? null : "ready",
+      },
       assign: async ({ workspace, pane, assignment }) => {
         const outcome = await carry({ kind: "assignSeat", workspace, pane, assignment });
         return outcome.kind === "rejected" ? "refused" : process.failed ? "failed" : "stopped";
@@ -807,7 +809,7 @@ describe("a member's new role, asked by an agent", () => {
     });
     const cmd: Cmd = {
       kind: "assignSeat", workspace: "ws-a", pane: "pane-2",
-      assignment: { caller: "pane-1", from: "impl-1", fromRoleId: null, role: "reviewer-1", terminal: 22 },
+      assignment: { caller: "pane-1", from: "impl-1", fromRoleId: null, role: "reviewer-1", terminal: 22, activity: "ready" },
     };
     expect((await carry(cmd)).kind).toBe("applied");
     stop();

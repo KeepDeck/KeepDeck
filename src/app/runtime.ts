@@ -530,15 +530,16 @@ export function createAppRuntime(
   // suspend, and the start facts are read as a command is carried, which is
   // only once this runtime is whole — so the forward reference is never read
   // early.
+  const assignments = createAssignmentPort({
+    state: paneSessionState,
+    activity: (pane) => mail.answering(pane) ? undefined : statusTracker.getSnapshot().panes.get(pane),
+    view: (pane) => lifecycleSnapshot.current()?.starts?.panes[pane],
+    onBound,
+    subscribe: (listener) => lifecycleSnapshot.subscribe(listener),
+    send: sendIntent,
+  });
   const deckOwner = createDeckCommands(deckStore, deckWrites, rosterDoors, {
-    assignments: createAssignmentPort({
-      state: paneSessionState,
-      activity: (pane) => statusTracker.getSnapshot().panes.get(pane),
-      view: (pane) => lifecycleSnapshot.current()?.starts?.panes[pane],
-      onBound,
-      subscribe: (listener) => lifecycleSnapshot.subscribe(listener),
-      send: sendIntent,
-    }),
+    assignments,
     plannedRoleId: (pane) => peekPaneSpawnSpec(pane)?.roleId,
     storeId: sessionIndex.storeId,
     suspendedToTray: () => getSettings()?.suspendedAgentPlacement === "tray",
@@ -663,6 +664,7 @@ export function createAppRuntime(
   });
   const orchestrator = createAgentOrchestrator({
     deck: deckStore,
+    seatOf: assignments.observe,
     spawnContext,
     agents: agentCatalogPort(plugins),
     sessions: {
