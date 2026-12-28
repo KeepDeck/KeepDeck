@@ -44,7 +44,7 @@ import { ipcMcpStorage } from "../ipc/mcpLibraryStorage";
 import { createPaneIdentity } from "./mcp/paneIdentity";
 import { peekPaneSpawnSpec, planReports, spawnPluginAccess } from "./spawnSpecs";
 import { createArtifactsPolicy } from "./artifacts/policy";
-import { registerArtifactCommands } from "./artifacts/artifactCommands";
+import { registerArtifactCommands } from "./systemCommands";
 import { artifactChanges } from "./artifacts/changes";
 import { artifactsEnableStatus } from "./artifacts/enableStatus";
 import { announceArtifact } from "./artifacts/producers";

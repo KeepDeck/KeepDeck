@@ -24,7 +24,8 @@ import { refusalOf, type EnableStatus } from "../enableStatus";
 import { log } from "../../ipc/log";
 import { createBoardFeed, type BoardFeed, type BoardFeedDeps } from "./boardFeed";
 import { createBoardMemory } from "./boardMemory";
-import { registerTaskCommands, type AgentDoors } from "./taskCommands";
+import type { AgentDoors } from "./taskCommands";
+import { registerTaskCommands } from "../systemCommands";
 import type { BoardAccess, BoardDoors } from "./useBoardDialog";
 
 export interface TasksFeatureDeps {

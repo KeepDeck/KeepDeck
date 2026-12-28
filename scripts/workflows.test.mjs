@@ -275,6 +275,7 @@ describe("runner and permission boundaries", () => {
     expect(setup.map((s) => s.run)).toContain("pnpm install --frozen-lockfile");
     for (const job of [...requiredJobs, mac, build]) uses(stepsOf(job), "./.github/actions/setup");
     expect(text(at(manifest, "scripts", "build"), "local build")).toMatch(/pnpm lint && pnpm typecheck && pnpm build:web/);
+    expect(at(manifest, "scripts", "build:web")).toMatch(/node scripts\/check-builtin-tools\.mjs && .*vite build/);
     expect(at(manifest, "scripts", "build:web")).toMatch(/vite build && pnpm build:plugins && .*check-plugin-bundles/);
   });
 });
