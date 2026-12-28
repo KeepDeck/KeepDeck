@@ -1,4 +1,5 @@
 import {
+  memo,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -203,31 +204,36 @@ function TextView({
    * toggle can keep the reader's line across it. */
   codeRef?: Ref<HTMLDivElement>;
 }) {
-  const lines = text.split(/\r?\n/);
-  const tokens = useHighlight(text, langFor(path));
   return (
     <>
       <div
         ref={codeRef}
         className={`files__code${wrap ? " files__code--wrap" : ""}`}
       >
-        {lines.map((line, index) => (
-          // Lines are positional and never reordered — index is a stable key.
-          <div className="files__coderow" key={index}>
-            <span className="files__lineno kd-inert" aria-hidden>
-              {index + 1}
-            </span>
-            {/* A space keeps an empty line's row height under white-space: pre. */}
-            <span className="files__linetext">
-              {tokens ? <TokenLine tokens={tokens.line(index)} /> : line || " "}
-            </span>
-          </div>
-        ))}
+        <CodeRows text={text} path={path} />
       </div>
       {truncated && <TruncatedNote size={size} />}
     </>
   );
 }
+
+// Changing wrapping affects layout only. Keep the decoded rows mounted.
+const CodeRows = memo(function CodeRows({ text, path }: { text: string; path: string }) {
+  const lines = text.split(/\r?\n/);
+  const tokens = useHighlight(text, langFor(path));
+  return lines.map((line, index) => (
+    // Lines are positional and never reordered — index is a stable key.
+    <div className="files__coderow" key={index}>
+      <span className="files__lineno kd-inert" aria-hidden>
+        {index + 1}
+      </span>
+      {/* A space keeps an empty line's row height under white-space: pre. */}
+      <span className="files__linetext">
+        {tokens ? <TokenLine tokens={tokens.line(index)} /> : line || " "}
+      </span>
+    </div>
+  ));
+});
 
 /** Read the geometry and let the domain say which row it means. The viewport
  * is the peek's scroll body, handed to us — measuring against whatever happens
