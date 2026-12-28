@@ -1,6 +1,6 @@
 //! Team controls are decided together from one lifecycle snapshot. The
 //! projection and the command both use these same per-member decisions.
-use super::snapshot::{team_phase, TeamPhase};
+use super::snapshot::{Reading, TeamPhase};
 use super::start::{AgentLifecycle, StartFacts, StartView, SuspendBlock};
 use super::{capture, start, Fx, PaneId, State, TeamId};
 use crate::domain::model::{MemberDecision, Refusal, StartIdle, TeamAction};
@@ -70,68 +70,84 @@ fn changing(status: AgentLifecycle) -> bool {
     matches!(status, Starting | Restarting | Stopping | Suspending | Closing | Unconfirmed)
 }
 
-pub(super) fn controls(state: &State, facts: &StartFacts, views: &BTreeMap<PaneId, StartView>) -> BTreeMap<TeamId, TeamControls> {
-    // Group once, retaining the lifecycle's stable member order.
+// A member moving between teams counts on both sides until the facts agree.
+fn membership<'a>(state: &'a State, facts: &'a StartFacts) -> impl Iterator<Item = (&'a TeamId, PaneId)> {
+    state.world.panes.iter().map(|(&id, row)| (&row.team, id))
+        .chain(facts.panes.iter().map(|(&id, fact)| (&fact.team, id)))
+}
+
+pub(super) fn controls(read: &Reading, facts: &StartFacts, views: &BTreeMap<PaneId, StartView>) -> BTreeMap<TeamId, TeamControls> {
     let mut groups = BTreeMap::<&TeamId, BTreeSet<PaneId>>::new();
-    for (&id, pane) in &state.world.panes {
-        groups.entry(&pane.team).or_default().insert(id);
+    for (team, id) in membership(read.state, facts) {
+        groups.entry(team).or_default().insert(id);
     }
-    for (&id, fact) in &facts.panes {
-        groups.entry(&fact.team).or_default().insert(id);
-    }
-    let mut result = BTreeMap::new();
-    for (team, owner) in &state.world.teams {
+    read.state.world.teams.keys().map(|team| {
         let members = groups.remove(team).unwrap_or_default();
-        let provisioning = matches!(team_phase(state, team), Some(TeamPhase::Creating | TeamPhase::Failed));
-        let archived = capture::put_away(state, &owner.workspace);
-        let mut actions = TeamControls::default();
-        // Wait for both owners to agree on membership. A partial snapshot
-        // must never offer a command for a seat that has moved elsewhere.
-        let settling = members.iter().any(|id| {
-            let (Some(row), Some(fact), Some(view)) = (state.world.panes.get(id), facts.panes.get(id), views.get(id)) else { return true };
-            row.team != *team || fact.team != *team || row.workspace != owner.workspace || fact.workspace != owner.workspace || fact.remote != row.remote
-                || (!provisioning && changing(view.status))
-        });
-        for id in members {
-            if settling {
-                actions.suspend.skip.push(MemberBlock::Team(TeamWait::Settling));
+        (team.clone(), for_team(read, facts, views, team, members))
+    }).collect()
+}
+
+fn for_team(read: &Reading, facts: &StartFacts, views: &BTreeMap<PaneId, StartView>, team: &TeamId, members: BTreeSet<PaneId>) -> TeamControls {
+    let state = read.state;
+    let owner = &state.world.teams[team];
+    let provisioning = matches!(read.team_phase(team), Some(TeamPhase::Creating | TeamPhase::Failed));
+    let archived = capture::put_away(read, &owner.workspace);
+    let mut actions = TeamControls::default();
+    // Wait for both owners to agree on membership. A partial snapshot
+    // must never offer a command for a seat that has moved elsewhere.
+    let settling = members.iter().any(|id| {
+        let (Some(row), Some(fact), Some(view)) = (state.world.panes.get(id), facts.panes.get(id), views.get(id)) else { return true };
+        row.team != *team || fact.team != *team || row.workspace != owner.workspace || fact.workspace != owner.workspace || fact.remote != row.remote
+            || (!provisioning && changing(view.status))
+    });
+    for id in members {
+        if settling {
+            actions.suspend.skip.push(MemberBlock::Team(TeamWait::Settling));
+            actions.resume.skip.push(MemberBlock::Team(TeamWait::Settling));
+            continue;
+        }
+        let fact = &facts.panes[&id];
+        let view = &views[&id];
+        actions.suspend.include(id, view.actions.suspend_block);
+        let block = match fact.idle {
+            _ if archived => Some(ResumeBlock::Archived),
+            _ if provisioning => Some(ResumeBlock::Provisioning),
+            StartIdle::Ready => Some(ResumeBlock::Running),
+            _ if !facts.catalog_ready => {
                 actions.resume.skip.push(MemberBlock::Team(TeamWait::Settling));
                 continue;
             }
-            let fact = &facts.panes[&id];
-            let view = &views[&id];
-            actions.suspend.include(id, view.actions.suspend_block);
-            let block = match fact.idle {
-                _ if archived => Some(ResumeBlock::Archived),
-                _ if provisioning => Some(ResumeBlock::Provisioning),
-                StartIdle::Ready => Some(ResumeBlock::Running),
-                _ if !facts.catalog_ready => {
-                    actions.resume.skip.push(MemberBlock::Team(TeamWait::Settling));
-                    continue;
-                }
-                _ if !fact.available => Some(ResumeBlock::Unavailable),
-                _ if view.missing_dir.is_some() => Some(ResumeBlock::Blocked),
-                StartIdle::Waking { .. } => Some(ResumeBlock::Waking),
-                _ if fact.remote => Some(ResumeBlock::Remote),
-                _ if !view.actions.can_wake => {
-                    actions.resume.skip.push(MemberBlock::Team(TeamWait::Settling));
-                    continue;
-                }
-                _ => None,
-            };
-            actions.resume.include(id, block);
-        }
-        result.insert(team.clone(), actions);
+            _ if !fact.available => Some(ResumeBlock::Unavailable),
+            _ if view.missing_dir.is_some() => Some(ResumeBlock::Blocked),
+            StartIdle::Waking { .. } => Some(ResumeBlock::Waking),
+            _ if fact.remote => Some(ResumeBlock::Remote),
+            _ if !view.actions.can_wake => {
+                actions.resume.skip.push(MemberBlock::Team(TeamWait::Settling));
+                continue;
+            }
+            _ => None,
+        };
+        actions.resume.include(id, block);
     }
-    result
+    actions
+}
+
+/// Recheck all current members, including those omitted by the request,
+/// without computing starts or actions for unrelated teams.
+fn current_controls(state: &State, team: &TeamId) -> Option<TeamControls> {
+    let facts = state.starts.facts.as_ref()?;
+    state.world.teams.get(team)?;
+    let read = Reading::batch(state);
+    let members: BTreeSet<_> = membership(state, facts).filter_map(|(id, pane)| (id == team).then_some(pane)).collect();
+    let views = members.iter().filter_map(|&pane| Some((pane, start::pane_view(&read, facts, pane)?))).collect();
+    Some(for_team(&read, facts, &views, team, members))
 }
 
 /// Decide the whole group before changing its first member. The newly
 /// accepted transition would otherwise make its siblings wait. No other
 /// event can enter the machine during this decision.
 pub(super) fn apply(state: &mut State, instance: &str, team: &TeamId, action: TeamAction, named: Vec<PaneId>, fx: &mut Fx) -> Vec<MemberDecision> {
-    let eligible = start::projection(state)
-        .and_then(|mut projection| projection.teams.remove(team))
+    let eligible = current_controls(state, team)
         .map(|controls| match action {
             TeamAction::Suspend => controls.suspend.take,
             TeamAction::Resume => controls.resume.take,

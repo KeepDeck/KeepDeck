@@ -127,7 +127,7 @@ impl Sim {
     }
 
     fn restart_request(&self, pane: PaneId, mode: RestartMode) -> Intent {
-        let target = start::projection(&self.state).and_then(|v| v.panes.get(&pane)?.actions.restart.clone()).unwrap_or_else(stale_restart);
+        let target = snapshot(&self.state).starts.and_then(|v| v.panes.get(&pane)?.actions.restart.clone()).unwrap_or_else(stale_restart);
         Intent::Restart { workspace: ws(), pane, mode, target }
     }
 

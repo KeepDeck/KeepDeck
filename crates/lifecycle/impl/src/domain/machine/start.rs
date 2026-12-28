@@ -8,7 +8,7 @@
 //! Until the page's first set of facts — its handshake brings it — all of
 //! this is off.
 
-use super::snapshot::{pane_phase, team_phase, workspace_phase, PanePhase, TeamPhase, WorkspacePhase};
+use super::snapshot::{PanePhase, Reading, TeamPhase, WorkspacePhase};
 use super::create::ForkStage;
 use super::{launch, Fx, Kind, LaunchOwner, LeaseAsk, Op, Permit, Sent, State};
 use crate::domain::command::{Cmd, MeasureResult, Outcome, Pass, PlanMode, PlanResult, ProbeResult, RegistryResult, Revision, StartResult, StartTarget, WakeEdit};
@@ -468,11 +468,12 @@ fn bound(fact: &StartPane) -> bool {
 /// read from the facts, the world and its row alone, so the same state
 /// always says the same.
 pub fn decide(state: &State, pane: PaneId) -> Decision {
-    judge(state, pane, state.starts.rows.get(&pane))
+    judge(&Reading::live(state), pane, state.starts.rows.get(&pane))
 }
 
 /// [`decide`] for the pane as `row` would leave it.
-fn judge(state: &State, pane: PaneId, row: Option<&StartRow>) -> Decision {
+fn judge(read: &Reading, pane: PaneId, row: Option<&StartRow>) -> Decision {
+    let state = read.state;
     let Some(facts) = &state.starts.facts else { return wait(Cause::Disabled) };
     if !state.open() {
         return wait(Cause::Barrier);
@@ -498,7 +499,7 @@ fn judge(state: &State, pane: PaneId, row: Option<&StartRow>) -> Decision {
         }
         return wait(Cause::Facts);
     }
-    if let Some(decision) = row.and_then(|row| launching(state, pane, row, fact).or_else(|| unheld(state, pane, row, fact))) {
+    if let Some(decision) = row.and_then(|row| launching(read, pane, row, fact).or_else(|| unheld(state, pane, row, fact))) {
         return decision;
     }
     if let (Some(row), Some(fact)) = (row, fact) {
@@ -520,7 +521,7 @@ fn judge(state: &State, pane: PaneId, row: Option<&StartRow>) -> Decision {
         }
     }
     // What the lifecycle does to it comes first, whatever else it waits on.
-    if let Some(cause) = held_down(state, pane) {
+    if let Some(cause) = held_down(read, pane) {
         return wait(cause);
     }
     if !facts.active.as_ref().is_some_and(|active| state.world.workspaces.contains_key(active)) {
@@ -583,7 +584,7 @@ fn judge(state: &State, pane: PaneId, row: Option<&StartRow>) -> Decision {
     if in_flight {
         return wait(Cause::InFlight);
     }
-    prepare(state, pane, row, fact, cwd)
+    prepare(read, pane, row, fact, cwd)
 }
 
 /// What the page is shown of bringing its panes up, as of the set of facts
@@ -700,54 +701,63 @@ pub enum AgentLifecycle {
 
 /// The page's view of every pane the machine knows of, read from the same
 /// decision that moves each: none before the first set of facts.
-pub fn projection(state: &State) -> Option<StartProjection> {
+pub(super) fn projection(read: &Reading) -> Option<StartProjection> {
+    let state = read.state;
     let facts = state.starts.facts.as_ref()?;
     let known: BTreeSet<PaneId> = state.world.panes.keys().chain(facts.panes.keys()).copied().collect();
     let mut running_teams = BTreeMap::<TeamId, Vec<PaneId>>::new();
-    let panes = known
-        .into_iter()
-        .filter(|&pane| !gone(state, facts, pane))
-        .filter_map(|pane| {
-            let cause = decide(state, pane).cause;
-            let status = status(state, pane, cause)?;
-            if status == AgentLifecycle::Running {
-                if let Some(owner) = state.world.panes.get(&pane) {
-                    running_teams.entry(owner.team.clone()).or_default().push(pane);
-                }
+    let panes = known.into_iter().filter_map(|pane| {
+        let view = pane_view(read, facts, pane)?;
+        if view.status == AgentLifecycle::Running {
+            if let Some(owner) = state.world.panes.get(&pane) {
+                running_teams.entry(owner.team.clone()).or_default().push(pane);
             }
-            let row = state.starts.rows.get(&pane);
-            let held = row.and_then(|row| match &row.stage {
-                Stage::Held { cause } => Some(cause),
-                _ => None,
-            });
-            let view = StartView {
-                run: row.map(|row| row.run),
-                status,
-                cause,
-                actions: super::capture::pane_actions(state, pane, status),
-                missing_dir: match held {
-                    Some(Hold::MissingDir { dir }) => Some(dir.clone()),
-                    _ => None,
-                },
-                failed_build: match held {
-                    Some(Hold::PlanFailed { by, .. }) if cause == Cause::PlanFailed => *by,
-                    _ => None,
-                },
-                wake_failed: match held {
-                    Some(Hold::WakeFailed { failed } | Hold::PutBackRefused { failed }) => Some(*failed),
-                    _ => None,
-                },
-                occupied: match held {
-                    Some(Hold::Occupied { registry, dismissed: false }) => Some(*registry),
-                    _ => None,
-                },
-                permit: row.and_then(|row| permit_of(&row.stage)),
-            };
-            Some((pane, view))
-        })
-        .collect();
-    let teams = super::teams::controls(state, facts, &panes);
+        }
+        Some((pane, view))
+    }).collect();
+    let teams = super::teams::controls(read, facts, &panes);
     Some(StartProjection { seq: facts.seq, teams, running_teams, panes })
+}
+
+pub(super) fn pane_view(read: &Reading, facts: &StartFacts, pane: PaneId) -> Option<StartView> {
+    let state = read.state;
+    if gone(state, facts, pane) {
+        return None;
+    }
+    let cause = judge(read, pane, state.starts.rows.get(&pane)).cause;
+    let status = status(read, pane, cause)?;
+    let row = state.starts.rows.get(&pane);
+    let held = row.and_then(|row| match &row.stage {
+        Stage::Held { cause } => Some(cause),
+        _ => None,
+    });
+    Some(StartView {
+        run: row.map(|row| row.run),
+        status,
+        cause,
+        actions: super::capture::pane_actions(read, pane, status),
+        missing_dir: match held {
+            Some(Hold::MissingDir { dir }) => Some(dir.clone()),
+            _ => None,
+        },
+        failed_build: match held {
+            Some(Hold::PlanFailed { by, .. }) if cause == Cause::PlanFailed => *by,
+            _ => None,
+        },
+        wake_failed: match held {
+            Some(Hold::WakeFailed { failed } | Hold::PutBackRefused { failed }) => Some(*failed),
+            _ => None,
+        },
+        occupied: match held {
+            Some(Hold::Occupied { registry, dismissed: false }) => Some(*registry),
+            _ => None,
+        },
+        permit: row.and_then(|row| permit_of(&row.stage)),
+    })
+}
+
+pub(super) fn current_status(read: &Reading, pane: PaneId) -> Option<AgentLifecycle> {
+    status(read, pane, judge(read, pane, read.state.starts.rows.get(&pane)).cause)
 }
 
 /// Whether the pane's agent can be reached: what the lifecycle does to it
@@ -755,7 +765,8 @@ pub fn projection(state: &State) -> Option<StartProjection> {
 /// what holds its agent itself down — gone from the catalog, its folder
 /// gone, put down or suspended — then what its slot holds, then why it is
 /// not starting. None once it is gone.
-pub(super) fn status(state: &State, pane: PaneId, cause: Cause) -> Option<AgentLifecycle> {
+fn status(read: &Reading, pane: PaneId, cause: Cause) -> Option<AgentLifecycle> {
+    let state = read.state;
     if cause == Cause::Gone {
         return None;
     }
@@ -770,7 +781,7 @@ pub(super) fn status(state: &State, pane: PaneId, cause: Cause) -> Option<AgentL
     if state.sessions_down && waking() {
         return Some(AgentLifecycle::Unconfirmed);
     }
-    if let Some(held) = held_down(state, pane) {
+    if let Some(held) = held_down(read, pane) {
         // Explicit Fresh on an exit card releases only a finished slot.
         if held == Cause::Restarting && state.ops.values().filter_map(|op| op.teardown()).any(|op| {
             op.panes.contains(&pane) && op.restart_target.as_ref().is_some_and(|target| !matches!(target.slot, Slot::Live { .. }))
@@ -899,15 +910,16 @@ fn status_for(cause: Cause) -> Option<AgentLifecycle> {
 
 /// What the lifecycle is doing to the pane, its team or its workspace that
 /// holds any start of it, first cause first.
-fn held_down(state: &State, pane: PaneId) -> Option<Cause> {
+fn held_down(read: &Reading, pane: PaneId) -> Option<Cause> {
+    let state = read.state;
     let world = state.world.panes.get(&pane)?;
-    let workspace = workspace_phase(state, &world.workspace);
+    let workspace = read.workspace_phase(&world.workspace);
     match workspace {
         Some(WorkspacePhase::Archiving | WorkspacePhase::Archived) => return Some(Cause::Archived),
         Some(WorkspacePhase::Closing) => return Some(Cause::Leaving),
         Some(WorkspacePhase::Live | WorkspacePhase::Restoring) | None => {}
     }
-    match pane_phase(state, &pane) {
+    match read.pane_phase(&pane) {
         Some(PanePhase::Leaving) => return Some(Cause::Leaving),
         Some(PanePhase::Stopping) => return Some(Cause::Stopping),
         Some(PanePhase::Suspending) => return Some(Cause::Suspending),
@@ -918,7 +930,7 @@ fn held_down(state: &State, pane: PaneId) -> Option<Cause> {
     if workspace == Some(WorkspacePhase::Restoring) {
         return Some(Cause::Restoring);
     }
-    match team_phase(state, &world.team) {
+    match read.team_phase(&world.team) {
         Some(TeamPhase::Creating) => Some(Cause::Creating),
         Some(TeamPhase::Failed) => Some(Cause::ProvisionFailed),
         Some(TeamPhase::Leaving | TeamPhase::TearingDown | TeamPhase::Owed) => Some(Cause::Leaving),
@@ -936,7 +948,8 @@ fn held_down(state: &State, pane: PaneId) -> Option<Cause> {
 /// is another pane: its start begins anew. An exit taken up goes on as its
 /// launch's too: its registry asked, its slot let go of — see
 /// [`releasing`].
-fn launching(state: &State, pane: PaneId, row: &StartRow, fact: Option<&StartPane>) -> Option<Decision> {
+fn launching(read: &Reading, pane: PaneId, row: &StartRow, fact: Option<&StartPane>) -> Option<Decision> {
+    let state = read.state;
     let cause = fact.and_then(|fact| shown(state, pane, fact)).unwrap_or(Cause::Starting);
     let another = fact.is_some_and(|fact| row.target.as_ref().is_some_and(|target| target.workspace != fact.workspace || target.instance != fact.instance));
     match &row.stage {
@@ -952,7 +965,7 @@ fn launching(state: &State, pane: PaneId, row: &StartRow, fact: Option<&StartPan
             }
             // Nothing more is asked for a pane being taken down; if that is
             // undone, it goes on.
-            if let Some(held) = held_down(state, pane) {
+            if let Some(held) = held_down(read, pane) {
                 return Some(wait(held));
             }
             if row.step.is_some() {
@@ -980,13 +993,13 @@ fn launching(state: &State, pane: PaneId, row: &StartRow, fact: Option<&StartPan
                 if *handed {
                     !fact.is_some_and(|fact| owns_launch(state, pane, row, fact, launch, permit))
                 } else {
-                    !admissible(state, pane, row, fact, launch, permit)
+                    !admissible(read, pane, row, fact, launch, permit)
                 }
             });
-            Some(if lapsed { then(cause, NextStart::Move(Stage::Opening { launch: launch.clone(), permit: None, handed: *handed })) } else { wait(held_down(state, pane).unwrap_or(cause)) })
+            Some(if lapsed { then(cause, NextStart::Move(Stage::Opening { launch: launch.clone(), permit: None, handed: *handed })) } else { wait(held_down(read, pane).unwrap_or(cause)) })
         }
         // What the lifecycle does to it shows over its process.
-        Stage::Started { .. } => Some(wait(held_down(state, pane).unwrap_or(cause))),
+        Stage::Started { .. } => Some(wait(held_down(read, pane).unwrap_or(cause))),
         _ => None,
     }
 }
@@ -1122,13 +1135,14 @@ fn owns_launch(state: &State, pane: PaneId, row: &StartRow, fact: &StartPane, la
 /// brought up now: live, as its start named it, on screen or asked for,
 /// holding its plan, at the size its open was measured at, its slot free
 /// for it — and let in by `permit` where it runs now.
-fn admissible(state: &State, pane: PaneId, row: &StartRow, fact: Option<&StartPane>, launch: &Launch, permit: PermitId) -> bool {
+fn admissible(read: &Reading, pane: PaneId, row: &StartRow, fact: Option<&StartPane>, launch: &Launch, permit: PermitId) -> bool {
+    let state = read.state;
     let (Some(facts), Some(fact)) = (state.starts.facts.as_ref(), fact) else { return false };
     owns_launch(state, pane, row, fact, launch, permit)
         && free_for(&fact.slot, launch)
         && fact.size_epoch == launch.epoch
         && !inactive(facts, Some(row), fact)
-        && pane_phase(state, &pane) == Some(PanePhase::Live)
+        && read.pane_phase(&pane) == Some(PanePhase::Live)
 }
 
 /// A permit is held only for the launch it was taken for, at the size that
@@ -1187,9 +1201,9 @@ pub fn can_admit(state: &State, permit: PermitId, owner: &LaunchOwner) -> bool {
     }
     if *handed {
         return fact.is_some_and(|fact| owns_launch(state, pane, row, fact, launch, permit) && free_for(&fact.slot, launch))
-            && pane_phase(state, &pane) == Some(PanePhase::Live);
+            && Reading::live(state).pane_phase(&pane) == Some(PanePhase::Live);
     }
-    admissible(state, pane, row, fact, launch, permit)
+    admissible(&Reading::live(state), pane, row, fact, launch, permit)
 }
 
 /// The launch its start handed over was turned away at its door: it is let
@@ -1214,7 +1228,8 @@ pub fn admitted(state: &mut State, permit: PermitId, attempt: AttemptId) {
 
 /// The start of a pane free to go on, by how far it has come: what to find
 /// or make next for it.
-fn prepare(state: &State, pane: PaneId, row: Option<&StartRow>, fact: &StartPane, cwd: &Dir) -> Decision {
+fn prepare(read: &Reading, pane: PaneId, row: Option<&StartRow>, fact: &StartPane, cwd: &Dir) -> Decision {
+    let state = read.state;
     let debt = row.and_then(|row| row.debt);
     let restart = matches!(debt, Some(Debt::Restart { .. }));
     let chosen = chose(row);
@@ -1279,7 +1294,7 @@ fn prepare(state: &State, pane: PaneId, row: Option<&StartRow>, fact: &StartPane
         // be refused is not asked for.
         Stage::Sized { .. } => {
             let (owner, dir) = launch_target(pane, fact);
-            match launch::lease_refusal(state, &fact.workspace, Some(&owner), dir.as_ref()) {
+            match launch::lease_refusal(read, &fact.workspace, Some(&owner), dir.as_ref()) {
                 Some(_) => wait(Cause::Lease),
                 None => then(Cause::Ready, NextStart::Lease),
             }
@@ -1837,7 +1852,7 @@ pub fn step_answered(state: &mut State, id: OpId) {
     let cmd = sent.cmd.clone();
     let pane = *pane;
     let fact = state.starts.facts.as_ref().and_then(|facts| facts.panes.get(&pane)).cloned();
-    let held = held_down(state, pane).is_some();
+    let held = held_down(&Reading::live(state), pane).is_some();
     let taken = state.starts.facts.as_ref().map_or(0, |facts| facts.seq);
     let Some(row) = state.starts.rows.get_mut(&pane).filter(|row| row.step == Some(id)) else { return };
     let mut after = Registered::Kept;
@@ -2179,7 +2194,7 @@ pub fn rises_moved(state: &mut State, pane: PaneId) -> bool {
         let row = state.starts.rows.remove(&pane);
         withdraw(state, row);
     }
-    matches!(held_down(state, pane), None | Some(Cause::Suspended))
+    matches!(held_down(&Reading::live(state), pane), None | Some(Cause::Suspended))
 }
 
 /// A pane the start fresh `by` moved, asked up by that same ask: owed its
@@ -2345,7 +2360,7 @@ fn refusal_of(cause: Cause) -> Refusal {
 /// id is handed out that no work stands behind. What held the pane after a
 /// wake that failed holds it no more.
 pub(super) fn wake(state: &mut State, pane: PaneId) -> Result<OpId, Refusal> {
-    let Woken { row, decision, joined } = woken(state, pane)?;
+    let Woken { row, decision, joined } = woken(&Reading::live(state), pane, None)?;
     let op = match ask_step(state, pane, row.clone(), &decision) {
         Some(op) => op,
         None => {
@@ -2368,7 +2383,8 @@ pub(super) struct Woken {
 
 /// A finished launch owns a slot until both owners release that exact
 /// open. An explicit Start joins this new run while the old slot retires.
-fn start_again(state: &State, pane: PaneId, fact: &StartPane) -> Result<Woken, Refusal> {
+fn start_again(read: &Reading, pane: PaneId, fact: &StartPane) -> Result<Woken, Refusal> {
+    let state = read.state;
     let facts = state.starts.facts.as_ref().ok_or(Refusal::Busy)?;
     if !facts.context_ready || !facts.catalog_ready || launch::pane_busy(state, &launch_owner(pane, fact)) {
         return Err(Refusal::Busy);
@@ -2403,7 +2419,7 @@ fn start_again(state: &State, pane: PaneId, fact: &StartPane) -> Result<Woken, R
         Slot::Empty if known.is_some_and(|row| matches!(row.stage, Stage::Held { cause: Hold::OpenFailed | Hold::PlanFailed { .. } })) => Stage::Build { mode: next },
         _ => return Err(Refusal::Busy),
     };
-    let decision = judge(state, pane, Some(&row));
+    let decision = judge(read, pane, Some(&row));
     if !decision.next.sends() {
         return Err(refusal_of(decision.cause));
     }
@@ -2411,14 +2427,15 @@ fn start_again(state: &State, pane: PaneId, fact: &StartPane) -> Result<Woken, R
 }
 
 /// See [`wake`]: what it would do, or why it is refused.
-pub(super) fn woken(state: &State, pane: PaneId) -> Result<Woken, Refusal> {
+pub(super) fn woken(read: &Reading, pane: PaneId, known_status: Option<AgentLifecycle>) -> Result<Woken, Refusal> {
+    let state = read.state;
     let Some(fact) = state.starts.facts.as_ref().and_then(|facts| facts.panes.get(&pane)) else { return Err(Refusal::Busy) };
     if fact.idle == StartIdle::Ready {
-        if let Some(held) = held_down(state, pane) {
+        if let Some(held) = held_down(read, pane) {
             return Err(refusal_of(held));
         }
-        return match status(state, pane, decide(state, pane).cause) {
-            Some(AgentLifecycle::Exited | AgentLifecycle::FailedToStart) => start_again(state, pane, fact),
+        return match known_status.or_else(|| current_status(read, pane)) {
+            Some(AgentLifecycle::Exited | AgentLifecycle::FailedToStart) => start_again(read, pane, fact),
             _ => Err(Refusal::AlreadyUp),
         };
     }
@@ -2436,7 +2453,7 @@ pub(super) fn woken(state: &State, pane: PaneId) -> Result<Woken, Refusal> {
         row.stage = Stage::Check;
         row.target = None;
     }
-    let decision = judge(state, pane, Some(&row));
+    let decision = judge(read, pane, Some(&row));
     let joined = match (row.step, attempt) {
         (Some(step), _) => Some(step),
         (None, Some(run)) if written => Some(run.0),
@@ -2475,7 +2492,7 @@ pub fn retry_plan(state: &mut State, ask: AskId, pane: PaneId, run: RunId, faile
         return fx.answer(ask, Answer::refused(Refusal::NotFound));
     };
     let row = StartRow { stage, target: None, wait_seq: None, ..known.clone() };
-    let decision = judge(state, pane, Some(&row));
+    let decision = judge(&Reading::live(state), pane, Some(&row));
     match ask_step(state, pane, row, &decision) {
         Some(op) => fx.answer(ask, Answer::Accepted { op, minted: Minted::default() }),
         None => fx.answer(ask, Answer::refused(refusal_of(decision.cause))),

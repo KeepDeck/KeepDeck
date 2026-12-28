@@ -7,7 +7,7 @@
 //! revocation stands, and the attempt it makes is under the start boundary
 //! and under Close like any other.
 
-use super::snapshot::{self, PanePhase, TeamPhase};
+use super::snapshot::{PanePhase, Reading, TeamPhase};
 use super::{capture, create, Effect, Event, Fx, State, Timer, PERMIT_LIFE};
 use crate::domain::command::{Cmd, Pass};
 use crate::domain::dir::Dir;
@@ -123,33 +123,35 @@ fn refused(fx: &mut Fx, ask: AskId, refusal: Refusal) {
 /// them. Two things have no phase and are read otherwise: a folder, by the
 /// hold of the operation removing it; and a pane with no row yet, by the
 /// team its operation brings it in on.
-fn blocked(state: &State, workspace: &WorkspaceId, owner: Option<&LaunchOwner>, dir: Option<&Dir>) -> Option<Refusal> {
+fn blocked(read: &Reading, workspace: &WorkspaceId, owner: Option<&LaunchOwner>, dir: Option<&Dir>) -> Option<Refusal> {
+    let state = read.state;
     if !state.open() {
         return Some(Refusal::BarrierUp);
     }
     if owner.is_some() && state.sessions_down {
         return Some(Refusal::SessionsDown);
     }
-    if let Some(refusal) = capture::workspace_refusal(state, workspace) {
+    if let Some(refusal) = capture::workspace_refusal(read, workspace) {
         return Some(refusal);
     }
-    if dir.is_some_and(|dir| capture::folder_leaving(state, dir)) {
+    if dir.is_some_and(|dir| read.folder_leaving(dir)) {
         return Some(Refusal::TargetLeaving);
     }
     if matches!(owner, Some(LaunchOwner::Plugin { workspace: own, .. }) if own != workspace) {
         return Some(Refusal::NotFound);
     }
-    owner.and_then(LaunchOwner::pane).and_then(|pane| pane_blocked(state, &pane))
+    owner.and_then(LaunchOwner::pane).and_then(|pane| pane_blocked(read, &pane))
 }
 
 /// Why this pane may not start now, if it may not: it starts only on a team
 /// that stands, and only while no teardown is taking it down.
-fn pane_blocked(state: &State, pane: &PaneId) -> Option<Refusal> {
-    let Some(row) = state.world.panes.get(pane) else { return unseen_blocked(state, pane) };
-    if let Some(refusal) = team_blocked(state, &row.team) {
+fn pane_blocked(read: &Reading, pane: &PaneId) -> Option<Refusal> {
+    let state = read.state;
+    let Some(row) = state.world.panes.get(pane) else { return unseen_blocked(read, pane) };
+    if let Some(refusal) = team_blocked(read, &row.team) {
         return Some(refusal);
     }
-    match snapshot::pane_phase(state, pane)? {
+    match read.pane_phase(pane)? {
         // A suspended pane is at rest: no operation has it.
         PanePhase::Live | PanePhase::Suspended => None,
         PanePhase::Leaving | PanePhase::Restarting | PanePhase::Stopping | PanePhase::Suspending => Some(Refusal::TargetLeaving),
@@ -157,8 +159,8 @@ fn pane_blocked(state: &State, pane: &PaneId) -> Option<Refusal> {
 }
 
 /// Why a pane on `team` may not start: where the team stands.
-fn team_blocked(state: &State, team: &TeamId) -> Option<Refusal> {
-    match snapshot::team_phase(state, team) {
+fn team_blocked(read: &Reading, team: &TeamId) -> Option<Refusal> {
+    match read.team_phase(team) {
         Some(TeamPhase::Live) => None,
         // Its checkout is still being made: there is no folder to start in.
         Some(TeamPhase::Creating) => Some(Refusal::Busy),
@@ -174,7 +176,8 @@ fn team_blocked(state: &State, team: &TeamId) -> Option<Refusal> {
 /// two read the same. A team that same operation makes, not added yet,
 /// stands at once when it has no checkout to make, and is being made when
 /// it has one. A pane nothing brings in is forgotten, or not known.
-fn unseen_blocked(state: &State, pane: &PaneId) -> Option<Refusal> {
+fn unseen_blocked(read: &Reading, pane: &PaneId) -> Option<Refusal> {
+    let state = read.state;
     if state.forgotten.panes.contains(pane) {
         return Some(Refusal::TargetLeaving);
     }
@@ -182,7 +185,7 @@ fn unseen_blocked(state: &State, pane: &PaneId) -> Option<Refusal> {
         return Some(Refusal::NotFound);
     };
     if state.world.teams.contains_key(team) {
-        return team_blocked(state, team);
+        return team_blocked(read, team);
     }
     match creation {
         // Taken over by a Close, it adds no team. Only a Close of the
@@ -207,8 +210,9 @@ pub(super) fn pane_busy(state: &State, owner: &LaunchOwner) -> bool {
 /// Why a lease for this target would be refused now, if it would: where
 /// the target stands, and — for a launch — the one session its pane may
 /// have at a time.
-pub(super) fn lease_refusal(state: &State, workspace: &WorkspaceId, owner: Option<&LaunchOwner>, dir: Option<&Dir>) -> Option<Refusal> {
-    if let Some(refusal) = blocked(state, workspace, owner, dir) {
+pub(super) fn lease_refusal(read: &Reading, workspace: &WorkspaceId, owner: Option<&LaunchOwner>, dir: Option<&Dir>) -> Option<Refusal> {
+    let state = read.state;
+    if let Some(refusal) = blocked(read, workspace, owner, dir) {
         return Some(refusal);
     }
     owner.is_some_and(|owner| pane_busy(state, owner)).then_some(Refusal::Busy)
@@ -220,7 +224,7 @@ pub(super) fn try_lease(state: &mut State, lease: LeaseAsk) -> Result<PermitId, 
         LeaseAsk::Launch { workspace, owner, dir } => (workspace, Some(owner), dir),
         LeaseAsk::Arm { workspace, dir } => (workspace, None, Some(dir)),
     };
-    if let Some(refusal) = lease_refusal(state, &workspace, owner.as_ref(), dir.as_ref()) {
+    if let Some(refusal) = lease_refusal(&Reading::live(state), &workspace, owner.as_ref(), dir.as_ref()) {
         return Err(refusal);
     }
     let (n, next) = state.next.permit.next();
@@ -272,8 +276,8 @@ fn may_plant(state: &State, command: CommandId, workspace: &WorkspaceId, dir: &D
         && !fact.remote
         && fact.cwd.as_ref() == Some(dir)
         && plan.is_none_or(|plan| fact.plan == Some(plan))
-        && snapshot::pane_phase(state, &pane) == Some(PanePhase::Live)
-        && team_blocked(state, &fact.team).is_none()
+        && Reading::live(state).pane_phase(&pane) == Some(PanePhase::Live)
+        && team_blocked(&Reading::live(state), &fact.team).is_none()
 }
 
 /// Spend once. Neither an expired lease nor a late page release can let a
@@ -284,7 +288,7 @@ pub fn begin_arm(state: &mut State, ask: AskId, permit: PermitId, command: Comma
         return refused(fx, ask, Refusal::NotFound);
     }
     let given = state.permits.remove(&permit).expect("the planting permit");
-    if let Some(reason) = blocked(state, &workspace, None, Some(&dir)) {
+    if let Some(reason) = blocked(&Reading::live(state), &workspace, None, Some(&dir)) {
         return refused(fx, ask, reason);
     }
     if !may_plant(state, command, &workspace, &dir) {
@@ -324,7 +328,7 @@ pub fn admit(state: &mut State, ask: AskId, permit: PermitId, owner: LaunchOwner
     let refusal = if state.starts.facts.is_some() && owner.pane().is_some() && !super::start::can_admit(state, permit, &owner) {
         Some(Refusal::TargetLeaving)
     } else {
-        blocked(state, &workspace, Some(&owner), dir.as_ref()).or_else(|| pane_busy(state, &owner).then_some(Refusal::Busy))
+        blocked(&Reading::live(state), &workspace, Some(&owner), dir.as_ref()).or_else(|| pane_busy(state, &owner).then_some(Refusal::Busy))
     };
     if let Some(refusal) = refusal {
         super::start::turned_away(state, permit);

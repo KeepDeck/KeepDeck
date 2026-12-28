@@ -73,6 +73,10 @@ fn a_team_waits_for_an_unsettled_member_even_when_its_sibling_is_ready() {
         assert!(acts.resume.take.is_empty() && acts.suspend.take.is_empty(), "{case}: {acts:?}");
         assert_eq!(acts.suspend.skip, vec![MemberBlock::Team(TeamWait::Settling); 2], "{case}");
         assert_eq!(acts.resume.skip, vec![MemberBlock::Team(TeamWait::Settling); 2], "{case}");
+        // The unsettled sibling is absent from the request, but the
+        // command must still wait for it just as the offer did.
+        let answers = act(&mut sim, model::TeamAction::Resume, "ws-a#1", &[2]);
+        assert_eq!(answers[0].refusal, Some(Refusal::Busy), "{case}");
     }
 }
 
