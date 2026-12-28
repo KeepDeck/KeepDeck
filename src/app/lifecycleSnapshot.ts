@@ -112,7 +112,8 @@ export function createLifecycleSnapshot(deps: LifecycleSnapshotDeps): LifecycleS
   const sending = new Map<string, ReturnType<typeof setTimeout>>();
   let disposed = false;
 
-  const due = (name: string) => !disposed && held?.snapshot.commands.some((command) => nameOf(command.id) === name) === true;
+  const pending = new Set<string>();
+  const due = (name: string) => !disposed && pending.has(name);
 
   function send(id: CommandId, outcome: Outcome, waitMs: number): void {
     if (disposed) return;
@@ -172,6 +173,8 @@ export function createLifecycleSnapshot(deps: LifecycleSnapshotDeps): LifecycleS
     receive(versioned) {
       if (disposed || (held && versioned.version <= held.version)) return;
       held = versioned;
+      pending.clear();
+      for (const command of versioned.snapshot.commands) pending.add(nameOf(command.id));
       for (const [name, timer] of sending) {
         if (!due(name)) {
           clearTimeout(timer);
@@ -192,6 +195,7 @@ export function createLifecycleSnapshot(deps: LifecycleSnapshotDeps): LifecycleS
       disposed = true;
       for (const timer of sending.values()) clearTimeout(timer);
       sending.clear();
+      pending.clear();
     },
   };
 }
