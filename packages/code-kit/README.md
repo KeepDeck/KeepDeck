@@ -88,3 +88,43 @@ First separate reuse and cancellation from transport. Then introduce the
 validated range representation with the chosen parser behind the same client.
 Move Files and the Git views to indexed rows and migrate fenced code through
 the shared renderer. Remove old adapters when their last callers move.
+
+## Parser choice for the first adapter
+
+Use Lezer for TypeScript, TSX and Rust. Keep Shiki with Oniguruma for the
+other languages, including Markdown and JSON. This is the integration plan.
+The shipped worker still uses Shiki for all languages.
+
+The [isolated benchmark](../../benchmarks/highlight/README.md) on an M2 Pro
+with WKWebView 20621.3.11.11.3 measured the following times in milliseconds.
+Each cell lists cold startup through first output, a warm full pass and a
+one-character edit. Cold is one sample. Warm and edit are medians of five.
+All runs emit ranges for the entire source. Only Lezer reuses a parse tree.
+
+| Input | Lezer | Shiki (Oniguruma) | Prism | Highlight.js |
+| --- | --- | --- | --- | --- |
+| 3,000 TS lines | 67 / 29 / 6 | 409 / 254 / 252 | 70 / 34 / 32 | 91 / 59 / 56 |
+| VirtualList.tsx | 42 / 5 / 1 | 309 / 33 / 32 | 43 / 12 / 12 | 25 / 8 / 8 |
+| create.rs | 42 / 4 / 1 | 89 / 17 / 16 | 13 / 2 / 2 | 16 / 3 / 2 |
+
+Lezer kept the JSX comment and following expressions distinct despite an
+empty error node at line 367. Highlight.js missed the comment. Prism was
+fast on Rust but lost string styling on an unfinished raw string. Native
+Tree-sitter took 35 / 3 / 2 ms for warm TS, TSX and Rust respectively before
+IPC, and classified text in an unfinished block comment as a variable.
+Shiki's JavaScript engine took 1,008 ms on warm TS in this WebKit.
+
+The TS range buffers took 0–3 ms for a round trip including acknowledgement
+at roughly 1 ms clock resolution. Rendering 40 rows with a synthetic palette
+and forcing layout took 2–3 ms. Measure again with the real palette, combined
+bundle, cache and React view before drawing conclusions about frame rates.
+
+* Route once per document. Keep grammar aliases and existing theme semantics.
+  Bind incremental edits to a known prior snapshot. If it is unavailable,
+  parse from scratch. Bound retained trees separately from rendered ranges.
+* Keep the current size and line limits. The benchmark bypasses them.
+  Lezer overflowed the WebKit stack on JSON at depths 1,000 and 2,000.
+  Test deep nesting in each enabled grammar and verify the next file opens.
+* On unsupported input, failure or invalid ranges, show the original source
+  without colors. Avoid automatic retries through a second parser. Verify
+  offline loading and visual fidelity before enabling any new language.
