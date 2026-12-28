@@ -2645,12 +2645,14 @@ describe("TasksDialog", () => {
   it("does not draw the texts in view again as a comment is typed", async () => {
     const drawn = vi.spyOn(TASK_REFS, "keysIn");
     onTestFinished(() => drawn.mockRestore());
-    await shownSaying("The brief", "A comment");
+    const { comment } = await shownSaying("See `x` here", "A comment\n\n```\nlet y = 2;\n```");
     const before = drawn.mock.calls.length;
     expect(before).toBeGreaterThan(0);
     typeInto(present(document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Comment"]'), "the comment field"), "On it");
     await flush();
     expect(drawn.mock.calls.length).toBe(before);
+    await act(async () => present(comment.querySelector("button"), "the code copy button").click());
+    expect(writeText).toHaveBeenLastCalledWith("let y = 2;");
   });
 
   describe("where the open card stands in its thread", () => {

@@ -1074,6 +1074,7 @@ export function useBoardDialog(
       if (workspaceId === null) return;
       attempt(onTask(taskId, "artifact"), { kind: "artifact-not-opened" }, () => openArtifactAt(workspaceId, slug));
     },
+    copyCode: writeText,
     /** Put a task's key on the clipboard, to be named to an agent. */
     copyId: (taskId: string) => attempt(onTask(taskId, null), { kind: "id-not-copied" }, () => writeText(taskId)),
     /** Confirmed: copy a task as a fresh one and open the copy — in the

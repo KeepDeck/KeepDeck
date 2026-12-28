@@ -2239,7 +2239,7 @@ button.tasks__row-lock:hover {
   margin-bottom: 0;
 }
 
-.tasks__text :is(p, ul, ol, pre, table, blockquote) {
+.tasks__text :is(p, ul, ol, table, blockquote) {
   margin: 8px 0;
 }
 
@@ -2307,14 +2307,12 @@ button.tasks__row-lock:hover {
   font-size: var(--kd-font-small);
 }
 
-.tasks__text pre {
-  padding: 8px 10px;
-  overflow-x: auto;
-  border: 1px solid var(--kd-seam);
-  border-radius: var(--kd-radius-control);
+.tasks__glance-text pre {
+  overflow: hidden;
+  margin: 8px 0;
 }
 
-.tasks__text pre code {
+.tasks__glance-text pre code {
   padding: 0;
   background: none;
   white-space: pre;

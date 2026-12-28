@@ -128,6 +128,7 @@ interface TaskDetailProps {
   transferring: boolean;
   /** Put the task's key on the clipboard. */
   onCopyId(taskId: string): void;
+  onCopyCode(text: string): Promise<void>;
   /** Give the task a new title. */
   onRename(taskId: string, title: string): Promise<Written>;
   /** The activity's heading: shut ⇄ open. */
@@ -205,6 +206,7 @@ export function TaskDetail({
   onTransfer,
   transferring,
   onCopyId,
+  onCopyCode,
   onRename,
   onToggleActivity,
   onChooseLinks,
@@ -387,7 +389,7 @@ export function TaskDetail({
             <div className="tasks__detail-main">
               {view.loading !== null && <p className="tasks__muted">{view.loading}</p>}
               {view.bodyEmpty !== null && <p className="tasks__muted">{view.bodyEmpty}</p>}
-              {view.body !== null && <TaskText text={view.body} className="tasks__body" onOpenUrl={onOpenUrl} />}
+              {view.body !== null && <TaskText text={view.body} className="tasks__body" onOpenUrl={onOpenUrl} onCopyCode={onCopyCode} />}
             </div>
             {!roomy && fields}
           </div>
@@ -408,7 +410,7 @@ export function TaskDetail({
               <span className="tasks__comment-who">
                 <b>{row.comment.who}</b> · {row.comment.name} · <MomentText moment={row.comment.at} />
               </span>
-              <TaskText text={row.comment.body} className="tasks__comment-body" onOpenUrl={onOpenUrl} />
+              <TaskText text={row.comment.body} className="tasks__comment-body" onOpenUrl={onOpenUrl} onCopyCode={onCopyCode} />
             </div>
           </div>
         );
@@ -452,7 +454,7 @@ export function TaskDetail({
               ) : row.brief.was.trim() === "" ? (
                 <p className="tasks__muted">{TASK_DETAIL_WORDS.noEarlierBrief(row.brief.v)}</p>
               ) : (
-                <TaskText text={row.brief.was} className="" onOpenUrl={onOpenUrl} />
+                <TaskText text={row.brief.was} className="" onOpenUrl={onOpenUrl} onCopyCode={onCopyCode} />
               )}
             </div>
           </div>
