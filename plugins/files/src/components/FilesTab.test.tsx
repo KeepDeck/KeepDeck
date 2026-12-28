@@ -252,9 +252,9 @@ describe("FilesTab", () => {
     const wrapBtn = present(document.querySelector<HTMLButtonElement>(
       'button[aria-label="Toggle line wrapping"]',
     ), "the button[aria-label=\"Toggle line wrapping\"] element");
-    expect(document.querySelector(".files__code--wrap")).toBeNull();
+    expect(document.querySelector(".kd-code--wrap")).toBeNull();
     await act(async () => wrapBtn.click());
-    expect(document.querySelector(".files__code--wrap")).not.toBeNull();
+    expect(document.querySelector(".kd-code--wrap")).not.toBeNull();
   });
 
   it("closes the peek on a backdrop click", async () => {

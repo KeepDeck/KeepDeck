@@ -48,6 +48,8 @@ export interface PeekProps {
    * against the viewport its content sits in — the alternative is walking up
    * from a child and silently guessing this element's identity. */
   bodyRef?: Ref<HTMLDivElement>;
+  /** Let content bind its shortcuts to the header while its buttons have focus. */
+  headerRef?: Ref<HTMLDivElement>;
   onClose: () => void;
   /** The scrollable body content. */
   children: ReactNode;
@@ -72,6 +74,7 @@ export function Peek({
   aside,
   scrollKey,
   bodyRef: exposedBodyRef,
+  headerRef,
   onClose,
   children,
 }: PeekProps) {
@@ -144,7 +147,7 @@ export function Peek({
         // A click inside the panel must not fall through to the backdrop.
         onClick={(event) => event.stopPropagation()}
       >
-        <div className="peek__head">
+        <div className="peek__head" ref={headerRef}>
           <button
             type="button"
             className="peek__back"

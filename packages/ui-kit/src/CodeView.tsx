@@ -11,13 +11,15 @@ interface CodeViewProps {
   wrap: boolean;
   /** The containing panel is the only scroll box. */
   scrollRef: RefObject<HTMLElement | null>;
+  /** Buttons outside the scroll area that share its find and copy commands. */
+  controlsRef?: RefObject<HTMLElement | null>;
 }
 
 const offsetKey = (offset: number) => String(offset);
 
 /** Use source offsets as stable identities within one immutable file.
  * Changing the layout never restarts the highlighter. */
-export function CodeView({ text, lang, wrap, scrollRef }: CodeViewProps) {
+export function CodeView({ text, lang, wrap, scrollRef, controlsRef }: CodeViewProps) {
   const source = useMemo(() => sourceFile(text), [text]);
   const colors = useHighlight(text, lang);
   const rows = useRowWindow({
@@ -30,6 +32,7 @@ export function CodeView({ text, lang, wrap, scrollRef }: CodeViewProps) {
 
   const { findBar, selection, onMouseDown } = useCodeSelection({
     after: source,
+    controlsRef,
     scrollRef,
     firstLine: (side) => ({ side, line: rows.rowAt(scrollRef.current?.scrollTop ?? 0)?.index ?? 0 }),
     reveal: (_, line) => revealCodeLine(rows, scrollRef.current, line),

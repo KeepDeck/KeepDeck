@@ -6,6 +6,7 @@ import { noAutoCorrect } from "./inputProps";
 type Side = SourceSelection["side"];
 interface Options {
   scrollRef: RefObject<HTMLElement | null>;
+  controlsRef?: RefObject<HTMLElement | null>;
   after: SourceFile;
   before?: SourceFile;
   reveal: (side: Side, line: number) => void;
@@ -32,7 +33,7 @@ function position(cell: HTMLElement, x: number, y: number, source: SourceFile) {
 
 /** Keep coordinates in one immutable side of the file, never in the
  * recycled DOM. Only a pointer hit needs a browser caret measurement. */
-export function useCodeSelection({ scrollRef, after, before, reveal, firstLine, active = "after", onSide }: Options) {
+export function useCodeSelection({ scrollRef, controlsRef, after, before, reveal, firstLine, active = "after", onSide }: Options) {
   const [range, setRange] = useState<SourceSelection | null>(null);
   const [missed, setMissed] = useState(false);
   const [query, setQuery] = useState<string | null>(null);
@@ -105,13 +106,17 @@ export function useCodeSelection({ scrollRef, after, before, reveal, firstLine, 
   useLayoutEffect(() => {
     const panel = scrollRef.current;
     if (!panel) return;
+    const controls = controlsRef?.current;
+    function owns(event: Event) {
+      return event.target === panel || (event.currentTarget === controls && event.target instanceof HTMLButtonElement);
+    }
     function copy(event: ClipboardEvent) {
-      if (event.target !== panel || !event.clipboardData || !selection || selection.anchor === selection.focus) return;
+      if (!owns(event) || !event.clipboardData || !selection || selection.anchor === selection.focus) return;
       event.clipboardData.setData("text/plain", selectedText(selection));
       event.preventDefault();
     }
     function keyDown(event: KeyboardEvent) {
-      if (!panel || event.target !== panel || event.isComposing) return;
+      if (!panel || !owns(event) || event.isComposing) return;
       if (event.altKey || (event.metaKey && event.ctrlKey)) return;
       const command = event.metaKey || event.ctrlKey;
       const key = event.code || "Key" + event.key.toUpperCase();
@@ -126,7 +131,7 @@ export function useCodeSelection({ scrollRef, after, before, reveal, firstLine, 
       } else if (event.key === "Escape" && query !== null) {
         event.stopPropagation();
         closeFind();
-      } else if (event.shiftKey || selection) {
+      } else if (event.target === panel && (event.shiftKey || selection)) {
         const start = selection ? null : firstLine(side);
         if (!selection && !start) return;
         const revision = start?.side ?? side;
@@ -148,9 +153,13 @@ export function useCodeSelection({ scrollRef, after, before, reveal, firstLine, 
     }
     panel.addEventListener("copy", copy);
     panel.addEventListener("keydown", keyDown);
+    controls?.addEventListener("copy", copy);
+    controls?.addEventListener("keydown", keyDown);
     return () => {
       panel.removeEventListener("copy", copy);
       panel.removeEventListener("keydown", keyDown);
+      controls?.removeEventListener("copy", copy);
+      controls?.removeEventListener("keydown", keyDown);
     };
   });
 
@@ -219,14 +228,19 @@ export function useCodeSelection({ scrollRef, after, before, reveal, firstLine, 
 
   const findBar = query !== null && (
     <div className="kd-code__find">
-      <div>
+      <div onKeyDown={(event) => {
+        if (event.key !== "Escape") return;
+        event.stopPropagation();
+        if (event.nativeEvent.isComposing) return;
+        event.preventDefault();
+        closeFind();
+      }}>
         <input ref={findInput} aria-label="Find in file" placeholder="Find in file" {...noAutoCorrect}
           value={query} onChange={(event) => find(event.target.value, false, true)}
           onKeyDown={(event) => {
             if (event.nativeEvent.isComposing) return;
-            if (event.key === "Enter") find(query, event.shiftKey);
-            else if (event.key === "Escape") closeFind();
-            else return;
+            if (event.key !== "Enter") return;
+            find(query, event.shiftKey);
             event.stopPropagation();
             event.preventDefault();
           }} />

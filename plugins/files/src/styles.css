@@ -136,52 +136,6 @@
 /* The preview's shell (backdrop, header, body) is the shared .peek
    (peek.css / ui-kit Peek); below is only what fills it. */
 
-.files__code {
-  width: max-content;
-  min-width: 100%;
-  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  font-size: var(--kd-font-small);
-  line-height: 1.5;
-  padding: 8px 0;
-}
-
-.files__coderow {
-  display: flex;
-}
-
-.files__lineno {
-  position: sticky;
-  left: 0;
-  z-index: 1;
-  flex: none;
-  width: 48px;
-  padding-right: 12px;
-  text-align: right;
-  color: var(--kd-text-3);
-  background-color: var(--kd-tile);
-  /* Kept out of a copied selection by .kd-inert on the element
-     (FileViewer.tsx), so a pasted file body carries no line numbers. */
-}
-
-.files__linetext {
-  flex: 1 1 auto;
-  color: var(--kd-text-2);
-  white-space: pre;
-  padding-right: 16px;
-}
-
-/* Wrapped mode: lines fold to the panel width instead of scrolling sideways. */
-.files__code--wrap {
-  width: auto;
-}
-
-.files__code--wrap .files__linetext {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-
-
 .files__binary {
   display: flex;
   flex-direction: column;

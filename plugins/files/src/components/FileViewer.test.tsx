@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtualGeometry.test-support";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -36,10 +37,10 @@ function makeCtx(files: Record<string, FsFile>): FilesPorts {
 }
 
 const rowTexts = () =>
-  [...document.querySelectorAll(".files__linetext")].map((n) => n.textContent);
+  [...document.querySelectorAll(".kd-code__text")].map((n) => n.textContent);
 
 const styledSpans = () =>
-  document.querySelectorAll(".files__linetext span[style]");
+  document.querySelectorAll(".kd-code__text span[style]");
 
 /** Flush React until `ready`. A colored row is the token worker's microtask,
  * the client's promise, the hook's state and one render — a few flushes,
@@ -63,16 +64,21 @@ describe("FileViewer", () => {
 
   const mount = async (path: string, files: Record<string, FsFile>) => {
     setRuntime(makeCtx(files));
+    const onClose = vi.fn();
     await act(async () => {
       root.render(
-        createElement(FileViewer, { path, root: "/repo", onClose: vi.fn() }),
+        createElement(FileViewer, { path, root: "/repo", onClose }),
       );
     });
     // Flush the readFile kicked off on mount.
     await act(async () => {});
+    return onClose;
   };
 
+  let restore: () => void;
   beforeEach(() => {
+    installResizeObserver();
+    restore = pinListViewport("peek__body", 400, 800, 20);
     asked = installTokenWorker();
     askedBefore = asked.length;
     document.body.innerHTML = "";
@@ -81,6 +87,7 @@ describe("FileViewer", () => {
   });
   afterEach(() => {
     act(() => root.unmount());
+    restore();
     setRuntime(null);
   });
 
@@ -97,12 +104,12 @@ describe("FileViewer", () => {
     );
     // The gutter opts OUT of the peek's selection island, or a copied file
     // body arrives with line numbers welded into it.
-    for (const cell of document.querySelectorAll(".files__lineno")) {
+    for (const cell of document.querySelectorAll(".kd-code__number")) {
       expect(cell.classList.contains("kd-inert")).toBe(true);
     }
     // And the runs it was handed render as runs, each in its own color —
     // which runs a grammar would draw is code-kit's to test.
-    const firstRow = present(document.querySelector(".files__coderow"), "the .files__coderow element");
+    const firstRow = present(document.querySelector(".kd-code__row"), "the .kd-code__row element");
     const colors = new Set(
       [...firstRow.querySelectorAll<HTMLElement>("span[style]")].map(
         (span) => span.style.color,
@@ -145,7 +152,7 @@ describe("FileViewer", () => {
     // Rendered: a real heading element, no line-numbered rows, no wrap toggle
     // (nothing to wrap in a document).
     expect(document.querySelector(".files__md h1")?.textContent).toBe("Title");
-    expect(document.querySelector(".files__code")).toBeNull();
+    expect(document.querySelector(".kd-code")).toBeNull();
     expect(
       document.querySelector('button[aria-label="Toggle line wrapping"]'),
     ).toBeNull();
@@ -161,6 +168,29 @@ describe("FileViewer", () => {
 
     await act(async () => present(toggleButton(), "the toggleButton").click());
     expect(document.querySelector(".files__md h1")?.textContent).toBe("Title");
+  });
+
+  it("routes find from the focused source toggle and closes only find from its buttons", async () => {
+    const path = "/repo/README.md";
+    const close = await mount(path, { [path]: fsFile(path, MD_TEXT) });
+    const source = present(toggleButton(), "source toggle");
+    source.focus();
+    await act(async () => source.click());
+    const key = (key: string, metaKey = false) => act(async () => {
+      document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key, metaKey, bubbles: true }));
+    });
+    expect(document.activeElement).toBe(source);
+    await key("f", true);
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("Find in file");
+    const next = present(host.querySelector<HTMLButtonElement>('[aria-label="Next match"]'), "next");
+    next.focus();
+    await act(async () => next.click());
+    await key("Escape");
+    expect(close).not.toHaveBeenCalled();
+    expect(host.querySelector(".kd-code__find")).toBeNull();
+    expect(document.activeElement).toBe(host.querySelector(".peek__body"));
+    await key("Escape");
+    expect(close).toHaveBeenCalledTimes(1);
   });
 
   it("colors fenced code inside the rendered document", async () => {
@@ -248,7 +278,7 @@ describe("FileViewer", () => {
     // A document and its source share a path but not a single line, and the
     // rendered view is the shorter of the two — carrying the offset over
     // would have clamped it away and lost the place in both.
-    expect(host.querySelector(".files__code")).not.toBeNull();
+    expect(host.querySelector(".kd-code")).not.toBeNull();
     expect(host.querySelector(".peek__body")).toBe(body);
     expect(body.scrollTop).toBe(0);
   });
@@ -258,34 +288,48 @@ describe("FileViewer", () => {
     const text = Array.from({ length: 40 }, (_, i) => `line ${i}`).join("\n");
     await mount(path, { [path]: fsFile(path, text) });
     const body = present(host.querySelector<HTMLElement>(".peek__body"), "the .peek__body element");
-    const code = present(host.querySelector<HTMLElement>(".files__code"), "the .files__code element");
-
-    // happy-dom lays nothing out, so stand in for a layout: the viewport
-    // starts at 100 and rows are 20 tall, which puts row 5 as the first one
-    // still (partly) on screen.
-    vi.spyOn(body, "getBoundingClientRect").mockReturnValue(
-      new DOMRect(0, 100, 0, 0),
-    );
-    const rows = [...code.children];
-    rows.forEach((row, i) =>
-      vi.spyOn(row, "getBoundingClientRect").mockReturnValue(
-        new DOMRect(0, 0, 0, i * 20 + 20),
-      ),
-    );
-    const held = rows.map((row) =>
-      vi.spyOn(row, "scrollIntoView").mockImplementation(() => {}),
-    );
-    body.scrollTop = 100;
-
+    act(() => {
+      body.scrollTop = 100;
+      body.dispatchEvent(new Event("scroll"));
+    });
     await act(async () =>
-      present(host.querySelector<HTMLElement>('[aria-label="Toggle line wrapping"]'), "the [aria-label=\"Toggle line wrapping\"] element").click(),
+      present(host.querySelector<HTMLElement>('[aria-label="Toggle line wrapping"]'), "wrap").click(),
     );
-
-    // Exactly the line they were reading is put back at the top. Wrapping
-    // re-lays-out the same lines, so it is NOT a different thing to read —
-    // the peek must not have reset anything.
-    expect(held.filter((row) => row.mock.calls.length)).toHaveLength(1);
-    expect(held[5]).toHaveBeenCalledWith({ block: "start" });
+    expect(host.querySelector(".kd-code--wrap [data-line='5']")?.textContent).toBe("line 5");
     expect(body.scrollTop).toBe(100);
+  });
+
+  it("copies the original file from the focused peek even after scrolling and rewrapping", async () => {
+    const path = "/repo/source";
+    const text = "\talpha 🧭\r\n".repeat(200) + "last";
+    await mount(path, { [path]: fsFile(path, text) });
+    const body = present(host.querySelector<HTMLElement>(".peek__body"), "preview");
+    expect(document.activeElement).toBe(body);
+    act(() => {
+      body.dispatchEvent(new KeyboardEvent("keydown", { key: "ф", code: "KeyA", metaKey: true, bubbles: true }));
+      body.scrollTop = 1000;
+      body.dispatchEvent(new Event("scroll"));
+    });
+    const wrap = present(host.querySelector<HTMLElement>('[aria-label="Toggle line wrapping"]'), "wrap");
+    wrap.focus();
+    await act(async () => wrap.click());
+    expect(document.activeElement).toBe(wrap);
+    expect(host.querySelector('[data-index="0"]')).toBeNull();
+    const clipboardData = new DataTransfer();
+    document.activeElement?.dispatchEvent(new ClipboardEvent("copy", { bubbles: true, cancelable: true, clipboardData }));
+    expect(clipboardData.getData("text/plain")).toBe(text);
+  });
+
+  it("keeps truncation visible and never mounts text for a binary file", async () => {
+    const path = "/repo/large";
+    await mount(path, { [path]: { ...fsFile(path, "line\n".repeat(60_000)), truncated: true } });
+    expect(rowTexts().length).toBeGreaterThan(0);
+    expect(rowTexts().length).toBeLessThan(40);
+    expect(host.textContent).toContain("Preview truncated");
+    const binary = "/repo/data.bin";
+    await mount(binary, { [binary]: { ...fsFile(binary, ""), isBinary: true, text: null } });
+    expect(host.textContent).toContain("Binary file");
+    expect(host.querySelector(".kd-code")).toBeNull();
+    expect(host.textContent).not.toContain("Preview truncated");
   });
 });
