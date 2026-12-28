@@ -91,7 +91,10 @@ These are targets, not measurements.
 Lezer handles TypeScript, TSX and Rust. The worker keeps one previous tree
 per grammar. It verifies an unchanged prefix and suffix of whole lines for
 incremental parsing. Shiki with Oniguruma handles the other languages,
-including Markdown and JSON. The app ships the identical MIT notice for
+including Markdown and JSON. Before loading Shiki for JSON or JSONC, the
+worker counts open arrays and objects, ignoring strings and comments.
+Beyond 128 levels it returns plain text so the next file can proceed.
+The app ships the identical MIT notice for
 @lezer/common, highlight, javascript, lr and rust as `licenses/Lezer-MIT.txt`.
 
 The [isolated benchmark](../../benchmarks/highlight/README.md) on an M2 Pro

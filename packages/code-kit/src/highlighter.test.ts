@@ -73,6 +73,20 @@ describe("the highlight client", () => {
     expect((await second)?.line(0)).toEqual([{ text: "b", color: "#fff" }]);
   });
 
+  it("advances the same worker's queue when deeply nested JSON stays plain", async () => {
+    const { requestDocument } = await load();
+    const { serve } = await import("./serve");
+    const deep = requestDocument("[\n".repeat(2000) + "0" + "\n]".repeat(2000), "json");
+    const next = requestDocument("true", "json");
+    const worker = only();
+    expect(worker.posted).toHaveLength(1);
+    serve(worker.posted[0], (reply) => worker.reply(reply));
+    await expect(deep).resolves.toBeNull();
+    expect(worker.posted).toHaveLength(2);
+    serve(worker.posted[1], (reply) => worker.reply(reply));
+    expect((await next)?.line(0)[0]).toMatchObject({ text: "true", color: expect.any(String) });
+  });
+
   it("drops a malformed payload without stalling the next request", async () => {
     const { requestDocument } = await load();
     const request = requestDocument("a", "typescript");

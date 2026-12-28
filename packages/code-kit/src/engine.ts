@@ -31,6 +31,7 @@ import { createOnigurumaEngine } from "@shikijs/engine-oniguruma";
 import getWasmInstance from "@shikijs/engine-oniguruma/wasm-inlined";
 import themeOneDarkPro from "@shikijs/themes/one-dark-pro";
 import { GRAMMARS } from "./grammars";
+import { exceedsJsonDepth } from "./jsonDepth";
 import { lezerFor } from "./lezer";
 import { packThemed, type PackedLines } from "./packed";
 
@@ -58,15 +59,14 @@ function getHighlighter(): Promise<HighlighterCore> {
  * Tokenize `text` into packed ranges in the original UTF-16 source
  * (see packed.ts for the alignment guarantees). `lang` may be a canonical id
  * (what `langFor` emits) or any grammar alias — "bash", "ts", "py" — which is
- * what a Markdown fence names. Returns null for a language the kit didn't
- * load — the caller renders plain, exactly as if `langFor` had said null in
- * the first place. Engine failures reject; the caller decides how loudly to
- * fall back.
+ * what a Markdown fence names. Unsupported languages and excessively nested
+ * JSON return null for plain display. Engine failures reject.
  */
 export async function tokenize(
   text: string,
   lang: string,
 ): Promise<PackedLines | null> {
+  if ((lang === "json" || lang === "jsonc") && exceedsJsonDepth(text)) return null;
   const lezer = lezerFor(lang);
   if (lezer) return lezer(text);
   const highlighter = await getHighlighter();

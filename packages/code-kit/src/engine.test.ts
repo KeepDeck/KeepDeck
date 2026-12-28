@@ -49,6 +49,29 @@ describe("the engine's tokenize", () => {
     expect(await tokenize("whatever", "brainfuck")).toBeNull();
   });
 
+  it.each(["json", "jsonc"])("leaves deep %s plain and colors the following file", async (lang) => {
+    // Every line fits the line limit even at depth 2,000.
+    const deep = "[\n".repeat(2000) + "0" + "\n]".repeat(2000);
+    expect(await tokenize(deep, lang)).toBeNull();
+    const [next] = await highlighted('{"ok":true}', lang);
+    expect(next.find((run) => run.text === "true")?.color).toBeDefined();
+  });
+
+  it("counts open containers across lines and ignores escaped strings and JSONC comments", async () => {
+    const brackets = "[{".repeat(100);
+    const value = JSON.stringify('a"//\\' + brackets + "/*\\");
+    const prefix = '/* "\n' + brackets + ' */\r\n// "' + brackets + "\r\n";
+    const nested = '{"a":['.repeat(64) + value + "]}".repeat(64);
+    expect(await tokenize(prefix + nested, "jsonc")).not.toBeNull();
+    expect(await tokenize(prefix + "[" + nested + "]", "jsonc")).toBeNull();
+    expect(await tokenize("[" + "[],".repeat(300) + "0]", "json")).not.toBeNull();
+    expect(await tokenize("[}".repeat(129), "json")).toBeNull();
+  });
+
+  it("keeps the depth guard specific to JSON grammars", async () => {
+    expect(await tokenize("# " + "[".repeat(200), "py")).not.toBeNull();
+  });
+
   it("accepts grammar aliases — what a Markdown fence names", async () => {
     // "bash" aliases shellscript, "ts" aliases typescript; fences say these.
     expect(await tokenize("echo hi", "bash")).not.toBeNull();
