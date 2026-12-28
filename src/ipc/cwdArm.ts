@@ -37,15 +37,7 @@ export interface CwdArmRequest {
  * like and would hide a dead backend. */
 export async function cwdArm(request: CwdArmRequest, permit: PermitId, command: CommandId): Promise<CwdArmReport> {
   try {
-    return await invoke<CwdArmReport>("cwd_arm", {
-      permit,
-      command,
-      pluginId: request.pluginId,
-      wsId: request.workspaceId,
-      cwd: request.cwd,
-      arms: request.arms,
-      skillsDir: request.skillsDir,
-    });
+    return await invoke<CwdArmReport>("cwd_arm", { permit, command, request });
   } catch (e) {
     const reason = errorMessage(e);
     log.warn("web:arming", `arming ${request.cwd} failed: ${reason}`);

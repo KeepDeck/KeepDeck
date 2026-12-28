@@ -128,20 +128,27 @@ pub struct CwdArmReport {
     pub refused: Vec<ArmRefusal>,
 }
 
-/// Arm `cwd` with exactly `arms` for `plugin`, on behalf of workspace `ws`.
+/// One plugin's complete set for one directory, as sent by the page.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CwdArmRequest {
+    plugin_id: String,
+    workspace_id: String,
+    cwd: String,
+    arms: Vec<CwdArm>,
+    skills_dir: Option<String>,
+}
+
 /// A link may point into the plugin's own workspace directory or the plan's
-/// `skills_dir`.
+/// `skills_dir`. The lifecycle grants admission separately for each command.
 #[tauri::command]
 pub async fn cwd_arm(
     lifecycle: tauri::State<'_, Lifecycle>,
     permit: PermitId,
     command: CommandId,
-    plugin_id: String,
-    ws_id: String,
-    cwd: String,
-    arms: Vec<CwdArm>,
-    skills_dir: Option<String>,
+    request: CwdArmRequest,
 ) -> Result<CwdArmReport, String> {
+    let CwdArmRequest { plugin_id, workspace_id: ws_id, cwd, arms, skills_dir } = request;
     if !crate::plugin_workspaces::is_plugin_id(&plugin_id) {
         return Err(format!("unsafe plugin id: {plugin_id:?}"));
     }

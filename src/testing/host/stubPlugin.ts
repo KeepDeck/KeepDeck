@@ -19,6 +19,7 @@ import {
   walkSession,
   type AccountUsage,
   type AgentHistory,
+  type AgentHooks,
   type PluginContext,
   type SessionDialect,
   type SessionFiles,
@@ -70,6 +71,7 @@ export type StubPlan =
 export interface StubAgentControl {
   /** Exercise a shipped CLI's reporter dialect using just the test PTY. */
   hookStatus?: AgentStatus;
+  armPlan?: AgentHooks["arm.plan"];
   roleCoverage?: SpawnPlanOutput["roleCoverage"];
   shared?: SharedClientPlan;
   /** Every plan asked of the stub plugin's hooks, in order. */
@@ -495,6 +497,7 @@ export function stubPlugin(control: StubAgentControl): PluginInstall {
         ...(control.covers && { companion: { covers: ["status-records"] } }),
         ...(!control.voiceless && { status: control.hookStatus ?? status }),
         hooks: {
+          ...(control.armPlan && { "arm.plan": control.armPlan }),
           get "service.connect"() {
             const shared = control.shared;
             return shared && (async () => shared);

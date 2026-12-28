@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { mkdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { callsOf, commandsHeard, useHost } from "../../testing/host/host";
@@ -35,6 +35,18 @@ describe("how an agent comes up, on the host", () => {
     const paneId = await d.addAgent({ role: "lead", team });
     return { ws, team, paneId, folder, session: await d.upAndBound(paneId) };
   }
+
+  it("plants the plugin's requested file in the team's folder under the arm lease", async () => {
+    const path = ".stub/config";
+    const d = await open({
+      armPlan(_input, output) {
+        output.cwd.push({ kind: "file", path, content: "ready" });
+      },
+    });
+    const { folder } = await inFolder(d);
+    expect(readFileSync(join(folder, path), "utf8")).toBe("ready");
+    expect(existsSync(join(host().work, path))).toBe(false);
+  });
 
   /** One agent up and bound, and the app quit and launched again. */
   const restoredOne = (meanwhile?: (made: { paneId: string }) => void) =>
