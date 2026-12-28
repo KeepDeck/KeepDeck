@@ -33,9 +33,10 @@ const data = (text) => [`data ${Buffer.byteLength(text)}`, text];
  * @typedef {{ files?: Record<string, string>, links?: Record<string, string>, remove?: string[] }} GitChange
  * @typedef {GitChange & { subject: string, merge?: boolean, nested?: boolean, at?: number }} GitStep
  * @param {GitStep[]} history
+ * @param {{parent: string, env: NodeJS.ProcessEnv}} [sandbox]
  * @returns {string} the repository's directory
  */
-export function gitRepo(history) {
+export function gitRepo(history, sandbox) {
   /** @type {string[]} */
   const stream = [];
   let mark = 0;
@@ -78,8 +79,8 @@ export function gitRepo(history) {
     main = commit("refs/heads/main", subject, change, at, main, side);
   }
 
-  const dir = mkdtempSync(join(tmpdir(), "kd-git-"));
+  const dir = mkdtempSync(join(sandbox?.parent ?? tmpdir(), "kd-git-"));
   const build = "git init -q -b main --template= && git fast-import --quiet && git checkout -qf main";
-  execFileSync("/bin/sh", ["-c", build], { cwd: dir, env: TOOLS_ENV, input: `${stream.join("\n")}\n` });
+  execFileSync("/bin/sh", ["-c", build], { cwd: dir, env: sandbox?.env ?? TOOLS_ENV, input: `${stream.join("\n")}\n` });
   return dir;
 }

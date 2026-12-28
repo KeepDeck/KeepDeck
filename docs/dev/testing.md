@@ -60,6 +60,23 @@ The app ships for macOS; its tests run on Linux.
 
 Whoever asks for a test names the mistake it would catch and why nothing catches it now. A test that does not earn its place is a finding too: delete it, fold it into an existing one, or move it down a layer.
 
+## Git client scenarios
+
+Use `gitClientFixture()` from `scripts/gitClient.test-support.mjs` with a Git
+build that supports SHA-256 repositories. Pass a smaller positive commit count
+for routine tests. The default builds 10,000 first-parent commits with merges.
+
+The fixture creates a temporary home, a bare local remote and two clones.
+`work` is one commit ahead and one behind with staged and unstaged edits to
+the same file. `peer` made the incoming commit. Linked worktrees `conflict`
+and `detached` share refs with `work`. The first has an unfinished merge
+in both search files. `empty` and `sha256` are independent repositories.
+
+Pass `fixture.env` as the entire environment of any child under test.
+`fixture.git(cwd, ...args)` trims trailing whitespace. Read stdout as a
+buffer for exact file bytes. Always call `fixture.cleanup()` in `finally`
+after child processes have exited. It removes the whole temporary tree.
+
 ## Running tests
 
 Run the files your change touches, by path, one heavy command at a time:
