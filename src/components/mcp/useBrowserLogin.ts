@@ -90,8 +90,15 @@ export function useBrowserLogin(form: McpForm, workspace: string | null, savedNa
     return () => { live = false; window.removeEventListener("focus", refresh); };
   }, [login, workspace, url, id]);
 
-  const cancel = () => {
+  const endReview = () => {
+    // Extra permissions belong to this request. A pre-login choice survives
+    // cancellation so the next attempt can use the same permissions.
+    if (account?.extra.length) select(null);
     setReview(null);
+  };
+
+  const cancel = () => {
+    endReview();
     setPending(false);
     const attempt = current.current;
     current.current = null;
@@ -125,10 +132,13 @@ export function useBrowserLogin(form: McpForm, workspace: string | null, savedNa
         onField("oauthUrl", url);
       } else {
         setError(problems[result.kind]);
-        setReview(null);
+        endReview();
       }
     } catch {
-      if (current.current === attempt) setError(problems.unavailable);
+      if (current.current === attempt) {
+        setError(problems.unavailable);
+        endReview();
+      }
     } finally {
       if (current.current === attempt) {
         current.current = null;

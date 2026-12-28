@@ -434,6 +434,10 @@ describe("McpDialog", () => {
     expect(input("mcp-name").value).toBe("");
     act(() => present(row("remote"), "server").click());
     await chooseRead();
+    mcp.login.run.mockImplementationOnce(() => new Promise(() => {}));
+    await click("Sign in…");
+    await click("Cancel");
+    expect(button("1 permission requested")).toBeDefined();
     const account = { kind: "account" as const, id: "read-only", granted: ["read"], extra: [], expired: false };
     mcp.login.run.mockResolvedValueOnce(account);
     mcp.login.status.mockResolvedValue(account);
@@ -444,6 +448,40 @@ describe("McpDialog", () => {
     expect(lib.save.mock.calls[0]?.[1].body).toMatchObject({ oauth: "read-only" });
     expect(button("Discard changes")).toBeUndefined();
   });
+
+  it.each(["Show permissions", "2 permissions requested"])(
+    "releases the additional permission selection after opening %s and cancelling review",
+    async (link) => {
+      lib.servers = [landed({ kind: "global" }, { name: "remote", body: {
+        transport: "http", url: "https://example.test", headers: {}, oauth: "original-id",
+      } })];
+      mcp.login.status.mockResolvedValue({
+        kind: "account", id: "original-id", granted: ["read"], extra: ["write"], expired: false,
+      });
+      const required = ["read", "write"];
+      mcp.login.run.mockResolvedValue({
+        kind: "review", available: [...required, "list"], required, requested: required,
+      });
+      render();
+      await act(async () => present(row("remote"), "server").click());
+      await click("Review access");
+      await click(link);
+      if (link === "2 permissions requested") {
+        act(() => present(document.querySelector<HTMLButtonElement>('[aria-label="Add list"]'), "add").click());
+      }
+      await click("Done");
+      await click("Cancel");
+      expect(button("1 permission")).toBeDefined();
+      expect(button("Discard changes")).toBeUndefined();
+      act(() => input("mcp-share-connection").click());
+      expect(present(button("Save"), "save").disabled).toBe(false);
+      if (link === "Show permissions") await saveByKeyboard();
+      else await click("Save");
+      expect(lib.save.mock.calls[0]?.[1].body).toMatchObject({ oauth: "original-id", shareConnection: true });
+      await click("Review access");
+      expect(mcp.login.run.mock.lastCall?.[0]).toMatchObject({ selection: null, confirmed: null });
+    },
+  );
 
   it.each(["pending", "review"])("blocks keyboard save while additional access is in %s", async (phase) => {
     lib.servers = [landed({ kind: "global" }, { name: "remote", body: {
