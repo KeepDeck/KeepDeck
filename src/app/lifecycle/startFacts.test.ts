@@ -61,8 +61,12 @@ function rig() {
   const store = createDeckStore(deckState({ workspaces: [teamedWorkspace("ws-1", ["pane-1", "pane-2"])], activeId: "ws-1" }));
   const actions = createDeckActions(store);
   let changed = () => {};
+  let resize = () => {};
+  let processChanged = (_id: string) => {};
   const world = {
     changed: () => changed(),
+    resize: () => resize(),
+    process: (id: string) => processChanged(id),
     catalogReady: true,
     contextReady: true,
     agents: new Map([["claude", { supportsResume: true }]]),
@@ -82,9 +86,11 @@ function rig() {
     planOf: (id) => world.plans.get(id) ?? null,
     slot: (id) => world.slots.get(id) ?? { kind: "none" },
     opened: (id) => world.opens.get(id) ?? null,
-    subscribe(listener) {
+    subscribe(listener, process, deck, resized) {
+      resize = resized;
       changed = listener;
-      return store.subscribe(listener);
+      processChanged = process;
+      return store.subscribe(deck);
     },
   };
   const facts = createStartFacts(sources);
@@ -137,6 +143,49 @@ describe("the page's start facts", () => {
     const next = facts.current();
     expect(next.seq).toBe(2);
     expect(next.panes["pane-1"]).toMatchObject({ available: false, supportsResume: false, plan: PLAN, slot: { kind: "starting", open: OPEN } });
+  });
+
+  it("skips measurement on pane selection and catalog updates", () => {
+    const { actions, facts, sources, world } = rig();
+    const sent = facts.current();
+    vi.mocked(sources.sizeKey).mockClear();
+    actions.selectPane("ws-1", "pane-1");
+    expect(facts.current().deckRev).toBeGreaterThan(sent.deckRev);
+    world.agents.clear();
+    world.changed();
+    expect(facts.pane("pane-1")?.available).toBe(false);
+    expect(sources.sizeKey).not.toHaveBeenCalled();
+  });
+
+  it("publishes changed rows after an interrupted measurement", () => {
+    const { facts, sources, world } = rig();
+    const sent = facts.current();
+    world.sizes.set("pane-1", "changed");
+    vi.mocked(sources.sizeKey).mockReturnValueOnce("changed").mockImplementationOnce(() => { throw new Error("interrupted"); });
+    world.resize();
+    expect(() => facts.current()).toThrow("interrupted");
+    expect(facts.current().seq).toBe(sent.seq + 1);
+    expect(facts.current().panes["pane-1"].sizeEpoch).toBe(1);
+    expect(sent.panes["pane-1"].sizeEpoch).toBe(0);
+  });
+
+  it("coalesces terminal and plan changes without remeasuring or rewriting a sent snapshot", () => {
+    const { facts, sources, world } = rig();
+    const sent = facts.current();
+    vi.mocked(sources.sizeKey).mockClear();
+    world.plans.set("pane-1", PLAN);
+    world.opens.set("pane-1", OPEN);
+    world.slots.set("pane-1", { kind: "live", session: 8 });
+    world.process("pane-1");
+    world.process("pane-1");
+    expect(facts.seq()).toBe(sent.seq + 1);
+    expect(facts.pane("pane-1")?.slot).toMatchObject({ kind: "live", session: 8 });
+    const latest = facts.current();
+    expect(latest.panes["pane-2"]).toBe(sent.panes["pane-2"]);
+    expect(sent.panes["pane-1"]).toMatchObject({ plan: null, slot: { kind: "empty" } });
+    world.process("pane-1");
+    expect(facts.current()).toBe(latest);
+    expect(sources.sizeKey).not.toHaveBeenCalled();
   });
 
   it("reports a missing resume hook even while the installed agent can start fresh", () => {
@@ -253,11 +302,11 @@ describe("the page's start facts", () => {
     const { world, facts, one } = rig();
     expect(one().sizeEpoch).toBe(0);
     world.sizes.set("pane-1", "tile-a");
-    world.changed();
+    world.resize();
     expect(one().sizeEpoch).toBe(1);
     expect(one().sizeEpoch).toBe(1);
     world.sizes.set("pane-1", "tile-b");
-    world.changed();
+    world.resize();
     expect(facts.sizeEpoch("pane-1")).toBe(2);
     expect(facts.sizeEpoch("pane-2")).toBe(0);
     expect(facts.sizeEpoch("pane-9")).toBeNull();

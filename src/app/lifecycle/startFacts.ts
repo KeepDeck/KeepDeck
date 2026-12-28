@@ -19,7 +19,7 @@
  * while it does not. It sends nothing while the machine holds no facts of
  * the page — the handshake brings the first set.
  */
-import { paneBranch, paneExecutionCwd, paneResumeSessionId, remoteEndpointOf, type DeckState, type Pane, type PaneIdle, type Workspace } from "../../domain/deck";
+import { membersOf, paneBranch, paneExecutionCwd, paneResumeSessionId, remoteEndpointOf, type DeckState, type Pane, type PaneIdle, type Workspace } from "../../domain/deck";
 import type { CommandId } from "../../ipc/generated/lifecycle/CommandId";
 import type { Outcome } from "../../ipc/generated/lifecycle/Outcome";
 import type { SessionKey } from "../../ipc/generated/lifecycle/SessionKey";
@@ -122,13 +122,15 @@ export interface StartFactsSources {
   slot(pane: string): PaneSessionState;
   /** The machine's command that opened the pane's process. */
   opened(pane: string): CommandId | null;
-  /** Be told each time anything a set is made of may have moved. */
-  subscribe(listener: () => void): () => void;
+  /** The deck carries its own revision. Plans and terminals name their
+   * pane. Catalog, plugin and global geometry changes can affect all. */
+  subscribe(global: () => void, process: (pane: string) => void, deck: () => void, resize: () => void): () => void;
 }
 
 export interface StartFactsOwner extends StartFactsPort {
   /** The newest set: made anew when anything it is made of moved. */
   current(): StartFacts;
+  pane(id: string): StartPane | undefined;
   dispose(): void;
   /** The machine's own clearing of `conversation` from `pane` is about to
    * be written: not a move of what its plan is built from. */
@@ -155,30 +157,39 @@ export function createStartFacts(sources: StartFactsSources): StartFactsOwner {
   const versions = new Map<string, Versions>();
   /** The conversation the machine is clearing of each pane. */
   const clearings = new Map<string, SessionKey>();
-  let made: { key: string; facts: StartFacts } | null = null;
+  // Keep the addressable rows separate from a wire object already
+  // handed to a handshake or a send. No full copy on a local read.
+  const rows = new Map<string, StartPane>();
+  let header: Omit<StartFacts, "panes" | "seq"> | undefined;
+  let previous: DeckState | undefined;
+  let made: StartFacts | undefined;
   let seq = 0;
-  let dirty = true;
+  let global = true;
+  let resize = true;
+  const processes = new Set<string>();
   const listeners = new Set<() => void>();
-  const unsubscribe = sources.subscribe(() => {
-    dirty = true;
-    for (const listener of listeners) listener();
-  });
+  const changed = () => { for (const listener of listeners) listener(); };
+  const unsubscribe = sources.subscribe(
+    () => { global = true; changed(); },
+    (pane) => { processes.add(pane); changed(); },
+    changed,
+    () => { resize = true; changed(); },
+  );
 
   /** `pane`'s versions as its inputs stand now. */
-  function versioned(ws: Workspace, pane: Pane, conversation: SessionKey | null): Versions {
-    const cwd = paneExecutionCwd(ws, pane);
+  function versioned(ws: Workspace, pane: Pane, conversation: SessionKey | null, cwd: string | null, plugin: string, measure: boolean): Versions {
     // The address and the role at that address identify the assignment.
     // Editing its charter affects the next build without invalidating this one.
     const { teamId, role, roleId } = pane.team;
     const built = canonical([
       ws.id, ws.instance, teamId, role, roleId, pane.agentType,
-      sources.planInputs(pane.agentType) ?? null, pane.yolo ?? null, remoteEndpointOf(pane),
+      plugin, pane.yolo ?? null, remoteEndpointOf(pane),
     ]);
     const restKey = canonical([built, cwd, paneBranch(ws, pane) ?? null]);
     const inputKey = canonical([restKey, conversation]);
     const placeless = canonical([built, conversation]);
-    const sizeKey = sources.sizeKey(ws, pane);
     const was = versions.get(pane.id);
+    const sizeKey = !was || measure ? sources.sizeKey(ws, pane) : was.sizeKey;
     let input = was?.input ?? 0;
     if (was && was.inputKey !== inputKey) {
       // The machine clearing the conversation it decided to is not a move
@@ -199,80 +210,133 @@ export function createStartFacts(sources: StartFactsSources): StartFactsOwner {
     return next;
   }
 
-  function current(): StartFacts {
-    // A deck dispatch is synchronous. Earlier subscribers can read this
-    // owner before it has heard the dispatch itself.
-    if (!dirty && made && made.facts.deckRev === sources.deck.revision()) return made.facts;
-    dirty = false;
+  function processOf(id: string) {
+    return { plan: sources.planOf(id), slot: slotOf(sources.slot(id), sources.opened(id)) };
+  }
+
+  // A new deck only announces a revision. Compare membership once per
+  // team, in deck order. A move changes both its old and its new frame.
+  function changedFrames(deck: DeckState, ws: Workspace, before: Workspace | undefined) {
+    const changed = new Map<string, boolean>();
+    const oldView = previous?.viewByWs[ws.id];
+    const view = deck.viewByWs[ws.id];
+    const layout = oldView?.focus !== view?.focus || oldView?.minimized !== view?.minimized
+      || oldView?.suspendedTray !== view?.suspendedTray;
+    return (team: string) => {
+      if (!before || layout) return true;
+      if (before.panes === ws.panes) return false;
+      const known = changed.get(team);
+      if (known !== undefined) return known;
+      const old = membersOf(before, team);
+      const now = membersOf(ws, team);
+      const moved = old.length !== now.length || old.some((pane, i) => pane.id !== now[i].id);
+      changed.set(team, moved);
+      return moved;
+    };
+  }
+
+  function rebuild(all: boolean, resized: boolean, deckRev: number): boolean {
+    const deck = sources.deck.getSnapshot();
+    const next = { deckRev, active: deck.activeId || null, catalogReady: sources.catalogReady(), contextReady: sources.contextReady() };
+    let moved = !header || !sameFact(header, next);
+    const agents = sources.agents();
+    const plugins = new Map<string, string>();
+    const prior = new Map(previous?.workspaces.map((ws) => [ws.id, ws]));
+    const retained = new Set<string>();
+    for (const ws of deck.workspaces) {
+      const before = prior.get(ws.id);
+      const measure = changedFrames(deck, ws, before);
+      for (const pane of ws.panes) {
+        retained.add(pane.id);
+        if (!all && !resized && ws === before && !measure(pane.team.teamId) && !processes.has(pane.id)) continue;
+        const conversation = conversationOf(pane);
+        const cwd = paneExecutionCwd(ws, pane);
+        const agent = pane.agentType;
+        let plugin = plugins.get(agent);
+        if (plugin === undefined) {
+          plugin = canonical(sources.planInputs(agent) ?? null);
+          plugins.set(agent, plugin);
+        }
+        const { input, sizeEpoch } = versioned(ws, pane, conversation, cwd, plugin, resized || measure(pane.team.teamId));
+        const fact: StartPane = {
+          workspace: ws.id, instance: ws.instance, team: pane.team.teamId, agent,
+          available: agents.has(agent), supportsResume: agents.get(agent)?.supportsResume ?? false,
+          remote: remoteEndpointOf(pane) !== null, cwd, idle: startIdleOf(pane.idle),
+          conversation, bound: pane.session !== undefined, input, sizeEpoch, ...processOf(pane.id),
+        };
+        // A changed deck revision alone already advances the set number.
+        if (!moved && !sameFact(rows.get(pane.id), fact)) moved = true;
+        rows.set(pane.id, fact);
+      }
+    }
+    for (const id of rows.keys()) {
+      if (!retained.has(id)) {
+        rows.delete(id);
+        versions.delete(id);
+        clearings.delete(id);
+        moved = true;
+      }
+    }
+    previous = deck;
+    header = next;
+    return moved;
+  }
+
+  function refresh(): void {
+    const revision = sources.deck.revision();
+    let moved = false;
     try {
-      return rebuild();
+      if (global || resize || header?.deckRev !== revision) {
+        const all = global;
+        const resized = resize;
+        global = resize = false;
+        moved = rebuild(all, resized, revision);
+      } else {
+        for (const id of processes) {
+          const row = rows.get(id);
+          if (!row) continue;
+          const { plan, slot } = processOf(id);
+          if (sameFact(row.plan, plan) && sameFact(row.slot, slot)) continue;
+          rows.set(id, { ...row, plan, slot });
+          moved = true;
+        }
+      }
     } catch (error) {
-      dirty = true;
+      // Some rows may already have moved. Force a complete publication
+      // on retry even if those rows compare equal the second time.
+      header = undefined;
+      global = resize = true;
       throw error;
+    }
+    processes.clear();
+    if (moved) {
+      seq += 1;
+      made = undefined;
     }
   }
 
-  function rebuild(): StartFacts {
-    const deck = sources.deck.getSnapshot();
-    const agents = sources.agents();
-    const panes: Record<string, StartPane> = {};
-    for (const ws of deck.workspaces) {
-      for (const pane of ws.panes) {
-        const conversation = conversationOf(pane);
-        const { input, sizeEpoch } = versioned(ws, pane, conversation);
-        panes[pane.id] = {
-          workspace: ws.id,
-          instance: ws.instance,
-          team: pane.team.teamId,
-          agent: pane.agentType,
-          available: agents.has(pane.agentType),
-          supportsResume: agents.get(pane.agentType)?.supportsResume ?? false,
-          remote: remoteEndpointOf(pane) !== null,
-          cwd: paneExecutionCwd(ws, pane),
-          idle: startIdleOf(pane.idle),
-          conversation,
-          bound: pane.session !== undefined,
-          input,
-          sizeEpoch,
-          plan: sources.planOf(pane.id),
-          slot: slotOf(sources.slot(pane.id), sources.opened(pane.id)),
-        };
-      }
-    }
-    for (const pane of versions.keys()) {
-      if (!(pane in panes)) {
-        versions.delete(pane);
-        clearings.delete(pane);
-      }
-    }
-    const body = {
-      deckRev: sources.deck.revision(),
-      active: deck.activeId || null,
-      catalogReady: sources.catalogReady(),
-      contextReady: sources.contextReady(),
-      panes,
-    };
-    // Compared as the set it is: its panes in any order, its number aside.
-    const key = canonical(body);
-    if (made?.key !== key) {
-      seq += 1;
-      made = { key, facts: { seq, ...body } };
-    }
-    return made.facts;
+  function pane(id: string) {
+    refresh();
+    return rows.get(id);
   }
 
   return {
-    current,
-    seq: () => current().seq,
-    names(target) {
-      const pane = current().panes[target.pane];
-      return pane !== undefined && pane.workspace === target.workspace && pane.instance === target.instance && pane.input === target.input;
+    current() {
+      refresh();
+      if (!header) throw new Error("Missing start facts");
+      return made ??= { ...header, seq, panes: Object.fromEntries(rows) };
     },
-    localCwd(pane) {
-      const fact = current().panes[pane];
+    pane,
+    seq() { refresh(); return seq; },
+    names(target) {
+      const fact = pane(target.pane);
+      return fact !== undefined && fact.workspace === target.workspace && fact.instance === target.instance && fact.input === target.input;
+    },
+    localCwd(id) {
+      const fact = pane(id);
       return fact && !fact.remote ? fact.cwd : null;
     },
-    sizeEpoch: (pane) => current().panes[pane]?.sizeEpoch ?? null,
+    sizeEpoch: (id) => pane(id)?.sizeEpoch ?? null,
     clearing(pane, conversation) {
       clearings.set(pane, conversation);
     },

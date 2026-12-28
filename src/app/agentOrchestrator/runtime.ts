@@ -155,15 +155,15 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
     planOf: (pane) => askedPlanOf(pane)?.command ?? null,
     slot: (pane) => sessions.state(pane),
     opened: (pane) => sessions.opened(pane),
-    subscribe(listener) {
+    subscribe(listener, process, deckChanged, resize) {
       const stops = [
-        deck.subscribe(listener),
+        deck.subscribe(deckChanged),
         agents.subscribe(listener),
         spawnContext.subscribe(listener),
         deps.planInputs.subscribe(listener),
-        sessions.subscribe(listener),
-        subscribeSpawnSpecs(listener),
-        firstSize.subscribe(listener),
+        sessions.subscribe(process),
+        subscribeSpawnSpecs(process),
+        firstSize.subscribe(resize),
       ];
       bootListeners.add(listener);
       return () => {
@@ -270,7 +270,7 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
     actions,
     send: machine.send,
     restartTarget: (pane) => startView(pane)?.actions.restart ?? null,
-    startPane: (pane) => startFacts.current().panes[pane],
+    startPane: startFacts.pane,
     probe,
     opened: () => opened,
     continuations,

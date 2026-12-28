@@ -259,7 +259,7 @@ export interface AgentCatalogPort {
 export type WorktreeProbePort = (dir: string) => Promise<{ exists: boolean }>;
 
 export interface SessionRegistryPort {
-  subscribe(listener: () => void): () => void;
+  subscribe(listener: (pane: string) => void): () => void;
   state(paneId: string): PaneSessionState;
   /** Whether this pane's process has produced any output yet — the CLI has
    * painted. Separate from [`state`] because the first byte and the spawn

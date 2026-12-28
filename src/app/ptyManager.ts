@@ -164,7 +164,7 @@ export interface PtyManager {
   /** This pane's process state. Stable between changes. */
   state(paneId: string): PaneSessionState;
   /** Notify on every process-state change, for any pane. */
-  subscribe(listener: () => void): () => void;
+  subscribe(listener: (paneId: string) => void): () => void;
   /** Once per new process, before any hook can ask for its context. */
   onStarting(listener: (paneId: string) => void): () => void;
   /**
@@ -299,7 +299,7 @@ export function createPtyManager(open: OpenSession): PtyManager {
   const sinks = new Map<string, PaneSink>();
   const states = new Map<string, PaneSessionState>();
   const starting = new Set<(id: string) => void>();
-  const stateListeners = new Set<() => void>();
+  const stateListeners = new Set<(paneId: string) => void>();
   /** Sessions whose terminal said they spoke before their spawn answered:
    * the spawn that names one marks its pane then. Kept only while a pane's
    * spawn is out: once none is, whatever spoke is no pane's — a plugin's
@@ -318,14 +318,14 @@ export function createPtyManager(open: OpenSession): PtyManager {
 
   function setSessionState(paneId: string, next: PaneSessionState): void {
     states.set(paneId, next);
-    for (const listener of [...stateListeners]) listener();
+    for (const listener of [...stateListeners]) listener(paneId);
   }
 
   function state(paneId: string): PaneSessionState {
     return states.get(paneId) ?? NO_SESSION;
   }
 
-  function subscribe(listener: () => void): () => void {
+  function subscribe(listener: (paneId: string) => void): () => void {
     stateListeners.add(listener);
     return () => {
       stateListeners.delete(listener);
@@ -552,7 +552,7 @@ export function createPtyManager(open: OpenSession): PtyManager {
     // The state goes with the entry: a close is what makes an exit stop being
     // the pane's current truth, and anything still showing it must stop.
     states.delete(paneId);
-    for (const listener of [...stateListeners]) listener();
+    for (const listener of [...stateListeners]) listener(paneId);
     entry.closed = true;
     // The listener is NOT dropped: the view outlives the session it was
     // showing, and a restart hands the same terminal the next process.

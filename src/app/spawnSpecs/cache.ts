@@ -90,18 +90,18 @@ export async function deliverContinuation(pane: string, plan: CommandId, command
  * The registry beside it ([`subscribeSessions`]) already worked this way. A
  * module-level store that mutates behind an await needs a way to say so.
  */
-const specListeners = new Set<() => void>();
+const specListeners = new Set<(paneId: string) => void>();
 
 /** Tell me when any pane's plan, or its build failure, changes. */
-export function subscribeSpawnSpecs(listener: () => void): () => void {
+export function subscribeSpawnSpecs(listener: (paneId: string) => void): () => void {
   specListeners.add(listener);
   return () => {
     specListeners.delete(listener);
   };
 }
 
-function notifySpecs(): void {
-  for (const listener of [...specListeners]) listener();
+function notifySpecs(paneId: string): void {
+  for (const listener of [...specListeners]) listener(paneId);
 }
 
 function reserveBuild(paneId: string): number {
@@ -110,7 +110,7 @@ function reserveBuild(paneId: string): number {
   pending.add(paneId);
   // The old command stops naming this plan now, even while the next
   // build is waiting. The start facts must see that gap.
-  if (askedPlans.delete(paneId)) notifySpecs();
+  if (askedPlans.delete(paneId)) notifySpecs(paneId);
   return generation;
 }
 
@@ -134,7 +134,7 @@ export async function buildAndCache(
     // delivered, and the pane is free for the next build.
     if (!stands()) {
       pending.delete(paneId);
-      notifySpecs();
+      notifySpecs(paneId);
       return false;
     }
     pending.delete(paneId);
@@ -162,7 +162,7 @@ export async function buildAndCache(
         askedPlans.set(paneId, installed);
       } else specs.delete(paneId);
     }
-    notifySpecs();
+    notifySpecs(paneId);
     return true;
   } catch (error) {
     if (ours()) {
@@ -170,7 +170,7 @@ export async function buildAndCache(
       // not silently become a local one (the reason buildPlan rethrows) —
       // the failure is the caller's to report.
       pending.delete(paneId);
-      notifySpecs();
+      notifySpecs(paneId);
     }
     throw error;
   }
@@ -187,7 +187,7 @@ export function dropPaneSpawnSpec(paneId: string): void {
   // reserve a generation this line then bumps past, and a build that loses
   // its generation never leaves `pending` — the pane would read as being
   // built for good.
-  notifySpecs();
+  notifySpecs(paneId);
 }
 
 /** The plan the machine asked for, as the pane's plan was built, while that
@@ -211,7 +211,7 @@ export function bindPaneSpawnSpecSession(
   const spec = specs.get(paneId);
   if (!spec?.forkOf || spec.forkSessionId) return;
   specs.set(paneId, { ...spec, forkSessionId: sessionId });
-  notifySpecs();
+  notifySpecs(paneId);
 }
 
 /** Re-stamp WHO asked for a cached resume plan. The origin is a field of the
@@ -224,7 +224,7 @@ export function markPaneResumeOrigin(paneId: string, origin: ResumeOrigin): void
   const spec = specs.get(paneId);
   if (!spec?.resumeOf) return;
   specs.set(paneId, { ...spec, resumeOrigin: origin });
-  notifySpecs();
+  notifySpecs(paneId);
 }
 
 
