@@ -1,0 +1,21 @@
+{
+  "name": "highlight-bench",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@lezer/common": "1.5.2",
+    "@lezer/highlight": "1.2.3",
+    "@lezer/javascript": "1.5.8",
+    "@lezer/json": "1.0.3",
+    "@lezer/markdown": "1.8.3",
+    "@lezer/rust": "1.0.3",
+    "@shikijs/core": "4.3.1",
+    "@shikijs/engine-javascript": "4.3.1",
+    "@shikijs/engine-oniguruma": "4.3.1",
+    "@shikijs/langs": "4.3.1",
+    "@shikijs/themes": "4.3.1",
+    "esbuild": "0.27.4",
+    "highlight.js": "11.13.0",
+    "prismjs": "1.30.0"
+  }
+}
