@@ -102,6 +102,35 @@ fn updates_mm_on_another_edit_a_new_index_blob_and_replacement() {
 }
 
 #[test]
+fn a_staged_rename_can_be_renamed_again_on_disk() {
+    for format in ["--object-format=sha1", "--object-format=sha256"] {
+        let dir = tempdir().unwrap();
+        let repo = dir.path();
+        git(repo, &["init", "-q", "-b", "main", format]);
+        fs::write(repo.join("a"), "base\n").unwrap();
+        git(repo, &["add", "a"]);
+        git(repo, &["commit", "-qm", "root"]);
+        git(repo, &["mv", "a", "b"]);
+        fs::rename(repo.join("b"), repo.join("c")).unwrap();
+        git(repo, &["add", "-N", "c"]);
+
+        let checkout = Checkout::open(repo).unwrap();
+        let snapshot = read(&checkout, false).unwrap();
+        let [first, second] = snapshot.status.entries.as_slice() else {
+            panic!("expected both renames");
+        };
+        assert_eq!((first.staged, first.unstaged), ('R', '.'));
+        assert_eq!(second.unstaged, 'R');
+        assert_eq!(second.orig_path.as_ref(), Some(&first.path));
+
+        fs::write(repo.join("b"), "replacement\n").unwrap();
+        let replaced = read(&checkout, false).unwrap();
+        assert_ne!(snapshot.version, replaced.version);
+        assert_eq!(replaced.status.entries[0].unstaged, 'M');
+    }
+}
+
+#[test]
 fn cached_removal_ignores_hidden_edits_but_tracks_the_visible_path_again() {
     let dir = committed();
     let repo = dir.path();

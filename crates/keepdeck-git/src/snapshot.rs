@@ -8,6 +8,7 @@ use crate::repo;
 use crate::status::{self, RepoStatus, StatusEntry, StatusKind};
 use keepdeck_fs::beneath::{open_dir, stat_beneath, Kind, Stat};
 use std::collections::hash_map::RandomState;
+use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::fs::File;
 use std::hash::{BuildHasher, Hash, Hasher};
@@ -131,9 +132,7 @@ fn observe(
     // HEAD plus the visible changes carry the staged modes, OIDs and conflict
     // stages. Avoid listing the entire index on every refresh.
     (&status, &operation).hash(&mut hash);
-    for entry in &status.entries {
-        hash_worktree(dir, entry, &mut hash)?;
-    }
+    hash_worktree(dir, &status.entries, &mut hash)?;
     Ok(Snapshot {
         status,
         refs,
@@ -144,29 +143,46 @@ fn observe(
     })
 }
 
-// A zero worktree mode leaves only the index change in this entry. After
-// rm --cached a visible file at that path has its own untracked entry.
 fn hash_worktree(
     dir: &File,
-    entry: &StatusEntry,
+    entries: &[StatusEntry],
     hash: &mut impl Hasher,
 ) -> Result<(), SnapshotError> {
-    let absent = match &entry.kind {
-        StatusKind::Untracked => false,
-        StatusKind::Ordinary(pair) | StatusKind::RenameOrCopy { tracked: pair, .. } => {
-            pair.worktree_mode == 0
+    // A staged change can still report a nonzero worktree mode at a name
+    // moved away by a separate unstaged rename. A copy leaves its source.
+    let moved: HashSet<_> = entries
+        .iter()
+        .filter(|entry| entry.unstaged == 'R')
+        .filter_map(|entry| entry.orig_path.as_deref())
+        .collect();
+    for entry in entries {
+        // After rm --cached a visible file has its own untracked entry.
+        let absent = match &entry.kind {
+            StatusKind::Untracked => false,
+            StatusKind::Ordinary(pair) | StatusKind::RenameOrCopy { tracked: pair, .. } => {
+                pair.worktree_mode == 0
+            }
+            StatusKind::Unmerged(conflict) => conflict.worktree_mode == 0,
+        };
+        if absent {
+            continue;
         }
-        StatusKind::Unmerged(conflict) => conflict.worktree_mode == 0,
-    };
-    if absent {
-        return Ok(());
+        let path = Path::new(OsStr::from_bytes(&entry.path));
+        match stat_beneath(dir, path) {
+            Ok(stat) => hash_stat(stat, hash),
+            Err(error)
+                if error.kind() == ErrorKind::NotFound
+                    && entry.unstaged == '.'
+                    && !matches!(entry.kind, StatusKind::Untracked)
+                    && moved.contains(entry.path.as_ref()) => {}
+            Err(error) => {
+                return Err(match error.kind() {
+                    ErrorKind::NotFound | ErrorKind::NotADirectory => Changed,
+                    _ => Unavailable,
+                })
+            }
+        }
     }
-    let path = Path::new(OsStr::from_bytes(&entry.path));
-    let stat = stat_beneath(dir, path).map_err(|error| match error.kind() {
-        ErrorKind::NotFound | ErrorKind::NotADirectory => Changed,
-        _ => Unavailable,
-    })?;
-    hash_stat(stat, hash);
     Ok(())
 }
 
@@ -217,7 +233,7 @@ mod tests {
         let entry = status::status(path).unwrap().entries.remove(0);
         fs::remove_file(file).unwrap();
         let mut hash = RandomState::new().build_hasher();
-        assert_eq!(hash_worktree(&dir, &entry, &mut hash), Err(Changed));
+        assert_eq!(hash_worktree(&dir, &[entry], &mut hash), Err(Changed));
     }
 
     #[test]
@@ -235,6 +251,6 @@ mod tests {
         };
         let dir = open_dir(selected.path()).unwrap();
         let mut hash = RandomState::new().build_hasher();
-        assert!(hash_worktree(&dir, &entry, &mut hash).is_err());
+        assert!(hash_worktree(&dir, &[entry], &mut hash).is_err());
     }
 }
