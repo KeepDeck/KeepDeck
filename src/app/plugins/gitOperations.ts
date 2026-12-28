@@ -1,4 +1,4 @@
-import type { GitOperations, GitResult, WorkspaceRef } from "@keepdeck/plugin-api";
+import type { GitNotice, GitOperations, GitResult, GitScope, GitSnapshot, WorkspaceRef } from "@keepdeck/plugin-api";
 import type { GitFailure } from "../../ipc/generated/gitOperations/GitFailure";
 import type { GitTarget } from "../../ipc/generated/gitOperations/GitTarget";
 import { gitOperations } from "../../ipc/gitOperations";
@@ -11,6 +11,8 @@ type Selection = {
   reading?: boolean;
   waiting?: boolean;
   failure?: GitFailure;
+  graphVersion?: string | null;
+  walk?: { attempt: number; next?: string };
 };
 
 function failure(error: unknown): { ok: false; error: GitFailure } {
@@ -19,6 +21,7 @@ function failure(error: unknown): { ok: false; error: GitFailure } {
     case "changed":
     case "notCheckout":
     case "busy":
+    case "stale":
     case "unavailable":
       return { ok: false, error: error satisfies GitFailure };
     default:
@@ -63,6 +66,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations) {
     let selected: Selection | undefined;
     // Rust can receive concurrent invocations out of order.
     let sequence = 0;
+    let graphSequence = 0;
     let revoked = false;
 
     function current(selection: Selection) {
@@ -83,7 +87,13 @@ export function createGitOperations(roots: Roots, ipc = gitOperations) {
       });
     }
 
-    async function query<T extends string | { scope: string }>(
+    function invalidate(selection: Selection, cause: GitFailure) {
+      selection.failure = cause;
+      selected = undefined;
+      retireOwner();
+    }
+
+    async function query<T extends GitNotice | GitScope | GitSnapshot>(
       selection: Selection, execute: (key: string) => Promise<T>,
     ): Promise<GitResult<T>> {
       if (!current(selection)) return failure("revoked");
@@ -98,24 +108,30 @@ export function createGitOperations(roots: Roots, ipc = gitOperations) {
         if (!key || !current(selection)) return failure("revoked");
         const value = await execute(key);
         if (!current(selection)) return failure("revoked");
-        if (typeof value !== "string") selection.scope = value.scope;
+        if (typeof value === "object") {
+          selection.scope = value.scope;
+          if ("repository" in value) {
+            const version = value.repository?.graphVersion ?? null;
+            if (version !== selection.graphVersion) selection.walk = undefined;
+            selection.graphVersion = version;
+          } else if (value.extent === "folder") selection.graphVersion = null;
+        }
         return { ok: true, value };
       } catch (error) {
-        // The native service cancels a concurrent wait with the same cause
-        // as a failed snapshot. IPC can deliver either reply first.
-        if (!current(selection)) return failure(selection.failure ?? "revoked");
-        const result = failure(error);
-        if (result.error !== "busy") {
-          selection.failure = result.error;
-          selected = undefined;
-          retireOwner();
+        // A failed snapshot can revoke a graph request before the snapshot
+        // or wait arrives. Preserve the native cause for both pending reads.
+        if (!current(selection)) {
+          if (selection.failure === "revoked" && error === "unavailable") return failure(error);
+          return failure(selection.failure ?? "revoked");
         }
+        const result = failure(error);
+        if (result.error !== "busy") invalidate(selection, result.error);
         return result;
       }
     }
 
     // Keep each request single-flight through IPC delivery as well as native execution.
-    async function read<T extends string | { scope: string }>(
+    async function read<T extends GitNotice | GitSnapshot>(
       scope: string,
       flag: "reading" | "waiting",
       action: (key: string, scope: string) => Promise<T>,
@@ -144,6 +160,36 @@ export function createGitOperations(roots: Roots, ipc = gitOperations) {
         return query(selected, (key) => ipc.discover(key, target, ++sequence));
       },
       snapshot: (scope) => read(scope, "reading", ipc.snapshot),
+      async graph(scope, version, next) {
+        const selection = selected;
+        if (!owner || !selection || !current(selection) || typeof scope !== "string" || selection.scope !== scope) {
+          return failure("revoked");
+        }
+        if (selection.graphVersion === null) return failure("notCheckout");
+        if (typeof version !== "string" || selection.graphVersion !== version) return failure("stale");
+        // A restart can overtake a page in either direction across IPC, even
+        // with the same HEAD and refs. Consume the continuation before sending.
+        const walk: Selection["walk"] = next === undefined ? { attempt: ++graphSequence } : selection.walk;
+        if (!walk || walk.next !== next) return failure("stale");
+        walk.next = undefined;
+        selection.walk = walk;
+        try {
+          const value = await ipc.graph(owner, scope, { attempt: walk.attempt, version, next: next ?? null });
+          if (!current(selection)) return failure("revoked");
+          if (selection.walk !== walk || value.scope !== scope || value.version !== version) return failure("stale");
+          walk.next = value.next ?? undefined;
+          return { ok: true, value };
+        } catch (error) {
+          // A graph-only "unavailable" permits retrying on the same scope.
+          // A failed snapshot has already retired that scope.
+          if (!current(selection)) return failure(selection.failure === "changed" ? "changed" : "revoked");
+          if (selection.walk !== walk) return failure("stale");
+          selection.walk = undefined;
+          const result = failure(error);
+          if (result.error === "revoked" || result.error === "changed") invalidate(selection, result.error);
+          return result;
+        }
+      },
       waitForChange: (scope) => read(scope, "waiting", ipc.wait),
       close(scope) {
         if (!selected || typeof scope !== "string" || selected.scope !== scope) return;

@@ -1,4 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { GitGraphPage } from "./generated/gitOperations/GitGraphPage";
+import type { GitGraphRequest } from "./generated/gitOperations/GitGraphRequest";
 import type { GitNotice } from "./generated/gitOperations/GitNotice";
 import type { GitScope } from "./generated/gitOperations/GitScope";
 import type { GitSnapshot } from "./generated/gitOperations/GitSnapshot";
@@ -14,4 +16,6 @@ export const gitOperations = {
     invoke<GitNotice>("git_operations_wait", { owner, scope }),
   snapshot: (owner: string, scope: string) =>
     invoke<GitSnapshot>("git_operations_snapshot", { owner, scope }),
+  graph: (owner: string, scope: string, request: GitGraphRequest) =>
+    invoke<GitGraphPage>("git_operations_graph", { owner, scope, request }),
 };

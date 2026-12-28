@@ -114,6 +114,16 @@ Conflicts can persist without an operation marker. Staging a resolution can clea
 
 Within one scope, compare `repository.graphVersion` to detect changes to HEAD, visible refs or the shallow history boundary. Editing and staging files leave this token stable. Discard it when changing scopes.
 
+### Reading history
+
+After a checkout snapshot, call `graph(scope, repository.graphVersion)`. The host walks the snapshot's HEAD, local and remote-tracking branches and tags together in topological order. It reads original commit objects, ignoring replacement refs. Each row has a full object ID, ordered parent IDs, author, Unix timestamp in seconds and subject. Check the truncation flags before using the displayed text.
+
+Pass the returned `next` once as the third argument to continue. Only `next === null` signals the end. A page may contain fewer than 128 rows because of the byte limit. Omitting the argument restarts the walk, even for the same graph version. Each scope has one walk. A continuation expires after 60 seconds of inactivity.
+
+On `stale`, discard the obsolete response. If the view still needs that history, refresh the snapshot and restart from the current version. A failed history read with `unavailable` also permits a fresh walk. Both leave the working tree and subscription usable. On `changed` or `revoked`, rediscover the selection. Folder selections cannot read checkout history.
+
+### Refreshing a selection
+
 The reader compares two observations. The version covers visible index entries, worktree metadata and the returned repository state. Use it for display invalidation only. It is not a content digest, a lock or authority to write. A busy response means another read is pending. On other failures rediscover before retrying.
 
 Observation starts when the checkout opens. While the view is visible, take a snapshot, await `waitForChange(scope)`, then read again on `"changed"`. There is one outstanding read and one outstanding wait at most. A burst is grouped over 100 ms. A change during a read stays pending for the next wait. Only the signal crosses IPC, without a path. On `"lost"`, stop waiting and rediscover or refresh manually. A manual refresh also covers changes outside the observed directories.

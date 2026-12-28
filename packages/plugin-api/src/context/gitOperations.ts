@@ -45,6 +45,26 @@ export interface GitReference {
   upstream: GitName | null;
 }
 
+export interface GitGraphPage {
+  scope: string;
+  version: string;
+  rows: GitGraphRow[];
+  /** Single-use continuation. Only null marks the end of history. */
+  next: string | null;
+}
+
+export interface GitGraphRow {
+  oid: string;
+  /** Full object IDs in commit order, including all merge parents. */
+  parents: string[];
+  author: string;
+  /** Author time in Unix seconds. */
+  timestamp: number;
+  subject: string;
+  authorTruncated: boolean;
+  subjectTruncated: boolean;
+}
+
 export interface GitChange {
   path: GitName;
   /** Porcelain v2 X and Y codes. Untracked paths have a separate kind. */
@@ -73,7 +93,7 @@ export type GitOperation =
   | { kind: "ambiguous" };
 
 export type GitNotice = "changed" | "lost";
-export type GitFailure = "unavailable" | "revoked" | "changed" | "notCheckout" | "busy";
+export type GitFailure = "unavailable" | "revoked" | "changed" | "notCheckout" | "busy" | "stale";
 export type GitResult<T> = { ok: true; value: T } | { ok: false; error: GitFailure };
 
 /** Available to the shipped Git plugin after activation. Each discovery
@@ -82,6 +102,9 @@ export type GitResult<T> = { ok: true; value: T } | { ok: false; error: GitFailu
 export interface GitOperations {
   discover(workspace: WorkspaceRef, teamId?: string): Promise<GitResult<GitScope>>;
   snapshot(scope: string): Promise<GitResult<GitSnapshot>>;
+  /** Start at the latest snapshot's repository.graphVersion. Omit next to
+   * restart. On stale, refresh the snapshot and start a new walk. */
+  graph(scope: string, version: string, next?: string): Promise<GitResult<GitGraphPage>>;
   /** A single pending wait per selection. On "lost", rediscover or refresh manually. */
   waitForChange(scope: string): Promise<GitResult<GitNotice>>;
   /** End observation and discard pending replies for this selection. */

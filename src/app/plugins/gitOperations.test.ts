@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { describe, expect, expectTypeOf, it, vi } from "vitest";
-import type { GitFailure, GitNotice, GitScope, GitSnapshot } from "@keepdeck/plugin-api";
+import type { GitFailure, GitGraphPage, GitNotice, GitScope, GitSnapshot } from "@keepdeck/plugin-api";
+import type { GitGraphPage as WirePage } from "../../ipc/generated/gitOperations/GitGraphPage";
 import type { GitFailure as WireFailure } from "../../ipc/generated/gitOperations/GitFailure";
 import type { GitNotice as WireNotice } from "../../ipc/generated/gitOperations/GitNotice";
 import type { GitSnapshot as WireSnapshot } from "../../ipc/generated/gitOperations/GitSnapshot";
@@ -12,6 +13,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
 const workspace = { id: "ws", instance: "instance" };
 const revoked = { ok: false, error: "revoked" };
+const stale = { ok: false, error: "stale" };
 const result = (scope: string): GitScope => ({
   scope, extent: "checkout", linked: false, head: { kind: "unborn", branch: "main" },
 });
@@ -19,6 +21,13 @@ const result = (scope: string): GitScope => ({
 const snapshot = (scope: string): GitSnapshot => ({
   scope, version: "v", head: result(scope).head, changes: [], repository: null,
 });
+
+function checkout(scope: string, graphVersion = "refs"): GitSnapshot {
+  return {
+    ...snapshot(scope),
+    repository: { graphVersion, refs: [], upstream: null, ahead: null, behind: null, operation: { kind: "none" } },
+  };
+}
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -39,6 +48,7 @@ function fixture() {
     discover: vi.fn<typeof gitOperations.discover>().mockResolvedValue(result("first")),
     wait: vi.fn<typeof gitOperations.wait>().mockResolvedValue("changed"),
     snapshot: vi.fn<typeof gitOperations.snapshot>().mockResolvedValue(snapshot("first")),
+    graph: vi.fn<typeof gitOperations.graph>(),
   };
   const open = createGitOperations(() => roots, ipc);
   const first = open(() => true);
@@ -49,18 +59,21 @@ describe("Git activation and scope", () => {
   it("passes only the host's stamps, activation key and ordered selections across IPC", async () => {
     expectTypeOf<GitNotice>().toEqualTypeOf<WireNotice>();
     expectTypeOf<GitSnapshot>().toEqualTypeOf<WireSnapshot>();
+    expectTypeOf<GitGraphPage>().toEqualTypeOf<WirePage>();
     expectTypeOf<GitScope>().toEqualTypeOf<WireScope>();
     expectTypeOf<GitFailure>().toEqualTypeOf<WireFailure>();
     const { roots } = fixture();
     const bridge = vi.mocked(invoke);
     bridge.mockResolvedValueOnce("owner").mockResolvedValueOnce(result("a")).mockResolvedValueOnce(result("b"))
-      .mockResolvedValueOnce(snapshot("b")).mockResolvedValueOnce("changed");
+      .mockResolvedValueOnce(checkout("b")).mockResolvedValueOnce("changed")
+      .mockResolvedValueOnce({ scope: "b", version: "refs", rows: [], next: null });
     const { service } = createGitOperations(() => roots)(() => true);
     const supplied = { ...workspace, cwd: "/forged", owner: "forged", assignedAt: 300 };
     expect(await service.discover(supplied, "review")).toEqual({ ok: true, value: result("a") });
     expect(await service.discover(supplied)).toEqual({ ok: true, value: result("b") });
-    expect(await service.snapshot("b")).toEqual({ ok: true, value: snapshot("b") });
+    expect(await service.snapshot("b")).toEqual({ ok: true, value: checkout("b") });
     expect(await service.waitForChange("b")).toEqual({ ok: true, value: "changed" });
+    expect((await service.graph("b", "refs")).ok).toBe(true);
     const target = { workspace: "ws", instance: "instance", assignedAt: 4 };
     expect(bridge.mock.calls).toEqual([
       ["git_operations_bind"],
@@ -68,6 +81,7 @@ describe("Git activation and scope", () => {
       ["git_operations_discover", { owner: "owner", selection: 2, target: { ...target, team: null } }],
       ["git_operations_snapshot", { owner: "owner", scope: "b" }],
       ["git_operations_wait", { owner: "owner", scope: "b" }],
+      ["git_operations_graph", { owner: "owner", scope: "b", request: { version: "refs", attempt: 1, next: null } }],
     ]);
   });
 
@@ -236,5 +250,116 @@ describe("Git activation and scope", () => {
     expect(ipc.bind).toHaveBeenCalledOnce();
     expect((await second.service.discover(workspace)).ok).toBe(true);
     expect(ipc.revoke.mock.calls).toEqual([["owner"], ["owner"], ["owner"]]);
+  });
+});
+
+describe("Git graph delivery", () => {
+  const root = {
+    oid: "a".repeat(40), parents: [], author: "Alice", timestamp: 123, subject: "Initial",
+    authorTruncated: false, subjectTruncated: false,
+  };
+  const page: GitGraphPage = { scope: "first", version: "refs", rows: [root], next: null };
+  const firstPage = (next: string): GitGraphPage => ({
+    ...page, next, rows: [{ ...root, oid: "b".repeat(40), parents: [root.oid], subject: "Update" }],
+  });
+
+  it("keeps a subfolder scoped to its files even when given a graph version", async () => {
+    const { ipc, service } = fixture();
+    ipc.discover.mockResolvedValueOnce({ ...result("first"), extent: "folder" });
+    await service.discover(workspace);
+    await service.snapshot("first");
+    expect(await service.graph("first", "refs")).toEqual({ ok: false, error: "notCheckout" });
+    expect(ipc.graph).not.toHaveBeenCalled();
+  });
+
+  it.each(["reply", "failure"])("drops a late %s after restarting at the same tips", async (order) => {
+    const { ipc, service } = fixture();
+    await service.discover(workspace);
+    expect(await service.graph("first", "refs")).toEqual(stale);
+    expect(ipc.graph).not.toHaveBeenCalled();
+    ipc.snapshot.mockResolvedValue(checkout("first"));
+    await service.snapshot("first");
+    const old = deferred<GitGraphPage>();
+    ipc.graph.mockReturnValueOnce(old.promise).mockResolvedValueOnce(firstPage("new"));
+    const pending = service.graph("first", "refs");
+    expect((await service.graph("first", "refs")).ok).toBe(true);
+    if (order === "reply") old.resolve(firstPage("obsolete"));
+    else old.reject("changed");
+    expect(await pending).toEqual(stale);
+    expect(await service.graph("first", "refs", "obsolete")).toEqual(stale);
+    ipc.snapshot.mockResolvedValueOnce({ ...checkout("first"), version: "edited" });
+    await service.snapshot("first");
+    ipc.graph.mockResolvedValueOnce(page);
+    const continuation = service.graph("first", "refs", "new");
+    expect(await service.graph("first", "refs", "new")).toEqual(stale);
+    expect(await continuation).toEqual({ ok: true, value: page });
+    expect(ipc.graph.mock.calls.map(([, , request]) => [request.attempt, request.next]))
+      .toEqual([[1, null], [2, null], [2, "new"]]);
+    expect(ipc.revoke).not.toHaveBeenCalled();
+  });
+
+  it("keeps the working tree and subscription after expiry or a graph transport failure", async () => {
+    const { ipc, service } = fixture();
+    await service.discover(workspace);
+    ipc.snapshot.mockResolvedValue(checkout("first"));
+    await service.snapshot("first");
+    const signal = deferred<GitNotice>();
+    ipc.wait.mockReturnValueOnce(signal.promise);
+    const waiting = service.waitForChange("first");
+    ipc.graph.mockResolvedValueOnce(firstPage("token"))
+      .mockRejectedValueOnce("stale").mockRejectedValueOnce(new Error("/private"));
+    await service.graph("first", "refs");
+    expect(await service.graph("first", "refs", "token")).toEqual(stale);
+    expect(await service.graph("first", "refs")).toEqual({ ok: false, error: "unavailable" });
+    signal.resolve("changed");
+    expect(await waiting).toEqual({ ok: true, value: "changed" });
+    expect((await service.snapshot("first")).ok).toBe(true);
+    expect(ipc.revoke).not.toHaveBeenCalled();
+  });
+
+  it.each(["snapshot", "graph"])("reports a closed scope when %s fails first", async (order) => {
+    const { ipc, service } = fixture();
+    await service.discover(workspace);
+    ipc.snapshot.mockResolvedValueOnce(checkout("first"));
+    await service.snapshot("first");
+    const read = deferred<GitSnapshot>();
+    const graph = deferred<GitGraphPage>();
+    const started = deferred<void>();
+    ipc.snapshot.mockImplementationOnce(() => { started.resolve(); return read.promise; });
+    ipc.graph.mockReturnValueOnce(graph.promise);
+    const reading = service.snapshot("first");
+    const walking = service.graph("first", "refs");
+    await started.promise;
+    if (order === "snapshot") {
+      read.reject("unavailable");
+      expect(await reading).toEqual({ ok: false, error: "unavailable" });
+      graph.reject("revoked");
+    } else {
+      graph.reject("revoked");
+      expect(await walking).toEqual(revoked);
+      read.reject("unavailable");
+    }
+    expect(await walking).toEqual(revoked);
+    expect(await reading).toEqual({ ok: false, error: "unavailable" });
+    expect(await service.graph("first", "refs")).toEqual(revoked);
+  });
+
+  it("invalidates a pending page when refs change and return, or when the selection closes", async () => {
+    const { ipc, service } = fixture();
+    await service.discover(workspace);
+    ipc.snapshot.mockResolvedValue(checkout("first"));
+    await service.snapshot("first");
+    const old = deferred<GitGraphPage>();
+    ipc.graph.mockReturnValueOnce(old.promise);
+    const pending = service.graph("first", "refs");
+    ipc.snapshot.mockResolvedValueOnce(checkout("first", "other"));
+    await service.snapshot("first");
+    await service.snapshot("first");
+    old.resolve(page);
+    expect(await pending).toEqual(stale);
+    ipc.graph.mockResolvedValueOnce(page);
+    const last = service.graph("first", "refs");
+    service.close("first");
+    expect(await last).toEqual(revoked);
   });
 });
