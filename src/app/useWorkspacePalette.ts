@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { teamsOf, visibleWorkspaces } from "../domain/deck";
 import type { Asked } from "../ipc/generated/tasks/Asked";
-import { afterWrite, enter, modes, rootFrame, stalePage, scopeOf, start, switchMode, typed, type Choice, type Session } from "../presentation/palette/session";
+import { afterWrite, enter, modes, previousFrame, rootFrame, stalePage, scopeOf, start, switchMode, typed, type Choice, type Session } from "../presentation/palette/session";
 import { teamVisible } from "../presentation/goTo/goToView";
 import type { Row } from "../presentation/palette/rows";
 import { paletteView, sections, words } from "../presentation/palette/view";
@@ -96,9 +96,10 @@ export function useWorkspacePalette({ navigation, tasks, recent, tracker, onClos
   const glances = useGlances(tasks, ws ?? null, board, null, teamsOf({ teams: roster }), now);
   const transition = (next: Session) => { set(next); say(null); };
   const previous = () => {
-    if (!back || sending) return;
-    if (page.kind === "task" && page.uid === tracker?.managed?.uid && back.page.kind === "root") tracker.back?.();
-    transition({ current: back, saved: session.saved });
+    const parent = previousFrame(frame);
+    if (!parent || sending) return;
+    if (page.kind === "task" && page.uid === tracker?.managed?.uid && parent.page.kind === "root") tracker.back?.();
+    transition({ current: parent, saved: session.saved });
   };
   const switchTo = (to: string | number, row: Row | null) => {
     if (!sending) transition(switchMode(session, to, row?.value ?? null));
@@ -115,9 +116,7 @@ export function useWorkspacePalette({ navigation, tasks, recent, tracker, onClos
       return;
     }
     if (answer.kind === "applied") {
-      const made = page.kind === "create" && answer.tasks[0]?.task;
-      if (made && back) set({ current: { ...start("Tasks").current, page: { kind: "task", uid: made.uid, life, assignmentV: made.assignmentV }, back }, saved: session.saved });
-      else if (page.kind === "field" && page.field !== "label" && !message && tracker?.managed &&
+      if (page.kind === "field" && page.field !== "label" && !message && tracker?.managed &&
         back?.page.kind === "task" && back.page.uid === tracker.managed.uid) onClose();
       else set(afterWrite(session, answer.tasks));
     }
@@ -181,6 +180,7 @@ export function useWorkspacePalette({ navigation, tasks, recent, tracker, onClos
         return previous();
       case "create": {
         if (!board || !text.trim()) return;
+        if (page.kind !== "create" || page.life !== fresh?.life || !live) return say(words.missing);
         const draft = tasks.memory.newTask(ws);
         if (draft.sending()) return say(words.busy);
         const task = newTaskOf({ ...emptyDraft(board.facts.defaultPriority), title: text.trim(), assignee: pick.scope.role ?? "" }, assignmentOf(pick.scope.teamId));
@@ -207,7 +207,7 @@ export function useWorkspacePalette({ navigation, tasks, recent, tracker, onClos
   const loading = missing && unavailable !== ws && !failed && (!snapshot || snapshot.stage.kind === "loading");
   return {
     frame, view, glances, choose, startAt,
-    scope: [workspace?.name, scope && teamNameIn(teamsOf({ teams: roster }), assignmentOf(scope.teamId)), scope?.role].filter(Boolean).join(" · "),
+    scope: [workspace?.name, scope?.teamId && teamNameIn(teamsOf({ teams: roster }), assignmentOf(scope.teamId)), scope?.role].filter(Boolean).join(" · "),
     pending: loading || !!view.pending,
     waiting: sending ? "all" as const : mode === "Tasks" && (loading || view.pending) ? "first" as const : null,
     note: sending ? words.busy : notice ?? view.note ?? (missing ? (loading ? words.loading : words.unavailable) : null),

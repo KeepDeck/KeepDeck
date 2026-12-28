@@ -15,9 +15,11 @@ export interface Scope {
 export type Field = "status" | "priority" | "assignee" | "label";
 export type Page =
   | { kind: "root" }
-  | { kind: "members" | "manage" | "rename" | "assign" | "create"; scope: Scope }
+  | { kind: "members" | "manage" | "rename" | "assign"; scope: Scope }
+  | { kind: "create"; scope: Scope; life: number }
   | { kind: "tasks"; scope: Scope }
-  | { kind: "task" | "preview"; uid: string; life: number; assignmentV: number }
+  | { kind: "destination"; wsId: string; life: number; title: string }
+  | { kind: "task" | "preview"; wsId?: string; uid: string; life: number; assignmentV: number }
   | { kind: "field"; uid: string; life: number; assignmentV: number; field: Field };
 
 export type Choice =
@@ -64,12 +66,27 @@ export function enter(session: Session, row: string, page: Page, text = ""): Ses
   const from = session.current;
   const mode = page.kind === "members" || page.kind === "manage" || page.kind === "rename" ? "Go to" : "Tasks";
   const saved = { ...session.saved };
-  if (page.kind === "create" && !text) {
-    // A title from a scoped search starts a separate task, leaving the parked draft alone.
-    text = takeDraft(saved)?.text ?? "";
+  if (page.kind === "create" && from.page.kind === "destination") {
+    // The field on this step searches teams. It is never a task title.
+    text = from.page.title;
+  } else if (page.kind === "create" && !text) {
+    // An explicit title starts a separate task, leaving the parked draft alone.
+    const draft = takeDraft(saved);
+    text = draft?.page.kind === "destination" ? draft.page.title : draft?.text ?? "";
     delete saved.Tasks;
   }
   return { current: { mode, page, text, row: null, back: { ...from, row } }, saved };
+}
+
+/** Back from a title restores the team query and highlighted row. Going
+ * back once more makes the edited title the task query again. */
+export function previousFrame({ page, text, back }: Frame): Frame | null {
+  if (!back) return null;
+  if (page.kind === "create" && back.page.kind === "destination") {
+    return { ...back, page: { ...back.page, title: text } };
+  }
+  if (page.kind === "destination") return { ...back, text: page.title };
+  return back;
 }
 
 export function rootFrame(frame: Frame): Frame {
@@ -88,7 +105,7 @@ export function switchMode(session: Session, requested: string | number, row: st
   const remaining = { ...saved };
   const draft = mode === "Tasks" ? takeDraft(remaining) : undefined;
   const next = draft ?? saved[mode] ?? (root.mode === mode ? root : start(mode, root.text).current);
-  if (current.page.kind === "create") {
+  if (current.page.kind === "create" || current.page.kind === "destination") {
     remaining.drafts = [{ ...current, row }, ...(remaining.drafts ?? [])];
     delete remaining.Tasks;
   } else if (current.mode !== "Tasks" || !remaining.drafts?.length) {
@@ -117,6 +134,14 @@ export function stalePage(frame: Frame, ws: string | undefined, life: number, ve
  * An unrelated reassignment still invalidates its choices. */
 export function afterWrite(session: Session, tasks: readonly TouchedTask[]): Session {
   const { page, back } = session.current;
+  const made = tasks[0]?.task;
+  if (made && page.kind === "create" && back) {
+    // Once sent, the destination step must not bring the submitted draft back.
+    const parent = back.page.kind === "destination" ? back.back : back;
+    const wsId = parent && scopeOf(parent) ? undefined : page.scope.wsId;
+    const target: Page = { kind: "task", wsId, uid: made.uid, life: page.life, assignmentV: made.assignmentV };
+    return { current: { ...start("Tasks").current, page: target, back: parent }, saved: session.saved };
+  }
   const next = page.kind === "field" && page.field !== "label" && back
     ? { current: back, saved: session.saved }
     : typed(session, "");
@@ -128,9 +153,10 @@ export function afterWrite(session: Session, tasks: readonly TouchedTask[]): Ses
 }
 
 /** A nested task retains the workspace of the team that led to it. */
-export function scopeOf(frame: Frame): Scope | null {
+export function scopeOf(frame: Frame): { wsId: string; teamId?: string; role?: string } | null {
   for (let cursor: Frame | null = frame; cursor; cursor = cursor.back) {
     if ("scope" in cursor.page) return cursor.page.scope;
+    if ("wsId" in cursor.page && cursor.page.wsId) return { wsId: cursor.page.wsId };
   }
   return null;
 }
