@@ -1,53 +1,104 @@
 import { useState } from "react";
 import type { BrowserLogin } from "./useBrowserLogin";
 
-export function AccountNotice({ login, scope, onLimit, onSignOut }: {
+function permissionCount(count: number) {
+  return `${count} permission${count === 1 ? "" : "s"}`;
+}
+
+function permissionLabel({ viewingGrants, account, review, selection, catalog }: BrowserLogin) {
+  if (viewingGrants) {
+    if (!account) return "Permissions";
+    return account.granted.length ? permissionCount(account.granted.length) : "Access managed by provider";
+  }
+  const requested = selection ?? review?.requested ?? catalog?.requested;
+  return requested?.length ? `${permissionCount(requested.length)} requested` : "Permissions";
+}
+
+export function AccountNotice({
+  login, scope, onLimit, onSignOut, onPermissions, onUndo, canSignIn, busy,
+}: {
   login: BrowserLogin;
   scope: string;
   onLimit(): void;
   onSignOut(): void;
+  onPermissions(): void;
+  onUndo(): void;
+  canSignIn: boolean;
+  busy: boolean;
 }) {
-  const { pending, cancel, account, review, error } = login;
+  const { pending, cancel, account, review, error, signingOut, signedIn } = login;
   const extra = account?.extra ?? [];
   if (pending) {
     return (
-      <div className="library__hint mcp-access" role="status">
-        Waiting for the service or browser…
+      <div className="mcp-account" role="status">
+        <div className="mcp-account__status">
+          <span className="mcp-account__dot mcp-account__dot--off" aria-hidden="true" />
+          Waiting for the service or browser…
+        </div>
         <button type="button" className="form__cancel" onClick={cancel}>Cancel</button>
       </div>
     );
   }
+  const status = signingOut ? "Sign-out pending" : account?.expired ? "Sign-in expired"
+    : signedIn ? "Signed in" : "Not signed in";
+  const dot = signingOut || account?.expired ? " mcp-account__dot--warn" : signedIn ? "" : " mcp-account__dot--off";
+  const signIn = () => void login.run(false);
   return (
-    <div className="library__hint">
-      {login.signedIn || account?.expired ? (
-        <div className="mcp-access">
-          <span>
-            {account?.expired ? "Sign-in expired." : account?.granted.length
-              ? `Signed in · ${account.granted.length} permissions granted`
-              : "Signed in · Access managed by provider"}
-          </span>
-          <button type="button" className="form__cancel" onClick={onSignOut}>Sign out</button>
+    <>
+      <div className="mcp-account">
+        <div className="mcp-account__main">
+          <div className="mcp-account__status">
+            <span className={`mcp-account__dot${dot}`} aria-hidden="true" />
+            <span>{status}</span>
+            {!signingOut && (
+              <>
+                <span className="mcp-account__separator" aria-hidden="true">·</span>
+                <button type="button" className="mcp-link" disabled={busy} onClick={onPermissions}>
+                  {permissionLabel(login)}
+                </button>
+              </>
+            )}
+          </div>
+          <div className="mcp-account__hint">
+            {signingOut ? "Save to sign out and disconnect existing panes."
+              : `Agents with access to this server in ${scope} use this account.`}
+          </div>
         </div>
-      ) : "Your browser will open when you choose Sign in."}
-      <p>Agents with access to this server in {scope} use this account, even with separate connections.</p>
-      {extra.length > 0 && !review && (
-        <div role="status">
+        <div className="mcp-account__actions">
+          {signingOut ? (
+            <button type="button" className="form__cancel" disabled={busy} onClick={onUndo}>Undo</button>
+          ) : (
+            <>
+              {(signedIn || account?.expired) && (
+                <button type="button" className="form__cancel" disabled={busy} onClick={onSignOut}>Sign out</button>
+              )}
+              {!login.viewingGrants && (
+                <button type="button" className="form__create" disabled={busy || !canSignIn} onClick={signIn}>
+                  {review ? "Continue in browser" : account?.expired ? "Sign in again…" : "Sign in…"}
+                </button>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+      {!signingOut && extra.length > 0 && !review && (
+        <div className="library__hint" role="status">
           The provider requested additional access · {extra.join(", ")}. The previous call will not be repeated.
-          <button type="button" className="form__cancel" onClick={() => void login.run(false)}>Review access</button>
+          <button type="button" className="form__cancel" disabled={busy || !canSignIn} onClick={signIn}>Review access</button>
         </div>
       )}
-      {review && (
-        <div role="alert">
+      {!signingOut && review && (
+        <div className="library__hint" role="alert">
           {extra.length ? "Keep current permissions and request additional access?" :
             `Request all ${review.requested.length} permissions? The server lists no minimum.`}
           <div className="mcp-access">
-            <button type="button" className="form__cancel" onClick={onLimit}>{extra.length ? "Show permissions" : "Limit access"}</button>
-            <button type="button" className="form__cancel" onClick={cancel}>Cancel</button>
+            <button type="button" className="form__cancel" disabled={busy} onClick={onLimit}>{extra.length ? "Show permissions" : "Limit access"}</button>
+            <button type="button" className="form__cancel" disabled={busy} onClick={cancel}>Cancel</button>
           </div>
         </div>
       )}
-      {error && <span role="alert">{error}</span>}
-    </div>
+      {error && <div className="form__error" role="alert">{error}</div>}
+    </>
   );
 }
 
@@ -63,8 +114,9 @@ export function Permissions({ login, selected, onSelect }: {
     <input type="search" className="form__input" value={query} aria-label="Find permission"
       onChange={(e) => search(e.target.value)} placeholder="Find permission" />
   );
-  if (login.signedIn && !login.review) {
-    const granted = account?.granted ?? [];
+  if (login.viewingGrants) {
+    if (!account) return <p className="library__hint" role="status">{login.error ?? "Reading account permissions…"}</p>;
+    const granted = account.granted;
     return (
       <>
         <p className="library__hint">{granted.length ? "Granted by the provider" : "The provider did not return a list of permissions."}</p>
