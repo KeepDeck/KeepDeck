@@ -1839,6 +1839,23 @@ describe("TasksDialog", () => {
         { life: 4, uid: null });
     });
 
+    it("creates directly on No team without taking the active team's roster", async () => {
+      const { rig } = await shown(shownAt(4, 27), boardRig({ intent: async () => ({ kind: "not-sent" }) }));
+      const submit = vi.spyOn(rig.access.doors, "intent");
+      act(() => present(pickerNamed("Team"), "team filter").click());
+      await flush();
+      act(() => paletteOption("No team").click());
+      await flush();
+      await cmdK();
+      act(() => paletteOption("New task…").click());
+      expect(field()?.placeholder).toBe("Task title…");
+      typeInto(present(field(), "the title"), "Plan the release");
+      await enter();
+      expect(submit).toHaveBeenCalledWith(expect.anything(), expect.anything(), [],
+        expect.objectContaining({ kind: "create", task: expect.objectContaining({ title: "Plan the release", assignment: "none" }) }),
+        { life: 4, uid: null });
+    });
+
     it("keeps a full draft with only a brief separate from the quick task", async () => {
       const { rig } = await shown(shownAt(4, 27), boardRig({ intent: async () => ({ kind: "not-sent" }) }));
       await press("+ Task");
