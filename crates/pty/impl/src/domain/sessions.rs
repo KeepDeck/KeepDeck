@@ -102,6 +102,12 @@ impl<T> Row<T> {
         matches!(self.phase, Phase::Over(_))
     }
 
+    /// Releasing the launch slot requires an actual exit, even if the
+    /// stop already answered Unconfirmed.
+    pub fn exit_confirmed(&self) -> bool {
+        matches!(self.phase, Phase::Over(Over::Exited | Over::Forced | Over::Unconfirmed { exited_late: true }))
+    }
+
     /// Nothing of it is still to be written: its process was seen to end, and
     /// no server goes on that may write for it. Not so of an exit that came
     /// late, for whoever waited has gone on by then.
@@ -180,6 +186,8 @@ pub enum Event<T> {
         id: Id,
         served_on: bool,
     },
+    /// The PTY reader disappeared without a confirmed child status.
+    ReaderLost { id: Id },
     /// Stop this exact session. Asking again is safe.
     Stop {
         id: Id,
@@ -270,6 +278,7 @@ pub fn update<T: Clone>(sessions: &Sessions<T>, event: Event<T>) -> Next<Session
         event => {
             let id = match &event {
                 Event::Exited { id, .. }
+                | Event::ReaderLost { id }
                 | Event::Stop { id }
                 | Event::Unheard { id }
                 | Event::Killed { id, .. }
@@ -281,6 +290,12 @@ pub fn update<T: Clone>(sessions: &Sessions<T>, event: Event<T>) -> Next<Session
                 return stay();
             };
             match (row.phase, event) {
+                // No reader remains to drain the terminal. Revoke authority
+                // now and let the retained child handle settle this row.
+                (Phase::Live | Phase::Stopping | Phase::Killing, Event::ReaderLost { .. }) => {
+                    with(sessions, id, Phase::Over(Over::Unconfirmed { exited_late: false }))
+                        .run(Effect::Kill { id })
+                }
                 (Phase::Live, Event::Stop { .. }) => {
                     with(sessions, id, Phase::Stopping).run(Effect::Term { id })
                 }
@@ -318,6 +333,7 @@ pub fn update<T: Clone>(sessions: &Sessions<T>, event: Event<T>) -> Next<Session
                 (
                     _,
                     Event::Stop { .. }
+                    | Event::ReaderLost { .. }
                     | Event::Unheard { .. }
                     | Event::Exited { .. }
                     | Event::Killed { .. }

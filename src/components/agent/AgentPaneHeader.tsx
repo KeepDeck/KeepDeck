@@ -51,6 +51,8 @@ export interface AgentPaneHeaderProps {
    * stage is offered. */
   keep: boolean;
   onRename(name: string): void;
+  onStop?(): void;
+  onRestartRunning?(): void;
   onMinimize(): void;
   onKeep(): void;
   onToggleFocus(): void;
@@ -116,6 +118,8 @@ export function AgentPaneHeader({
   minimize,
   keep,
   onRename,
+  onStop,
+  onRestartRunning,
   onMinimize,
   onKeep,
   onToggleFocus,
@@ -128,14 +132,18 @@ export function AgentPaneHeader({
     (_key, name) => onRename(name),
     keyboardFocusEnabled,
   );
-  const windowView = paneWindowView({ title, focused, solo, minimize, keep, task: task?.id ?? null, renaming: rename.editing !== null });
+  // A menu that survives a new run still names the one it opened for.
+  const [menuAt, setMenuAt] = useState<{ x: number; y: number; restart?: () => void } | null>(null);
+  const windowView = paneWindowView({
+    canStop: !!onStop,
+    canResumeOnRestart: !!menuAt?.restart && !!onRestartRunning,
+    title, focused, solo, minimize, keep, task: task?.id ?? null, renaming: rename.editing !== null,
+  });
   const { controls } = windowView;
   // The box of its tasks stands by the first of them.
   const taskRef = useRef<HTMLSpanElement | null>(null);
   // The browser's own tip only where the box does not come.
   const taskTip = task && task.box === null ? task.tip.join("\n") : undefined;
-  // Where a right click opened the menu, while it is open.
-  const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
   return (
     <header
       className="pane__bar"
@@ -158,7 +166,7 @@ export function AgentPaneHeader({
       }}
       onContextMenu={(event) => {
         event.preventDefault();
-        if (windowView.menuOpens) setMenuAt({ x: event.clientX, y: event.clientY });
+        if (windowView.menuOpens) setMenuAt({ x: event.clientX, y: event.clientY, restart: onRestartRunning });
       }}
     >
       <div className="pane__identity" onClickCapture={keepFromControls}>
@@ -281,7 +289,14 @@ export function AgentPaneHeader({
         <PaneHeaderMenu
           view={windowView}
           at={menuAt}
-          acts={{ openTask: () => task && onOpenTask(task.id), maximize: onToggleFocus, minimize: onMinimize, close: onClose }}
+          acts={{
+            openTask: () => task && onOpenTask(task.id),
+            maximize: onToggleFocus,
+            minimize: onMinimize,
+            stop: () => onStop?.(),
+            restart: () => menuAt.restart?.(),
+            close: onClose,
+          }}
           onClose={() => setMenuAt(null)}
         />
       )}

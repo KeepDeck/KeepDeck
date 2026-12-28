@@ -6,7 +6,7 @@
  */
 import type { BoardFacts } from "../../ipc/generated/tasks/BoardFacts";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
-import type { AgentReach, Pane } from "../../domain/deck";
+import { isAgentDown, type AgentLifecycle, type Pane } from "../../domain/deck";
 import type { PaneActivity } from "../../domain/status";
 import { AGENT_DOWN_WORDS } from "../agentDownWords";
 import { agentMark, type AgentMark } from "../agentMark";
@@ -64,7 +64,7 @@ const STATE_WORDS: Record<MemberState, { state: string; said: string }> = {
 /** The dot of `holder`, whose pane's agent stands as `reach` says and does
  * `activity`. One that is down says how, whatever it said last: its last
  * wait is no request any more. */
-export function holderDotView({ role, pane }: AgentAt, reach: AgentReach | null, activity: PaneActivity | undefined): HolderDotView {
+export function holderDotView({ role, pane }: AgentAt, reach: AgentLifecycle | null, activity: PaneActivity | undefined): HolderDotView {
   switch (pane.kind) {
     case "none":
       return { className: "team-dot team-dot--nobody", state: "not on the team", words: `No ${role} on the team`, go: null };
@@ -77,10 +77,11 @@ export function holderDotView({ role, pane }: AgentAt, reach: AgentReach | null,
         const tip = `Go to ${role}'s pane`;
         return { className: `team-dot team-dot--${dot}`, state, words, go: { paneId, tip, name: `${words}. ${tip}` } };
       };
-      if (reach?.kind === "down") {
-        const how = AGENT_DOWN_WORDS[reach.why];
+      if (isAgentDown(reach)) {
+        const how = AGENT_DOWN_WORDS[reach.kind];
         return told("stopped", how, how);
       }
+      if (reach?.kind === "restarting") return told("starting", "restarting", "is restarting");
       const mark = agentMark(reach, activity);
       const dot = mark === "done" || mark === "stopped" ? "idle" : mark;
       const { state, said } = STATE_WORDS[dot];

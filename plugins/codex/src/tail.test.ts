@@ -24,9 +24,10 @@ describe("codexTail", () => {
     const watch = codexRecords.watches.find((candidate) => watchMatches(candidate, line));
     expect(watch).toBeDefined();
     const carried = watchProject(present(watch, "the watcher"), line);
+    expect(carried["payload.turn_id"]).toBe("turn-1");
     expect(JSON.stringify(carried)).not.toContain("private conversation");
     expect(codexRecords.read(carried)).toEqual({
-      kind: "turn-failed", at: Date.parse(ISO), error: "rate_limit", detail: "Usage exhausted",
+      kind: "turn-failed", at: Date.parse(ISO), error: "rate_limit", providerCode: "usage_limit_exceeded", detail: "Usage exhausted",
     });
   });
 

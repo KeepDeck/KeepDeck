@@ -284,8 +284,18 @@ Read from the 2.0.32 and 2.1.2 source, and verified live on 2.1.2
   the v2.1.2 source, 2026-10-22:
   - binding from `session.created`, or from a resumed pane's first session
     event;
-  - turn events forwarded whole; the deck reads `session.execution.*` and
-    `form.*`;
+  - the reporter forwards turn data for `session.execution.*` and `form.*`.
+    OpenCode defines [execution events](https://github.com/anomalyco/opencode/blob/v2.1.2/packages/schema/src/session-event.ts#L238-L255)
+    with a [position in the session log](https://github.com/anomalyco/opencode/blob/v2.1.2/packages/schema/src/event.ts#L13-L31).
+    For each session the reporter remembers the highest execution
+    `durable.seq` across tab switches. A duplicate or earlier position
+    cannot end a newer turn or clear its required approval. When two
+    numbered starts follow each other in the same session, the second
+    retires the first turn's pending approvals before it reaches the deck.
+    Subagents have independent positions. Only nonnegative safe integers with
+    `durable.aggregateID` equal to `data.sessionID` count. Other events
+    keep arrival order and leave the recorded position unchanged.
+    A late ending without a usable position can still end the next turn.
   - `usage.report` from `session.usage.updated` (running totals, subagents
     included), `session.step.ended` (context in use) and `model.list`
     (window);

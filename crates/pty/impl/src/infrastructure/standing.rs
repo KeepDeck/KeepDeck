@@ -40,11 +40,11 @@ pub fn standing(session: &PtySession, pid: u32) -> Option<Standing> {
     #[cfg(unix)]
     {
         let leader = session.pid()?;
-        if session.has_exited() {
+        if session.retired() {
             return None;
         }
         let inside = |pid| session_of(pid) == Some(leader);
-        if inside(pid) {
+        let found = if inside(pid) {
             Some(Standing::InTerminal)
         } else if parent_of(pid).is_some_and(inside) {
             Some(Standing::ChildOfTerminal)
@@ -52,7 +52,9 @@ pub fn standing(session: &PtySession, pid: u32) -> Option<Standing> {
             Some(Standing::SessionFromTerminal)
         } else {
             None
-        }
+        };
+        // The wait may have retired this pid during the kernel lookups.
+        found.filter(|_| !session.retired())
     }
     #[cfg(not(unix))]
     {

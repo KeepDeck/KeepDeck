@@ -11,7 +11,7 @@
  * leaves the count, and a confirm left with nobody to stop — the team gone,
  * every member down — goes away instead of asking about nothing.
  */
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { findTeam, findWorkspaceByRef, membersOf, stillTaken, type Workspace } from "../domain/deck";
 import type { PaneActivity } from "../domain/status";
 import type { WorkspaceRef } from "../domain/workspaceInstance";
@@ -24,7 +24,7 @@ import { membersNotTakenText, paneLabelsIn } from "../presentation/memberAnswers
 export interface TeamSuspendFlow {
   /** The confirm standing, or null. */
   confirming: TeamSuspendConfirmView | null;
-  request(wsId: string, teamId: string): void;
+  request(wsId: string, teamId: string): boolean;
   confirm(): void;
   cancel(): void;
 }
@@ -49,29 +49,44 @@ export function useTeamSuspendFlow(deps: {
   onRefused(message: string): void;
 }): TeamSuspendFlow {
   const [asked, setAsked] = useState<Asked | null>(null);
+  // Reserve synchronously. Two commands may arrive before React commits the dialog.
+  const pending = useRef<Asked | null>(null);
   const ws = asked ? findWorkspaceByRef(deps.workspaces, asked.workspace) : undefined;
   const team = ws && asked ? findTeam(ws, asked.teamId) : undefined;
   const acts = ws && team ? deps.teamActs(ws.id, team.id) : null;
   const shown = acts && asked ? stillTaken(acts.suspend, asked.named) : [];
   const confirming =
-    ws && team ? teamSuspendConfirmView(team, membersOf(ws, team.id).length, shown, deps.activities) : null;
-  // A confirm left with nobody to stop is OVER, not hidden: were it kept,
-  // a named member coming back up would raise it again with no one having
-  // asked. Ended in the render that sees it go (React's own pattern for
-  // state that follows what is rendered), so no stale ask outlives it.
-  if (asked && !confirming) setAsked(null);
+    ws && team ? teamSuspendConfirmView(team, ws.name, membersOf(ws, team.id).length, shown, deps.activities) : null;
+  // An empty dialog ends the request. A later wake must not resurrect it.
+  useLayoutEffect(() => {
+    if (asked && !confirming && pending.current === asked) {
+      pending.current = null;
+      setAsked(null);
+    }
+  }, [asked, confirming]);
+
+  function dismiss() {
+    if (!asked || pending.current !== asked) return false;
+    pending.current = null;
+    setAsked(null);
+    return true;
+  }
   return {
     confirming,
     request(wsId, teamId) {
+      if (pending.current) return false;
       const target = deps.workspaces.find((candidate) => candidate.id === wsId);
       const named = target ? (deps.teamActs(wsId, teamId)?.suspend.take ?? []) : [];
       if (target && named.length > 0) {
-        setAsked({ workspace: { id: target.id, instance: target.instance }, teamId, named });
+        const next = { workspace: { id: target.id, instance: target.instance }, teamId, named };
+        pending.current = next;
+        setAsked(next);
+        return true;
       }
+      return false;
     },
     confirm() {
-      setAsked(null);
-      if (!ws || !team || !confirming) return;
+      if (!ws || !team || !confirming || !dismiss()) return;
       // What the person CONFIRMED is what the dialog showed: the door judges
       // that scope again, and never widens it — a member that became
       // stoppable after the last render was not on the dialog. A member the
@@ -82,6 +97,6 @@ export function useTeamSuspendFlow(deps: {
         if (refused !== null) deps.onRefused(refused);
       });
     },
-    cancel: () => setAsked(null),
+    cancel: dismiss,
   };
 }

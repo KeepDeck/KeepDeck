@@ -80,11 +80,6 @@ export interface Settings {
    *  native-server target — the whole remote-launch/connect surface stays
    *  hidden. Default off; opt-in only while the feature is experimental. */
   remoteAgents: boolean;
-  /** Restore agents STOPPED instead of waking them ([F6] → General). A deck
-   * of six agents otherwise launches six CLIs at once; with this on the panes
-   * come back parked and each starts on its own card. Applies at launch only:
-   * flipping it never touches panes that are already running. */
-  parkAgentsOnLaunch: boolean;
   /** Fleet artifacts ([F6] → General): agents can publish presentation
    * pages (HTML/md) to a workspace-scoped store, served on localhost with
    * live refresh, shared as team review objects. A LIVE switch in both

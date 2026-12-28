@@ -158,6 +158,8 @@ describe("readKimiLimits", () => {
   it("a non-200 answer or a cut body is a failure the lane logs", async () => {
     const idle = ports({ answer: { status: 401, body: "", truncated: false, sentAt: 1 } });
     await expect(limits(idle.services)).rejects.toThrow("kimi usages HTTP 401");
+    const limited = ports({ answer: { status: 429, body: "", truncated: false, sentAt: 1 } });
+    await expect(limits(limited.services)).rejects.toThrow("kimi usages HTTP 429");
     const cut = ports({ answer: { status: 200, body: "{", truncated: true, sentAt: 1 } });
     await expect(limits(cut.services)).rejects.toThrow("larger than the host carries");
   });

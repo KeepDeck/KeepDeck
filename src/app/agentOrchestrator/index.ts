@@ -1,6 +1,6 @@
 import type { AgentRestartMode } from "../../domain/agents";
 import type { CwdArmAsk, McpAccessAsk, SpawnPlan } from "../spawnSpecs";
-import type { AgentReach, Pane, SpawnConfig, TeamActs, UnheldRemovalRequest, Workspace, WorkspacePatch, WorkspaceUpdateResult } from "../../domain/deck";
+import type { AgentLifecycle, Pane, RunningTeams, SpawnConfig, TeamActs, UnheldRemovalRequest, Workspace, WorkspacePatch, WorkspaceUpdateResult } from "../../domain/deck";
 import type { AgentDraft, Consent, IntentOutcome, MemberAnswer, MemberAsker, ResumeOutcome, Site, SuspendResult } from "../../domain/lifecycle";
 import type { SessionHandle } from "../../domain/journal";
 import type { WorkspaceRef } from "../../domain/workspaceInstance";
@@ -8,6 +8,8 @@ import type { TileAnswer } from "../../ipc/arrangement";
 import type { CommandId } from "../../ipc/generated/lifecycle/CommandId";
 import type { Intent } from "../../ipc/generated/lifecycle/Intent";
 import type { Reply } from "../../ipc/generated/lifecycle/Reply";
+import type { PaneActions } from "../../ipc/generated/lifecycle/PaneActions";
+import type { RestartTarget } from "../../ipc/generated/lifecycle/RestartTarget";
 import type { RunId } from "../../ipc/generated/lifecycle/RunId";
 import type { Snapshot } from "../../ipc/generated/lifecycle/Snapshot";
 import type { DeckStore } from "../deckStore";
@@ -41,7 +43,8 @@ export interface AgentOrchestrator {
   /** Whether this pane's agent would read something sent to it now — the
    * machine's start view of it — or null for a pane the machine does not
    * show. */
-  reachOf(paneId: string): AgentReach | null;
+  reachOf(paneId: string): AgentLifecycle | null;
+  canSuspend(paneId: string): boolean;
   /** Seat a new agent on the team it names. */
   createPane(request: CreatePaneRequest): Promise<IntentOutcome>;
   /** Make a team that holds a place — with its first member, or nobody yet
@@ -52,6 +55,7 @@ export interface AgentOrchestrator {
   /** Ask again for a team's worktree whose creation failed. */
   retryProvisioning(wsId: string, teamId: string): Promise<IntentOutcome>;
   /** Stop an agent while preserving its resumable pane. */
+  stop(workspace: WorkspaceRef, paneId: string): Promise<IntentOutcome>;
   suspend(wsId: string, paneId: string): Promise<SuspendResult>;
   /** Suspend the members of a team its confirm NAMED that the team's Suspend
    * would still take now — never one it did not name — each answered by
@@ -70,9 +74,11 @@ export interface AgentOrchestrator {
   /** Remove a checkout of the workspace's repository nobody holds — one
    * operation of the machine, which refuses one held by now. */
   removeUnheld(workspace: WorkspaceRef, request: UnheldRemovalRequest): Promise<IntentOutcome>;
-  /** Restart a pane's agent: the machine stops its exact session and
-   * launches it again — on its recorded session, or fresh. */
-  restart(wsId: string, paneId: string, mode: AgentRestartMode): Promise<IntentOutcome>;
+  /** Wake an exited agent through the same command as the Start button. */
+  start(wsId: string, paneId: string): Promise<IntentOutcome>;
+  /** A UI action names the projection it showed. A direct request takes
+   * the projection at the instant of the call. */
+  restart(wsId: string, paneId: string, mode: AgentRestartMode, target?: RestartTarget | null): Promise<IntentOutcome>;
   /** A pane's process ended with `code`: whether the machine takes its end
    * up — a resume its agent rejected, retried once or offered as a choice —
    * for a launch it opened. Decided in the order the ends came, so whoever
@@ -127,14 +133,15 @@ export interface FailedPlan {
 }
 
 export interface AgentRunView {
+  /** Teams with at least one running agent across all workspaces. */
+  runningTeams: RunningTeams;
   /** paneId → missing directory. */
   blocked: Record<string, string>;
   /** paneId → why a start the person asked for failed: a wake the machine
    * holds as failed, in its attempt's words, or a start refused. */
   wakeFailed: Record<string, string>;
-  /** Panes a wake by name would be refused for now, as the machine says:
-   * their cards offer none. */
-  wakeRefused: ReadonlySet<string>;
+  /** A missing decision offers no process actions. */
+  paneActions: Readonly<Record<string, PaneActions | undefined>>;
   /** paneId → the live-outside note whose choice the pane's card offers. */
   occupied: Record<string, OccupiedNote>;
   /** paneId → the wait a continuation's start is in. */
@@ -242,8 +249,8 @@ export type { CwdArmAsk, McpAccessAsk };
 export type StagedSkillsAsk = (workspace: WorkspaceRef) => () => ReturnType<StagedSkills["skillsFor"]>;
 
 export interface AgentCatalogPort {
-  /** Agent id → fallback executable. */
-  commands(): ReadonlyMap<string, string>;
+  /** Fallback executable and implemented launch hooks from the same contribution. */
+  entries(): ReadonlyMap<string, { command: string; supportsResume: boolean }>;
   /** Resolves once plugin discovery and activation have settled. */
   ready(): Promise<void>;
   subscribe(listener: () => void): () => void;
@@ -251,13 +258,8 @@ export interface AgentCatalogPort {
 
 export type WorktreeProbePort = (dir: string) => Promise<{ exists: boolean }>;
 
-export interface LaunchPolicyPort {
-  parkOnLaunch(): boolean;
-  subscribe(listener: () => void): () => void;
-}
-
 export interface SessionRegistryPort {
-  subscribe(listener: () => void): () => void;
+  subscribe(listener: (pane: string) => void): () => void;
   state(paneId: string): PaneSessionState;
   /** Whether this pane's process has produced any output yet — the CLI has
    * painted. Separate from [`state`] because the first byte and the spawn
@@ -337,10 +339,11 @@ export interface BindingsPort {
 }
 
 export interface AgentOrchestratorDeps {
+  releaseTerminal(paneId: string, through: number): void;
+  seatOf: import("../lifecycle/reassign").AssignmentPort["observe"];
   deck: DeckStore;
   spawnContext: SpawnContextSource;
   agents: AgentCatalogPort;
-  launchPolicy: LaunchPolicyPort;
   sessions: SessionRegistryPort;
   plugins: SpawnPluginAccess;
   probe: WorktreeProbePort;

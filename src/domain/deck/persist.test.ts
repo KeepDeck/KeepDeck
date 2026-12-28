@@ -5,6 +5,7 @@ import type { Pane } from "./panes";
 import type { DeckState } from "./reducer";
 import { paneExecutionCwd, paneProvisioning } from "./roots";
 import type { Team } from "./teams";
+import { restoreWorkspace } from "./workspaces";
 import {
   DECK_STATE_VERSION,
   deckImmediateKey,
@@ -13,7 +14,7 @@ import {
   type HydratedDeck,
 } from "./persist";
 import { recordOf } from "../../testing/values.test-support";
-import { DECK_MIN_READER, DECK_ROLE_READER } from "../migrations";
+import { DECK_MIN_READER } from "../migrations";
 
 /** Unwrap an expected-ok hydration; fails the test loudly otherwise. */
 function okDeck(json: string): HydratedDeck {
@@ -146,9 +147,9 @@ describe("serializeDeck → hydrateDeck round-trip", () => {
     expect(pane.session).toEqual({ id: "abc-123", boundAt: "2026-07-02T00:00:00Z" });
   });
 
-  it("marks every restored pane idle, ready for the revive sweep", () => {
+  it("parks every restored pane, including remote panes", () => {
     for (const ws of restored.state.workspaces) {
-      for (const pane of ws.panes) expect(pane.idle).toEqual({ reason: "waking", origin: "restore" });
+      for (const pane of ws.panes) expect(pane.idle).toEqual({ reason: "parked" });
     }
   });
 
@@ -209,108 +210,45 @@ describe("serializeDeck → hydrateDeck round-trip", () => {
     expect(serializeDeck(withDockTab)).toBe(serializeDeck(base));
   });
 
-  it("does not persist the runtime idle reasons", () => {
-    const idleState: DeckState = {
-      ...state,
-      workspaces: [
-        {
-          ...state.workspaces[0],
-          panes: state.workspaces[0].panes.map((p) => ({
-            ...p,
-            idle: { reason: "waking", origin: "restore" } as const,
-          })),
-        },
-      ],
-    };
-    expect(serializeDeck(idleState)).not.toContain("idle");
-    const parkedState: DeckState = {
-      ...state,
-      workspaces: [
-        {
-          ...state.workspaces[0],
-          panes: state.workspaces[0].panes.map((p) => ({
-            ...p,
-            idle: { reason: "parked" } as const,
-          })),
-        },
-      ],
-    };
-    expect(serializeDeck(parkedState)).not.toContain("idle");
+  it("keeps the conversation while dropping pauses and in-flight wakes on restart", () => {
+    const paused = { reason: "suspended", at: "2026-07-25T09:00:00.000Z" } as const;
+    const ws = state.workspaces[0];
+    const pane = ws.panes[0];
+    for (const idle of [paused, { reason: "parked" }, { reason: "waking", origin: "manual", from: paused }] as const) {
+      const json = serializeDeck({ ...state, workspaces: [{ ...ws, panes: [{ ...pane, idle }] }] });
+      expect(JSON.parse(json).workspaces[0].panes[0].idle).toBeUndefined();
+      expect(okDeck(json).state.workspaces[0].panes[0]).toEqual({ ...pane, idle: { reason: "parked" } });
+    }
   });
 
-  it("persists a SUSPENDED pane — the one idle reason that is a user decision", () => {
-    const suspended: DeckState = {
-      ...state,
-      workspaces: [
-        {
-          ...state.workspaces[0],
-          panes: state.workspaces[0].panes.map((p) => ({
-            ...p,
-            idle: { reason: "suspended", at: "2026-07-25T09:00:00.000Z" } as const,
-          })),
-        },
-      ],
-    };
-    const doc = JSON.parse(serializeDeck(suspended));
-    expect(doc.workspaces[0].panes[0].idle).toEqual({
-      reason: "suspended",
-      at: "2026-07-25T09:00:00.000Z",
-    });
-    // …and it comes back suspended, so nothing wakes it on the next launch.
-    const back = okDeck(serializeDeck(suspended));
-    expect(back.state.workspaces[0].panes[0].idle).toEqual({
-      reason: "suspended",
-      at: "2026-07-25T09:00:00.000Z",
-    });
+  it("consumes old and unknown pause markers while preserving unrelated pane fields", () => {
+    for (const idle of [
+      { reason: "suspended", at: "2026-07-25T09:00:00.000Z" },
+      { reason: "suspended", at: "yesterday" },
+      { reason: "frozen", until: "2026-08-01" },
+      "nonsense",
+    ]) {
+      const doc = JSON.parse(serializeDeck(state));
+      const pane = doc.workspaces[0].panes[0];
+      const original = { ...pane, future: true };
+      doc.workspaces[0].panes[0] = { ...original, idle };
+      const loaded = okDeck(JSON.stringify(doc));
+      expect(loaded.state.workspaces[0].panes[0].idle).toEqual({ reason: "parked" });
+      expect(JSON.parse(serializeDeck(loaded.state)).workspaces[0].panes[0]).toEqual(original);
+    }
   });
 
-  it("degrades a marker it can't read to PARKED — stopped, not started", () => {
-    // The document plainly says this pane was stopped; we just can't read how.
-    // Waking it anyway is the destructive reading of corrupt data — it spawns
-    // a process the user parked — so the pane stays down behind a card with a
-    // button, and `parked` is runtime-only so nothing bad becomes durable.
+  it("keeps an archived workspace and restores its agents stopped after a cold launch", () => {
     const doc = JSON.parse(serializeDeck(state));
-    doc.workspaces[0].panes[0].idle = { reason: "suspended" }; // no `at`
-    doc.workspaces[0].panes[1].idle = "nonsense";
-    const panes = okDeck(JSON.stringify(doc)).state.workspaces[0].panes;
-    expect(panes[0].idle).toEqual({ reason: "parked" });
-    expect(panes[1].idle).toEqual({ reason: "parked" });
-  });
-
-  it("a pane with NO marker still wakes — absence is not corruption", () => {
-    const doc = JSON.parse(serializeDeck(state));
-    expect(okDeck(JSON.stringify(doc)).state.workspaces[0].panes[0].idle).toEqual(
-      { reason: "waking", origin: "restore" },
-    );
-  });
-
-  it("rejects an unparsable timestamp — the card renders it as an age", () => {
-    const doc = JSON.parse(serializeDeck(state));
-    doc.workspaces[0].panes[0].idle = { reason: "suspended", at: "yesterday" };
-    const pane = okDeck(JSON.stringify(doc)).state.workspaces[0].panes[0];
-    // Kept as a suspend, "yesterday" would print as "NaNd ago".
-    expect(pane.idle).toEqual({ reason: "parked" });
-  });
-
-  it("DROPS a NEWER revision's idle marker instead of carrying it forward", () => {
-    // Extras exist for facts we don't understand and don't touch. An idle
-    // marker is neither: hydration marks every pane idle and the sweep wakes
-    // it seconds later, so re-emitting the old marker would tell the newer
-    // build that a pane it can watch running is still parked. Absence is the
-    // honest signal — an older build took this pane somewhere else.
-    const doc = JSON.parse(serializeDeck(state));
-    doc.workspaces[0].panes[0].idle = { reason: "frozen", until: "2026-08-01" };
-    const restoredDeck = okDeck(JSON.stringify(doc));
-    const pane = restoredDeck.state.workspaces[0].panes[0];
-    // Stopped, since the newer build plainly meant it to be — but the marker
-    // itself is gone, so nothing about it survives our save.
-    expect(pane.idle).toEqual({ reason: "parked" });
-    expect(pane.extras?.idle).toBeUndefined();
-
-    const saved = JSON.parse(
-      serializeDeck(restoredDeck.state, restoredDeck.docExtras),
-    );
-    expect(saved.workspaces[0].panes[0].idle).toBeUndefined();
+    const ws = doc.workspaces[0];
+    const at = "2026-07-25T09:00:00.000Z";
+    ws.archived = { at, phase: "archived" };
+    ws.panes[0].idle = { reason: "suspended", at };
+    const loaded = okDeck(JSON.stringify(doc)).state;
+    expect(loaded.workspaces[0].archived).toEqual(ws.archived);
+    const [back] = restoreWorkspace(loaded.workspaces, ws.id);
+    expect(back.archived).toBeUndefined();
+    expect(back.panes).toEqual(state.workspaces[0].panes.map((pane) => ({ ...pane, idle: { reason: "parked" } })));
   });
 
   it("stays stable when the pane is woken between two saves", () => {
@@ -578,42 +516,41 @@ describe("team membership across a restart", () => {
     expect(json).toContain('{"teamId":"team-1","role":"lead","roleId":"chief"}');
     expect(json).toContain('{"teamId":"team-1","role":"impl-1"}');
     expect(okDeck(json).state.workspaces[0].panes.map((pane) => pane.team.roleId)).toEqual(["chief", null]);
-    // Such a deck is shut to a build that would read the place as the
-    // built-in its address spells; one without stays open to it.
-    expect(JSON.parse(json).minVersion).toBe(DECK_ROLE_READER);
-    expect(JSON.parse(serializeDeck(teamState)).minVersion).toBe(DECK_MIN_READER);
+    // Both forms must keep out v16, which can auto-start restored panes.
+    for (const saved of [json, serializeDeck(teamState)]) {
+      expect(JSON.parse(saved).minVersion).toBeGreaterThan(16);
+    }
     expect(serializeDeck(teamState)).not.toContain("roleId");
   });
 
   it("keeps the floor a newer revision set, launch after launch, while the file says this build's shape — and lets a floor of its own follow what the deck holds", () => {
     const base = JSON.parse(serializeDeck(teamState));
     const later = DECK_STATE_VERSION + 1;
-    const first = okDeck(JSON.stringify({ ...base, version: later, minVersion: DECK_ROLE_READER }));
-    expect(first.newer).toEqual({ version: later, floor: DECK_ROLE_READER });
+    const first = okDeck(JSON.stringify({ ...base, version: later, minVersion: DECK_MIN_READER }));
+    expect(first.newer).toEqual({ version: later, floor: DECK_MIN_READER });
     const saved = serializeDeck(first.state, first.docExtras, first.newer);
     // Stamped as this build wrote it, so the newer build's ladder repairs it;
     // the floor that build set kept beside.
-    expect(JSON.parse(saved)).toMatchObject({ version: DECK_STATE_VERSION, minVersion: DECK_ROLE_READER, newer: { version: later, minVersion: DECK_ROLE_READER } });
+    expect(JSON.parse(saved)).toMatchObject({ version: DECK_STATE_VERSION, minVersion: DECK_MIN_READER, newer: { version: later, minVersion: DECK_MIN_READER } });
     // The next launch reads what this one wrote, and keeps both again.
     const second = okDeck(saved);
-    expect(second.newer).toEqual({ version: later, floor: DECK_ROLE_READER });
-    expect(JSON.parse(serializeDeck(second.state, second.docExtras, second.newer))).toMatchObject({ minVersion: DECK_ROLE_READER, newer: { version: later } });
+    expect(second.newer).toEqual({ version: later, floor: DECK_MIN_READER });
+    expect(JSON.parse(serializeDeck(second.state, second.docExtras, second.newer))).toMatchObject({ minVersion: DECK_MIN_READER, newer: { version: later } });
     // A newer document that itself kept a pair from further up the line
     // names the highest revision it has been under.
     // So it survives a write by this build, older than both, and the build
     // between finds a pair naming a revision above its own. The floor is
     // the highest any of them set.
-    const relayed = okDeck(JSON.stringify({ ...base, version: later, minVersion: DECK_MIN_READER, newer: { version: later + 20, minVersion: DECK_ROLE_READER } }));
-    expect(relayed.newer).toEqual({ version: later + 20, floor: DECK_ROLE_READER });
+    const relayed = okDeck(JSON.stringify({ ...base, version: later, minVersion: 15, newer: { version: later + 20, minVersion: DECK_MIN_READER } }));
+    expect(relayed.newer).toEqual({ version: later + 20, floor: DECK_MIN_READER });
     expect(JSON.parse(serializeDeck(relayed.state, relayed.docExtras, relayed.newer))).toMatchObject({
       version: DECK_STATE_VERSION,
-      minVersion: DECK_ROLE_READER,
-      newer: { version: later + 20, minVersion: DECK_ROLE_READER },
+      minVersion: DECK_MIN_READER,
+      newer: { version: later + 20, minVersion: DECK_MIN_READER },
     });
-    // Its own: a v16 file at floor 16 with no role beside an address left
-    // goes back to 15 — the floor said what it held, not a requirement; and
-    // a kept pair naming a revision this build knows is dropped.
-    for (const own of [{ ...base, minVersion: DECK_ROLE_READER }, { ...base, newer: { version: DECK_STATE_VERSION, minVersion: DECK_ROLE_READER } }]) {
+    // A previous writer's lower floor cannot supersede the current floor.
+    // Once we understand a revision its saved version pair can go.
+    for (const own of [{ ...base, version: 16, minVersion: 16 }, { ...base, newer: { version: DECK_STATE_VERSION, minVersion: DECK_MIN_READER } }]) {
       const read = okDeck(JSON.stringify(own));
       expect(read.newer).toBeNull();
       const written = JSON.parse(serializeDeck(read.state, read.docExtras, read.newer));
@@ -628,7 +565,7 @@ describe("team membership across a restart", () => {
       workspaces: [{ ...teamState.workspaces[0], panes: [{ ...teamState.workspaces[0].panes[0], team: { teamId: "team-1", role: "lead", roleId: "chief" } }] }],
     };
     const written = JSON.parse(serializeDeck(chief, { version: 99, minVersion: 1, kept: true }));
-    expect([written.version, written.minVersion, written.kept]).toEqual([DECK_STATE_VERSION, DECK_ROLE_READER, true]);
+    expect([written.version, written.minVersion, written.kept]).toEqual([DECK_STATE_VERSION, DECK_MIN_READER, true]);
   });
 
   it("takes a role beside an address written as anything but a role's id as damage, and null as none", () => {
@@ -712,7 +649,7 @@ describe("team membership across a restart", () => {
     });
     const saved = JSON.parse(serializeDeck(okDeck(v11).state));
     expect(saved.version).toBe(DECK_STATE_VERSION);
-    expect(saved.minVersion).toBe(15);
+    expect(saved.minVersion).toBe(DECK_MIN_READER);
   });
 });
 
@@ -1161,9 +1098,7 @@ describe("provisioning panes across a restart", () => {
       // recreates the worktree from the same fork point.
       intent: { repo: "/repo", path: "/wt/deck-1", base: "develop", index: 1 },
     });
-    // The member comes back like every restored pane; its team's card is
-    // what holds the revive flow off a directory that may not exist.
-    expect(deck.state.workspaces[0].panes[0].idle).toEqual({ reason: "waking", origin: "restore" });
+    expect(deck.state.workspaces[0].panes[0].idle).toEqual({ reason: "parked" });
   });
 
   it("reads an intent an older build saved with the workspace name inside, and drops it on the next save", () => {
@@ -1373,10 +1308,7 @@ describe("schema revisions and the compatibility floor", () => {
   it("writes the current revision and its floor", () => {
     const out = JSON.parse(serializeDeck(state));
     expect(out.version).toBe(DECK_STATE_VERSION);
-    // The floor rose with v11 (a v10 reader misreads membership) and again
-    // with v15 (a v14 reader runs an archived workspace and drops its
-    // marker): each would save its misreading back, so it must park instead.
-    expect(out.minVersion).toBe(15);
+    expect(out.minVersion).toBe(DECK_MIN_READER);
   });
 
   it("round-trips a NEWER revision's unknown fields at every level", () => {
@@ -1443,64 +1375,6 @@ describe("schema revisions and the compatibility floor", () => {
   });
 });
 
-describe("the launch policy never reaches disk", () => {
-  const deckWith = (panes: DeckState["workspaces"][number]["panes"]): DeckState => ({
-    ...state,
-    workspaces: [{ ...state.workspaces[0], panes }],
-  });
-
-  it("a parked deck serializes exactly like the restored one it came from", () => {
-    // `parked` says what THIS launch decided, not what is true of the pane.
-    // Writing it would make the decision durable, and turning the setting off
-    // could never bring the pane back.
-    const seat = { teamId: "team-r", role: "lead", roleId: null };
-    const restored = deckWith([
-      { id: "pane-1", agentType: "claude", team: seat, idle: { reason: "waking", origin: "restore" } },
-    ]);
-    const parked = deckWith([{ id: "pane-1", agentType: "claude", team: seat, idle: { reason: "parked" } }]);
-    expect(serializeDeck(parked)).toBe(serializeDeck(restored));
-  });
-});
-
-describe("what reaches disk is decided by the REASON, not by the stamp", () => {
-  /** A pane mid-manual-wake: rising, but carrying the suspend's stamp. */
-  const rising: DeckState = {
-    ...state,
-    workspaces: [
-      {
-        ...state.workspaces[0],
-        panes: [
-          {
-            id: "pane-3",
-            agentType: "claude",
-            team: { teamId: "team-1", role: "lead", roleId: null },
-            idle: {
-              reason: "waking",
-              origin: "manual",
-              from: { reason: "suspended", at: "2026-07-25T09:00:00.000Z" },
-            },
-          },
-        ],
-      },
-    ],
-  };
-
-  it("does not persist a rising pane, stamp and all", () => {
-    // The discriminator has to be the reason: keying on `at` instead would
-    // pass every other test in this file while writing a LIVE pane to disk as
-    // suspended — it is mid-wake, and the stamp is only there so a failure
-    // can put it back.
-    const saved = JSON.parse(serializeDeck(rising));
-    expect(saved.workspaces[0].panes[0].idle).toBeUndefined();
-  });
-
-  it("comes back wanting a wake, not stopped", () => {
-    expect(okDeck(serializeDeck(rising)).state.workspaces[0].panes[0].idle).toEqual(
-      { reason: "waking", origin: "restore" },
-    );
-  });
-});
-
 describe("the retired rail expansion map", () => {
   it("is dropped on read and never written back", () => {
     // Which workspaces the old rail listed teams under means nothing to the
@@ -1535,10 +1409,6 @@ describe("deckImmediateKey", () => {
   });
   const base = deckImmediateKey(deckOf([pane()]));
 
-  it("changes when a durable idle marker lands", () => {
-    expect(deckImmediateKey(deckOf([pane({ idle: { reason: "suspended", at: "2026-11-16T00:00:00.000Z" } })]))).not.toBe(base);
-  });
-
   it("changes when a session binding changes", () => {
     const bound = deckImmediateKey(deckOf([pane({ session: { id: "s-1", boundAt: "2026-11-16T00:00:00.000Z" } })]));
     expect(bound).not.toBe(base);
@@ -1560,7 +1430,8 @@ describe("deckImmediateKey", () => {
     expect(deckImmediateKey(creating)).not.toBe(deckImmediateKey(settled));
   });
 
-  it("ignores what can wait: a rename, a non-durable idle marker", () => {
+  it("ignores renames and session-only idle markers", () => {
+    expect(deckImmediateKey(deckOf([pane({ idle: { reason: "suspended", at: "2026-11-16T00:00:00.000Z" } })]))).toBe(base);
     expect(deckImmediateKey(deckOf([pane()], { name: "renamed" }))).toBe(base);
     expect(deckImmediateKey(deckOf([pane({ idle: { reason: "parked" } })]))).toBe(base);
   });

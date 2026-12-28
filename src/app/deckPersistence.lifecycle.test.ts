@@ -12,7 +12,6 @@ const ipc = vi.hoisted(() => ({
 vi.mock("../ipc/state", () => ipc);
 vi.mock("./settingsManager", () => ({
   initSettings: () => Promise.resolve(),
-  getSettings: () => ({ parkAgentsOnLaunch: false }),
 }));
 
 const STORED = JSON.stringify({
@@ -105,35 +104,18 @@ describe("the deck's boot snapshot and saved revisions", () => {
     ipc.saveDeckState.mockClear();
     saved.mockClear();
 
-    // Parked is not a state the deck keeps: the file already says this deck.
-    store.dispatch({ type: "parkPane", wsId: "ws-1", paneId: "pane-1" });
-    const parked = store.revision();
+    store.dispatch({ type: "requestPanesWake", wsId: "ws-1", paneIds: ["pane-1"] });
+    expect(saved).toHaveBeenLastCalledWith(store.revision());
+    store.dispatch({ type: "suspendPanes", wsId: "ws-1", paneIds: ["pane-1"], at: "2026-11-21T00:00:00.000Z" });
+    expect(store.getSnapshot().workspaces[0].panes[0].idle?.reason).toBe("suspended");
+    expect(saved).toHaveBeenLastCalledWith(store.revision());
     await vi.runAllTimersAsync();
     expect(ipc.saveDeckState).not.toHaveBeenCalled();
-    expect(saved).toHaveBeenLastCalledWith(parked);
-
   });
 
   it("names a revision that came while a save was out, writing nothing past it, once that save lands", async () => {
     vi.useFakeTimers();
-    ipc.loadDeckState.mockResolvedValue(
-      JSON.stringify({
-        ...JSON.parse(STORED),
-        workspaces: [
-          {
-            id: "ws-1",
-            name: "web",
-            cwd: "/repo",
-            worktreeBaseDir: null,
-            teams: [{ id: "team-1", name: "web", cwd: "/repo" }],
-            panes: [
-              { id: "pane-1", agentType: "claude", team: { teamId: "team-1", role: "lead" } },
-              { id: "pane-2", agentType: "claude", team: { teamId: "team-1", role: "impl-1" } },
-            ],
-          },
-        ],
-      }),
-    );
+    ipc.loadDeckState.mockResolvedValue(STORED);
     const store = createDeckStore();
     const saved = vi.fn<(revision: number) => void>();
     persistence = createDeckPersistence(store, () => {}, saved);
@@ -141,14 +123,17 @@ describe("the deck's boot snapshot and saved revisions", () => {
     ipc.saveDeckState.mockClear();
     saved.mockClear();
 
-    // A suspend is written at once; while it is on its way, a pane parks —
-    // nothing the file keeps.
+    // A pause while a binding is being saved belongs to that same snapshot.
+    store.dispatch({ type: "requestPanesWake", wsId: "ws-1", paneIds: ["pane-1"] });
+    store.dispatch({ type: "clearPaneIdle", wsId: "ws-1", paneId: "pane-1" });
+    saved.mockClear();
     let land = () => {};
     ipc.saveDeckState.mockImplementationOnce(() => new Promise<void>((resolve) => (land = resolve)));
-    store.dispatch({ type: "suspendPanes", wsId: "ws-1", paneIds: ["pane-1"], at: "2026-11-21T00:00:00.000Z" });
-    const suspended = store.revision();
-    store.dispatch({ type: "parkPane", wsId: "ws-1", paneId: "pane-2" });
-    expect(store.revision()).toBeGreaterThan(suspended);
+    const at = "2026-11-21T00:00:00.000Z";
+    store.dispatch({ type: "setPaneSession", wsId: "ws-1", paneId: "pane-1", session: { id: "s-1", boundAt: at }, at });
+    const bound = store.revision();
+    store.dispatch({ type: "suspendPanes", wsId: "ws-1", paneIds: ["pane-1"], at });
+    expect(store.revision()).toBeGreaterThan(bound);
     expect(saved).not.toHaveBeenCalled();
 
     land();

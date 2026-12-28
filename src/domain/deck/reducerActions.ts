@@ -18,9 +18,9 @@ export type DeckAction =
    * catalog the reducer cannot. Like `at`, minted at the dispatch boundary. */
   | { type: "closeAgent"; wsId: string; paneId: string; at: string; sealTitle?: string }
   | { type: "closeWorkspace"; id: string; at: string }
-  /** Put a workspace away (phase "archiving"), `panes` — the agents the
-   * archive stops — marked suspended with it; it leaves navigation at once. */
-  | { type: "archiveWorkspace"; id: string; at: string; panes: readonly string[] }
+  /** Put the workspace away, suspending `panes` and parking the clients
+   * in `park` in the same change. */
+  | { type: "archiveWorkspace"; id: string; at: string; panes: readonly string[]; park?: readonly string[] }
   /** The archive's stop pass is done, owing `warnings`. */
   | { type: "settleArchive"; id: string; warnings: ArchiveWarnings }
   /** Bring an archived workspace back, and into view. */
@@ -71,7 +71,7 @@ export type DeckAction =
    * change, and take the woken ones off the suspended tray with it. */
   | { type: "requestPanesWake"; wsId: string; paneIds: readonly string[] }
   | { type: "failPaneWake"; wsId: string; paneId: string }
-  | { type: "parkPane"; wsId: string; paneId: string }
+  | { type: "parkPane"; wsId: string; paneId: string; reason: "stop" | "restore" }
   | { type: "resetPaneSession"; wsId: string; paneId: string }
   | {
       type: "setPaneSession";

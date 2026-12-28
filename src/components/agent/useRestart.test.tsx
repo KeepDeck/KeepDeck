@@ -2,7 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AgentRestartMode } from "../../domain/agents";
+import type { StartAfterExit } from "../../presentation/paneExitView";
 import type { IntentOutcome } from "../../domain/lifecycle";
 import { intentOutcomeText } from "../../presentation/lifecycleWords";
 import { useRestart } from "./useRestart";
@@ -14,12 +14,12 @@ const REFUSED: IntentOutcome = { kind: "refused", refusal: { kind: "notFound" } 
 /** Drive the hook from a throwaway component, exposing its state to the test.
  * The machine could not be reached at all while it lived inside the pane. */
 function harness(
-  onRestart?: (mode: AgentRestartMode) => Promise<IntentOutcome>,
+  onRestart?: (mode: StartAfterExit) => Promise<IntentOutcome>,
   idle: unknown = null,
 ) {
   let state: ReturnType<typeof useRestart> | undefined;
-  const Probe = ({ stopped }: { stopped: unknown }) => {
-    state = useRestart(onRestart, stopped);
+  const Probe = ({ stopped, freshOnly }: { stopped: unknown; freshOnly?: boolean }) => {
+    state = useRestart(onRestart, stopped, freshOnly);
     return null;
   };
   const host = document.createElement("div");
@@ -53,6 +53,18 @@ describe("useRestart", () => {
     await act(async () => h.read().restart("fresh"));
     expect(h.read().restarting).toBe(true);
     expect(h.read().restartFailed).toBe(false);
+  });
+
+  it("releases the old start when only a new conversation remains available without remounting", async () => {
+    const launch = vi.fn(async () => ACCEPTED);
+    const h = harness(launch);
+    roots.push(h.root);
+    await act(async () => h.read().restart("start"));
+    act(() => h.root.render(createElement(h.Probe, { stopped: null, freshOnly: true })));
+    expect(h.read().restarting).toBe(false);
+    await act(async () => h.read().restart("fresh"));
+    expect(launch).toHaveBeenCalledTimes(2);
+    expect(h.read().restarting).toBe(true);
   });
 
   it("stands down when the restart did not happen", async () => {
@@ -103,7 +115,7 @@ describe("useRestart", () => {
     roots.push(h.root);
     await act(async () => {
       h.read().restart("fresh");
-      h.read().restart("resume");
+      h.read().restart("start");
     });
     expect(onRestart).toHaveBeenCalledTimes(1);
   });

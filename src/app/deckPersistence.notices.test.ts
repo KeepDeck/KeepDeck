@@ -11,7 +11,6 @@ const ipc = vi.hoisted(() => ({
 vi.mock("../ipc/state", () => ipc);
 vi.mock("./settingsManager", () => ({
   initSettings: () => Promise.resolve(),
-  getSettings: () => ({ parkAgentsOnLaunch: false }),
 }));
 
 /** A deck a build from before September 2026 wrote: v10, panes carrying

@@ -432,8 +432,10 @@ describe("createMailService", () => {
     await h.send("hi");
     first();
     first();
+    expect(h.service.answering("pane-2")).toBe(true);
     expect(h.woken).toEqual([]);
     second();
+    expect(h.service.answering("pane-2")).toBe(false);
     expect(h.woken).toEqual(["pane-2"]);
   });
 

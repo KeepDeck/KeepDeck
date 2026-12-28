@@ -8,7 +8,7 @@
 //! Until the page's first set of facts — its handshake brings it — all of
 //! this is off.
 
-use super::snapshot::{pane_phase, team_phase, workspace_phase, PanePhase, TeamPhase, WorkspacePhase};
+use super::snapshot::{PanePhase, Reading, TeamPhase, WorkspacePhase};
 use super::create::ForkStage;
 use super::{launch, Fx, Kind, LaunchOwner, LeaseAsk, Op, Permit, Sent, State};
 use crate::domain::command::{Cmd, MeasureResult, Outcome, Pass, PlanMode, PlanResult, ProbeResult, RegistryResult, Revision, StartResult, StartTarget, WakeEdit};
@@ -36,8 +36,6 @@ pub struct StartFacts {
     pub catalog_ready: bool,
     /// What a plan's build needs of the app is there.
     pub context_ready: bool,
-    /// The launch policy: a pane coming back by a launch's restore stays down.
-    pub park_on_launch: bool,
     pub panes: BTreeMap<PaneId, StartPane>,
 }
 
@@ -54,6 +52,7 @@ pub struct StartPane {
     pub agent: String,
     /// Its agent is in the catalog.
     pub available: bool,
+    pub supports_resume: bool,
     pub remote: bool,
     /// The folder it runs in; none while the page cannot say.
     pub cwd: Option<Dir>,
@@ -89,7 +88,7 @@ pub enum Slot {
 
 impl Slot {
     /// The launch the slot holds, by the command that opened it.
-    fn open(&self) -> Option<CommandId> {
+    pub(super) fn open(&self) -> Option<CommandId> {
         match self {
             Slot::Empty => None,
             Slot::Starting { open } | Slot::Live { open, .. } | Slot::Exited { open, .. } | Slot::Failed { open } => Some(*open),
@@ -153,22 +152,20 @@ pub enum Debt {
     Seated,
     /// The person asked for it by name.
     Manual,
+    /// An explicit Start taking over a finished slot, pinned to its chosen plan.
+    StartAgain,
     /// The person asked it up anew, `mode`'s way, by `by`: the restart
     /// that stopped it to bring it back, or a start fresh that moved it.
-    Restart { by: OpId, mode: RestartMode },
-    /// Its launch `previous` ended without a word of its own, and is
-    /// replaced: `action`'s way.
-    Recovery { previous: CommandId, action: Recover },
-}
-
-/// How an exit taken up brings its pane back.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum Recover {
-    /// The same conversation, once more.
-    RetryOnce,
-    /// Fresh, its conversation cleared.
-    Fresh,
+    Restart {
+        by: OpId,
+        mode: RestartMode,
+        /// Only a named restart must keep the original input. Changing
+        /// seats or relocating a pane intentionally replaces the input.
+        #[serde(default)]
+        pinned: bool,
+    },
+    /// One retry of the same conversation after a silent exit.
+    Recovery { previous: CommandId },
 }
 
 /// How far a pane's start has come — what its last step found or made.
@@ -183,8 +180,7 @@ pub enum Stage {
     AwaitPlan { plan: CommandId, mode: PlanMode },
     /// Its folder was looked at.
     ProbeDone { result: ProbeResult },
-    /// Its plan is to be made in `mode`: a restore whose own way failed
-    /// starts fresh.
+    /// Build this specific plan, preserving the requested conversation.
     Build { mode: PlanMode },
     /// Its plan was asked for in `mode`, by the build `by`, and answered.
     Prepared {
@@ -220,7 +216,7 @@ pub enum Stage {
     /// by a plan made `next`'s way — for the pane as its inputs were then,
     /// `input`: the old plan retired, then its slot let go of, each once its
     /// owner took it.
-    Releasing { previous: CommandId, source: SessionKey, input: u32, next: PlanMode, retired: bool, released: bool },
+    Releasing { previous: CommandId, source: Option<SessionKey>, input: u32, next: PlanMode, retired: bool, released: bool },
     /// Down until something moves it: a person's ask, a change of its inputs.
     Held { cause: Hold },
 }
@@ -308,6 +304,7 @@ pub enum Cause {
     Facts,
     Archived,
     Leaving,
+    Stopping,
     Suspending,
     Suspended,
     Restarting,
@@ -330,8 +327,6 @@ pub enum Cause {
     PreparedPlan,
     AgentUnavailable,
     Parked,
-    /// Coming back by a launch's restore, which the policy holds down.
-    PolicyPark,
     MissingDir,
     WakeFailed,
     PutBackRefused,
@@ -473,18 +468,19 @@ fn bound(fact: &StartPane) -> bool {
 /// read from the facts, the world and its row alone, so the same state
 /// always says the same.
 pub fn decide(state: &State, pane: PaneId) -> Decision {
-    judge(state, pane, state.starts.rows.get(&pane))
+    judge(&Reading::live(state), pane, state.starts.rows.get(&pane))
 }
 
 /// [`decide`] for the pane as `row` would leave it.
-fn judge(state: &State, pane: PaneId, row: Option<&StartRow>) -> Decision {
+fn judge(read: &Reading, pane: PaneId, row: Option<&StartRow>) -> Decision {
+    let state = read.state;
     let Some(facts) = &state.starts.facts else { return wait(Cause::Disabled) };
     if !state.open() {
         return wait(Cause::Barrier);
     }
     // Nothing is let in while the sessions are gone: a launch not handed
     // over yet gives its permit back, its open left out as it was.
-    if state.sessions_down {
+    if state.sessions_down || super::launch::unconfirmed(state, pane) {
         return match row.map(|row| &row.stage) {
             Some(Stage::Opening { launch, permit: Some(_), handed: false }) => {
                 then(Cause::SessionsDown, NextStart::Move(Stage::Opening { launch: launch.clone(), permit: None, handed: false }))
@@ -498,10 +494,20 @@ fn judge(state: &State, pane: PaneId, row: Option<&StartRow>) -> Decision {
     // insertion the facts have not shown, or one the world has not taken.
     let unseen = world.is_some() != fact.is_some() && !gone(state, facts, pane);
     if unseen || row.is_some_and(|row| row.ahead_of(facts, pane)) {
+        if let Some(Stage::Opening { launch, permit: Some(_), handed }) = row.map(|row| &row.stage) {
+            return then(Cause::Facts, NextStart::Move(Stage::Opening { launch: launch.clone(), permit: None, handed: *handed }));
+        }
         return wait(Cause::Facts);
     }
-    if let Some(decision) = row.and_then(|row| launching(state, pane, row, fact).or_else(|| unheld(state, pane, row, fact))) {
+    if let Some(decision) = row.and_then(|row| launching(read, pane, row, fact).or_else(|| unheld(state, pane, row, fact))) {
         return decision;
+    }
+    if let (Some(row), Some(fact)) = (row, fact) {
+        if matches!(row.debt, Some(Debt::StartAgain | Debt::Restart { pinned: true, .. })) && !matches!(row.stage, Stage::Held { .. })
+            && mode_of(&row.stage).is_some_and(|mode| !fits(mode, fact) || *mode == PlanMode::Fresh && bound(fact)
+                    || matches!(row.debt, Some(Debt::Restart { mode: RestartMode::Resume, .. })) && !fact.supports_resume) {
+            return then(Cause::Facts, NextStart::Cancel);
+        }
     }
     // Whatever else holds it, what was asked or made for a pane that is not
     // that pane any more counts no more. A hold stands for the same instance
@@ -515,7 +521,7 @@ fn judge(state: &State, pane: PaneId, row: Option<&StartRow>) -> Decision {
         }
     }
     // What the lifecycle does to it comes first, whatever else it waits on.
-    if let Some(cause) = held_down(state, pane) {
+    if let Some(cause) = held_down(read, pane) {
         return wait(cause);
     }
     if !facts.active.as_ref().is_some_and(|active| state.world.workspaces.contains_key(active)) {
@@ -533,7 +539,7 @@ fn judge(state: &State, pane: PaneId, row: Option<&StartRow>) -> Decision {
     let Some(TeamAt::Attached { cwd, .. }) = state.world.teams.get(&world.team).map(|team| &team.at) else {
         return wait(Cause::Placement);
     };
-    if fact.workspace != world.workspace || fact.team != world.team || fact.cwd.as_ref() != Some(cwd) {
+    if fact.workspace != world.workspace || fact.team != world.team || fact.remote != world.remote || fact.cwd.as_ref() != Some(cwd) {
         return wait(Cause::Placement);
     }
     if let Some(decision) = continued(state, pane, row, fact) {
@@ -543,17 +549,20 @@ fn judge(state: &State, pane: PaneId, row: Option<&StartRow>) -> Decision {
         return wait(Cause::AgentUnavailable);
     }
     let debt = row.and_then(|row| row.debt);
-    let person = matches!(debt, Some(Debt::Manual | Debt::Restart { .. }));
-    // Its marker allows only the write that fits it: asked for — by name, or
-    // by a restart — a pane put down or rising on its own is marked asked
-    // for; rising on its own under the policy, and owed nothing, it is put
-    // down.
+    let person = matches!(debt, Some(Debt::Manual | Debt::StartAgain | Debt::Restart { .. }));
+    // An old page can still report an automatic restore. Without a launch
+    // owed by an operation, turn that marker into an ordinary stopped pane.
+    // An explicit wake or restart takes precedence.
     let edit = match &fact.idle {
         StartIdle::Parked if person => Some((Cause::Parked, WakeEdit::BeginManual)),
         StartIdle::Waking { origin: WakeOrigin::Restore, .. } if person => Some((Cause::Ready, WakeEdit::BeginManual)),
         StartIdle::Parked => return wait(Cause::Parked),
         StartIdle::Suspended { .. } => return wait(Cause::Suspended),
-        StartIdle::Waking { origin: WakeOrigin::Restore, .. } if facts.park_on_launch && debt.is_none() => Some((Cause::PolicyPark, WakeEdit::Park)),
+        StartIdle::Waking { origin: WakeOrigin::Restore, .. }
+            if fact.slot == Slot::Empty && debt.is_none() && row.is_none_or(|r| r.stage == Stage::Check) =>
+        {
+            Some((Cause::Parked, WakeEdit::Park))
+        }
         StartIdle::Ready | StartIdle::Waking { .. } => None,
     };
     let in_flight = row.is_some_and(|row| row.step.is_some());
@@ -566,7 +575,7 @@ fn judge(state: &State, pane: PaneId, row: Option<&StartRow>) -> Decision {
     if let Some(cause) = row.and_then(|row| for_the_person(row, fact)) {
         return wait(cause);
     }
-    if let Some(cause) = shown(&fact.slot) {
+    if let Some(cause) = shown(state, pane, fact) {
         return wait(cause);
     }
     if launch::pane_busy(state, &LaunchOwner::Pane { pane }) {
@@ -575,7 +584,7 @@ fn judge(state: &State, pane: PaneId, row: Option<&StartRow>) -> Decision {
     if in_flight {
         return wait(Cause::InFlight);
     }
-    prepare(state, pane, row, fact, cwd)
+    prepare(read, pane, row, fact, cwd)
 }
 
 /// What the page is shown of bringing its panes up, as of the set of facts
@@ -585,6 +594,10 @@ fn judge(state: &State, pane: PaneId, row: Option<&StartRow>) -> Decision {
 #[ts(export, export_to = "lifecycle/")]
 pub struct StartProjection {
     pub seq: u32,
+    pub teams: BTreeMap<TeamId, super::teams::TeamControls>,
+    /// Teams with a member confirmed running in this snapshot, including
+    /// workspaces off screen. Activity and previous turns have no say.
+    pub running_teams: BTreeMap<TeamId, Vec<PaneId>>,
     pub panes: BTreeMap<PaneId, StartView>,
 }
 
@@ -596,11 +609,10 @@ pub struct StartProjection {
 pub struct StartView {
     /// Its attempt: what a retry of its plan names.
     pub run: Option<RunId>,
-    pub reach: AgentReach,
+    pub status: AgentLifecycle,
     /// Why it is not starting now.
     pub cause: Cause,
-    /// A wake asked for by name would be taken.
-    pub can_wake: bool,
+    pub actions: PaneActions,
     /// The folder it would wake in, gone.
     pub missing_dir: Option<Dir>,
     /// The build whose failure a retry of its plan names, while that retry
@@ -616,24 +628,55 @@ pub struct StartView {
     pub permit: Option<PermitId>,
 }
 
-/// Whether an agent can be reached: running, on its way up by itself, or
-/// down.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(tag = "kind", rename_all = "camelCase")]
+/// Identity seen by a restart caller. Capture compares this with the latest
+/// slot and start inputs before relinquishing the old process.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "lifecycle/")]
-pub enum AgentReach {
-    Running,
-    Starting,
-    Down { why: AgentDown },
+pub struct RestartTarget {
+    pub instance: String,
+    pub run: RunId,
+    pub input: u32,
+    pub slot: Slot,
+    pub conversation: Option<SessionKey>,
+    pub can_resume: bool,
 }
 
-/// Why an agent is down: each a different thing for somebody to do.
+/// Process intents the machine would take now. Each is checked again
+/// against current facts when it arrives.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "lifecycle/")]
+pub struct PaneActions {
+    pub can_wake: bool,
+    pub restart: Option<RestartTarget>,
+    pub can_stop: bool,
+    pub suspend_block: Option<SuspendBlock>,
+}
+
+/// The reason a pane cannot take Suspend, shared by single and team actions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export, export_to = "lifecycle/")]
-pub enum AgentDown {
-    /// Put down: by the person, or by the launch policy.
-    Parked,
+pub enum SuspendBlock {
+    Stopped,
+    Remote,
+    Provisioning,
+    InFlight,
+    Busy,
+}
+
+/// The one current status of a pane. Derived from the operation, start
+/// and host evidence on each read. A removed pane has no entry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+#[ts(export, export_to = "lifecycle/")]
+pub enum AgentLifecycle {
+    Running,
+    Starting,
+    Restarting,
+    /// Stopped until explicitly requested.
+    Stopped,
     Suspended,
     /// Its team's folder could not be made.
     ProvisioningFailed,
@@ -644,58 +687,77 @@ pub enum AgentDown {
     /// Its workspace is not on screen, and nothing runs or is owed there.
     WorkspaceClosed,
     WorkspaceArchived,
+    /// The session watcher is gone. There is no confirmed process status.
+    Unconfirmed,
     /// Its process ended.
     Exited,
     /// Its launch, or the plan for it, failed.
     FailedToStart,
     /// The lifecycle is taking it down.
-    Leaving,
+    Closing,
+    Stopping,
     Suspending,
 }
 
 /// The page's view of every pane the machine knows of, read from the same
 /// decision that moves each: none before the first set of facts.
-pub fn projection(state: &State) -> Option<StartProjection> {
+pub(super) fn projection(read: &Reading) -> Option<StartProjection> {
+    let state = read.state;
     let facts = state.starts.facts.as_ref()?;
     let known: BTreeSet<PaneId> = state.world.panes.keys().chain(facts.panes.keys()).copied().collect();
-    let panes = known
-        .into_iter()
-        .filter(|&pane| !gone(state, facts, pane))
-        .filter_map(|pane| {
-            let cause = decide(state, pane).cause;
-            let reach = reach(state, pane, cause)?;
-            let row = state.starts.rows.get(&pane);
-            let held = row.and_then(|row| match &row.stage {
-                Stage::Held { cause } => Some(cause),
-                _ => None,
-            });
-            let view = StartView {
-                run: row.map(|row| row.run),
-                reach,
-                cause,
-                can_wake: state.open() && state.world.panes.get(&pane).is_some_and(|world| super::capture::wake_blocked(state, &world.workspace, pane).is_none()),
-                missing_dir: match held {
-                    Some(Hold::MissingDir { dir }) => Some(dir.clone()),
-                    _ => None,
-                },
-                failed_build: match held {
-                    Some(Hold::PlanFailed { by, .. }) if cause == Cause::PlanFailed => *by,
-                    _ => None,
-                },
-                wake_failed: match held {
-                    Some(Hold::WakeFailed { failed } | Hold::PutBackRefused { failed }) => Some(*failed),
-                    _ => None,
-                },
-                occupied: match held {
-                    Some(Hold::Occupied { registry, dismissed: false }) => Some(*registry),
-                    _ => None,
-                },
-                permit: row.and_then(|row| permit_of(&row.stage)),
-            };
-            Some((pane, view))
-        })
-        .collect();
-    Some(StartProjection { seq: facts.seq, panes })
+    let mut running_teams = BTreeMap::<TeamId, Vec<PaneId>>::new();
+    let panes = known.into_iter().filter_map(|pane| {
+        let view = pane_view(read, facts, pane)?;
+        if view.status == AgentLifecycle::Running {
+            if let Some(owner) = state.world.panes.get(&pane) {
+                running_teams.entry(owner.team.clone()).or_default().push(pane);
+            }
+        }
+        Some((pane, view))
+    }).collect();
+    let teams = super::teams::controls(read, facts, &panes);
+    Some(StartProjection { seq: facts.seq, teams, running_teams, panes })
+}
+
+pub(super) fn pane_view(read: &Reading, facts: &StartFacts, pane: PaneId) -> Option<StartView> {
+    let state = read.state;
+    if gone(state, facts, pane) {
+        return None;
+    }
+    let cause = judge(read, pane, state.starts.rows.get(&pane)).cause;
+    let status = status(read, pane, cause)?;
+    let row = state.starts.rows.get(&pane);
+    let held = row.and_then(|row| match &row.stage {
+        Stage::Held { cause } => Some(cause),
+        _ => None,
+    });
+    Some(StartView {
+        run: row.map(|row| row.run),
+        status,
+        cause,
+        actions: super::capture::pane_actions(read, pane, status),
+        missing_dir: match held {
+            Some(Hold::MissingDir { dir }) => Some(dir.clone()),
+            _ => None,
+        },
+        failed_build: match held {
+            Some(Hold::PlanFailed { by, .. }) if cause == Cause::PlanFailed => *by,
+            _ => None,
+        },
+        wake_failed: match held {
+            Some(Hold::WakeFailed { failed } | Hold::PutBackRefused { failed }) => Some(*failed),
+            _ => None,
+        },
+        occupied: match held {
+            Some(Hold::Occupied { registry, dismissed: false }) => Some(*registry),
+            _ => None,
+        },
+        permit: row.and_then(|row| permit_of(&row.stage)),
+    })
+}
+
+pub(super) fn current_status(read: &Reading, pane: PaneId) -> Option<AgentLifecycle> {
+    status(read, pane, judge(read, pane, read.state.starts.rows.get(&pane)).cause)
 }
 
 /// Whether the pane's agent can be reached: what the lifecycle does to it
@@ -703,66 +765,134 @@ pub fn projection(state: &State) -> Option<StartProjection> {
 /// what holds its agent itself down — gone from the catalog, its folder
 /// gone, put down or suspended — then what its slot holds, then why it is
 /// not starting. None once it is gone.
-fn reach(state: &State, pane: PaneId, cause: Cause) -> Option<AgentReach> {
+fn status(read: &Reading, pane: PaneId, cause: Cause) -> Option<AgentLifecycle> {
+    let state = read.state;
     if cause == Cause::Gone {
         return None;
     }
-    if let Some(held) = held_down(state, pane) {
-        return reached(held);
+    // The operation retains its goal, but an unknown exit takes
+    // precedence over its progress until the host supplies evidence.
+    if super::launch::unconfirmed(state, pane) {
+        return Some(AgentLifecycle::Unconfirmed);
+    }
+    // A Wake is in progress from acceptance, even before the deck
+    // clears its previous idle marker. A second Wake joins that operation.
+    let waking = || super::capture::joined(state, pane).is_some();
+    if state.sessions_down && waking() {
+        return Some(AgentLifecycle::Unconfirmed);
+    }
+    if let Some(held) = held_down(read, pane) {
+        // Explicit Fresh on an exit card releases only a finished slot.
+        if held == Cause::Restarting && state.ops.values().filter_map(|op| op.teardown()).any(|op| {
+            op.panes.contains(&pane) && op.restart_target.as_ref().is_some_and(|target| !matches!(target.slot, Slot::Live { .. }))
+        }) {
+            return Some(AgentLifecycle::Starting);
+        }
+        if held == Cause::Suspended && waking() {
+            return Some(AgentLifecycle::Starting);
+        }
+        return status_for(held);
+    }
+    if state.starts.rows.get(&pane).is_some_and(|row| matches!(row.stage, Stage::Releasing { .. })) {
+        return Some(AgentLifecycle::Starting);
     }
     let facts = state.starts.facts.as_ref()?;
     let fact = facts.panes.get(&pane);
     let missing = state.starts.rows.get(&pane).is_some_and(|row| matches!(row.stage, Stage::Held { cause: Hold::MissingDir { .. } }));
-    let down = |why| Some(AgentReach::Down { why });
     if let Some(fact) = fact {
         if facts.catalog_ready && !fact.available {
-            return down(AgentDown::AgentUnavailable);
+            return Some(AgentLifecycle::AgentUnavailable);
         }
         if missing {
-            return down(AgentDown::WorktreeMissing);
+            return Some(AgentLifecycle::WorktreeMissing);
         }
         match fact.idle {
-            StartIdle::Parked => return down(AgentDown::Parked),
-            StartIdle::Suspended { .. } => return down(AgentDown::Suspended),
+            StartIdle::Parked | StartIdle::Suspended { .. } if waking() => return Some(AgentLifecycle::Starting),
+            StartIdle::Parked => return Some(AgentLifecycle::Stopped),
+            StartIdle::Suspended { .. } => return Some(AgentLifecycle::Suspended),
             StartIdle::Ready | StartIdle::Waking { .. } => {}
         }
     }
-    match fact.map(|fact| &fact.slot) {
-        Some(Slot::Live { .. }) => Some(AgentReach::Running),
-        Some(Slot::Starting { .. }) => Some(AgentReach::Starting),
-        Some(Slot::Exited { .. }) => reached(Cause::Exited),
-        Some(Slot::Failed { .. }) => reached(Cause::Failed),
-        Some(Slot::Empty) | None => reached(cause),
-    }
+    status_for(fact.and_then(|fact| shown(state, pane, fact)).unwrap_or(cause))
 }
 
-/// Whether a pane held by `cause` can be reached.
-fn reached(cause: Cause) -> Option<AgentReach> {
-    let down = |why| Some(AgentReach::Down { why });
+/// A live terminal can be replaced. On the exit card only an explicit
+/// new conversation needs this path. Ordinary Start uses Wake.
+pub(super) fn restart_target(state: &State, pane: PaneId, status: AgentLifecycle) -> Option<RestartTarget> {
+    let facts = state.starts.facts.as_ref()?;
+    let fact = facts.panes.get(&pane)?;
+    let owner = state.world.panes.get(&pane)?;
+    let row = state.starts.rows.get(&pane)?;
+    if state.sessions_down || launch::unconfirmed(state, pane) || !facts.catalog_ready || !facts.context_ready || !fact.available || fact.remote || owner.remote
+        || owner.workspace != fact.workspace || owner.team != fact.team || fact.idle != StartIdle::Ready
+        || fact.cwd.is_none() || fact.cwd != state.world.team_cwd(&owner.team) || row.step.is_some()
+        || row.target.as_ref().is_none_or(|t| t.instance != fact.instance || t.workspace != fact.workspace)
+        || state.attempts.values().any(|a| a.owner.pane() == Some(pane)) {
+        return None;
+    }
+    let live = match (&row.stage, &fact.slot, status) {
+        (Stage::Started { launch, .. }, Slot::Live { open, .. }, AgentLifecycle::Running) if launch.open == *open => true,
+        (Stage::Started { launch, .. }, Slot::Exited { open, .. } | Slot::Failed { open }, AgentLifecycle::Exited | AgentLifecycle::FailedToStart)
+            if launch.open == *open => false,
+        (Stage::Held { cause: Hold::Occupied { dismissed: true, .. } | Hold::OpenFailed | Hold::Choose { .. } | Hold::PlanFailed { .. } },
+            Slot::Empty | Slot::Exited { .. } | Slot::Failed { .. }, AgentLifecycle::Exited | AgentLifecycle::FailedToStart) => false,
+        _ => return None,
+    };
+    if let Slot::Live { session, .. } = fact.slot {
+        if shown(state, pane, fact) != Some(Cause::Running) || !launch::sessions_match(state, pane, Some(session)) {
+            return None;
+        }
+    } else if launch::pane_busy(state, &launch_owner(pane, fact)) {
+        return None;
+    }
+    Some(RestartTarget {
+        instance: fact.instance.clone(),
+        run: row.run,
+        input: fact.input,
+        slot: fact.slot.clone(),
+        conversation: fact.conversation.clone(),
+        can_resume: live && fact.supports_resume && fact.conversation.as_ref().is_some_and(|key| key.agent == fact.agent && !key.session.is_empty()),
+    })
+}
+
+/// The teardown itself now owns the pane, so the public status already
+/// says Restarting. Recheck the underlying launch before touching it.
+pub(super) fn restart_stands(state: &State, pane: PaneId, expected: &RestartTarget) -> bool {
+    let status = match expected.slot {
+        Slot::Live { .. } => AgentLifecycle::Running,
+        Slot::Exited { .. } => AgentLifecycle::Exited,
+        _ => AgentLifecycle::FailedToStart,
+    };
+    restart_target(state, pane, status).as_ref() == Some(expected)
+}
+
+/// The status implied by the decision in the absence of stronger evidence.
+fn status_for(cause: Cause) -> Option<AgentLifecycle> {
     match cause {
         Cause::Gone => None,
-        Cause::Archived => down(AgentDown::WorkspaceArchived),
-        Cause::Leaving => down(AgentDown::Leaving),
-        Cause::Suspending => down(AgentDown::Suspending),
-        Cause::Suspended => down(AgentDown::Suspended),
-        Cause::ProvisionFailed => down(AgentDown::ProvisioningFailed),
-        Cause::AgentUnavailable => down(AgentDown::AgentUnavailable),
-        Cause::Parked | Cause::PolicyPark => down(AgentDown::Parked),
-        Cause::MissingDir => down(AgentDown::WorktreeMissing),
+        Cause::Archived => Some(AgentLifecycle::WorkspaceArchived),
+        Cause::Leaving => Some(AgentLifecycle::Closing),
+        Cause::Stopping => Some(AgentLifecycle::Stopping),
+        Cause::Suspending => Some(AgentLifecycle::Suspending),
+        Cause::Suspended => Some(AgentLifecycle::Suspended),
+        Cause::ProvisionFailed => Some(AgentLifecycle::ProvisioningFailed),
+        Cause::AgentUnavailable => Some(AgentLifecycle::AgentUnavailable),
+        Cause::Parked => Some(AgentLifecycle::Stopped),
+        Cause::MissingDir => Some(AgentLifecycle::WorktreeMissing),
         // Owed nothing off screen: see `inactive`.
-        Cause::Inactive => down(AgentDown::WorkspaceClosed),
-        Cause::Exited | Cause::Occupied => down(AgentDown::Exited),
-        Cause::Failed | Cause::WakeFailed | Cause::PutBackRefused | Cause::PlanFailed | Cause::Choose => down(AgentDown::FailedToStart),
-        Cause::Running => Some(AgentReach::Running),
+        Cause::Inactive => Some(AgentLifecycle::WorkspaceClosed),
+        Cause::Exited | Cause::Occupied => Some(AgentLifecycle::Exited),
+        Cause::Failed | Cause::WakeFailed | Cause::PutBackRefused | Cause::PlanFailed | Cause::Choose => Some(AgentLifecycle::FailedToStart),
+        Cause::Running => Some(AgentLifecycle::Running),
+        Cause::Restarting => Some(AgentLifecycle::Restarting),
+        Cause::SessionsDown => Some(AgentLifecycle::Unconfirmed),
         // Not known yet, or on its way up by itself.
         Cause::Disabled
         | Cause::Barrier
-        | Cause::SessionsDown
         | Cause::Facts
         | Cause::Active
         | Cause::Context
         | Cause::Catalog
-        | Cause::Restarting
         | Cause::Restoring
         | Cause::Creating
         | Cause::Placement
@@ -774,22 +904,24 @@ fn reached(cause: Cause) -> Option<AgentReach> {
         | Cause::InFlight
         | Cause::Size
         | Cause::Lease
-        | Cause::Ready => Some(AgentReach::Starting),
+        | Cause::Ready => Some(AgentLifecycle::Starting),
     }
 }
 
 /// What the lifecycle is doing to the pane, its team or its workspace that
 /// holds any start of it, first cause first.
-fn held_down(state: &State, pane: PaneId) -> Option<Cause> {
+fn held_down(read: &Reading, pane: PaneId) -> Option<Cause> {
+    let state = read.state;
     let world = state.world.panes.get(&pane)?;
-    let workspace = workspace_phase(state, &world.workspace);
+    let workspace = read.workspace_phase(&world.workspace);
     match workspace {
         Some(WorkspacePhase::Archiving | WorkspacePhase::Archived) => return Some(Cause::Archived),
         Some(WorkspacePhase::Closing) => return Some(Cause::Leaving),
         Some(WorkspacePhase::Live | WorkspacePhase::Restoring) | None => {}
     }
-    match pane_phase(state, &pane) {
+    match read.pane_phase(&pane) {
         Some(PanePhase::Leaving) => return Some(Cause::Leaving),
+        Some(PanePhase::Stopping) => return Some(Cause::Stopping),
         Some(PanePhase::Suspending) => return Some(Cause::Suspending),
         Some(PanePhase::Suspended) => return Some(Cause::Suspended),
         Some(PanePhase::Restarting) => return Some(Cause::Restarting),
@@ -798,7 +930,7 @@ fn held_down(state: &State, pane: PaneId) -> Option<Cause> {
     if workspace == Some(WorkspacePhase::Restoring) {
         return Some(Cause::Restoring);
     }
-    match team_phase(state, &world.team) {
+    match read.team_phase(&world.team) {
         Some(TeamPhase::Creating) => Some(Cause::Creating),
         Some(TeamPhase::Failed) => Some(Cause::ProvisionFailed),
         Some(TeamPhase::Leaving | TeamPhase::TearingDown | TeamPhase::Owed) => Some(Cause::Leaving),
@@ -816,8 +948,9 @@ fn held_down(state: &State, pane: PaneId) -> Option<Cause> {
 /// is another pane: its start begins anew. An exit taken up goes on as its
 /// launch's too: its registry asked, its slot let go of — see
 /// [`releasing`].
-fn launching(state: &State, pane: PaneId, row: &StartRow, fact: Option<&StartPane>) -> Option<Decision> {
-    let cause = fact.and_then(|fact| shown(&fact.slot)).unwrap_or(Cause::Starting);
+fn launching(read: &Reading, pane: PaneId, row: &StartRow, fact: Option<&StartPane>) -> Option<Decision> {
+    let state = read.state;
+    let cause = fact.and_then(|fact| shown(state, pane, fact)).unwrap_or(Cause::Starting);
     let another = fact.is_some_and(|fact| row.target.as_ref().is_some_and(|target| target.workspace != fact.workspace || target.instance != fact.instance));
     match &row.stage {
         Stage::Opening { handed: true, .. } | Stage::Started { .. } | Stage::Registry { .. } | Stage::Releasing { .. } if another => {
@@ -832,7 +965,7 @@ fn launching(state: &State, pane: PaneId, row: &StartRow, fact: Option<&StartPan
             }
             // Nothing more is asked for a pane being taken down; if that is
             // undone, it goes on.
-            if let Some(held) = held_down(state, pane) {
+            if let Some(held) = held_down(read, pane) {
                 return Some(wait(held));
             }
             if row.step.is_some() {
@@ -847,41 +980,54 @@ fn launching(state: &State, pane: PaneId, row: &StartRow, fact: Option<&StartPan
             if !handed && fact.and_then(|fact| fact.slot.open()) == Some(launch.open) {
                 return Some(then(cause, NextStart::Move(Stage::Opening { launch: launch.clone(), permit: *permit, handed: true })));
             }
-            let lapsed = permit.is_some_and(|permit| !handed && !admissible(state, pane, row, fact, launch, permit));
-            Some(if lapsed { then(cause, NextStart::Move(Stage::Opening { launch: launch.clone(), permit: None, handed: *handed })) } else { wait(held_down(state, pane).unwrap_or(cause)) })
+            // The host can fail before asking for admission. Once this
+            // exact open fails with no process or attempt, give back any
+            // unused permit immediately. A different slot cannot settle it.
+            if *handed
+                && row.step.is_none()
+                && fact.is_some_and(|fact| fact.slot == Slot::Failed { open: launch.open } && !launch::pane_busy(state, &launch_owner(pane, fact)))
+            {
+                return Some(then(Cause::Failed, NextStart::Move(Stage::Held { cause: Hold::OpenFailed })));
+            }
+            let lapsed = permit.is_some_and(|permit| {
+                if *handed {
+                    !fact.is_some_and(|fact| owns_launch(state, pane, row, fact, launch, permit))
+                } else {
+                    !admissible(read, pane, row, fact, launch, permit)
+                }
+            });
+            Some(if lapsed { then(cause, NextStart::Move(Stage::Opening { launch: launch.clone(), permit: None, handed: *handed })) } else { wait(held_down(read, pane).unwrap_or(cause)) })
         }
         // What the lifecycle does to it shows over its process.
-        Stage::Started { .. } => Some(wait(held_down(state, pane).unwrap_or(cause))),
+        Stage::Started { .. } => Some(wait(held_down(read, pane).unwrap_or(cause))),
         _ => None,
     }
 }
 
 /// A recovery still stands for the pane as it was decided for: the same
-/// inputs, the same conversation — or none, once the replacement cleared it
-/// itself — and a slot no other launch holds. Read before anything else of
-/// it, a step out included.
+/// inputs, the same conversation and a slot no other launch holds.
+/// Check these even when a step is outstanding.
 fn stands(row: &StartRow, fact: &StartPane) -> bool {
-    let (launch, input, source, cleared) = match &row.stage {
+    let (launch, input, source) = match &row.stage {
         Stage::Registry { launch, input } => {
             let Some(source) = source_of(launch) else { return false };
-            (launch.open, *input, source, false)
+            (launch.open, *input, Some(source))
         }
-        Stage::Releasing { previous, source, input, next, released, .. } => (*previous, *input, source, *released && *next == PlanMode::Fresh),
+        Stage::Releasing { previous, source, input, .. } => (*previous, *input, source.as_ref()),
         _ => return true,
     };
     let own = fact.slot.open().is_none_or(|open| open == launch);
-    own && fact.input == input && (fact.conversation.as_ref() == Some(source) || cleared && fact.conversation.is_none())
+    own && fact.input == input && fact.conversation.as_ref() == source
 }
 
 /// A launch replaced: its old plan retired, then its slot let go of — each
 /// named by the old launch, and asked for whatever the facts show of the
 /// slot yet: its owner refuses one the slot is not that launch's. Once both
 /// are taken, the facts show the slot empty and its process is gone, the
-/// new plan is made: fresh, the conversation cleared first, or the same
-/// conversation once more. See [`stands`] for what it is bound to.
+/// new plan requests the same conversation once more. See [`stands`].
 fn releasing(state: &State, pane: PaneId, fact: &StartPane, row: &StartRow) -> Decision {
     let Stage::Releasing { next, retired, released, .. } = &row.stage else { unreachable!("read for a launch replaced") };
-    let cause = shown(&fact.slot).unwrap_or(Cause::Starting);
+    let cause = shown(state, pane, fact).unwrap_or(Cause::Starting);
     if !retired {
         return then(cause, NextStart::Retire);
     }
@@ -894,10 +1040,7 @@ fn releasing(state: &State, pane: PaneId, fact: &StartPane, row: &StartRow) -> D
     if launch::pane_busy(state, &LaunchOwner::Pane { pane }) {
         return wait(Cause::Busy);
     }
-    match next {
-        PlanMode::Fresh if bound(fact) => then(Cause::Ready, NextStart::SetWake(WakeEdit::ClearConversation)),
-        next => then(Cause::Ready, NextStart::Move(Stage::Build { mode: next.clone() })),
-    }
+    then(Cause::Ready, NextStart::Move(Stage::Build { mode: next.clone() }))
 }
 
 /// The conversation a launch came back to, if it came back to one.
@@ -908,12 +1051,46 @@ fn source_of(launch: &Launch) -> Option<&SessionKey> {
     }
 }
 
+/// The opening command of the exact host process observed by the caller.
+pub(super) fn running_open(state: &State, pane: PaneId, terminal: SessionId) -> Option<CommandId> {
+    let fact = state.starts.facts.as_ref()?.panes.get(&pane)?;
+    let Slot::Live { session, open } = fact.slot else { return None };
+    (session == terminal && shown(state, pane, fact) == Some(Cause::Running)).then_some(open)
+}
+
 /// What the pane's slot shows of a launch, if it holds one.
-fn shown(slot: &Slot) -> Option<Cause> {
-    match slot {
+fn shown(state: &State, pane: PaneId, fact: &StartPane) -> Option<Cause> {
+    match &fact.slot {
         Slot::Empty => None,
         Slot::Starting { .. } => Some(Cause::Starting),
-        Slot::Live { .. } => Some(Cause::Running),
+        Slot::Live { open, session } => {
+            if state.sessions_down {
+                return Some(Cause::SessionsDown);
+            }
+            // The page can see the open result before the host's session
+            // watcher. Neither half alone establishes a running agent.
+            let Some(process) = state.sessions.get(session) else { return Some(Cause::Starting) };
+            if process.owner != launch_owner(pane, fact) || process.workspace.as_ref() != Some(&fact.workspace) {
+                return Some(Cause::SessionsDown);
+            }
+            match state.starts.rows.get(&pane) {
+                Some(StartRow { stage: Stage::Started { launch, attempt }, target, .. }) => {
+                    let same = target.as_ref().is_some_and(|t| t.workspace == fact.workspace && t.instance == fact.instance);
+                    if !same || launch.open != *open || process.attempt != Some(*attempt) {
+                        return Some(Cause::SessionsDown);
+                    }
+                }
+                // A stale slot after Release cannot revive a process.
+                // Its confirmed exit remains known until the slot clears.
+                _ if process.attempt.is_some() && !process.ended() => return Some(Cause::SessionsDown),
+                _ => {}
+            }
+            Some(match process.state {
+                super::SessionState::Live => Cause::Running,
+                super::SessionState::Unconfirmed => Cause::SessionsDown,
+                super::SessionState::Ended => Cause::Exited,
+            })
+        }
         Slot::Exited { .. } => Some(Cause::Exited),
         Slot::Failed { .. } => Some(Cause::Failed),
     }
@@ -932,20 +1109,40 @@ fn free_for(slot: &Slot, launch: &Launch) -> bool {
     *slot == Slot::Empty || *slot == Slot::Starting { open: launch.open }
 }
 
+/// A command still names this attempt and the same placement in both
+/// the page's facts and the machine's deck. Shared by writing and opening.
+pub(super) fn owns_target(state: &State, target: &StartTarget, row: &StartRow, fact: &StartPane) -> bool {
+    let Some(owner) = state.world.panes.get(&target.pane) else { return false };
+    let Some(team) = state.world.teams.get(&owner.team) else { return false };
+    row.run == target.run
+        && target.workspace == fact.workspace
+        && target.instance == fact.instance
+        && target.input == fact.input
+        && owner.workspace == fact.workspace
+        && owner.team == fact.team
+        && owner.remote == fact.remote
+        && team.workspace == fact.workspace
+        && matches!(&team.at, TeamAt::Attached { cwd, .. } if fact.cwd.as_ref() == Some(cwd))
+}
+
+fn owns_launch(state: &State, pane: PaneId, row: &StartRow, fact: &StartPane, launch: &Launch, permit: PermitId) -> bool {
+    row.target.as_ref().is_some_and(|target| target.pane == pane && owns_target(state, target, row, fact))
+        && holds(state, permit, pane, fact)
+        && fact.plan == Some(launch.plan)
+}
+
 /// The pane is still the one the launch was opened for, and would still be
 /// brought up now: live, as its start named it, on screen or asked for,
 /// holding its plan, at the size its open was measured at, its slot free
 /// for it — and let in by `permit` where it runs now.
-fn admissible(state: &State, pane: PaneId, row: &StartRow, fact: Option<&StartPane>, launch: &Launch, permit: PermitId) -> bool {
+fn admissible(read: &Reading, pane: PaneId, row: &StartRow, fact: Option<&StartPane>, launch: &Launch, permit: PermitId) -> bool {
+    let state = read.state;
     let (Some(facts), Some(fact)) = (state.starts.facts.as_ref(), fact) else { return false };
-    let named = row.target.as_ref().is_some_and(|target| target.workspace == fact.workspace && target.instance == fact.instance && target.input == fact.input);
-    named
-        && holds(state, permit, pane, fact)
+    owns_launch(state, pane, row, fact, launch, permit)
         && free_for(&fact.slot, launch)
-        && fact.plan == Some(launch.plan)
         && fact.size_epoch == launch.epoch
         && !inactive(facts, Some(row), fact)
-        && pane_phase(state, &pane) == Some(PanePhase::Live)
+        && read.pane_phase(&pane) == Some(PanePhase::Live)
 }
 
 /// A permit is held only for the launch it was taken for, at the size that
@@ -970,14 +1167,14 @@ fn step_cmd<'a>(state: &'a State, row: &StartRow) -> Option<&'a Cmd> {
     row.step.and_then(|step| state.ops.get(&step)).and_then(|op| op.sent.first()).map(|sent| &sent.cmd)
 }
 
+fn launch_owner(pane: PaneId, fact: &StartPane) -> LaunchOwner {
+    if fact.remote { LaunchOwner::Remote { pane } } else { LaunchOwner::Pane { pane } }
+}
+
 /// Who the pane's launch is for, and the folder it is let into: its own
 /// here, none on a server.
 fn launch_target(pane: PaneId, fact: &StartPane) -> (LaunchOwner, Option<Dir>) {
-    if fact.remote {
-        (LaunchOwner::Remote { pane }, None)
-    } else {
-        (LaunchOwner::Pane { pane }, fact.cwd.clone())
-    }
+    (launch_owner(pane, fact), if fact.remote { None } else { fact.cwd.clone() })
 }
 
 /// The permit `permit` is still out, for the launch the pane would have now.
@@ -990,21 +1187,23 @@ fn holds(state: &State, permit: PermitId, pane: PaneId, fact: &StartPane) -> boo
 /// start hands over: under the permit the start holds for it, its slot
 /// free for it, the pane live — and, before the page is known to have it,
 /// the pane still one it would bring up, as it was opened for, where the
-/// permit lets it in. Once the page has it, the facts moving on take
-/// nothing back.
+/// permit lets it in. Once handed off, visibility and size may change,
+/// but the launch still needs its own plan, assignment and folder.
 pub fn can_admit(state: &State, permit: PermitId, owner: &LaunchOwner) -> bool {
     let Some(pane) = owner.pane() else { return true };
     let Some(row) = state.starts.rows.get(&pane) else { return false };
     let Stage::Opening { launch, permit: Some(held), handed } = &row.stage else { return false };
     let fact = state.starts.facts.as_ref().and_then(|facts| facts.panes.get(&pane));
-    if *held != permit {
+    // An unanswered move may still leave the placement unchanged. Keep
+    // the permit while waiting, but never spend it during the move.
+    if *held != permit || moving(state, pane) {
         return false;
     }
     if *handed {
-        let slot = fact.is_none_or(|fact| free_for(&fact.slot, launch));
-        return slot && pane_phase(state, &pane) == Some(PanePhase::Live);
+        return fact.is_some_and(|fact| owns_launch(state, pane, row, fact, launch, permit) && free_for(&fact.slot, launch))
+            && Reading::live(state).pane_phase(&pane) == Some(PanePhase::Live);
     }
-    admissible(state, pane, row, fact, launch, permit)
+    admissible(&Reading::live(state), pane, row, fact, launch, permit)
 }
 
 /// The launch its start handed over was turned away at its door: it is let
@@ -1029,12 +1228,12 @@ pub fn admitted(state: &mut State, permit: PermitId, attempt: AttemptId) {
 
 /// The start of a pane free to go on, by how far it has come: what to find
 /// or make next for it.
-fn prepare(state: &State, pane: PaneId, row: Option<&StartRow>, fact: &StartPane, cwd: &Dir) -> Decision {
+fn prepare(read: &Reading, pane: PaneId, row: Option<&StartRow>, fact: &StartPane, cwd: &Dir) -> Decision {
+    let state = read.state;
     let debt = row.and_then(|row| row.debt);
     let restart = matches!(debt, Some(Debt::Restart { .. }));
     let chosen = chose(row);
-    let person = matches!(debt, Some(Debt::Manual | Debt::Restart { .. })) || matches!(fact.idle, StartIdle::Waking { origin: WakeOrigin::Manual, .. });
-    let recovering = matches!(debt, Some(Debt::Recovery { .. }));
+    let person = matches!(debt, Some(Debt::Manual | Debt::StartAgain | Debt::Restart { .. })) || matches!(fact.idle, StartIdle::Waking { origin: WakeOrigin::Manual, .. });
     let waking = matches!(fact.idle, StartIdle::Waking { .. });
     let stage = row.map_or(&Stage::Check, |row| &row.stage);
     // A plan the page let go of, or one that no longer fits the pane, is
@@ -1062,12 +1261,9 @@ fn prepare(state: &State, pane: PaneId, row: Option<&StartRow>, fact: &StartPane
         Stage::ProbeDone { result } => match result {
             ProbeResult::Present => then(Cause::Ready, NextStart::Prepare(mode_for(debt, fact))),
             ProbeResult::Missing => then(Cause::MissingDir, NextStart::Move(Stage::Held { cause: Hold::MissingDir { dir: cwd.clone() } })),
-            // A look that failed proves nothing gone: one asked for is not
-            // brought up another way; a restore starts fresh.
-            ProbeResult::Fault if person => then(Cause::WakeFailed, NextStart::Move(Stage::Held { cause: Hold::WakeFailed { failed: WakeFailure::Folder } })),
-            ProbeResult::Fault => then(Cause::Ready, NextStart::Move(Stage::Build { mode: PlanMode::Fresh })),
+            // A failed probe is never permission to discard the requested session.
+            ProbeResult::Fault => then(Cause::WakeFailed, NextStart::Move(Stage::Held { cause: Hold::WakeFailed { failed: WakeFailure::Folder } })),
         },
-        // A restore gone fresh no longer comes back to what it was.
         Stage::Build { mode: PlanMode::Fresh } if waking => then(Cause::Ready, NextStart::SetWake(WakeEdit::ClearIdle)),
         // A conversation the pane no longer has is not carried on.
         Stage::Build { mode } if !fits(mode, fact) => then(Cause::Ready, NextStart::Move(again(stage, Some(fact), chosen))),
@@ -1081,13 +1277,7 @@ fn prepare(state: &State, pane: PaneId, row: Option<&StartRow>, fact: &StartPane
                 wait(Cause::Facts)
             }
         }
-        // A conversation that would not come back: a restore no one asked
-        // for starts fresh; a wake by request is put back; anything else —
-        // a restart, a conversation continued by name, a recovery — waits
-        // for the person to ask for the same conversation again.
-        Stage::Prepared { mode: PlanMode::Resume { origin: WakeOrigin::Restore, .. }, .. } if !person && !recovering => {
-            then(Cause::Ready, NextStart::Move(Stage::Build { mode: PlanMode::Fresh }))
-        }
+        // A failed resume stays with its conversation until an explicit choice.
         Stage::Prepared { mode: PlanMode::Resume { .. }, .. } if waking && !restart => then(Cause::WakeFailed, NextStart::Move(Stage::Held { cause: Hold::WakeFailed { failed: WakeFailure::Plan } })),
         Stage::Prepared { mode, by, .. } => then(Cause::PlanFailed, NextStart::Move(Stage::Held { cause: Hold::PlanFailed { mode: mode.clone(), by: *by } })),
         // Built: its first size next.
@@ -1104,7 +1294,7 @@ fn prepare(state: &State, pane: PaneId, row: Option<&StartRow>, fact: &StartPane
         // be refused is not asked for.
         Stage::Sized { .. } => {
             let (owner, dir) = launch_target(pane, fact);
-            match launch::lease_refusal(state, &fact.workspace, Some(&owner), dir.as_ref()) {
+            match launch::lease_refusal(read, &fact.workspace, Some(&owner), dir.as_ref()) {
                 Some(_) => wait(Cause::Lease),
                 None => then(Cause::Ready, NextStart::Lease),
             }
@@ -1185,7 +1375,7 @@ fn again(stage: &Stage, fact: Option<&StartPane>, chosen: bool) -> Stage {
 /// operation that seated the pane with it — or is the one a recovery brings
 /// back: not read from the pane's facts.
 fn chose(row: Option<&StartRow>) -> bool {
-    row.is_some_and(|row| matches!(row.debt, Some(Debt::Seated | Debt::Recovery { .. })))
+    row.is_some_and(|row| matches!(row.debt, Some(Debt::Seated | Debt::StartAgain | Debt::Restart { pinned: true, .. } | Debt::Recovery { .. })))
 }
 
 /// A recovery that can no longer bring its conversation back is the
@@ -1480,7 +1670,10 @@ fn cancel(state: &mut State, pane: PaneId) {
     let same = row.target.as_ref().is_some_and(|target| target.workspace == fact.workspace && target.instance == fact.instance);
     // A recovery is decided for the pane as it was: for the same pane, moved
     // since, it is the person's to bring back.
-    let recovering = matches!(row.stage, Stage::Registry { .. } | Stage::Releasing { .. }) || matches!(row.debt, Some(Debt::Recovery { .. }));
+    let recovering = matches!(row.stage, Stage::Registry { .. } | Stage::Releasing { .. }) || matches!(row.debt, Some(Debt::StartAgain | Debt::Recovery { .. }));
+    if same && matches!(row.debt, Some(Debt::Restart { pinned: true, .. })) {
+        return restart_failed(state, pane);
+    }
     if same && recovering && mode_of(&row.stage).is_some() {
         return give_up(state, pane);
     }
@@ -1619,7 +1812,11 @@ fn issue(state: &mut State, pane: PaneId, id: OpId, next: &NextStart) {
             let Stage::Measured { plan, mode, permit, cols, rows: lines, epoch } = row.stage.clone() else { unreachable!("opened once measured") };
             let (owner, dir) = launch_target(pane, fact);
             row.stage = Stage::Opening { launch: Launch { open: CommandId { op: id, index: 0 }, plan, mode: mode.clone(), epoch }, permit: Some(permit), handed: false };
-            Cmd::OpenPane { target, plan, mode, permit, owner, dir, cols, rows: lines, epoch }
+            // The PTY table can only reserve this launch's id after the
+            // page receives OpenPane. Every id already observed (including
+            // ended sessions) is therefore too old for this launch.
+            let after_terminal = state.sessions.latest();
+            Cmd::OpenPane { target, after_terminal, plan, mode, permit, owner, dir, cols, rows: lines, epoch }
         }
         NextStart::ReadRegistry => {
             let Stage::Registry { launch, .. } = &row.stage else { unreachable!("asked once its launch ended") };
@@ -1655,7 +1852,7 @@ pub fn step_answered(state: &mut State, id: OpId) {
     let cmd = sent.cmd.clone();
     let pane = *pane;
     let fact = state.starts.facts.as_ref().and_then(|facts| facts.panes.get(&pane)).cloned();
-    let held = held_down(state, pane).is_some();
+    let held = held_down(&Reading::live(state), pane).is_some();
     let taken = state.starts.facts.as_ref().map_or(0, |facts| facts.seq);
     let Some(row) = state.starts.rows.get_mut(&pane).filter(|row| row.step == Some(id)) else { return };
     let mut after = Registered::Kept;
@@ -1751,20 +1948,18 @@ struct Replacement {
     source: SessionKey,
     input: u32,
     next: PlanMode,
-    action: Recover,
 }
 
 /// The registry's word on the conversation the pane's ended launch came
 /// back to, taken for the pane as it was asked about. A conversation that
 /// may be in use elsewhere, or one not known, keeps the pane down for the
-/// person: erasing a live one costs more than keeping a dead one. One free,
-/// or no registry to say, is resumed once more, and after that started
-/// fresh. Read while the pane is being taken down, it is asked again if
+/// person. A free conversation, or one without a registry, can be tried
+/// once more. Read while the pane is being taken down, it is asked again if
 /// that is undone; the pane moved since, or its slot another launch's —
 /// see [`stands`] — the attempt is given up, whatever the registry says.
 fn registered(row: &mut StartRow, fact: Option<&StartPane>, held: bool, result: RegistryResult) -> Registered {
     let Stage::Registry { launch, input } = &row.stage else { return Registered::Kept };
-    let PlanMode::Resume { source, origin, retry } = launch.mode.clone() else { return Registered::Kept };
+    let PlanMode::Resume { source, origin, retry: false } = launch.mode.clone() else { return Registered::Kept };
     if held {
         return Registered::Kept;
     }
@@ -1778,21 +1973,20 @@ fn registered(row: &mut StartRow, fact: Option<&StartPane>, held: bool, result: 
             row.stage = Stage::Held { cause: Hold::Occupied { registry: result, dismissed: false } };
             return Registered::Kept;
         }
-        RegistryResult::Free | RegistryResult::NoRegistry if retry => (PlanMode::Fresh, Recover::Fresh),
-        RegistryResult::Free | RegistryResult::NoRegistry => (PlanMode::Resume { source: source.clone(), origin, retry: true }, Recover::RetryOnce),
+        RegistryResult::Free | RegistryResult::NoRegistry => PlanMode::Resume { source: source.clone(), origin, retry: true },
     };
-    Registered::Replace(Replacement { previous, source, input, next: next.0, action: next.1 })
+    Registered::Replace(Replacement { previous, source, input, next })
 }
 
 /// The pane's launch is replaced: a new attempt, owed by its recovery — off
 /// screen too — lets go of the old launch's slot, then is made its way.
 fn replace(state: &mut State, pane: PaneId, replacement: Replacement) {
     let run = RunId(state.mint_op());
-    let Replacement { previous, source, input, next, action } = replacement;
+    let Replacement { previous, source, input, next } = replacement;
     if let Some(row) = state.starts.rows.get_mut(&pane) {
         row.run = run;
-        row.debt = Some(Debt::Recovery { previous, action });
-        row.stage = Stage::Releasing { previous, source, input, next, retired: false, released: false };
+        row.debt = Some(Debt::Recovery { previous });
+        row.stage = Stage::Releasing { previous, source: Some(source), input, next, retired: false, released: false };
     }
 }
 
@@ -1831,7 +2025,7 @@ fn taken_up(state: &mut State, report: &ExitReport) -> ExitAction {
     let action = if way.is_some() { ExitAction::Handled } else { ExitAction::Leave };
     match (way, source_of(&launch)) {
         (Some(TakeUp::Again(next)), Some(source)) => {
-            let replacement = Replacement { previous: launch.open, source: source.clone(), input, next, action: Recover::RetryOnce };
+            let replacement = Replacement { previous: launch.open, source: source.clone(), input, next };
             replace(state, pane, replacement);
         }
         (Some(TakeUp::Ask), _) => {
@@ -1859,12 +2053,12 @@ enum TakeUp {
 fn recovery(launch: &Launch, report: &ExitReport, fact: &StartPane) -> Option<TakeUp> {
     let PlanMode::Resume { source, origin, retry } = &launch.mode else { return None };
     // A word of its own said since it opened: it ran.
-    if report.postbacks > report.postback_mark || fact.conversation.as_ref() != Some(source) {
+    if *retry || report.postbacks > report.postback_mark || fact.conversation.as_ref() != Some(source) {
         return None;
     }
     match origin {
         WakeOrigin::Restore => Some(TakeUp::Ask),
-        WakeOrigin::Manual if *retry || report.code == Some(0) => None,
+        WakeOrigin::Manual if report.code == Some(0) => None,
         WakeOrigin::Manual => Some(TakeUp::Again(PlanMode::Resume { source: source.clone(), origin: WakeOrigin::Manual, retry: true })),
     }
 }
@@ -2000,7 +2194,7 @@ pub fn rises_moved(state: &mut State, pane: PaneId) -> bool {
         let row = state.starts.rows.remove(&pane);
         withdraw(state, row);
     }
-    matches!(held_down(state, pane), None | Some(Cause::Suspended))
+    matches!(held_down(&Reading::live(state), pane), None | Some(Cause::Suspended))
 }
 
 /// A pane the start fresh `by` moved, asked up by that same ask: owed its
@@ -2019,7 +2213,7 @@ pub fn rises_moved(state: &mut State, pane: PaneId) -> bool {
 pub fn relocated(state: &mut State, pane: PaneId, resume: Option<RunId>, by: OpId, revision: Option<Revision>) {
     if let Some(row) = state.starts.rows.get_mut(&pane).filter(|row| matches!(row.stage, Stage::Opening { .. } | Stage::Started { .. })) {
         if matches!(row.stage, Stage::Opening { handed: false, .. }) {
-            row.debt = Some(Debt::Restart { by, mode: RestartMode::Fresh });
+            row.debt = Some(Debt::Restart { pinned: false, by, mode: RestartMode::Fresh });
             row.need_rev = row.need_rev.max(revision);
         }
         return;
@@ -2037,25 +2231,25 @@ pub fn relocated(state: &mut State, pane: PaneId, resume: Option<RunId>, by: OpI
         None if down => (resume.unwrap_or(RunId(by)), revision, None),
         None => return,
     };
-    let debt = Debt::Restart { by, mode: RestartMode::Fresh };
+    let debt = Debt::Restart { pinned: false, by, mode: RestartMode::Fresh };
     let row = state.starts.rows.insert(pane, StartRow { need_rev, wait_seq, ..StartRow::new(run, Some(debt)) });
     withdraw(state, row);
 }
 
 /// A move the person asked for the pane is not answered yet, nor outrun: it
 /// may begin the pane anew.
-fn moving(state: &State, pane: PaneId) -> bool {
+pub(super) fn moving(state: &State, pane: PaneId) -> bool {
     state.ops.values().any(|op| op.ask.is_some() && matches!(&op.kind, Kind::Relocate(relocate) if relocate.pane == pane && !relocate.outrun))
 }
 
 /// Asked up by the person — by name, or anew — and not held by a refusal.
 fn asked_by_the_person(row: &StartRow) -> bool {
-    by_the_person(row) && row.wait_seq.is_none()
+    by_the_person(row) && row.wait_seq.is_none() && !matches!(row.stage, Stage::Held { .. })
 }
 
 /// Asked up by the person — by name, or anew.
 fn by_the_person(row: &StartRow) -> bool {
-    matches!(row.debt, Some(Debt::Manual | Debt::Restart { .. }))
+    matches!(row.debt, Some(Debt::Manual | Debt::StartAgain | Debt::Restart { .. }))
 }
 
 /// A resume over: refused, the wake it was is dropped.
@@ -2069,18 +2263,37 @@ pub fn resumed(state: &mut State, run: RunId, refused: bool) {
 /// An assignment made while down leaves the pane down.
 pub fn reassigned(state: &mut State, pane: PaneId, by: OpId, revision: Option<Revision>) {
     if let Some(row) = state.starts.rows.get_mut(&pane).filter(|row| row.run == RunId(by)) {
-        row.debt = Some(Debt::Restart { by, mode: RestartMode::Fresh });
+        row.debt = Some(Debt::Restart { pinned: false, by, mode: RestartMode::Fresh });
         row.need_rev = row.need_rev.max(revision);
     }
 }
 
 /// A restart accepted: the pane is owed its start back, a new attempt — the
 /// one it replaces moves nothing more.
-pub fn restarted(state: &mut State, pane: PaneId, by: OpId, mode: RestartMode) {
+pub fn restarted(state: &mut State, pane: PaneId, by: OpId, mode: RestartMode, target: Option<&RestartTarget>) {
     if state.starts.facts.is_some() {
-        let row = state.starts.rows.insert(pane, StartRow::new(RunId(by), Some(Debt::Restart { by, mode })));
+        let mut next = StartRow::new(RunId(by), Some(Debt::Restart { pinned: target.is_some(), by, mode }));
+        if let Some(target) = target {
+            let fact = &state.starts.facts.as_ref().expect("checked facts").panes[&pane];
+            next.target = Some(target_of(fact, pane, next.run));
+            if mode == RestartMode::Resume {
+                let source = target.conversation.clone().expect("validated resume");
+                next.stage = Stage::Build { mode: PlanMode::Resume { source, origin: WakeOrigin::Manual, retry: false } };
+            }
+        }
+        let row = state.starts.rows.insert(pane, next);
         withdraw(state, row);
     }
+}
+
+pub(super) fn restart_failed(state: &mut State, pane: PaneId) {
+    let Some(row) = state.starts.rows.get_mut(&pane) else { return };
+    if !matches!(row.debt, Some(Debt::Restart { pinned: true, .. })) {
+        return;
+    }
+    let mode = mode_of(&row.stage).cloned().unwrap_or(PlanMode::Fresh);
+    row.debt = None;
+    hold(state, pane, Hold::Choose { mode });
 }
 
 /// The step a new ask sends for the pane as `row` leaves it, if it sends one
@@ -2117,7 +2330,7 @@ fn for_the_person(row: &StartRow, fact: &StartPane) -> Option<Cause> {
 /// recovery's whose pane moved since its plan failed.
 fn retried(row: &StartRow, mode: &PlanMode, fact: Option<&StartPane>) -> Option<Stage> {
     let failed_for = |fact: &StartPane| row.target.as_ref().is_some_and(|target| target.input == fact.input);
-    if matches!(row.debt, Some(Debt::Recovery { .. })) && !fact.is_some_and(failed_for) {
+    if matches!(row.debt, Some(Debt::StartAgain | Debt::Restart { pinned: true, .. } | Debt::Recovery { .. })) && !fact.is_some_and(failed_for) {
         return None;
     }
     match (fact.is_some_and(|fact| fits(mode, fact)), chose(Some(row))) {
@@ -2146,11 +2359,8 @@ fn refusal_of(cause: Cause) -> Refusal {
 /// wait, or a pane whose attempt this run never saw begin — is refused: no
 /// id is handed out that no work stands behind. What held the pane after a
 /// wake that failed holds it no more.
-pub fn wake(state: &mut State, ask: AskId, pane: PaneId, fx: &mut Fx) {
-    let Woken { row, decision, joined } = match woken(state, pane) {
-        Ok(woken) => woken,
-        Err(refusal) => return fx.answer(ask, Answer::refused(refusal)),
-    };
+pub(super) fn wake(state: &mut State, pane: PaneId) -> Result<OpId, Refusal> {
+    let Woken { row, decision, joined } = woken(&Reading::live(state), pane, None)?;
     let op = match ask_step(state, pane, row.clone(), &decision) {
         Some(op) => op,
         None => {
@@ -2159,7 +2369,7 @@ pub fn wake(state: &mut State, ask: AskId, pane: PaneId, fx: &mut Fx) {
             op
         }
     };
-    fx.answer(ask, Answer::Accepted { op, minted: Minted::default() });
+    Ok(op)
 }
 
 /// What a wake by name would leave the pane's start with: its row, the one
@@ -2171,16 +2381,63 @@ pub(super) struct Woken {
     joined: Option<OpId>,
 }
 
+/// A finished launch owns a slot until both owners release that exact
+/// open. An explicit Start joins this new run while the old slot retires.
+fn start_again(read: &Reading, pane: PaneId, fact: &StartPane) -> Result<Woken, Refusal> {
+    let state = read.state;
+    let facts = state.starts.facts.as_ref().ok_or(Refusal::Busy)?;
+    if !facts.context_ready || !facts.catalog_ready || launch::pane_busy(state, &launch_owner(pane, fact)) {
+        return Err(Refusal::Busy);
+    }
+    if !fact.available {
+        return Err(Refusal::AgentUnavailable);
+    }
+    let known = state.starts.rows.get(&pane);
+    if known.is_some_and(|row| row.step.is_some() || row.target.as_ref().is_some_and(|target| {
+        target.workspace != fact.workspace || target.instance != fact.instance
+    }) || for_the_person(row, fact).is_some() || !matches!(row.stage,
+        Stage::Started { .. } | Stage::Held { cause: Hold::OpenFailed | Hold::PlanFailed { .. } })) {
+        return Err(Refusal::Busy);
+    }
+    let next = match &fact.conversation {
+        Some(source) if !fact.remote && fact.supports_resume && source.agent == fact.agent && !source.session.is_empty() => PlanMode::Resume {
+            source: source.clone(), origin: WakeOrigin::Manual, retry: false,
+        },
+        None if !fact.bound => PlanMode::Fresh,
+        _ => return Err(Refusal::Busy),
+    };
+    let run = RunId(OpId(state.next.op.upcoming()));
+    let mut row = StartRow::new(run, Some(Debt::StartAgain));
+    row.target = Some(target_of(fact, pane, run));
+    row.stage = match fact.slot {
+        Slot::Exited { open, .. } | Slot::Failed { open } => {
+            if known.is_some_and(|row| matches!(&row.stage, Stage::Started { launch, .. } if launch.open != open)) {
+                return Err(Refusal::Busy);
+            }
+            Stage::Releasing { previous: open, source: fact.conversation.clone(), input: fact.input, next, retired: false, released: false }
+        }
+        Slot::Empty if known.is_some_and(|row| matches!(row.stage, Stage::Held { cause: Hold::OpenFailed | Hold::PlanFailed { .. } })) => Stage::Build { mode: next },
+        _ => return Err(Refusal::Busy),
+    };
+    let decision = judge(read, pane, Some(&row));
+    if !decision.next.sends() {
+        return Err(refusal_of(decision.cause));
+    }
+    Ok(Woken { row, decision, joined: None })
+}
+
 /// See [`wake`]: what it would do, or why it is refused.
-pub(super) fn woken(state: &State, pane: PaneId) -> Result<Woken, Refusal> {
+pub(super) fn woken(read: &Reading, pane: PaneId, known_status: Option<AgentLifecycle>) -> Result<Woken, Refusal> {
+    let state = read.state;
     let Some(fact) = state.starts.facts.as_ref().and_then(|facts| facts.panes.get(&pane)) else { return Err(Refusal::Busy) };
-    // Not put down: nothing to bring back — unless its team has no folder for
-    // it to run in, which is what keeps it from running.
     if fact.idle == StartIdle::Ready {
-        return Err(match held_down(state, pane) {
-            Some(cause @ (Cause::Creating | Cause::ProvisionFailed)) => refusal_of(cause),
-            _ => Refusal::AlreadyUp,
-        });
+        if let Some(held) = held_down(read, pane) {
+            return Err(refusal_of(held));
+        }
+        return match known_status.or_else(|| current_status(read, pane)) {
+            Some(AgentLifecycle::Exited | AgentLifecycle::FailedToStart) => start_again(read, pane, fact),
+            _ => Err(Refusal::AlreadyUp),
+        };
     }
     let written = matches!(fact.idle, StartIdle::Waking { origin: WakeOrigin::Manual, .. });
     // A new explicit ask: a refusal it met before no longer holds it. A
@@ -2196,7 +2453,7 @@ pub(super) fn woken(state: &State, pane: PaneId) -> Result<Woken, Refusal> {
         row.stage = Stage::Check;
         row.target = None;
     }
-    let decision = judge(state, pane, Some(&row));
+    let decision = judge(read, pane, Some(&row));
     let joined = match (row.step, attempt) {
         (Some(step), _) => Some(step),
         (None, Some(run)) if written => Some(run.0),
@@ -2235,7 +2492,7 @@ pub fn retry_plan(state: &mut State, ask: AskId, pane: PaneId, run: RunId, faile
         return fx.answer(ask, Answer::refused(Refusal::NotFound));
     };
     let row = StartRow { stage, target: None, wait_seq: None, ..known.clone() };
-    let decision = judge(state, pane, Some(&row));
+    let decision = judge(&Reading::live(state), pane, Some(&row));
     match ask_step(state, pane, row, &decision) {
         Some(op) => fx.answer(ask, Answer::Accepted { op, minted: Minted::default() }),
         None => fx.answer(ask, Answer::refused(refusal_of(decision.cause))),

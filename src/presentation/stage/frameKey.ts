@@ -80,6 +80,37 @@ export function askOf(ws: Workspace, view: WorkspaceView | undefined): FrameAsk 
   return team === undefined ? null : teamAsk(ws, view, team.id);
 }
 
+/** All first-size asks for a team share a frame. Keep just the latest
+ * view per roster. A stage resize changes the tile, not its membership. */
+const frames = new WeakMap<readonly Pane[], { view: WorkspaceView | undefined; asks: Map<string, FrameAsk> }>();
+
+function frameOfTeam(ws: Workspace, view: WorkspaceView | undefined, id: string): FrameAsk {
+  let entry = frames.get(ws.panes);
+  if (!entry || entry.view !== view) {
+    entry = { view, asks: new Map() };
+    frames.set(ws.panes, entry);
+  }
+  let frame = entry.asks.get(id);
+  if (!frame) {
+    frame = teamAsk(ws, view, id);
+    entry.asks.set(id, frame);
+  }
+  return frame;
+}
+
+// The size epoch belongs to one fixed pane id. Its other inputs are
+// shared by the team. Encode the ordered roster only once per frame.
+const sizeKeys = new WeakMap<FrameAsk, { stage: StageMeasure | null; moves: number; key: string }>();
+
+export function firstSizeKey(ws: Workspace, view: WorkspaceView | undefined, team: string, stage: StageMeasure | null, moves: number): string {
+  const frame = frameOfTeam(ws, view, team);
+  const known = sizeKeys.get(frame);
+  if (known && known.stage === stage && known.moves === moves) return known.key;
+  const key = JSON.stringify([moves, stage, frame]);
+  sizeKeys.set(frame, { stage, moves, key });
+  return key;
+}
+
 /** What `pane`'s first size is asked for: its tile in its team's frame
  * (`teamAsk`) — open on the stage or not — at the `stage` as last measured,
  * if it was. */
@@ -89,7 +120,8 @@ export function tileAskOf(
   pane: Pick<Pane, "id" | "team">,
   stage: StageMeasure | null,
 ): TileAsk {
-  return { ...teamAsk(ws, view, pane.team.teamId), pane: pane.id, stage };
+  const frame = frameOfTeam(ws, view, pane.team.teamId);
+  return { ...frame, pane: pane.id, stage };
 }
 
 /** The key a frame is held by: everything its ask holds, and nothing else —

@@ -7,6 +7,7 @@
  * neighbour that merely sounds close.
  */
 import { TEAM_FULL_MESSAGE } from "../domain/deck";
+import type { AgentRestartMode } from "../domain/agents";
 import { ownerRefusalOf, type IntentOutcome, type NoAnswer, type OwnerRefusal, type Refusal, type Standing } from "../domain/lifecycle";
 import { sessionHeldText } from "./resumeWords";
 import { roleRefusalWords } from "./rosterWords";
@@ -34,6 +35,10 @@ export function refusalText(refusal: Refusal): string {
       return "Its workspace is archived.";
     case "alreadyUp":
       return "It is already running.";
+    case "cannotStop":
+      return "This agent cannot be stopped in its current state.";
+    case "cannotSuspend":
+      return "This agent cannot be suspended in its current state.";
     case "agentUnavailable":
       return "No installed agent can start it.";
     case "provisioning":
@@ -104,12 +109,34 @@ export function intentOutcomeText(outcome: IntentOutcome): string | null {
   }
 }
 
+export function restartOutcomeText(outcome: IntentOutcome, mode: AgentRestartMode): string | null {
+  if (outcome.kind === "refused") {
+    switch (outcome.refusal.kind) {
+      case "agentUnavailable":
+        return mode === "resume"
+          ? "This agent cannot resume the selected conversation."
+          : "This agent is unavailable to start a new session.";
+      case "changed":
+        return "The agent or conversation changed. Check the pane before trying again.";
+      case "provisioning":
+        return "KeepDeck couldn’t verify the team folder. Check that the folder exists and is accessible.";
+    }
+  }
+  return intentOutcomeText(outcome);
+}
+
+export function agentIntentOutcomeText(outcome: IntentOutcome, label: string): string | null {
+  const reason = intentOutcomeText(outcome);
+  return reason === null ? null : `${label} — ${reason}`;
+}
+
 /** What the card of a wake by request that failed says, by what of it
  * failed: for its plan, its attempt's own why when the build gave one that
  * says anything — a blank one is no why. */
 export function wakeFailedText(failed: WakeFailure, why: string | null): string {
   switch (failed) {
     case "plan":
+      if (why === "resume-command-refused") return "The plugin cannot run its resume command. Your conversation is still saved.";
       return why !== null && why.trim() !== "" ? why : "Its resume plan could not be prepared.";
     case "folder":
       return "Its folder could not be looked at.";

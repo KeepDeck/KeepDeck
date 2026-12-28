@@ -164,7 +164,7 @@ export interface PtyManager {
   /** This pane's process state. Stable between changes. */
   state(paneId: string): PaneSessionState;
   /** Notify on every process-state change, for any pane. */
-  subscribe(listener: () => void): () => void;
+  subscribe(listener: (paneId: string) => void): () => void;
   /** Once per new process, before any hook can ask for its context. */
   onStarting(listener: (paneId: string) => void): () => void;
   /**
@@ -299,33 +299,33 @@ export function createPtyManager(open: OpenSession): PtyManager {
   const sinks = new Map<string, PaneSink>();
   const states = new Map<string, PaneSessionState>();
   const starting = new Set<(id: string) => void>();
-  const stateListeners = new Set<() => void>();
+  const stateListeners = new Set<(paneId: string) => void>();
   /** Sessions whose terminal said they spoke before their spawn answered:
    * the spawn that names one marks its pane then. Kept only while a pane's
    * spawn is out: once none is, whatever spoke is no pane's — a plugin's
    * terminal — and is forgotten. */
   const spokeEarly = new Set<SessionId>();
 
-  /** A pane's spawn still out: its session may yet name one that spoke. */
-  function awaiting(entry: Entry): boolean {
-    return entry.session === null && entry.failed === null;
-  }
+  // An exited terminal still belongs to the pane until close. A late
+  // spawn reply for a closed entry never acquires an address.
+  const bySession = new Map<SessionId, Entry>();
+  const pending = new Set<Entry>();
 
   /** Forget what spoke early once no pane's spawn is out. */
   function forgetEarly(): void {
-    if (![...entries.values()].some(awaiting)) spokeEarly.clear();
+    if (pending.size === 0) spokeEarly.clear();
   }
 
   function setSessionState(paneId: string, next: PaneSessionState): void {
     states.set(paneId, next);
-    for (const listener of [...stateListeners]) listener();
+    for (const listener of [...stateListeners]) listener(paneId);
   }
 
   function state(paneId: string): PaneSessionState {
     return states.get(paneId) ?? NO_SESSION;
   }
 
-  function subscribe(listener: () => void): () => void {
+  function subscribe(listener: (paneId: string) => void): () => void {
     stateListeners.add(listener);
     return () => {
       stateListeners.delete(listener);
@@ -359,6 +359,7 @@ export function createPtyManager(open: OpenSession): PtyManager {
       writes: Promise.resolve(),
     };
     entries.set(paneId, entry);
+    pending.add(entry);
     setSessionState(paneId, { kind: "starting" });
     for (const listener of [...starting]) {
       try {
@@ -427,7 +428,10 @@ export function createPtyManager(open: OpenSession): PtyManager {
           forgetEarly();
           return;
         }
+        pending.delete(entry);
         entry.session = session;
+        bySession.set(session.id, entry);
+        const early = spokeEarly.delete(session.id);
         log.info("web:pty", `${paneId}: spawn resolved`);
         // An exit can land before the spawn promise settles (a process that
         // dies immediately) — the death is the later truth, so it must not be
@@ -435,7 +439,7 @@ export function createPtyManager(open: OpenSession): PtyManager {
         setSessionState(paneId, entry.exited ? { kind: "exited", code: entry.exited.code, session: session.id } : { kind: "live", session: session.id });
         sinks.get(paneId)?.onReady();
         // Its terminal may have said it spoke before the spawn answered.
-        if (spokeEarly.delete(session.id)) launched(session.id);
+        if (early && !entry.closed) launched(session.id);
         forgetEarly();
       })
       .catch((err: unknown) => {
@@ -443,6 +447,7 @@ export function createPtyManager(open: OpenSession): PtyManager {
           forgetEarly();
           return;
         }
+        pending.delete(entry);
         entry.failed = errorMessage(err);
         setSessionState(paneId, { kind: "failed", message: entry.failed });
         log.error("web:pty", `${paneId}: spawn failed: ${entry.failed}`);
@@ -499,17 +504,12 @@ export function createPtyManager(open: OpenSession): PtyManager {
     }
   }
 
-  function entryOf(session: SessionId): Entry | undefined {
-    for (const entry of entries.values()) if (entry.session?.id === session) return entry;
-    return undefined;
-  }
-
   function launched(session: SessionId): void {
-    const entry = entryOf(session);
+    const entry = bySession.get(session);
     if (!entry) {
       // A spawn still out may be this session's: its program can speak
       // before the spawn's answer is in. With none out, it is no pane's.
-      if ([...entries.values()].some(awaiting)) spokeEarly.add(session);
+      if (pending.size > 0) spokeEarly.add(session);
       return;
     }
     if (entry.launched) return;
@@ -518,7 +518,7 @@ export function createPtyManager(open: OpenSession): PtyManager {
   }
 
   function paneOf(session: SessionId): string | null {
-    return entryOf(session)?.paneId ?? null;
+    return bySession.get(session)?.paneId ?? null;
   }
 
   function paneSessions(): ReadonlyMap<SessionId, string> {
@@ -549,10 +549,13 @@ export function createPtyManager(open: OpenSession): PtyManager {
     const entry = entries.get(paneId);
     if (!entry) return Promise.resolve();
     entries.delete(paneId);
+    if (entry.session) bySession.delete(entry.session.id);
+    pending.delete(entry);
+    forgetEarly();
     // The state goes with the entry: a close is what makes an exit stop being
     // the pane's current truth, and anything still showing it must stop.
     states.delete(paneId);
-    for (const listener of [...stateListeners]) listener();
+    for (const listener of [...stateListeners]) listener(paneId);
     entry.closed = true;
     // The listener is NOT dropped: the view outlives the session it was
     // showing, and a restart hands the same terminal the next process.

@@ -34,29 +34,6 @@ export function paneHasProcess(ws: PlacementOwner, pane: Pane): boolean {
   return !pane.idle && panePlacement(ws, pane).kind !== "provisioning";
 }
 
-/** Whether this pane can be suspended right now — the boolean form of
- *  [`paneSuspendBlock`], which is what every UI surface calls, because each
- *  of them has to SAY why it refuses. This form is for the caller that only
- *  needs the verdict: the reducer's own guard on `suspendPane`.
- *
- *  Excluded: a pane that is already idle (nothing to stop); one whose worktree
- *  create is still in flight (no process yet, and its create must not be
- *  stranded); and a REMOTE pane, whose conversation lives on the server with
- *  no local session to resume — stopping its thin client and reattaching
- *  would quietly start a different conversation. An EXITED pane qualifies:
- *  parking a dead agent is meaningful (its card becomes the honest "stopped"
- *  one, and resuming rebuilds its resume plan), and the exit is runtime state
- *  this durable model deliberately doesn't carry. */
-export function paneCanSuspend(ws: PlacementOwner, pane: Pane, blocked: boolean): boolean {
-  return paneSuspendBlock(ws, pane, blocked) === null;
-}
-
-/** WHY a pane can't be suspended, or null when it can. A reason rather than a
- *  bare `false` because three surfaces have to explain the refusal — the
- *  hotkey, the command and the close dialog — and a boolean forces each to
- *  guess, which is how one of them came to tell a remote pane's user that
- *  their running agent "has no session to stop". Mirrors the `ResumeBlock`
- *  shape the session picker already uses for the same job. */
 export type PaneSuspendBlock = "stopped" | "provisioning" | "remote";
 
 /** What a suspend request did. Not a boolean: three surfaces have to explain
@@ -80,71 +57,16 @@ export type ResumeRequest =
   | "archived"
   | "gone";
 
-/** `blocked` is the sweep's runtime verdict that the pane's directory is gone
- *  — the same argument [`idleReadsAsStopped`] takes, and for the same reason:
- *  such a pane has no process and is going nowhere, so every surface has to
- *  agree it is stopped. Passing it is what stops the close dialog from
- *  offering to suspend a pane the tile beside it draws as dead.
- *
- *  REQUIRED, deliberately. A default would let the next surface omit it and
- *  compile — which is exactly the disagreement this argument was added to
- *  end, and a caller reading `false` would stamp a durable suspend onto a
- *  pane whose folder is gone. A caller with no sweep verdict to hand (the
- *  domain's own reducer guard) passes `false` and says so. */
-export function paneSuspendBlock(
-  ws: PlacementOwner,
-  pane: Pane,
-  blocked: boolean,
-): PaneSuspendBlock | null {
-  // Only a pane that is STAYING down is refused. One still rising can be
-  // stopped — that cancels the wake — and it matters: a pane whose wake is
-  // waiting on a slow probe would otherwise be unparkable for as long as the
-  // probe takes.
-  if (idleReadsAsStopped(pane.idle, blocked)) return "stopped";
+/** Lifecycle already accepted the pause. A cancelled manual start may
+ * still show its parked marker when the command reaches the deck. */
+export function suspensionWriteBlock(ws: PlacementOwner, pane: Pane): PaneSuspendBlock | null {
+  if (pane.idle?.reason === "suspended") return "stopped";
   if (remoteEndpointOf(pane) !== null) return "remote";
   return panePlacement(ws, pane).kind === "provisioning" ? "provisioning" : null;
 }
 
-/** Why a Suspend refuses a pane right now: its block, or — FIRST — a
- *  suspend still reaping its process. The pane may be rising again by then
- *  (asked back mid-reap), so its block alone would let it be stopped twice.
- *  The one decision a single Suspend and a team's both ask of a pane. */
-export type PaneSuspendRefusal = PaneSuspendBlock | "in-flight";
-
-export function paneSuspendRefusal(
-  ws: PlacementOwner,
-  pane: Pane,
-  facts: {
-    /** The sweep's folder verdict — as [`paneSuspendBlock`] takes it. */
-    blocked: boolean;
-    /** Whether a suspend is still reaping this pane's process. */
-    suspending: boolean;
-  },
-): PaneSuspendRefusal | null {
-  return facts.suspending ? "in-flight" : paneSuspendBlock(ws, pane, facts.blocked);
-}
-
-/** Why a pane cannot be asked back now — every [`ResumeRequest`] but the two
- *  that are not about the pane itself. */
-export type PaneResumeBlock = Exclude<ResumeRequest, "resuming" | "gone">;
-
-/** Why a pane cannot be asked back right now, or null when it can — what a
- *  team's Resume reads of each member; a single Resume is the machine's to
- *  refuse, in its own code. `agentAvailable` is the catalog's half: whether a plugin
- *  provides the pane's agent, which the model cannot know. Asked in the order
- *  the person needs it: an archived workspace first (restoring it comes
- *  before anything else), then a directory still being created, then a pane
- *  that is not down at all, then a missing agent. */
-export function paneResumeBlock(
-  ws: Pick<Workspace, "teams" | "archived">,
-  pane: Pane,
-  agentAvailable: boolean,
-): PaneResumeBlock | null {
-  if (ws.archived) return "archived";
-  if (panePlacement(ws, pane).kind === "provisioning") return "provisioning";
-  if (!pane.idle) return "running";
-  return agentAvailable ? null : "unavailable";
-}
+/** The suspension gate in the machine's start view. */
+export type PaneSuspendRefusal = PaneSuspendBlock | "in-flight" | "busy";
 
 /**
  * What is true of a pane BEFORE anything situational is asked about it, or
@@ -223,18 +145,7 @@ export function sessionClaimant(
   return null;
 }
 
-/**
- * Whether the launch policy may park this pane: still on its way up by the
- * sweep's OWN reasons, never one a user just asked for.
- *
- * A predicate rather than a condition restated at the store boundary, for the
- * reason its sibling [`paneCanSuspend`] is: the decision and the guard that
- * enforces it must not be able to drift, and a fourth `ResumeOrigin` exempt
- * from parking would otherwise have to be remembered in two files. Getting
- * that wrong is silent — the sweep decides `parked` on every pass while the
- * store refuses, and the pane waits on "Starting…" for a start that is not
- * coming.
- */
+/** Only an automatic wake can be parked. An explicit request stays in flight. */
 export function paneCanPark(pane: Pane | undefined): boolean {
   return pane?.idle?.reason === "waking" && pane.idle.origin !== "manual";
 }
@@ -251,21 +162,6 @@ function idleWakesAutomatically(idle: PaneIdle): boolean {
  *  dialog's "is it starting up" sentence. */
 export function paneWakesAutomatically(pane: Pane): boolean {
   return !!pane.idle && idleWakesAutomatically(pane.idle);
-}
-
-/** Whether this idle marker OUTLIVES the session that produced it. The one
- *  place the answer lives, because two layers ask it about the same pane and
- *  had a copy each: the codec decides what to write, and the save scheduler
- *  decides what may not wait for the debounce. A reason added to one alone
- *  reaches disk only on the timer, so a quit inside that window loses it —
- *  which is the whole reason the immediate lane exists.
- *
- *  A THIRD site names the same reasons and cannot call this: `readIdle` in
- *  the codec, which validates an `unknown` from disk and so cannot be handed
- *  a `PaneIdle`. Adding a durable reason means editing both — otherwise it is
- *  written on quit and degraded to `parked` on the next launch. */
-export function paneIdleIsDurable(idle: PaneIdle | undefined): boolean {
-  return idle?.reason === "suspended";
 }
 
 /** Whether this pane was explicitly suspended by the user. Kept as a pane

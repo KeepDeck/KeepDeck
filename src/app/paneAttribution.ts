@@ -5,13 +5,12 @@ import {
   type BindingOrigin,
   type BindingVerdict,
 } from "../domain/agents";
-import {
-  findWorkspaceOfPane,
-  type Workspace,
-} from "../domain/deck";
+import type { Workspace } from "../domain/deck";
+import { paneAddress } from "./paneAddress";
 import type { AgentBindingReport } from "@keepdeck/plugin-api";
 import { log } from "../ipc/log";
 import type { SessionBound } from "../ipc/sessions";
+import type { PaneSessionState } from "./ptyManager";
 
 /**
  * The one owner of "may this report speak for that pane?".
@@ -59,6 +58,9 @@ export interface PaneAttribution {
    * a retirement. A pin that moves is announced by its binding, which every
    * reader of this already follows. */
   subscribeCompanions(listener: (paneId: string) => void): () => void;
+  /** The slot or a new open has ruled out all terminals through this id.
+   * Their delayed reports cannot speak for the pane during a spawn. */
+  releaseTerminal(paneId: string, through: number): void;
   /** The pane's process is retiring — the next fresh session it reports is
    * legitimately its own again. */
   retire(paneId: string): void;
@@ -96,9 +98,8 @@ export interface PaneAttributionDeps {
    * it armed no reporter, or once a teardown has retired its plan — before it
    * stops the process, which can still speak in between. */
   reports(paneId: string): boolean;
-  /** A hook can beat the spawn reply. Compare terminal identities once
-   * the pane has a live process, leaving old unlabelled reports alone. */
-  liveTerminal?(paneId: string): number | undefined;
+  /** A prepared plan can exist before a process is even requested. */
+  slot?(paneId: string): PaneSessionState;
   /** The agent's own word on a fresh session from the pane's bound process
    * (`AgentContribution.binding`): its user's new conversation, or not.
    * Absent, or an agent with nothing to say, means not — the strict side. */
@@ -120,15 +121,7 @@ export function createPaneAttribution(
   const companionChanged = (paneId: string) => {
     for (const listener of [...companionListeners]) listener(paneId);
   };
-  // Through the catalog's accessor, never the raw field: a pane with no
-  // recorded type RUNS the default agent and arms its reporter under that
-  // name, so reading the field raw would refuse every report the pane makes.
-  const agentOf = (paneId: string): string | undefined => {
-    const pane = findWorkspaceOfPane(deps.workspaces(), paneId)?.panes.find(
-      (candidate) => candidate.id === paneId,
-    );
-    return pane ? pane.agentType : undefined;
-  };
+  const agentOf = (paneId: string) => paneAddress(deps.workspaces(), paneId)?.pane.agentType;
 
   /** The pane's agent on this report, asked safely: its contribution is a
    * plugin's code, and a throw there must cost the binding nothing but the
@@ -146,9 +139,22 @@ export function createPaneAttribution(
     }
   };
 
+  // Table::reserve gives successive launches increasing ids. Keep one
+  // boundary per pane, including across retire and the gap before the
+  // next spawn answers. A final usage report can still arrive on exit,
+  // while the same terminal occupies the slot.
+  const releasedThrough = new Map<string, number>();
   function reports(pane: string, terminal?: number) {
-    const current = deps.liveTerminal?.(pane);
-    return deps.reports(pane) && (terminal === undefined || current === undefined || current === terminal);
+    if (!deps.reports(pane)) return false;
+    if (terminal === undefined) return true;
+    const released = releasedThrough.get(pane);
+    if (released !== undefined && terminal <= released) return false;
+    const slot = deps.slot?.(pane);
+    // A hook can beat the spawn reply, including for a fast exit. Only
+    // an occupied slot can receive it, even if a new plan already exists.
+    if (!slot || slot.kind === "starting") return true;
+    if (slot.kind === "live" || slot.kind === "exited") return slot.session === null || slot.session === terminal;
+    return false;
   }
 
   return {
@@ -235,11 +241,17 @@ export function createPaneAttribution(
       companionListeners.add(listener);
       return () => companionListeners.delete(listener);
     },
+    releaseTerminal(paneId, terminalId) {
+      releasedThrough.set(paneId, Math.max(terminalId, releasedThrough.get(paneId) ?? terminalId));
+    },
     retire(paneId) {
       bound.delete(paneId);
       if (companions.delete(paneId)) companionChanged(paneId);
     },
     forget(live) {
+      for (const paneId of releasedThrough.keys()) {
+        if (!live.has(paneId)) releasedThrough.delete(paneId);
+      }
       for (const paneId of [...bound.keys()]) {
         if (!live.has(paneId)) bound.delete(paneId);
       }

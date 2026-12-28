@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
-import type { AgentReach } from "../domain/deck";
+import type { AgentDown, AgentLifecycle } from "../domain/deck";
 import type { PaneActivity } from "../domain/status";
 import { agentMark, foldMarks } from "./agentMark";
 
-const UP: AgentReach = { kind: "running" };
-const STARTING: AgentReach = { kind: "starting" };
-const down = (why: Extract<AgentReach, { kind: "down" }>["why"]): AgentReach => ({ kind: "down", why });
+const UP: AgentLifecycle = { kind: "running" };
+const STARTING: AgentLifecycle = { kind: "starting" };
+const down = (why: AgentDown): AgentLifecycle => ({ kind: why });
 const READY: PaneActivity = { state: "ready", since: 1 };
 const WAITING: PaneActivity = { state: "waiting", since: 1, reason: "permission" };
 
@@ -16,6 +16,15 @@ describe("an agent's mark", () => {
     // Not known to run yet is no claim that it is free.
     for (const reach of [STARTING, null]) expect(agentMark(reach, undefined)).toBe("starting");
     for (const why of ["suspended", "exited", "failed-to-start"] as const) expect(agentMark(down(why), undefined)).toBe("stopped");
+  });
+
+  it("shows a turn only while lifecycle confirms a running process", () => {
+    for (const state of ["working", "waiting", "failed", "done"] as const) {
+      expect(agentMark(UP, { state })).toBe(state);
+      expect(agentMark(STARTING, { state })).toBe("starting");
+      expect(agentMark(null, { state })).toBe("starting");
+      expect(agentMark(down("suspended"), { state })).toBe("stopped");
+    }
   });
 
   it("says what an agent that is up does, and of one that is down only that, whatever it said last", () => {

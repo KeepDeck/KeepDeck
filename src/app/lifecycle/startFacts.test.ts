@@ -3,6 +3,7 @@ import type { Pane, PaneIdle, TeamLocation, Workspace } from "../../domain/deck"
 import { deckState, teamedWorkspace } from "../../domain/deck/reducer.testSupport";
 import type { CommandId } from "../../ipc/generated/lifecycle/CommandId";
 import type { StartFacts } from "../../ipc/generated/lifecycle/StartFacts";
+import { firstSizeKey } from "../../presentation/stage/frameKey";
 import { createDeckActions } from "../deckActions";
 import { createDeckStore } from "../deckStore";
 import type { PaneSessionState } from "../ptyManager";
@@ -60,11 +61,16 @@ describe("a pane's facts, as the machine reads them", () => {
 function rig() {
   const store = createDeckStore(deckState({ workspaces: [teamedWorkspace("ws-1", ["pane-1", "pane-2"])], activeId: "ws-1" }));
   const actions = createDeckActions(store);
+  let changed = () => {};
+  let resize = () => {};
+  let processChanged = (_id: string) => {};
   const world = {
+    changed: () => changed(),
+    resize: () => resize(),
+    process: (id: string) => processChanged(id),
     catalogReady: true,
     contextReady: true,
-    parkOnLaunch: false,
-    agents: new Set(["claude"]),
+    agents: new Map([["claude", { supportsResume: true }]]),
     pluginInputs: new Map<string, unknown>(),
     sizes: new Map<string, string>(),
     plans: new Map<string, CommandId>(),
@@ -76,13 +82,17 @@ function rig() {
     catalogReady: () => world.catalogReady,
     agents: () => world.agents,
     contextReady: () => world.contextReady,
-    parkOnLaunch: () => world.parkOnLaunch,
     planInputs: (agent) => world.pluginInputs.get(agent),
-    sizeKey: (_ws: Workspace, p: Pane) => world.sizes.get(p.id) ?? "",
+    sizeKey: vi.fn((_ws: Workspace, p: Pane) => world.sizes.get(p.id) ?? ""),
     planOf: (id) => world.plans.get(id) ?? null,
     slot: (id) => world.slots.get(id) ?? { kind: "none" },
     opened: (id) => world.opens.get(id) ?? null,
-    subscribe: () => () => {},
+    subscribe(listener, process, deck, resized) {
+      resize = resized;
+      changed = listener;
+      processChanged = process;
+      return store.subscribe(deck);
+    },
   };
   const facts = createStartFacts(sources);
   /** Change pane-1 as the deck holds it. */
@@ -91,14 +101,14 @@ function rig() {
     actions.hydrate({ ...now, workspaces: now.workspaces.map((ws) => ({ ...ws, panes: ws.panes.map((p) => (p.id === "pane-1" ? edit(p) : p)) })) });
   };
   const one = () => facts.current().panes["pane-1"];
-  return { store, actions, world, facts, change, one };
+  return { store, actions, world, facts, change, one, sources };
 }
 
 describe("the page's start facts", () => {
   it("makes one whole set of every pane the deck holds, numbered anew only when what it holds moves", () => {
-    const { store, world, facts, one } = rig();
+    const { store, world, facts, one, sources } = rig();
     const first = facts.current();
-    expect(first).toMatchObject({ seq: 1, deckRev: store.revision(), active: "ws-1", catalogReady: true, contextReady: true, parkOnLaunch: false });
+    expect(first).toMatchObject({ seq: 1, deckRev: store.revision(), active: "ws-1", catalogReady: true, contextReady: true });
     expect(Object.keys(first.panes)).toEqual(["pane-1", "pane-2"]);
     expect(one()).toMatchObject({
       workspace: "ws-1",
@@ -106,6 +116,7 @@ describe("the page's start facts", () => {
       team: "team-1",
       agent: "claude",
       available: true,
+      supportsResume: true,
       remote: false,
       cwd: "/tmp",
       idle: { kind: "ready" },
@@ -115,19 +126,122 @@ describe("the page's start facts", () => {
       plan: null,
       slot: { kind: "empty" },
     });
-    // Read again with nothing moved: the same set.
+    // The checks around each await must not remeasure the deck.
+    vi.mocked(sources.sizeKey).mockClear();
+    expect(facts.sizeEpoch("pane-1")).toBe(0);
+    expect(facts.localCwd("pane-1")).toBe("/tmp");
+    expect(facts.names({ workspace: "ws-1", instance: first.panes["pane-1"].instance, pane: "pane-1", run: 1, input: 0 })).toBe(true);
+    expect(sources.sizeKey).not.toHaveBeenCalled();
     expect(facts.current()).toBe(first);
     expect(facts.seq()).toBe(1);
 
     world.plans.set("pane-1", PLAN);
     world.slots.set("pane-1", { kind: "starting" });
     world.opens.set("pane-1", OPEN);
-    world.agents = new Set();
+    world.changed();
+    world.agents.clear();
+    world.changed();
     const next = facts.current();
     expect(next.seq).toBe(2);
-    expect(next.panes["pane-1"]).toMatchObject({ available: false, plan: PLAN, slot: { kind: "starting", open: OPEN } });
-    world.parkOnLaunch = true;
-    expect(facts.current().seq).toBe(3);
+    expect(next.panes["pane-1"]).toMatchObject({ available: false, supportsResume: false, plan: PLAN, slot: { kind: "starting", open: OPEN } });
+  });
+
+  it("matches full refreshes through local changes, clearing, resize, removal and recreation", () => {
+    const { actions, store, world, facts, sources, change } = rig();
+    let moves = 0;
+    vi.mocked(sources.sizeKey).mockImplementation((ws, pane) =>
+      firstSizeKey(ws, store.getSnapshot().viewByWs[ws.id], pane.team.teamId, null, moves));
+    let force = () => {};
+    const full = createStartFacts({ ...sources, subscribe(global, _process, _deck, resize) {
+      force = () => { global(); resize(); };
+      return () => {};
+    } });
+    const check = () => {
+      force();
+      expect(facts.current()).toEqual(full.current());
+    };
+    check();
+    world.opens.set("pane-1", OPEN);
+    world.slots.set("pane-1", { kind: "live", session: 8 });
+    world.process("pane-1");
+    check();
+    world.plans.set("pane-2", PLAN);
+    world.process("pane-2");
+    change((p) => ({ ...p, session: { id: "s-1", boundAt: "2026-12-01T10:00:00Z" } }));
+    check();
+    for (const owner of [facts, full]) owner.clearing("pane-1", { agent: "claude", session: "s-1" });
+    change(({ session: _session, ...p }) => p);
+    check();
+    const before = store.getSnapshot();
+    actions.hydrate({ ...before, workspaces: before.workspaces.map((ws) => ({ ...ws, panes: [...ws.panes].reverse() })) });
+    check();
+    expect(facts.sizeEpoch("pane-2")).toBe(1);
+    const reordered = store.getSnapshot();
+    actions.hydrate({ ...reordered, viewByWs: { "ws-1": { minimized: ["pane-1"] } } });
+    check();
+    expect(facts.sizeEpoch("pane-2")).toBe(2);
+    moves++;
+    world.resize();
+    check();
+    const deck = store.getSnapshot();
+    actions.hydrate({ ...deck, workspaces: [], activeId: "" });
+    check();
+    actions.hydrate(deck);
+    check();
+    full.dispose();
+    facts.dispose();
+  });
+
+  it("skips measurement on pane selection and catalog updates", () => {
+    const { actions, facts, sources, world } = rig();
+    const sent = facts.current();
+    vi.mocked(sources.sizeKey).mockClear();
+    actions.selectPane("ws-1", "pane-1");
+    expect(facts.current().deckRev).toBeGreaterThan(sent.deckRev);
+    world.agents.clear();
+    world.changed();
+    expect(facts.pane("pane-1")?.available).toBe(false);
+    expect(sources.sizeKey).not.toHaveBeenCalled();
+  });
+
+  it("publishes changed rows after an interrupted measurement", () => {
+    const { facts, sources, world } = rig();
+    const sent = facts.current();
+    world.sizes.set("pane-1", "changed");
+    vi.mocked(sources.sizeKey).mockReturnValueOnce("changed").mockImplementationOnce(() => { throw new Error("interrupted"); });
+    world.resize();
+    expect(() => facts.current()).toThrow("interrupted");
+    expect(facts.current().seq).toBe(sent.seq + 1);
+    expect(facts.current().panes["pane-1"].sizeEpoch).toBe(1);
+    expect(sent.panes["pane-1"].sizeEpoch).toBe(0);
+  });
+
+  it("coalesces terminal and plan changes without remeasuring or rewriting a sent snapshot", () => {
+    const { facts, sources, world } = rig();
+    const sent = facts.current();
+    vi.mocked(sources.sizeKey).mockClear();
+    world.plans.set("pane-1", PLAN);
+    world.opens.set("pane-1", OPEN);
+    world.slots.set("pane-1", { kind: "live", session: 8 });
+    world.process("pane-1");
+    world.process("pane-1");
+    expect(facts.seq()).toBe(sent.seq + 1);
+    expect(facts.pane("pane-1")?.slot).toMatchObject({ kind: "live", session: 8 });
+    const latest = facts.current();
+    expect(latest.panes["pane-2"]).toBe(sent.panes["pane-2"]);
+    expect(sent.panes["pane-1"]).toMatchObject({ plan: null, slot: { kind: "empty" } });
+    world.process("pane-1");
+    expect(facts.current()).toBe(latest);
+    expect(sources.sizeKey).not.toHaveBeenCalled();
+  });
+
+  it("reports a missing resume hook even while the installed agent can start fresh", () => {
+    const { world, facts, one } = rig();
+    const before = facts.seq();
+    world.agents.set("claude", { supportsResume: false });
+    world.changed();
+    expect(one()).toMatchObject({ available: true, supportsResume: false });
+    expect(facts.seq()).toBeGreaterThan(before);
   });
 
   it("moves a pane's input with what its plan is built from — not with its marker, its slot or its plan", () => {
@@ -137,6 +251,7 @@ describe("the page's start facts", () => {
     world.plans.set("pane-1", PLAN);
     world.slots.set("pane-1", { kind: "live", session: 21 });
     world.opens.set("pane-1", OPEN);
+    world.changed();
     expect(one().input).toBe(0);
     change((p) => ({ ...p, yolo: true }));
     expect(one().input).toBe(1);
@@ -149,8 +264,10 @@ describe("the page's start facts", () => {
     // What of its agent's plugin the plan reads — its contribution, its
     // settings — moves it; another agent's does not.
     world.pluginInputs.set("codex", { contribution: 2, settings: { model: "o" } });
+    world.changed();
     expect(one().input).toBe(4);
     world.pluginInputs.set("claude", { contribution: 5, settings: {} });
+    world.changed();
     expect(one().input).toBe(4);
     expect(facts.current().panes["pane-2"].input).toBe(1);
   });
@@ -187,6 +304,7 @@ describe("the page's start facts", () => {
     // What its plan is built from moves while it has no folder: it moves,
     // and the folder coming in after does not move it again.
     world.pluginInputs.set("claude", { contribution: 1, settings: {} });
+    world.changed();
     expect(one().input).toBe(before + 3);
     at({ kind: "attached", cwd: "/repo/wt" });
     expect(one()).toMatchObject({ cwd: "/repo/wt", input: before + 3 });
@@ -231,9 +349,11 @@ describe("the page's start facts", () => {
     const { world, facts, one } = rig();
     expect(one().sizeEpoch).toBe(0);
     world.sizes.set("pane-1", "tile-a");
+    world.resize();
     expect(one().sizeEpoch).toBe(1);
     expect(one().sizeEpoch).toBe(1);
     world.sizes.set("pane-1", "tile-b");
+    world.resize();
     expect(facts.sizeEpoch("pane-1")).toBe(2);
     expect(facts.sizeEpoch("pane-2")).toBe(0);
     expect(facts.sizeEpoch("pane-9")).toBeNull();
@@ -269,8 +389,9 @@ describe("sending the start facts", () => {
       sent.push(facts.seq);
       return Promise.resolve();
     });
+    const current = vi.fn((): StartFacts => ({ seq: made.seq, deckRev: 0, active: null, catalogReady: true, contextReady: true, panes: {} }));
     const handle = createStartFactsSender({
-      facts: { current: (): StartFacts => ({ seq: made.seq, deckRev: 0, active: null, catalogReady: true, contextReady: true, parkOnLaunch: false, panes: {} }) },
+      facts: { seq: () => made.seq, current },
       send,
       taken: () => machine.taken,
       subscribe(listener) {
@@ -285,7 +406,7 @@ describe("sending the start facts", () => {
       for (const listener of [...listeners]) listener();
       await vi.advanceTimersByTimeAsync(0);
     };
-    return { made, machine, sent, send, handle, moved, listeners };
+    return { made, machine, sent, send, handle, moved, listeners, current };
   }
 
   it("sends nothing while the machine holds no facts of the page: the handshake brings the first set", async () => {
@@ -297,7 +418,7 @@ describe("sending the start facts", () => {
   });
 
   it("sends the newest set one at a time, and the next only once the machine took the last or the wait ran out", async () => {
-    const { made, machine, sent, moved } = sender(1);
+    const { made, machine, sent, moved, current } = sender(1);
     expect(sent).toEqual([]);
     made.seq = 2;
     await moved();
@@ -316,6 +437,7 @@ describe("sending the start facts", () => {
     await moved();
     await vi.advanceTimersByTimeAsync(10_000);
     expect(sent).toEqual([2, 4]);
+    expect(current).toHaveBeenCalledTimes(2);
   });
 
   it("sends nothing while the last set is on its way, and the newest once it landed", async () => {

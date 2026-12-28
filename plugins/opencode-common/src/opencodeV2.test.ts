@@ -36,13 +36,13 @@ vi.mock("node:fs", async (importOriginal) => {
  * at v2.1.2 — against a stand-in deck on a real socket.
  */
 
-/** A bus a test pushes 2.x events into: `{ type, data }`. */
+/** A bus a test pushes 2.x events into, optionally with a session log position. */
 function createBus() {
   const queued: unknown[] = [];
   let wake: (() => void) | undefined;
   return {
-    push(type: string, data: Record<string, unknown>, created?: number) {
-      queued.push({ id: `evt_${queued.length}`, type, created, data });
+    push(type: string, data: Record<string, unknown>, created?: number, durable?: { aggregateID: string; seq: unknown }) {
+      queued.push({ id: `evt_${queued.length}`, type, created, data, ...(durable && { durable: { ...durable, version: 1 } }) });
       wake?.();
     },
     async *subscribe() {
@@ -430,6 +430,128 @@ describe("KeepDeck's plugin on opencode 2.x", () => {
         return [e.payload.event.type, id ?? requestID ?? sessionID];
       });
     const required = { required: true };
+
+    it.each([
+      { ending: "failed", detail: { error: { type: "provider_error", message: "429" } } },
+      { ending: "succeeded", detail: {} },
+      { ending: "interrupted", detail: { reason: "user" } },
+    ])("keeps turn B and its approval when turn A's $ending arrives late", async ({ ending, detail }) => {
+      process.env.KEEPDECK_OPENCODE_SKIPS_APPROVALS = "1";
+      const { context, bus } = createContext();
+      await setup(context);
+      const sessionID = "ses_root";
+      const at = (seq: number) => ({ aggregateID: sessionID, seq });
+      bus.push("session.created", { sessionID });
+      bus.push("session.execution.started", { sessionID }, 100, at(1));
+      bus.push("session.execution.started", { sessionID }, 200, at(5));
+      bus.push("permission.asked", { sessionID, id: "per_b", metadata: required });
+      bus.push(`session.execution.${ending}`, { sessionID, ...detail }, 200, at(4));
+      bus.push("session.execution.started", { sessionID }, 200, at(5));
+      const ongoing = [
+        ["session.execution.started", sessionID],
+        ["session.execution.started", sessionID],
+        ["permission.asked", "per_b"],
+      ];
+      expect(await approvals()).toEqual(ongoing);
+
+      bus.push("session.execution.succeeded", { sessionID }, 300, at(8));
+      bus.push("session.execution.succeeded", { sessionID }, 300, at(8));
+      bus.push("session.execution.started", { sessionID }, 200, at(5));
+      expect(await approvals()).toEqual([
+        ...ongoing,
+        ["permission.replied", "per_b"],
+        ["session.execution.succeeded", sessionID],
+      ]);
+    });
+
+    it("releases A's unanswered ask at the start of B and keeps another tab's ask", async () => {
+      process.env.KEEPDECK_OPENCODE_SKIPS_APPROVALS = "1";
+      const { context, bus } = createContext();
+      await setup(context);
+      const sessionID = "ses_root";
+      const at = (seq: number) => ({ aggregateID: sessionID, seq });
+      bus.push("session.created", { sessionID });
+      bus.push("permission.asked", { sessionID: "ses_other", id: "per_other", metadata: required });
+      bus.push("session.execution.started", { sessionID }, 100, at(1));
+      bus.push("permission.asked", { sessionID, id: "per_a", metadata: required });
+      bus.push("session.execution.started", { sessionID }, 200, at(5));
+      bus.push("session.execution.interrupted", { sessionID, reason: "user" }, 150, at(4));
+      bus.push("permission.asked", { sessionID, id: "per_b", metadata: required });
+      bus.push("session.created", { sessionID: "ses_other" });
+      expect(await approvals()).toEqual([
+        ["session.execution.started", sessionID],
+        ["permission.asked", "per_a"],
+        ["permission.replied", "per_a"],
+        ["session.execution.started", sessionID],
+        ["permission.asked", "per_b"],
+        ["permission.asked", "per_other"],
+      ]);
+    });
+
+    it("keeps independent execution positions for tabs and subagents across switches", async () => {
+      process.env.KEEPDECK_OPENCODE_SKIPS_APPROVALS = "1";
+      const { context, bus } = createContext();
+      await setup(context);
+      const execution = (sessionID: string, type: string, seq: number) =>
+        bus.push(`session.execution.${type}`, { sessionID }, undefined, { aggregateID: sessionID, seq });
+      bus.push("session.created", { sessionID: "ses_a" });
+      execution("ses_a", "started", 20);
+      bus.push("session.created", { sessionID: "ses_b" });
+      execution("ses_b", "started", 0);
+      execution("ses_b", "started", 0);
+      bus.push("session.created", { sessionID: "ses_kid", parentID: "ses_b" });
+      execution("ses_kid", "started", 50);
+      bus.push("permission.asked", { sessionID: "ses_kid", id: "per_kid", metadata: required });
+      execution("ses_kid", "succeeded", 49);
+      const waiting = [
+        ["session.execution.started", "ses_a"],
+        ["session.execution.started", "ses_b"],
+        ["permission.asked", "per_kid"],
+      ];
+      expect(await approvals()).toEqual(waiting);
+
+      execution("ses_b", "succeeded", 1);
+      bus.push("session.created", { sessionID: "ses_a" });
+      execution("ses_a", "started", 19);
+      execution("ses_a", "succeeded", 21);
+      expect(await approvals()).toEqual([
+        ...waiting,
+        ["permission.replied", "per_kid"],
+        ["session.execution.succeeded", "ses_b"],
+        ["session.execution.succeeded", "ses_a"],
+      ]);
+    });
+
+    it("preserves arrival order without a usable position and keeps the last proven position", async () => {
+      process.env.KEEPDECK_OPENCODE_SKIPS_APPROVALS = "1";
+      const { context, bus } = createContext();
+      await setup(context);
+      const sessionID = "ses_root";
+      const at = (seq: unknown) => ({ aggregateID: sessionID, seq });
+      const unpositioned = [
+        undefined,
+        { aggregateID: "ses_other", seq: 99 },
+        at(-1),
+        at(0.5),
+        at("100"),
+        at(Number.MAX_SAFE_INTEGER + 1),
+      ];
+      bus.push("session.created", { sessionID });
+      bus.push("session.execution.started", { sessionID }, 100, at(5));
+      bus.push("permission.asked", { sessionID, id: "per_a", metadata: required });
+      for (const durable of unpositioned) bus.push("session.execution.started", { sessionID }, 50, durable);
+      bus.push("session.execution.interrupted", { sessionID, reason: "user" }, 100, at(4));
+      bus.push("session.execution.started", { sessionID }, 100, at(6));
+      bus.push("session.execution.succeeded", { sessionID }, 50);
+      expect(await approvals()).toEqual([
+        ["session.execution.started", sessionID],
+        ["permission.asked", "per_a"],
+        ...unpositioned.map(() => ["session.execution.started", sessionID]),
+        ["session.execution.started", sessionID],
+        ["permission.replied", "per_a"],
+        ["session.execution.succeeded", sessionID],
+      ]);
+    });
 
     it("keeps a required ask of a tab the pane does not show, and its reply, off the pane", async () => {
       // The TUI shows the asks of the open session and its subagents only.

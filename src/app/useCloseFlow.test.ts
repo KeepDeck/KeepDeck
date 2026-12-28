@@ -2,7 +2,7 @@
 import { act, createElement, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createIsOut, findWorkspace, membersOf, teamsOf, type Pane, type Team, type Workspace } from "../domain/deck";
+import { idleReadsAsStopped, suspensionWriteBlock, createIsOut, findWorkspace, membersOf, teamsOf, type Pane, type Team, type Workspace } from "../domain/deck";
 import type { IntentOutcome, SuspendResult } from "../domain/lifecycle";
 import { createWorkspaceInstance, type WorkspaceRef } from "../domain/workspaceInstance";
 import type { Intent } from "../ipc/generated/lifecycle/Intent";
@@ -139,6 +139,11 @@ function Probe() {
     onSuspendRefused: (message) => refusals.push(message),
     preview,
     blockedPanes,
+    canSuspend(id) {
+      const ws = deck.workspaces.find((ws) => ws.panes.some((pane) => pane.id === id));
+      const pane = ws?.panes.find((pane) => pane.id === id);
+      return !!ws && !!pane && !idleReadsAsStopped(pane.idle, id in blockedPanes) && suspensionWriteBlock(ws, pane) === null;
+    },
     suspendAgent,
     closeAgents,
     backgroundCarriers,
@@ -675,7 +680,7 @@ describe("useCloseFlow", () => {
       expect(suspendAgent).not.toHaveBeenCalled();
     });
 
-    it("is not offered for a pane that cannot be suspended", () => {
+    it("is not offered for a pane that cannot be suspended", async () => {
       act(() => {
         deck.createWorkspace({
           id: "ws-remote",
@@ -694,7 +699,7 @@ describe("useCloseFlow", () => {
           ],
         });
       });
-      act(() => flow.requestCloseAgent("ws-remote", "pane-r", "Remote"));
+      await act(async () => flow.requestCloseAgent("ws-remote", "pane-r", "Remote"));
 
       expect(flow.canSuspendInstead).toBe(false);
     });

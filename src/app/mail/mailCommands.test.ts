@@ -6,7 +6,7 @@ import {
   type CommandRegistry,
   type CommandSource,
 } from "../../domain/commands";
-import { renameTeam, settleRoster, type AgentDown, type AgentReach, type Pane, type Team, type Workspace } from "../../domain/deck";
+import { renameTeam, settleRoster, type AgentDown, type AgentLifecycle, type Pane, type Team, type Workspace } from "../../domain/deck";
 import { createWorkspaceInstance } from "../../domain/workspaceInstance";
 import { WHEN_MAIL_LANDS, configureRoleCatalog, headAddress, teamRoles, type TeamRole } from "../../domain/mail";
 import type { PaneActivity } from "../../domain/status";
@@ -16,7 +16,8 @@ import type { Resolved } from "../../ipc/generated/roles/Resolved";
 import type { Sender } from "../../ipc/generated/roles/Sender";
 import { sendRefusalWords, unresolvedWords } from "../../presentation/mailWords";
 import { addressBook } from "./addressFacts";
-import { registerMailCommands, unreachableText } from "./mailCommands";
+import { registerMailCommands } from "./mailCommands";
+import { unreachableText } from "../../presentation/agentDownWords";
 import { createMailManager } from "./mailManager";
 import { recordsOf, recordOf, stringOf } from "../../testing/values.test-support";
 
@@ -94,7 +95,7 @@ function addressDoor(said: Record<string, Record<string, string>>) {
 function setup(teamed = false) {
   /** What the orchestrator would answer for each pane; running unless a test
    * says otherwise. */
-  const reach = new Map<string, AgentReach>();
+  const reach = new Map<string, AgentLifecycle>();
   const workspaces = teamed
     ? [
         workspace(
@@ -260,7 +261,7 @@ describe("mail.send", () => {
       return { kind: "found", pane: "pane-2" };
     });
     const recipientGone = await run(registry, "mail.send", { to: "impl-1", kind: "note", body: "ping" }, from("pane-1", "ws-1", "Agent 1"));
-    expect(recipientGone).toEqual({ ok: false, error: { code: "failed", message: unreachableText("impl-1", "leaving") } });
+    expect(recipientGone).toEqual({ ok: false, error: { code: "failed", message: unreachableText("impl-1", "closing") } });
     expect(mail.waiting("pane-2")).toBe(0);
   });
 
@@ -268,7 +269,7 @@ describe("mail.send", () => {
     // A member of a suspended team: the message used to be answered
     // "queued — it will land on its own" and then sat unread (task-557).
     const { registry, mail, reach } = setup();
-    reach.set("pane-2", { kind: "down", why: "suspended" });
+    reach.set("pane-2", { kind: "suspended" });
     const result = await run(
       registry,
       "mail.send",
@@ -294,7 +295,7 @@ describe("mail.send", () => {
   it("says, for every way an agent is down, that nothing was sent, why, and its own remedy", () => {
     const reasons: AgentDown[] = [
       "suspended",
-      "parked",
+      "stopped",
       "provisioning-failed",
       "agent-unavailable",
       "worktree-missing",
@@ -303,7 +304,8 @@ describe("mail.send", () => {
       "exited",
       "failed-to-start",
       "suspending",
-      "leaving",
+      "unconfirmed",
+      "closing",
     ];
     const texts = reasons.map((why) => unreachableText("analyst-1", why));
     for (const text of texts) {

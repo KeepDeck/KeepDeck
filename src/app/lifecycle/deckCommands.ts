@@ -38,6 +38,7 @@ import {
   findWorkspace,
   membersOf,
   nextAutoTeamName,
+  remoteEndpointOf,
   sessionClaimant,
   teamFull,
   teamNameOf,
@@ -264,7 +265,8 @@ export function createDeckCommands(
   async function seatWritten(members: readonly Member[], plan: (deck: DeckDraft) => OwnerRefusal | null): Promise<Outcome> {
     const outcome = await written(plan);
     if (outcome.kind !== "applied") return outcome;
-    return { kind: "seated", revision: outcome.revision, panes: members.map((member) => member.pane) };
+    const remote = members.filter(({ draft }) => remoteEndpointOf(draft) !== null).map(({ pane }) => pane);
+    return { kind: "seated", revision: outcome.revision, panes: members.map(({ pane }) => pane), remote };
   }
 
   async function addTeam(cmd: Extract<Cmd, { kind: "addTeam" }>): Promise<Outcome> {
@@ -356,12 +358,17 @@ export function createDeckCommands(
   }
 
   function removeTeam(wsId: string, teamId: string): Outcome | Promise<Outcome> {
-    const ws = workspace(wsId);
-    if (!ws || !findTeam(ws, teamId)) return answer("unchanged");
-    return through((deck) => {
+    return written((deck) => {
       const now = workspace(wsId, deck);
-      for (const member of now ? membersOf(now, teamId) : []) deck.closeAgent(wsId, member.id);
+      if (!now) return null;
+      const members = membersOf(now, teamId);
+      if (!members.length && !findTeam(now, teamId)) return null;
+      for (const member of members) deck.closeAgent(wsId, member.id);
       deck.dissolveTeam(wsId, teamId);
+      const after = workspace(wsId, deck);
+      return after && (findTeam(after, teamId) || members.some((member) => after.panes.some((pane) => pane.id === member.id)))
+        ? { kind: "notTaken", what: "team" }
+        : null;
     });
   }
 
@@ -399,7 +406,7 @@ export function createDeckCommands(
           deck.requestPanesWake(target.workspace, [target.pane]);
           break;
         case "park":
-          deck.parkPane(target.workspace, target.pane);
+          deck.parkPane(target.workspace, target.pane, "restore");
           break;
         case "clearIdle":
           deck.clearPaneIdle(target.workspace, target.pane);
@@ -458,29 +465,53 @@ export function createDeckCommands(
       case "movePane":
         return movePane(cmd);
       case "removePane":
-        if (!workspace(cmd.workspace)?.panes.some((pane) => pane.id === cmd.pane)) return answer("unchanged");
-        return through((deck) => deck.closeAgent(cmd.workspace, cmd.pane));
+        return written((deck) => {
+          if (!workspace(cmd.workspace, deck)?.panes.some((pane) => pane.id === cmd.pane)) return null;
+          deck.closeAgent(cmd.workspace, cmd.pane);
+          return workspace(cmd.workspace, deck)?.panes.some((pane) => pane.id === cmd.pane) ? { kind: "notTaken", what: "agent" } : null;
+        });
       case "removeTeam":
         return removeTeam(cmd.workspace, cmd.team);
       case "removeWorkspace":
-        if (!workspace(cmd.workspace)) return answer("unchanged");
-        return through((deck) => deck.closeWorkspace(cmd.workspace));
+        return written((deck) => {
+          if (!workspace(cmd.workspace, deck)) return null;
+          deck.closeWorkspace(cmd.workspace);
+          return workspace(cmd.workspace, deck) ? { kind: "failed" } : null;
+        });
       case "markArchived":
-        return through((deck) => deck.archiveWorkspace(cmd.workspace, cmd.panes));
+        return written((deck) => {
+          deck.archiveWorkspace(cmd.workspace, cmd.panes, cmd.park);
+          const ws = workspace(cmd.workspace, deck);
+          return ws && !ws.archived ? { kind: "failed" } : null;
+        });
       case "settleArchive":
         // Put away, no longer being put away — owing, when the machine says
         // so, what its next launch tries again. Every agent the archive stops
         // the machine stops: no reap is ever owed.
-        return through((deck) => deck.settleArchive(cmd.workspace, { reaps: [], disarm: cmd.disarmOwed }));
+        return written((deck) => {
+          deck.settleArchive(cmd.workspace, { reaps: [], disarm: cmd.disarmOwed });
+          const ws = workspace(cmd.workspace, deck);
+          return ws && (ws.archived?.phase !== "archived" || !!ws.archived.warnings?.disarm !== cmd.disarmOwed) ? { kind: "failed" } : null;
+        });
       case "clearArchived":
         return through((deck) => deck.restoreWorkspace(cmd.workspace));
+      case "markStopped":
+        return written((deck) => {
+          if (workspace(cmd.workspace, deck)?.instance !== cmd.instance) return { kind: "notTaken", what: "agent" };
+          deck.parkPane(cmd.workspace, cmd.pane, "stop");
+          const pane = workspace(cmd.workspace, deck)?.panes.find((pane) => pane.id === cmd.pane);
+          return pane?.idle?.reason === "parked" ? null : { kind: "notTaken", what: "agent" };
+        });
       case "markSuspended":
         // The marker first; the tray entry only ever follows a marker that
         // landed — and never for a pane put back after a wake that failed,
         // which stays where it rose, with its card.
-        return through((deck) => {
+        return written((deck) => {
           deck.suspendPanes(cmd.workspace, [cmd.pane]);
+          const pane = workspace(cmd.workspace, deck)?.panes.find((pane) => pane.id === cmd.pane);
+          if (pane?.idle?.reason !== "suspended") return { kind: "notTaken", what: "agent" };
           if (cmd.putBack !== true && ports.suspendedToTray(cmd.pane)) deck.moveSuspendedToTray(cmd.workspace, cmd.pane);
+          return null;
         });
       case "clearSuspended":
         return through((deck) => deck.requestPanesWake(cmd.workspace, [cmd.pane]));
@@ -524,9 +555,9 @@ export function createDeckCommands(
     const same = (given.address === before.address && given.roleId === before.roleId)
       || (current !== undefined && roleOfSeat(given)?.role.id === current);
     if (!assignment && !same) {
-      const terminal = ports.assignments.terminal(target);
-      if (terminal === undefined) return { ok: false, refusal: { kind: caller === target ? "selfBusy" : "busy" } };
-      return { previous: theirs.session?.id, assignment: { caller, from: before.address, fromRoleId: before.roleId, role, terminal } };
+      const observed = ports.assignments.observe(target);
+      if (!observed) return { ok: false, refusal: { kind: caller === target ? "selfBusy" : "busy" } };
+      return { previous: theirs.session?.id, assignment: { caller, from: before.address, fromRoleId: before.roleId, role, ...observed } };
     }
     if (assignment && same) return { ok: false, refusal: { kind: "notTaken" } };
     const seatOn = (pane: Pane) => (pane.id === target ? given : { address: pane.team.role, roleId: pane.team.roleId });
@@ -558,7 +589,7 @@ export function createDeckCommands(
       }, prepared.previous);
       live();
       if (launch === "failed") return { ok: false, refusal: { kind: "launchFailed" } };
-      if (launch === "busy") return { ok: false, refusal: { kind: "busy" } };
+      if (launch === "busy") return { ok: false, refusal: { kind: caller === target ? "selfBusy" : "busy" } };
       if (launch === "refused") return { ok: false, refusal: { kind: "notTaken" } };
       if (launch === "unknown") return { ok: false, refusal: { kind: "unknown" } };
       const ws = workspace(workspaceId);

@@ -1,6 +1,6 @@
 import { needsPerson } from "../domain/status";
 import type { UnconnectedLaunch } from "../domain/agents";
-import type { AgentReach } from "../domain/deck";
+import { isAgentDown, type AgentLifecycle } from "../domain/deck";
 import type { ActivityBadge, ActivityTone } from "./activityBadge";
 import { AGENT_DOWN_WORDS } from "./agentDownWords";
 import { agentMark } from "./agentMark";
@@ -33,7 +33,7 @@ export interface PaneHeaderView {
 export interface PaneHeaderInput {
   activity: ActivityBadge | null;
   /** Where the agent stands; null for a pane the machine does not show. */
-  reach: AgentReach | null;
+  reach: AgentLifecycle | null;
   /** Why the deck cannot hear the pane's agent, when it cannot; absent for
    * a connected one. */
   unconnected?: UnconnectedLaunch;
@@ -52,12 +52,20 @@ export interface PaneHeaderInput {
  * first, being the fresher fact. */
 function headerStatus(
   activity: ActivityBadge | null,
-  reach: AgentReach | null,
+  reach: AgentLifecycle | null,
   unconnected: UnconnectedLaunch | undefined,
   now: number,
 ): PaneHeaderView["status"] {
-  if (reach?.kind === "down") {
-    return { tone: "stopped", label: "Stopped", tooltip: `Stopped — this agent ${AGENT_DOWN_WORDS[reach.why]}` };
+  if (reach?.kind === "unconfirmed") {
+    return { tone: "stopped", label: "Unknown", tooltip: "Process status is unconfirmed" };
+  }
+  if (reach?.kind === "restarting") return { tone: "starting", label: "Restarting", tooltip: "Restarting" };
+  if (reach?.kind === "stopping") return { tone: "stopped", label: "Stopping", tooltip: "Stopping" };
+  if (reach?.kind === "suspending") return { tone: "stopped", label: "Suspending", tooltip: "Suspending" };
+  if (reach?.kind === "closing") return { tone: "stopped", label: "Closing", tooltip: "Closing" };
+  if (reach?.kind === "suspended") return { tone: "stopped", label: "Suspended", tooltip: "Suspended" };
+  if (isAgentDown(reach)) {
+    return { tone: "stopped", label: "Stopped", tooltip: `Stopped — this agent ${AGENT_DOWN_WORDS[reach.kind]}` };
   }
   const mark = agentMark(reach, activity ? { state: activity.tone } : undefined);
   if (mark === "starting") return { tone: "starting", label: "Starting", tooltip: "Starting" };
@@ -77,7 +85,7 @@ export function paneHeaderView(input: PaneHeaderInput): PaneHeaderView {
   const { activity, reach, unconnected, now, ctxPct, paneLive, team, showTeamName } = input;
   return {
     status: headerStatus(activity, reach, unconnected, now),
-    stateWord: activity && reach?.kind !== "down" && needsPerson(activity.tone) ? activity.label : null,
+    stateWord: activity && reach?.kind === "running" && needsPerson(activity.tone) ? activity.label : null,
     role: team
       ? {
           text: showTeamName ? `${team.role} · ${team.name}` : team.role,
@@ -119,6 +127,8 @@ export interface PaneControlsView {
 
 /** What a pane's window controls and its header's menu are decided from. */
 export interface PaneWindowInput {
+  canStop?: boolean;
+  canResumeOnRestart?: boolean;
   title: string;
   /** Maximized: shown alone. */
   focused: boolean;
@@ -136,7 +146,7 @@ export interface PaneWindowInput {
 }
 
 /** What a line of the header's menu does. */
-export type PaneAct = "openTask" | "maximize" | "minimize" | "close";
+export type PaneAct = "openTask" | "maximize" | "minimize" | "stop" | "restart" | "close";
 
 /** A line of the header's menu: its act, its words, and — when it is
  * greyed — why. */
@@ -201,6 +211,8 @@ export function paneWindowView(input: PaneWindowInput): PaneWindowView {
       ...(task === null ? [] : [{ act: "openTask" as const, label: `Open ${task}`, refusal: null }]),
       { act: "maximize", label: spotlight, refusal: solo ? WINDOW_WORDS.fills : null },
       { act: "minimize", label: WINDOW_WORDS.minimize, refusal: minimize === null ? null : minimizeRefusalText(minimize) },
+      ...(input.canResumeOnRestart ? [{ act: "restart" as const, label: "Restart agent", refusal: null }] : []),
+      ...(input.canStop ? [{ act: "stop" as const, label: "Stop agent", refusal: null }] : []),
       { act: "close", label: WINDOW_WORDS.close, refusal: null },
     ],
     menuLabel: `${title} actions`,

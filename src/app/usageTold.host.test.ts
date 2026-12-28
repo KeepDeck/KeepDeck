@@ -150,6 +150,7 @@ describe("what is told of the usage, on the host", { timeout: 60_000 }, () => {
     const { paneId, session } = await first.agentUp();
     await until("the first sight is kept", () => keptSight(host().home, session));
     const d = await again(first, () => seeEarlier(host().home, session, Date.now() - 8 * DAY));
+    await d.resumeParked(paneId);
     expect(await d.upAndBound(paneId)).toBe(session);
     await spends(d, paneId, 100, Date.now() - 7 * DAY);
     await weekly(d, null);

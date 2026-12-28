@@ -15,12 +15,13 @@ function rig() {
   let seq = 7;
   let names = true;
   const ports = {
-    facts: { seq: () => seq, names: vi.fn(() => names), sizeEpoch: vi.fn((): number | null => 3) },
+    facts: { localCwd: vi.fn((): string | null => "/landing"), seq: () => seq, names: vi.fn(() => names), sizeEpoch: vi.fn((): number | null => 3) },
     due: vi.fn(() => true),
     permitOf: vi.fn((): number | null => 11),
     probe: vi.fn(() => Promise.resolve({ exists: true })),
     build: vi.fn((_args: Parameters<StartStepPorts["build"]>[0]): ReturnType<StartStepPorts["build"]> => Promise.resolve("ready")),
     planOf: vi.fn((): AskedPlan | null => ({ command: PLAN, cwd: "/wt/kd-app-1" })),
+    deliverContinuation: vi.fn<StartStepPorts["deliverContinuation"]>(async () => {}),
     claimed: vi.fn(() => Promise.resolve()),
     measure: vi.fn((): ReturnType<StartStepPorts["measure"]> => Promise.resolve({ kind: "answered", size: { kind: "ready", grid: { cols: 120, rows: 40 } } })),
     slotFree: vi.fn(() => true),
@@ -124,6 +125,20 @@ describe("the start steps, as the machine commands them", () => {
     expect(stands()).toBe(false);
   });
 
+  it("delivers a prepared plan only at the first local measure, under that command", async () => {
+    const { ports, carry } = rig();
+    const id = { op: 19, index: 0 };
+    await carry(before, id);
+    expect(ports.deliverContinuation).toHaveBeenCalledWith("pane-1", PLAN, id, expect.any(Function), expect.any(Function));
+    expect(ports.facts.localCwd).not.toHaveBeenCalled();
+    const landing = ports.deliverContinuation.mock.calls[0][3];
+    expect(landing()).toBe("/landing");
+    await carry(after);
+    expect(ports.deliverContinuation).toHaveBeenCalledOnce();
+    ports.facts.localCwd.mockReturnValue(null);
+    expect(landing()).toBeNull();
+  });
+
   it("measures a first size for the epoch asked, one known before the permit once this page life's terminals are claimed", async () => {
     const { ports, carry } = rig();
     ports.facts.sizeEpoch.mockReturnValue(5);
@@ -156,6 +171,11 @@ describe("the start steps, as the machine commands them", () => {
       return Promise.resolve();
     });
     expect(await carry(before)).toEqual(stale(7));
+    ports.facts.sizeEpoch.mockReturnValue(3);
+    ports.claimed.mockImplementationOnce(async () => {
+      ports.planOf.mockReturnValue({ command: OPEN, cwd: "/tmp" });
+    });
+    expect(await carry(before)).toEqual(stale(7));
   });
 
   it("hands a launch over only while its size, permit, plan and slot are the ones it was decided for", async () => {
@@ -174,8 +194,9 @@ describe("the start steps, as the machine commands them", () => {
       expect(ports.launch, why).not.toHaveBeenCalled();
     }
     const { ports, carry } = rig();
-    expect(await carry(open, OPEN)).toEqual({ kind: "start", result: { kind: "handedOff", open: OPEN } });
+    expect(await carry({ ...open, afterTerminal: 42 }, OPEN)).toEqual({ kind: "start", result: { kind: "handedOff", open: OPEN } });
     expect(ports.launch).toHaveBeenCalledWith({
+      afterTerminal: 42,
       workspace: "ws-a",
       pane: "pane-1",
       cwd: "/wt/kd-app-1",

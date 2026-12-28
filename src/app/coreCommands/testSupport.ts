@@ -17,7 +17,7 @@ import {
   teamIdsOf,
   teamNameTaken,
   updateWorkspace,
-  type AgentReach,
+  type AgentLifecycle,
   type TeamLocation,
   type Workspace,
 } from "../../domain/deck";
@@ -187,9 +187,13 @@ export function setup(workspaces: Workspace[]) {
   const revealPane = vi.fn<CoreCommandDeps["revealPane"]>();
   const activateTeam = vi.fn();
   const requestDisbandTeam = vi.fn();
+  const requestSuspendTeam = vi.fn<CoreCommandDeps["requestSuspendTeam"]>(() => true);
+  const resumeTeam = vi.fn<CoreCommandDeps["resumeTeam"]>(async () => []);
   const retryProvisioning = vi.fn(
     async (_wsId: string, _teamId: string): Promise<IntentOutcome> => ({ kind: "accepted", op: 0, minted: { workspace: null, team: null, panes: [] } }),
   );
+  const stopAgent = vi.fn(async (_ws: Pick<Workspace, "id" | "instance">, _paneId: string): Promise<IntentOutcome> => accepted({}));
+  const restartAgent = vi.fn<CoreCommandDeps["restartAgent"]>(async () => accepted({}));
   const suspendAgent = vi.fn(async (_wsId: string, _paneId: string): Promise<SuspendResult> => ({ kind: "suspending" }));
   const resumeAgent = vi.fn(async (_wsId: string, _paneId: string): Promise<ResumeOutcome> => ({ kind: "resuming" }));
   const lifetime = (ref: CreatePaneRequest["workspace"]) =>
@@ -286,7 +290,7 @@ export function setup(workspaces: Workspace[]) {
     () => undefined,
   );
   /** Every agent running unless a test says otherwise. */
-  const reachOf = vi.fn<(paneId: string) => AgentReach | null>(() => ({ kind: "running" }));
+  const reachOf = vi.fn<(paneId: string) => AgentLifecycle | null>(() => ({ kind: "running" }));
   /** The role catalog as the page holds it — the shipped one — and a create
    * as Rust answers it. What a create comes to is the catalog's, tested in
    * `keepdeck-roles`, so no answer is made up here: by default none is
@@ -303,6 +307,8 @@ export function setup(workspaces: Workspace[]) {
     showPane,
     revealPane,
     requestCloseAgent,
+    stopAgent,
+    restartAgent,
     suspendAgent,
     resumeAgent,
     updateWorkspace,
@@ -312,6 +318,8 @@ export function setup(workspaces: Workspace[]) {
     teamsIn,
     activateTeam,
     requestDisbandTeam,
+    requestSuspendTeam,
+    resumeTeam,
     retryProvisioning,
     openSettings,
     openUsage,
@@ -330,6 +338,8 @@ export function setup(workspaces: Workspace[]) {
     showPane,
     revealPane,
     requestCloseAgent,
+    stopAgent,
+    restartAgent,
     suspendAgent,
     resumeAgent,
     updateWorkspace,
@@ -340,6 +350,8 @@ export function setup(workspaces: Workspace[]) {
     teamsIn,
     activateTeam,
     requestDisbandTeam,
+    requestSuspendTeam,
+    resumeTeam,
     retryProvisioning,
     openSettings,
     openUsage,

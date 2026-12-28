@@ -282,6 +282,12 @@ describe("stepPlaces", () => {
 
   it("offers no step for an id the column does not hold", () => {
     expect(stepPlaces(order, "zz")).toEqual({ up: null, down: null });
+    expect(stepPlaces(order, "zz", 1)).toEqual({ up: null, down: null });
+  });
+
+  it("uses the current neighbours if a move changed a known position", () => {
+    const moved = ["c", "a", "b"];
+    expect(stepPlaces(moved, "b", 1)).toEqual({ up: { before: "a" }, down: null });
   });
 });
 
@@ -607,8 +613,8 @@ describe("suspendPanes — a team's cohort, one change", () => {
     expect(idle).toEqual([
       { reason: "suspended", at: AT },
       { reason: "suspended", at: AT },
-      // Already down: suspendPane's own guard refuses it, so it keeps its marker.
-      { reason: "parked" },
+      // The cancelled wake's BeginManual may never have reached the deck.
+      { reason: "suspended", at: AT },
       // Its team is still creating its directory: refused, untouched.
       undefined,
       // Not in the list: a member is never taken because it is on the team.
@@ -619,7 +625,7 @@ describe("suspendPanes — a team's cohort, one change", () => {
 
   it("returns the same array when nothing in the list is admitted", () => {
     const before = start();
-    expect(suspendPanes(before, "a", ["a-p3", "a-p4", "nope"], AT)).toBe(before);
+    expect(suspendPanes(before, "a", ["a-p4", "nope"], AT)).toBe(before);
     expect(suspendPanes(before, "a", [], AT)).toBe(before);
   });
 });
@@ -694,7 +700,7 @@ describe("suspendPane", () => {
     expect(suspendPane(start, "nope", "a-p1", AT)).toBe(start);
   });
 
-  it("is a no-op for a pane that is already STAYING down", () => {
+  it("keeps the first suspension date and applies an accepted cancellation over a parked marker", () => {
     const suspended = withPanes([
       { id: "a-p1", agentType: "claude", team: seat("a-p1"), idle: { reason: "suspended", at: AT } },
     ]);
@@ -702,7 +708,7 @@ describe("suspendPane", () => {
       suspended,
     );
     const parked = withPanes([{ id: "a-p1", agentType: "claude", team: seat("a-p1"), idle: { reason: "parked" } }]);
-    expect(suspendPane(parked, "a", "a-p1", AT)).toBe(parked);
+    expect(suspendPane(parked, "a", "a-p1", AT)[0].panes[0].idle).toEqual({ reason: "suspended", at: AT });
   });
 
   it("CANCELS a wake in progress — a rising pane is still stoppable", () => {
@@ -780,7 +786,7 @@ describe("requestPaneWake", () => {
     });
   });
 
-  it("does the same for a pane parked by the launch policy", () => {
+  it("does the same for a pane parked on startup", () => {
     const after = requestPaneWake(
       withPane({ id: "a-p1", agentType: "claude", team: seat("a-p1"), idle: { reason: "parked" } }),
       "a",
@@ -895,10 +901,7 @@ describe("failPaneWake", () => {
     expect(suspendPane(waking, "a", "a-p1", "2026-07-25T11:30:00.000Z")[0].panes[0].idle).toEqual({ reason: "suspended", at: AT });
   });
 
-  it("returns a merely-PARKED pane to parked, never to a durable suspend", () => {
-    // `parked` is runtime-only on purpose: writing `suspended` here would
-    // forge a decision the user never made and make it survive restarts, so
-    // turning the launch policy off could never bring this pane back.
+  it("returns a parked pane to its original state after a failed wake", () => {
     const waking = requestPaneWake(
       withPane({ id: "a-p1", agentType: "claude", team: seat("a-p1"), idle: { reason: "parked" } }),
       "a",
@@ -932,7 +935,7 @@ describe("failPaneWake", () => {
     expect(suspendPane(rising, "a", "a-p1", LATER)[0].panes[0].idle).toEqual({ reason: "suspended", at: AT });
   });
 
-  it("leaves a BOOT restore alone — its fresh-start degradation is deliberate", () => {
+  it("leaves a restore marker alone when undoing a manual wake", () => {
     const booting = withPane({
       id: "a-p1",
       agentType: "claude",

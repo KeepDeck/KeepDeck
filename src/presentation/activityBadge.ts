@@ -24,11 +24,29 @@ export interface ActivityBadge {
  * vocabulary — the host words these. A code of one CLI's own is worded by
  * that agent's plugin (`presentation.failureLabels`), or shown raw. */
 const SHARED_FAILURE_LABELS: Readonly<Record<string, string>> = {
+  usage_limit_exceeded: "Usage limit reached",
   rate_limit: "Rate limited",
+  ProviderAuthError: "Authentication failed",
+  APIError: "Turn failed",
+  provider_error: "Turn failed",
   overloaded: "Provider overloaded",
   authentication_failed: "Authentication failed",
   unknown: "Turn failed",
 };
+
+const SUGGESTIONS: Readonly<Record<string, string>> = {
+  usage_limit_exceeded: "Check your usage limit.",
+  rate_limit: "Try again later.",
+  overloaded: "Try again later.",
+  authentication_failed: "Check your sign-in.",
+  ProviderAuthError: "Check your sign-in.",
+  billing_error: "Check your billing settings.",
+  model_not_found: "Check the selected model.",
+};
+
+function word(words: Readonly<Record<string, string>> | undefined, code: string): string | undefined {
+  return words && Object.prototype.hasOwnProperty.call(words, code) ? words[code] : undefined;
+}
 
 /** One badge per activity. Pure — the view calls it and renders.
  * `failureLabels` are the pane's agent's own words for its failure codes. */
@@ -83,14 +101,18 @@ export function activityBadge(
             at: activity.at,
           };
     case "failed": {
-      const known = SHARED_FAILURE_LABELS[activity.error] ?? failureLabels?.[activity.error];
+      const original = activity.providerCode ?? activity.error;
+      const code = activity.httpStatus === 429 && original !== "usage_limit_exceeded" ? "rate_limit" : original;
+      const known = word(SHARED_FAILURE_LABELS, code) ?? word(failureLabels, code);
+      const suggestion = known && word(SUGGESTIONS, code);
+      const detail = [suggestion, activity.detail].filter(Boolean).join(" ");
       return {
         tone: "failed",
-        label: known ?? `Failed: ${activity.error}`,
+        label: known ?? `Failed: ${original}`,
         // A known label lowercases safely (it is our own prose); a raw CLI
         // identifier keeps its casing.
-        sentence: known ? known.toLowerCase() : `failed: ${activity.error}`,
-        ...(activity.detail !== undefined ? { detail: activity.detail } : {}),
+        sentence: known ? known.toLowerCase() : `failed: ${original}`,
+        ...(detail ? { detail } : {}),
         at: activity.at,
       };
     }

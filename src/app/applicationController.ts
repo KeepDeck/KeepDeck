@@ -1,6 +1,6 @@
 import type { AgentInfo } from "../domain/agents";
 import type { CommandRegistry } from "../domain/commands";
-import { findWorkspace, type SpawnConfig } from "../domain/deck";
+import { findWorkspace, tellInputBlock, type SpawnConfig } from "../domain/deck";
 import type { IntentOutcome } from "../domain/lifecycle";
 import type { Notification } from "../domain/notifications";
 import type { PaneActivity } from "../domain/status";
@@ -39,6 +39,8 @@ export type ApplicationPlugins = Pick<
 /** The landings the controller and its commands go through. */
 export type ApplicationOrchestrator = Pick<
   AgentOrchestrator,
+  | "stop"
+  | "restart"
   | "suspend"
   | "resume"
   | "resumeTeam"
@@ -57,6 +59,7 @@ export interface ApplicationUi {
   requestCloseAgent(wsId: string, paneId: string, label: string): void;
   /** Open the disband-confirm flow for a team — the card's Disband. */
   requestDisbandTeam(wsId: string, teamId: string): void;
+  requestSuspendTeam(wsId: string, teamId: string): boolean;
   openSettings(sectionId: string | null): boolean;
   /** Statistics, on a tab when one is named — and Weekly on a week. */
   openUsage(tab: StatsTab | null, week?: number): boolean;
@@ -319,6 +322,8 @@ export function createApplicationController({
         revealPane,
         requestCloseAgent: (wsId, paneId, label) =>
           requireUi().requestCloseAgent(wsId, paneId, label),
+        stopAgent: orchestrator.stop,
+        restartAgent: orchestrator.restart,
         suspendAgent: orchestrator.suspend,
         resumeAgent: orchestrator.resume,
         updateWorkspace: orchestrator.updateWorkspace,
@@ -327,6 +332,8 @@ export function createApplicationController({
         judgeSpawn,
         teamsIn,
         activateTeam,
+        requestSuspendTeam: (wsId, teamId) => requireUi().requestSuspendTeam(wsId, teamId),
+        resumeTeam: orchestrator.resumeTeam,
         requestDisbandTeam: (wsId, teamId) => requireUi().requestDisbandTeam(wsId, teamId),
         retryProvisioning: orchestrator.retryProvisioning,
         openSettings: (sectionId) =>
@@ -352,7 +359,12 @@ export function createApplicationController({
 
     showPane,
 
-    typeInto: (paneId, text) => typeIntoPane(paneId, orchestrator.reachOf(paneId), { kind: "text", text, submit: false }),
+    async typeInto(paneId, text) {
+      // The terminal can enter a prompt after the task card was drawn.
+      const status = orchestrator.reachOf(paneId);
+      if (tellInputBlock(status, activityOf(paneId)?.state === "waiting")) return "blocked";
+      return typeIntoPane(paneId, status, { kind: "text", text, submit: false });
+    },
 
     openTask,
 

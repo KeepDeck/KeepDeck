@@ -535,6 +535,7 @@ describe("the task board, on the host", () => {
     await host().relaunch("crash");
 
     const d = await open();
+    await d.resumeParked(leadPane);
     await d.upAndBound(leadPane);
     const again = asAgent(d, leadPane);
     expect(await get(again, last)).toMatchObject({ title: "The last word", assignee: "impl-1", status: "todo" });

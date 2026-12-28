@@ -231,6 +231,98 @@ async fn over(sessions: &SessionMachine<Tag>, id: SessionId) {
     assert!(matches!(within, Ok(Ok(_))), "session {} never ended", id.0);
 }
 
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lost_reader_is_reconciled_against_the_child_in_the_table() {
+    let sessions = SessionMachine::<Tag>::start(STOP_GRACE);
+    let (handle, output) = PtySession::spawn(PtySpec {
+        args: vec!["15".into()],
+        ..PtySpec::command("/bin/sleep", TermSize::default())
+    }).unwrap();
+    let id = sessions.table.insert(handle, Some(PaneId(1))).ok().unwrap();
+    sessions.machine.send(Event::Registered {
+        id: id.0, tag: "pane", secret: None, mode: SessionMode::Pane,
+    });
+    drop(output);
+    assert!(!sessions.table.get(id).unwrap().has_exited());
+    let owner = sessions.clone();
+    let child = sessions.table.get(id).unwrap();
+    let wait = tokio::task::spawn_blocking(move || owner.confirm_exit(id, &child));
+    over(&sessions, id).await;
+    assert_eq!(sessions.stop_and_wait(id).await, Stopped::Unconfirmed);
+    let status = tokio::time::timeout(Duration::from_secs(5), wait).await.unwrap().unwrap().unwrap();
+    assert!(!status.success);
+    assert!(sessions.table.get(id).unwrap().has_exited());
+    sessions.table.remove(id);
+    sessions.machine.send(Event::Exited { id: id.0, served_on: false });
+    let mut states = sessions.machine.state();
+    let late = states.wait_for(|at| at.value.rows[&id.0].exit_confirmed());
+    assert!(matches!(tokio::time::timeout(Duration::from_secs(5), late).await, Ok(Ok(_))));
+    assert_eq!(sessions.stop_and_wait(id).await, Stopped::Exited);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_channel_lost_on_the_exit_itself_does_not_lose_the_wait_result() {
+    let sessions = SessionMachine::<Tag>::start(STOP_GRACE);
+    let id = sessions.open(
+        AttemptId(1), "pane", None, spec("exit 7", SessionMode::Bytes),
+        |event| !matches!(event, SessionEvent::Exit { .. }), Arc::new(Recorder::default()),
+    ).await.unwrap();
+    over(&sessions, id).await;
+    assert!(sessions.machine.state().borrow().value.rows[&id.0].exit_confirmed());
+    assert!(sessions.table.get(id).is_none());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn shutdown_draining_the_table_does_not_hide_a_confirmed_exit() {
+    let sessions = SessionMachine::<Tag>::start(STOP_GRACE);
+    let (page, heard) = page();
+    let id = sessions.open(
+        AttemptId(1), "pane", None, spec("sleep 30", SessionMode::Bytes),
+        page, Arc::new(Recorder::default()),
+    ).await.unwrap();
+    sessions.shutdown();
+    assert!(sessions.table.get(id).is_none());
+    until_exit(&heard);
+    over(&sessions, id).await;
+    assert!(sessions.machine.state().borrow().value.rows[&id.0].exit_confirmed());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unpublished_child_needs_a_wait_result_even_after_a_worker_failure() {
+    let sessions = SessionMachine::<Tag>::start(STOP_GRACE);
+    let id = sessions.table.reserve();
+    let (session, output) = PtySession::spawn(PtySpec {
+        args: vec!["15".into()],
+        ..PtySpec::command("/bin/sleep", TermSize::default())
+    }).unwrap();
+    let child = Arc::new(session);
+    assert!(sessions.table.track(id, &child, None));
+    drop(output);
+    for reason in [NotStarted::Cancelled, NotStarted::NoScreen, NotStarted::Failed("shutdown".into())] {
+        assert_eq!(sessions.after_wait(id, false, reason), NotStarted::Unconfirmed(id));
+        assert!(sessions.table.get(id).is_some());
+    }
+    assert_eq!(sessions.worker_failed(id, None).await, NotStarted::Unconfirmed(id));
+    assert!(matches!(sessions.worker_failed(id, Some(child.clone())).await, NotStarted::Failed(_)));
+    assert!(child.has_exited());
+    assert!(sessions.table.get(id).is_none());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_child_refused_during_shutdown_is_reaped_before_reporting_a_failed_start() {
+    let sessions = SessionMachine::<Tag>::start(STOP_GRACE);
+    sessions.shutdown();
+    let (page, heard) = page();
+    let result = sessions.open(
+        AttemptId(1), "pane", None, spec("sleep 30", SessionMode::Bytes),
+        page, Arc::new(Recorder::default()),
+    ).await;
+    assert!(matches!(result, Err(NotStarted::Failed(_))));
+    assert!(sessions.machine.state().borrow().value.rows.is_empty());
+    assert!(heard.try_recv().is_err());
+}
+
 /// A Bytes session whose page is gone is stopped: nobody else hears it.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_bytes_session_whose_page_is_gone_is_stopped() {

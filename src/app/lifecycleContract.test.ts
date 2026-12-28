@@ -14,8 +14,9 @@ import {
   type Site,
   type TeamGates,
 } from "../domain/lifecycle";
-import type { AgentReach } from "../domain/deck";
-import type { AgentReach as WireAgentReach } from "../ipc/generated/lifecycle/AgentReach";
+import type { TeamControls } from "../ipc/generated/lifecycle/TeamControls";
+import type { AgentLifecycle, TeamActs } from "../domain/deck";
+import type { AgentLifecycle as WireAgentLifecycle } from "../ipc/generated/lifecycle/AgentLifecycle";
 import type { PanePhase as WirePanePhase } from "../ipc/generated/lifecycle/PanePhase";
 import type { TeamGates as WireTeamGates } from "../ipc/generated/lifecycle/TeamGates";
 import type { Claim as WireClaim } from "../ipc/generated/lifecycle/Claim";
@@ -48,7 +49,8 @@ describe("the lifecycle's wire, as the page takes it", () => {
     expectTypeOf<Consent>().toEqualTypeOf<WireConsent>();
     expectTypeOf<Site>().toEqualTypeOf<WireSite>();
     expectTypeOf<PanePhase>().toEqualTypeOf<WirePanePhase>();
-    expectTypeOf<AgentReach>().toEqualTypeOf<WireAgentReach>();
+    expectTypeOf<TeamControls>().toEqualTypeOf<Omit<TeamActs, "gates">>();
+    expectTypeOf<AgentLifecycle>().toEqualTypeOf<WireAgentLifecycle>();
     expectTypeOf<Claim>().toEqualTypeOf<WireClaim>();
     expectTypeOf<TeamGates>().toEqualTypeOf<WireTeamGates>();
     // Who asked for a member, as its draft carries it: the code a door

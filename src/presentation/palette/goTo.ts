@@ -1,14 +1,16 @@
 import { findTeam, findTeamByName, membersOf, visibleWorkspaces } from "../../domain/deck";
-import { fullySuspended, goToView, type GoToRow } from "../goTo/goToView";
+import { anyDestinationMatches, goToView, teamVisible, type GoToRow } from "../goTo/goToView";
 import { matching, type RowSection } from "../rowSearch";
 import { group, option, step, unavailable, type PageView, type PaletteContext, type Row } from "./rows";
 import type { Scope } from "./session";
 import type { Shortcut } from "./shortcuts";
+import { teamResumeOffer } from "../resumeWords";
+import { TEAM_MENU_WORDS } from "../teamMenuView";
 import { NO_TEAM } from "../tasks/teamOnScreen";
 import { inScope, taskRows } from "./taskRows";
 
-export function goToActions(hidden: boolean, toggle: () => void): Shortcut[] {
-  return [{ id: "goTo.toggleSuspended", chord: "Control+KeyS", label: hidden ? "show suspended" : "hide suspended", run: toggle }];
+export function goToActions(onlyRunning: boolean, toggle: () => void): Shortcut[] {
+  return [{ id: "goTo.toggleRunning", chord: "Control+KeyS", label: onlyRunning ? "show all teams" : "only running", run: toggle }];
 }
 
 function target(row: GoToRow): Row {
@@ -65,7 +67,7 @@ export function navigationRows(ctx: PaletteContext, now: number): PageView {
   }
   if (!query) {
     const current = facts.openTeamId && ctx.workspace && findTeam(ctx.workspace, facts.openTeamId);
-    if (current && ctx.workspace && !(facts.hideSuspended && fullySuspended(membersOf(ctx.workspace, current.id)))) {
+    if (current && ctx.workspace && teamVisible(facts, current.id)) {
       const row = manage({ teamId: current.id, wsId: ctx.workspace.id }, current.name);
       sections.push(group("Current team", [{ ...row, more: { label: "manage", pick: row.pick } }]));
     }
@@ -75,10 +77,9 @@ export function navigationRows(ctx: PaletteContext, now: number): PageView {
   const hits = tasks.sections.flatMap((section) => section.items);
   if (hits.length) sections.push(group("Tasks · " + ctx.workspace?.name, hits));
   const results = ranked(sections, query);
-  const hiddenOnly = facts.hideSuspended && !sections.length &&
-    goToView({ ...navigation, hideSuspended: false }, text).sections.some((section) => section.items.length);
-  const label = facts.hideSuspended ? "Show suspended teams" : "Hide suspended teams";
-  const toggle = group(hiddenOnly ? "Only suspended teams match" : "View", [option(label, { kind: "toggle" }, "⌃S")]);
+  const hiddenOnly = facts.teamFilter && !sections.length && anyDestinationMatches(navigation, text);
+  const label = facts.teamFilter ? "Show all teams" : "Show only running teams";
+  const toggle = group(hiddenOnly ? "Matches in hidden teams" : "View", [option(label, { kind: "toggle" }, "⌃S")]);
   if (hiddenOnly || (query.length >= 2 && label.toLowerCase().includes(query.toLowerCase()))) results.push(toggle);
   return { sections: results, placeholder: view.placeholder, pending: tasks.pending, empty: view.empty, note: ctx.answer?.matches === null ? tasks.note : null };
 }
@@ -121,6 +122,12 @@ export function teamStep(ctx: PaletteContext): PageView {
   if (agent) rows.push(option("Assign task…", step({ kind: "assign", scope })));
   else {
     if (members.length) rows.push(option("Show agents", step({ kind: "members", scope }), String(members.length)));
+    const acts = ctx.facts.teamActs?.(wsId, team.id);
+    if (acts) {
+      const resume = teamResumeOffer(acts.resume);
+      if (resume) rows.push(option(resume, { kind: "controlTeam", scope, action: "resume" }, team.name));
+      if (acts.suspend.take.length) rows.push(option(TEAM_MENU_WORDS.label.suspend + "…", { kind: "controlTeam", scope, action: "suspend" }, team.name));
+    }
     rows.push(option("Rename team…", step({ kind: "rename", scope }), team.name));
   }
   return { placeholder: agent ? "Manage agent…" : "Manage team…", crumbs, sections: matching([group(name, rows)], text) };

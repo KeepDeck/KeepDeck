@@ -2,6 +2,7 @@ import { act, createElement, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { vi } from "vitest";
 import { present } from "@keepdeck/plugin-api/testing";
+import type { RestartTarget } from "../ipc/generated/lifecycle/RestartTarget";
 import type { Workspace, WorkspaceView } from "../domain/deck";
 import { teamActsIn } from "../domain/deck/reducer.testSupport";
 import {
@@ -21,6 +22,12 @@ import { askOf, type StageFrame } from "../presentation/stage/frameKey";
 import { appCss, pageCss } from "../styles/testSupport";
 import { DeckStage } from "./DeckStage";
 import { createPaneInputFocusController } from "../presentation/paneInputFocusController";
+
+export const liveRestart: RestartTarget = {
+  instance: "instance-1", input: 1, run: 3,
+  slot: { kind: "live", open: { op: 1, index: 0 }, session: 7 },
+  conversation: { agent: "codex", session: "s-1" }, canResume: true,
+};
 
 /** Every intent the stage emits, each recording its calls — one set per
  * suite, cleared by the suite between its cases. */
@@ -45,11 +52,13 @@ export const deckStageCallbacks = () => ({
   onRenameTeamStart: vi.fn(),
   onPaneTitle: vi.fn(),
   onStartFresh: vi.fn(),
+  onStopAgent: vi.fn(),
   onResumeAgent: vi.fn(),
   onRetryProvision: vi.fn(),
   onRetryPlanBuild: vi.fn(),
   onAgentExited: vi.fn(),
   onAgentSpawnFailed: vi.fn(),
+  onStartAgent: vi.fn(async () => ({ kind: "accepted" as const, op: 1, minted: { workspace: null, team: null, panes: [] } })),
   onRestartAgent: vi.fn(async () => ({
     kind: "accepted" as const,
     op: 1,
@@ -116,7 +125,10 @@ export const deckStageProps = <Case extends DeckStageCase>(
   reachOf: () => null,
   idleBlocked: {},
   wakeFailed: {},
-  wakeRefused: new Set<string>(),
+  paneActions: {
+    "pane-1": { canWake: true, canStop: true, restart: liveRestart, suspendBlock: null },
+    "pane-2": { canWake: true, canStop: true, restart: liveRestart, suspendBlock: null },
+  },
   occupiedPanes: {},
   onForkOccupied: () => {},
   startupPanes: {},

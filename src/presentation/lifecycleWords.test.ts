@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { TEAM_FULL_MESSAGE } from "../domain/deck";
 import type { NoAnswer, OwnerRefusal, Refusal, Standing } from "../domain/lifecycle";
-import { intentOutcomeText, noAnswerText, ownerRefusalText, refusalText, standingNotice, wakeFailedText } from "./lifecycleWords";
+import { intentOutcomeText, noAnswerText, ownerRefusalText, refusalText, restartOutcomeText, standingNotice, wakeFailedText } from "./lifecycleWords";
 import { sessionHeldText } from "./resumeWords";
 
 const refusals: Refusal[] = [
@@ -15,6 +15,8 @@ const refusals: Refusal[] = [
   { kind: "targetLeaving" },
   { kind: "archived" },
   { kind: "alreadyUp" },
+  { kind: "cannotStop" },
+  { kind: "cannotSuspend" },
   { kind: "agentUnavailable" },
   { kind: "provisioning" },
   { kind: "sessionsDown" },
@@ -29,10 +31,20 @@ const silences: NoAnswer[] = [{ kind: "unavailable" }, { kind: "unknown" }];
 describe("the lifecycle's words", () => {
   it("say a failed wake's plan by the why its build gave, and by their own words when it gave a blank one", () => {
     expect(wakeFailedText("plan", "the transcript store moved")).toBe("the transcript store moved");
+    expect(wakeFailedText("plan", "resume-command-refused")).toContain("cannot run its resume command");
     const own = wakeFailedText("plan", null);
     expect(own.trim()).not.toBe("");
     expect(wakeFailedText("plan", "")).toBe(own);
     expect(wakeFailedText("plan", " \n ")).toBe(own);
+  });
+
+  it("explains refusals in the context of the requested restart", () => {
+    const refused = (refusal: Refusal) => ({ kind: "refused" as const, refusal });
+    expect(restartOutcomeText(refused({ kind: "changed" }), "resume")).toContain("agent or conversation changed");
+    expect(restartOutcomeText(refused({ kind: "provisioning" }), "fresh")).toContain("team folder");
+    expect(restartOutcomeText(refused({ kind: "agentUnavailable" }), "resume")).toContain("cannot resume");
+    expect(restartOutcomeText(refused({ kind: "agentUnavailable" }), "fresh")).toContain("new session");
+    expect(restartOutcomeText(refused({ kind: "busy" }), "resume")).toBe(refusalText({ kind: "busy" }));
   });
 
   it("say each refusal kind in its own sentence, borrowed from no other", () => {

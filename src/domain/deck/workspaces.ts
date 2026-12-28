@@ -453,8 +453,11 @@ export function moveWorkspace<T extends { id: string }>(
 export function stepPlaces(
   order: readonly string[],
   id: string,
+  position?: number,
 ): { up: WorkspacePlace | null; down: WorkspacePlace | null } {
-  const at = order.indexOf(id);
+  // The strip already knows the row. An older position may name another
+  // workspace after a move, so the id remains authoritative.
+  const at = position !== undefined && order[position] === id ? position : order.indexOf(id);
   if (at < 0) return { up: null, down: null };
   return {
     up: at > 0 ? { before: order[at - 1] } : null,
@@ -480,24 +483,21 @@ export function resolveActiveId(workspaces: Workspace[], activeId: string): stri
   return visible[0]?.id ?? "";
 }
 
-/** Put workspace `id` away as of `at`, in phase `"archiving"` — and, in the
- * same change, the panes `suspending` names (the agents the archive stops,
- * as the lifecycle machine says them) marked suspended as of `at`; one
- * already suspended keeps its own date. One snapshot, one save, so no crash
- * can leave the workspace put away with a pane on disk that would rise by
- * itself. Ending the processes is the caller's. Same ref when there is no
- * such workspace or it is already archived. */
+/** Apply both lists from the lifecycle machine with the archive marker.
+ * Only the workspace marker survives a restart. */
 export function archiveWorkspace(
   workspaces: Workspace[],
   id: string,
   at: string,
   suspending: readonly string[],
+  parking: readonly string[] = [],
 ): Workspace[] {
   const ws = findWorkspace(workspaces, id);
   if (!ws || ws.archived) return workspaces;
-  const panes = ws.panes.map((pane) =>
-    suspending.includes(pane.id) && pane.idle?.reason !== "suspended" ? suspendedAt(pane, at) : pane,
-  );
+  const panes = ws.panes.map((pane): Pane => {
+    if (parking.includes(pane.id)) return { ...pane, idle: { reason: "parked" } };
+    return suspending.includes(pane.id) && pane.idle?.reason !== "suspended" ? suspendedAt(pane, at) : pane;
+  });
   return workspaces.map((w) => (w.id === id ? { ...w, archived: { at, phase: "archiving" }, panes } : w));
 }
 

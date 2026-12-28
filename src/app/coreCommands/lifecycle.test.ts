@@ -7,7 +7,7 @@ import { rosterActivity } from "./workspaces";
 /**
  * The commands read the lifecycle machine's phase of a pane through the
  * orchestrator's reach (integration rows B17, B19): the one answer that
- * folds the machine's phase in — a pane being closed is down "leaving", one
+ * folds the machine's phase in — a pane being closed is "closing", one
  * being suspended down "suspending", one restarting on its way up. A pane
  * on its way out takes no input, and the agent is told why in the
  * presentation's words — the same refusal every surface says.
@@ -28,7 +28,7 @@ describe("pane.write and the lifecycle", () => {
 
   it("refuses a pane the machine is taking down, in the presentation's words, and writes nothing", async () => {
     const { registry, reachOf } = setup([deck()]);
-    reachOf.mockImplementation((paneId) => (paneId === "pane-2" ? { kind: "down", why: "leaving" } : { kind: "running" }));
+    reachOf.mockImplementation((paneId) => (paneId === "pane-2" ? { kind: "closing" } : { kind: "running" }));
     paneTerminals.sessions.set("pane-2", 2);
 
     const result = await registry.execute("pane.write", { agent: "reviewer", text: "hello", submit: true }, PERSON);
@@ -40,8 +40,8 @@ describe("pane.write and the lifecycle", () => {
 
   it("says in the roster what the machine is doing to a pane, ahead of the turn status", () => {
     const working = { state: "working", since: 1 } as const;
-    expect(rosterActivity({ kind: "down", why: "leaving" }, working)).toEqual({ state: "leaving" });
-    expect(rosterActivity({ kind: "down", why: "suspending" }, working)).toEqual({ state: "suspending" });
+    expect(rosterActivity({ kind: "closing" }, working)).toEqual({ state: "closing" });
+    expect(rosterActivity({ kind: "suspending" }, working)).toEqual({ state: "suspending" });
     // A restart brings it back by itself: on its way up.
     expect(rosterActivity({ kind: "starting" }, undefined)).toEqual({ state: "starting" });
     expect(rosterActivity({ kind: "running" }, working)).toEqual(working);

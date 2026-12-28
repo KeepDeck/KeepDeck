@@ -42,6 +42,10 @@ impl Screens for TerminalCore {
         }
     }
 
+    fn release(&self, session: SessionId) {
+        TerminalCore::release(self, session);
+    }
+
     fn exited(&self, session: SessionId) {
         if let Some(terminals) = self.terminals() {
             terminals.exited(session);

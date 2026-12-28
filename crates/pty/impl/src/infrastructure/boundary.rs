@@ -7,16 +7,20 @@
 //! comes before the door has its admission leaves a tombstone, and the late
 //! admission cannot revive it.
 
+use super::table::Table;
 use keepdeck_lifecycle_api::{AttemptId, SessionId};
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Attempt {
     Admitted,
     Preparing,
     Cancelling,
+    /// In the table but still waiting for its screen.
     Exists(SessionId),
+    /// The sessions machine takes stops by id from here.
+    Registered,
     Cancelled,
 }
 
@@ -31,14 +35,34 @@ pub enum NotStarted {
     Failed(String),
     /// A Pane session had no screen to open: its process was stopped.
     NoScreen,
+    /// The process started but cleanup could not confirm its exit. The
+    /// session is reported through the watcher and still holds its slot.
+    Unconfirmed(SessionId),
 }
 
 #[derive(Default)]
 pub struct Boundary {
+    table: Weak<Table>,
     records: Mutex<HashMap<AttemptId, Arc<Mutex<Attempt>>>>,
 }
 
 impl Boundary {
+    pub(super) fn for_table(table: &Arc<Table>) -> Self {
+        Self { table: Arc::downgrade(table), ..Self::default() }
+    }
+
+    /// The screen is ready. A cancel during setup has already stopped
+    /// that process and still needs its eventual registration or failure.
+    pub(super) fn registering(&self, attempt: AttemptId, id: SessionId) -> bool {
+        let record = self.record(attempt);
+        let mut state = record.lock().expect("attempt");
+        if *state != Attempt::Exists(id) {
+            return false;
+        }
+        *state = Attempt::Registered;
+        true
+    }
+
     fn record(&self, attempt: AttemptId) -> Arc<Mutex<Attempt>> {
         self.records
             .lock()
@@ -58,17 +82,17 @@ impl Boundary {
                 *state = Attempt::Preparing;
                 Ok(())
             }
-            Attempt::Preparing | Attempt::Exists(_) => Err(NotStarted::AlreadyStarted),
+            Attempt::Preparing | Attempt::Exists(_) | Attempt::Registered => Err(NotStarted::AlreadyStarted),
             Attempt::Cancelled | Attempt::Cancelling => Err(NotStarted::Cancelled),
         }
     }
 
     /// A cancelled launch must not start a helper. The final cross
     /// checks again after any time spent waiting for that helper.
-    pub(super) fn check(&self, attempt: AttemptId) -> Result<(), NotStarted> {
+    pub fn check(&self, attempt: AttemptId) -> Result<(), NotStarted> {
         match *self.record(attempt).lock().expect("attempt") {
             Attempt::Cancelled | Attempt::Cancelling => Err(NotStarted::Cancelled),
-            Attempt::Exists(_) => Err(NotStarted::AlreadyStarted),
+            Attempt::Exists(_) | Attempt::Registered => Err(NotStarted::AlreadyStarted),
             Attempt::Admitted | Attempt::Preparing => Ok(()),
         }
     }
@@ -85,9 +109,20 @@ impl Boundary {
         let mut state = record.lock().expect("attempt");
         match *state {
             Attempt::Cancelled | Attempt::Cancelling => Err(NotStarted::Cancelled),
-            Attempt::Exists(_) => Err(NotStarted::AlreadyStarted),
+            Attempt::Exists(_) | Attempt::Registered => Err(NotStarted::AlreadyStarted),
             Attempt::Admitted | Attempt::Preparing => {
-                let session = start().map_err(NotStarted::Failed)?;
+                // A failed worker may already have spawned its child. Keep
+                // the attempt claimed while the owner reconciles its handle,
+                // and never poison the lock needed by a concurrent cancel.
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(start));
+                let session = match result {
+                    Ok(result) => result.map_err(NotStarted::Failed)?,
+                    Err(panic) => {
+                        *state = Attempt::Cancelling;
+                        drop(state);
+                        std::panic::resume_unwind(panic);
+                    }
+                };
                 *state = Attempt::Exists(session);
                 Ok(session)
             }
@@ -107,7 +142,16 @@ impl Boundary {
                     *state = Attempt::Cancelling;
                     started.push(attempt);
                 }
-                Attempt::Exists(_) => started.push(attempt),
+                Attempt::Exists(id) => {
+                    // There is no row to stop yet. Screen setup may be
+                    // blocked, so stop the exact unpublished child now.
+                    *state = Attempt::Cancelling;
+                    if let Some(session) = self.table.upgrade().and_then(|table| table.get(id)) {
+                        session.force_stop();
+                    }
+                    started.push(attempt);
+                }
+                Attempt::Registered => started.push(attempt),
                 Attempt::Cancelled => {}
             }
         }
@@ -159,6 +203,22 @@ mod tests {
     }
 
     #[test]
+    fn only_the_crossed_session_can_register_and_cancellation_wins_until_then() {
+        let boundary = Boundary::default();
+        for n in [5, 6] {
+            boundary.cross(AttemptId(n), || Ok(SessionId(n))).unwrap();
+        }
+        assert!(!boundary.registering(AttemptId(5), SessionId(6)));
+        assert!(boundary.registering(AttemptId(5), SessionId(5)));
+        let both = [AttemptId(5), AttemptId(6)];
+        assert_eq!(boundary.cancel(&both), both);
+        assert_eq!(boundary.cancel(&both), both);
+        assert_eq!(boundary.state(AttemptId(5)), Some(Attempt::Registered));
+        assert!(!boundary.registering(AttemptId(6), SessionId(6)));
+        assert_eq!(boundary.cross(AttemptId(6), || panic!("duplicate")), Err(NotStarted::Cancelled));
+    }
+
+    #[test]
     fn a_failed_start_leaves_the_attempt_admitted_and_says_why() {
         let boundary = Boundary::default();
         assert_eq!(
@@ -166,6 +226,18 @@ mod tests {
             Err(NotStarted::Failed("no such program".into()))
         );
         assert_eq!(boundary.state(AttemptId(3)), Some(Attempt::Admitted));
+    }
+
+    #[test]
+    fn a_worker_unwinding_inside_the_boundary_keeps_the_attempt_claimed() {
+        let boundary = Boundary::default();
+        let attempt = AttemptId(8);
+        let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            boundary.cross(attempt, || panic!("worker lost after spawn"))
+        }));
+        assert!(failed.is_err());
+        assert_eq!(boundary.cancel(&[attempt]), [attempt]);
+        assert_eq!(boundary.check(attempt), Err(NotStarted::Cancelled));
     }
 
     #[test]

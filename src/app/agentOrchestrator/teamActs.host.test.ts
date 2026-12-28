@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Intent } from "../../ipc/generated/lifecycle/Intent";
@@ -10,7 +10,7 @@ import type { StubAgentControl } from "../../testing/host/stubPlugin";
 
 /** The panes the machine was asked to suspend since `mark` intents. */
 const suspendsSince = (d: Deck, mark: number) =>
-  d.intents().slice(mark).flatMap((intent: Intent) => (intent.kind === "suspend" ? [intent.pane] : []));
+  d.intents().slice(mark).flatMap((intent: Intent) => intent.kind === "controlTeam" && intent.action === "suspend" ? intent.named : []);
 /** The pane suspended, all the way to its process gone. */
 async function suspended(host: Host, d: Deck, ws: WorkspaceRef, paneId: string) {
   expect(await d.runtime.orchestrator.suspend(ws.id, paneId)).toEqual({ kind: "suspending" });
@@ -39,18 +39,10 @@ describe("a team's Suspend and Resume, on the host", () => {
   };
   const idleOf = (d: Deck, paneId: string) => d.pane(paneId).idle;
   const suspendOne = (d: Deck, ws: WorkspaceRef, paneId: string) => suspended(host(), d, ws, paneId);
-  const resumeOne = async (d: Deck, ws: WorkspaceRef, paneId: string) => {
-    // Asked once the machine has the facts that show it down: before, it
-    // could only wait, and a wake that could only wait is refused.
-    await host().until("the machine on the newest facts", () => d.factsTaken(), 15_000);
-    expect(await d.runtime.orchestrator.resume(ws.id, paneId)).toMatchObject({ kind: "resuming" });
+  const resumeOne = async (d: Deck, paneId: string) => {
+    await d.resumeParked(paneId);
     await host().until(`${paneId} up`, () => d.slot(paneId) === "live" && idleOf(d, paneId) === undefined && d.factsTaken(), 15_000);
   };
-  const settingsOnDisk = () => {
-    const file = join(host().home, "settings.json");
-    return existsSync(file) ? readFileSync(file, "utf8") : "";
-  };
-
   /** A team of three on the root — its lead and two members, up and bound
    * — beside a second team with one agent of its own. */
   async function teams(d: Deck) {
@@ -60,31 +52,27 @@ describe("a team's Suspend and Resume, on the host", () => {
     const m3 = await d.memberUp(team, "reviewer-1");
     const otherTeam = await d.teamUp("two", { kind: "existing", cwd: folder("two") });
     const other = await d.addAgent({ role: "lead", team: otherTeam });
-    await d.upAndBound(other);
-    return { ws, team, m1, m2, m3, other, sessions: [m1, m2, m3].map((paneId) => d.pane(paneId).session?.id ?? "") };
+    const otherSession = await d.upAndBound(other);
+    return { ws, team, m1, m2, m3, other, otherSession, sessions: [m1, m2, m3].map((paneId) => d.pane(paneId).session?.id ?? "") };
   }
 
-  /** The same teams, quit with the launch policy on: the next launch parks
-   * every one of them. */
+  /** A cold start leaves all four agents stopped in their original teams. */
   const parkedAtLaunch = async () => {
-    const made = await quitAfter(
-      host(),
-      async (d) => {
-        const up = await teams(d);
-        d.updateSettings({ parkAgentsOnLaunch: true });
-        return up;
-      },
-      (onDisk, { sessions }) => sessions.every((id) => onDisk.includes(id)) && settingsOnDisk().includes('"parkAgentsOnLaunch":true'),
-    );
+    const made = await quitAfter(host(), teams, (onDisk, { sessions, otherSession }) => [...sessions, otherSession].every((id) => onDisk.includes(id)));
     const d = await open();
-    await host().until("every agent parked", () => [made.m1, made.m2, made.m3, made.other].every((paneId) => idleOf(d, paneId)?.reason === "parked"), 15_000);
+    const panes = [made.m1, made.m2, made.m3, made.other];
+    await host().until("every agent parked", () => d.decided() && panes.every((id) => d.cause(id) === "parked"), 15_000);
+    for (const id of panes) {
+      expect(idleOf(d, id)).toEqual({ reason: "parked" });
+      expect(d.slot(id)).toBe("none");
+    }
     return { d, ...made };
   };
 
   describe("Suspend", () => {
     it("asks the machine to suspend exactly the members it was shown, and no other team's", async () => {
       const { d, ws, team, m1, m2, m3, other } = await parkedAtLaunch();
-      for (const paneId of [m1, m2, other]) await resumeOne(d, ws, paneId);
+      for (const paneId of [m1, m2, other]) await resumeOne(d, paneId);
       const mark = d.intents().length;
       await d.runtime.orchestrator.suspendTeam(ws.id, team, [m1, m2]);
       expect(suspendsSince(d, mark)).toEqual([m1, m2]);
@@ -95,30 +83,35 @@ describe("a team's Suspend and Resume, on the host", () => {
 
     it("never takes a member that was not shown — one that became stoppable since does not join", async () => {
       const { d, ws, team, m1, m2 } = await parkedAtLaunch();
-      await resumeOne(d, ws, m1);
+      await resumeOne(d, m1);
       // The confirm showed m1 only; m2 came up while it stood open.
-      await resumeOne(d, ws, m2);
+      await resumeOne(d, m2);
       const mark = d.intents().length;
       await d.runtime.orchestrator.suspendTeam(ws.id, team, [m1]);
       expect(suspendsSince(d, mark)).toEqual([m1]);
       expect(idleOf(d, m2)).toBeUndefined();
     });
 
-    it("drops a shown member that is no longer stoppable, without a word", async () => {
+    it("reports a confirmed member that is no longer stoppable without stopping it again", async () => {
       const d = await open();
       const { ws, team, m1, m2 } = await teams(d);
       await suspendOne(d, ws, m2);
       const mark = d.intents().length;
-      await d.runtime.orchestrator.suspendTeam(ws.id, team, [m1, m2]);
-      expect(suspendsSince(d, mark)).toEqual([m1]);
+      const answers = await d.runtime.orchestrator.suspendTeam(ws.id, team, [m1, m2]);
+      expect(suspendsSince(d, mark)).toEqual([m1, m2]);
+      expect(answers).toMatchObject([
+        { paneId: m1, outcome: { kind: "suspending" } },
+        { paneId: m2, outcome: { kind: "refused" } },
+      ]);
+      expect(d.phase(m2)).toBe("suspended");
     });
   });
 
   describe("what the menu offers is what the doors take", () => {
     it("answers the members each door then takes", async () => {
       const { d, ws, team, m1, m2, m3 } = await parkedAtLaunch();
-      await resumeOne(d, ws, m1);
-      await resumeOne(d, ws, m3);
+      await resumeOne(d, m1);
+      await resumeOne(d, m3);
       await suspendOne(d, ws, m3);
       const before = d.runtime.orchestrator.teamActs(ws.id, team);
       expect(before?.suspend.take).toEqual([m1]);
@@ -139,7 +132,7 @@ describe("a team's Suspend and Resume, on the host", () => {
 
     it("reads the sweep's folder verdict, as the doors do", async () => {
       const place = folder("api");
-      const { team } = await quitAfter(
+      const { team, paneId } = await quitAfter(
         host(),
         async (d) => {
           await d.workspaceUp();
@@ -153,7 +146,8 @@ describe("a team's Suspend and Resume, on the host", () => {
       );
       const d = await open();
       const ws = d.workspace();
-      await host().until("its folder is gone", () => Object.values(d.runtime.orchestrator.getView().blocked).includes(place), 15_000);
+      await d.resumeParked(paneId);
+      await host().until("its folder is gone", () => d.runtime.orchestrator.getView().blocked[paneId] === place && d.decided(), 15_000);
       expect(d.runtime.orchestrator.teamActs(ws.id, team)?.resume).toEqual({ take: [], skip: ["blocked"] });
     });
 
@@ -168,9 +162,9 @@ describe("a team's Suspend and Resume, on the host", () => {
   describe("Resume", () => {
     it("asks back the parked and the suspended, and each rises into its own conversation", async () => {
       const { d, ws, team, m1, m2, m3, sessions } = await parkedAtLaunch();
-      await resumeOne(d, ws, m2);
+      await resumeOne(d, m2);
       await suspendOne(d, ws, m2);
-      await resumeOne(d, ws, m3);
+      await resumeOne(d, m3);
       await d.runtime.orchestrator.resumeTeam(ws.id, team);
       await host().until("both back", () => d.slot(m1) === "live" && d.slot(m2) === "live" && idleOf(d, m1) === undefined && idleOf(d, m2) === undefined, 15_000);
       const lastArgs = (paneId: string) => d.launches(paneId)[d.launches(paneId).length - 1]?.args ?? [];
@@ -263,8 +257,10 @@ describe("a team one of whose members is slow to stop, on the host", () => {
     await host().until("still being suspended", () => d.phase(m2) === "suspending");
     expect(d.runtime.orchestrator.teamActs(ws.id, team)?.suspend).toEqual({ take: [], skip: ["settling", "settling"] });
     const mark = d.intents().length;
-    await d.runtime.orchestrator.suspendTeam(ws.id, team, [m1, m2]);
-    expect(suspendsSince(d, mark)).toEqual([]);
+    const decisions = await d.runtime.orchestrator.suspendTeam(ws.id, team, [m1, m2]);
+    expect(suspendsSince(d, mark)).toEqual([m1, m2]);
+    expect(decisions.map(({ outcome }) => outcome.kind)).toEqual(["refused", "refused"]);
+    expect(d.slot(m1)).toBe("live");
   });
 
   // A team suspended and asked back at once: the member last to stop was

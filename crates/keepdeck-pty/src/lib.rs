@@ -17,7 +17,7 @@
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::Duration;
 
@@ -78,7 +78,7 @@ impl PtySpec {
 pub struct ExitInfo {
     /// Whether the process exited successfully (status 0, not killed).
     pub success: bool,
-    /// The exit code, when one is available (absent if the wait itself failed).
+    /// The exit code, when one is available.
     pub code: Option<u32>,
 }
 
@@ -126,9 +126,8 @@ pub struct PtySession {
     killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
     /// Child pid — the group id every signal below is aimed at (Unix).
     pid: Option<u32>,
-    /// Set by the reaper once the child is waited on, so `kill`'s escalation
-    /// timer never signals an already-reaped (possibly recycled) pid.
-    exited: Arc<AtomicBool>,
+    /// The same child remains available if its reader goes away.
+    reaper: Arc<Reaper>,
 }
 
 impl PtySession {
@@ -193,33 +192,18 @@ impl PtySession {
             cmd.env(key, value);
         }
 
-        let mut child = pair.slave.spawn_command(cmd).map_err(to_io)?;
-        // Drop the slave so the master reports EOF once the child closes its end.
+        // Acquire both handles before spawn. A failure to duplicate one
+        // can then be reported without leaving a child to account for.
+        let reader = pair.master.try_clone_reader().map_err(to_io)?;
+        let writer = pair.master.take_writer().map_err(to_io)?;
+        let child = pair.slave.spawn_command(cmd).map_err(to_io)?;
         drop(pair.slave);
-
         let killer = child.clone_killer();
         let pid = child.process_id();
-        // A failure after the child has spawned must not leak it — dropping the
-        // handle leaves it running per this crate's contract, so kill + reap on
-        // each error path.
-        let reader = match pair.master.try_clone_reader() {
-            Ok(reader) => reader,
-            Err(e) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(to_io(e));
-            }
-        };
-        let writer = match pair.master.take_writer() {
-            Ok(writer) => writer,
-            Err(e) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(to_io(e));
-            }
-        };
-
-        let exited = Arc::new(AtomicBool::new(false));
+        let reaper = Arc::new(Reaper {
+            child: Mutex::new(child),
+            status: WaitStatus::default(),
+        });
         let writer: Writer = Arc::new(Mutex::new(writer));
         Ok((
             Self {
@@ -228,13 +212,12 @@ impl PtySession {
                 writer: Arc::clone(&writer),
                 killer: Mutex::new(killer),
                 pid,
-                exited: exited.clone(),
+                reaper: reaper.clone(),
             },
             PtyOutput {
                 stop,
                 reader,
-                child,
-                exited,
+                reaper,
                 _writer: writer,
             },
         ))
@@ -257,13 +240,20 @@ impl PtySession {
             .map_err(to_io)
     }
 
-    /// Whether the child has been reaped.
-    ///
-    /// Its [`PtyOutput`] sets it as it reaps, so this is also the only safe
-    /// guard on signalling: once a group empties, the kernel may recycle its
-    /// id, and a late signal would land on a stranger.
+    /// Only a successful wait on this child proves its exit.
     pub fn has_exited(&self) -> bool {
-        self.exited.load(Ordering::Relaxed)
+        self.reaper.status.exit.get().is_some()
+    }
+
+    /// Once the reader has gone, recover its result or wait again on
+    /// the very same child. Never look up a replacement by pid.
+    pub fn wait_after_reader(&self) -> io::Result<ExitInfo> {
+        self.reaper.wait()
+    }
+
+    /// A pid whose child was reaped or lost can be reused by the OS.
+    pub fn retired(&self) -> bool {
+        self.reaper.status.retired.load(Ordering::Acquire)
     }
 
     /// The child's pid — the leader of the terminal's session and of the
@@ -289,7 +279,7 @@ impl PtySession {
     pub fn signal_stop(&self) -> io::Result<()> {
         #[cfg(unix)]
         if let Some(pid) = self.pid {
-            if self.has_exited() {
+            if self.retired() {
                 return Ok(());
             }
             self.stop.send(pid as i32);
@@ -305,7 +295,7 @@ impl PtySession {
     pub fn force_stop(&self) {
         #[cfg(unix)]
         if let Some(pid) = self.pid {
-            if self.has_exited() {
+            if self.retired() {
                 return;
             }
             signal_tree(pid as i32, libc::SIGKILL);
@@ -327,7 +317,7 @@ impl PtySession {
         self.signal_stop()?;
         #[cfg(unix)]
         if let Some(pid) = self.pid {
-            force_stop_after_grace(pid as i32, self.exited.clone(), grace);
+            force_stop_after_grace(pid as i32, self.reaper.status.retired.clone(), grace);
         }
         Ok(())
     }
@@ -349,9 +339,7 @@ impl PtySession {
 pub struct PtyOutput {
     stop: StopSignal,
     reader: Box<dyn Read + Send>,
-    child: Box<dyn Child + Send + Sync>,
-    /// Shared with the [`PtySession`]: set once the child is reaped.
-    exited: Arc<AtomicBool>,
+    reaper: Arc<Reaper>,
     /// Kept, never written: the session's writer lives as long as its
     /// output is read (see [`Writer`]).
     _writer: Writer,
@@ -375,19 +363,8 @@ impl PtyOutput {
 
     /// Reap the child — called once its output has been read to the end —
     /// and say how it ended.
-    pub fn wait(mut self) -> ExitInfo {
-        let info = match self.child.wait() {
-            Ok(status) => ExitInfo {
-                success: status.success(),
-                code: Some(status.exit_code()),
-            },
-            Err(_) => ExitInfo {
-                success: false,
-                code: None,
-            },
-        };
-        self.exited.store(true, Ordering::Relaxed);
-        info
+    pub fn wait(self) -> io::Result<ExitInfo> {
+        self.reaper.wait()
     }
 
     /// Let the session go unread: stop the child's whole tree — TERM now,
@@ -401,12 +378,65 @@ impl PtyOutput {
     /// buffer does not act on any signal until that write can complete: a
     /// reader that just stopped would leave the very orphan it meant to
     /// avoid.
-    pub fn abandon(mut self, grace: Duration) {
-        stop_disowned(self.child.as_mut(), &self.exited, grace, self.stop);
+    pub fn abandon(mut self, grace: Duration) -> io::Result<ExitInfo> {
+        {
+            let mut child = self.reaper.child.lock().expect("pty child");
+            stop_disowned(child.as_mut(), &self.reaper.status.retired, grace, self.stop);
+        }
         let mut buf = [0u8; 4096];
         while matches!(self.reader.read(&mut buf), Ok(n) if n > 0) {}
-        let _ = self.child.wait();
-        self.exited.store(true, Ordering::Relaxed);
+        self.wait()
+    }
+}
+
+/// Only the reader waits during normal operation. If it disappears, the
+/// session still owns this handle. Signalling never takes the wait lock.
+struct Reaper {
+    child: Mutex<Box<dyn Child + Send + Sync>>,
+    status: WaitStatus,
+}
+
+impl Reaper {
+    fn wait(&self) -> io::Result<ExitInfo> {
+        let mut child = self.child.lock().expect("pty child");
+        self.status.wait(|| child.wait())
+    }
+}
+
+#[derive(Default)]
+struct WaitStatus {
+    exit: OnceLock<ExitInfo>,
+    // A pid may also be unsafe to signal when the OS no longer recognises
+    // this child. That alone does not give us an exit status.
+    retired: Arc<AtomicBool>,
+}
+
+impl WaitStatus {
+    fn wait(&self, mut wait: impl FnMut() -> io::Result<portable_pty::ExitStatus>) -> io::Result<ExitInfo> {
+        if let Some(info) = self.exit.get() {
+            return Ok(*info);
+        }
+        #[cfg(unix)]
+        if self.retired.load(Ordering::Acquire) {
+            return Err(io::Error::from_raw_os_error(libc::ECHILD));
+        }
+        loop {
+            match wait() {
+                Ok(status) => {
+                    self.retired.store(true, Ordering::Release);
+                    let info = ExitInfo { success: status.success(), code: Some(status.exit_code()) };
+                    return Ok(*self.exit.get_or_init(|| info));
+                }
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(error) => {
+                    #[cfg(unix)]
+                    if error.raw_os_error() == Some(libc::ECHILD) {
+                        self.retired.store(true, Ordering::Release);
+                    }
+                    return Err(error);
+                }
+            }
+        }
     }
 }
 
@@ -419,14 +449,14 @@ impl PtyOutput {
 /// left holding it open keeps the drain that follows running.
 fn stop_disowned(
     child: &mut (dyn Child + Send + Sync),
-    exited: &Arc<AtomicBool>,
+    retired: &Arc<AtomicBool>,
     grace: Duration,
     stop: StopSignal,
 ) {
     #[cfg(unix)]
     if let Some(pid) = child.process_id() {
         stop.send(pid as i32);
-        force_stop_after_grace(pid as i32, exited.clone(), grace);
+        force_stop_after_grace(pid as i32, retired.clone(), grace);
         return;
     }
     let _ = child.kill();
@@ -437,10 +467,10 @@ fn stop_disowned(
 /// session, and a reader letting one go — must return without sitting
 /// through the grace period.
 #[cfg(unix)]
-fn force_stop_after_grace(pid: i32, exited: Arc<AtomicBool>, grace: Duration) {
+fn force_stop_after_grace(pid: i32, retired: Arc<AtomicBool>, grace: Duration) {
     thread::spawn(move || {
         thread::sleep(grace);
-        if !exited.load(Ordering::Relaxed) {
+        if !retired.load(Ordering::Acquire) {
             signal_tree(pid, libc::SIGKILL);
         }
     });
@@ -518,3 +548,40 @@ fn to_io<E: std::fmt::Display>(err: E) -> io::Error {
 mod peer;
 #[cfg(unix)]
 pub use peer::peer_pid;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use portable_pty::ExitStatus;
+
+    #[test]
+    fn only_a_status_proves_exit_and_a_later_wait_recovers_it() {
+        let status = WaitStatus::default();
+        let mut calls = 0;
+        let error = status.wait(|| {
+            calls += 1;
+            if calls == 1 {
+                Err(io::ErrorKind::Interrupted.into())
+            } else {
+                Err(io::Error::other("wait failed"))
+            }
+        });
+        assert!(error.is_err());
+        assert_eq!(calls, 2);
+        assert!(status.exit.get().is_none());
+        let late = status.wait(|| Ok(ExitStatus::with_exit_code(7))).unwrap();
+        assert_eq!(late, ExitInfo { success: false, code: Some(7) });
+        assert_eq!(status.wait(|| panic!("already reaped")).unwrap(), late);
+        assert!(status.retired.load(Ordering::Acquire));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn losing_the_child_disables_signals_without_claiming_an_exit() {
+        let status = WaitStatus::default();
+        assert!(status.wait(|| Err(io::Error::from_raw_os_error(libc::ECHILD))).is_err());
+        assert!(status.retired.load(Ordering::Acquire));
+        assert!(status.exit.get().is_none());
+        assert!(status.wait(|| panic!("the pid can be reused")).is_err());
+    }
+}

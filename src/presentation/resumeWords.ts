@@ -7,7 +7,7 @@
 import type { ResumeRequest, TeamActs } from "../domain/deck";
 import type { ResumeOutcome } from "../domain/lifecycle";
 import { byCount, counted } from "./countWords";
-import { intentOutcomeText } from "./lifecycleWords";
+import { agentIntentOutcomeText } from "./lifecycleWords";
 
 /** Why a new pane may not resume the conversation it asked for: another
  * pane holds it — one conversation, one pane. */
@@ -44,7 +44,7 @@ export function resumeOutcomeText(outcome: ResumeOutcome, label: string): string
     case "blocked":
       return resumeRefusalText(outcome.why, label);
     default:
-      return intentOutcomeText(outcome);
+      return agentIntentOutcomeText(outcome, label);
   }
 }
 

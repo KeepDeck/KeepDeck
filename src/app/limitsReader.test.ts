@@ -150,15 +150,20 @@ describe("a read asked for", () => {
   });
 
   it("ends without an account when it fails, when its answer is none, and for an agent with no source", async () => {
-    const answers = [() => Promise.reject(new Error("HTTP 401")), async () => ({ body: "unread", sourceAt: 1 }), async () => ({ body: "broken", sourceAt: 1 })];
+    const answers = [
+      () => Promise.reject(new Error("HTTP 401")),
+      () => Promise.reject(new Error("HTTP 429")),
+      async () => ({ body: "unread", sourceAt: 1 }),
+      async () => ({ body: "broken", sourceAt: 1 }),
+    ];
     const { said, ask } = lane({ kimi: () => (answers.shift() ?? (async () => ANSWER))() });
     await said();
-    for (const attempt of [1, 2, 3]) {
+    for (const attempt of [1, 2, 3, 4]) {
       ask({ kind: "read", attempt, agent: "kimi" });
       expect(await said()).toEqual([["ended", attempt, null]]);
     }
-    ask({ kind: "read", attempt: 4, agent: "nobody" });
-    expect(await said()).toEqual([["ended", 4, null]]);
+    ask({ kind: "read", attempt: 5, agent: "nobody" });
+    expect(await said()).toEqual([["ended", 5, null]]);
   });
 
   it("is not answered once the lane is gone", async () => {

@@ -7,15 +7,9 @@ import { quitAfter, startDeck, type Deck } from "../../testing/host/deck";
 import type { StubAgentControl } from "../../testing/host/stubPlugin";
 import { paneBody } from "../../domain/deck/paneBody";
 
-/**
- * A boot resume its agent rejected — its process exited at once, having
- * reported nothing — end to end on the app itself. The page reports the
- * end to the machine, which has the agent's registry of live sessions asked
- * what became of the conversation, and acts on its answer: the conversation
- * run elsewhere, a registry that cannot say, one that says it is free, or
- * none to ask.
- */
-describe("a rejected boot resume, on the host", () => {
+/** A saved agent resumed explicitly after a cold launch. Its first process
+ * can reject the recorded conversation by exiting before reporting it. */
+describe("resuming a saved conversation after a cold launch, on the host", () => {
   const host = useHost();
   let deck: Deck | null = null;
 
@@ -36,9 +30,10 @@ describe("a rejected boot resume, on the host", () => {
       (onDisk, { session }) => onDisk.includes(session),
     );
 
-  /** The page of the launch after, its stub told `told` before it plans. */
-  async function relaunched(told: Partial<StubAgentControl>): Promise<Deck> {
+  /** Start this pane after the new page has registered its saved agent. */
+  async function resumeAfterQuit(paneId: string, told: Partial<StubAgentControl>): Promise<Deck> {
     deck = await startDeck(host(), told);
+    await deck.resumeParked(paneId);
     return deck;
   }
 
@@ -55,45 +50,9 @@ describe("a rejected boot resume, on the host", () => {
     expect(await d.runtime.orchestrator.exitObserved(d.workspace().id, paneId, 1)).toBe(true);
   }
 
-  it("keeps the conversation and offers the choice when it runs in another process", async () => {
+  it("retries a rejected request once on the same conversation", async () => {
     const { paneId, session, launched } = await bound();
-    const d = await relaunched({ rejectResumes: 1 });
-    await d.runOutside(session);
-    await rejected(d, paneId, launched + 1);
-    await host().until("its card offers the choice", () => view(d).occupied[paneId]?.registry === "live");
-    expect(d.pane(paneId).session?.id).toBe(session);
-    expect(d.launches(paneId)).toHaveLength(launched + 1);
-    expect(d.slot(paneId)).toBe("exited");
-  });
-
-  it("lets the choice go on Leave it, for the attempt its card showed: the conversation kept, nothing started", async () => {
-    const { paneId, session, launched } = await bound();
-    const d = await relaunched({ rejectResumes: 1 });
-    await d.runOutside(session);
-    await rejected(d, paneId, launched + 1);
-    await host().until("its card offers the choice", () => view(d).occupied[paneId]?.registry === "live");
-    const mark = host().tape.length;
-    const shown = view(d).occupied[paneId].run;
-    d.runtime.orchestrator.dismissOccupied(paneId, shown);
-    await host().until("its card offers it no more", () => view(d).occupied[paneId] === undefined && d.settled());
-    expect(callsOf(host(), "lifecycle_intent", mark)).toContainEqual({ intent: expect.objectContaining({ kind: "dismissOccupied", pane: paneId, run: shown }) });
-    expect(d.pane(paneId).session?.id).toBe(session);
-    expect(d.launches(paneId)).toHaveLength(launched + 1);
-    expect(d.slot(paneId)).toBe("exited");
-  });
-
-  it("keeps the conversation just the same when the registry cannot say", async () => {
-    const { paneId, session, launched } = await bound();
-    const d = await relaunched({ rejectResumes: 1, liveRegistry: "fails" });
-    await rejected(d, paneId, launched + 1);
-    await host().until("its card offers the choice", () => view(d).occupied[paneId]?.registry === "unknown");
-    expect(d.pane(paneId).session?.id).toBe(session);
-    expect(d.launches(paneId)).toHaveLength(launched + 1);
-  });
-
-  it("retries the resume once, quietly and in place, when the registry says the conversation is free", async () => {
-    const { paneId, session, launched } = await bound();
-    const d = await relaunched({ rejectResumes: 1 });
+    const d = await resumeAfterQuit(paneId, { rejectResumes: 1 });
     const epoch = view(d).epochs[paneId] ?? 0;
     await rejected(d, paneId, launched + 1);
     await host().until("resumed again, and up", () => d.launches(paneId).length === launched + 2 && d.slot(paneId) === "live", 15_000);
@@ -103,35 +62,24 @@ describe("a rejected boot resume, on the host", () => {
     expect(view(d).epochs[paneId] ?? 0).toBeGreaterThan(epoch);
   });
 
-  it("starts fresh when the quiet retry is rejected too", async () => {
+  it("preserves the saved conversation when both attempts are rejected", async () => {
     const { paneId, session, launched } = await bound();
-    const d = await relaunched({ rejectResumes: 2 });
+    const d = await resumeAfterQuit(paneId, { rejectResumes: 2 });
     await rejected(d, paneId, launched + 1);
-    await rejected(d, paneId, launched + 2);
-    await host().until("a fresh start, up", () => d.launches(paneId).length === launched + 3 && d.slot(paneId) === "live", 15_000);
-    expect(lastArgs(d, paneId)).not.toContain("--resume");
-    await host().until("a new conversation bound", () => d.pane(paneId).session !== undefined && d.pane(paneId).session?.id !== session);
-  });
-
-  it("retries the resume once, quietly, when there is no registry to ask — the conversation is kept", async () => {
-    // No registry is no claim either way: one transient refusal must not
-    // cost the conversation.
-    const { paneId, session, launched } = await bound();
-    const d = await relaunched({ rejectResumes: 1, liveRegistry: "none" });
-    await rejected(d, paneId, launched + 1);
-    await host().until("resumed again, and up", () => d.launches(paneId).length === launched + 2 && d.slot(paneId) === "live", 15_000);
-    expect(lastArgs(d, paneId)).toEqual(expect.arrayContaining(["--resume", session]));
+    await host().until("the retry exited", () => d.launches(paneId).length === launched + 2 && d.slot(paneId) === "exited", 15_000);
+    expect(await d.runtime.orchestrator.exitObserved(d.workspace().id, paneId, 1)).toBe(false);
+    await d.decidedAnew();
+    expect(d.slot(paneId)).toBe("exited");
+    expect(d.launches(paneId)).toHaveLength(launched + 2);
+    for (const attempt of d.launches(paneId).slice(launched)) {
+      expect(attempt.args).toEqual(expect.arrayContaining(["--resume", session]));
+    }
     expect(d.pane(paneId).session?.id).toBe(session);
-  });
-
-  it("starts fresh with no registry to ask only once the quiet retry is rejected too", async () => {
-    const { paneId, session, launched } = await bound();
-    const d = await relaunched({ rejectResumes: 2, liveRegistry: "none" });
-    await rejected(d, paneId, launched + 1);
-    await rejected(d, paneId, launched + 2);
-    await host().until("a fresh start, up", () => d.launches(paneId).length === launched + 3 && d.slot(paneId) === "live", 15_000);
-    expect(lastArgs(d, paneId)).not.toContain("--resume");
-    await host().until("a new conversation bound", () => d.pane(paneId).session !== undefined && d.pane(paneId).session?.id !== session);
+    const start = () => d.runtime.orchestrator.resume(d.workspace().id, paneId);
+    expect(await Promise.all([start(), start()])).toEqual([{ kind: "resuming" }, { kind: "resuming" }]);
+    await host().until("the explicit start reached the same conversation", () => d.launches(paneId).length === launched + 3 && d.slot(paneId) === "live", 15_000);
+    expect(lastArgs(d, paneId)).toEqual(expect.arrayContaining(["--resume", session]));
+    expect(await d.upAndBound(paneId)).toBe(session);
   });
 
   it("keeps its promise off screen: the agent comes back though its workspace is no longer the one open", async () => {
@@ -154,7 +102,7 @@ describe("a rejected boot resume, on the host", () => {
     await host().relaunch("quit");
 
     const starting = host().hold({ request: "pty_open" });
-    const d = (deck = await startDeck(host(), { rejectResumes: 1 }));
+    const d = await resumeAfterQuit(paneId, { rejectResumes: 1 });
     await starting.caught;
     // The person turns to the other workspace while the resume starts.
     d.runtime.deckStore.dispatch({ type: "selectWorkspace", id: other });
@@ -170,7 +118,7 @@ describe("a rejected boot resume, on the host", () => {
      * up: what it reports is the test's to cue. */
     async function resumedQuiet(told: Partial<StubAgentControl> = {}) {
       const { paneId, session, launched } = await bound();
-      const d = await relaunched({ unbound: true, ...told });
+      const d = await resumeAfterQuit(paneId, { unbound: true, ...told });
       await host().until("resumed, and up", () => d.launches(paneId).length === launched + 1 && d.slot(paneId) === "live", 15_000);
       return { d, paneId, session, launched };
     }
@@ -334,7 +282,7 @@ describe("a plan that failed to build, on the host", () => {
     return { d, paneId, view, shown: view().planFailed[paneId] };
   }
 
-  it("offers Retry on the card of a remote agent whose plan fails as the deck comes back, and starts it from there", async () => {
+  it("offers Retry on the card of a remote agent whose plan fails on manual wake, and starts it from there", async () => {
     // Its launches are counted across the app's lives: one before the quit.
     const { paneId } = await quitAfter(
       host(),
@@ -348,6 +296,7 @@ describe("a plan that failed to build, on the host", () => {
     );
     const d = (deck = await startDeck(host(), { spawnPlanFails: "the plugin cannot plan it" }));
     const view = () => d.runtime.orchestrator.getView();
+    await d.resumeParked(paneId);
     await host().until("its plan failed", () => view().planFailed[paneId] !== undefined && d.settled(), 15_000);
     // The card the stage lays for it: the failure and its Retry — whatever
     // its marker still says of its rising.
@@ -416,12 +365,16 @@ describe("a plan that failed to build, on the host", () => {
     expect(d.launches(paneId)).toHaveLength(1);
   });
 
-  it("offers Retry for a restart into a conversation its agent cannot carry on, and starts nothing in its place", async () => {
+  it("keeps the original agent running when its plugin cannot resume", async () => {
     const d = (deck = await startDeck(host(), { resumes: false }));
-    const { ws, paneId } = await d.agentUp();
-    expect((await d.runtime.orchestrator.restart(ws.id, paneId, "resume")).kind).toBe("accepted");
-    await host().until("its plan failed, its card offering Retry", () => d.runtime.orchestrator.getView().planFailed[paneId] !== undefined && d.slot(paneId) === "none" && d.settled(), 15_000);
-    await host().until("the machine holds it for its plan", () => d.decided() && d.cause(paneId) === "planFailed", 15_000);
+    const { ws, paneId, session } = await d.agentUp();
+    await d.restartReady(paneId);
+    expect(await d.runtime.orchestrator.restart(ws.id, paneId, "resume")).toEqual({
+      kind: "refused", refusal: { kind: "agentUnavailable" },
+    });
+    expect(d.slot(paneId)).toBe("live");
+    expect(d.pane(paneId).session?.id).toBe(session);
+    expect(d.intents().some((intent) => intent.kind === "restart")).toBe(false);
     expect(d.launches(paneId)).toHaveLength(1);
   });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { Pane, TeamActFacts, Workspace } from "../domain/deck";
+import type { Pane, Workspace } from "../domain/deck";
 import { teamActsIn } from "../domain/deck/reducer.testSupport";
 import { createWorkspaceInstance } from "../domain/workspaceInstance";
 import { NO_TEAMS_WORD, TEAM_SESSIONS_WORDS, stageContent, teamSessionsHint } from "./stageView";
@@ -21,7 +21,7 @@ const ws = (over: Partial<Workspace> = {}): Workspace => ({
 });
 
 /** The orchestrator's answer for `w`'s teams, as the stage asks it. */
-const actsOf = (w: Workspace, facts: Partial<TeamActFacts> = {}) => (teamId: string) =>
+const actsOf = (w: Workspace, facts: Parameters<typeof teamActsIn>[1] = {}) => (teamId: string) =>
   teamActsIn([w], facts)(w.id, teamId);
 
 describe("stageContent — what goes over the grid", () => {

@@ -61,7 +61,18 @@ export type PaneActivity =
   | { state: "done"; at: number; interrupted: boolean }
   /** The last turn died on an API error. `error` is the CLI's typed reason
    * (`rate_limit`, `authentication_failed`, …), `detail` its prose. */
-  | { state: "failed"; at: number; error: string; detail?: string };
+  | ({ state: "failed" } & Omit<TurnFailure, "kind">);
+
+type TurnFailure = Extract<AgentStatusEvent, { kind: "turn-failed" }>;
+
+function failedActivity(event: TurnFailure, at = event.at): PaneActivity {
+  return {
+    state: "failed", at, error: event.error,
+    ...(event.providerCode !== undefined ? { providerCode: event.providerCode } : {}),
+    ...(event.httpStatus !== undefined ? { httpStatus: event.httpStatus } : {}),
+    ...(event.detail !== undefined ? { detail: event.detail } : {}),
+  };
+}
 
 /**
  * The pane's whole status-lane state: what the agent is DOING, plus the
@@ -81,6 +92,9 @@ export type PaneActivity =
  * filtered view of one.
  */
 export interface PaneStatus {
+  /** Lower bound for evidence arriving after the terminal already ended
+   * this turn. A wait or resume only changes the phase clock. */
+  readonly turnStartedAt?: number;
   readonly activity: PaneActivity;
   /** Agent turns open right now, by the CLI's own agent id. */
   readonly openAgentTurns: ReadonlySet<string>;
@@ -269,6 +283,13 @@ export function reduceStatus(
   // The mode an agent runs in says nothing about what it is doing: the
   // edge is the mode's own fold ([`reduceMode`]), never a phase here.
   if (event.kind === "permission-mode") return current;
+  // The terminal can report a generic error before the adapter identifies
+  // the failed request. Keep the original ending and all bracket bookkeeping.
+  if (event.kind === "turn-failed" && event.error !== "unknown" &&
+      current?.activity.state === "failed" && current.activity.error === "unknown" &&
+      current.turnStartedAt !== undefined && event.at >= current.turnStartedAt) {
+    return { ...current, activity: failedActivity(event, current.activity.at) };
+  }
   if (current !== null && isCalm(current.activity)) {
     return reduceCalm(current, current.activity, event);
   }
@@ -378,7 +399,9 @@ export function reduceStatus(
   ) {
     return current;
   }
-  return { activity, openAgentTurns: open, heldEnd };
+  const turnStartedAt = event.kind === "turn-start" || event.kind === "turn-observed"
+    ? event.at : current?.turnStartedAt;
+  return { activity, openAgentTurns: open, heldEnd, turnStartedAt };
 }
 
 /**
@@ -584,12 +607,7 @@ function reduceActivity(
       return { state: "done", at: event.at, interrupted: true };
     case "turn-failed":
       if (endedTurnStands(current, event.at)) return current;
-      return {
-        state: "failed",
-        at: event.at,
-        error: event.error,
-        ...(event.detail !== undefined ? { detail: event.detail } : {}),
-      };
+      return failedActivity(event);
     case "ready":
       // Reached only over silence or a turn: a calm pane is [`reduceCalm`]'s.
       // A ready never ends a turn — the turn's own ending says when it is
@@ -719,7 +737,8 @@ export function reconcileVerdict(
   }
   if (ending === null) return null;
   const state = current?.activity.state;
-  if (state !== "working" && state !== "waiting") return { kind: "skip", reason: "pane-not-running" };
+  const refines = state === "failed" && ending.kind === "turn-failed" && reduceStatus(current, ending) !== current;
+  if (!refines && state !== "working" && state !== "waiting") return { kind: "skip", reason: "pane-not-running" };
   if (startedAfter) return { kind: "skip", reason: "started-after" };
   return { kind: "end", edge: ending };
 }

@@ -6,7 +6,7 @@
  */
 import type { SuspendOutcome, TeamSuspendSkip } from "../domain/deck";
 import type { SuspendResult } from "../domain/lifecycle";
-import { intentOutcomeText } from "./lifecycleWords";
+import { agentIntentOutcomeText } from "./lifecycleWords";
 
 /** What a Suspend that did not go ahead says — the deck's own reason, or
  * the machine's — or null when the pane is being suspended. */
@@ -17,7 +17,7 @@ export function suspendResultText(result: SuspendResult, label: string): string 
     case "blocked":
       return suspendRefusalText(result.why, label);
     default:
-      return intentOutcomeText(result);
+      return agentIntentOutcomeText(result, label);
   }
 }
 
@@ -34,6 +34,8 @@ export function suspendRefusalText(
       return `${label} is still creating its worktree.`;
     case "remote":
       return `${label} runs on a remote server — its session lives there, so stopping the local client would not park it.`;
+    case "busy":
+      return `${label} is busy. Try again when the current operation finishes.`;
     case "in-flight":
       return `${label} is already being suspended.`;
     case "gone":
@@ -50,6 +52,7 @@ const TEAM = "This team";
  * settled yet is the menu's own line for both acts. */
 export function teamSuspendRefusalText(reason: Exclude<TeamSuspendSkip, "settling">): string {
   switch (reason) {
+    case "busy":
     case "provisioning":
     case "in-flight":
       return suspendRefusalText(reason, TEAM);

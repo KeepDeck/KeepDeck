@@ -716,6 +716,13 @@ pub fn undo_step_done(create: &mut Create, step: Step, result: StepResult, fx: &
     }
 }
 
+/// The deck knows where a member runs when it seats it. An archive can
+/// already ask about the pane before its first start facts arrive.
+fn seated_pane(workspace: WorkspaceId, team: TeamId, pane: PaneId, outcome: &Outcome) -> Pane {
+    let remote = matches!(outcome, Outcome::Seated { panes, remote, .. } if panes.contains(&pane) && remote.contains(&pane));
+    Pane { workspace, team, remote, suspended: false }
+}
+
 /// The deck adds the team with its members — or shows a Retry as creating —
 /// after the resume plan, if the first member resumes.
 fn add_team(state: &mut State, id: OpId, fx: &mut Fx) {
@@ -748,7 +755,7 @@ fn add_team(state: &mut State, id: OpId, fx: &mut Fx) {
         }
     }
     let is_add = |cmd: &Cmd| matches!(cmd, Cmd::AddTeam { .. } | Cmd::RetryTeam { .. });
-    match outcome_of(op, is_add) {
+    match outcome_of(&state.ops[&id], is_add) {
         None => {
             let cmd = if create.retry {
                 Cmd::RetryTeam { workspace, team: create.team.clone() }
@@ -762,6 +769,7 @@ fn add_team(state: &mut State, id: OpId, fx: &mut Fx) {
         Some(None) => {}
         Some(Some(outcome)) => {
             if let Some(refusal) = refused(outcome) {
+                let op = state.ops.get_mut(&id).expect("the op");
                 answer_op(op, fx, Answer::refused(refusal));
                 finish(state, id);
                 return;
@@ -772,13 +780,12 @@ fn add_team(state: &mut State, id: OpId, fx: &mut Fx) {
                 panes: create.members.iter().map(|member| member.pane).collect(),
                 ..Minted::default()
             };
-            let op = state.ops.get_mut(&id).expect("the op");
-            answer_op(op, fx, Answer::Accepted { op: id, minted });
             state.world.teams.insert(create.team.clone(), Team { workspace: workspace.clone(), at });
             for member in &create.members {
-                state.world.panes.insert(member.pane, Pane { workspace: workspace.clone(), team: create.team.clone(), remote: false, suspended: false });
+                state.world.panes.insert(member.pane, seated_pane(workspace.clone(), create.team.clone(), member.pane, outcome));
             }
             let op = state.ops.get_mut(&id).expect("the op");
+            answer_op(op, fx, Answer::Accepted { op: id, minted });
             let Kind::Create(create) = &mut op.kind else { return };
             create.stage = if create.worktree() { CreateStage::Creating } else { CreateStage::Settling };
         }
@@ -948,8 +955,8 @@ pub fn advance_seat(state: &mut State, id: OpId, fx: &mut Fx) {
                 }
                 answer_op(op, fx, Answer::refused(refusal));
             } else if op.ask.is_some() {
+                state.world.panes.insert(seat.pane, seated_pane(workspace, seat.team.clone(), seat.pane, outcome));
                 answer_op(op, fx, Answer::Accepted { op: id, minted: Minted { panes: vec![seat.pane], ..Minted::default() } });
-                state.world.panes.insert(seat.pane, Pane { workspace, team: seat.team.clone(), remote: false, suspended: false });
             }
             if state.ops[&id].all_settled(saved) {
                 finish(state, id);
@@ -1004,8 +1011,25 @@ pub fn advance_relocate(state: &mut State, id: OpId, fx: &mut Fx) {
 }
 
 /// Restore and resume: one deck command; the world follows once it is on disk.
-pub fn advance_flag(state: &mut State, id: OpId, _fx: &mut Fx) {
+pub fn advance_flag(state: &mut State, id: OpId, fx: &mut Fx) {
     let op = &state.ops[&id];
+    if matches!(op.kind, Kind::Restore) && op.sent.is_empty() {
+        // Clearing the marker before the old journal entry is gone would
+        // let the next boot replay the archive over a saved restore.
+        let archive = state.ops.values().find(|other| other.workspace == op.workspace
+            && other.teardown().is_some_and(|t| t.phase == super::TearPhase::Abandoned));
+        if let Some(archive) = archive {
+            if archive.owed {
+                answer_op(state.ops.get_mut(&id).expect("the restore"), fx, Answer::refused(Refusal::JournalStuck));
+                finish(state, id);
+            }
+            return;
+        }
+        let op = state.ops.get_mut(&id).expect("the restore");
+        op.send(Cmd::ClearArchived { workspace: op.workspace.clone() });
+        answer_op(op, fx, Answer::Accepted { op: id, minted: Minted::default() });
+        return;
+    }
     if !op.all_settled(state.saved) {
         return;
     }
@@ -1083,8 +1107,9 @@ fn fork_folder_sessions(state: &State, fork: &Fork) -> Vec<SessionId> {
     let Some(ticket) = fork.create.as_ref().and_then(|create| create.ticket.as_ref()) else { return Vec::new() };
     state
         .sessions
+        .open()
         .iter()
-        .filter(|(_, row)| !row.ended && row.dir.as_ref() == Some(&ticket.path) && row.owner.pane() != Some(fork.pane))
+        .filter(|(_, row)| row.dir.as_ref() == Some(&ticket.path) && row.owner.pane() != Some(fork.pane))
         .map(|(&session, _)| session)
         .collect()
 }
@@ -1095,7 +1120,8 @@ fn fork_folder_quiet(state: &State, fork: &Fork) -> bool {
     let Some(ticket) = fork.create.as_ref().and_then(|create| create.ticket.as_ref()) else { return true };
     let elsewhere = |attempt: &AttemptId| !fork.boundary.taken.contains(attempt) && !fork.boundary.started.contains(attempt);
     let others = state.attempts.iter().any(|(attempt, row)| row.dir.as_ref() == Some(&ticket.path) && elsewhere(attempt));
-    state.sessions_down || (fork_folder_sessions(state, fork).is_empty() && fork.boundary.settled(&state.attempts) && !others)
+    let planting = state.plantings.values().any(|write| write.dir.as_ref() == Some(&ticket.path));
+    fork_folder_sessions(state, fork).is_empty() && fork.boundary.settled(&state.attempts) && !others && !planting
 }
 
 /// The launches admitted into a fork's checkout before it was taken back
@@ -1109,7 +1135,7 @@ fn take_to_boundary(state: &mut State, id: OpId) {
 
 /// The pane's launch is still alive, or about to be.
 fn fork_pane_busy(state: &State, pane: PaneId) -> bool {
-    state.sessions.values().any(|row| !row.ended && row.owner.pane() == Some(pane))
+    state.sessions.on(pane).is_some()
         || state.attempts.values().any(|attempt| attempt.owner.pane() == Some(pane))
 }
 
@@ -1206,8 +1232,8 @@ pub fn advance_fork(state: &mut State, id: OpId, fx: &mut Fx) {
                     // its pane taken by a teardown, whose stop may come
                     // before any session does: a launch cancelled at the
                     // start boundary makes none, and no binding ever comes.
-                    let ended = state.sessions.values().any(|row| row.owner.pane() == Some(pane) && row.ended);
-                    let live = state.sessions.values().any(|row| row.owner.pane() == Some(pane) && !row.ended);
+                    let ended = state.sessions.had_exit(pane);
+                    let live = state.sessions.on(pane).is_some();
                     let taken = taken_by_teardown(state, pane);
                     if (ended && !live) || taken.is_some() {
                         let op = state.ops.get_mut(&id).expect("the op");
@@ -1276,7 +1302,7 @@ fn make_fork_team(state: &mut State, id: OpId, fx: &mut Fx) {
                 let op = state.ops.get_mut(&id).expect("the op");
                 answer_op(op, fx, Answer::Accepted { op: id, minted });
                 state.world.teams.insert(create.team.clone(), Team { workspace: workspace.clone(), at });
-                state.world.panes.insert(pane, Pane { workspace, team: create.team.clone(), remote: false, suspended: false });
+                state.world.panes.insert(pane, seated_pane(workspace, create.team.clone(), pane, &outcome));
                 let op = state.ops.get_mut(&id).expect("the op");
                 let Some(fork) = fork_mut(op) else { return };
                 fork.added = true;
@@ -1345,7 +1371,7 @@ fn add_fork_pane(state: &mut State, id: OpId, fx: &mut Fx) {
                 return;
             }
             answer_op(op, fx, Answer::Accepted { op: id, minted: Minted { panes: vec![pane], ..Minted::default() } });
-            state.world.panes.insert(pane, Pane { workspace, team: landing, remote: false, suspended: false });
+            state.world.panes.insert(pane, seated_pane(workspace, landing, pane, &outcome));
             let op = state.ops.get_mut(&id).expect("the op");
             if let Some(fork) = fork_mut(op) {
                 fork.added = true;
@@ -1423,6 +1449,11 @@ fn undo_fork(state: &mut State, id: OpId, fx: &mut Fx) {
         if let Some(team) = &made_team {
             state.forgotten.teams.insert(team.clone());
         }
+    }
+    if !super::rows::saved(&state.ops[&id], saved) {
+        return;
+    }
+    if fork.added {
         // Each pane whose rows go is let go of — the page leases a pane only
         // once its rows are on, and the pane leaves: nothing replaces its
         // process — and a member is retired as the fork's own pane was
@@ -1530,6 +1561,9 @@ pub fn work_fork(state: &State, id: OpId, op: &Op, fork: &Fork, mut owed: Owed<E
                 // of it goes; the scope keeps anything new from starting there.
                 for session in fork_folder_sessions(state, fork) {
                     owed = owed.run(Effect::Stop { session });
+                }
+                if !super::rows::saved(op, state.saved) {
+                    return owed;
                 }
                 let recorded = op.book.as_ref().and_then(|book| book.written.as_ref()).is_some_and(|entry| matches!(&entry.work, Work::Fork { discard: Some(_), .. }));
                 let discarded = fork.discard.is_none() || fork.done.contains(&Step::Discard);

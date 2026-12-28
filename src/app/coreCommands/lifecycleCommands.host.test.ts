@@ -112,6 +112,7 @@ describe("the agents' lifecycle commands, on the host", () => {
    * and open nothing. */
   async function uiOn(d: Deck) {
     const { useAppCloseFlow, useApplicationUiBinding } = await import("../useApplicationUi");
+    const { useTeamSuspendFlow } = await import("../useTeamSuspendFlow");
     const { useDeck } = await import("../useDeck");
     const { useAgentsFrom } = await import("../useAgents");
     const { useAgentRunView } = await import("../useAgentRunView");
@@ -122,6 +123,14 @@ describe("the agents' lifecycle commands, on the host", () => {
       const { agents } = useAgentsFrom(d.runtime.plugins);
       const view = useAgentRunView(d.runtime.orchestrator);
       const flow: CloseFlow = useAppCloseFlow(d.runtime, shown, view.blocked, pushAlert);
+      const pause = useTeamSuspendFlow({
+        workspaces: shown.workspaces,
+        agents,
+        activities: d.runtime.statusTracker.getSnapshot().panes,
+        teamActs: d.runtime.orchestrator.teamActs,
+        suspendTeam: d.runtime.orchestrator.suspendTeam,
+        onRefused: (message) => alerts.push(message),
+      });
       useApplicationUiBinding(d.runtime.application, {
         agents,
         openSettings: () => false,
@@ -132,10 +141,11 @@ describe("the agents' lifecycle commands, on the host", () => {
         openTasks: () => false,
         pushAlert,
         requestCloseAgent: flow.requestCloseAgent,
+        requestSuspendTeam: pause.request,
         requestDisbandTeam: flow.requestDisbandTeam,
         setCreating: () => {},
       });
-      return flow;
+      return { ...flow, pause };
     });
     unmount = mounted.unmount;
     return { flow: mounted.current, alerts };
@@ -336,6 +346,31 @@ describe("the agents' lifecycle commands, on the host", () => {
   describe("who may change a role", () => {
     /** The roles on the deck's first workspace, by pane. */
     const roles = (d: Deck) => d.workspace().panes.map((pane) => [pane.id, pane.team.role, pane.team.roleId]);
+
+    it("keeps a turn that began after the role request but before retirement", async () => {
+      const d = await open();
+      const { paneId: lead } = await d.agentUp();
+      const member = await d.memberUp(d.pane(lead).team.teamId, "impl-1");
+      await readyToReassign(d, member);
+      const session = d.session(member);
+      const original = d.pane(member).session;
+      const retirement = host().hold({ heard: '"kind":"retireSeat"' });
+      const result = asAgent(d, lead)("team.role", { agent: "impl-1", role: "reviewer" });
+      try {
+        await retirement.caught;
+        expect(await d.report(member, { type: "agent.status", payload: { event: "turn-start" } })).toBe(204);
+        await until("the original agent is working", () => d.runtime.statusTracker.getSnapshot().panes.get(member)?.state === "working");
+      } finally {
+        retirement.release();
+      }
+      expect(refused(await result)).toBe(reassignRefusalWords({ kind: "busy" }, "impl-1", ""));
+      expect(d.session(member)).toBe(session);
+      expect(d.pane(member).session).toEqual(original);
+      expect(d.pane(member).team.role).toBe("impl-1");
+      expect(await d.report(member, { type: "agent.status", payload: { event: "waiting", reason: "permission" } })).toBe(204);
+      await until("the original reporting channel is still active", () =>
+        d.runtime.statusTracker.getSnapshot().panes.get(member)?.state === "waiting");
+    });
 
     it("starts a fresh role on a new terminal and isolates its deliveries from the old terminal", async () => {
       const d = await open();
@@ -612,6 +647,61 @@ describe("the agents' lifecycle commands, on the host", () => {
       answered(await asLead("team.role", { agent: "reviewer-2", role: "deep-reviewer" }));
       expect(d.pane(deeper).team).toMatchObject({ role: "reviewer-2", roleId: "deep-reviewer" });
     });
+  });
+
+  it("team.suspend waits for confirmation and team.resume restores the same conversation", async () => {
+    const d = await open();
+    const { ws, paneId, session } = await d.agentUp();
+    const team = d.pane(paneId).team.teamId;
+    const ask = await driver(d);
+    const { flow } = await uiOn(d);
+    expect(answered(await ask("team.suspend", { workspace: ws.id, team }))).toMatchObject({ confirming: true });
+    await until("the team confirm is open", () => flow().pause.confirming !== null);
+    expect(answered(await ask("team.suspend", { workspace: ws.id, team }))).toMatchObject({ confirming: false });
+    expect(d.slot(paneId)).toBe("live");
+    expect(d.intents().some((intent) => intent.kind === "controlTeam")).toBe(false);
+    await act(async () => flow().pause.confirm());
+    await until("the team is suspended", () => d.phase(paneId) === "suspended" && d.settled() && d.slot(paneId) === "none");
+    expect(answered(await ask("team.resume", { workspace: ws.id, team }))).toMatchObject({
+      members: [{ paneId, outcome: { kind: "resuming" } }],
+    });
+    await until("the member is back", () => d.slot(paneId) === "live" && d.launches(paneId).length === 2);
+    expect(await d.upAndBound(paneId)).toBe(session);
+    expect(d.intents().filter((intent) => intent.kind === "controlTeam")).toHaveLength(2);
+  });
+
+  it("agent.stop parks in place and the next start resumes the recorded conversation", async () => {
+    const d = await open();
+    const { ws, paneId, session } = await d.agentUp();
+    const ask = await driver(d);
+    const target = { workspace: ws.id, agent: paneId };
+    answered(await ask("agent.stop", target));
+    await until(`${paneId} stopped`, () => d.pane(paneId).idle?.reason === "parked" && d.settled() && d.slot(paneId) === "none");
+    expect(d.phase(paneId)).not.toBe("suspended");
+    expect(d.pane(paneId).session?.id).toBe(session);
+    expect(refused(await ask("agent.stop", target))).toContain("cannot be stopped");
+    expect(d.launches(paneId)).toHaveLength(1);
+    answered(await ask("agent.resume", target));
+    await until(`${paneId} back`, () => d.slot(paneId) === "live" && d.launches(paneId).length === 2);
+    expect(await d.upAndBound(paneId)).toBe(session);
+  });
+
+  it("agent.restart resumes the addressed conversation unless fresh is explicit", async () => {
+    const d = await open();
+    const { ws, paneId, session } = await d.agentUp();
+    const ask = await driver(d);
+    const target = { workspace: ws.id, agent: paneId };
+    await d.restartReady(paneId);
+    const selected = d.runtime.orchestrator.getView().paneActions[paneId]?.restart;
+    expect(answered(await ask("agent.restart", target))).toEqual({ workspaceId: ws.id, paneId });
+    expect(d.intents()).toContainEqual({ kind: "restart", workspace: ws.id, pane: paneId, mode: "resume", target: selected });
+    await until("the resumed agent runs", () => d.slot(paneId) === "live" && d.launches(paneId).length === 2);
+    expect(await d.upAndBound(paneId)).toBe(session);
+    await d.restartReady(paneId);
+    answered(await ask("agent.restart", { ...target, mode: "fresh" }));
+    await until("the new session runs", () => d.slot(paneId) === "live" && d.launches(paneId).length === 3);
+    expect(await d.upAndBound(paneId)).not.toBe(session);
+    expect(d.launches(paneId)[2]?.args).not.toContain("--resume");
   });
 
   it("agent.suspend stops the agent and keeps its pane; agent.resume brings the same conversation back", async () => {

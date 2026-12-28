@@ -3,6 +3,7 @@ import {
   decodeStatusPayload,
   isJsonRecord,
   turnFailedEvent,
+  unmatchedFailure,
   type AgentStatusEvent,
   type EventAttribution,
   type StatusNormalizer,
@@ -62,11 +63,24 @@ export const attributeOpencodeEvent = (payload: unknown): EventAttribution | nul
 export const normalizeOpencodeStatus: StatusNormalizer = (
   payload,
   at,
-): AgentStatusEvent | null => {
+  context,
+) => {
   const decoded = decodeStatusPayload(payload);
   if (decoded?.source !== "hook") return null;
   const event = decoded.event;
   const properties = isJsonRecord(event.properties) ? event.properties : {};
+  const session = asNonEmptyString(properties.sessionID);
+  if (event.type === "session.error" || event.type === "session.execution.failed") {
+    // Process-wide errors include plugin and skill failures. Only a named
+    // session with a running request owns a provider outcome.
+    if (!session || (context?.conversation !== undefined &&
+      (session !== context.conversation || session !== context.state))) return unmatchedFailure(context?.state);
+  }
+  if (context?.conversation && session && session !== context.conversation &&
+      typeof event.type === "string" && event.type.startsWith("session.")) return null;
+  const started = (edge: AgentStatusEvent | null) => edge && context?.conversation !== undefined
+    ? { kind: "status-reduction" as const, state: session === context.conversation ? session : undefined, events: [edge] }
+    : edge;
   switch (event.type) {
     case MAIL_ASK_EVENT:
     case MAIL_TOOL_ASK_EVENT:
@@ -80,7 +94,7 @@ export const normalizeOpencodeStatus: StatusNormalizer = (
       // only word a pane gets before its first turn.
       return { kind: "ready", at };
     case "session.status":
-      return sessionStatusEdge(properties.status, at);
+      return started(sessionStatusEdge(properties.status, at));
     case "session.idle":
       return { kind: "turn-end", at };
     case "session.error":
@@ -98,7 +112,7 @@ export const normalizeOpencodeStatus: StatusNormalizer = (
     // opencode 2.x. The runner states a turn's start and its one ending
     // itself, so nothing has to be pieced together from a status and an idle.
     case "session.execution.started":
-      return { kind: "turn-start", at };
+      return started({ kind: "turn-start", at });
     case "session.execution.succeeded":
       return { kind: "turn-end", at };
     case "session.execution.failed":
@@ -179,7 +193,10 @@ function sessionErrorEdge(error: unknown, at: number): AgentStatusEvent | null {
   if (fate !== undefined) return null;
   const data = isJsonRecord(error) ? error.data : undefined;
   const message = isJsonRecord(data) ? data.message : undefined;
-  return turnFailedEvent(at, name, message);
+  const status = isJsonRecord(data) ? data.statusCode : undefined;
+  const reported = name === "APIError" && typeof status === "number" &&
+    Number.isInteger(status) && status >= 100 && status <= 599;
+  return turnFailedEvent(at, name, message, reported ? { httpStatus: status } : undefined);
 }
 
 /**

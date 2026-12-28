@@ -7,6 +7,7 @@ import { askBannerPermission, bannerPermission } from "../ipc/notify";
 import { rolesResolve, rolesSpawn, rosterDoors } from "../ipc/roles";
 import { pointerInWindow, pointerOnWindow, windowSubscribe } from "../ipc/window";
 import { probeWorktree } from "../ipc/worktree";
+import { contributionSupportsResume } from "../plugins/agents/implementation";
 import { createIpcHealthLog } from "./ipcHealthLog";
 import {
   createAgentOrchestrator,
@@ -53,7 +54,7 @@ import { createArrangementFeed, probeChrome } from "./arrangementFeed";
 import { createStageFrames } from "./stageFrames";
 import { createWindowPhase } from "./windowPhase";
 import { createStageMeasure } from "./stageMeasure";
-import { tileAskOf } from "../presentation/stage/frameKey";
+import { firstSizeKey, tileAskOf } from "../presentation/stage/frameKey";
 import { createDeckWrites } from "./deckWrites";
 import { createStageActions } from "./stageActions";
 import { createStageGesture } from "./stageGesture";
@@ -190,8 +191,9 @@ function agentCatalogPort(
 ): AgentCatalogPort {
   const registry = plugins.pluginRegistries.agents;
   return {
-    commands: () =>
-      new Map(registry.list().map((c) => [c.entry.id, c.entry.detect.bin])),
+    entries: () => new Map(registry.list().map(({ entry }) => [
+      entry.id, { command: entry.detect.bin, supportsResume: contributionSupportsResume(entry) },
+    ])),
     ready: () => plugins.bootstrapPlugins(),
     subscribe: registry.subscribe,
   };
@@ -481,10 +483,7 @@ export function createAppRuntime(
   const attribution = createPaneAttribution({
     workspaces: () => deckStore.getSnapshot().workspaces,
     reports: paneReports,
-    liveTerminal: (id) => {
-      const current = paneSessionState(id);
-      return current.kind === "live" ? current.session : undefined;
-    },
+    slot: paneSessionState,
     restartsConversation: (agentId, report) =>
       agentEntry(agentId)?.binding?.restartsConversation?.(report) ?? false,
     swapSources: (agentId) => agentEntry(agentId)?.binding?.swapSources ?? [],
@@ -528,15 +527,16 @@ export function createAppRuntime(
   // suspend, and the start facts are read as a command is carried, which is
   // only once this runtime is whole — so the forward reference is never read
   // early.
+  const assignments = createAssignmentPort({
+    state: paneSessionState,
+    activity: (pane) => mail.answering(pane) ? undefined : statusTracker.getSnapshot().panes.get(pane),
+    view: (pane) => lifecycleSnapshot.current()?.starts?.panes[pane],
+    onBound,
+    subscribe: (listener) => lifecycleSnapshot.subscribe(listener),
+    send: sendIntent,
+  });
   const deckOwner = createDeckCommands(deckStore, deckWrites, rosterDoors, {
-    assignments: createAssignmentPort({
-      state: paneSessionState,
-      activity: (pane) => statusTracker.getSnapshot().panes.get(pane),
-      view: (pane) => lifecycleSnapshot.current()?.starts?.panes[pane],
-      onBound,
-      subscribe: (listener) => lifecycleSnapshot.subscribe(listener),
-      send: sendIntent,
-    }),
+    assignments,
     plannedRoleId: (pane) => peekPaneSpawnSpec(pane)?.roleId,
     storeId: sessionIndex.storeId,
     suspendedToTray: () => getSettings()?.suspendedAgentPlacement === "tray",
@@ -661,12 +661,10 @@ export function createAppRuntime(
   });
   const orchestrator = createAgentOrchestrator({
     deck: deckStore,
+    releaseTerminal: attribution.releaseTerminal,
+    seatOf: assignments.observe,
     spawnContext,
     agents: agentCatalogPort(plugins),
-    launchPolicy: {
-      parkOnLaunch: () => getSettings()?.parkAgentsOnLaunch ?? false,
-      subscribe: subscribeSettings,
-    },
     sessions: {
       subscribe: subscribeSessions,
       state: paneSessionState,
@@ -699,7 +697,7 @@ export function createAppRuntime(
     // machine's snapshot — heard after it took the display's cell too.
     firstSize: {
       ask: (ws, pane) => arrangementTile(tileAskFor(ws, pane)),
-      key: (ws, pane) => JSON.stringify([sizeMoves.current(), tileAskFor(ws, pane)]),
+      key: (ws, pane) => firstSizeKey(ws, deckStore.getSnapshot().viewByWs[ws.id], pane.team.teamId, stageMeasure.current(), sizeMoves.current()),
       claimed: () => terminals.claimed().then(() => {}),
       subscribe(listener) {
         const stops = [
@@ -911,6 +909,7 @@ export function createAppRuntime(
         statusTracker,
         {
           subscribe: subscribeSessions,
+          paneOf: paneOfSession,
           onSessionBegan,
           state: paneSessionState,
           canReport: paneReports,
@@ -960,6 +959,7 @@ export function createAppRuntime(
       stopStandingWords();
       lifecycleConnection.dispose();
       startFactsSender.dispose();
+      orchestrator.startFacts.dispose();
       sizeMoves.dispose();
       planInputs.dispose();
       lifecycleSnapshot.dispose();

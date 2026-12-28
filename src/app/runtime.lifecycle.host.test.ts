@@ -45,8 +45,9 @@ describe("the runtime and the lifecycle machine, on the host", () => {
     const [handshake] = sent("lifecycle_boot_handshake");
     expect(argsOf(handshake.line)).toMatchObject({ load: "loaded" });
     expect(handshake.line).toContain(paneId);
-    // Let the boot it set off finish before the app goes.
-    await host().until("its agent is back", () => d.slot(paneId) === "live", 15_000);
+    await host().until("the machine sees the restored agent stopped", () => d.decided() && d.cause(paneId) === "parked", 15_000);
+    expect(d.pane(paneId).session?.id).toBe(session);
+    expect(sent("pty_open")).toEqual([]);
   });
 
   it("carries a deck command into the deck once, answers it once, and says the revision it saved", async () => {
@@ -87,6 +88,7 @@ describe("the runtime and the lifecycle machine, on the host", () => {
     it("releases a restarted pane's terminal once its process has stopped, before the next one opens", async () => {
       const d = await open();
       const { ws, paneId } = await d.agentUp();
+      await d.restartReady(paneId);
       expect((await d.runtime.orchestrator.restart(ws.id, paneId, "fresh")).kind).toBe("accepted");
       await host().until("restarted", () => opens(host(), paneId).length === 2 && d.slot(paneId) === "live", 15_000);
       const [old, next] = opens(host(), paneId);
@@ -156,9 +158,11 @@ describe("the runtime and the lifecycle machine, on the host", () => {
     rmSync(folder, { recursive: true, force: true });
     await host().relaunch("quit");
     d = deck = await startDeck(host());
-    await host().until("its folder is gone, on its card", () => d.runtime.orchestrator.getView().blocked[paneId] === folder, 15_000);
+    await d.resumeParked(paneId);
+    await host().until("its folder is gone, on its card", () => d.runtime.orchestrator.getView().blocked[paneId] === folder && d.decided(), 15_000);
     const own = d.pane(paneId).team.teamId;
     const before = d.runtime.deckStore.getSnapshot().workspaces;
+    const mark = d.intents().length;
     const fresh = d.runtime.orchestrator.startFresh(ws.id, paneId, "reviewer");
     // Nothing of the page's own: the deck moves by the machine's commands.
     expect(d.runtime.deckStore.getSnapshot().workspaces).toBe(before);
@@ -167,7 +171,7 @@ describe("the runtime and the lifecycle machine, on the host", () => {
     await host().until("on the root's team, and up there", () => d.pane(paneId).team.teamId === root && d.slot(paneId) === "live", 15_000);
     // Up by that one ask, answered: nothing asked it back besides.
     expect(await fresh).toMatchObject({ kind: "accepted" });
-    expect(d.intents().filter((intent) => intent.kind === "wake")).toEqual([]);
+    expect(d.intents().slice(mark).filter((intent) => intent.kind === "wake")).toEqual([]);
     const launches = d.launches(paneId);
     // A new conversation, in the workspace's folder; its card says nothing
     // of the folder any more. The team whose folder went keeps its card.

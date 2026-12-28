@@ -164,18 +164,15 @@ describe("what an agent's plugin plants in a pane's cwd", () => {
     deck = [{ id: "ws-1" }];
     cwdArming.cwdArm.mockResolvedValue({ armed: [".agent/conf"], refused: [] });
 
-    expect(await plantings.armCwd(request("/repo"))).toEqual({ armed: [".agent/conf"], refused: [] });
-    expect(cwdArming.cwdArm).toHaveBeenCalledWith(request("/repo"));
+    expect(await plantings.armCwd(request("/repo"), 5, { op: 3, index: 0 })).toEqual({ armed: [".agent/conf"], refused: [] });
+    expect(cwdArming.cwdArm).toHaveBeenCalledWith(request("/repo"), 5, { op: 3, index: 0 });
   });
 
-  it("plants into a cwd the deck cannot see YET — that is the normal case", async () => {
-    // A manual resume, a fork into a directory and a fork into a fresh
-    // worktree all build their plan BEFORE the pane lands, so the deck does
-    // not claim the cwd at write time.
+  it("forwards the permit and command for a worktree landing", async () => {
     deck = [{ id: "ws-1" }];
     cwdArming.cwdArm.mockResolvedValue({ armed: [".agent/conf"], refused: [] });
 
-    expect(await plantings.armCwd(request("/wt/landing"))).toEqual({ armed: [".agent/conf"], refused: [] });
-    expect(cwdArming.cwdArm).toHaveBeenCalledWith(request("/wt/landing"));
+    expect(await plantings.armCwd(request("/wt/landing"), 5, { op: 3, index: 0 })).toEqual({ armed: [".agent/conf"], refused: [] });
+    expect(cwdArming.cwdArm).toHaveBeenCalledWith(request("/wt/landing"), 5, { op: 3, index: 0 });
   });
 });

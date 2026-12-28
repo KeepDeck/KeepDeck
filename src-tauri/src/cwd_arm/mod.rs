@@ -61,6 +61,13 @@ use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 
+use crate::lifecycle::Lifecycle;
+use keepdeck_fsm_runtime::request::Response;
+use keepdeck_lifecycle::domain::dir::Dir;
+use keepdeck_lifecycle::domain::ids::{CommandId, PermitId, WorkspaceId};
+use keepdeck_lifecycle::domain::machine::Event;
+use keepdeck_lifecycle::domain::model::Answer;
+use keepdeck_lifecycle::infrastructure::requester::Requester;
 use serde::{Deserialize, Serialize};
 
 use registry::{canonical, Held, Ledger, Place, What};
@@ -121,28 +128,69 @@ pub struct CwdArmReport {
     pub refused: Vec<ArmRefusal>,
 }
 
-/// Arm `cwd` with exactly `arms` for `plugin`, on behalf of workspace `ws`.
-/// A link may point into the plugin's own workspace directory or the plan's
-/// `skills_dir`.
-#[tauri::command(async)]
-pub fn cwd_arm(
+/// One plugin's complete set for one directory, as sent by the page.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CwdArmRequest {
     plugin_id: String,
-    ws_id: String,
+    workspace_id: String,
     cwd: String,
     arms: Vec<CwdArm>,
     skills_dir: Option<String>,
+}
+
+/// A link may point into the plugin's own workspace directory or the plan's
+/// `skills_dir`. The lifecycle grants admission separately for each command.
+#[tauri::command]
+pub async fn cwd_arm(
+    lifecycle: tauri::State<'_, Lifecycle>,
+    permit: PermitId,
+    command: CommandId,
+    request: CwdArmRequest,
 ) -> Result<CwdArmReport, String> {
+    let CwdArmRequest { plugin_id, workspace_id: ws_id, cwd, arms, skills_dir } = request;
     if !crate::plugin_workspaces::is_plugin_id(&plugin_id) {
         return Err(format!("unsafe plugin id: {plugin_id:?}"));
     }
     if !keepdeck_fs::is_safe_segment(&ws_id) {
         return Err(format!("unsafe workspace id: {ws_id:?}"));
     }
-    Ok(arm_in(&home()?, &plugin_id, &ws_id, &cwd, &arms, skills_dir.map(PathBuf::from)))
+    let home = home()?;
+    let machine = lifecycle.requester();
+    let dir = Dir::new(&cwd);
+    let workspace = WorkspaceId(ws_id.clone());
+    // The blocking task owns admission through completion, even if the
+    // window vanishes. Check after any wait for another writer or disarm.
+    tokio::task::spawn_blocking(move || {
+        let _guard = lock();
+        let reply = tokio::runtime::Handle::current().block_on(machine.request(|ask| Event::BeginArm { ask, permit, command, workspace, dir: dir.clone() }));
+        if !matches!(reply, Response::Replied(Answer::Leased { permit: held }) if held == permit) {
+            return Err("planting permit refused".to_owned());
+        }
+        let _writing = Writing { machine, permit };
+        Ok(arm_locked(&home, &plugin_id, &ws_id, dir.as_str(), &arms, skills_dir.map(PathBuf::from)))
+    }).await.map_err(|error| error.to_string())?
+}
+
+struct Writing {
+    machine: Requester,
+    permit: PermitId,
+}
+
+impl Drop for Writing {
+    fn drop(&mut self) {
+        self.machine.send(Event::ArmEnded { permit: self.permit });
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn arm_in(home: &Path, plugin_id: &str, ws_id: &str, cwd: &str, arms: &[CwdArm], skills_dir: Option<PathBuf>) -> CwdArmReport {
+    let _guard = lock();
+    arm_locked(home, plugin_id, ws_id, cwd, arms, skills_dir)
 }
 
 /// One arming pass, against the records of `home`.
-pub(crate) fn arm_in(
+fn arm_locked(
     home: &Path,
     plugin_id: &str,
     ws_id: &str,
@@ -152,7 +200,6 @@ pub(crate) fn arm_in(
 ) -> CwdArmReport {
     let mut allowed = vec![crate::plugin_workspaces::path_in(home, plugin_id, ws_id)];
     allowed.extend(skills_dir);
-    let _guard = lock();
     let (report, stats) = lifecycle::arm(&records_root(home), home, plugin_id, ws_id, cwd, arms, &allowed);
     log::debug!("cwd arming: {plugin_id} in {cwd} for {ws_id}: {} armed, {} refused, {stats:?}", report.armed.len(), report.refused.len());
     report

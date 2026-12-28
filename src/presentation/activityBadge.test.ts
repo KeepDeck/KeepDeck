@@ -73,12 +73,28 @@ describe("activityBadge", () => {
       tone: "failed",
       label: "Rate limited",
       sentence: "rate limited",
-      detail: "Weekly limit reached",
+      detail: "Try again later. Weekly limit reached",
       at: 400,
     });
     expect(
       activityBadge({ state: "failed", at: 400, error: "authentication_failed" }, undefined),
     ).toMatchObject({ label: "Authentication failed", tone: "failed" });
+  });
+
+  it("distinguishes explicit quota exhaustion from a request limit and untyped prose", () => {
+    const failed = { state: "failed", at: 400, error: "APIError" } as const;
+    expect(activityBadge({ ...failed, httpStatus: 429 }, undefined)).toMatchObject({
+      label: "Rate limited", detail: "Try again later.",
+    });
+    expect(activityBadge({ ...failed, error: "rate_limit", providerCode: "usage_limit_exceeded" }, undefined))
+      .toMatchObject({ label: "Usage limit reached", detail: "Check your usage limit." });
+    for (const error of ["APIError", "provider_error"]) {
+      expect(activityBadge({ ...failed, error, detail: "HTTP 429 usage_limit_exceeded" }, undefined))
+        .toMatchObject({ label: "Turn failed" });
+    }
+    expect(activityBadge({ ...failed, error: "ProviderAuthError" }, undefined))
+      .toMatchObject({ label: "Authentication failed", detail: "Check your sign-in." });
+    expect(activityBadge({ ...failed, error: "constructor" }, undefined)).toMatchObject({ label: "Failed: constructor" });
   });
 
   it("words an agent's own code only with that agent's labels", () => {

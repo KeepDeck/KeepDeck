@@ -40,6 +40,7 @@ interface CarriedRollout {
   type?: unknown;
   timestamp?: unknown;
   "payload.type"?: unknown;
+  "payload.turn_id"?: unknown;
   "payload.error"?: unknown;
 }
 
@@ -63,7 +64,7 @@ export const codexRecords = {
       { key: "type", equals: "event_msg" },
       { key: "payload.type", equals: "turn_aborted" },
     ],
-    keep: ["timestamp", "payload.type"],
+    keep: ["timestamp", "payload.type", "payload.turn_id"],
     lane: "status",
   }, {
     // 0.153.2 records terminal API failures here, without firing Stop.
@@ -73,7 +74,7 @@ export const codexRecords = {
       { key: "payload.type", equals: "task_complete" },
       { key: "payload.error" },
     ],
-    keep: ["timestamp", "payload.type", "payload.error"],
+    keep: ["timestamp", "payload.type", "payload.turn_id", "payload.error"],
     lane: "status",
   }, turnContextWatch, ...codexQuestionWatches],
 
@@ -86,11 +87,10 @@ export const codexRecords = {
     if (record["payload.type"] === "turn_aborted") return { kind: "interrupted", at } as const;
     const error = record["payload.error"];
     if (record["payload.type"] !== "task_complete" || !isJsonRecord(error)) return null;
-    return turnFailedEvent(
-      at,
-      error.codex_error_info === "usage_limit_exceeded" ? "rate_limit" : error.codex_error_info,
-      error.message,
-    );
+    const code = error.codex_error_info;
+    return code === "usage_limit_exceeded"
+      ? turnFailedEvent(at, "rate_limit", error.message, { providerCode: code })
+      : turnFailedEvent(at, code, error.message);
   },
 } satisfies Pick<
   SessionTailDialect<JsonlRequest, CarriedRollout>,

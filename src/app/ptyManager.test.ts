@@ -83,10 +83,17 @@ describe("the session registry, told by the terminals", () => {
     registry.attach("pane-1", view.sink);
     registry.acquire("pane-1", PANE, LAUNCH);
     const session = door.makeSession();
+    registry.acquire("pane-2", PANE, LAUNCH);
+    door.spawns[1].resolve(door.makeSession());
+    await settle();
+    registry.subscribe((id) => {
+      if (id === "pane-1" && registry.paneOf(session.id) === id) void registry.close("pane-2");
+    });
     registry.launched(session.id);
     expect(registry.isLaunched("pane-1")).toBe(false);
     door.spawns[0].resolve(session);
     await settle();
+    expect(registry.state("pane-2").kind).toBe("none");
     expect(registry.isLaunched("pane-1")).toBe(true);
     expect(view.heard).toEqual(["ready", "launched"]);
   });
@@ -120,6 +127,9 @@ describe("the session registry, told by the terminals", () => {
     expect(registry.paneOf(session.id + 1)).toBeNull();
     door.spawns[0].onEvent(exitEvent(3));
     expect(registry.state("pane-1")).toEqual({ kind: "exited", code: 3, session: session.id });
+    expect(registry.paneOf(session.id)).toBe("pane-1");
+    await registry.close("pane-1");
+    expect(registry.paneOf(session.id)).toBeNull();
   });
 
   it("tells nothing of a closed pane's program speaking", async () => {

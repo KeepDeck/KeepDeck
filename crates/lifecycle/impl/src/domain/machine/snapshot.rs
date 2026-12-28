@@ -6,8 +6,9 @@
 
 use super::boot::Boot;
 use super::start::StartProjection;
-use super::{capture, Forgotten, Kind, State, TearPhase};
+use super::{capture, Forgotten, Kind, Op, State, TearPhase};
 use crate::domain::command::{Cmd, Owner};
+use crate::domain::dir::Dir;
 use crate::domain::ids::{CommandId, OpId, PaneId, TeamId, WorkspaceId};
 use crate::domain::model::{Refusal, Teardown};
 use crate::domain::world::TeamAt;
@@ -62,6 +63,7 @@ pub enum PanePhase {
     Live,
     Leaving,
     Restarting,
+    Stopping,
     Suspending,
     Suspended,
 }
@@ -157,59 +159,156 @@ pub enum Heard {
     Stopped,
 }
 
-/// Where a workspace stands. The snapshot shows it, and every door that
-/// makes, lands or launches something reads it: one reading, so what the
-/// page is shown and what it is told cannot disagree.
-pub fn workspace_phase(state: &State, id: &WorkspaceId) -> Option<WorkspacePhase> {
-    let ws = state.world.workspaces.get(id)?;
-    Some(if capture::workspace_leaving(state, id) {
-        WorkspacePhase::Closing
-    } else if capture::archiving(state, id) {
-        WorkspacePhase::Archiving
-    } else if state.ops.values().any(|op| &op.workspace == id && matches!(op.kind, Kind::Restore)) {
-        WorkspacePhase::Restoring
-    } else if ws.archived {
-        WorkspacePhase::Archived
-    } else {
-        WorkspacePhase::Live
-    })
+struct ScopedOp<'a> {
+    id: OpId,
+    op: &'a Op,
+    scope: capture::Scope,
 }
 
-/// Where a team stands: what a Close of it, or of its workspace, is doing;
-/// forgotten — a fork's team being taken back — it is leaving; else where
-/// its folder is. Read as [`workspace_phase`] is.
-pub fn team_phase(state: &State, id: &TeamId) -> Option<TeamPhase> {
-    let team = state.world.teams.get(id)?;
-    let closing = state.ops.values().find(|op| op.closing() && (op.scope().teams.contains(id) || op.scope().workspace.as_ref() == Some(&team.workspace)));
-    Some(match closing.and_then(|op| op.teardown().map(|t| (op.owed, t.phase))) {
-        Some((true, _)) => TeamPhase::Owed,
-        Some((false, TearPhase::Reading | TearPhase::Cleaning)) => TeamPhase::TearingDown,
-        Some(_) => TeamPhase::Leaving,
-        None if state.forgotten.teams.contains(id) => TeamPhase::Leaving,
-        None => TeamPhase::of_folder(&team.at),
-    })
+/// A read cannot outlive the state it describes. A single intent reads on
+/// demand. A batch builds the scopes once and the snapshot also shares its
+/// output phase maps with every decision made while rendering it.
+pub(super) struct Reading<'a> {
+    pub state: &'a State,
+    scopes: Option<Vec<ScopedOp<'a>>>,
+    workspaces: BTreeMap<WorkspaceId, WorkspacePhase>,
+    teams: BTreeMap<TeamId, TeamPhase>,
+    panes: BTreeMap<PaneId, PanePhase>,
 }
 
-/// Where a pane stands: forgotten, it is leaving; else what a teardown is
-/// doing to it, or its rest. Read as [`workspace_phase`] is.
-pub fn pane_phase(state: &State, id: &PaneId) -> Option<PanePhase> {
-    let pane = state.world.panes.get(id)?;
-    if state.forgotten.pane(&state.world, id) {
-        return Some(PanePhase::Leaving);
+impl<'a> Reading<'a> {
+    pub fn live(state: &'a State) -> Self {
+        Self { state, scopes: None, workspaces: BTreeMap::new(), teams: BTreeMap::new(), panes: BTreeMap::new() }
     }
-    let holder = state.ops.values().find_map(|op| op.teardown().filter(|t| t.panes.contains(id)).map(|t| t.kind));
-    Some(match holder {
-        Some(Teardown::Restart) => PanePhase::Restarting,
-        Some(Teardown::Suspend) => PanePhase::Suspending,
-        Some(Teardown::Archive) | None if pane.suspended => PanePhase::Suspended,
-        Some(Teardown::Archive) | None => PanePhase::Live,
-        Some(_) => PanePhase::Leaving,
+
+    pub fn batch(state: &'a State) -> Self {
+        let scopes = state.ops.iter().map(|(&id, op)| ScopedOp { id, op, scope: op.scope() }).collect();
+        Self { scopes: Some(scopes), ..Self::live(state) }
+    }
+
+    pub fn holders(&self, includes: impl Fn(&capture::Scope) -> bool) -> Vec<OpId> {
+        match &self.scopes {
+            Some(ops) => ops.iter().filter(|row| includes(&row.scope)).map(|row| row.id).collect(),
+            None => self.state.ops.iter().filter(|(_, op)| includes(&op.scope())).map(|(&id, _)| id).collect(),
+        }
+    }
+
+    pub fn closing(&self, includes: impl Fn(&capture::Scope) -> bool) -> Option<&Op> {
+        match &self.scopes {
+            Some(ops) => ops.iter().find(|row| row.op.closing() && includes(&row.scope)).map(|row| row.op),
+            None => self.state.ops.values().find(|op| op.closing() && includes(&op.scope())),
+        }
+    }
+
+    pub fn folder_leaving(&self, dir: &Dir) -> bool {
+        match &self.scopes {
+            Some(ops) => ops.iter().any(|row| row.scope.folders.contains(dir)),
+            None => self.state.ops.values().any(|op| op.scope().folders.contains(dir)),
+        }
+    }
+
+    /// Where a workspace stands. The snapshot shows it, and every door that
+    /// makes, lands or launches something reads it: one reading, so what the
+    /// page is shown and what it is told cannot disagree.
+    pub(super) fn workspace_phase(&self, id: &WorkspaceId) -> Option<WorkspacePhase> {
+        if let Some(phase) = self.workspaces.get(id) {
+            return Some(*phase);
+        }
+        let state = self.state;
+        let ws = state.world.workspaces.get(id)?;
+        Some(if self.workspace_leaving(id) {
+            WorkspacePhase::Closing
+        } else if capture::archiving(state, id) {
+            WorkspacePhase::Archiving
+        } else if state.ops.values().any(|op| &op.workspace == id && matches!(op.kind, Kind::Restore)) {
+            WorkspacePhase::Restoring
+        } else if ws.archived {
+            WorkspacePhase::Archived
+        } else {
+            WorkspacePhase::Live
+        })
+    }
+
+    /// Where a team stands: what a Close of it, or of its workspace, is doing;
+    /// forgotten — a fork's team being taken back — it is leaving; else where
+    /// its folder is. Read as [`Self::workspace_phase`] is.
+    pub(super) fn team_phase(&self, id: &TeamId) -> Option<TeamPhase> {
+        if let Some(phase) = self.teams.get(id) {
+            return Some(*phase);
+        }
+        let state = self.state;
+        let team = state.world.teams.get(id)?;
+        let closing = self.closing(|scope| scope.teams.contains(id) || scope.workspace.as_ref() == Some(&team.workspace));
+        Some(match closing.and_then(|op| op.teardown().map(|t| (op.owed, t.phase))) {
+            Some((true, _)) => TeamPhase::Owed,
+            Some((false, TearPhase::Reading | TearPhase::Cleaning)) => TeamPhase::TearingDown,
+            Some(_) => TeamPhase::Leaving,
+            None if state.forgotten.teams.contains(id) => TeamPhase::Leaving,
+            None => TeamPhase::of_folder(&team.at),
+        })
+    }
+
+    /// Where a pane stands: forgotten, it is leaving; else what a teardown is
+    /// doing to it, or its rest. Read as [`Self::workspace_phase`] is.
+    pub(super) fn pane_phase(&self, id: &PaneId) -> Option<PanePhase> {
+        if let Some(phase) = self.panes.get(id) {
+            return Some(*phase);
+        }
+        let state = self.state;
+        let pane = state.world.panes.get(id)?;
+        if state.forgotten.pane(&state.world, id) {
+            return Some(PanePhase::Leaving);
+        }
+        let holder = state.ops.values().find_map(|op| op.teardown().filter(|t| t.panes.contains(id)).map(|t| t.kind));
+        Some(match holder {
+            Some(Teardown::Restart) => PanePhase::Restarting,
+            Some(Teardown::Stop) => PanePhase::Stopping,
+            Some(Teardown::Suspend) => PanePhase::Suspending,
+            Some(Teardown::Archive) | None if pane.suspended => PanePhase::Suspended,
+            Some(Teardown::Archive) | None => PanePhase::Live,
+            Some(_) => PanePhase::Leaving,
+        })
+    }
+}
+
+/// Borrow only the commands that may be delivered now. Native owners and
+/// the page observe the same barriers even when no page snapshot is built.
+pub fn due_commands(state: &State) -> impl Iterator<Item = (CommandId, &Cmd)> {
+    let saved = state.saved;
+    state.ops.iter().flat_map(move |(&op_id, op)| {
+        op.sent.iter().enumerate().filter_map(move |(index, sent)| {
+            // A forgetting restored from the journal into a launch whose deck
+            // did not load for work stays owed: kept, under its id, and not
+            // handed to its owner until a launch that reads the deck whole.
+            // Older journals can contain cleanup alongside a still unpaid
+            // row write. Replaying a command must respect the same barrier.
+            if op.teardown().is_some_and(|t| t.restored && t.phase != TearPhase::Abandoned && match sent.cmd {
+                Cmd::SettleArchive { .. } => t.phase != TearPhase::Cleaning,
+                Cmd::Release { .. } | Cmd::ReleasePlugins { .. } => matches!(t.phase, TearPhase::Retiring | TearPhase::Stopping),
+                _ => sent.cmd.forgets() && t.phase != TearPhase::Cleaning,
+            }) {
+                return None;
+            }
+            if matches!(op.kind, Kind::Fork(_)) && matches!(sent.cmd, Cmd::Release { .. }) && !super::rows::saved(op, saved) {
+                return None;
+            }
+            if sent.cmd.forgets() && !state.boot.cleans() {
+                return None;
+            }
+            if !sent.settled(saved) && !matches!(sent.outcome, Some(crate::domain::command::Outcome::Rejected { .. })) {
+                Some((CommandId { op: op_id, index: index as u32 }, &sent.cmd))
+            } else {
+                None
+            }
+        })
     })
 }
 
 pub fn snapshot(state: &State) -> Snapshot {
-    let workspaces = state.world.workspaces.keys().filter_map(|id| Some((id.clone(), workspace_phase(state, id)?))).collect();
-    let mut teams = BTreeMap::new();
+    let mut read = Reading::batch(state);
+    read.workspaces = state.world.workspaces.keys().filter_map(|id| Some((id.clone(), read.workspace_phase(id)?))).collect();
+    read.teams = state.world.teams.keys().filter_map(|id| Some((id.clone(), read.team_phase(id)?))).collect();
+    read.panes = state.world.panes.keys().filter_map(|&id| Some((id, read.pane_phase(&id)?))).collect();
     let mut gates = BTreeMap::new();
     for (id, team) in &state.world.teams {
         // The barrier first, as every intent meets it.
@@ -217,32 +316,15 @@ pub fn snapshot(state: &State) -> Snapshot {
         gates.insert(
             id.clone(),
             TeamGates {
-                add_member: gate(capture::landing_blocked(state, &team.workspace, id)),
-                close: gate(capture::disband_blocked(state, &team.workspace, id)),
-                retry: gate(capture::retry_blocked(state, &team.workspace, id)),
+                add_member: gate(capture::landing_blocked(&read, &team.workspace, id)),
+                close: gate(capture::disband_blocked_in(&read, &team.workspace, id)),
+                retry: gate(capture::retry_blocked(&read, &team.workspace, id)),
             },
         );
-        if let Some(phase) = team_phase(state, id) {
-            teams.insert(id.clone(), phase);
-        }
     }
-    let panes = state.world.panes.keys().filter_map(|&id| Some((id, pane_phase(state, &id)?))).collect();
-    let saved = state.saved;
-    let mut commands = Vec::new();
-    for (&op_id, op) in &state.ops {
-        for (index, sent) in op.sent.iter().enumerate() {
-            // A forgetting restored from the journal into a launch whose deck
-            // did not load for work stays owed: kept, under its id, and not
-            // handed to its owner until a launch that reads the deck whole.
-            if sent.cmd.forgets() && !state.boot.cleans() {
-                continue;
-            }
-            if !sent.settled(saved) && !matches!(sent.outcome, Some(crate::domain::command::Outcome::Rejected { .. })) {
-                let id = CommandId { op: op_id, index: index as u32 };
-                commands.push(Due { id, owner: sent.cmd.owner(), cmd: sent.cmd.clone() });
-            }
-        }
-    }
+    let starts = super::start::projection(&read);
+    let Reading { workspaces, teams, panes, .. } = read;
+    let commands = due_commands(state).map(|(id, cmd)| Due { id, owner: cmd.owner(), cmd: cmd.clone() }).collect();
     Snapshot {
         open: state.open(),
         sessions_down: state.sessions_down,
@@ -253,7 +335,7 @@ pub fn snapshot(state: &State) -> Snapshot {
         panes,
         commands,
         operations: operations(state),
-        starts: super::start::projection(state),
+        starts,
     }
 }
 

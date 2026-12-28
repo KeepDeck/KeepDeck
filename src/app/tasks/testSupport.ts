@@ -178,7 +178,7 @@ export function boardsShut(): BoardAccess {
 
 export function boardNavigation(workspace: Workspace | null): import("../useGoTo").PaletteNavigation {
   return {
-    facts: { workspaces: workspace ? [workspace] : [], activeId: workspace?.id ?? "", recentTeams: [], openTeamId: null, markOf: () => "idle", hideSuspended: true },
-    rename: () => {}, toggle: () => {}, alert: () => {}, onGo: () => {}, onTask: () => {},
+    facts: { workspaces: workspace ? [workspace] : [], activeId: workspace?.id ?? "", recentTeams: [], openTeamId: null, markOf: () => "idle", teamActs: () => null, teamFilter: null },
+    controlTeam: () => {}, rename: () => {}, toggle: () => {}, alert: () => {}, onGo: () => {}, onTask: () => {},
   };
 }

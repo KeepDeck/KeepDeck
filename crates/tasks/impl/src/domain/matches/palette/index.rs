@@ -16,7 +16,15 @@ const SLOTS: usize = 4096;
 
 #[derive(Clone, Debug)]
 pub(in crate::domain) struct PaletteIndex {
-    blocks: Arc<Vec<Arc<OnceLock<Block>>>>,
+    blocks: Arc<Vec<Arc<Indexed>>>,
+}
+
+// Exact titles must be considered across the board before page one.
+// Keep their index independent of the much larger row and text index.
+#[derive(Debug, Default)]
+struct Indexed {
+    titles: OnceLock<BTreeMap<String, u128>>,
+    fields: OnceLock<Block>,
 }
 
 impl PaletteIndex {
@@ -36,8 +44,20 @@ impl PaletteIndex {
         }
     }
 
+    pub(super) fn titles(&self, at: usize, tasks: &[Arc<Task>], title: &str) -> u128 {
+        let titles = self.blocks[at].titles.get_or_init(|| {
+            let mut titles = BTreeMap::new();
+            let mut fold = Fold::default();
+            for (i, task) in tasks.iter().enumerate() {
+                *titles.entry(fold.title(&task.title)).or_default() |= 1u128 << i;
+            }
+            titles
+        });
+        titles.get(title).copied().unwrap_or_default()
+    }
+
     pub(super) fn candidates(&self, at: usize, tasks: &[Arc<Task>], terms: &[Term], deep: bool) -> u128 {
-        let block = self.blocks[at].get_or_init(|| Block::of(tasks));
+        let block = self.blocks[at].fields.get_or_init(|| Block::of(tasks));
         let mut candidates = block.all;
         for term in terms {
             let mut matching = candidates;
@@ -109,16 +129,23 @@ impl Term {
 struct Fold(BTreeMap<char, char>);
 
 impl Fold {
+    fn letter(&mut self, c: char) -> char {
+        if c.is_ascii() { return c.to_ascii_uppercase(); }
+        *self.0.entry(c).or_insert_with(|| {
+            let mut class = ClassUnicode::new([ClassUnicodeRange::new(c, c)]);
+            class.case_fold_simple();
+            class.ranges()[0].start()
+        })
+    }
+
+    fn title(&mut self, text: &str) -> String {
+        text.chars().map(|c| self.letter(c)).collect()
+    }
+
     fn grams(&mut self, field: &str, width: usize, mut visit: impl FnMut(usize)) {
         let mut window = 0u64;
         for (i, c) in field.chars().enumerate() {
-            let c = if c.is_ascii() { c.to_ascii_uppercase() } else {
-                *self.0.entry(c).or_insert_with(|| {
-                    let mut class = ClassUnicode::new([ClassUnicodeRange::new(c, c)]);
-                    class.case_fold_simple();
-                    class.ranges()[0].start()
-                })
-            };
+            let c = self.letter(c);
             window = (window << 21) | u64::from(c);
             for size in 1..=width.min(i + 1) {
                 let gram = window & ((1u64 << (21 * size)) - 1);
@@ -126,4 +153,8 @@ impl Fold {
             }
         }
     }
+}
+
+pub(super) fn title_key(query: &str) -> String {
+    Fold::default().title(query.trim())
 }

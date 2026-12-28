@@ -29,6 +29,29 @@ const teamed = (docs: Team["location"] = { kind: "attached", cwd: "/wt/docs" }):
     panes: [{ id: "p1", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "lead" } }],
   });
 
+describe("team process commands", () => {
+  it("requests human confirmation and tells the caller whether a dialog opened", async () => {
+    const { registry, requestSuspendTeam } = setup([teamed()]);
+    requestSuspendTeam.mockReturnValueOnce(false);
+    for (const confirming of [false, true]) {
+      expect(await registry.execute("team.suspend", { team: "api" }, PERSON)).toEqual({
+        ok: true, value: { workspaceId: "ws-1", teamId: "team-1", confirming },
+      });
+    }
+    expect(requestSuspendTeam).toHaveBeenCalledWith("ws-1", "team-1");
+  });
+
+  it("returns every resume outcome from the same door the stage uses", async () => {
+    const { registry, resumeTeam } = setup([teamed()]);
+    const members = [{ paneId: "p1", outcome: { kind: "resuming" as const } }];
+    resumeTeam.mockResolvedValueOnce(members);
+    expect(await registry.execute("team.resume", { team: "team-1" }, PERSON)).toEqual({
+      ok: true, value: { workspaceId: "ws-1", teamId: "team-1", members },
+    });
+    expect(resumeTeam).toHaveBeenCalledWith("ws-1", "team-1");
+  });
+});
+
 describe("team.enter", () => {
   it("puts the person inside the team it names — by name or id, in the active workspace when none is named", async () => {
     const { registry, activateTeam } = setup([teamed()]);

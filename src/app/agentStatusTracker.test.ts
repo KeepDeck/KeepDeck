@@ -522,8 +522,14 @@ describe("agentStatusTracker — the mode an agent says it runs in", () => {
     tracker.report("pane-1", say("auto"), 1);
     const listener = vi.fn();
     tracker.subscribe(listener);
-    tracker.report("pane-1", say("auto"), 2);
+    const sent = tracker.getSnapshot();
+    tracker.report("pane-1", say("auto"), 3);
+    tracker.report("pane-1", say("ask"), 2);
     expect(listener).not.toHaveBeenCalled();
+    expect(tracker.getSnapshot()).toBe(sent);
+    tracker.report("pane-1", say("ask"), 4);
+    expect(tracker.getSnapshot().modes.get("pane-1")).toBe("ask");
+    expect(sent.modes.get("pane-1")).toBe("auto");
   });
 
   it("keeps the mode a held report says even when a newer turn overtakes it", () => {

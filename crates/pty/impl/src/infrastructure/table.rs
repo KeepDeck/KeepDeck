@@ -67,26 +67,34 @@ impl Table {
         drop(opening.wait_for(|opening| *opening == 0).await);
     }
 
-    /// Take the process over under a new id — never one used before in this
-    /// launch — as the terminal of `pane`, when it is one. Refused, the
-    /// process handed back, when the app is exiting: the door stops it
-    /// itself.
-    pub fn insert(
-        &self,
-        session: PtySession,
-        pane: Option<PaneId>,
-    ) -> Result<SessionId, PtySession> {
+    /// Reserve an id before entering the spawn worker. Even a process
+    /// refused during shutdown has an identity for reporting a failed reap.
+    pub(super) fn reserve(&self) -> SessionId {
+        let mut inner = self.inner.lock().expect("session table");
+        inner.next += 1;
+        SessionId(inner.next)
+    }
+
+    /// The caller retains its handle until the child has been reaped,
+    /// including when shutdown refuses or drains the table.
+    pub(super) fn track(&self, id: SessionId, session: &Arc<PtySession>, pane: Option<PaneId>) -> bool {
         let mut inner = self.inner.lock().expect("session table");
         if inner.exiting {
-            return Err(session);
+            return false;
         }
-        inner.next += 1;
-        let id = SessionId(inner.next);
-        inner.sessions.insert(id, Arc::new(session));
+        inner.sessions.insert(id, session.clone());
         if let Some(pane) = pane {
             inner.panes.insert(pane, id);
         }
-        Ok(id)
+        true
+    }
+
+    /// Test fixtures which already have a process, outside the spawn door.
+    #[cfg(test)]
+    pub fn insert(&self, session: PtySession, pane: Option<PaneId>) -> Result<SessionId, Arc<PtySession>> {
+        let id = self.reserve();
+        let session = Arc::new(session);
+        self.track(id, &session, pane).then_some(id).ok_or(session)
     }
 
     pub fn get(&self, id: SessionId) -> Option<Arc<PtySession>> {

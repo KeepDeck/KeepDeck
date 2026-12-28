@@ -1,11 +1,12 @@
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { useRestart } from "./useRestart";
 import type { StartFreshRoles } from "../../presentation/startFreshView";
-import type { AgentRestartMode, UnconnectedLaunch } from "../../domain/agents";
+import type { StartAfterExit } from "../../presentation/paneExitView";
+import type { UnconnectedLaunch } from "../../domain/agents";
 import type { IntentOutcome } from "../../domain/lifecycle";
 import {
   idleReadsAsStopped,
-  type AgentReach,
+  type AgentLifecycle,
   type PaneBody,
   type PaneIdle,
   type TeamProvisioning,
@@ -55,7 +56,7 @@ export interface AgentPaneProps {
   failureLabels?: Readonly<Record<string, string>>;
   /** Where the agent stands — running, on its way up or down; null for a
    * pane the machine does not show. */
-  reach: AgentReach | null;
+  reach: AgentLifecycle | null;
   /** Why the pane's agent runs without KeepDeck's setup, from its plan. */
   unconnected?: UnconnectedLaunch;
   /** The pane's working directory, which a path link in its terminal opens
@@ -164,6 +165,8 @@ export interface AgentPaneProps {
   minimize: MinimizeRefusal | null;
   /** Minimize this agent out of the grid. The session keeps running — the
    * pane stays mounted, hidden, until it is shown again. */
+  onStop?(): void;
+  onRestartRunning?(): void;
   onMinimize(): void;
   /** On loan to the maximize the stage shows (`onShownLoan`): shown into
    * it with its reason kept — its header offers Keep on the stage. */
@@ -206,7 +209,9 @@ export interface AgentPaneProps {
   /** Answers what it did. NOT optional-returning: a caller that resolved with
    * nothing would leave the card promising a restart that stood down, which is
    * the bug the outcome exists to prevent. */
-  onRestart?(mode: AgentRestartMode): Promise<IntentOutcome>;
+  onRestart?(mode: StartAfterExit): Promise<IntentOutcome>;
+  canStart?: boolean;
+  canStartFresh?: boolean;
 }
 
 /**
@@ -251,6 +256,8 @@ export function AgentPane({
   onGrab,
   onToggleFocus,
   minimize,
+  onStop,
+  onRestartRunning,
   onMinimize,
   keep,
   onKeep,
@@ -265,6 +272,8 @@ export function AgentPane({
   onDismissOccupied,
   startup,
   onForkStalled,
+  canStart = true,
+  canStartFresh = false,
   onRestart,
   onStartFresh,
   startFreshRoles,
@@ -296,12 +305,12 @@ export function AgentPane({
   // holds any state for the pane — so with only `exited` handled, a pane whose
   // program could not be launched at all had no strip, no Restart and no way
   // back short of closing it.
-  const ended =
-    session.kind === "exited" || session.kind === "failed" ? session : null;
+  const needsChoice = body === "waiting" && reach?.kind === "failed-to-start";
+  const ended = session.kind === "exited" || session.kind === "failed" ? session : null;
   // A successful restart remounts the whole pane via its epoch. Until then
   // both choices stay inert, and a pane that stops resets the machine —
   // see [`useRestart`], where those two rules live with their reasoning.
-  const { restarting, restartFailed, refusal: restartRefusal, restart } = useRestart(onRestart, idle);
+  const { restarting, restartFailed, refusal: restartRefusal, restart } = useRestart(onRestart, idle, !canStart && canStartFresh);
   // The strip under the terminal once its program has ended — whether there
   // is one, what it says and what it offers are the view's.
   const exit = paneExitView({
@@ -309,7 +318,9 @@ export function AgentPane({
     occupied: occupied ?? null,
     idle: !!idle,
     unavailable: !!unavailableAgent,
-    canResume: !!resumeSessionId,
+    needsChoice,
+    canStart,
+    canStartFresh,
     restart: onRestart ? { restarting, failed: restartFailed, refusal: restartRefusal } : null,
     canLeave: !!onDismissOccupied,
   });
@@ -406,6 +417,8 @@ export function AgentPane({
         minimize={minimize}
         keep={keep}
         onRename={onRename}
+        onStop={onStop}
+        onRestartRunning={onRestartRunning}
         onMinimize={onMinimize}
         onKeep={onKeep}
         onToggleFocus={onToggleFocus}
@@ -458,7 +471,7 @@ export function AgentPane({
           // The spawn plan is a beat away (async plugin hooks) — same quiet
           // tile as a waking pane; it resolves within milliseconds.
           <div className="pane__card" role="status">
-            <span className="pane__exit-title">{STARTING_LABEL}</span>
+            <span className="pane__exit-title">{needsChoice ? "Waiting for your choice" : STARTING_LABEL}</span>
           </div>
         ) : body === "terminal" ? (
           <AgentTerminal

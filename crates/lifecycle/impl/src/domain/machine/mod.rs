@@ -12,9 +12,12 @@ mod boundary;
 mod capture;
 mod create;
 mod launch;
+mod sessions;
+mod rows;
 pub mod queries;
 pub mod snapshot;
 pub mod start;
+pub mod teams;
 mod teardown;
 
 use crate::domain::command::{Cmd, Command, Outcome, Owner, Revision, WakeEdit, Why};
@@ -31,14 +34,15 @@ use std::time::Duration;
 
 pub use boot::Load;
 pub use create::{Create, CreateStage, Fork, ForkStage};
-pub use launch::{Attempt, LaunchOwner, LeaseAsk, Permit, Session, SessionOwner};
+pub use sessions::Sessions;
+pub use launch::{Attempt, LaunchOwner, LeaseAsk, Permit, Session, SessionOwner, SessionState};
 pub use teardown::{TearPhase, Teardown};
 
 /// How long a Close waits for the launch state to answer «retire».
 pub const RETIRE_WAIT: Duration = Duration::from_secs(2);
 /// How long a Close waits for planting leases given before it.
 pub const LEASE_WAIT: Duration = Duration::from_secs(5);
-/// How long a Close waits for a session whose process exists to show up.
+/// Warn when a started launch has not reported its session by this time.
 pub const REGISTRATION_WAIT: Duration = Duration::from_secs(5);
 /// How long a launch permit lives unspent.
 pub const PERMIT_LIFE: Duration = Duration::from_secs(30);
@@ -96,11 +100,13 @@ pub struct Sent {
     /// answer.
     #[serde(default)]
     pub lapsed: bool,
+    /// Number of retries for this particular write in this launch.
+    pub retries: usize,
 }
 
 impl Sent {
     pub fn new(cmd: Cmd) -> Sent {
-        Sent { cmd, outcome: None, lapsed: false }
+        Sent { cmd, outcome: None, lapsed: false, retries: 0 }
     }
 
     /// No answer is awaited for it any more: its owner's came, or it lapsed
@@ -249,12 +255,11 @@ pub struct State {
     pub ops: BTreeMap<OpId, Op>,
     pub forgotten: Forgotten,
     pub permits: BTreeMap<PermitId, Permit>,
+    /// Native writes that spent a planting permit. Only the writer releases these.
+    #[serde(default)]
+    pub plantings: BTreeMap<PermitId, Permit>,
     pub attempts: BTreeMap<AttemptId, Attempt>,
-    /// Launches given up when the wait for their session ran out: a session
-    /// of one that registers after all is late, and is stopped. Kept, as the
-    /// sessions' own rows are: few, and one may yet show up.
-    pub late: BTreeSet<AttemptId>,
-    pub sessions: BTreeMap<SessionId, Session>,
+    pub sessions: Sessions,
     /// The highest deck revision reported saved.
     pub saved: Option<Revision>,
     pub next: Counters,
@@ -268,6 +273,7 @@ pub struct State {
 pub enum Timer {
     Retire { op: OpId },
     Leases { op: OpId },
+    RetryDeck { command: CommandId },
     Registration { op: OpId },
     Permit { permit: PermitId },
     Fork { op: OpId },
@@ -300,6 +306,9 @@ pub enum Event {
     Lease { ask: AskId, lease: LeaseAsk },
     /// A planting lease handed back, or a launch that did not start.
     Release { permit: PermitId },
+    /// Under the planting lock, immediately before the first write.
+    BeginArm { ask: AskId, permit: PermitId, command: CommandId, workspace: WorkspaceId, dir: Dir },
+    ArmEnded { permit: PermitId },
     /// The spawn door spends a permit, just before the launch.
     Admit { ask: AskId, permit: PermitId, owner: LaunchOwner, dir: Option<Dir> },
     /// The spawn door: this admitted launch did not start.
@@ -323,6 +332,7 @@ pub enum Event {
     /// The spawn door's start boundary, for the attempts a Close took over.
     Cancelled { op: OpId, started: Vec<AttemptId> },
     SessionAppeared { session: SessionId, attempt: Option<AttemptId>, owner: SessionOwner, dir: Option<Dir> },
+    SessionUnconfirmed { session: SessionId },
     SessionEnded { session: SessionId },
     SessionsGone,
     Timer(Timer),
@@ -367,6 +377,8 @@ pub enum Warning {
     BranchesUnread { op: OpId, path: Dir, error: String },
     /// Cleanup steps failed: the next launch retries them.
     StepsFailed { op: OpId, failed: usize },
+    DeckWriteRefused { command: CommandId },
+    RegistrationOverdue { op: OpId },
     /// One step of an operation failed.
     StepFailed { op: OpId, step: Step, reason: String },
     /// The stores kept data of workspaces that are gone: the next launch
@@ -422,9 +434,9 @@ impl State {
             ops: BTreeMap::new(),
             forgotten,
             permits: BTreeMap::new(),
+            plantings: BTreeMap::new(),
             attempts: BTreeMap::new(),
-            late: BTreeSet::new(),
-            sessions: BTreeMap::new(),
+            sessions: Sessions::default(),
             saved: None,
             next,
             starts: start::Starts::default(),
@@ -489,6 +501,10 @@ fn step(state: &mut State, event: Event, fx: &mut Fx) {
         Event::Intent { ask, intent } => capture::intent(state, ask, intent, fx),
         Event::Lease { ask, lease } => launch::lease(state, ask, lease, fx),
         Event::Release { permit } => launch::release(state, permit),
+        Event::BeginArm { ask, permit, command, workspace, dir } => launch::begin_arm(state, ask, permit, command, workspace, dir, fx),
+        Event::ArmEnded { permit } => {
+            state.plantings.remove(&permit);
+        }
         Event::Admit { ask, permit, owner, dir } => launch::admit(state, ask, permit, owner, dir, fx),
         Event::NotStarted { attempt } => {
             state.attempts.remove(&attempt);
@@ -511,18 +527,13 @@ fn step(state: &mut State, event: Event, fx: &mut Fx) {
         Event::StepDone { op, step, result } => teardown::step_done(state, op, step, result, fx),
         Event::Cancelled { op, started } => boundary::cancelled(state, op, started),
         Event::SessionAppeared { session, attempt, owner, dir } => launch::appeared(state, session, attempt, owner, dir),
-        Event::SessionEnded { session } => {
-            if let Some(row) = state.sessions.get_mut(&session) {
-                row.ended = true;
-            }
-        }
+        Event::SessionUnconfirmed { session } => state.sessions.unconfirm(session),
+        Event::SessionEnded { session } => state.sessions.end(session),
         Event::SessionsGone => {
             state.sessions_down = true;
-            for row in state.sessions.values_mut() {
-                row.ended = true;
-            }
+            state.sessions.lost_watcher();
         }
-        Event::Timer(timer) => self::timer(state, timer),
+        Event::Timer(timer) => self::timer(state, timer, fx),
     }
 }
 
@@ -535,6 +546,18 @@ fn answered(state: &mut State, id: CommandId, outcome: Outcome, fx: &mut Fx) {
     let Some(sent) = state.ops.get_mut(&id.op).and_then(|op| op.sent.get_mut(id.index as usize)) else { return };
     if sent.answered() {
         return;
+    }
+    // A row write carries its revision even on an idempotent repeat. Only
+    // boot may reconstruct a saved answer without a revision.
+    let outcome = if rows::row_write(&sent.cmd) && !matches!(outcome,
+        Outcome::Applied { revision: Some(_) } | Outcome::Unchanged { revision: Some(_) } | Outcome::Rejected { .. }
+    ) {
+        Outcome::Rejected { why: Why(serde_json::json!({ "kind": "failed" })) }
+    } else {
+        outcome
+    };
+    if rows::row_write(&sent.cmd) && matches!(outcome, Outcome::Rejected { .. }) {
+        fx.warn(Warning::DeckWriteRefused { command: id });
     }
     let revision = outcome.revision();
     let seat = start::seat(&sent.cmd, &outcome);
@@ -550,11 +573,12 @@ fn answered(state: &mut State, id: CommandId, outcome: Outcome, fx: &mut Fx) {
     }
 }
 
-fn timer(state: &mut State, timer: Timer) {
+fn timer(state: &mut State, timer: Timer, fx: &mut Fx) {
     match timer {
         Timer::Permit { permit } => launch::release(state, permit),
+        Timer::RetryDeck { command } => rows::retry(state, command),
         Timer::Retire { op } | Timer::Leases { op } => teardown::waited(state, op, &timer),
-        Timer::Registration { op } => boundary::waited(state, op),
+        Timer::Registration { op } => boundary::waited(state, op, fx),
         Timer::Fork { op } => create::fork_deadline(state, op),
         Timer::Plan { op } => create::plan_deadline(state, op),
     }
@@ -734,6 +758,7 @@ pub fn work(state: &State) -> Owed<Effect, Event> {
         if op.owed || rolling_back(op) {
             continue;
         }
+        owed = rows::work(id, op, owed);
         owed = match &op.kind {
             Kind::Create(create) => create::work(state, id, op, create, owed),
             Kind::Fork(fork) => create::work_fork(state, id, op, fork, owed),

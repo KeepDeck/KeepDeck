@@ -6,7 +6,7 @@ const exited: PaneExitInput = {
   occupied: null,
   idle: false,
   unavailable: false,
-  canResume: false,
+  canStart: true, canStartFresh: false,
   restart: { restarting: false, failed: false, refusal: null },
   canLeave: true,
 };
@@ -20,6 +20,13 @@ const shown = (over: Partial<PaneExitInput>): PaneExitView => {
 const labels = (strip: PaneExitView) => strip.actions.map((action) => action.label);
 
 describe("paneExitView — whether there is a strip", () => {
+  it("keeps the explicit fresh choice after leaving an occupied session or losing a binding", () => {
+    const onlyFresh = { canStart: false, canStartFresh: true };
+    expect(labels(shown(onlyFresh))).toEqual(["Start new session"]);
+    expect(labels(shown({ ...onlyFresh, needsChoice: true, ended: null }))).toEqual(["Start new session"]);
+    expect(labels(shown({ canStart: true, canStartFresh: false }))).toEqual(["Start agent"]);
+  });
+
   it("is none while the program runs, or never ran", () => {
     expect(view({ ended: null })).toBeNull();
     expect(view({ ended: null, occupied: { registry: "live", name: null } })).toBeNull();
@@ -50,33 +57,33 @@ describe("paneExitView — an ended program", () => {
 
   it("restarts fresh when there is no session to come back to", () => {
     expect(shown({}).actions).toEqual([
-      { act: { kind: "restart", mode: "fresh" }, label: "Restart agent", tone: "primary", disabled: false },
+      { act: { kind: "restart", mode: "start" }, label: "Start agent", tone: "primary", disabled: false },
     ]);
   });
 
   it("resumes the session, and offers a fresh one beside it", () => {
-    expect(shown({ canResume: true }).actions).toEqual([
-      { act: { kind: "restart", mode: "resume" }, label: "Restart agent", tone: "primary", disabled: false },
+    expect(shown({ canStartFresh: true }).actions).toEqual([
+      { act: { kind: "restart", mode: "start" }, label: "Start agent", tone: "primary", disabled: false },
       { act: { kind: "restart", mode: "fresh" }, label: "Start new session", tone: "secondary", disabled: false },
     ]);
   });
 
   it("holds both choices while a restart is in flight", () => {
-    const strip = shown({ canResume: true, restart: { restarting: true, failed: false, refusal: null } });
-    expect(labels(strip)).toEqual(["Restarting…", "Start new session"]);
+    const strip = shown({ canStartFresh: true, restart: { restarting: true, failed: false, refusal: null } });
+    expect(labels(strip)).toEqual(["Starting…", "Start new session"]);
     expect(strip.actions.every((action) => action.disabled)).toBe(true);
   });
 
   it("says a restart that failed and the machine's refusal", () => {
     expect(shown({}).alerts).toEqual([]);
-    expect(shown({ restart: { restarting: false, failed: true, refusal: null } }).alerts).toEqual(["Restart failed"]);
+    expect(shown({ restart: { restarting: false, failed: true, refusal: null } }).alerts).toEqual(["Start failed"]);
     expect(shown({ restart: { restarting: false, failed: false, refusal: "The pane is closing" } }).alerts).toEqual([
       "The pane is closing",
     ]);
   });
 
   it("offers no restart, and says none, where the pane has none", () => {
-    const strip = shown({ restart: null, canResume: true });
+    const strip = shown({ restart: null, canStartFresh: true });
     expect(strip.actions).toEqual([]);
     expect(strip.alerts).toEqual([]);
   });
@@ -103,7 +110,7 @@ describe("paneExitView — a conversation held outside the pane", () => {
 
   it("offers no restart, and leaving only where it can be let go", () => {
     const occupied = { registry: "live" as const, name: null };
-    expect(labels(shown({ occupied, canResume: true }))).toEqual(["Fork a copy", "Leave it"]);
+    expect(labels(shown({ occupied, canStartFresh: true }))).toEqual(["Fork a copy", "Leave it"]);
     expect(labels(shown({ occupied, canLeave: false }))).toEqual(["Fork a copy"]);
     expect(shown({ occupied, restart: { restarting: false, failed: true, refusal: "no" } }).alerts).toEqual([]);
   });

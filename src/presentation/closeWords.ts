@@ -106,8 +106,6 @@ export function closeMessageFor(
   // card the user is looking at. Whether the worktree survives is the
   // checkbox's business, not this sentence's.
   if (facts.stopped) return verbs + "It is stopped; closing removes the pane." + note;
-  // Mutually exclusive with the branch above by construction: a stopped pane
-  // is exactly the one `paneSuspendBlock` refuses.
   const alternative = facts.canSuspend
     ? closing.last && closing.last.folders.length > 0
       ? "\nSuspending stops the agent instead, keeping the pane, its worktree and its session."

@@ -1,4 +1,4 @@
-import { useAgentReach } from "../../app/useAgentReach";
+import { useAgentLifecycle } from "../../app/useAgentLifecycle";
 import { usePaneActivity } from "../../app/usePaneActivity";
 import { useBoardRunner } from "../../app/useRosterAnswers";
 import type { TeamSeat } from "../../domain/mail";
@@ -34,7 +34,7 @@ export function HandOverWords({ taskId, assignee, waits, seats }: { taskId: stri
 function TellRunner({ role, agentAt, held, telling, onTell }: Omit<TellButtonProps, "seats"> & { role: string }) {
   const { pane } = agentAt(role);
   const paneId = pane.kind === "pane" ? pane.paneId : null;
-  const view = tellView(role, useAgentReach(paneId), usePaneActivity(paneId), held);
+  const view = tellView(role, useAgentLifecycle(paneId), usePaneActivity(paneId), held);
   return <Tell view={view} telling={telling} onTell={paneId === null ? undefined : () => onTell(role, paneId)} />;
 }
 

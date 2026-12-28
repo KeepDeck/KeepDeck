@@ -213,7 +213,7 @@ describe("AgentPane — the occupied-session card", () => {
     mount({ onRestart: vi.fn() });
     expect(card()?.textContent).toContain("Agent exited");
     expect(
-      buttons().map((b) => b.textContent).some((t) => t === "Restart agent"),
+      buttons().map((b) => b.textContent).some((t) => t === "Start agent"),
     ).toBe(true);
   });
 });
@@ -450,7 +450,7 @@ describe("AgentPane — activity badge", () => {
     expect(present(badge, "the badge").className).toContain("pane__status--failed");
     // The label is said; the longer prose rides the tooltip.
     expect(present(document.querySelector(".pane__state"), "the .pane__state element").textContent).toBe("Rate limited");
-    expect(present(badge, "the badge").title).toBe("Rate limited — Weekly limit reached · now");
+    expect(present(badge, "the badge").title).toBe("Rate limited — Try again later. Weekly limit reached · now");
     pane = document.querySelector<HTMLElement>(".pane");
     expect(present(pane, "the pane").className).toContain("pane--frame-failed");
   });
@@ -570,7 +570,7 @@ describe("AgentPane — activity badge", () => {
     act(() => statusTracker.clear("ws:1"));
     const idle: PaneIdle = { reason: "suspended", at: "2026-08-01T00:00:00Z" };
     act(() =>
-      root.render(createElement(PaneUnderTest, { ...baseProps, idle, reach: { kind: "down", why: "suspended" } })),
+      root.render(createElement(PaneUnderTest, { ...baseProps, idle, reach: { kind: "suspended" } })),
     );
     expect(dot()).toBe("pane__status pane__status--stopped");
     expect(document.querySelector(".pane--frame-working")).toBeNull();
@@ -1181,7 +1181,7 @@ describe("AgentPane — manual restart after exit", () => {
     // And the reason, which is the only clue the user gets.
     expect(card?.textContent).toContain("ENOENT");
     expect(actionButtons().map((b) => b.textContent)).toContain(
-      "Restart agent",
+      "Start agent",
     );
   });
 
@@ -1258,43 +1258,54 @@ describe("AgentPane — manual restart after exit", () => {
     expect(onSpawnFailed).toHaveBeenCalledWith("ENOENT");
   });
 
-  it("starts fresh from the primary action when no session can be resumed", () => {
+  it("uses Start when the machine offers only Wake", () => {
     const onRestart = vi.fn(async (): Promise<IntentOutcome> => RESTART_ACCEPTED);
     mount({ onRestart });
     reportExit(0);
 
     const buttons = actionButtons();
     expect(buttons.map((button) => button.textContent)).toEqual([
-      "Restart agent",
+      "Start agent",
     ]);
     act(() => buttons[0].click());
 
     expect(onRestart).toHaveBeenCalledTimes(1);
-    expect(onRestart).toHaveBeenCalledWith("fresh");
+    expect(onRestart).toHaveBeenCalledWith("start");
   });
 
   it("resumes from the primary action and offers an explicit fresh alternative", () => {
     const onRestart = vi.fn(async (): Promise<IntentOutcome> => RESTART_ACCEPTED);
-    mount({ resumeSessionId: "sess-abc", onRestart });
+    mount({ resumeSessionId: "sess-abc", canStartFresh: true, onRestart });
     reportExit(2);
 
     const buttons = actionButtons();
     expect(buttons.map((button) => button.textContent)).toEqual([
-      "Restart agent",
+      "Start agent",
       "Start new session",
     ]);
     act(() => buttons[0].click());
 
     expect(onRestart).toHaveBeenCalledTimes(1);
-    expect(onRestart).toHaveBeenCalledWith("resume");
+    expect(onRestart).toHaveBeenCalledWith("start");
   });
 
   it("uses fresh mode from the secondary action", () => {
     const onRestart = vi.fn(async (): Promise<IntentOutcome> => RESTART_ACCEPTED);
-    mount({ resumeSessionId: "sess-abc", onRestart });
+    mount({ resumeSessionId: "sess-abc", canStartFresh: true, onRestart });
     reportExit(2);
 
     act(() => actionButtons()[1].click());
+
+    expect(onRestart).toHaveBeenCalledExactlyOnceWith("fresh");
+  });
+
+  it("offers a new session alone when Wake is blocked and there is no binding", () => {
+    const onRestart = vi.fn(async (): Promise<IntentOutcome> => RESTART_ACCEPTED);
+    mount({ canStart: false, canStartFresh: true, onRestart });
+    reportExit(2);
+
+    expect(actionButtons().map((button) => button.textContent)).toEqual(["Start new session"]);
+    act(() => actionButtons()[0].click());
 
     expect(onRestart).toHaveBeenCalledTimes(1);
     expect(onRestart).toHaveBeenCalledWith("fresh");
@@ -1303,7 +1314,7 @@ describe("AgentPane — manual restart after exit", () => {
   it("guards an in-flight restart from repeated clicks", () => {
     const pending = new Promise<IntentOutcome>(() => {});
     const onRestart = vi.fn(() => pending);
-    mount({ resumeSessionId: "sess-abc", onRestart });
+    mount({ resumeSessionId: "sess-abc", canStartFresh: true, onRestart });
     reportExit(0);
 
     const primary = actionButtons()[0];
@@ -1314,7 +1325,7 @@ describe("AgentPane — manual restart after exit", () => {
 
     expect(onRestart).toHaveBeenCalledTimes(1);
     expect(actionButtons().every((button) => button.disabled)).toBe(true);
-    expect(actionButtons()[0].textContent).toBe("Restarting…");
+    expect(actionButtons()[0].textContent).toBe("Starting…");
   });
 
   it("restores both choices when restart planning rejects", async () => {
@@ -1323,7 +1334,7 @@ describe("AgentPane — manual restart after exit", () => {
       rejectRestart = reject;
     });
     const onRestart = vi.fn(() => pending);
-    mount({ resumeSessionId: "sess-abc", onRestart });
+    mount({ resumeSessionId: "sess-abc", canStartFresh: true, onRestart });
     reportExit(1);
 
     act(() => actionButtons()[0].click());
@@ -1335,9 +1346,9 @@ describe("AgentPane — manual restart after exit", () => {
     });
 
     expect(actionButtons().every((button) => !button.disabled)).toBe(true);
-    expect(actionButtons()[0].textContent).toBe("Restart agent");
+    expect(actionButtons()[0].textContent).toBe("Start agent");
     expect(document.querySelector("[role='alert']")?.textContent).toBe(
-      "Restart failed",
+      "Start failed",
     );
   });
 });

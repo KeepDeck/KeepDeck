@@ -25,20 +25,10 @@ export interface PaneSession {
   boundAt: string;
 }
 
-/**
- * Why a pane has NO PTY behind it. One field carrying a reason rather than
- * parallel booleans: the cases are mutually exclusive answers to the same
- * question, and they differ in WHAT wakes the pane — so a consumer reading the
- * reason cannot mistake "the user parked this" for "wake me on the next
- * sweep". Only `suspended` is durable (it records the user's intent); the
- * other two describe this launch's circumstances and hydration re-derives
- * them every time.
- */
+/** Runtime state of a pane without a PTY. Every saved pane starts parked. */
 export type PaneIdle =
   /** On its way up: the revive sweep wakes it as soon as it can ([F7]).
-   * `origin` says WHO asked, and that decides what a rejected session id may
-   * do — a boot restore may fall back to a fresh conversation, a resume the
-   * user clicked may not. `from` is the state this wake started in, carried
+   * `origin` identifies the requester. `from` is the state this wake started in, carried
    * whole so a wake that FAILS can put the pane back exactly where it was;
    * absent when the pane rose from a restore. Runtime-only. */
   | { reason: "waking"; origin: ResumeOrigin; from?: PaneStopped }
@@ -52,16 +42,9 @@ export type PaneIdle =
  * gets written back as one they did.
  */
 export type PaneStopped =
-  /** Down without a decision behind it. Two producers, one behaviour: a pane
-   * restored into a launch that parks agents instead of waking them, and a
-   * pane whose stored marker could not be read (a hand edit, a truncated
-   * write, a reason from a newer build) — for which "stay down behind a card"
-   * is the non-destructive reading. Runtime-only in both cases: the launch
-   * policy is a setting rather than a fact about this pane, and an unreadable
-   * marker is not a decision to make durable. */
+  /** Waiting for an explicit start, including after a cold launch. */
   | { reason: "parked" }
-  /** The user suspended it: its process was ended deliberately and only an
-   * explicit resume brings it back. Durable, and `at` dates the card. */
+  /** Paused for this session. The card shows the time the pause began. */
   | { reason: "suspended"; at: string };
 
 /** A pane's worktree create captured as intent: everything needed to (re)issue
@@ -142,10 +125,7 @@ export interface Pane {
   /** Auto title from the terminal (OSC 0/1/2), shown when there's no manual
    * `name`; falls back to the derived "Agent N" ([F11] auto-naming). */
   autoTitle?: string;
-  /** Set while there is no PTY behind this pane, saying WHY — see
-   * [`PaneIdle`]. Absent means the pane runs (or is exited, which is tracked
-   * outside the durable model; a create in flight is a `location`). Cleared
-   * by the wake action; only the `suspended` reason survives a save ([F7]). */
+  /** Cleared when the pane wakes. The conversation binding survives a restart. */
   idle?: PaneIdle;
   /** The recorded agent session this pane resumes on revive ([F7]/[F8]). */
   session?: PaneSession;

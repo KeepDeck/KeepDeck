@@ -17,6 +17,7 @@ import {
   buildForkSpec,
   buildResumeSpec,
   dropPaneSpawnSpec,
+  deliverContinuation,
   markPaneResumeOrigin,
   peekPaneSpawnSpec,
   buildStartPlan,
@@ -24,7 +25,7 @@ import {
   paneSpawnFacts,
 } from ".";
 // Straight from the module: the barrel deliberately does not carry it.
-import { isPaneSpawnSpecPending, resetPaneSpawnSpecs } from "./cache";
+import { isPaneSpawnSpecPending, resetPaneSpawnSpecs, subscribeSpawnSpecs } from "./cache";
 import { present } from "@keepdeck/plugin-api/testing";
 
 
@@ -331,7 +332,12 @@ describe("the plan builders — live pane, resume, fork", () => {
     expect(askedPlanOf("pane-4")).toEqual({ command: asked, cwd: "/repo" });
     spawnOnly.dispose();
     register(adopting);
-    expect(await buildStartPlan(plugins, "claude", facts, ctx, resume, { op: 6, index: 0 }, STANDS)).toBe("ready");
+    let named = askedPlanOf("pane-4");
+    const unsubscribe = subscribeSpawnSpecs(() => { named = askedPlanOf("pane-4"); });
+    const replacing = buildStartPlan(plugins, "claude", facts, ctx, resume, { op: 6, index: 0 }, STANDS);
+    expect(named).toBeNull();
+    expect(await replacing).toBe("ready");
+    unsubscribe();
     expect(peekPaneSpawnSpec("pane-4")?.args).toEqual(["--resume", "old-id"]);
     expect(askedPlanOf("pane-4")).toEqual({ command: { op: 6, index: 0 }, cwd: "/repo" });
     // A plan the page builds by itself is no command's.
@@ -407,6 +413,8 @@ describe("the plan builders — live pane, resume, fork", () => {
       },
     };
     await buildResumeSpec(plugins, "claude", facts, ctx, "old-id", "manual", false, { op: 13, index: 0 });
+    expect(standsAtPlanting).toBeNull();
+    await deliverContinuation("pane-11", { op: 13, index: 0 }, { op: 14, index: 0 }, () => "/repo", () => true);
     expect(standsAtPlanting).toBe(false);
     expect(askedPlanOf("pane-11")).toBeNull();
   });
@@ -495,8 +503,7 @@ describe("the plan builders — live pane, resume, fork", () => {
   });
 
   it("re-stamps a cached RESUME plan and leaves everything else about it alone", async () => {
-    // The origin arms (or disarms) the one-shot fall back to a fresh
-    // conversation, and it is the only field a mid-build change of requester
+    // The origin is the only field a mid-build change of requester
     // needs to alter — the agent's `resume.plan` hook never sees it, so
     // rebuilding would re-run a third party's code for nothing.
     register(adopting);

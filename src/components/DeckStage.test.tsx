@@ -146,6 +146,7 @@ import { askOf } from "../presentation/stage/frameKey";
 import { paintsNothing } from "../styles/testSupport";
 import {
   deckStageCallbacks,
+  liveRestart,
   deckStageProps,
   mountStage,
   stageElement,
@@ -326,6 +327,53 @@ describe("DeckStage — exited agents across layouts", () => {
     expect(paneProps("pane-2").onDismissOccupied).toBeUndefined();
   });
 
+  it("withdraws restart when the machine blocks it or has no decision yet", () => {
+    render();
+    expect(paneProps("pane-1").onRestart).toBeDefined();
+    render({ paneActions: { "pane-1": { canWake: false, canStop: false, restart: null, suspendBlock: "busy" } } });
+    expect(paneProps("pane-1").onRestart).toBeUndefined();
+    expect(paneProps("pane-2").onRestart).toBeUndefined();
+  });
+
+  it("addresses a running restart to the run shown when the action was offered", () => {
+    render();
+    const restart = paneProps("pane-1").onRestartRunning;
+    render({ paneActions: { "pane-1": {
+      canWake: false, canStop: true, restart: { ...liveRestart, run: 4, canResume: false }, suspendBlock: null,
+    } } });
+    expect(paneProps("pane-1").onRestartRunning).toBeUndefined();
+    restart?.();
+    expect(callbacks.onRestartAgent).toHaveBeenCalledExactlyOnceWith("ws-1", "pane-1", "resume", liveRestart);
+  });
+
+  it("omits a duplicate new session only when Wake would start one for the same target", () => {
+    const restart = {
+      ...liveRestart, canResume: false, conversation: null,
+      slot: { kind: "exited", open: { op: 1, index: 0 }, session: 7 },
+    };
+    for (const canWake of [true, false]) {
+      render({ paneActions: { "pane-1": { canWake, canStop: false, restart, suspendBlock: "stopped" } } });
+      expect(paneProps("pane-1").canStart).toBe(canWake);
+      expect(paneProps("pane-1").canStartFresh).toBe(!canWake);
+    }
+  });
+
+  it("keeps an explicit new session addressed to the exit even without resume support", async () => {
+    const exited = {
+      ...liveRestart, canResume: false,
+      slot: { kind: "exited", open: { op: 1, index: 0 }, session: 7 },
+    };
+    render({ paneActions: { "pane-1": { canWake: false, canStop: false, restart: exited, suspendBlock: "stopped" } } });
+    const pane = paneProps("pane-1");
+    expect(pane.canStart).toBe(false);
+    expect(pane.canStartFresh).toBe(true);
+    expect(pane.onRestartRunning).toBeUndefined();
+    render();
+    await pane.onRestart?.("fresh");
+    expect(callbacks.onRestartAgent).toHaveBeenCalledExactlyOnceWith("ws-1", "pane-1", "fresh", exited);
+    expect(callbacks.onStartAgent).not.toHaveBeenCalled();
+  });
+
   it("gives each terminal pane its working directory, which its path links open relative to", () => {
     render();
 
@@ -350,11 +398,8 @@ describe("DeckStage — exited agents across layouts", () => {
       ".pane__exit-action--primary",
     ), "the .pane__exit-action--primary element");
     await act(async () => restartButton.click());
-    expect(callbacks.onRestartAgent).toHaveBeenCalledWith(
-      "ws-1",
-      "pane-1",
-      "resume",
-    );
+    expect(callbacks.onStartAgent).toHaveBeenCalledWith("ws-1", "pane-1");
+    expect(callbacks.onRestartAgent).not.toHaveBeenCalled();
 
     // The restart ends the old session before remounting the pane by epoch.
     // With the process gone the registry has no exit left to report, so the

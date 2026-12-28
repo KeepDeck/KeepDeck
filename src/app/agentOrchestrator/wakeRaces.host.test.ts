@@ -1,10 +1,10 @@
 // @vitest-environment happy-dom
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Site } from "../../domain/lifecycle";
 import { answersTo, roundTrip, useHost } from "../../testing/host/host";
-import { deckOnDisk, quitAfter, startDeck, type Deck } from "../../testing/host/deck";
+import { quitAfter, retireOnDisk, startDeck, type Deck } from "../../testing/host/deck";
 import type { StubAgentControl } from "../../testing/host/stubPlugin";
 
 /**
@@ -38,8 +38,7 @@ describe("wakes and the requests that overtake them, on the host", () => {
   };
 
   /** An agent up, at `site` or the workspace root, its conversation on
-   * disk; then the app quit and launched again — its boot wakes it as a
-   * restore. */
+   * disk. The next launch restores it stopped. */
   const restored = (site?: Site) =>
     quitAfter(
       host(),
@@ -54,10 +53,11 @@ describe("wakes and the requests that overtake them, on the host", () => {
     );
 
   describe("a request that lands mid-flight", () => {
-    it("serves a resume asked for while the boot's probe is out as the person's", async () => {
+    it("joins a second resume during the directory probe and retries a rejection on the same conversation", async () => {
       const { paneId, session, launched } = await restored();
       const probing = host().hold({ request: "worktree_probe" });
       const d = await open({ rejectResumes: 1, liveRegistry: "none" });
+      await d.resumeParked(paneId);
       await probing.caught;
       expect(await d.runtime.orchestrator.resume(d.workspace().id, paneId)).toEqual({ kind: "resuming" });
       probing.release();
@@ -74,23 +74,22 @@ describe("wakes and the requests that overtake them, on the host", () => {
       expect(d.launches(paneId)).toHaveLength(launched + 2);
     });
 
-    it("wakes a boot restore whose plan the agent could not build fresh — with nothing on its card", async () => {
+    it("keeps the conversation when its resume plan fails and shows the failure", async () => {
       const { paneId, session, launched } = await restored();
       const d = await open({ resumePlanFails: "the plugin cannot open it" });
-      await host().until("up, fresh", () => d.launches(paneId).length === launched + 1 && d.slot(paneId) === "live", 15_000);
-      expect(lastArgs(d, paneId)).not.toContain("--resume");
-      expect(d.stub.plans.map((plan) => plan.hook)).toEqual(["resume", "spawn"]);
-      // Nobody asked for this wake: nothing is said on the card, and the
-      // plan's failure does not stand in for the terminal.
-      expect(view(d).wakeFailed).toEqual({});
+      await d.resumeParked(paneId);
+      await host().until("the failed attempt is parked", () => view(d).wakeFailed[paneId] !== undefined && d.decided() && d.cause(paneId) === "parked", 15_000);
+      expect(d.stub.plans.map((plan) => plan.hook)).toEqual(["resume"]);
+      expect(d.launches(paneId)).toHaveLength(launched);
+      expect(d.pane(paneId).session?.id).toBe(session);
       expect(view(d).planFailed[paneId]).toBeUndefined();
-      await host().until("a new conversation bound", () => d.pane(paneId).session !== undefined && d.pane(paneId).session?.id !== session);
     });
 
-    it("re-stamps a plan already being built as a restore when the ask lands mid-build — the hook runs once", async () => {
+    it("joins a second resume while the plan is being built and runs the hook once", async () => {
       const { paneId, launched } = await restored();
       const building = host().hold({ request: "bridge_pane_dir" });
       const d = await open();
+      await d.resumeParked(paneId);
       await building.caught;
       expect(await d.runtime.orchestrator.resume(d.workspace().id, paneId)).toEqual({ kind: "resuming" });
       building.release();
@@ -104,6 +103,7 @@ describe("wakes and the requests that overtake them, on the host", () => {
       const { paneId, launched } = await restored();
       const probing = host().hold({ request: "worktree_probe" });
       const d = await open();
+      await d.resumeParked(paneId);
       await probing.caught;
       expect(await d.runtime.orchestrator.suspend(d.workspace().id, paneId)).toEqual({ kind: "suspending" });
       await host().until("suspended", () => d.pane(paneId).idle?.reason === "suspended");
@@ -123,6 +123,7 @@ describe("wakes and the requests that overtake them, on the host", () => {
       const { paneId } = await restored({ kind: "existing", cwd: folder });
       const probing = host().hold({ request: "worktree_probe" });
       const d = await open();
+      await d.resumeParked(paneId);
       await probing.caught;
       // The folder goes while the probe is on its way, and the person stops
       // the agent: the probe finds nothing there.
@@ -169,6 +170,7 @@ describe("wakes and the requests that overtake them, on the host", () => {
       const { two, paneId, launched } = await offScreen(d);
       await d.runtime.orchestrator.resume(two.id, paneId);
       await host().until("up off screen", () => d.launches(paneId).length === launched + 1 && d.slot(paneId) === "live", 15_000);
+      await d.restartReady(paneId);
       expect((await d.runtime.orchestrator.restart(two.id, paneId, "fresh")).kind).toBe("accepted");
       await host().until("restarted off screen", () => d.launches(paneId).length === launched + 2 && d.slot(paneId) === "live", 15_000);
       expect(lastArgs(d, paneId)).not.toContain("--resume");
@@ -220,13 +222,10 @@ describe("wakes and the requests that overtake them, on the host", () => {
         (onDisk, { one, session }) => onDisk.includes(session) && onDisk.includes(`"activeId":"${one.id}"`),
       );
       const d = await open();
-      const before = d.launches(paneId).length;
-      await host().until("the machine holds it for its workspace", () => d.decided() && d.cause(paneId) === "inactive", 15_000);
-      // Waking a whole background workspace at launch is what the economy
-      // exists to prevent.
-      expect(d.launches(paneId)).toHaveLength(before);
+      await host().until("parked in the background", () => d.decided() && d.cause(paneId) === "parked", 15_000);
+      expect(d.launches(paneId)).toHaveLength(1);
       expect(resumePlans(d)).toEqual([]);
-      expect(d.pane(paneId).idle).toEqual({ reason: "waking", origin: "restore" });
+      expect(d.pane(paneId).idle).toEqual({ reason: "parked" });
     });
   });
 
@@ -239,17 +238,15 @@ describe("wakes and the requests that overtake them, on the host", () => {
         await host().until("suspended", () => d.phase(pane) === "suspended" && d.settled() && d.slot(pane) === "none", 15_000);
         return { paneId: pane, session };
       },
-      (onDisk, { session }) => onDisk.includes(session) && onDisk.includes('"reason":"suspended"'),
-      // The agent's plugin is gone by the next launch: its panes name an
-      // agent nothing provides.
-      () => writeFileSync(join(host().home, "deck.json"), deckOnDisk(host()).split('"agentType":"stub"').join('"agentType":"retired-cli"')),
+      (onDisk, { session }) => onDisk.includes(session),
+      (made) => retireOnDisk(host(), made.paneId),
     );
     const d = await open();
     const before = d.pane(paneId).idle;
-    expect(before).toMatchObject({ reason: "suspended" });
+    expect(before).toEqual({ reason: "parked" });
     // The machine knows its catalog, and so that nothing provides the agent.
     await host().until("the machine has the catalog", () => d.runtime.orchestrator.startFacts.current().catalogReady && d.factsTaken() && d.settled(), 15_000);
-    expect(view(d).wakeRefused.has(paneId)).toBe(true);
+    expect(view(d).paneActions[paneId]?.canWake).toBe(false);
     expect(await d.runtime.orchestrator.resume(d.workspace().id, paneId)).toEqual({ kind: "refused", refusal: { kind: "agentUnavailable" } });
     expect(d.pane(paneId).idle).toEqual(before);
   });

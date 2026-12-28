@@ -20,8 +20,8 @@ const terminal = {
 function setup() {
   const tracker = createAgentStatusTracker();
   tracker.registerNormalizer("codex", normalizeCodexStatus);
-  const hook = (name: string, at: number) => tracker.report("pane", {
-    agent: "codex", event: { hook_event_name: name },
+  const hook = (name: string, at: number, turn_id = "turn-1") => tracker.report("pane", {
+    agent: "codex", event: { hook_event_name: name, turn_id },
   }, at);
   const tail = () => {
     const watch = codexRecords.watches.find((candidate) => watchMatches(candidate, terminal));
@@ -38,15 +38,24 @@ describe("Codex terminal failures through the status lane", () => {
     hook("UserPromptSubmit", failedAt - 1000);
     tail();
     const failed = present(tracker.getSnapshot().panes.get("pane"), "the Codex pane");
-    // The shared word: codex's usage limit normalizes to rate_limit, so no
-    // label of codex's own is needed for it.
-    expect(activityBadge(failed, undefined)).toMatchObject({ tone: "failed", label: "Rate limited" });
+    expect(failed).toMatchObject({ error: "rate_limit", providerCode: "usage_limit_exceeded" });
+    expect(activityBadge(failed, undefined)).toMatchObject({ tone: "failed", label: "Usage limit reached" });
     expect(failed).toMatchObject({ at: failedAt, detail: "You've hit your usage limit." });
     hook("PostToolUse", failedAt + 2100);
     hook("Stop", failedAt + 2200);
     expect(tracker.getSnapshot().panes.get("pane")).toBe(failed);
     hook("UserPromptSubmit", failedAt + 3000);
     expect(tracker.getSnapshot().panes.get("pane")?.state).toBe("working");
+  });
+
+  it("rejects a different turn even with a newer source timestamp", () => {
+    const { tracker, hook, tail } = setup();
+    hook("UserPromptSubmit", failedAt - 3000);
+    hook("UserPromptSubmit", failedAt - 2000, "turn-2");
+    hook("PermissionRequest", failedAt - 1000, "turn-2");
+    const before = tracker.getSnapshot();
+    tail();
+    expect(tracker.getSnapshot()).toBe(before);
   });
 
   it("does not fail a newer turn when the rollout arrives late", () => {

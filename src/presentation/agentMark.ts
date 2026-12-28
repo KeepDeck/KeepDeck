@@ -10,7 +10,7 @@
  * running until somebody acts. One agent up is enough for a team to be up,
  * so a team reads as stopped only when none of its agents runs.
  */
-import type { AgentReach } from "../domain/deck";
+import { isAgentDown, type AgentLifecycle } from "../domain/deck";
 import { foldFrame, type PaneActivity } from "../domain/status";
 
 export type AgentMark = "failed" | "waiting" | "working" | "done" | "idle" | "starting" | "stopped";
@@ -22,11 +22,11 @@ export type MarkOf = (paneId: string) => AgentMark;
  * that is down is stopped whatever it said last. A pane the machine does not
  * show yet is starting, as the machine says of one it knows too little of:
  * up and free is said only of an agent known to run. */
-export function agentMark(reach: AgentReach | null, activity: Pick<PaneActivity, "state"> | undefined): AgentMark {
-  if (reach?.kind === "down") return "stopped";
+export function agentMark(reach: AgentLifecycle | null, activity: Pick<PaneActivity, "state"> | undefined): AgentMark {
+  if (isAgentDown(reach)) return "stopped";
+  if (reach?.kind !== "running") return "starting";
   const frame = foldFrame([activity?.state]);
-  if (frame !== "none") return frame;
-  return reach?.kind === "running" ? "idle" : "starting";
+  return frame === "none" ? "idle" : frame;
 }
 
 /** The mark of several together: the loudest thing any of them does, else

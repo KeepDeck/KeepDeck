@@ -132,8 +132,8 @@ function buildDeckActions(store: DeckStore) {
       dispatch({ type: "closeAgent", wsId, paneId, at: nowIso(), ...sealTitle(wsId, paneId) }),
     closeWorkspace: (id: string) =>
       dispatch({ type: "closeWorkspace", id, at: nowIso() }),
-    archiveWorkspace: (id: string, panes: readonly string[]) =>
-      dispatch({ type: "archiveWorkspace", id, at: nowIso(), panes }),
+    archiveWorkspace: (id: string, panes: readonly string[], park: readonly string[] = []) =>
+      dispatch({ type: "archiveWorkspace", id, at: nowIso(), panes, park }),
     settleArchive: (id: string, warnings: ArchiveWarnings) =>
       dispatch({ type: "settleArchive", id, warnings }),
     restoreWorkspace: (id: string) => dispatch({ type: "restoreWorkspace", id }),
@@ -183,8 +183,8 @@ function buildDeckActions(store: DeckStore) {
       dispatch({ type: "requestPanesWake", wsId, paneIds }),
     failPaneWake: (wsId: string, paneId: string) =>
       dispatch({ type: "failPaneWake", wsId, paneId }),
-    parkPane: (wsId: string, paneId: string) =>
-      dispatch({ type: "parkPane", wsId, paneId }),
+    parkPane: (wsId: string, paneId: string, reason: "stop" | "restore") =>
+      dispatch({ type: "parkPane", wsId, paneId, reason }),
     resetPaneSession: (wsId: string, paneId: string) =>
       dispatch({ type: "resetPaneSession", wsId, paneId }),
     setPaneSession: (

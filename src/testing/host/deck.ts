@@ -286,6 +286,11 @@ export interface Deck {
   /** Wait for the pane to be up, its process live and its conversation
    * bound, and for the machine to be `settled`; its conversation. */
   upAndBound(paneId: string): Promise<string>;
+  /** Wait until the machine offers Restart for the current live conversation. */
+  restartReady(paneId: string): Promise<void>;
+  /** Wait until the machine sees a restored pane parked and ask it to
+   * resume. The scenario observes how the attempt ends. */
+  resumeParked(paneId: string): Promise<void>;
   /** A workspace at the test's work folder with one stub agent in it, up
    * and bound to its conversation. */
   agentUp(): Promise<{ ws: WorkspaceRef; paneId: string; session: string }>;
@@ -314,10 +319,6 @@ export interface Deck {
    * the call — the page's own gate, opened by the machine's snapshot — and
    * the machine's snapshot the page heard last, on its own channel. */
   arrangement(): Promise<Arrangement>;
-  /** A stub agent run outside the deck, holding `sessionId` as a CLI's own
-   * interactive run would — in its registry while it runs; ended by the
-   * answer. */
-  runOutside(sessionId: string): Promise<() => void>;
   /** A session registry of the page's own kind, built afresh over the app's
    * sessions machine — for a test of the registry itself, apart from the
    * deck's panes. */
@@ -576,6 +577,8 @@ export type Lay = "rects" | "tiles";
  * panes' terminals are laid out in rects, unless `lay` says otherwise. */
 export interface DeckStart {
   plugins?: import("../../plugins/host/host").PluginInstall[];
+  /** A scenario holding the settled window event can ask for a start first. */
+  waitForWindow?: boolean;
   waitForOpen?: boolean;
   waitForPlugins?: boolean;
   stage?: StageArea;
@@ -591,12 +594,12 @@ let mcpCalls = 0;
 /** Start the page's runtime on `host`, and wait for its shell to stand in the
  * settled window's view, the stage measured in it, the machine to open, the
  * stub plugin to be active and the task boards to be on or off — its stub
- * agent told `told` from the first plan on (a launch's boot resumes are
- * planned before this answers), its panes' terminals laid out as `lay` says. */
+ * agent told `told` from the first plan on and its panes' terminals laid
+ * out as `lay` says. */
 export async function startDeck(
   host: Host,
   told: Partial<StubAgentControl> = {},
-  { plugins = [], waitForOpen = true, waitForPlugins = true, stage, measured = true, lay = "rects" }: DeckStart = {},
+  { plugins = [], waitForWindow = true, waitForOpen = true, waitForPlugins = true, stage, measured = true, lay = "rects" }: DeckStart = {},
 ): Promise<Deck> {
   vi.resetModules();
   const { createAppRuntime } = await import("../../app/runtime");
@@ -806,14 +809,16 @@ export async function startDeck(
   // The page's own word: the window it heard is settled, the shell stands in
   // that window's view, and the stage is measured there — if the harness
   // measures it.
-  await host.until(
-    "the shell stands in the settled window's view, the stage measured in it",
-    () => {
-      const phase = windowPhase;
-      return phase?.settled === true && runtime.windowPhase.inView() === phase.n && (!measured || runtime.stageMeasure.current()?.n === phase.n);
-    },
-    15_000,
-  );
+  if (waitForWindow) {
+    await host.until(
+      "the shell stands in the settled window's view, the stage measured in it",
+      () => {
+        const phase = windowPhase;
+        return phase?.settled === true && runtime.windowPhase.inView() === phase.n && (!measured || runtime.stageMeasure.current()?.n === phase.n);
+      },
+      15_000,
+    );
+  }
   if (waitForOpen) await host.until("the machine opened its barrier", () => heardOpen(host), 15_000);
   // A page is up once its plugins are: a plan asked before the stub's
   // activation finds no agent to build it.
@@ -936,6 +941,11 @@ export async function startDeck(
   }
   /** The number of the newest set of facts the page made of its panes. */
   const newestFacts = (): number => runtime.orchestrator.startFacts.current().seq;
+  function startCause(paneId: string): string | null {
+    const { panes } = startsIn(lastSnapshot(host));
+    const start = isJsonRecord(panes) ? panes[paneId] : null;
+    return isJsonRecord(start) && typeof start.cause === "string" ? start.cause : null;
+  }
   /** Read from one snapshot: two could each say half of it. */
   function decided(): boolean {
     const snapshot = lastSnapshot(host);
@@ -996,11 +1006,7 @@ export async function startDeck(
       if (newestFacts() === before) throw new Error(`renaming ${team.id} made no new facts`);
       await host.until("the machine decided on the deck moved", decided, 15_000);
     },
-    cause(paneId) {
-      const { panes } = startsIn(lastSnapshot(host));
-      const start = isJsonRecord(panes) ? panes[paneId] : null;
-      return isJsonRecord(start) && typeof start.cause === "string" ? start.cause : null;
-    },
+    cause: startCause,
     over(mark) {
       const snapshot = lastSnapshot(host);
       const operations = snapshot ? Reflect.get(snapshot, "operations") : null;
@@ -1056,6 +1062,21 @@ export async function startDeck(
         return isIntent(intent) ? [intent] : [];
       }),
     upAndBound,
+    async restartReady(paneId) {
+      await host.until(`Restart is offered for ${paneId}`, () => {
+        const target = runtime.orchestrator.getView().paneActions[paneId]?.restart;
+        return target?.slot.kind === "live" && target.conversation?.session === pane(paneId).session?.id;
+      }, 15_000);
+    },
+    async resumeParked(paneId) {
+      // Parked can arrive while a recovered worktree still holds the pane.
+      await host.until(`${paneId} accepts Resume`, () =>
+        decided() && startCause(paneId) === "parked" && runtime.orchestrator.getView().paneActions[paneId]?.canWake === true, 15_000);
+      const ws = runtime.deckStore.getSnapshot().workspaces.find((candidate) => candidate.panes.some((p) => p.id === paneId));
+      if (!ws) throw new Error(`no pane ${paneId} on the deck`);
+      const result = await runtime.orchestrator.resume(ws.id, paneId);
+      if (result.kind !== "resuming") throw new Error(`cannot resume ${paneId}: ${JSON.stringify(result)}`);
+    },
     async agentUp() {
       const ws = await workspaceUp();
       const paneId = await addAgent({ role: "lead" });
@@ -1076,15 +1097,6 @@ export async function startDeck(
       const closed = await runtime.orchestrator.close({ kind: "agent", workspace: { id: ws.id, instance: ws.instance }, paneId, consent });
       if (closed.kind !== "accepted") throw new Error(`${paneId} was not closed: ${JSON.stringify(closed)}`);
       await host.until(`${paneId} has left the deck`, () => !runtime.deckStore.getSnapshot().workspaces.some(holds), 15_000);
-    },
-    async runOutside(sessionId) {
-      const child = spawn(process.execPath, [inject("stubAgent"), "--resume", sessionId], {
-        env: { ...process.env, KEEPDECK_STUB_LIVE: stub.liveDir },
-        stdio: ["pipe", "ignore", "ignore"],
-      });
-      outside.push(child);
-      await host.until(`${sessionId} runs outside`, () => existsSync(join(stub.liveDir, sessionId)));
-      return () => child.kill("SIGKILL");
     },
     sessionRegistry: () => sessions.createPtyManager(openSession),
     async leaseLaunch() {

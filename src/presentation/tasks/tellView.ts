@@ -3,7 +3,7 @@
  * number typed into their agent's input line, for the person to write the
  * rest and send it. The board tells nobody by itself.
  */
-import type { AgentReach } from "../../domain/deck";
+import { tellInputBlock, type AgentLifecycle } from "../../domain/deck";
 import type { PaneActivity } from "../../domain/status";
 import { AGENT_DOWN_WORDS } from "../agentDownWords";
 
@@ -24,17 +24,22 @@ export const tellText = (taskId: string) => `${taskId} `;
  * could take a digit of the number for the choice. `held` while the app asks
  * something over Tasks, which then cannot close.
  */
-export function tellView(runner: string | null, reach: AgentReach | null, activity: PaneActivity | undefined, held: boolean): TellView {
+export function tellView(runner: string | null, reach: AgentLifecycle | null, activity: PaneActivity | undefined, held: boolean): TellView {
   const label = `Tell ${runner ?? "the lead"}`;
   const refusal = tellRefusal(runner, reach, activity, held);
   return { label, tip: refusal ?? `Put this task's number in ${runner}'s input line`, refused: refusal !== null };
 }
 
-function tellRefusal(runner: string | null, reach: AgentReach | null, activity: PaneActivity | undefined, held: boolean): string | null {
+function tellRefusal(runner: string | null, reach: AgentLifecycle | null, activity: PaneActivity | undefined, held: boolean): string | null {
   if (runner === null) return "Nobody on the team runs its board";
   if (held) return "Answer what the app asks first";
-  if (reach === null) return `${runner}'s agent is not running`;
-  if (reach.kind === "down") return `${runner} ${AGENT_DOWN_WORDS[reach.why]}`;
-  if (activity?.state === "waiting") return `${runner} waits for your answer — give it in its pane first`;
-  return null;
+  const block = tellInputBlock(reach, activity?.state === "waiting");
+  switch (block) {
+    case null: return null;
+    case "unknown": return `${runner}'s agent is not running`;
+    case "starting": return `${runner} is starting`;
+    case "restarting": return `${runner} is restarting`;
+    case "waiting": return `${runner} waits for your answer — give it in its pane first`;
+    default: return `${runner} ${AGENT_DOWN_WORDS[block]}`;
+  }
 }

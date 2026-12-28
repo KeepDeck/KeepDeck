@@ -42,7 +42,8 @@ describe("suspendResultText", () => {
     expect(suspendResultText({ kind: "suspending" }, "Claude 1")).toBeNull();
     expect(suspendResultText({ kind: "blocked", why: "remote" }, "Claude 1")).toBe(suspendRefusalText("remote", "Claude 1"));
     const refused = { kind: "refused", refusal: { kind: "targetLeaving" } } as const;
-    expect(suspendResultText(refused, "Claude 1")).toBe(intentOutcomeText(refused));
+    expect(suspendResultText(refused, "Claude 1")).toBe(`Claude 1 — ${intentOutcomeText(refused)}`);
+    expect(suspendResultText({ kind: "refused", refusal: { kind: "busy" } }, "Codex 2")).toMatch(/^Codex 2 — /);
   });
 });
 

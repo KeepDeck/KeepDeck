@@ -5,15 +5,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Seat } from "../../ipc/generated/roles/Seat";
 import { AppRuntimeProvider } from "../../app/runtimeContext";
 import { createAgentStatusTracker } from "../../app/testing";
-import type { AgentReach } from "../../domain/deck";
+import type { AgentLifecycle } from "../../domain/deck";
 import { HandOverWords, TellButton } from "./TellButton";
 
 /** Whoever the catalog says runs the board; undefined before it answers. */
 const catalog = vi.hoisted(() => ({ runner: undefined as Seat | null | undefined }));
 vi.mock("../../app/useRosterAnswers", () => ({ useBoardRunner: () => catalog.runner }));
 /** How the machine says their agent stands. */
-const machine = vi.hoisted(() => ({ reach: null as AgentReach | null }));
-vi.mock("../../app/useAgentReach", () => ({ useAgentReach: () => machine.reach }));
+const machine = vi.hoisted(() => ({ reach: null as AgentLifecycle | null }));
+vi.mock("../../app/useAgentLifecycle", () => ({ useAgentLifecycle: () => machine.reach }));
 
 describe("HandOverWords", () => {
   it("wait for who runs the board when the task was made for somebody, who may be them", () => {
@@ -71,7 +71,7 @@ describe("TellButton", () => {
     render();
     act(() => button()?.click());
     expect(onTell).toHaveBeenCalledExactlyOnceWith("lead", "pane-1");
-    machine.reach = { kind: "down", why: "exited" };
+    machine.reach = { kind: "exited" };
     render();
     expect(button()?.disabled).toBe(true);
   });

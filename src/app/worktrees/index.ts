@@ -13,6 +13,8 @@
  * explicit prevents an infrastructure/feature dependency from looking like a
  * harmless convenience import.
  */
+import type { CommandId } from "../../ipc/generated/lifecycle/CommandId";
+import type { PermitId } from "../../ipc/generated/lifecycle/PermitId";
 import type { CwdArm, WorkspaceRef } from "@keepdeck/plugin-api";
 import type { Workspace } from "../../domain/deck";
 
@@ -77,7 +79,7 @@ export interface CwdArmReport {
 /** Planting what an agent's plugin declares in a pane's cwd (`arm.plan`). */
 export interface CwdArming {
   /** One plugin's complete set for one cwd; never throws. */
-  armCwd(request: CwdArmRequest): Promise<CwdArmReport>;
+  armCwd(request: CwdArmRequest, permit: PermitId, command: CommandId): Promise<CwdArmReport>;
 }
 
 /** The skills feature's part, as the composition root builds it. */

@@ -34,8 +34,6 @@ export function GeneralSection() {
   const suspendedAgentPlacement =
     settings?.suspendedAgentPlacement ??
     DEFAULT_SETTINGS.suspendedAgentPlacement;
-  const parkAgentsOnLaunch =
-    settings?.parkAgentsOnLaunch ?? DEFAULT_SETTINGS.parkAgentsOnLaunch;
 
   return (
     <>
@@ -64,25 +62,6 @@ export function GeneralSection() {
       />
       <span className="settings__hint">
         {SUSPENDED_OPTIONS[suspendedAgentPlacement].hint}
-      </span>
-
-      <span className="form__label">On launch</span>
-      {/* The words the pane's own card will use for what this produces.
-          "Suspended" is reserved for a pane the USER stopped, which carries
-          a timestamp this one has no equivalent of. */}
-      <Segmented
-        ariaLabel="On launch"
-        options={[
-          { value: false, label: "Running" },
-          { value: true, label: "Stopped" },
-        ]}
-        value={parkAgentsOnLaunch}
-        onChange={(parked) => updateSettings({ parkAgentsOnLaunch: parked })}
-      />
-      <span className="settings__hint">
-        {parkAgentsOnLaunch
-          ? "Restored agents wait, stopped — resume each one from its pane"
-          : "Restored agents resume their sessions right away"}
       </span>
 
       <ArtifactsRows />

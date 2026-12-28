@@ -6,6 +6,7 @@ import {
   frameTeammateMail,
   isJsonRecord,
   turnFailedEvent,
+  unmatchedFailure,
   type AgentPermissionMode,
   type AgentStatus,
   type AgentStatusEvent,
@@ -217,7 +218,7 @@ type Program = { phase: "working" | "blocked" | "settled"; at: number; confirmed
  * from the turn ids the Mod pairs inside Claude. */
 class TurnFacts {
   constructor(
-    readonly promptId?: string,
+    readonly promptId?: string | null,
     readonly boundary?: Boundary,
     readonly goal?: GoalCheck,
     readonly program?: Program,
@@ -235,7 +236,8 @@ export const claudeProgram: NonNullable<AgentStatus["program"]> = {
     const active = program && program.phase !== "settled";
     const update = (phase: Program["phase"] | undefined, ...events: AgentStatusEvent[]) => {
       const ended = phase === "settled";
-      const state = new TurnFacts(before?.promptId, ended ? undefined : before?.boundary,
+      const fresh = program?.phase === "settled" && (phase === "working" || phase === "blocked");
+      const state = new TurnFacts(fresh ? undefined : before?.promptId, ended ? undefined : before?.boundary,
         ended ? undefined : before?.goal, phase && { phase, at });
       return { kind: "status-reduction" as const, state, events };
     };
@@ -316,13 +318,28 @@ export const normalizeClaudeStatus: StatusNormalizer = (payload, at, context) =>
   } else {
     const event = decoded.event;
     const name = event.hook_event_name;
-    if (name === "UserPromptSubmit") promptId = asNonEmptyString(event.prompt_id) ?? undefined;
-    if (event.agent_id && (name === "Stop" || name === "Interrupt" || name === "StopFailure")) return null;
-    // Interrupt is asynchronous and can arrive after the next submission.
-    if (name === "Interrupt") {
-      const id = asNonEmptyString(event.prompt_id);
-      if (id && promptId && id !== promptId) return null;
+    const session = asNonEmptyString(event.session_id);
+    const id = asNonEmptyString(event.prompt_id);
+    const foreign = context?.conversation && session && session !== context.conversation;
+    if (name === "StopFailure") {
+      if (event.agent_id) return null;
+      if ((id && id !== promptId) || (context?.conversation !== undefined &&
+        (!session || session !== context.conversation || promptId === undefined ||
+          (promptId !== null && id !== promptId) || decoded.reduced))) {
+        return unmatchedFailure(before);
+      }
     }
+    if (foreign) return null;
+    if (name === "UserPromptSubmit") {
+      if (event.agent_id) return null;
+      // A settled root still refers to the previous prompt. Its next
+      // working report can arrive on either side of this submission.
+      if (program?.phase === "settled") program = undefined;
+      // Null records an unnumbered main prompt. Undefined means none seen.
+      promptId = context?.conversation === undefined ? id ?? undefined
+        : session && session === context.conversation ? id ?? null : undefined;
+    }
+    if ((name === "Stop" || name === "Interrupt") && (event.agent_id || (id && promptId && id !== promptId))) return null;
     fact = hookFact(event, at);
   }
 

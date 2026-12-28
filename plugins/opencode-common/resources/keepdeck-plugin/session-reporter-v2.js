@@ -43,7 +43,7 @@ import {
 /** @typedef {{ content?: unknown, output?: unknown }} ToolResult */
 /** @typedef {{ id?: string, requestID?: string, sessionID?: string, parentID?: string, assistantMessageID?: string, started?: number, model?: Model, tokens?: Tokens, cost?: number, prompt?: { text?: string }, metadata?: Record<string, unknown>, status?: string, result?: ToolResult }} EventData */
 /** @typedef {import("./pane-report.js").Step} Step */
-/** @typedef {{ type?: string, created?: number, data?: EventData }} BusEvent */
+/** @typedef {{ type?: string, created?: number, data?: EventData, durable?: { aggregateID?: string, seq?: number } }} BusEvent */
 /** @typedef {{ type?: string, model?: Model, time?: { created?: number, completed?: number } }} Message */
 /** @typedef {{ model: { list: () => Promise<{ data?: Array<{ providerID: string, id: string, limit?: { context?: number } }> }> }, session: { get: (query: { sessionID: string }) => Promise<{ agent?: unknown, model?: unknown } | undefined>, message?: { get: (query: { sessionID: string, messageID: string }) => Promise<unknown> }, create: (query: Record<string, unknown>) => Promise<{ id?: string } | undefined>, synthetic: (input: { sessionID: string, text: string, resume: boolean }) => Promise<unknown>, prompt: (input: { sessionID: string, text: string, metadata: Record<string, unknown> }) => Promise<unknown>, hook: (name: string, handler: (event: EventData) => Promise<void>) => Promise<unknown> }, tool: { hook: (name: string, handler: (event: EventData) => Promise<void>) => Promise<unknown> } }} Context */
 
@@ -135,6 +135,10 @@ export async function startReporterV2({ context, bridge, pane }) {
    * tui/src/routes/session/index.tsx:309-319 at v2.5.1).
    * @type {Map<string, EventData>} */
   const requiredAsks = new Map();
+  /** Execution positions in each session's own log. A tab can keep running
+   * while another is shown, and a child has its own asks and sequence.
+   * @type {Map<string, { seq: number, openStart: boolean }>} */
+  const lastExecution = new Map();
   /** Whether the deck was told the pane waits on one of them. */
   let waitTold = false;
 
@@ -178,6 +182,27 @@ export async function startReporterV2({ context, bridge, pane }) {
       gone = { sessionID: ask.sessionID, requestID: request };
     }
     if (gone) tellWait(gone);
+  };
+
+  /** Reject replays before touching asks or publishing. Two ordered starts
+   * mean the first turn ended even if its ending has yet to arrive.
+   * @param {string} sessionID @param {boolean} started @param {BusEvent["durable"]} durable */
+  const acceptExecution = (sessionID, started, durable) => {
+    const previous = lastExecution.get(sessionID);
+    const seq = durable?.seq;
+    if (
+      typeof sessionID === "string" && durable?.aggregateID === sessionID &&
+      typeof seq === "number" && Number.isSafeInteger(seq) && seq >= 0
+    ) {
+      if (previous && seq <= previous.seq) return false;
+      if (started && previous?.openStart) turnEnded(sessionID);
+      lastExecution.set(sessionID, { seq, openStart: started });
+    } else if (previous) {
+      // Keep the known position, but we can no longer prove which turn is open.
+      previous.openStart = false;
+    }
+    if (!started) turnEnded(sessionID);
+    return true;
   };
 
   /** Whose turn event this is — the only question answered on this side. */
@@ -281,8 +306,8 @@ export async function startReporterV2({ context, bridge, pane }) {
       approvalHeard(type, data);
       return;
     }
-    if (type.startsWith("session.execution.") && type !== "session.execution.started" && data.sessionID) {
-      turnEnded(data.sessionID);
+    if (type.startsWith("session.execution.") && data.sessionID) {
+      if (!acceptExecution(data.sessionID, type === "session.execution.started", event.durable)) return;
     }
 
     if (belongsHere(type, data)) {

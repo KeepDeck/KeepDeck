@@ -12,9 +12,8 @@ export interface ReportContext {
   /** The process that sent it, as the bridge named it; absent when none. */
   reporter: string | undefined;
   terminalId?: number;
-  /** Whether the pane's process is still up, asked again by the lane's own
-   * rule — what a lane that waits before it lands asks once it is done
-   * waiting. Always true on a lane that requires no process. */
+  /** Whether this report is still admitted after the lane waited for a reply.
+   * Reporting rights can be revoked while the process is still up. */
   stillUp(): boolean;
 }
 
@@ -81,7 +80,8 @@ export function createVerifiedPaneReports(
       // The process comes as the bridge's door checked it: a reporter that
       // named none is unnamed here too, and the pane's pin then decides
       // nothing rather than refusing everything.
-      if (!attribution.admitsReport(paneId, reportedAgent, reporter, terminalId)) {
+      const admitted = () => attribution.admitsReport(paneId, reportedAgent, reporter, terminalId);
+      if (!admitted()) {
         log.warn(
           "web:bridge",
           `${label} for ${paneId} from ${reportedAgent ?? "an unnamed agent"} — ignored`,
@@ -99,7 +99,7 @@ export function createVerifiedPaneReports(
       apply(paneId, payload, {
         reporter,
         terminalId,
-        stillUp: () => processOf === undefined || isUp(processOf(paneId)),
+        stillUp: () => !disposed && (processOf === undefined || isUp(processOf(paneId))) && admitted(),
       });
     })
     .then((unsubscribe) => {

@@ -35,6 +35,7 @@
  */
 import {
   hiddenBy,
+  listsPane,
   membersOf,
   resolveFocus,
   stagePanes,
@@ -47,7 +48,7 @@ import {
 /** Whether its grid's spotlight names `paneId`: one per team, so the
  * maximize of the grid it stands on. */
 function spotlit(view: PaneVisibilityView | undefined, paneId: string): boolean {
-  return view?.focus?.includes(paneId) ?? false;
+  return listsPane(view?.focus, paneId);
 }
 
 /** Whether `paneId` is on loan to its grid's maximize: hidden by a reason

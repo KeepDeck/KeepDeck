@@ -2,6 +2,7 @@
 //! destructive operation carries, and what each teardown does.
 
 use crate::domain::command::Why;
+use crate::domain::machine::start::RestartTarget;
 use crate::domain::dir::Dir;
 use crate::domain::ids::{AttemptId, CommandId, OpId, PaneId, PermitId, TeamId, WorkspaceId};
 use serde::{Deserialize, Serialize};
@@ -14,6 +15,12 @@ use ts_rs::TS;
 #[ts(export, export_to = "lifecycle/", type = "unknown")]
 pub struct Draft(pub serde_json::Value);
 
+/// Observation for a single role change. Never used as the pane's lifecycle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "lifecycle/")]
+pub enum SeatActivity { Started, Ready, Working, Waiting, Done, Failed }
+
 /// A role change is authorized by the catalog before stopping and checked
 /// again at the deck write. Only the exact process seen idle may be stopped.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -25,6 +32,7 @@ pub struct Assignment {
     pub from_role_id: Option<String>,
     pub role: String,
     pub terminal: Option<keepdeck_lifecycle_api::SessionId>,
+    pub activity: Option<SeatActivity>,
 }
 
 /// A new worktree's folder and branch.
@@ -69,8 +77,7 @@ pub enum Continuation {
 }
 
 /// How a restarted pane comes back: on the conversation it holds, or fresh,
-/// its conversation let go. A restart an older page asked names none, and
-/// keeps the conversation: resumed when the pane holds one, else fresh.
+/// its conversation let go. A fresh start must be explicit.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "lifecycle/")]
@@ -140,7 +147,7 @@ pub enum WakeFrom {
 #[ts(export, export_to = "lifecycle/")]
 pub enum StartIdle {
     Ready,
-    /// Held down by the launch policy, or put back after a wake that failed.
+    /// Stopped at launch or put back after a failed wake.
     Parked,
     Suspended { at: String },
     Waking { origin: WakeOrigin, from: Option<WakeFrom> },
@@ -179,6 +186,14 @@ pub struct Folder {
     pub repo: Dir,
     pub path: Dir,
     pub branch: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "lifecycle/")]
+pub enum TeamAction {
+    Suspend,
+    Resume,
 }
 
 /// What a door asks the lifecycle to do — the closed set; an operation the
@@ -244,7 +259,7 @@ pub enum Intent {
     Restart {
         workspace: WorkspaceId,
         pane: PaneId,
-        #[serde(default)]
+        target: RestartTarget,
         mode: RestartMode,
     },
     /// A checkout nobody holds goes. `discard`: the person agreed to lose its
@@ -256,12 +271,15 @@ pub enum Intent {
         #[serde(default)]
         discard: bool,
     },
+    Stop { workspace: WorkspaceId, instance: String, pane: PaneId },
     Suspend { workspace: WorkspaceId, pane: PaneId },
     Resume { workspace: WorkspaceId, pane: PaneId },
     /// The person asks a stopped pane back by name — a single one, or each
     /// of a team's: a suspended one is resumed, one parked or waiting is
     /// marked asked for, and either is owed a start.
     Wake { workspace: WorkspaceId, pane: PaneId },
+    /// A single decision for the members the caller saw, never later arrivals.
+    ControlTeam { workspace: WorkspaceId, instance: String, team: TeamId, action: TeamAction, named: Vec<PaneId> },
     /// The person asks again for the plan of the pane's attempt `run` whose
     /// build `failed_build` failed — the one its card showed. None from a
     /// page that named no build.
@@ -311,9 +329,11 @@ impl Intent {
             | Intent::Reassign { workspace, .. }
             | Intent::Restart { workspace, .. }
             | Intent::RemoveUnheld { workspace, .. }
+            | Intent::Stop { workspace, .. }
             | Intent::Suspend { workspace, .. }
             | Intent::Resume { workspace, .. }
             | Intent::Wake { workspace, .. }
+            | Intent::ControlTeam { workspace, .. }
             | Intent::RetryPlan { workspace, .. }
             | Intent::DismissOccupied { workspace, .. } => workspace,
         }
@@ -322,9 +342,11 @@ impl Intent {
     pub fn class(&self) -> Class {
         match self {
             Intent::Seat { .. } | Intent::Continue { .. } | Intent::Relocate { .. } => Class::Additive,
-            Intent::Suspend { .. }
+            Intent::Stop { .. }
+            | Intent::Suspend { .. }
             | Intent::Resume { .. }
             | Intent::Wake { .. }
+            | Intent::ControlTeam { .. }
             | Intent::RetryPlan { .. }
             | Intent::DismissOccupied { .. }
             | Intent::Describe { .. } => Class::Gated,
@@ -364,9 +386,11 @@ impl Intent {
             | Intent::Restore { .. }
             | Intent::Reassign { .. }
             | Intent::Restart { .. }
+            | Intent::Stop { .. }
             | Intent::Suspend { .. }
             | Intent::Resume { .. }
             | Intent::Wake { .. }
+            | Intent::ControlTeam { .. }
             | Intent::RetryPlan { .. }
             | Intent::DismissOccupied { .. } => false,
         }
@@ -402,6 +426,9 @@ pub enum Refusal {
     Archived,
     /// The pane is not down: there is nothing to bring back.
     AlreadyUp,
+    /// The pane cannot be suspended in its current state.
+    CannotSuspend,
+    CannotStop,
     /// No installed plugin provides its agent.
     AgentUnavailable,
     /// Its team's folder is not there: being made, or its making failed and
@@ -434,6 +461,15 @@ pub struct Minted {
     pub panes: Vec<PaneId>,
 }
 
+/// One verdict per distinct requested pane, in request order. No refusal
+/// means the operation was accepted, not that its process has finished.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "lifecycle/")]
+pub struct MemberDecision {
+    pub pane: PaneId,
+    pub refusal: Option<Refusal>,
+}
+
 /// The one answer each ask gets, once its work allows: an intent accepted —
 /// a journaled one only once its entry is on disk — a launch permit given, a
 /// launch admitted, or a refusal.
@@ -441,6 +477,7 @@ pub struct Minted {
 #[serde(tag = "kind", rename_all = "camelCase")]
 #[ts(export, export_to = "lifecycle/")]
 pub enum Answer {
+    Members { decisions: Vec<MemberDecision> },
     Accepted { op: OpId, minted: Minted },
     Leased { permit: PermitId },
     Admitted { attempt: AttemptId },
@@ -479,6 +516,7 @@ pub enum Rows {
     RemoveTeam,
     RemoveWorkspace,
     MarkArchived,
+    MarkStopped,
     MarkSuspended,
     /// The row stays as it is.
     Keep,
@@ -520,6 +558,7 @@ pub enum Teardown {
     CloseWorkspace,
     Archive,
     Restart,
+    Stop,
     Suspend,
 }
 
@@ -532,6 +571,7 @@ impl Teardown {
             Teardown::CloseWorkspace => strategy(Rows::RemoveWorkspace, true, Forget::Workspace, true),
             Teardown::Archive => strategy(Rows::MarkArchived, false, Forget::Nothing, true),
             Teardown::Restart => strategy(Rows::Keep, false, Forget::Nothing, false),
+            Teardown::Stop => strategy(Rows::MarkStopped, false, Forget::Nothing, false),
             Teardown::Suspend => strategy(Rows::MarkSuspended, false, Forget::Nothing, false),
         }
     }
@@ -598,19 +638,28 @@ mod tests {
 
         assert!(Intent::CloseAgent { workspace: ws(), pane: PaneId(1), consent: Consent::default() }.journaled());
         assert!(Intent::RemoveUnheld { workspace: ws(), path: Dir::new("/repo/wt"), tag: None, discard: false }.journaled());
-        assert!(!Intent::Restart { workspace: ws(), pane: PaneId(1), mode: RestartMode::Fresh }.journaled(), "a restart keeps no entry");
+        assert!(!Intent::Restart { workspace: ws(), pane: PaneId(1), target: restart_target(), mode: RestartMode::Fresh }.journaled(), "a restart keeps no entry");
         assert!(!Intent::Seat { workspace: ws(), team: team(), member: draft() }.journaled());
         assert!(!Intent::Wake { workspace: ws(), pane: PaneId(1) }.journaled(), "a wake keeps no entry");
         assert!(!Intent::RetryPlan { workspace: ws(), pane: PaneId(1), run: RunId(OpId(2)), failed_build: None }.journaled(), "nor a plan asked again");
         assert!(!Intent::DismissOccupied { workspace: ws(), pane: PaneId(1), run: RunId(OpId(2)) }.journaled(), "nor an offer closed");
     }
 
+    fn restart_target() -> RestartTarget {
+        RestartTarget { instance: "a".into(), run: RunId(OpId(1)), input: 1, slot: crate::domain::machine::start::Slot::Empty, conversation: None, can_resume: false }
+    }
+
     #[test]
-    fn a_restart_carries_how_the_pane_comes_back_and_an_older_pages_keeps_its_conversation() {
-        let fresh = json!({ "kind": "restart", "workspace": "ws-a1", "pane": "pane-1", "mode": "fresh" });
-        assert_eq!(serde_json::from_value::<Intent>(fresh).unwrap(), Intent::Restart { workspace: ws(), pane: PaneId(1), mode: RestartMode::Fresh });
-        let older = json!({ "kind": "restart", "workspace": "ws-a1", "pane": "pane-1" });
-        assert_eq!(serde_json::from_value::<Intent>(older).unwrap(), Intent::Restart { workspace: ws(), pane: PaneId(1), mode: RestartMode::Resume });
+    fn a_restart_requires_both_the_observed_target_and_an_explicit_mode() {
+        let target = restart_target();
+        let fresh = Intent::Restart { workspace: ws(), pane: PaneId(1), target, mode: RestartMode::Fresh };
+        let wire = serde_json::to_value(&fresh).unwrap();
+        assert_eq!(serde_json::from_value::<Intent>(wire.clone()).unwrap(), fresh);
+        for field in ["mode", "target"] {
+            let mut missing = wire.clone();
+            missing.as_object_mut().unwrap().remove(field);
+            assert!(serde_json::from_value::<Intent>(missing).is_err());
+        }
     }
 
     #[test]

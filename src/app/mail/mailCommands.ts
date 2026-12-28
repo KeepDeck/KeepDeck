@@ -14,7 +14,7 @@
  * address, the thing a `task` is weighed against, the only answer to "whose
  * inbox is this", and the team whose roles may be changed.
  */
-import { AGENT_DOWN_WORDS } from "../../presentation/agentDownWords";
+import { unreachableText } from "../../presentation/agentDownWords";
 import {
   type CommandArgs,
   type CommandRegistry,
@@ -24,8 +24,8 @@ import {
   findTeamInDeck,
   findWorkspaceOfPane,
   teamOfPane,
-  type AgentDown,
-  type AgentReach,
+  isAgentDown,
+  type AgentLifecycle,
   type Pane,
   type Workspace,
 } from "../../domain/deck";
@@ -74,7 +74,7 @@ export interface MailCommandDeps {
   reassign: DeckOwner["reassign"];
   /** Whether a pane's agent would read something sent to it now — the
    * orchestrator's answer, which owns that question. */
-  reachOf(paneId: string): AgentReach | null;
+  reachOf(paneId: string): AgentLifecycle | null;
   /** Whether the lifecycle has forgotten what a write is for — a close of
    * its pane, team or workspace under way. */
   forgotten(source: WriteSource): boolean;
@@ -257,7 +257,7 @@ export function registerMailCommands(
         // the suspended team nobody noticed (task-557). Refused, so the sender
         // knows now and decides what to do.
         const reach = deps.reachOf(toPaneId);
-        if (reach?.kind === "down") throw new Error(unreachableText(to, reach.why));
+        if (isAgentDown(reach)) throw new Error(unreachableText(to, reach.kind));
         // The lifecycle's fence: a pane it has forgotten — its close under
         // way — neither writes mail nor is written to; what it had goes
         // with the close's cleanup.
@@ -268,9 +268,9 @@ export function registerMailCommands(
         // door answered is gone, as one closing is.
         const recipientWs = findWorkspaceOfPane(deps.workspaces(), toPaneId);
         const recipient = recipientWs?.panes.find((candidate) => candidate.id === toPaneId);
-        if (!recipientWs || !recipient) throw new Error(unreachableText(to, "leaving"));
+        if (!recipientWs || !recipient) throw new Error(unreachableText(to, "closing"));
         if (deps.forgotten({ workspace: recipientWs.id, team: teamOf(recipientWs, recipient).id, pane: toPaneId })) {
-          throw new Error(unreachableText(to, "leaving"));
+          throw new Error(unreachableText(to, "closing"));
         }
         // The registry has refused a missing or wrong-typed body already.
         const body = args.body;
@@ -470,39 +470,4 @@ export function registerMailCommands(
   return () => {
     for (const dispose of disposers) dispose();
   };
-}
-
-/** Why a message to `to` was not sent: its agent is down, and what would
- * bring it back — each reason its own remedy, because asking the user to
- * "start" an agent no plugin provides sends them after the wrong thing.
- * Nothing is queued — the sender decides. */
-export function unreachableText(to: string, why: AgentDown): string {
-  const by = why === "suspended" || why === "suspending" ? " by the user" : "";
-  const remedy = ((): string => {
-    switch (why) {
-      case "suspended":
-        return "ask your user to resume it";
-      case "parked":
-        return "ask your user to start it";
-      case "provisioning-failed":
-        return "ask your user to retry it on the team's card";
-      case "agent-unavailable":
-        return "it cannot start until a plugin provides that agent";
-      case "worktree-missing":
-        return "ask your user to relocate it";
-      case "workspace-closed":
-        return "it starts when your user opens that workspace";
-      case "workspace-archived":
-        return "only your user can restore that workspace";
-      case "exited":
-        return "ask your user to restart it";
-      case "failed-to-start":
-        return "ask your user to retry it";
-      case "suspending":
-        return "ask your user to resume it once it has stopped";
-      case "leaving":
-        return "it is going away";
-    }
-  })();
-  return `not sent: ${to} ${AGENT_DOWN_WORDS[why]}${by}, so its agent is not running and would not read it — ${remedy}, or write to somebody else`;
 }

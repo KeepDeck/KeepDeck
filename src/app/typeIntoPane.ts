@@ -1,4 +1,4 @@
-import type { AgentReach } from "../domain/deck";
+import type { AgentLifecycle } from "../domain/deck";
 import { inputTerminal } from "../ipc/terminal";
 import { livePaneSession } from "./ptyManager";
 
@@ -13,13 +13,13 @@ export interface PaneText {
 }
 
 /** What became of it: the pane's terminal took it, or nothing was typed —
- * the machine is taking the pane down, or no terminal is there to take it. */
-export type PaneTook = "taken" | "leaving" | "noTerminal";
+ * a prompt or a transition blocks input, the machine is taking the pane down, or no terminal is there to take it. */
+export type PaneTook = "taken" | "blocked" | "leaving" | "noTerminal";
 
 /** Types into a pane as the deck; `reach` is what the machine says of its
  * agent now. */
-export async function typeIntoPane(paneId: string, reach: AgentReach | null, input: PaneText): Promise<PaneTook> {
-  if (reach?.kind === "down" && reach.why === "leaving") return "leaving";
+export async function typeIntoPane(paneId: string, reach: AgentLifecycle | null, input: PaneText): Promise<PaneTook> {
+  if (reach?.kind === "closing") return "leaving";
   const session = livePaneSession(paneId);
   return session !== null && (await inputTerminal(session, { ...input, by: "deck" })) === "taken" ? "taken" : "noTerminal";
 }

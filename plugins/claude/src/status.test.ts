@@ -122,6 +122,20 @@ describe("normalizeClaudeStatus", () => {
     ).toEqual({ kind: "resumed", at: 250 });
   });
 
+  it("only attributes a late failure to the matching main prompt and conversation", () => {
+    const start = normalizeClaudeStatus(wrap({
+      hook_event_name: "UserPromptSubmit", session_id: "main", prompt_id: "p2",
+    }), 100);
+    if (start?.kind !== "status-reduction") throw new Error("Missing prompt");
+    const fail = (extra: Record<string, unknown>) => normalizeClaudeStatus(wrap({
+      hook_event_name: "StopFailure", session_id: "main", prompt_id: "p2", error: "billing_error", ...extra,
+    }), 200, { state: start.state, conversation: "main" });
+    expect(fail({ prompt_id: "p1" })).toMatchObject({ events: [], diagnostic: "unmatched-failure" });
+    expect(fail({ session_id: "retired" })).toMatchObject({ events: [], diagnostic: "unmatched-failure" });
+    expect(fail({ agent_id: "child" })).toBeNull();
+    expect(fail({})).toEqual({ kind: "turn-failed", at: 200, error: "billing_error" });
+  });
+
   it("maps StopFailure with claude's typed reason and prose", () => {
     expect(
       normalizeClaudeStatus(

@@ -1,14 +1,14 @@
 import { useMemo } from "react";
 import type { AgentInfo, AgentRestartMode } from "../domain/agents";
 import type { SpawnPlan } from "../app/spawnSpecs";
-import type { FailedPlan } from "../app/agentOrchestrator";
+import type { AgentRunView, FailedPlan } from "../app/agentOrchestrator";
 import {
   paneDisplayTitle,
   paneExecutionCwd,
   idleReadsAsStopped,
   paneIsStuck,
   paneResumeSessionId,
-  type AgentReach,
+  type AgentLifecycle,
   type GitPosition,
   type Pane,
   type TeamActs,
@@ -55,6 +55,7 @@ import { paneYoloStart } from "../presentation/paneYolo";
 import { TeamSessions } from "./deck/TeamSessions";
 import type { IntentOutcome } from "../domain/lifecycle";
 import type { Snapshot } from "../ipc/generated/arrangement/Snapshot";
+import type { RestartTarget } from "../ipc/generated/lifecycle/RestartTarget";
 import type { RunId } from "../ipc/generated/lifecycle/RunId";
 
 /** No catalog yet: no labels to give. */
@@ -98,7 +99,7 @@ interface DeckStageProps {
   markOf: MarkOf;
   /** Where a pane's agent stands now; null for one the machine does not
    * show. */
-  reachOf(paneId: string): AgentReach | null;
+  reachOf(paneId: string): AgentLifecycle | null;
   /** Runtime git HEAD observations, keyed by pane execution cwd. */
   gitHeads: ReadonlyMap<string, GitPosition>;
   /** The session journal's folded records — an empty team's sessions. */
@@ -164,9 +165,7 @@ interface DeckStageProps {
    * They stayed stopped; their cards explain instead of coming up as a
    * different conversation. */
   wakeFailed: Record<string, string>;
-  /** Panes the machine would refuse a wake by name for now: their cards
-   * offer none. */
-  wakeRefused: ReadonlySet<string>;
+  paneActions: AgentRunView["paneActions"];
   /** Panes whose refused resume holds a LIVE outside session: paneId → the
    * note their cards offer a choice on (fork a copy, leave it). The binding
    * is intact; nothing was erased. */
@@ -196,7 +195,8 @@ interface DeckStageProps {
   /** Detach a blocked pane from its gone worktree and start it fresh —
    * under `role` when its own could not come along. */
   onStartFresh(wsId: string, paneId: string, role?: string): void;
-  /** Wake a suspended (or parked) pane — the idle card's own gesture. */
+  onStopAgent(workspace: Workspace, paneId: string): void;
+  /** Wake a suspended or parked pane from its idle card. */
   onResumeAgent(wsId: string, paneId: string): void;
   /** Re-issue a failed pane's worktree create (the failed card's Retry). */
   /** Re-issue the failed create behind a card — the TEAM's card. */
@@ -205,11 +205,12 @@ interface DeckStageProps {
   onAgentExited(wsId: string, paneId: string, code: number | null): void;
   /** A pane's spawn failed — feeds the notification center. */
   onAgentSpawnFailed(wsId: string, paneId: string, message: string): void;
-  /** Explicitly restart an exited pane, resuming its exact binding or fresh. */
+  onStartAgent(wsId: string, paneId: string): Promise<IntentOutcome>;
   onRestartAgent(
     wsId: string,
     paneId: string,
     mode: AgentRestartMode,
+    target: RestartTarget | null,
   ): Promise<IntentOutcome>;
   /** Bumped after the old PTY entry is retired to remount the same pane. */
   restartEpochs: Record<string, number>;
@@ -286,7 +287,7 @@ export function DeckStage({
   onPaneTitle,
   idleBlocked,
   wakeFailed,
-  wakeRefused,
+  paneActions,
   occupiedPanes,
   onForkOccupied,
   startupPanes,
@@ -295,10 +296,12 @@ export function DeckStage({
   specByPane,
   failedPanes,
   onStartFresh,
+  onStopAgent,
   onResumeAgent,
   onRetryProvision,
   onAgentExited,
   onAgentSpawnFailed,
+  onStartAgent,
   onRestartAgent,
   restartEpochs,
   onRetryPlanBuild,
@@ -466,6 +469,10 @@ export function DeckStage({
               : null;
           // The attempt each offer is shown for: its click names that one,
           // never a newer one published since.
+          const actions = paneActions[pane.id];
+          const restart = actions?.restart ?? null;
+          // With no recorded conversation, Wake already starts a new session.
+          const canStartFresh = restart !== null && (!actions?.canWake || restart.conversation !== null);
           const retry: FailedPlan | undefined = failedPanes[pane.id];
           const offer = occupiedPanes[pane.id] ?? null;
           // One question, one answer — the conjunction used to be spelled
@@ -536,7 +543,11 @@ export function DeckStage({
                 idleBlocked[pane.id] ? startFreshRolesOf(carried.get(pane.id), roles) : null
               }
               onStartFresh={(role) => onStartFresh(ws.id, pane.id, role)}
-              onResume={wakeRefused.has(pane.id) ? undefined : () => onResumeAgent(ws.id, pane.id)}
+              onRestartRunning={restart?.canResume ? () => {
+                void onRestartAgent(ws.id, pane.id, "resume", restart);
+              } : undefined}
+              onStop={actions?.canStop ? () => onStopAgent(ws, pane.id) : undefined}
+              onResume={actions?.canWake ? () => onResumeAgent(ws.id, pane.id) : undefined}
               onRetryProvision={() => {
                 // The card, and its Retry, are the team's.
                 onRetryProvision(ws.id, pane.team.teamId);
@@ -546,7 +557,11 @@ export function DeckStage({
                 onAgentSpawnFailed(ws.id, pane.id, message)
               }
               resumeSessionId={paneResumeSessionId(pane)}
-              onRestart={(mode) => onRestartAgent(ws.id, pane.id, mode)}
+              canStart={actions?.canWake === true}
+              onRestart={actions?.canWake || restart ? (mode) => mode === "start"
+                ? onStartAgent(ws.id, pane.id)
+                : onRestartAgent(ws.id, pane.id, "fresh", restart) : undefined}
+              canStartFresh={canStartFresh}
             />
           );
         };

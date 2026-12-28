@@ -43,7 +43,8 @@ describe("resumeOutcomeText", () => {
     expect(resumeOutcomeText({ kind: "resuming" }, "Claude 1")).toBeNull();
     expect(resumeOutcomeText({ kind: "blocked", why: "archived" }, "Claude 1")).toBe(resumeRefusalText("archived", "Claude 1"));
     const unanswered = { kind: "unanswered", reply: { kind: "unavailable" } } as const;
-    expect(resumeOutcomeText(unanswered, "Claude 1")).toBe(intentOutcomeText(unanswered));
+    expect(resumeOutcomeText(unanswered, "Claude 1")).toBe(`Claude 1 — ${intentOutcomeText(unanswered)}`);
+    expect(resumeOutcomeText({ kind: "refused", refusal: { kind: "notFound" } }, "Codex 2")).toMatch(/^Codex 2 — /);
   });
 });
 

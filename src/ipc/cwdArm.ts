@@ -1,3 +1,5 @@
+import type { CommandId } from "./generated/lifecycle/CommandId";
+import type { PermitId } from "./generated/lifecycle/PermitId";
 import { invoke } from "@tauri-apps/api/core";
 import { errorMessage, type CwdArm } from "@keepdeck/plugin-api";
 import { log } from "./log";
@@ -33,15 +35,9 @@ export interface CwdArmRequest {
 /** Plant one plugin's set in one cwd. A failed call refuses every path it was
  * asked about — never an empty report, which is what "nothing to do" looks
  * like and would hide a dead backend. */
-export async function cwdArm(request: CwdArmRequest): Promise<CwdArmReport> {
+export async function cwdArm(request: CwdArmRequest, permit: PermitId, command: CommandId): Promise<CwdArmReport> {
   try {
-    return await invoke<CwdArmReport>("cwd_arm", {
-      pluginId: request.pluginId,
-      wsId: request.workspaceId,
-      cwd: request.cwd,
-      arms: request.arms,
-      skillsDir: request.skillsDir,
-    });
+    return await invoke<CwdArmReport>("cwd_arm", { permit, command, request });
   } catch (e) {
     const reason = errorMessage(e);
     log.warn("web:arming", `arming ${request.cwd} failed: ${reason}`);

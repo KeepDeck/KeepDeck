@@ -13,7 +13,7 @@ use super::launch::{LaunchOwner, Session};
 use super::snapshot::TeamPhase;
 use super::{answer_op, capture, durable, finish, Clean, Effect, Event, Fx, Kind, Op, State, StepResult, Timer, Warning};
 use super::{LEASE_WAIT, RETIRE_WAIT};
-use crate::domain::command::Cmd;
+use crate::domain::command::{Cmd, Outcome};
 use crate::domain::dir::Dir;
 use crate::domain::ids::{OpId, PaneId, TeamId, WorkspaceId};
 use crate::domain::journal::{Removal, Step, Target, Work};
@@ -79,6 +79,10 @@ pub struct Teardown {
     #[serde(default)]
     pub restart_mode: RestartMode,
     #[serde(default)]
+    pub restart_target: Option<super::start::RestartTarget>,
+    #[serde(default)]
+    pub stop_instance: Option<String>,
+    #[serde(default)]
     pub assignment: Option<model::Assignment>,
     /// A suspend the machine made of a pane whose wake failed: put back down
     /// as it was, its start's hold kept.
@@ -106,6 +110,8 @@ impl Teardown {
             waited: Waited::default(),
             restored: false,
             restart_mode: RestartMode::default(),
+            restart_target: None,
+            stop_instance: None,
             assignment: None,
             put_back: false,
         }
@@ -150,7 +156,7 @@ impl Teardown {
             model::Teardown::Disband => {
                 self.panes = self.teams.iter().flat_map(|team| world.members(team)).collect();
             }
-            model::Teardown::CloseAgent | model::Teardown::Restart | model::Teardown::Suspend => {}
+            model::Teardown::CloseAgent | model::Teardown::Restart | model::Teardown::Stop | model::Teardown::Suspend => {}
         }
     }
 
@@ -170,13 +176,38 @@ impl Teardown {
         pane || workspace || folder
     }
 
+    /// A named restart can stop only the session observed by its caller.
+    /// A slot already finished has no process to stop.
+    fn stops(&self, op: &Op, id: super::SessionId, row: &Session) -> bool {
+        if let Some(change) = &self.assignment {
+            return change.terminal == Some(id) && self.covers(op, row);
+        }
+        self.covers(op, row) && self.restart_target.as_ref().is_none_or(|target| {
+            matches!(target.slot, super::start::Slot::Live { session, .. } if session == id)
+        })
+    }
+
+    /// A pane-only stop cannot reach a plugin or another pane. Broader
+    /// teardowns also cover workspace and folder owners. In either case
+    /// preserve session order and check the exact named target.
+    fn stopping<'a>(&'a self, state: &'a State, op: &'a Op) -> impl Iterator<Item = super::SessionId> + 'a {
+        let single = match self.panes.as_slice() {
+            [pane] if !self.whole_workspace() && self.consent.folders.is_empty() => Some(*pane),
+            _ => None,
+        };
+        let pane = single.and_then(|id| state.sessions.on(id)).into_iter().flatten();
+        let all = single.is_none().then(|| state.sessions.open()).into_iter().flatten();
+        let targeted = pane.map(move |id| (id, &state.sessions[id]));
+        targeted.chain(all).filter_map(move |(&id, row)| self.stops(op, id, row).then_some(id))
+    }
+
     /// The entry it keeps on disk, once its membership is final.
     pub fn journaled(&self) -> Option<Work> {
         if matches!(self.phase, TearPhase::Queued | TearPhase::Abandoned) {
             return None;
         }
         match self.kind {
-            model::Teardown::Restart | model::Teardown::Suspend => None,
+            model::Teardown::Restart | model::Teardown::Stop | model::Teardown::Suspend => None,
             model::Teardown::Archive => Some(Work::Archive { panes: self.panes.clone() }),
             model::Teardown::CloseAgent | model::Teardown::Disband | model::Teardown::CloseWorkspace => Some(Work::Close {
                 target: self.target.clone(),
@@ -190,7 +221,7 @@ impl Teardown {
     }
 
     fn journals(&self) -> bool {
-        !matches!(self.kind, model::Teardown::Restart | model::Teardown::Suspend)
+        !matches!(self.kind, model::Teardown::Restart | model::Teardown::Stop | model::Teardown::Suspend)
     }
 }
 
@@ -231,9 +262,8 @@ pub fn folder_held(state: &State, dir: &Dir, except: Option<OpId>) -> bool {
                 TeamAt::Unplaced => false,
             }
     });
-    let sessions = state.sessions.values().any(|session| {
-        !session.ended
-            && session.dir.as_ref() == Some(dir)
+    let sessions = state.sessions.open().values().any(|session| {
+        session.dir.as_ref() == Some(dir)
             && !except.and_then(|id| state.ops.get(&id)).is_some_and(|op| matches!(&op.kind, Kind::Teardown(t) if t.covers(op, session)))
     });
     // Admitted, not yet a session: the process may cross into the folder at
@@ -242,7 +272,7 @@ pub fn folder_held(state: &State, dir: &Dir, except: Option<OpId>) -> bool {
     let ops = state.ops.iter().any(|(&id, op)| {
         Some(id) != except && (op.scope().folders.contains(dir) || super::create::holds_folder(op, dir))
     });
-    teams || sessions || launches || ops
+    teams || sessions || launches || ops || state.plantings.values().any(|write| write.dir.as_ref() == Some(dir))
 }
 
 impl Op {
@@ -296,13 +326,26 @@ pub fn advance(state: &mut State, id: OpId, fx: &mut Fx) {
         TearPhase::RollingBack => {}
         TearPhase::Retiring => {
             let op = &state.ops[&id];
+            // The page can have received a new prompt since admission.
+            // Keep the old run until the page confirms the conditional
+            // retirement. A timeout is never proof of retirement.
+            if let Some(sent) = op.sent.iter().find(|sent| matches!(sent.cmd, Cmd::RetireSeat { .. })) {
+                match sent.outcome {
+                    None => return,
+                    Some(Outcome::Applied { .. }) => {
+                        super::start::restarted(state, teardown.panes[0], id, RestartMode::Resume, None);
+                        return begin_stopping(state, id);
+                    }
+                    _ => return refuse_restart(state, id, fx),
+                }
+            }
             let retired = op.sent.iter().all(|sent| !matches!(sent.cmd, Cmd::Retire { .. }) || sent.answered());
             if retired || teardown.waited.retire {
                 begin_stopping(state, id);
             }
         }
         TearPhase::Stopping => {
-            if stopped(state, id) {
+            if stopped(state, id) && super::rows::saved(&state.ops[&id], state.saved) {
                 after_stop(state, id);
             }
         }
@@ -324,6 +367,11 @@ pub fn advance(state: &mut State, id: OpId, fx: &mut Fx) {
     }
 }
 
+fn refuse_restart(state: &mut State, id: OpId, fx: &mut Fx) {
+    answer_op(state.ops.get_mut(&id).expect("the op"), fx, Answer::refused(model::Refusal::Busy));
+    finish(state, id);
+}
+
 fn leave_queue(state: &mut State, id: OpId, fx: &mut Fx) {
     let op = &state.ops[&id];
     let Kind::Teardown(teardown) = &op.kind else { return };
@@ -337,19 +385,33 @@ fn leave_queue(state: &mut State, id: OpId, fx: &mut Fx) {
     if capture::additive_in_flight(state, id, &op.workspace, &touched, teardown.whole_workspace()) {
         return;
     }
+    if let Some(target) = &teardown.restart_target {
+        if !super::start::restart_stands(state, teardown.panes[0], target) {
+            return refuse_restart(state, id, fx);
+        }
+    }
     if let Some(assignment) = &teardown.assignment {
         let pane = teardown.panes[0];
-        let mut live = state.sessions.iter().filter(|(_, row)| !row.ended && row.owner.pane() == Some(pane));
-        let current = live.next().map(|(session, _)| *session);
         let starting = state.attempts.values().any(|attempt| attempt.owner.pane() == Some(pane));
-        let preparing = current.is_none() && state.starts.rows.get(&pane).is_some_and(|row| {
+        let preparing = assignment.terminal.is_none() && state.starts.rows.get(&pane).is_some_and(|row| {
             // A normal exit retains Started for the exit verdict. An admitted
             // launch still about to appear is covered by attempts above.
             row.debt.is_some() || row.step.is_some() || !matches!(row.stage, super::start::Stage::Held { .. } | super::start::Stage::Started { .. })
         });
-        if current != assignment.terminal || live.next().is_some() || starting || preparing {
-            answer_op(state.ops.get_mut(&id).expect("the op"), fx, Answer::refused(model::Refusal::Busy));
-            finish(state, id);
+        if super::launch::unconfirmed(state, pane) || !super::launch::sessions_match(state, pane, assignment.terminal) || starting || preparing {
+            return refuse_restart(state, id, fx);
+        }
+        if let Some(terminal) = assignment.terminal {
+            use model::SeatActivity::{Ready, Done, Failed};
+            let Some(activity @ (Ready | Done | Failed)) = assignment.activity else {
+                return refuse_restart(state, id, fx);
+            };
+            let Some(expected_open) = super::start::running_open(state, pane, terminal) else {
+                return refuse_restart(state, id, fx);
+            };
+            let op = state.ops.get_mut(&id).expect("the op");
+            op.teardown_mut().expect("role change").phase = TearPhase::Retiring;
+            op.send(Cmd::RetireSeat { pane, terminal, expected_open, activity });
             return;
         }
     }
@@ -360,18 +422,19 @@ fn leave_queue(state: &mut State, id: OpId, fx: &mut Fx) {
     if teardown.journals() {
         teardown.phase = TearPhase::Journaling;
     } else {
-        // Accepted here, past its conflicts and with its target taken: a
-        // restart owes the pane its start back, a suspend owes it nothing —
-        // one putting back a failed wake keeps what holds the pane.
+        // Retire revokes the launch's reporting channel. Commit the
+        // decision before sending it: a late acknowledgement must never
+        // leave a live process behind with its channel revoked.
+        let target = teardown.restart_target.clone();
         let (kind, panes, mode, put_back) = (teardown.kind, teardown.panes.clone(), teardown.restart_mode, teardown.put_back);
-        let restart = teardown.assignment.as_ref().is_none_or(|change| change.terminal.is_some());
+        let restart = teardown.assignment.is_none();
         if teardown.assignment.is_none() {
             answer_op(state.ops.get_mut(&id).expect("the op"), fx, Answer::Accepted { op: id, minted: Minted::default() });
         }
         match kind {
             model::Teardown::Restart if restart => {
                 for pane in panes {
-                    super::start::restarted(state, pane, id, mode);
+                    super::start::restarted(state, pane, id, mode, target.as_ref());
                 }
             }
             _ if put_back || !restart => {}
@@ -400,7 +463,7 @@ fn accepted(state: &mut State, id: OpId, fx: &mut Fx) {
             state.forgotten.panes.extend(panes.iter().copied());
         }
         model::Teardown::CloseAgent => state.forgotten.panes.extend(panes.iter().copied()),
-        model::Teardown::Archive | model::Teardown::Restart | model::Teardown::Suspend => {}
+        model::Teardown::Archive | model::Teardown::Restart | model::Teardown::Stop | model::Teardown::Suspend => {}
     }
     super::start::stopping(state, &panes);
     begin_retiring(state, id);
@@ -416,34 +479,39 @@ fn begin_retiring(state: &mut State, id: OpId) {
         teardown.waited.retire = true;
         return;
     }
+    let expected_open = teardown.restart_target.as_ref().and_then(|target| target.slot.open());
     for pane in teardown.panes.clone() {
-        op.send(Cmd::Retire { workspace: workspace.clone(), pane, expected_open: None });
+        op.send(Cmd::Retire { workspace: workspace.clone(), pane, expected_open });
     }
 }
 
-/// The panes an archive leaves suspended: each local agent it stops — not
-/// suspended already (that one keeps its own date), not remote (that agent
-/// is its server's: only the thin client here ends), and in a folder that
-/// stands, its team's creation neither failed (a card waiting for Retry,
-/// no agent behind it) nor still under way. Every such agent, whatever its
-/// process is doing: restoring wakes nobody, and a pane parked by the
-/// launch policy or never started has no durable marker without this one —
-/// it would rise by itself after a relaunch and a restore. The one list:
-/// what the archive marks on the deck and in the world, and what its dialog
-/// says it stops.
-pub fn archive_suspends(world: &World, workspace: &WorkspaceId) -> Vec<PaneId> {
-    let stands = |team: &TeamId| world.teams.get(team).is_none_or(|team| TeamPhase::of_folder(&team.at) == TeamPhase::Live);
-    world
-        .panes_of(workspace)
-        .into_iter()
-        .filter(|pane| world.panes.get(pane).is_some_and(|row| !row.suspended && !row.remote && stands(&row.team)))
-        .collect()
+/// Only the local agents the archive suspends appear in the preview.
+/// A remote client's slot also empties, so it must wait for Resume after
+/// Restore without marking the agent on the server suspended.
+#[derive(Default)]
+pub(super) struct ArchiveMarks {
+    pub suspend: Vec<PaneId>,
+    park: Vec<PaneId>,
+}
+
+pub(super) fn archive_marks(world: &World, workspace: &WorkspaceId) -> ArchiveMarks {
+    let mut marks = ArchiveMarks::default();
+    for (&pane, row) in &world.panes {
+        if &row.workspace != workspace || row.suspended {
+            continue;
+        }
+        if row.remote {
+            marks.park.push(pane);
+        } else if world.teams.get(&row.team).is_none_or(|team| TeamPhase::of_folder(&team.at) == TeamPhase::Live) {
+            marks.suspend.push(pane);
+        }
+    }
+    marks
 }
 
 /// The deck's rows go; unspent launch permits are revoked; admitted
 /// launches are taken over for the start boundary.
 fn begin_stopping(state: &mut State, id: OpId) {
-    let suspends = state.ops.get(&id).map(|op| archive_suspends(&state.world, &op.workspace)).unwrap_or_default();
     let Some(op) = state.ops.get_mut(&id) else { return };
     let workspace = op.workspace.clone();
     // Marked once: a list named again later would name none of the panes
@@ -458,7 +526,14 @@ fn begin_stopping(state: &mut State, id: OpId) {
         Rows::RemoveTeam => teams.iter().map(|team| Cmd::RemoveTeam { workspace: workspace.clone(), team: team.clone() }).collect(),
         Rows::RemoveWorkspace => vec![Cmd::RemoveWorkspace { workspace: workspace.clone() }],
         Rows::MarkArchived if marked => Vec::new(),
-        Rows::MarkArchived => vec![Cmd::MarkArchived { workspace: workspace.clone(), panes: suspends }],
+        Rows::MarkArchived => {
+            let marks = if teardown.restored { ArchiveMarks::default() } else { archive_marks(&state.world, &workspace) };
+            vec![Cmd::MarkArchived { workspace: workspace.clone(), panes: marks.suspend, park: marks.park }]
+        }
+        Rows::MarkStopped => {
+            let instance = teardown.stop_instance.as_ref().expect("Stop has a workspace instance");
+            panes.iter().map(|&pane| Cmd::MarkStopped { workspace: workspace.clone(), instance: instance.clone(), pane }).collect()
+        }
         Rows::MarkSuspended => panes.iter().map(|&pane| Cmd::MarkSuspended { workspace: workspace.clone(), pane, put_back: teardown.put_back }).collect(),
         Rows::Keep => Vec::new(),
     };
@@ -490,13 +565,25 @@ fn begin_stopping(state: &mut State, id: OpId) {
 fn stopped(state: &State, id: OpId) -> bool {
     let op = &state.ops[&id];
     let Kind::Teardown(teardown) = &op.kind else { return false };
-    let sessions = state.sessions_down || state.sessions.values().all(|session| session.ended || !teardown.covers(op, session));
+    let sessions = teardown.stopping(state, op).next().is_none();
     let boundary = teardown.boundary.settled(&state.attempts);
-    let leases = teardown.waited.leases || !leases_out(state, op, teardown);
+    let leases = (teardown.waited.leases || !leases_out(state, op, teardown))
+        && !plantings_out(state, op, teardown, state.plantings.values());
     let creations = !state.ops.iter().any(|(&other, op)| other != id && super::create::still_creating_for(op, &teardown.teams));
     let joined = teardown.joined.iter().all(|child| joined_done(state, *child));
     let forks = !teardown.ends_forks() || !super::create::fork_alive_over(state, id, &teardown.panes);
-    sessions && boundary && leases && creations && joined && forks
+    // A receipt may outrun the page facts. A Ready pane with an empty
+    // slot would otherwise start itself again when the capture is released.
+    let parked = teardown.kind != model::Teardown::Stop || op.sent.iter().rev().find_map(|sent| {
+        let Cmd::MarkStopped { workspace, instance, pane } = &sent.cmd else { return None };
+        let written = sent.outcome.as_ref().and_then(|outcome| outcome.revision());
+        Some(state.starts.facts.as_ref().is_some_and(|facts| {
+            written.is_some_and(|revision| facts.deck_rev >= revision) && facts.panes.get(pane).is_some_and(|fact| {
+                &fact.workspace == workspace && &fact.instance == instance && fact.idle == model::StartIdle::Parked
+            })
+        }))
+    }).unwrap_or(false);
+    sessions && boundary && leases && creations && joined && forks && parked
 }
 
 /// A joined operation is done enough once its sessions are stopped and its
@@ -504,15 +591,19 @@ fn stopped(state: &State, id: OpId) -> bool {
 fn joined_done(state: &State, child: OpId) -> bool {
     match state.ops.get(&child).map(|op| &op.kind) {
         Some(Kind::Teardown(teardown)) => {
-            matches!(teardown.phase, TearPhase::Reading | TearPhase::Cleaning) || state.ops[&child].owed
+            matches!(teardown.phase, TearPhase::Reading | TearPhase::Cleaning)
         }
         _ => true,
     }
 }
 
 fn leases_out(state: &State, op: &Op, teardown: &Teardown) -> bool {
+    plantings_out(state, op, teardown, state.permits.values())
+}
+
+fn plantings_out<'a>(state: &State, op: &Op, teardown: &Teardown, mut permits: impl Iterator<Item = &'a super::Permit>) -> bool {
     let folders = folders_of(state, op, teardown);
-    state.permits.values().any(|permit| {
+    permits.any(|permit| {
         permit.owner.is_none()
             && (permit.dir.as_ref().is_some_and(|dir| folders.contains(dir)) || (teardown.whole_workspace() && permit.workspace == op.workspace))
     })
@@ -577,8 +668,14 @@ fn release(state: &mut State, id: OpId) {
     // A teardown that keeps its rows replaces its pane's process in place.
     let in_place = teardown.strategy().rows == Rows::Keep;
     let plugins = teardown.strategy().forget == Forget::Workspace;
+    let expected_open = teardown.restart_target.as_ref().and_then(|target| target.slot.open()).or_else(|| {
+        op.sent.iter().find_map(|sent| match sent.cmd {
+            Cmd::RetireSeat { expected_open, .. } => Some(expected_open),
+            _ => None,
+        })
+    });
     for pane in teardown.panes.clone() {
-        op.send(Cmd::Release { workspace: workspace.clone(), pane, in_place, expected_open: None });
+        op.send(Cmd::Release { workspace: workspace.clone(), pane, in_place, expected_open });
     }
     if plugins {
         op.send(Cmd::ReleasePlugins { workspace });
@@ -679,6 +776,9 @@ fn runnable(teardown: &Teardown) -> Vec<Step> {
 fn clean(state: &mut State, id: OpId, fx: &mut Fx) {
     let saved = state.saved;
     let op = &state.ops[&id];
+    if super::rows::settlement_refused(op) {
+        return;
+    }
     let rows_settled = op.sent.iter().filter(|sent| sent.cmd.owner() == crate::domain::command::Owner::Deck).all(|sent| sent.settled(saved));
     if rows_settled {
         apply_world(state, id);
@@ -718,7 +818,11 @@ fn clean(state: &mut State, id: OpId, fx: &mut Fx) {
         fx.warn(Warning::StepsFailed { op: id, failed });
         return;
     }
-    if let Some(sent) = op.sent.iter().find(|sent| matches!(sent.cmd, Cmd::AssignSeat { .. })) {
+    if teardown.restart_target.is_some() && !op.sent.iter().any(|sent| {
+        matches!(sent.cmd, Cmd::Release { .. }) && matches!(sent.outcome, Some(Outcome::Applied { .. } | Outcome::Unchanged { .. }))
+    }) {
+        super::start::restart_failed(state, teardown.panes[0]);
+    } else if let Some(sent) = op.sent.iter().find(|sent| matches!(sent.cmd, Cmd::AssignSeat { .. })) {
         let answer = match sent.rejected() {
             Some(why) => Answer::refused(model::Refusal::Rejected { why: why.clone() }),
             None => {
@@ -739,7 +843,11 @@ fn clean(state: &mut State, id: OpId, fx: &mut Fx) {
 /// was taking KeepDeck's files out of folders back in use once restored —
 /// and one that keeps failing must not keep the workspace away for good.
 pub fn owed_archive(op: &Op) -> bool {
-    op.owed && op.teardown().is_some_and(|teardown| teardown.kind == model::Teardown::Archive)
+    // If removing the abandoned archive's entry failed, a fresh Restore
+    // can try that removal again without repeating any cleanup.
+    op.owed && op.teardown().is_some_and(|t| {
+        t.kind == model::Teardown::Archive && matches!(t.phase, TearPhase::Cleaning | TearPhase::Abandoned)
+    })
 }
 
 /// Once its deck commands are on disk, the machine's world follows.
@@ -800,7 +908,7 @@ fn apply_world(state: &mut State, id: OpId) {
                 }
             }
         }
-        Rows::Keep => {}
+        Rows::MarkStopped | Rows::Keep => {}
     }
 }
 
@@ -864,14 +972,12 @@ pub fn waited(state: &mut State, id: OpId, timer: &Timer) {
 
 pub fn work(state: &State, id: OpId, op: &Op, teardown: &Teardown, mut owed: Owed<Effect, Event>) -> Owed<Effect, Event> {
     match teardown.phase {
-        TearPhase::Retiring if !teardown.waited.retire => {
+        TearPhase::Retiring if !teardown.waited.retire && teardown.assignment.as_ref().and_then(|change| change.terminal).is_none() => {
             owed = owed.after(RETIRE_WAIT, Event::Timer(Timer::Retire { op: id }));
         }
         TearPhase::Stopping => {
-            for (&session, row) in &state.sessions {
-                if !row.ended && teardown.covers(op, row) {
-                    owed = owed.run(Effect::Stop { session });
-                }
+            for session in teardown.stopping(state, op) {
+                owed = owed.run(Effect::Stop { session });
             }
             owed = teardown.boundary.work(id, owed);
             if !teardown.waited.leases && leases_out(state, op, teardown) {

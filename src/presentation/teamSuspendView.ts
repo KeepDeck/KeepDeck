@@ -45,6 +45,7 @@ function riskSentence(working: number, waiting: number): string | null {
  * would stop nobody. */
 export function teamSuspendConfirmView(
   team: Pick<Team, "name">,
+  workspaceName: string,
   size: number,
   shown: readonly string[],
   /** Live activity by pane — the tracker's snapshot. */
@@ -61,7 +62,7 @@ export function teamSuspendConfirmView(
   }
   const risk = riskSentence(working, waiting);
   return {
-    title: `Suspend “${team.name}”?`,
+    title: `Suspend “${team.name}” in “${workspaceName}”?`,
     message: [
       risk ? `${stopSentence(n, size)} ${risk}` : stopSentence(n, size),
       `${byCount(n, "It keeps", "Each keeps")} its pane, its place on the team, the board and the worktree. Resume requests a start again; when its conversation is recorded, its agent is asked to reopen it where it can.`,

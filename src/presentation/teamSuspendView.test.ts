@@ -10,12 +10,12 @@ const KEEPS =
   "its pane, its place on the team, the board and the worktree. Resume requests a start again; when its conversation is recorded, its agent is asked to reopen it where it can.";
 
 const view = (size: number, shown: string[], live: Record<string, PaneActivity> = {}) =>
-  teamSuspendConfirmView(team, size, shown, new Map(Object.entries(live)));
+  teamSuspendConfirmView(team, "Web", size, shown, new Map(Object.entries(live)));
 
 describe("teamSuspendConfirmView — asked every time, whatever the agents are doing", () => {
   it("says whose work is at risk, then what each keeps — Cancel beside one Suspend for them all", () => {
     expect(view(4, ["a", "b", "c", "d"], { a: working, b: waiting, c: done })).toEqual({
-      title: "Suspend “team management”?",
+      title: "Suspend “team management” in “Web”?",
       message: `This requests a stop for all 4 agents. 1 is in the middle of a turn and 1 is waiting for your answer — that work or that prompt may be lost.\n\nEach keeps ${KEEPS}`,
       confirmLabel: "Suspend all 4",
       cancelLabel: "Cancel",

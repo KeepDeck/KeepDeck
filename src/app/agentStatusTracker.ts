@@ -84,7 +84,7 @@ export interface StatusSnapshot {
 export interface AgentStatusTracker {
   /** Preview without publishing, then finish once the hook reply is known.
    * A cleared/replaced pane or a newer turn invalidates the pending result. */
-  prepare(paneId: string, payload: unknown, at?: number): {
+  prepare(paneId: string, payload: unknown, at?: number, conversation?: string | null): {
     activity: PaneActivity | null;
     /** The report says the context was rebuilt just now. Never so for a
      * replay of a store's older records. */
@@ -147,7 +147,7 @@ export function createAgentStatusTracker(): AgentStatusTracker {
   let statuses: ReadonlyMap<string, PaneStatus> = new Map();
   // The mode each pane's agent last said, with when — the time stays here,
   // only the mode reaches the snapshot.
-  let modes: ReadonlyMap<string, PaneMode> = new Map();
+  const modes = new Map<string, PaneMode>();
   let snapshot: StatusSnapshot = { panes: new Map(), modes: new Map() };
   const listeners = new Set<() => void>();
   const rebuilt = new Set<(paneId: string) => void>();
@@ -184,18 +184,14 @@ export function createAgentStatusTracker(): AgentStatusTracker {
 
   /**
    * The ONE way this store moves: adopt the next state, project it, and
-   * notify — but only when the projection actually differs. Every mutator
+   * notify — but only when the projection actually differs. Every visible change
    * goes through here, because the visibility test is the step that is easy
    * to forget at a call site, and forgetting it either wakes every
    * subscriber for a change nobody can see (a bracket opening) or, worse,
    * hides one they can.
    */
-  function commit(
-    next: ReadonlyMap<string, PaneStatus>,
-    nextModes: ReadonlyMap<string, PaneMode> = modes,
-  ): void {
+  function commit(next: ReadonlyMap<string, PaneStatus>): void {
     statuses = next;
-    modes = nextModes;
     const panes = new Map<string, PaneActivity>();
     for (const [id, status] of statuses) panes.set(id, status.activity);
     const said = new Map<string, AgentPermissionMode>();
@@ -229,6 +225,10 @@ export function createAgentStatusTracker(): AgentStatusTracker {
       explain(paneId, before, edge, next, cause);
     }
     if (next === previous && mode === modeBefore) return;
+    // Only the private watermark moves on a repeat. Keep it so an
+    // older report cannot roll the mode back, without copying the fleet.
+    if (mode && mode !== modeBefore) modes.set(paneId, mode);
+    if (next === previous && mode?.mode === modeBefore?.mode) return;
     if (mode && mode.mode !== modeBefore?.mode) {
       log.info(
         "web:status",
@@ -242,7 +242,7 @@ export function createAgentStatusTracker(): AgentStatusTracker {
       else changed.delete(paneId);
       panes = changed;
     }
-    commit(panes, mode && mode !== modeBefore ? new Map(modes).set(paneId, mode) : modes);
+    commit(panes);
   }
 
   /**
@@ -282,15 +282,15 @@ export function createAgentStatusTracker(): AgentStatusTracker {
   /**
    * A reconcile — the tail's replay of a store's latest turn boundaries —
    * may only END the turn the pane shows running (`reconcileVerdict`). Its
-   * decoding is read against the current checkpoint and then let go: a
-   * replay of the file's last records is no reading to resume from. Nor
-   * does it open a new epoch: it starts nothing.
+   * replay never opens an epoch or replaces live state. The adapter may
+   * confirm the current request from a matching prompt left in the file.
    */
   function reconcile(
     paneId: string,
     previous: PaneStatus | null,
     events: readonly AgentStatusEvent[],
     cause: string,
+    confirm: () => void,
   ) {
     const verdict = reconcileVerdict(previous, events);
     if (verdict?.kind === "skip") {
@@ -302,12 +302,15 @@ export function createAgentStatusTracker(): AgentStatusTracker {
       activity: preview?.activity ?? null,
       compacted: false,
       finish() {
+        if (statuses.get(paneId) !== previous) return;
         if (ending) apply(paneId, [ending], cause);
+        else if (previous?.activity.state === "working" || previous?.activity.state === "waiting" ||
+          (previous?.activity.state === "failed" && previous.activity.error === "unknown")) confirm();
       },
     };
   }
 
-  function prepare(paneId: string, payload: unknown, at = receivedNow()) {
+  function prepare(paneId: string, payload: unknown, at = receivedNow(), conversation?: string | null) {
     const previous = statuses.get(paneId) ?? null;
     const ignored = { activity: previous?.activity ?? null, compacted: false, finish() {} };
     if (!isJsonRecord(payload) || typeof payload.agent !== "string") return ignored;
@@ -327,12 +330,21 @@ export function createAgentStatusTracker(): AgentStatusTracker {
     };
     const normalizeAll = (reply?: string) => normalizeStatusBatch(
       normalize, payloads, at, stateNow(), reply, payload.contextOnly === true,
+      conversation === undefined ? undefined : {
+        conversation, previous: statuses.get(paneId) ?? null, reconcile: payload.reconcile === true,
+      },
     );
     const label = () => statusPayloadLabel(payload, eventNamers.get(agent)?.(payload) ?? null);
-    if (payload.reconcile === true) {
-      return reconcile(paneId, previous, normalizeAll().events, label());
-    }
     const initial = normalizeAll();
+    if (initial.unmatched) log.info("web:status", `${paneId}: unmatched turn failure (${label()})`);
+    if (payload.reconcile === true) {
+      const checkpoint = stateNow();
+      return reconcile(paneId, previous, initial.events, label(), () => {
+        if (initial.confirmed !== undefined && normalizers.get(agent) === normalize && stateNow() === checkpoint) {
+          decoderStates.set(paneId, { normalize, state: initial.confirmed });
+        }
+      });
+    }
     const edges = initial.events;
     if (edges.length === 0 && initial.state === stateNow()) return ignored;
     // Announced NOW, not at finish: the hook reporting a compaction may be a
@@ -431,9 +443,8 @@ export function createAgentStatusTracker(): AgentStatusTracker {
       if (!statuses.has(paneId) && !modes.has(paneId)) return;
       const next = new Map(statuses);
       next.delete(paneId);
-      const nextModes = new Map(modes);
-      nextModes.delete(paneId);
-      commit(next, nextModes);
+      modes.delete(paneId);
+      commit(next);
     },
 
     started(paneId, at = receivedNow()) {
@@ -461,9 +472,8 @@ export function createAgentStatusTracker(): AgentStatusTracker {
       else panes.delete(paneId);
       // The mode, as at a retire: what the old conversation's agent said of
       // itself is restated by the new one.
-      const nextModes = new Map(modes);
-      nextModes.delete(paneId);
-      commit(panes, nextModes);
+      modes.delete(paneId);
+      commit(panes);
     },
 
     getSnapshot() {

@@ -475,12 +475,14 @@ describe("the agent dialog, on the host", () => {
         // While the app is down, the worktree goes.
         (made) => rmSync(made.stuck.cwd, { recursive: true, force: true }),
       );
-      // The next launch's resumes are held at the spawn: each pane is on its
-      // way up; the one whose folder is gone stays there.
-      const opening = host().hold({ request: "pty_open" });
       const d = (deck = await startDeck(host()));
+      await d.resumeParked(stuck.paneId);
+      await until("the gone folder is seen", () => stuck.paneId in d.runtime.orchestrator.getView().blocked && d.decided());
+      // Hold the other pane between the accepted request and the running process.
+      const opening = host().hold({ request: "pty_open" });
+      await d.resumeParked(rising.paneId);
+      await opening.caught;
       const { flow } = await dialogOn(d);
-      await until("the gone folder is seen", () => stuck.paneId in d.runtime.orchestrator.getView().blocked);
       expect(flow().sessionClaim({ agent: "stub", sessionId: stuck.session })).toBe("stopped");
       expect(flow().sessionClaim({ agent: "stub", sessionId: rising.session })).toBe("running");
       opening.release();

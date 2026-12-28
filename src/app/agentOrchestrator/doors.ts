@@ -15,25 +15,27 @@ import {
   findWorkspace,
   findWorkspaceByRef,
   nextAutoTeamName,
-  paneSuspendRefusal,
   sessionClaimant,
   teamIdsOf,
   teamWorkingIn,
   workspaceName,
   worktreeBaseDirOf,
-  type TeamActFacts,
+  type PaneSuspendRefusal,
   type TeamActs,
   type Workspace,
 } from "../../domain/deck";
-import { memberDraft, type IntentOutcome, type ResumeOutcome, type Site, type SuspendResult } from "../../domain/lifecycle";
+import { memberDraft, type MemberAnswer, type IntentOutcome, type ResumeOutcome, type Site, type SuspendResult } from "../../domain/lifecycle";
 import type { SessionHandle } from "../../domain/journal";
 import type { WorkspaceRef } from "../../domain/workspaceInstance";
 import type { Intent } from "../../ipc/generated/lifecycle/Intent";
+import type { RestartTarget } from "../../ipc/generated/lifecycle/RestartTarget";
+import type { StartPane } from "../../ipc/generated/lifecycle/StartPane";
 import type { Reply } from "../../ipc/generated/lifecycle/Reply";
 import type { DeckActions } from "../deckActions";
 import type { DeckStore } from "../deckStore";
 import { mintTeamId, mintWorkspaceId } from "../ids";
 import type { ContinuationPlans } from "../lifecycle/continuationPlans";
+import { sameFact } from "../lifecycle/startFacts";
 import { intentOutcomeOf } from "../lifecycle/outcome";
 import { log } from "../../ipc/log";
 import { intentOutcomeText } from "../../presentation/lifecycleWords";
@@ -43,12 +45,16 @@ import type {
   CreatePaneRequest,
   CreateTeamRequest,
   TranscriptLocatorPort,
+  WorktreeProbePort,
 } from ".";
 
 export interface LifecycleDoorsDeps {
   deck: DeckStore;
   actions: DeckActions;
   send(intent: Intent): Promise<Reply>;
+  restartTarget(paneId: string): RestartTarget | null;
+  startPane(paneId: string): StartPane | undefined;
+  probe: WorktreeProbePort;
   /** Settles once the machine has opened its barrier: an edit made before
    * that is told it then, instead of being refused and lost for the launch. */
   opened(): Promise<void>;
@@ -57,10 +63,8 @@ export interface LifecycleDoorsDeps {
   continuations: Pick<ContinuationPlans, "expect">;
   transcripts: TranscriptLocatorPort;
   teamActs(wsId: string, teamId: string): TeamActs | null;
-  /** What a pane's Suspend and Resume read beyond the deck — the ones a
-   * team's acts read: whether the machine found its folder gone, the
-   * catalog, and whether the machine is suspending it. */
-  facts: TeamActFacts;
+  /** The same gate a team reads for each member. */
+  suspendBlock(paneId: string): PaneSuspendRefusal | null;
   /** Panes the person asked back: the page's old notes about them go. */
   askedBack(paneIds: readonly string[]): void;
   /** A start fresh that did not go ahead: the pane keeps what it had, and
@@ -74,6 +78,7 @@ export type LifecycleDoors = Pick<
   | "createTeam"
   | "createWorkspace"
   | "retryProvisioning"
+  | "stop"
   | "suspend"
   | "suspendTeam"
   | "close"
@@ -81,6 +86,7 @@ export type LifecycleDoors = Pick<
   | "updateWorkspace"
   | "restore"
   | "removeUnheld"
+  | "start"
   | "restart"
   | "resumeSession"
   | "forkSession"
@@ -131,17 +137,19 @@ export function createLifecycleDoors(deps: LifecycleDoorsDeps): LifecycleDoors {
   const newTeamId = () => mintTeamId(teamIdsOf(workspaces()));
 
   async function createPane(request: CreatePaneRequest): Promise<IntentOutcome> {
+    await edits;
     const ws = lifetime(request.workspace);
     if (!ws) return GONE;
-    return ask({ kind: "seat", workspace: ws.id, team: request.team, member: memberDraft(request.pane, request.role, request.asker) });
+    return send({ kind: "seat", workspace: ws.id, team: request.team, member: memberDraft(request.pane, request.role, request.asker) });
   }
 
   async function createTeam(request: CreateTeamRequest): Promise<IntentOutcome> {
+    await edits;
     const ws = lifetime(request.workspace);
     if (!ws) return GONE;
     const name = request.name.trim() || nextAutoTeamName(ws);
     const members = request.member ? [memberDraft(request.member.pane, request.member.role, request.member.asker)] : [];
-    return ask({ kind: "createTeam", workspace: ws.id, team: newTeamId(), site: request.site, draft: { name }, members });
+    return send({ kind: "createTeam", workspace: ws.id, team: newTeamId(), site: request.site, draft: { name }, members });
   }
 
   /** The member of `team` in `ws` holding the conversation `record` is —
@@ -166,6 +174,10 @@ export function createLifecycleDoors(deps: LifecycleDoorsDeps): LifecycleDoors {
       how === "fork" ? holderOn(ws, opts.team, record) : undefined,
     );
     const transcriptPath = how === "fork" ? await forkTranscriptOf(record, deps.transcripts.locateTranscript) : undefined;
+    // A transcript lookup or an edit may outlive the workspace. Its
+    // successor must receive neither this intent nor its source notes.
+    await edits;
+    if (!lifetime(ws)) return GONE;
     const source = { agent: record.agent, session: record.sessionId };
     // What is known of the conversation; what this ask wants — its YOLO
     // included — rides the intent's member, and comes back on the command.
@@ -175,7 +187,7 @@ export function createLifecycleDoors(deps: LifecycleDoorsDeps): LifecycleDoors {
       ...(record.branch !== undefined && { branch: record.branch }),
       ...(transcriptPath !== undefined && { transcriptPath }),
     });
-    return ask({
+    return send({
       kind: "continue",
       workspace: ws.id,
       landing: { kind: "team", team: opts.team },
@@ -185,16 +197,33 @@ export function createLifecycleDoors(deps: LifecycleDoorsDeps): LifecycleDoors {
     });
   }
 
+  /** The machine owns eligibility. Its last published target can lag the
+   * page's current slot or plan inputs while an edit or probe is in flight. */
+  function restartFolder(wsId: string, paneId: string, target: RestartTarget, resume: boolean): string | IntentOutcome {
+    const pane = deps.startPane(paneId);
+    if (!pane || pane.workspace !== wsId) return GONE;
+    if (!pane.available) return { kind: "refused", refusal: { kind: "agentUnavailable" } };
+    if (!sameFact(target, deps.restartTarget(paneId)) ||
+        pane.instance !== target.instance || pane.input !== target.input ||
+        !sameFact(pane.slot, target.slot) || !sameFact(pane.conversation, target.conversation)) {
+      return { kind: "refused", refusal: { kind: "changed" } };
+    }
+    if (resume && (!target.canResume || !pane.supportsResume)) {
+      return { kind: "refused", refusal: { kind: "agentUnavailable" } };
+    }
+    return pane.cwd ?? { kind: "refused", refusal: { kind: "provisioning" } };
+  }
+
   /** Ask a pane back up — the one way every door does it: the machine's
    * wake, which resumes a suspended pane and marks any other one asked for,
-   * and owes it a start. The machine's refusal, or null. */
-  async function askBack(wsId: string, paneId: string): Promise<Exclude<IntentOutcome, { kind: "accepted" }> | null> {
+   * and owes it a start. */
+  async function start(wsId: string, paneId: string): Promise<IntentOutcome> {
+    if (!findPane(workspaces(), wsId, paneId)) return GONE;
     // The old notes go BEFORE the pane can rise: the machine's command may
     // reach the deck before its answer here does — a note cleared after
     // would erase the verdict of the very attempt this ask started.
     deps.askedBack([paneId]);
-    const outcome = await ask({ kind: "wake", workspace: wsId, pane: paneId });
-    return outcome.kind === "accepted" ? null : outcome;
+    return ask({ kind: "wake", workspace: wsId, pane: paneId });
   }
 
   /** Ask one stopped pane back: whether it can rise is the machine's to
@@ -202,7 +231,34 @@ export function createLifecycleDoors(deps: LifecycleDoorsDeps): LifecycleDoors {
   async function resumeOne(wsId: string, paneId: string): Promise<ResumeOutcome> {
     const ws = findWorkspace(workspaces(), wsId);
     if (!ws?.panes.some((candidate) => candidate.id === paneId)) return { kind: "blocked", why: "gone" };
-    return (await askBack(wsId, paneId)) ?? { kind: "resuming" };
+    const outcome = await start(wsId, paneId);
+    return outcome.kind === "accepted" ? { kind: "resuming" } : outcome;
+  }
+
+  /** Keep the selection from the click. Lifecycle rechecks it in one
+   * event after pending workspace edits, before changing any member. */
+  async function controlTeam<T extends { kind: "suspending" | "resuming" }>(
+    wsId: string,
+    team: string,
+    action: "suspend" | "resume",
+    named: readonly string[],
+    accepted: T,
+  ): Promise<MemberAnswer<T | Exclude<IntentOutcome, { kind: "accepted" }>>[]> {
+    const ws = findWorkspace(workspaces(), wsId);
+    if (!ws || !named.length) return [];
+    await edits;
+    if (!lifetime(ws)) return named.map((paneId) => ({ paneId, outcome: { kind: "refused", refusal: { kind: "notFound" } } }));
+    if (action === "resume") deps.askedBack(named);
+    const reply = await deps.send({ kind: "controlTeam", workspace: wsId, instance: ws.instance, team, action, named: [...named] });
+    if (reply.kind === "answered" && reply.answer.kind === "members") {
+      return reply.answer.decisions.map(({ pane, refusal }) => ({
+        paneId: pane,
+        outcome: refusal ? { kind: "refused", refusal } : accepted,
+      }));
+    }
+    const outcome = intentOutcomeOf(reply);
+    if (outcome.kind === "accepted") throw new Error("Missing team member decisions");
+    return named.map((paneId) => ({ paneId, outcome }));
   }
 
   return {
@@ -222,28 +278,22 @@ export function createLifecycleDoors(deps: LifecycleDoorsDeps): LifecycleDoors {
       });
     },
     retryProvisioning: (wsId, teamId) => ask({ kind: "retry", workspace: wsId, team: teamId }),
-    /** Stop one pane and keep it. What the page can tell refuses it now —
-     * the same refusal a team's Suspend reads for each member — is said in
-     * the deck's own terms; the rest is the machine's to decide. */
+    /** The machine rechecks its offer when it takes the intent. */
+    async stop(ref, paneId) {
+      const ws = lifetime(ref);
+      if (!ws?.panes.some((pane) => pane.id === paneId)) return GONE;
+      return ask({ kind: "stop", workspace: ws.id, instance: ws.instance, pane: paneId });
+    },
     async suspend(wsId, paneId) {
       const ws = findWorkspace(workspaces(), wsId);
       const pane = ws?.panes.find((candidate) => candidate.id === paneId);
       if (!ws || !pane) return { kind: "blocked", why: "gone" };
-      const refusal = paneSuspendRefusal(ws, pane, {
-        blocked: deps.facts.blocked(paneId),
-        suspending: deps.facts.suspending(paneId),
-      });
+      const refusal = deps.suspendBlock(paneId);
       if (refusal) return { kind: "blocked", why: refusal };
       return suspendResultOf(await ask({ kind: "suspend", workspace: wsId, pane: paneId }));
     },
     async suspendTeam(wsId, teamId, named) {
-      const take = (deps.teamActs(wsId, teamId)?.suspend.take ?? []).filter((paneId) => named.includes(paneId));
-      return Promise.all(
-        take.map(async (paneId) => ({
-          paneId,
-          outcome: suspendResultOf(await ask({ kind: "suspend", workspace: wsId, pane: paneId })),
-        })),
-      );
+      return controlTeam(wsId, teamId, "suspend", named, { kind: "suspending" });
     },
     async close(request) {
       const ws = lifetime(request.workspace);
@@ -293,13 +343,27 @@ export function createLifecycleDoors(deps: LifecycleDoorsDeps): LifecycleDoors {
       if (!ws) return GONE;
       return ask({ kind: "removeUnheld", workspace: ws.id, path: request.path, tag: request.keepHeadAs ?? null, discard: request.discardDirty });
     },
-    async restart(wsId, paneId, mode) {
-      const pane = findPane(workspaces(), wsId, paneId);
-      if (!pane) return GONE;
-      // A fresh start forgets the conversation, a resume keeps it — both
-      // the machine's: it clears the conversation as its own step, once the
-      // old process is over, and brings the pane up again.
-      return ask({ kind: "restart", workspace: wsId, pane: paneId, mode });
+    async restart(wsId, paneId, mode, target = deps.restartTarget(paneId)) {
+      if (!findPane(workspaces(), wsId, paneId)) return GONE;
+      if (!target) {
+        const available = deps.startPane(paneId)?.available;
+        return { kind: "refused", refusal: { kind: available === false ? "agentUnavailable" : "busy" } };
+      }
+      await edits;
+      const folder = () => restartFolder(wsId, paneId, target, mode === "resume");
+      const cwd = folder();
+      if (typeof cwd !== "string") return cwd;
+      let exists: boolean;
+      try {
+        ({ exists } = await deps.probe(cwd));
+      } catch {
+        return { kind: "refused", refusal: { kind: "provisioning" } };
+      }
+      const current = folder();
+      if (typeof current !== "string") return current;
+      if (current !== cwd) return { kind: "refused", refusal: { kind: "changed" } };
+      if (!exists) return { kind: "refused", refusal: { kind: "provisioning" } };
+      return send({ kind: "restart", workspace: wsId, pane: paneId, mode, target });
     },
     resumeSession: (wsId, record, opts) => continueSession(wsId, record, "resume", opts),
     forkSession: (wsId, record, opts) => continueSession(wsId, record, "fork", opts),
@@ -315,10 +379,11 @@ export function createLifecycleDoors(deps: LifecycleDoorsDeps): LifecycleDoors {
       if (outcome.kind !== "accepted") deps.startRefused(paneId, outcome);
       return outcome;
     },
+    start,
     resume: resumeOne,
     async resumeTeam(wsId, teamId) {
       const take = deps.teamActs(wsId, teamId)?.resume.take ?? [];
-      return Promise.all(take.map(async (paneId) => ({ paneId, outcome: await resumeOne(wsId, paneId) })));
+      return controlTeam(wsId, teamId, "resume", take, { kind: "resuming" });
     },
   };
 }

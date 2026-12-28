@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { teamsOf, visibleWorkspaces } from "../domain/deck";
 import type { Asked } from "../ipc/generated/tasks/Asked";
-import { afterWrite, enter, modes, stalePage, scopeOf, start, switchMode, typed, type Choice, type Session } from "../presentation/palette/session";
+import { afterWrite, enter, modes, rootFrame, stalePage, scopeOf, start, switchMode, typed, type Choice, type Session } from "../presentation/palette/session";
+import { teamVisible } from "../presentation/goTo/goToView";
 import type { Row } from "../presentation/palette/rows";
 import { paletteView, sections, words } from "../presentation/palette/view";
 import { heldBoard } from "../presentation/tasks/boardView";
@@ -79,7 +80,10 @@ export function useWorkspacePalette({ navigation, tasks, recent, tracker, onClos
   }), [life, teams, startAt, filter]);
   const query = page.kind === "root" || page.kind === "tasks" ? text : "";
   const answer = useTaskSearch(tasks, board && ws ? ws : null, query, board, search, snapshot?.version);
-  if (stalePage(frame, ws, life, snapshot?.version, teams, answer?.version)) {
+  if (page.kind === "members" && back && !teamVisible(facts, page.scope.teamId)) {
+    set({ ...session, current: { ...rootFrame(back), rests: true } });
+    say(words.noRunningMembers);
+  } else if (stalePage(frame, ws, life, snapshot?.version, teams, answer?.version)) {
     // A background reset must never turn Enter on a hit into a write on the open card.
     set({ ...session, current: { ...frame, pages: undefined, row: null, rests: true } });
   }
@@ -129,6 +133,10 @@ export function useWorkspacePalette({ navigation, tasks, recent, tracker, onClos
       return;
     }
     switch (pick.kind) {
+      case "controlTeam":
+        tracker?.leave();
+        navigation.controlTeam(pick.scope.wsId, pick.scope.teamId, pick.action);
+        return;
       case "navigate":
         tracker?.leave();
         navigation.onGo(pick.place);
@@ -207,7 +215,7 @@ export function useWorkspacePalette({ navigation, tasks, recent, tracker, onClos
     onBack: back ? previous : null,
     modes: {
       current: mode, labels: modes, select: switchTo, cycle: switchTo,
-      local: page.kind === "root" ? sections[mode].actions(!!facts.hideSuspended, toggle) : [],
+      local: page.kind === "root" ? sections[mode].actions(facts.teamFilter !== null, toggle) : [],
     },
   };
 }

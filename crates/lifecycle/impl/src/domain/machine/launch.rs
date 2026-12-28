@@ -7,10 +7,11 @@
 //! revocation stands, and the attempt it makes is under the start boundary
 //! and under Close like any other.
 
-use super::snapshot::{self, PanePhase, TeamPhase};
+use super::snapshot::{PanePhase, Reading, TeamPhase};
 use super::{capture, create, Effect, Event, Fx, State, Timer, PERMIT_LIFE};
+use crate::domain::command::{Cmd, Pass};
 use crate::domain::dir::Dir;
-use crate::domain::ids::{AskId, AttemptId, OpId, PaneId, PermitId, TeamId, WorkspaceId};
+use crate::domain::ids::{AskId, AttemptId, CommandId, OpId, PaneId, PermitId, TeamId, WorkspaceId};
 use crate::domain::model::{Answer, Refusal};
 use keepdeck_fsm::Owed;
 use keepdeck_lifecycle_api::SessionId;
@@ -71,6 +72,13 @@ pub struct Attempt {
     pub by: Option<OpId>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SessionState {
+    Live,
+    Unconfirmed,
+    Ended,
+}
+
 /// A session of this launch, as the sessions machine reports it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Session {
@@ -78,7 +86,32 @@ pub struct Session {
     pub workspace: Option<WorkspaceId>,
     pub dir: Option<Dir>,
     pub attempt: Option<AttemptId>,
-    pub ended: bool,
+    pub state: SessionState,
+}
+
+impl Session {
+    pub fn ended(&self) -> bool {
+        self.state == SessionState::Ended
+    }
+
+    pub fn unconfirm(&mut self) {
+        if self.state == SessionState::Live {
+            self.state = SessionState::Unconfirmed;
+        }
+    }
+}
+
+/// Exact ownership of the pane, including any unconfirmed sessions.
+/// The index drops an id only on a confirmed exit and has no empty sets.
+pub(super) fn sessions_match(state: &State, pane: PaneId, expected: Option<SessionId>) -> bool {
+    match state.sessions.on(pane) {
+        None => expected.is_none(),
+        Some(ids) => ids.len() == 1 && ids.first().copied() == expected,
+    }
+}
+
+pub(super) fn unconfirmed(state: &State, pane: PaneId) -> bool {
+    state.sessions.on(pane).is_some_and(|ids| ids.iter().any(|id| state.sessions[id].state == SessionState::Unconfirmed))
 }
 
 fn refused(fx: &mut Fx, ask: AskId, refusal: Refusal) {
@@ -90,39 +123,44 @@ fn refused(fx: &mut Fx, ask: AskId, refusal: Refusal) {
 /// them. Two things have no phase and are read otherwise: a folder, by the
 /// hold of the operation removing it; and a pane with no row yet, by the
 /// team its operation brings it in on.
-fn blocked(state: &State, workspace: &WorkspaceId, owner: Option<&LaunchOwner>, dir: Option<&Dir>) -> Option<Refusal> {
+fn blocked(read: &Reading, workspace: &WorkspaceId, owner: Option<&LaunchOwner>, dir: Option<&Dir>) -> Option<Refusal> {
+    let state = read.state;
     if !state.open() {
         return Some(Refusal::BarrierUp);
     }
     if owner.is_some() && state.sessions_down {
         return Some(Refusal::SessionsDown);
     }
-    if let Some(refusal) = capture::workspace_refusal(state, workspace) {
+    if let Some(refusal) = capture::workspace_refusal(read, workspace) {
         return Some(refusal);
     }
-    if dir.is_some_and(|dir| capture::folder_leaving(state, dir)) {
+    if dir.is_some_and(|dir| read.folder_leaving(dir)) {
         return Some(Refusal::TargetLeaving);
     }
-    owner.and_then(LaunchOwner::pane).and_then(|pane| pane_blocked(state, &pane))
+    if matches!(owner, Some(LaunchOwner::Plugin { workspace: own, .. }) if own != workspace) {
+        return Some(Refusal::NotFound);
+    }
+    owner.and_then(LaunchOwner::pane).and_then(|pane| pane_blocked(read, &pane))
 }
 
 /// Why this pane may not start now, if it may not: it starts only on a team
 /// that stands, and only while no teardown is taking it down.
-fn pane_blocked(state: &State, pane: &PaneId) -> Option<Refusal> {
-    let Some(row) = state.world.panes.get(pane) else { return unseen_blocked(state, pane) };
-    if let Some(refusal) = team_blocked(state, &row.team) {
+fn pane_blocked(read: &Reading, pane: &PaneId) -> Option<Refusal> {
+    let state = read.state;
+    let Some(row) = state.world.panes.get(pane) else { return unseen_blocked(read, pane) };
+    if let Some(refusal) = team_blocked(read, &row.team) {
         return Some(refusal);
     }
-    match snapshot::pane_phase(state, pane)? {
+    match read.pane_phase(pane)? {
         // A suspended pane is at rest: no operation has it.
         PanePhase::Live | PanePhase::Suspended => None,
-        PanePhase::Leaving | PanePhase::Restarting | PanePhase::Suspending => Some(Refusal::TargetLeaving),
+        PanePhase::Leaving | PanePhase::Restarting | PanePhase::Stopping | PanePhase::Suspending => Some(Refusal::TargetLeaving),
     }
 }
 
 /// Why a pane on `team` may not start: where the team stands.
-fn team_blocked(state: &State, team: &TeamId) -> Option<Refusal> {
-    match snapshot::team_phase(state, team) {
+fn team_blocked(read: &Reading, team: &TeamId) -> Option<Refusal> {
+    match read.team_phase(team) {
         Some(TeamPhase::Live) => None,
         // Its checkout is still being made: there is no folder to start in.
         Some(TeamPhase::Creating) => Some(Refusal::Busy),
@@ -138,7 +176,8 @@ fn team_blocked(state: &State, team: &TeamId) -> Option<Refusal> {
 /// two read the same. A team that same operation makes, not added yet,
 /// stands at once when it has no checkout to make, and is being made when
 /// it has one. A pane nothing brings in is forgotten, or not known.
-fn unseen_blocked(state: &State, pane: &PaneId) -> Option<Refusal> {
+fn unseen_blocked(read: &Reading, pane: &PaneId) -> Option<Refusal> {
+    let state = read.state;
     if state.forgotten.panes.contains(pane) {
         return Some(Refusal::TargetLeaving);
     }
@@ -146,7 +185,7 @@ fn unseen_blocked(state: &State, pane: &PaneId) -> Option<Refusal> {
         return Some(Refusal::NotFound);
     };
     if state.world.teams.contains_key(team) {
-        return team_blocked(state, team);
+        return team_blocked(read, team);
     }
     match creation {
         // Taken over by a Close, it adds no team. Only a Close of the
@@ -161,19 +200,19 @@ fn unseen_blocked(state: &State, pane: &PaneId) -> Option<Refusal> {
 
 /// A pane has one session at a time: while its last one is still alive —
 /// stopping, too — or a launch of it is admitted, no second launch is let
-/// in. A restart with resume waits for the old process to be gone, at most
-/// the stop's own bound. Read at the lease and again at the admission.
+/// in. A restart waits for a confirmed exit even after a stop timeout.
+/// Read at the lease and again at the admission.
 pub(super) fn pane_busy(state: &State, owner: &LaunchOwner) -> bool {
     let Some(pane) = owner.pane() else { return false };
-    state.sessions.values().any(|row| !row.ended && row.owner.pane() == Some(pane))
-        || state.attempts.values().any(|attempt| attempt.owner.pane() == Some(pane))
+    state.sessions.on(pane).is_some() || state.attempts.values().any(|attempt| attempt.owner.pane() == Some(pane))
 }
 
 /// Why a lease for this target would be refused now, if it would: where
 /// the target stands, and — for a launch — the one session its pane may
 /// have at a time.
-pub(super) fn lease_refusal(state: &State, workspace: &WorkspaceId, owner: Option<&LaunchOwner>, dir: Option<&Dir>) -> Option<Refusal> {
-    if let Some(refusal) = blocked(state, workspace, owner, dir) {
+pub(super) fn lease_refusal(read: &Reading, workspace: &WorkspaceId, owner: Option<&LaunchOwner>, dir: Option<&Dir>) -> Option<Refusal> {
+    let state = read.state;
+    if let Some(refusal) = blocked(read, workspace, owner, dir) {
         return Some(refusal);
     }
     owner.is_some_and(|owner| pane_busy(state, owner)).then_some(Refusal::Busy)
@@ -185,7 +224,7 @@ pub(super) fn try_lease(state: &mut State, lease: LeaseAsk) -> Result<PermitId, 
         LeaseAsk::Launch { workspace, owner, dir } => (workspace, Some(owner), dir),
         LeaseAsk::Arm { workspace, dir } => (workspace, None, Some(dir)),
     };
-    if let Some(refusal) = lease_refusal(state, &workspace, owner.as_ref(), dir.as_ref()) {
+    if let Some(refusal) = lease_refusal(&Reading::live(state), &workspace, owner.as_ref(), dir.as_ref()) {
         return Err(refusal);
     }
     let (n, next) = state.next.permit.next();
@@ -213,9 +252,73 @@ pub(super) fn release(state: &mut State, permit: PermitId) {
     state.permits.remove(&permit);
 }
 
-pub fn admit(state: &mut State, ask: AskId, permit: PermitId, owner: LaunchOwner, dir: Option<Dir>, fx: &mut Fx) {
+/// The command still owns this pane in this folder. A continuation builds
+/// before it has a seat, so its files are delivered on its first measure,
+/// when the machine can check the landing just like an ordinary build.
+fn may_plant(state: &State, command: CommandId, workspace: &WorkspaceId, dir: &Dir) -> bool {
+    let Some(sent) = state.ops.get(&command.op).and_then(|op| op.sent.get(command.index as usize)) else { return false };
+    if sent.answered() {
+        return false;
+    }
+    let (target, plan) = match &sent.cmd {
+        Cmd::PreparePlan { target, cwd, .. } if cwd == dir => (target, None),
+        Cmd::Measure { target, plan, pass: Pass::Before, .. } => (target, Some(*plan)),
+        _ => return false,
+    };
+    let pane = target.pane;
+    let Some(row) = state.starts.rows.get(&pane) else { return false };
+    let Some(fact) = state.starts.facts.as_ref().and_then(|facts| facts.panes.get(&pane)) else { return false };
+    row.step == Some(command.op)
+        && row.target.as_ref() == Some(target)
+        && &target.workspace == workspace
+        && super::start::owns_target(state, target, row, fact)
+        && !super::start::moving(state, pane)
+        && !fact.remote
+        && fact.cwd.as_ref() == Some(dir)
+        && plan.is_none_or(|plan| fact.plan == Some(plan))
+        && Reading::live(state).pane_phase(&pane) == Some(PanePhase::Live)
+        && team_blocked(&Reading::live(state), &fact.team).is_none()
+}
+
+/// Spend once. Neither an expired lease nor a late page release can let a
+/// checkout go while its writer is still in the filesystem.
+pub fn begin_arm(state: &mut State, ask: AskId, permit: PermitId, command: CommandId, workspace: WorkspaceId, dir: Dir, fx: &mut Fx) {
     let Some(given) = state.permits.get(&permit) else { return refused(fx, ask, Refusal::NotFound) };
-    if given.owner.as_ref() != Some(&owner) || given.dir != dir {
+    if given.owner.is_some() || given.workspace != workspace || given.dir.as_ref() != Some(&dir) {
+        return refused(fx, ask, Refusal::NotFound);
+    }
+    let given = state.permits.remove(&permit).expect("the planting permit");
+    if let Some(reason) = blocked(&Reading::live(state), &workspace, None, Some(&dir)) {
+        return refused(fx, ask, reason);
+    }
+    if !may_plant(state, command, &workspace, &dir) {
+        return refused(fx, ask, Refusal::TargetLeaving);
+    }
+    state.plantings.insert(permit, given);
+    fx.answer(ask, Answer::Leased { permit });
+}
+
+/// The PTY runs locally even for a remote agent. Check its client's
+/// directory, but keep the remote session free of local checkout claims.
+/// The old door without start facts may omit a remote client's folder.
+fn in_place(state: &State, workspace: &WorkspaceId, owner: &LaunchOwner, cwd: Option<&Dir>) -> bool {
+    let Some(pane) = owner.pane() else { return true };
+    if let Some(facts) = &state.starts.facts {
+        // can_admit checks the command and this placement against the deck.
+        return facts.panes.get(&pane).is_some_and(|fact| fact.cwd.as_ref() == cwd);
+    }
+    let Some(row) = state.world.panes.get(&pane) else { return false };
+    let Some(team) = state.world.teams.get(&row.team) else { return false };
+    let remote = matches!(owner, LaunchOwner::Remote { .. });
+    &row.workspace == workspace && &team.workspace == workspace && row.remote == remote
+        && ((remote && cwd.is_none())
+            || matches!(&team.at, crate::domain::world::TeamAt::Attached { cwd: at, .. } if Some(at) == cwd))
+}
+
+pub fn admit(state: &mut State, ask: AskId, permit: PermitId, owner: LaunchOwner, cwd: Option<Dir>, fx: &mut Fx) {
+    let Some(given) = state.permits.get(&permit) else { return refused(fx, ask, Refusal::NotFound) };
+    let dir = if matches!(owner, LaunchOwner::Remote { .. }) { None } else { cwd.clone() };
+    if given.owner.as_ref() != Some(&owner) || given.dir != dir || !in_place(state, &given.workspace, &owner, cwd.as_ref()) {
         return refused(fx, ask, Refusal::NotFound);
     }
     let workspace = given.workspace.clone();
@@ -225,7 +328,7 @@ pub fn admit(state: &mut State, ask: AskId, permit: PermitId, owner: LaunchOwner
     let refusal = if state.starts.facts.is_some() && owner.pane().is_some() && !super::start::can_admit(state, permit, &owner) {
         Some(Refusal::TargetLeaving)
     } else {
-        blocked(state, &workspace, Some(&owner), dir.as_ref()).or_else(|| pane_busy(state, &owner).then_some(Refusal::Busy))
+        blocked(&Reading::live(state), &workspace, Some(&owner), dir.as_ref()).or_else(|| pane_busy(state, &owner).then_some(Refusal::Busy))
     };
     if let Some(refusal) = refusal {
         super::start::turned_away(state, permit);
@@ -241,45 +344,31 @@ pub fn admit(state: &mut State, ask: AskId, permit: PermitId, owner: LaunchOwner
 }
 
 pub fn appeared(state: &mut State, session: SessionId, attempt: Option<AttemptId>, owner: SessionOwner, dir: Option<Dir>) {
-    let workspace = match &owner {
+    if state.sessions.get(&session).is_some() {
+        return;
+    }
+    // A replay, or a session for another target, cannot release a launch
+    // claimed by a close. The host echoes the original admission tag.
+    let matched = attempt.filter(|id| state.attempts.get(id).is_some_and(|row| row.owner == owner && row.dir == dir));
+    let workspace = matched.and_then(|id| state.attempts.remove(&id)).map(|row| row.workspace).or_else(|| match &owner {
         LaunchOwner::Plugin { workspace, .. } => Some(workspace.clone()),
         LaunchOwner::Pane { pane } | LaunchOwner::Remote { pane } => state.world.panes.get(pane).map(|row| row.workspace.clone()),
-    };
-    if let Some(attempt) = attempt {
-        state.attempts.remove(&attempt);
-    }
-    // The first thing seen of a session may already be its end: the row is
-    // kept, so its appearance and its end both count.
-    state.sessions.entry(session).or_insert(Session { owner, workspace, dir, attempt, ended: false });
+    });
+    let status = if state.sessions_down || attempt != matched { SessionState::Unconfirmed } else { SessionState::Live };
+    state.sessions.insert(session, Session { owner, workspace, dir, attempt: matched, state: status });
 }
 
-/// What launches need while the machine is in this state: each permit's
-/// revocation, and the stop of a live session that is late — its launch
-/// given up at the start boundary, whatever holds it; or its target
-/// forgotten (after a Close) and no teardown taking it.
+/// Revoke expired permits and stop sessions whose target was forgotten.
 pub fn work(state: &State, mut owed: Owed<Effect, Event>) -> Owed<Effect, Event> {
     for &permit in state.permits.keys() {
         owed = owed.after(PERMIT_LIFE, Event::Timer(Timer::Permit { permit }));
     }
-    for (&session, row) in &state.sessions {
-        if row.ended {
-            continue;
-        }
-        // Before the teardown's claim on it: the teardown that gave the
-        // launch up may be past its own stops, removing the folder the
-        // session runs in.
-        if row.attempt.is_some_and(|attempt| state.late.contains(&attempt)) {
-            owed = owed.run(Effect::Stop { session });
-            continue;
-        }
-        if capture::session_in_teardown(state, row) {
-            continue;
-        }
+    for (&session, row) in state.sessions.open() {
         let forgotten = match &row.owner {
             LaunchOwner::Pane { pane } | LaunchOwner::Remote { pane } => state.forgotten.pane(&state.world, pane),
             LaunchOwner::Plugin { workspace, .. } => state.forgotten.workspaces.contains(workspace),
         };
-        if forgotten {
+        if forgotten && !capture::session_in_teardown(state, row) {
             owed = owed.run(Effect::Stop { session });
         }
     }

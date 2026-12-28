@@ -21,15 +21,28 @@ export interface RowSection<Row extends SearchedRow> {
   items: readonly Row[];
 }
 
+const wordsIn = (text: string) => text.toLowerCase().split(/\s+/).filter(Boolean);
+
+function rowMatcher(words: string[], alternate?: string[]) {
+  return (row: SearchedRow) => {
+    const searched = [row.key ?? "", row.name, row.also ?? ""].join("\n").toLowerCase();
+    const has = (word: string) => searched.includes(word);
+    return words.every(has) || (alternate !== undefined && alternate.every(has));
+  };
+}
+
+/** When only existence matters, either reading of the whole query suffices. */
+export function matchesEitherLayout(text: string) {
+  const other = otherLayout(text.trim());
+  return rowMatcher(wordsIn(text), other === null ? undefined : wordsIn(other));
+}
+
 /** The rows `text` leaves: every typed word is in the row's number, its
  * name or what else it is found by, in any order. */
 export function matching<Row extends SearchedRow>(sections: readonly RowSection<Row>[], text: string): readonly RowSection<Row>[] {
-  const words = text.toLowerCase().split(/\s+/).filter((word) => word !== "");
+  const words = wordsIn(text);
   if (words.length === 0) return sections;
-  const found = (row: Row) => {
-    const searched = [row.key ?? "", row.name, row.also ?? ""].join("\n").toLowerCase();
-    return words.every((word) => searched.includes(word));
-  };
+  const found = rowMatcher(words);
   return sections.map((section) => ({ ...section, items: section.items.filter(found) }));
 }
 

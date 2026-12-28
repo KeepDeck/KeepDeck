@@ -1,13 +1,13 @@
 import type { AgentInfo } from "../../domain/agents";
 import type { CommandRegistry } from "../../domain/commands";
 import type { PaneActivity } from "../../domain/status";
-import type { AgentReach, WorkspacePatch, WorkspaceUpdateResult } from "../../domain/deck";
+import type { AgentLifecycle, WorkspacePatch, WorkspaceUpdateResult } from "../../domain/deck";
 import type { WorkspaceRef } from "../../domain/workspaceInstance";
 import type { IntentOutcome, ResumeOutcome, SuspendResult } from "../../domain/lifecycle";
 import type { Seat } from "../../ipc/generated/roles/Seat";
 import type { SpawnRefusal } from "../../ipc/generated/roles/SpawnRefusal";
 import type { Asker } from "../../ipc/generated/shell/Asker";
-import type { CreatePaneRequest, CreateTeamRequest } from "../agentOrchestrator";
+import type { AgentOrchestrator, CreatePaneRequest, CreateTeamRequest } from "../agentOrchestrator";
 import type { McpLibrary } from "../mcpLibrary";
 import type { SkillsLibrary } from "../skillsLibrary";
 import type { Deck } from "../useDeck";
@@ -51,7 +51,7 @@ export interface CoreCommandDeps {
   /** Whether a pane's agent is running at all — the orchestrator's answer.
    * `activityOf` speaks only for a running one; a pane whose agent is down
    * reported nothing, and the roster said nothing about why. */
-  reachOf(paneId: string): AgentReach | null;
+  reachOf(paneId: string): AgentLifecycle | null;
   /** Show a pane to the person, select it and hand keyboard input to its
    * live terminal — the person's "show", the one a tray chip makes: for a
    * call the person makes through a plugin (the voice). */
@@ -65,10 +65,13 @@ export interface CoreCommandDeps {
   requestCloseAgent(wsId: string, paneId: string, label: string): void;
   /** Stop an agent, keeping its pane — the same flow as ⇧⌘W. Resolves to
    * whether it is being suspended, or why not. */
+  stopAgent(workspace: WorkspaceRef, paneId: string): Promise<IntentOutcome>;
+  restartAgent: AgentOrchestrator["restart"];
   suspendAgent(wsId: string, paneId: string): Promise<SuspendResult>;
   /** Ask for a stopped agent back — the same gesture as its card's Resume,
    * reporting what it did. */
   resumeAgent(wsId: string, paneId: string): Promise<ResumeOutcome>;
+  resumeTeam: AgentOrchestrator["resumeTeam"];
   /** Edit a workspace — the same door the settings form and the rename
    * use, so the lifecycle hears every edit. */
   updateWorkspace(workspace: WorkspaceRef, patch: WorkspacePatch): WorkspaceUpdateResult;
@@ -96,6 +99,7 @@ export interface CoreCommandDeps {
    * worktree offer and all, so the destructive step keeps its human
    * confirmation the way `requestCloseAgent` does. */
   requestDisbandTeam(wsId: string, teamId: string): void;
+  requestSuspendTeam(wsId: string, teamId: string): boolean;
   /** Re-issue a team's failed worktree create — the card's Retry — and
    * hand back what the machine said. */
   retryProvisioning(wsId: string, teamId: string): Promise<IntentOutcome>;

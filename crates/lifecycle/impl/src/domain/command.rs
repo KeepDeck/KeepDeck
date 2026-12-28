@@ -70,7 +70,7 @@ pub enum WakeEdit {
     /// Asked for by the person: on its way up by request, what it rose from
     /// kept.
     BeginManual,
-    /// Held down by the launch policy: parked.
+    /// Retire an automatic restore marker from an older page.
     Park,
     /// Brought up: its plan is ready, the marker of its way up goes.
     ClearIdle,
@@ -141,14 +141,21 @@ pub enum Cmd {
     RemovePane { workspace: WorkspaceId, pane: PaneId },
     RemoveTeam { workspace: WorkspaceId, team: TeamId },
     RemoveWorkspace { workspace: WorkspaceId },
-    /// The workspace is being put away, and `panes` — the agents the archive
-    /// stops — are marked suspended in the same change.
-    MarkArchived { workspace: WorkspaceId, panes: Vec<PaneId> },
+    /// Suspend the local agents in `panes` and park the remote clients in
+    /// `park` with the workspace. The agents on their servers keep running.
+    MarkArchived {
+        workspace: WorkspaceId,
+        panes: Vec<PaneId>,
+        #[serde(default)]
+        park: Vec<PaneId>,
+    },
     /// The archive is over: the workspace is put away, no longer being put
     /// away — and whether taking KeepDeck's files out of its folders is still
     /// owed, which a next launch tries again and settles again.
     SettleArchive { workspace: WorkspaceId, disarm_owed: bool },
     ClearArchived { workspace: WorkspaceId },
+    /// An explicit stop keeps the pane and its conversation in place.
+    MarkStopped { workspace: WorkspaceId, instance: String, pane: PaneId },
     /// `put_back`: a pane whose wake failed, put back down as it was — the
     /// date it was suspended at kept, its place among the chips unmoved.
     MarkSuspended {
@@ -187,6 +194,14 @@ pub enum Cmd {
         #[ts(optional)]
         expected_open: Option<CommandId>,
     },
+    /// Compare and retire in one synchronous operation on the page.
+    /// A refusal must leave the plan and the reporting channel intact.
+    RetireSeat {
+        pane: PaneId,
+        terminal: keepdeck_lifecycle_api::SessionId,
+        expected_open: CommandId,
+        activity: crate::domain::model::SeatActivity,
+    },
     /// A start asks whether the folder the target wakes in is still there.
     ProbeDir { target: StartTarget, dir: Dir },
     /// A start asks for the target's launch plan, kept by the page under
@@ -200,6 +215,11 @@ pub enum Cmd {
     /// command's id, and admitted by that permit.
     OpenPane {
         target: StartTarget,
+        /// Reports for terminals through this id predate this open, even
+        /// when the page never received the previous spawn's reply.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        after_terminal: Option<keepdeck_lifecycle_api::SessionId>,
         plan: CommandId,
         mode: PlanMode,
         permit: PermitId,
@@ -293,12 +313,14 @@ impl Cmd {
             | Cmd::MarkArchived { .. }
             | Cmd::SettleArchive { .. }
             | Cmd::ClearArchived { .. }
+            | Cmd::MarkStopped { .. }
             | Cmd::MarkSuspended { .. }
             | Cmd::ClearSuspended { .. }
             | Cmd::SetWake { .. } => Owner::Deck,
             Cmd::DeleteTeamTasks { .. } | Cmd::ForgetBoards { .. } | Cmd::RetainTeams { .. } => Owner::Boards,
             Cmd::ForgetPaneMail { .. } | Cmd::RetainPanes { .. } => Owner::Mail,
             Cmd::Retire { .. }
+            | Cmd::RetireSeat { .. }
             | Cmd::ProbeDir { .. }
             | Cmd::PreparePlan { .. }
             | Cmd::Measure { .. }
@@ -339,7 +361,13 @@ pub enum Outcome {
     /// answer wrote, the command's own; of a repeat, only those it found
     /// missing. A success as `Applied` is, the one that names who was seated:
     /// an `Applied` of an older page says it was written, never who.
-    Seated { revision: Option<Revision>, panes: Vec<PaneId> },
+    Seated {
+        revision: Option<Revision>,
+        panes: Vec<PaneId>,
+        /// The remote members among these panes. Older pages reported only ids.
+        #[serde(default)]
+        remote: Vec<PaneId>,
+    },
     /// What the command does was already there — a repeat after a restart.
     Unchanged { revision: Option<Revision> },
     Rejected { why: Why },
@@ -479,7 +507,7 @@ mod tests {
         assert_eq!(Cmd::PreparePlan { target: target.clone(), mode: PlanMode::Fresh, cwd: Dir::new("/wt") }.owner(), Owner::RunState);
         let plan = CommandId { op: OpId(6), index: 0 };
         assert_eq!(Cmd::Measure { target: target.clone(), plan, pass: Pass::Before, epoch: 1 }.owner(), Owner::RunState);
-        let open = Cmd::OpenPane { target, plan, mode: PlanMode::Fresh, permit: PermitId(1), owner: LaunchOwner::Pane { pane }, dir: Some(Dir::new("/wt")), cols: 80, rows: 24, epoch: 1 };
+        let open = Cmd::OpenPane { target, after_terminal: None, plan, mode: PlanMode::Fresh, permit: PermitId(1), owner: LaunchOwner::Pane { pane }, dir: Some(Dir::new("/wt")), cols: 80, rows: 24, epoch: 1 };
         assert_eq!(open.owner(), Owner::RunState);
         assert_eq!(Cmd::DeleteTeamTasks { workspace: ws(), team }.owner(), Owner::Boards);
         assert_eq!(Cmd::ForgetPaneMail { workspace: ws(), pane }.owner(), Owner::Mail);
@@ -492,12 +520,20 @@ mod tests {
     }
 
     #[test]
+    fn an_archive_from_an_older_journal_names_no_clients_to_park() {
+        let wire = json!({ "kind": "markArchived", "workspace": "ws-a1", "panes": ["pane-3"] });
+        assert_eq!(serde_json::from_value::<Cmd>(wire).unwrap(), Cmd::MarkArchived { workspace: ws(), panes: vec![PaneId(3)], park: vec![] });
+    }
+
+    #[test]
     fn a_seat_answers_who_it_wrote_and_an_older_pages_applied_still_reads() {
-        let seated = Outcome::Seated { revision: Some(Revision(7)), panes: vec![PaneId(3)] };
-        let wire = json!({ "kind": "seated", "revision": 7, "panes": ["pane-3"] });
+        let seated = Outcome::Seated { revision: Some(Revision(7)), panes: vec![PaneId(3)], remote: vec![PaneId(3)] };
+        let wire = json!({ "kind": "seated", "revision": 7, "panes": ["pane-3"], "remote": ["pane-3"] });
         assert_eq!(serde_json::to_value(&seated).unwrap(), wire);
         assert_eq!(serde_json::from_value::<Outcome>(wire).unwrap(), seated);
         assert_eq!(seated.revision(), Some(Revision(7)), "durable once a deck at its revision is saved");
+        let local = serde_json::from_value::<Outcome>(json!({ "kind": "seated", "revision": 7, "panes": ["pane-3"] })).unwrap();
+        assert_eq!(local, Outcome::Seated { revision: Some(Revision(7)), panes: vec![PaneId(3)], remote: vec![] });
         let older = serde_json::from_value::<Outcome>(json!({ "kind": "applied", "revision": 7 })).unwrap();
         assert_eq!(older, Outcome::Applied { revision: Some(Revision(7)) });
     }
@@ -548,7 +584,7 @@ mod tests {
         let wire = json!({ "kind": "measure", "target": wire_target, "plan": { "op": 9, "index": 0 }, "pass": { "kind": "after", "permit": 4 }, "epoch": 3 });
         assert_eq!(serde_json::to_value(&measure).unwrap(), wire);
         assert_eq!(serde_json::from_value::<Cmd>(wire).unwrap(), measure);
-        let open = Cmd::OpenPane { target, plan, mode: PlanMode::Fresh, permit: PermitId(4), owner: LaunchOwner::Remote { pane: PaneId(3) }, dir: None, cols: 120, rows: 40, epoch: 3 };
+        let open = Cmd::OpenPane { target, after_terminal: None, plan, mode: PlanMode::Fresh, permit: PermitId(4), owner: LaunchOwner::Remote { pane: PaneId(3) }, dir: None, cols: 120, rows: 40, epoch: 3 };
         let wire = json!({
             "kind": "openPane",
             "target": wire_target,

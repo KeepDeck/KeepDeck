@@ -101,6 +101,39 @@ describe("agent.focus / agent.close / pane.write", () => {
     expect(requestCloseAgent).toHaveBeenCalledWith("ws-1", "p1", "Claude 1");
   });
 
+  it("stops only the addressed pane and returns its refusal if the operation lost the race", async () => {
+    const ws = twoPanes();
+    const { registry, stopAgent, suspendAgent, requestCloseAgent } = setup([ws]);
+    const result = await registry.execute("agent.stop", { agent: "reviewer" }, PERSON);
+    expect(result).toEqual({ ok: true, value: { workspaceId: "ws-1", paneId: "p2" } });
+    expect(stopAgent).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: ws.id, instance: ws.instance }), "p2");
+    expect(suspendAgent).not.toHaveBeenCalled();
+    expect(requestCloseAgent).not.toHaveBeenCalled();
+    stopAgent.mockResolvedValueOnce({ kind: "refused", refusal: { kind: "cannotStop" } });
+    expect(await registry.execute("agent.stop", { agent: "reviewer" }, PERSON)).toMatchObject({
+      ok: false, error: { message: expect.stringContaining("cannot be stopped") },
+    });
+  });
+
+  it("defaults agent.restart to resume and never retries a refusal as fresh", async () => {
+    const { registry, restartAgent } = setup([twoPanes()]);
+    restartAgent.mockResolvedValueOnce({ kind: "refused", refusal: { kind: "agentUnavailable" } });
+    expect(await registry.execute("agent.restart", { agent: "reviewer" }, FROM_AGENT)).toMatchObject({
+      ok: false, error: { message: expect.stringContaining("cannot resume") },
+    });
+    expect(restartAgent).toHaveBeenCalledExactlyOnceWith("ws-1", "p2", "resume");
+    expect(await registry.execute("agent.restart", { agent: "reviewer", mode: "fresh" }, FROM_AGENT)).toEqual({
+      ok: true, value: { workspaceId: "ws-1", paneId: "p2" },
+    });
+    expect(restartAgent).toHaveBeenLastCalledWith("ws-1", "p2", "fresh");
+  });
+
+  it.each(["", "new", "resum"])("rejects restart mode %j before acting", async (mode) => {
+    const { registry, restartAgent } = setup([twoPanes()]);
+    expect((await registry.execute("agent.restart", { agent: "reviewer", mode }, FROM_AGENT)).ok).toBe(false);
+    expect(restartAgent).not.toHaveBeenCalled();
+  });
+
   it("suspends the addressed pane without the confirm dialog", async () => {
     const { registry, suspendAgent, requestCloseAgent } = setup([twoPanes()]);
     const result = await registry.execute("agent.suspend", { agent: "reviewer" }, PERSON);
@@ -162,7 +195,7 @@ describe("agent.focus / agent.close / pane.write", () => {
     const refusal = { kind: "refused", refusal: { kind: "barrierUp" } } as const;
     resumeAgent.mockResolvedValueOnce(refusal);
     const barred = await registry.execute("agent.resume", { agent: "p1" }, PERSON);
-    if (!barred.ok) expect(barred.error.message).toBe(intentOutcomeText(refusal));
+    if (!barred.ok) expect(barred.error.message).toBe(`Claude 1 — ${intentOutcomeText(refusal)}`);
     expect(barred.ok).toBe(false);
   });
 
@@ -177,7 +210,7 @@ describe("agent.focus / agent.close / pane.write", () => {
         panes: [{ id: "p9", agentType: "claude", idle: { reason: "suspended", at: "2026-11-16T00:00:00.000Z" } }],
       }),
     ]);
-    for (const id of ["agent.resume", "agent.suspend", "agent.close", "agent.focus"]) {
+    for (const id of ["agent.resume", "agent.stop", "agent.restart", "agent.suspend", "agent.close", "agent.focus"]) {
       const result = await registry.execute(id, { workspace: "old", agent: "p9" }, PERSON);
       expect(result, id).toEqual({ ok: false, error: { code: "failed", message: workspaceArchivedMessage({ name: "old" }) } });
     }

@@ -7,13 +7,13 @@ import { createAssignmentPort } from "./reassign";
 
 const change = {
   kind: "reassign" as const, workspace: "w", pane: "p",
-  assignment: { caller: "lead", from: "impl-1", fromRoleId: null, role: "reviewer", terminal: 7 },
+  assignment: { caller: "lead", from: "impl-1", fromRoleId: null, role: "reviewer", terminal: 7, activity: "done" as const },
 };
 
 function setup() {
   let binding = (_event: AcceptedBinding) => {};
   const view: StartView = {
-    run: 42, reach: { kind: "running" }, cause: "running", canWake: false, missingDir: null,
+    run: 42, status: { kind: "running" }, cause: "running", actions: { canWake: false, canStop: true, restart: null, suspendBlock: null }, missingDir: null,
     failedBuild: null, wakeFailed: null, occupied: null, permit: null,
   };
   const facts: { process: PaneSessionState; activity?: PaneActivity } = {
@@ -85,7 +85,7 @@ describe("confirming a change of role", () => {
 
   it("reports a failed launch separately from a saved assignment", async () => {
     const h = setup();
-    h.view.reach = { kind: "down", why: "failed-to-start" };
+    h.view.status = { kind: "failed-to-start" };
     h.view.cause = "failed";
     expect(await h.port.assign(change)).toBe("failed");
   });

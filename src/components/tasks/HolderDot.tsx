@@ -1,6 +1,6 @@
 import { GoToIcon } from "@keepdeck/ui-kit";
 import { pictureProps } from "@keepdeck/ui-kit/pictureProps";
-import { useAgentReach } from "../../app/useAgentReach";
+import { useAgentLifecycle } from "../../app/useAgentLifecycle";
 import { usePaneActivity } from "../../app/usePaneActivity";
 import { holderDotView, type AgentAt, type HolderDotView } from "../../presentation/tasks";
 import { TipButton } from "../../ui/TipButton";
@@ -9,7 +9,7 @@ import { TipButton } from "../../ui/TipButton";
  * what draws the dot is not built again as the agent goes on. */
 function useHolderDot(holder: AgentAt): HolderDotView {
   const paneId = holder.pane.kind === "pane" ? holder.pane.paneId : null;
-  return holderDotView(holder, useAgentReach(paneId), usePaneActivity(paneId));
+  return holderDotView(holder, useAgentLifecycle(paneId), usePaneActivity(paneId));
 }
 
 /** What a role's agent is doing, as a dot. */

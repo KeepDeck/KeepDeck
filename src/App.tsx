@@ -34,6 +34,7 @@ import {
 } from "./domain/deck";
 import { pickFolder } from "./ipc/dialogs";
 import { inspectRepo, listBranches, listWorktrees, probeWorktree } from "./ipc/worktree";
+import { intentOutcomeText, restartOutcomeText } from "./presentation/lifecycleWords";
 import { claimsOn } from "./ipc/lifecycle";
 import {
   notifyAgentCrashed,
@@ -269,7 +270,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
               onPaneTitle={deck.setPaneAutoTitle}
               idleBlocked={runView.blocked}
               wakeFailed={runView.wakeFailed}
-              wakeRefused={runView.wakeRefused}
+              paneActions={runView.paneActions}
               occupiedPanes={runView.occupied}
               onForkOccupied={agentFlow.forkPaneSession}
               onDismissOccupied={orchestrator.dismissOccupied}
@@ -278,6 +279,12 @@ function App({ runtime }: { runtime: AppRuntime }) {
               specByPane={specByPane}
               failedPanes={failedPanes}
               onStartFresh={runtime.application.startFresh}
+              onStopAgent={(workspace, paneId) => {
+                void orchestrator.stop(workspace, paneId).then((outcome) => {
+                  const refused = intentOutcomeText(outcome);
+                  if (refused) pushAlert("Can't stop this agent", refused);
+                });
+              }}
               onResumeAgent={(wsId, paneId) => {
                 void askForPaneBack(orchestrator.resume, deck.workspaces, agents, wsId, paneId).then((refused) => {
                   if (refused) pushAlert("Can't resume this agent", refused);
@@ -304,7 +311,16 @@ function App({ runtime }: { runtime: AppRuntime }) {
                   agents,
                 )
               }
-              onRestartAgent={orchestrator.restart}
+              onStartAgent={orchestrator.start}
+              onRestartAgent={async (wsId, paneId, mode, target) => {
+                const outcome = await orchestrator.restart(wsId, paneId, mode, target);
+                // The exit card reports its own refusals inline.
+                if (mode === "resume") {
+                  const refused = restartOutcomeText(outcome, mode);
+                  if (refused) pushAlert("Can't restart this agent", refused);
+                }
+                return outcome;
+              }}
               restartEpochs={runView.epochs}
               onRetryPlanBuild={orchestrator.retryPlanBuild}
             />

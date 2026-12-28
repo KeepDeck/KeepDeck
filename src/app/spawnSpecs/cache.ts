@@ -7,6 +7,7 @@
  * generation per pane is what makes invalidation real (dropping a spec while
  * its build is in flight must make that build land nowhere).
  */
+import { sameCommand } from "../lifecycleSnapshot";
 import type { ResumeOrigin } from "../../domain/agents";
 import type { CommandId } from "../../ipc/generated/lifecycle/CommandId";
 import type { BuiltPlan } from "./plan";
@@ -52,11 +53,29 @@ export interface AskedPlan {
  * build that says nothing of it is taken back only by a drop. */
 export interface AskedBuild extends AskedPlan {
   stands?(): boolean;
+  /** A continuation has no seat yet. Its landing owns the write. */
+  continued?: boolean;
 }
 
 /** The plan each pane's was built as, when the machine asked for it. It
  * goes with the plan — replaced, dropped, or about to be by a later build. */
 const askedPlans = new Map<string, AskedPlan>();
+const deliveries = new WeakMap<AskedPlan, BuiltPlan["deliver"]>();
+
+/** A continued conversation may land away from its recorded folder.
+ * Only the measure of the installed plan can deliver it there. */
+export async function deliverContinuation(pane: string, plan: CommandId, command: CommandId, landing: () => string | null, stands: () => boolean): Promise<void> {
+  const installed = askedPlans.get(pane);
+  if (!installed || !sameCommand(installed.command, plan)) return;
+  const deliver = deliveries.get(installed);
+  if (!deliver) return;
+  const cwd = landing();
+  if (cwd === null) return;
+  const current = () => askedPlans.get(pane) === installed && stands();
+  if (!current()) return;
+  await deliver(current, command, cwd).catch(() => {});
+  if (current()) deliveries.delete(installed);
+}
 
 /**
  * Who to tell when the answer to "what does this pane run" changes.
@@ -71,25 +90,27 @@ const askedPlans = new Map<string, AskedPlan>();
  * The registry beside it ([`subscribeSessions`]) already worked this way. A
  * module-level store that mutates behind an await needs a way to say so.
  */
-const specListeners = new Set<() => void>();
+const specListeners = new Set<(paneId: string) => void>();
 
 /** Tell me when any pane's plan, or its build failure, changes. */
-export function subscribeSpawnSpecs(listener: () => void): () => void {
+export function subscribeSpawnSpecs(listener: (paneId: string) => void): () => void {
   specListeners.add(listener);
   return () => {
     specListeners.delete(listener);
   };
 }
 
-function notifySpecs(): void {
-  for (const listener of [...specListeners]) listener();
+function notifySpecs(paneId: string): void {
+  for (const listener of [...specListeners]) listener(paneId);
 }
 
 function reserveBuild(paneId: string): number {
   const generation = (buildGenerations.get(paneId) ?? 0) + 1;
   buildGenerations.set(paneId, generation);
   pending.add(paneId);
-  askedPlans.delete(paneId);
+  // The old command stops naming this plan now, even while the next
+  // build is waiting. The start facts must see that gap.
+  if (askedPlans.delete(paneId)) notifySpecs(paneId);
   return generation;
 }
 
@@ -113,7 +134,7 @@ export async function buildAndCache(
     // delivered, and the pane is free for the next build.
     if (!stands()) {
       pending.delete(paneId);
-      notifySpecs();
+      notifySpecs(paneId);
       return false;
     }
     pending.delete(paneId);
@@ -130,15 +151,18 @@ export async function buildAndCache(
     // rather than trusted: the contract says it never rejects, but a rejection
     // reaching the catch below would leave this pane cached and its build
     // failed at once.
-    await built.deliver(() => ours() && stands()).catch(() => {});
+    if (!asked?.continued) await built.deliver(() => ours() && stands(), asked?.command).catch(() => {});
     if (asked && ours()) {
       // Named by the machine's command only once delivered, and only while
       // nothing overtook it on the way; taken back on the way, the plan
       // goes again — this build's own, and nothing a later one installed.
-      if (stands()) askedPlans.set(paneId, { command: asked.command, cwd: asked.cwd });
-      else specs.delete(paneId);
+      if (stands()) {
+        const installed = { command: asked.command, cwd: asked.cwd };
+        if (asked.continued) deliveries.set(installed, built.deliver);
+        askedPlans.set(paneId, installed);
+      } else specs.delete(paneId);
     }
-    notifySpecs();
+    notifySpecs(paneId);
     return true;
   } catch (error) {
     if (ours()) {
@@ -146,14 +170,13 @@ export async function buildAndCache(
       // not silently become a local one (the reason buildPlan rethrows) —
       // the failure is the caller's to report.
       pending.delete(paneId);
-      notifySpecs();
+      notifySpecs(paneId);
     }
     throw error;
   }
 }
 
-/** Forget a pane's plan so the next build starts clean (the respawn-fresh
- * path after a dead resume). */
+/** Retire the plan before preparing the next launch of this pane. */
 export function dropPaneSpawnSpec(paneId: string): void {
   specs.delete(paneId);
   askedPlans.delete(paneId);
@@ -164,7 +187,7 @@ export function dropPaneSpawnSpec(paneId: string): void {
   // reserve a generation this line then bumps past, and a build that loses
   // its generation never leaves `pending` — the pane would read as being
   // built for good.
-  notifySpecs();
+  notifySpecs(paneId);
 }
 
 /** The plan the machine asked for, as the pane's plan was built, while that
@@ -188,7 +211,7 @@ export function bindPaneSpawnSpecSession(
   const spec = specs.get(paneId);
   if (!spec?.forkOf || spec.forkSessionId) return;
   specs.set(paneId, { ...spec, forkSessionId: sessionId });
-  notifySpecs();
+  notifySpecs(paneId);
 }
 
 /** Re-stamp WHO asked for a cached resume plan. The origin is a field of the
@@ -201,7 +224,7 @@ export function markPaneResumeOrigin(paneId: string, origin: ResumeOrigin): void
   const spec = specs.get(paneId);
   if (!spec?.resumeOf) return;
   specs.set(paneId, { ...spec, resumeOrigin: origin });
-  notifySpecs();
+  notifySpecs(paneId);
 }
 
 

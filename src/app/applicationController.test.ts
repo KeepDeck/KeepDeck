@@ -8,7 +8,6 @@ import { createWorkspaceInstance } from "../domain/workspaceInstance";
 import type { IntentOutcome } from "../domain/lifecycle";
 import type { Notification } from "../domain/notifications";
 import { intentOutcomeText } from "../presentation/lifecycleWords";
-import { resumeOutcomeText } from "../presentation/resumeWords";
 import { createDeckStore } from "./deckStore";
 import { deckQueue } from "./deckWrites.test-support";
 import { createHintChannel } from "./hintChannel";
@@ -44,6 +43,8 @@ function dependencies() {
   } satisfies ApplicationPlugins;
   const accepted: IntentOutcome = { kind: "accepted", op: 1, minted: { workspace: null, team: "team-1", panes: [] } };
   const orchestrator = {
+    stop: vi.fn<ApplicationOrchestrator["stop"]>(),
+    restart: vi.fn<ApplicationOrchestrator["restart"]>(),
     suspend: vi.fn<ApplicationOrchestrator["suspend"]>(async () => ({ kind: "suspending" })),
     resume: vi.fn<ApplicationOrchestrator["resume"]>(async () => ({ kind: "resuming" })),
     resumeTeam: vi.fn<ApplicationOrchestrator["resumeTeam"]>(async () => []),
@@ -63,6 +64,7 @@ function ui() {
   return {
     agents: vi.fn(() => []),
     requestCloseAgent: vi.fn(),
+    requestSuspendTeam: vi.fn(() => false),
     requestDisbandTeam: vi.fn(),
     openSettings: vi.fn(() => true),
     openUsage: vi.fn(() => true),
@@ -407,7 +409,7 @@ describe("application controller", () => {
   /** A controller over ws-1 (pane-1, pane-2 on team-1) behind ws-2, on
    * screen; the real stage's writer, its show and reveal watched; the
    * machine's answer to a Start fresh `answered`. */
-  function startingFresh(answered: Promise<IntentOutcome>) {
+  function startingFresh(answered: Promise<IntentOutcome>, activityOf?: Parameters<typeof createApplicationController>[0]["activityOf"]) {
     const target = workspace();
     const other: Workspace = { ...workspace(), id: "ws-2", instance: createWorkspaceInstance(), panes: [] };
     const deck = createDeckStore({ ...initialDeckState, workspaces: [other, target], activeId: "ws-2" });
@@ -422,6 +424,7 @@ describe("application controller", () => {
       plugins,
       orchestrator,
       paneInputFocus: focus,
+      activityOf,
       stage: writer,
       skills: noSkills(),
       mcpLibrary: noMcp(),
@@ -433,6 +436,17 @@ describe("application controller", () => {
     controller.bindUi(ui());
     return { deck, orchestrator, focus, writer, controller, plugins, target };
   }
+
+  it("rechecks the terminal prompt before typing a task number even during startup", async () => {
+    const { orchestrator, controller } = startingFresh(
+      Promise.resolve({ kind: "accepted", op: 1, minted: { workspace: null, team: null, panes: [] } }),
+      () => ({ state: "waiting", reason: "permission", since: 1 }),
+    );
+    for (const kind of ["starting", "running", "restarting"] as const) {
+      orchestrator.reachOf.mockReturnValue({ kind });
+      expect(await controller.typeInto("pane-1", "task-7 ")).toBe("blocked");
+    }
+  });
 
   it("asks the manager to reveal a notification before any workspace change", () => {
     const { deck, plugins, controller, target } = startingFresh(Promise.resolve({ kind: "accepted", op: 1, minted: { workspace: null, team: null, panes: [] } }));
@@ -757,7 +771,7 @@ describe("application controller", () => {
     expect(orchestrator.resumeTeam).toHaveBeenCalledWith("ws-1", "team-1");
     const [title, message] = view.pushAlert.mock.calls[0];
     expect(title).toBe("Can't resume the team");
-    expect(message).toBe(resumeOutcomeText({ kind: "refused", refusal: { kind: "alreadyClosing" } }, "Agent 2"));
+    expect(message).toBe("claude 2 — It is already being closed.");
 
     // Everyone coming: nothing to say.
     view.pushAlert.mockClear();

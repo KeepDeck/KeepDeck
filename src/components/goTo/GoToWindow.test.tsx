@@ -21,13 +21,17 @@ describe("GoToWindow", () => {
   let restore = () => {};
   let tasks = boardsShut();
   const showPane = vi.fn();
+  const requestSuspendTeam = vi.fn();
+  const resumeTeam = vi.fn();
+  const teamActs = vi.fn<Parameters<typeof useGoTo>[0]["teamActs"]>(() => null);
+  let runningTeams: Record<string, string[]>;
   const activateTeam = (wsId: string, teamId: string) => void store.dispatchAll([{ type: "selectWorkspace", id: wsId }, { type: "openTeam", wsId, teamId }]);
   function Probe({ blocked }: { blocked: boolean }) {
     const deck = useDeck(store);
     const modal = useModalRouter({ transactionOpen: false });
     const active = findWorkspace(deck.workspaces, deck.activeId);
     const openTeamId = (active && openTeamOf(active, deck.viewOf(deck.activeId))?.id) ?? null;
-    const goTo = useGoTo({ deck, openTeamId, markOf: () => "idle", modal, blocked: blocked || modal.anyDialogOpen, pushAlert: vi.fn(), doors: { activateTeam, showPane, openTask: vi.fn(), selectWorkspace: vi.fn() } });
+    const goTo = useGoTo({ deck, teamActs, requestSuspendTeam, openTeamId, runningTeams, markOf: () => "idle", modal, blocked: blocked || modal.anyDialogOpen, pushAlert: vi.fn(), doors: { activateTeam, showPane, resumeTeam, openTask: vi.fn(), selectWorkspace: vi.fn() } });
     if (modal.tasksOpen) return createElement("output", null, modal.tasksFocus?.taskId);
     return goTo.window && createElement(GoToWindow, { ...goTo.window, tasks, recent: [] });
   }
@@ -48,6 +52,13 @@ describe("GoToWindow", () => {
     restore = pinListViewport("palette__list", 400, 640, 34);
     tasks = boardsShut();
     showPane.mockClear();
+    teamActs.mockReturnValue(null);
+    requestSuspendTeam.mockClear();
+    resumeTeam.mockClear();
+    runningTeams = {
+      api: ["a-lead"], docs: ["d-lead", "d-impl"], web: ["w-lead"],
+      "team-1": ["pane-1", "pane-2", "pane-3"], "team-2": ["pane-5"], "team-r": ["pane-7"], "team-s": ["pane-9"],
+    };
     store = createDeckStore(deckState({
       workspaces: [teamedWorkspace("one", ["a-lead"], "api"), teamedWorkspace("two", ["d-lead", "d-impl"], "docs"), teamedWorkspace("three", ["w-lead"], "web")],
       activeId: "one",
@@ -118,7 +129,8 @@ describe("GoToWindow", () => {
     expect(onScreen()).toBe("two");
   });
 
-  it("hides only wholly suspended teams, keeping their tasks reachable and the toggle visible", () => {
+  it("uses the running teams across workspaces, keeping hidden teams' tasks and the toggle reachable", () => {
+    runningTeams = { "team-1": ["pane-2"], "team-s": ["pane-9"] };
     const spaces = teamedWorkspaces();
     for (const pane of spaces[0].panes) {
       if (pane.id === "pane-1" || pane.id === "pane-5") pane.idle = { reason: "suspended", at: "2026-07-25T10:00:00.000Z" };
@@ -127,14 +139,92 @@ describe("GoToWindow", () => {
     const names = () => [...document.querySelectorAll(".palette__name")].map((item) => item.textContent);
     expect(names()).toContain("api");
     expect(names()).not.toContain("web");
-    click("⌃Sshow suspended");
+    expect(names()).toContain("site");
+    expect(names()).not.toContain("keepdeck");
+    click("⌃Sshow all teams");
+    expect(names()).toContain("keepdeck");
     expect(names()).toContain("web");
+    expect(document.body.textContent).toContain("⌃Sonly running");
     key("ы", { ctrlKey: true, code: "KeyS" });
     expect(names()).not.toContain("web");
     type("6");
     expect(document.querySelector(".palette__key mark")?.textContent).toBe("6");
     key("Enter");
     expect(document.querySelector("output")?.textContent).toBe("task-6");
+  });
+
+  it("updates the list and the current team when the last running member exits", async () => {
+    cmdK();
+    expect(active()).toBe("docs");
+    expect(document.body.textContent).toContain("Manage team…");
+    runningTeams = { web: ["w-lead"] };
+    draw();
+    expect(active()).toBeUndefined();
+    key("Enter");
+    expect(onScreen()).toBe("one");
+    expect(document.body.textContent).not.toContain("Manage team…");
+    key("ArrowDown");
+    expect(active()).toBe("web");
+    type("docs");
+    expect(active()).toBe("Show all teams");
+    key("ы", { ctrlKey: true, code: "KeyS" });
+    expect(field()?.value).toBe("docs");
+    expect(document.body.textContent).toContain("d-lead");
+    key("ы", { ctrlKey: true, code: "KeyS" });
+    expect([field()?.value, active()]).toEqual(["docs", "Show all teams"]);
+    await act(async () => {});
+  });
+
+  it("returns to the query without picking another team when the last visible member stops", async () => {
+    runningTeams = { docs: ["d-impl"] };
+    cmdK();
+    type("doc");
+    key("Enter", { metaKey: true });
+    expect(document.querySelector(".palette__crumb")?.textContent).toBe("docs");
+    expect(document.body.textContent).toContain("d-impl");
+    expect(document.body.textContent).not.toContain("d-lead");
+    runningTeams = {};
+    draw();
+    expect(field()?.value).toBe("doc");
+    expect(document.body.textContent).toContain("This team has no running agents.");
+    expect(document.body.textContent).toContain("⌃Sshow all teams");
+    key("Enter");
+    expect(onScreen()).toBe("one");
+    key("ы", { ctrlKey: true, code: "KeyS" });
+    expect(document.body.textContent).toContain("d-lead");
+    await act(async () => {});
+  });
+
+  it("offers only lifecycle actions in Manage team and routes Suspend through confirmation", () => {
+    teamActs.mockReturnValue({ suspend: { take: ["a-lead"], skip: [] }, resume: { take: [], skip: [] }, gates: null });
+    cmdK();
+    click("Manage team…");
+    expect(document.body.textContent).not.toContain("Resume 1 stopped agent");
+    click("Suspend team…");
+    expect(field()).toBeNull();
+    expect(requestSuspendTeam).toHaveBeenCalledWith("one", "api");
+    teamActs.mockReturnValue({ suspend: { take: [], skip: [] }, resume: { take: ["a-lead"], skip: [] }, gates: null });
+    cmdK();
+    click("Manage team…");
+    expect(document.body.textContent).not.toContain("Suspend team…");
+    click("Resume 1 stopped agent");
+    expect(resumeTeam).toHaveBeenCalledWith("one", "api");
+    expect(field()).toBeNull();
+  });
+
+  it("also returns to Go to when Show agents was opened through Manage team", async () => {
+    cmdK();
+    click("Manage team…");
+    click("Show agents");
+    expect(document.body.textContent).toContain("a-lead");
+    runningTeams = { docs: ["d-lead"] };
+    draw();
+    expect(document.body.textContent).toContain("⌃Sshow all teams");
+    expect(document.body.textContent).toContain("This team has no running agents.");
+    expect(active()).toBeUndefined();
+    key("Enter");
+    expect(onScreen()).toBe("one");
+    await act(async () => {});
   });
 
   it("opens a fragment hit in the tracker from Go to and returns from management with the same chord", async () => {
@@ -365,10 +455,11 @@ describe("GoToWindow", () => {
     expect(active()).toBeUndefined();
   });
 
-  it("does nothing under a modal window, and leaves the keys to it", () => {
+  it("does nothing under a modal window, and leaves the keys to it", async () => {
     draw(true);
     expect([cmdK().defaultPrevented, field()]).toEqual([false, null]);
     draw(false);
     expect([cmdK().defaultPrevented, field() !== null]).toEqual([true, true]);
+    await act(async () => {});
   });
 });

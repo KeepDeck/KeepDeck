@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { WorkspaceRef } from "../../domain/workspaceInstance";
@@ -9,7 +9,7 @@ import type { StubAgentControl } from "../../testing/host/stubPlugin";
 
 /**
  * Which agents rise, and when, end to end on the app itself: the economy of
- * a workspace nobody has opened, the launch policy, a folder that went, an
+ * a workspace nobody has opened, a cold launch, a folder that went, an
  * archive — and what the page answers when asked whether an agent would
  * read something sent now.
  */
@@ -40,11 +40,6 @@ describe("which agents rise, and when, on the host", () => {
     d.runtime.deckStore.dispatch({ type: "selectWorkspace", id: ws.id });
     await host().until(`${ws.id} open`, () => activeId(d) === ws.id);
   };
-  const settingsOnDisk = () => {
-    const file = join(host().home, "settings.json");
-    return existsSync(file) ? readFileSync(file, "utf8") : "";
-  };
-
   /** Two workspaces, the first open with an agent up in it; an agent asked
    * for in the second while nobody has it open. */
   async function oneOpen(d: Deck) {
@@ -58,9 +53,8 @@ describe("which agents rise, and when, on the host", () => {
     return { one, two, here, there };
   }
 
-  /** Two workspaces with an agent up and bound in each, the first open;
-   * then the app quit and launched again — `andThen` done before the quit. */
-  const restoredInTwo = (andThen?: (d: Deck) => void, saved: (onDisk: string) => boolean = () => true) =>
+  /** Quit with both conversations saved and the first workspace open. */
+  const restoredInTwo = () =>
     quitAfter(
       host(),
       async (d) => {
@@ -71,10 +65,9 @@ describe("which agents rise, and when, on the host", () => {
         const there = await d.addAgent({ role: "lead", workspace: two });
         const thereSession = await d.upAndBound(there);
         await select(d, one);
-        andThen?.(d);
         return { one, two, here, there, sessions: [hereSession, thereSession] };
       },
-      (onDisk, { one, sessions }) => sessions.every((id) => onDisk.includes(id)) && onDisk.includes(`"activeId":"${one.id}"`) && saved(onDisk),
+      (onDisk, { one, sessions }) => sessions.every((id) => onDisk.includes(id)) && onDisk.includes(`"activeId":"${one.id}"`),
     );
 
   describe("a workspace nobody has open", () => {
@@ -97,60 +90,43 @@ describe("which agents rise, and when, on the host", () => {
       expect(d.launches(here)).toHaveLength(1);
     });
 
-    it("wakes the agents its boot restores lazily: the open workspace's at launch, the other's on its first opening", async () => {
-      const { two, here, there } = await restoredInTwo();
+    it("leaves both projects stopped at launch and through workspace switches", async () => {
+      const { one, two, here, there, sessions } = await restoredInTwo();
+      const mark = host().tape.length;
       const d = await open();
-      await host().until("the open one rises", () => d.slot(here) === "live", 15_000);
-      await host().until("the machine holds the other for its workspace", () => d.decided() && d.cause(there) === "inactive", 15_000);
-      expect(d.pane(there).idle).toEqual({ reason: "waking", origin: "restore" });
-      await select(d, two);
-      await host().until("the other rises as its workspace opens", () => d.slot(there) === "live" && d.pane(there).idle === undefined, 15_000);
+      expect(activeId(d)).toBe(one.id);
+      for (const ws of [one, two, one]) {
+        if (activeId(d) !== ws.id) await select(d, ws);
+        await host().until("the machine sees both panes parked", () => d.decided() && d.cause(here) === "parked" && d.cause(there) === "parked", 15_000);
+        for (const id of [here, there]) {
+          expect(d.pane(id).idle).toEqual({ reason: "parked" });
+          expect(d.slot(id)).toBe("none");
+        }
+      }
+      expect([d.pane(here).session?.id, d.pane(there).session?.id]).toEqual(sessions);
+      expect(probedSince(mark)).toEqual([]);
+      expect(commandsHeard(host(), "preparePlan", mark)).toEqual([]);
+      expect(commandsHeard(host(), "openPane", mark)).toEqual([]);
+      expect(callsOf(host(), "pty_open", mark)).toEqual([]);
     });
-  });
 
-  describe("the launch policy", () => {
-    it("stops raising agents the moment it says so — parked, not even probed — and leaves the running one alone", async () => {
-      const { two, here, there } = await restoredInTwo();
+    it("resumes only the requested conversation and keeps it running across a workspace switch", async () => {
+      const { two, here, there, sessions } = await restoredInTwo();
       const d = await open();
-      await host().until("the open one rises", () => d.slot(here) === "live", 15_000);
-      expect(d.pane(there).idle).toEqual({ reason: "waking", origin: "restore" });
-      // The person turns the policy on, then opens the other workspace.
-      d.updateSettings({ parkAgentsOnLaunch: true });
+      await d.resumeParked(here);
+      expect(await d.upAndBound(here)).toBe(sessions[0]);
+      expect(lastArgs(d, here)).toEqual(expect.arrayContaining(["--resume", sessions[0]]));
       const mark = host().tape.length;
       await select(d, two);
-      await host().until("parked, as the machine has it", () => d.pane(there).idle?.reason === "parked" && d.decided() && d.cause(there) === "parked", 15_000);
-      expect(probedSince(mark)).toEqual([]);
-      expect(d.slot(there)).toBe("none");
-      // A preference changing does not reach back for a live agent.
+      await host().until("the other pane remains parked", () => d.decided() && d.cause(there) === "parked", 15_000);
       expect(d.slot(here)).toBe("live");
-      expect(d.pane(here).idle).toBeUndefined();
-    });
-
-    it("still serves a resume the person asks for while it is on", async () => {
-      const { two, there, sessions } = await restoredInTwo();
-      const d = await open();
-      d.updateSettings({ parkAgentsOnLaunch: true });
-      await select(d, two);
-      await host().until("parked, and the machine on the facts that say so", () => d.pane(there).idle?.reason === "parked" && d.factsTaken());
-      const launched = d.launches(there).length;
-      expect(await d.runtime.orchestrator.resume(two.id, there)).toEqual({ kind: "resuming" });
-      await host().until("it rises by the person's ask", () => d.launches(there).length === launched + 1 && d.slot(there) === "live", 15_000);
-      expect(lastArgs(d, there)).toEqual(expect.arrayContaining(["--resume", sessions[1]]));
-    });
-
-    it("keeps the agents it parked at launch parked through a workspace switch", async () => {
-      const { two, here, there } = await restoredInTwo(
-        (d) => d.updateSettings({ parkAgentsOnLaunch: true }),
-        () => settingsOnDisk().includes('"parkAgentsOnLaunch":true'),
-      );
-      const mark = host().tape.length;
-      const d = await open();
-      await host().until("both parked", () => d.pane(here).idle?.reason === "parked" && d.pane(there).idle?.reason === "parked", 15_000);
-      await select(d, two);
-      await host().until("the machine holds both parked, the other open", () => d.decided() && d.cause(here) === "parked" && d.cause(there) === "parked", 15_000);
-      expect(d.pane(here).idle).toEqual({ reason: "parked" });
-      expect(d.pane(there).idle).toEqual({ reason: "parked" });
+      expect(d.slot(there)).toBe("none");
       expect(probedSince(mark)).toEqual([]);
+      expect(callsOf(host(), "pty_open", mark)).toEqual([]);
+      await d.resumeParked(there);
+      expect(await d.upAndBound(there)).toBe(sessions[1]);
+      expect(lastArgs(d, there)).toEqual(expect.arrayContaining(["--resume", sessions[1]]));
+      expect(callsOf(host(), "pty_open", mark)).toHaveLength(1);
     });
   });
 
@@ -285,28 +261,30 @@ describe("which agents rise, and when, on the host", () => {
           const team = d.pane(running).team.teamId;
           const suspended = await d.addAgent({ role: "impl-1", team });
           await d.upAndBound(suspended);
-          // The launch holds the pane until the deck that binds it is saved.
-          await d.deckSaved();
-          expect(await d.runtime.orchestrator.suspend(one.id, suspended)).toEqual({ kind: "suspending" });
-          await host().until("suspended", () => d.phase(suspended) === "suspended" && d.settled() && d.slot(suspended) === "none", 15_000);
           const lost = await d.addAgent({ role: "reviewer-1", team });
           await d.upAndBound(lost);
           const two = await d.anotherWorkspace("two", host().trees);
           const away = await d.addAgent({ role: "lead", workspace: two });
-          await d.upAndBound(away);
+          const session = await d.upAndBound(away);
           await select(d, one);
-          return { one, here: running, sleeper: suspended, orphan: lost, there: away };
+          return { one, session, here: running, sleeper: suspended, orphan: lost, there: away };
         },
-        (onDisk, { one }) => onDisk.includes(`"activeId":"${one.id}"`) && onDisk.includes('"reason":"suspended"'),
+        (onDisk, { one, session }) => onDisk.includes(`"activeId":"${one.id}"`) && onDisk.includes(session),
         ({ orphan: lost }) => retireOnDisk(host(), lost),
       );
       const d = await open();
+      await d.resumeParked(sleeper);
+      await d.upAndBound(sleeper);
+      await d.deckSaved();
+      expect(await d.runtime.orchestrator.suspend(d.workspace().id, sleeper)).toEqual({ kind: "suspending" });
+      await host().until("paused in this session", () => d.phase(sleeper) === "suspended" && d.decided() && d.slot(sleeper) === "none", 15_000);
+      await d.resumeParked(here);
       await host().until("the open one rises", () => d.slot(here) === "live" && d.factsTaken(), 15_000);
       expect(reach(d, here)).toEqual({ kind: "running" });
       // The member of a suspended team: the case that started this.
-      expect(reach(d, sleeper)).toEqual({ kind: "down", why: "suspended" });
-      expect(reach(d, orphan)).toEqual({ kind: "down", why: "agent-unavailable" });
-      expect(reach(d, there)).toEqual({ kind: "down", why: "workspace-closed" });
+      expect(reach(d, sleeper)).toEqual({ kind: "suspended" });
+      expect(reach(d, orphan)).toEqual({ kind: "agent-unavailable" });
+      expect(reach(d, there)).toEqual({ kind: "stopped" });
       expect(reach(d, "pane-999")).toBeNull();
     });
 
@@ -321,10 +299,11 @@ describe("which agents rise, and when, on the host", () => {
       const loading = host().hold({ request: "plugin_permissions_resolve" });
       const d = await open({}, { waitForPlugins: false });
       await loading.caught;
-      expect(reach(d, orphan)).toEqual({ kind: "starting" });
+      await host().until("the machine sees the pane before the catalog", () => d.decided() && d.cause(orphan) === "catalog", 15_000);
+      expect(reach(d, orphan)).toEqual({ kind: "stopped" });
       loading.release();
-      await host().until("then it is", () => reach(d, orphan)?.kind === "down", 15_000);
-      expect(reach(d, orphan)).toEqual({ kind: "down", why: "agent-unavailable" });
+      await host().until("then it is", () => d.decided() && d.cause(orphan) === "agentUnavailable", 15_000);
+      expect(reach(d, orphan)).toEqual({ kind: "agent-unavailable" });
     });
   });
 
@@ -342,7 +321,7 @@ describe("which agents rise, and when, on the host", () => {
       const idle = d.pane(there).idle;
       expect(await d.runtime.orchestrator.resume(two.id, there)).toEqual({ kind: "refused", refusal: { kind: "archived" } });
       expect(d.pane(there).idle).toEqual(idle);
-      expect(reach(d, there)).toEqual({ kind: "down", why: "workspace-archived" });
+      expect(reach(d, there)).toEqual({ kind: "workspace-archived" });
       await raisedBeside(d, here);
       expect(d.launches(there)).toHaveLength(launched);
       // No plan is built there again: a plan's delivery arms the folder.
@@ -359,7 +338,7 @@ describe("which agents rise, and when, on the host", () => {
       expect((await d.runtime.orchestrator.archive(ws)).kind).toBe("accepted");
       await host().until("marked archived", () => d.workspace().archived !== undefined);
       expect(d.slot(paneId)).toBe("live");
-      expect(reach(d, paneId)).toEqual({ kind: "down", why: "workspace-archived" });
+      expect(reach(d, paneId)).toEqual({ kind: "workspace-archived" });
     });
   });
 });

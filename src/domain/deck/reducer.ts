@@ -265,7 +265,7 @@ export function deckReducer(state: DeckState, action: DeckAction): DeckState {
       return { ...state, workspaces, activeId, viewByWs, journal };
     }
     case "archiveWorkspace": {
-      const workspaces = archiveWorkspace(state.workspaces, action.id, action.at, action.panes);
+      const workspaces = archiveWorkspace(state.workspaces, action.id, action.at, action.panes, action.park);
       if (workspaces === state.workspaces) return state;
       // It leaves the strip at once, and the person lands on the first
       // visible workspace (or none). Its own view is kept whole for restore.
@@ -405,7 +405,7 @@ export function deckReducer(state: DeckState, action: DeckAction): DeckState {
       );
     case "suspendPanes":
       // One change for the whole cohort — one snapshot, one save. The same
-      // ref back for panes that are absent, already down or still
+      // ref back for panes that are absent, already suspended or still
       // provisioning, so a repeated gesture re-renders nothing.
       return withWorkspaces(
         state,
@@ -445,7 +445,7 @@ export function deckReducer(state: DeckState, action: DeckAction): DeckState {
     case "parkPane":
       return withWorkspaces(
         state,
-        parkPane(state.workspaces, action.wsId, action.paneId),
+        parkPane(state.workspaces, action.wsId, action.paneId, action.reason),
       );
     case "resetPaneSession":
       return withWorkspaces(

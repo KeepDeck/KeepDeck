@@ -10,7 +10,7 @@
 
 use super::create::{self, Seat};
 use super::queries;
-use super::snapshot::{self, TeamPhase, WorkspacePhase};
+use super::snapshot::{Reading, TeamPhase, WorkspacePhase};
 use super::teardown::{self, Teardown, Unheld};
 use super::{answer_op, start, Fx, Kind, Op, Session, State};
 use crate::domain::dir::Dir;
@@ -68,37 +68,28 @@ impl Op {
     }
 }
 
-impl State {
-    /// The operations whose scope takes this pane, directly or through its
-    /// team or workspace.
+impl Reading<'_> {
+    /// An operation can take a pane directly or through its team or workspace.
     fn holders_of_pane(&self, pane: &PaneId) -> Vec<OpId> {
-        let row = self.world.panes.get(pane);
-        self.ops
-            .iter()
-            .filter(|(_, op)| {
-                let scope = op.scope();
-                scope.panes.contains(pane)
-                    || row.is_some_and(|row| {
-                        scope.workspace.as_ref() == Some(&row.workspace)
-                            || scope.teams.contains(&row.team)
-                    })
-            })
-            .map(|(&id, _)| id)
-            .collect()
+        let row = self.state.world.panes.get(pane);
+        self.holders(|scope| {
+            scope.panes.contains(pane)
+                || row.is_some_and(|row| scope.workspace.as_ref() == Some(&row.workspace) || scope.teams.contains(&row.team))
+        })
     }
 
     fn holders_of_team(&self, team: &TeamId) -> Vec<OpId> {
-        let workspace = self.world.teams.get(team).map(|row| row.workspace.clone());
-        self.ops
-            .iter()
-            .filter(|(_, op)| {
-                let scope = op.scope();
-                scope.teams.contains(team) || (workspace.is_some() && scope.workspace == workspace)
-            })
-            .map(|(&id, _)| id)
-            .collect()
+        let workspace = self.state.world.teams.get(team).map(|row| &row.workspace);
+        self.holders(|scope| scope.teams.contains(team) || (workspace.is_some() && scope.workspace.as_ref() == workspace))
     }
 
+    pub(super) fn workspace_leaving(&self, workspace: &WorkspaceId) -> bool {
+        self.state.forgotten.workspaces.contains(workspace)
+            || self.closing(|scope| scope.workspace.as_ref() == Some(workspace)).is_some()
+    }
+}
+
+impl State {
     fn holders_of_workspace(&self, workspace: &WorkspaceId) -> Vec<OpId> {
         self.ops.iter().filter(|(_, op)| &op.workspace == workspace && !op.scope().is_empty()).map(|(&id, _)| id).collect()
     }
@@ -131,21 +122,12 @@ pub fn archiving(state: &State, workspace: &WorkspaceId) -> bool {
     })
 }
 
-pub fn workspace_leaving(state: &State, workspace: &WorkspaceId) -> bool {
-    state.forgotten.workspaces.contains(workspace)
-        || state.ops.values().any(|op| op.closing() && op.scope().workspace.as_ref() == Some(workspace))
-}
-
-pub fn folder_leaving(state: &State, dir: &Dir) -> bool {
-    state.ops.values().any(|op| op.scope().folders.contains(dir))
-}
-
 /// Why nothing may be made, landed or launched in this workspace now, if
 /// nothing may: where it stands, as the snapshot shows it. What an operation
 /// holds is for the exclusive intents it meets; what may start reads where
 /// things stand. A workspace with no row is not found, never live.
-pub fn workspace_refusal(state: &State, workspace: &WorkspaceId) -> Option<Refusal> {
-    let Some(phase) = snapshot::workspace_phase(state, workspace) else { return Some(Refusal::NotFound) };
+pub(super) fn workspace_refusal(read: &Reading, workspace: &WorkspaceId) -> Option<Refusal> {
+    let Some(phase) = read.workspace_phase(workspace) else { return Some(Refusal::NotFound) };
     match phase {
         WorkspacePhase::Live => None,
         WorkspacePhase::Closing => Some(Refusal::TargetLeaving),
@@ -175,8 +157,8 @@ fn refuse(fx: &mut Fx, ask: AskId, refusal: Refusal) {
 /// The workspace is put away — archived, being archived, or being restored
 /// and not back yet: nothing new is made or started in it. The workspace
 /// refusal's reading, not a second one.
-fn put_away(state: &State, workspace: &WorkspaceId) -> bool {
-    workspace_refusal(state, workspace) == Some(Refusal::Archived)
+pub(super) fn put_away(read: &Reading, workspace: &WorkspaceId) -> bool {
+    workspace_refusal(read, workspace) == Some(Refusal::Archived)
 }
 
 fn team_in(state: &State, workspace: &WorkspaceId, team: &TeamId) -> bool {
@@ -189,14 +171,15 @@ fn team_in(state: &State, workspace: &WorkspaceId, team: &TeamId) -> bool {
 /// members: they start once it stands — unless a fork not bound yet makes
 /// it. That team is the fork's, taken back whole if the fork is, so it
 /// takes nobody else until the fork is bound.
-pub fn landing_blocked(state: &State, workspace: &WorkspaceId, team: &TeamId) -> Option<Refusal> {
+pub(super) fn landing_blocked(read: &Reading, workspace: &WorkspaceId, team: &TeamId) -> Option<Refusal> {
+    let state = read.state;
     if !team_in(state, workspace, team) {
         return Some(Refusal::NotFound);
     }
-    if let Some(refusal) = workspace_refusal(state, workspace) {
+    if let Some(refusal) = workspace_refusal(read, workspace) {
         return Some(refusal);
     }
-    match snapshot::team_phase(state, team) {
+    match read.team_phase(team) {
         None => Some(Refusal::NotFound),
         Some(TeamPhase::Leaving | TeamPhase::TearingDown | TeamPhase::Owed) => Some(Refusal::TargetLeaving),
         Some(TeamPhase::Creating | TeamPhase::Failed | TeamPhase::Live) if create::unbound_fork_makes(state, team) => Some(Refusal::Busy),
@@ -206,20 +189,22 @@ pub fn landing_blocked(state: &State, workspace: &WorkspaceId, team: &TeamId) ->
 
 /// Why a Retry of `team`'s creation would be refused now, if it would. The
 /// snapshot's retry gate reads the same rule.
-pub fn retry_blocked(state: &State, workspace: &WorkspaceId, team: &TeamId) -> Option<Refusal> {
+pub(super) fn retry_blocked(read: &Reading, workspace: &WorkspaceId, team: &TeamId) -> Option<Refusal> {
+    let state = read.state;
     if !team_in(state, workspace, team) || !matches!(state.world.teams[team].at, TeamAt::Failed { .. }) {
         return Some(Refusal::NotFound);
     }
-    if put_away(state, workspace) {
+    if put_away(read, workspace) {
         return Some(Refusal::Archived);
     }
-    conflict(state, &state.holders_of_team(team))
+    conflict(state, &read.holders_of_team(team))
 }
 
 /// The operations holding `team`, split into what a Disband joins — its
 /// members' own closes — and what it meets.
-fn disband_holders(state: &State, team: &TeamId) -> (Vec<OpId>, Vec<OpId>) {
-    state
+fn disband_holders(read: &Reading, team: &TeamId) -> (Vec<OpId>, Vec<OpId>) {
+    let state = read.state;
+    read
         .holders_of_team(team)
         .into_iter()
         .partition(|id| matches!(&state.ops[id].kind, Kind::Teardown(t) if t.kind == model::Teardown::CloseAgent))
@@ -228,10 +213,15 @@ fn disband_holders(state: &State, team: &TeamId) -> (Vec<OpId>, Vec<OpId>) {
 /// Why a Disband of `team` would be refused now, if it would. The
 /// snapshot's close gate and the Close dialog's preview read the same rule.
 pub fn disband_blocked(state: &State, workspace: &WorkspaceId, team: &TeamId) -> Option<Refusal> {
+    disband_blocked_in(&Reading::live(state), workspace, team)
+}
+
+pub(super) fn disband_blocked_in(read: &Reading, workspace: &WorkspaceId, team: &TeamId) -> Option<Refusal> {
+    let state = read.state;
     if !team_in(state, workspace, team) {
         return Some(Refusal::NotFound);
     }
-    close_conflict(state, &disband_holders(state, team).1)
+    close_conflict(state, &disband_holders(read, team).1)
 }
 
 /// Why an agent's own close would be refused now, if it would. Its preview
@@ -240,7 +230,7 @@ pub fn close_agent_blocked(state: &State, workspace: &WorkspaceId, pane: &PaneId
     if !state.world.panes.get(pane).is_some_and(|row| &row.workspace == workspace) {
         return Some(Refusal::NotFound);
     }
-    close_conflict(state, &state.holders_of_pane(pane))
+    close_conflict(state, &Reading::live(state).holders_of_pane(pane))
 }
 
 /// The operations holding a workspace, split into what its close joins — a
@@ -261,7 +251,7 @@ pub fn close_workspace_blocked(state: &State, workspace: &WorkspaceId) -> Option
 /// Why an archive would be refused now, if it would. Its preview reads the
 /// same rule.
 pub fn archive_blocked(state: &State, workspace: &WorkspaceId) -> Option<Refusal> {
-    if put_away(state, workspace) {
+    if put_away(&Reading::live(state), workspace) {
         return Some(Refusal::Archived);
     }
     conflict(state, &state.holders_of_workspace(workspace))
@@ -305,7 +295,7 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, fx: &mut Fx) {
             if id_taken(state, &team) {
                 return refuse(fx, ask, Refusal::Busy);
             }
-            if let Some(refusal) = workspace_refusal(state, &workspace) {
+            if let Some(refusal) = workspace_refusal(&Reading::live(state), &workspace) {
                 return refuse(fx, ask, refusal);
             }
             let members = members.into_iter().map(|draft| crate::domain::command::Member { pane: state.mint_pane(), draft }).collect();
@@ -314,7 +304,7 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, fx: &mut Fx) {
             state.ops.insert(id, Op::new(workspace, ask, journaled, Kind::Create(Box::new(create))));
         }
         Intent::Retry { workspace, team } => {
-            if let Some(refusal) = retry_blocked(state, &workspace, &team) {
+            if let Some(refusal) = retry_blocked(&Reading::live(state), &workspace, &team) {
                 return refuse(fx, ask, refusal);
             }
             let TeamAt::Failed { ticket, .. } = state.world.teams[&team].at.clone() else {
@@ -325,7 +315,7 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, fx: &mut Fx) {
             state.ops.insert(id, Op::new(workspace, ask, true, Kind::Create(Box::new(create))));
         }
         Intent::Seat { workspace, team, member } => {
-            if let Some(refusal) = landing_blocked(state, &workspace, &team) {
+            if let Some(refusal) = landing_blocked(&Reading::live(state), &workspace, &team) {
                 return refuse(fx, ask, refusal);
             }
             let pane = state.mint_pane();
@@ -339,9 +329,10 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, fx: &mut Fx) {
             }
             let pane = state.mint_pane();
             let id = state.mint_op();
+            let read = Reading::live(state);
             let kind = match (how, landing) {
                 (Continuation::Resume, Landing::Team { team }) => {
-                    if let Some(refusal) = landing_blocked(state, &workspace, &team) {
+                    if let Some(refusal) = landing_blocked(&read, &workspace, &team) {
                         return refuse(fx, ask, refusal);
                     }
                     Kind::Seat(Seat::new(team, pane, member, Some(source)))
@@ -350,7 +341,7 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, fx: &mut Fx) {
                     if id_taken(state, &team) {
                         return refuse(fx, ask, Refusal::Busy);
                     }
-                    if let Some(refusal) = workspace_refusal(state, &workspace) {
+                    if let Some(refusal) = workspace_refusal(&read, &workspace) {
                         return refuse(fx, ask, refusal);
                     }
                     let members = vec![crate::domain::command::Member { pane, draft: member }];
@@ -362,7 +353,7 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, fx: &mut Fx) {
                 (Continuation::Fork, landing) => {
                     let new_team = match &landing {
                         Landing::Team { team } => {
-                            if let Some(refusal) = landing_blocked(state, &workspace, team) {
+                            if let Some(refusal) = landing_blocked(&read, &workspace, team) {
                                 return refuse(fx, ask, refusal);
                             }
                             None
@@ -371,7 +362,7 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, fx: &mut Fx) {
                             if id_taken(state, team) {
                                 return refuse(fx, ask, Refusal::Busy);
                             }
-                            if let Some(refusal) = workspace_refusal(state, &workspace) {
+                            if let Some(refusal) = workspace_refusal(&read, &workspace) {
                                 return refuse(fx, ask, refusal);
                             }
                             Some(create::Create::new(team.clone(), draft.clone(), site.clone(), Vec::new(), None, true))
@@ -391,10 +382,11 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, fx: &mut Fx) {
             };
             // Put away before busy: an archive's hold on the pane would
             // otherwise answer for where the workspace stands.
-            if put_away(state, &workspace) {
+            let read = Reading::live(state);
+            if put_away(&read, &workspace) {
                 return refuse(fx, ask, Refusal::Archived);
             }
-            if let Some(refusal) = conflict(state, &state.holders_of_pane(&pane)) {
+            if let Some(refusal) = conflict(state, &read.holders_of_pane(&pane)) {
                 return refuse(fx, ask, refusal);
             }
             let from = row.team.clone();
@@ -414,9 +406,9 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, fx: &mut Fx) {
             // The root's team it lands on is asked of as any landing; one it
             // would mint, as a Fork onto a new team asks of the workspace.
             let blocked = match (&existing_root, &making) {
-                (Some(team), _) => landing_blocked(state, &workspace, team),
+                (Some(team), _) => landing_blocked(&read, &workspace, team),
                 (None, None) if id_taken(state, &root) => Some(Refusal::Busy),
-                (None, _) => workspace_refusal(state, &workspace),
+                (None, _) => workspace_refusal(&read, &workspace),
             };
             if let Some(refusal) = blocked {
                 return refuse(fx, ask, refusal);
@@ -433,7 +425,7 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, fx: &mut Fx) {
             if let Some(refusal) = close_agent_blocked(state, &workspace, &pane) {
                 return refuse(fx, ask, refusal);
             }
-            let holders = state.holders_of_pane(&pane);
+            let holders = Reading::live(state).holders_of_pane(&pane);
             // One pane's close holds that pane only: its team goes on, and
             // nothing of it is deleted.
             let consent = queries::close_agent_offer(pane).agreed(consent);
@@ -452,7 +444,7 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, fx: &mut Fx) {
             }
             let consent = offer.agreed(consent);
             // A member's close under way is joined, not refused.
-            let (joinable, blocking) = disband_holders(state, &team);
+            let (joinable, blocking) = disband_holders(&Reading::live(state), &team);
             let mut teardown = Teardown::new(model::Teardown::Disband, crate::domain::journal::Target::Team { team: team.clone() }, vec![team], Vec::new(), consent);
             teardown.joined = joinable;
             open_teardown(state, Some(ask), workspace, teardown, blocking, journaled);
@@ -498,45 +490,58 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, fx: &mut Fx) {
                     teardown::abandon(taken, id);
                 }
             }
-            let mut op = Op::new(workspace.clone(), ask, false, Kind::Restore);
-            op.send(crate::domain::command::Cmd::ClearArchived { workspace });
-            answer_op(&mut op, fx, Answer::Accepted { op: id, minted: Minted::default() });
-            state.ops.insert(id, op);
+            state.ops.insert(id, Op::new(workspace, ask, false, Kind::Restore));
         }
         Intent::Reassign { workspace, pane, assignment } => {
             let mut teardown = Teardown::of_pane(model::Teardown::Restart, pane);
             teardown.assignment = Some(assignment);
             pause(state, ask, workspace, pane, teardown, fx)
         }
-        Intent::Restart { workspace, pane, mode } => {
+        Intent::Restart { workspace, pane, mode, target } => {
+            let read = Reading::live(state);
+            if let Some(reason) = PaneCheck::new(&read, &workspace, pane).pause_refusal(model::Teardown::Restart) {
+                return refuse(fx, ask, reason);
+            }
+            let status = start::current_status(&read, pane);
+            if status.and_then(|status| start::restart_target(state, pane, status)).as_ref() != Some(&target)
+                || mode == model::RestartMode::Resume && !target.can_resume {
+                return refuse(fx, ask, Refusal::Busy);
+            }
             let mut teardown = Teardown::of_pane(model::Teardown::Restart, pane);
             teardown.restart_mode = mode;
+            teardown.restart_target = Some(target);
+            pause(state, ask, workspace, pane, teardown, fx)
+        }
+        Intent::Stop { workspace, instance, pane } => {
+            if !state.starts.facts.as_ref().and_then(|facts| facts.panes.get(&pane)).is_some_and(|fact| fact.instance == instance && fact.workspace == workspace) {
+                return refuse(fx, ask, Refusal::NotFound);
+            }
+            let mut teardown = Teardown::of_pane(model::Teardown::Stop, pane);
+            teardown.stop_instance = Some(instance);
             pause(state, ask, workspace, pane, teardown, fx)
         }
         Intent::Suspend { workspace, pane } => pause(state, ask, workspace, pane, Teardown::of_pane(model::Teardown::Suspend, pane), fx),
         Intent::Resume { workspace, pane } => {
-            if let Some(refusal) = pane_refusal(state, &workspace, pane).or_else(|| (!suspended(state, pane)).then_some(Refusal::NotFound)) {
+            let read = Reading::live(state);
+            let check = PaneCheck::new(&read, &workspace, pane);
+            if let Some(refusal) = check.wake_refusal().or_else(|| (!suspended(state, pane)).then_some(Refusal::NotFound)) {
                 return refuse(fx, ask, refusal);
             }
             resume(state, Some(ask), workspace, pane, fx);
         }
-        Intent::Wake { workspace, pane } => {
-            if let Some(refusal) = wake_blocked(state, &workspace, pane) {
-                return refuse(fx, ask, refusal);
+        Intent::Wake { workspace, pane } => match wake(state, workspace, pane, fx) {
+            Ok(op) => fx.answer(ask, Answer::Accepted { op, minted: Minted::default() }),
+            Err(why) => refuse(fx, ask, why),
+        },
+        Intent::ControlTeam { workspace, instance, team, action, named } => {
+            if !team_in(state, &workspace, &team) {
+                return refuse(fx, ask, Refusal::NotFound);
             }
-            // A wake asked for already is joined, not asked again.
-            if let Some(op) = joined(state, pane) {
-                return fx.answer(ask, Answer::Accepted { op, minted: Minted::default() });
-            }
-            if suspended(state, pane) {
-                let id = resume(state, Some(ask), workspace, pane, fx);
-                start::resuming(state, pane, RunId(id));
-            } else {
-                start::wake(state, ask, pane, fx);
-            }
+            let decisions = super::teams::apply(state, &instance, &team, action, named, fx);
+            fx.answer(ask, Answer::Members { decisions });
         }
         Intent::RetryPlan { workspace, pane, run, failed_build } => {
-            if let Some(refusal) = pane_refusal(state, &workspace, pane) {
+            if let Some(refusal) = PaneCheck::new(&Reading::live(state), &workspace, pane).pane_refusal() {
                 return refuse(fx, ask, refusal);
             }
             if state.starts.facts.is_none() {
@@ -545,7 +550,7 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, fx: &mut Fx) {
             start::retry_plan(state, ask, pane, run, failed_build, fx);
         }
         Intent::DismissOccupied { workspace, pane, run } => {
-            if let Some(refusal) = pane_refusal(state, &workspace, pane) {
+            if let Some(refusal) = PaneCheck::new(&Reading::live(state), &workspace, pane).pane_refusal() {
                 return refuse(fx, ask, refusal);
             }
             start::dismiss_occupied(state, ask, pane, run, fx);
@@ -553,7 +558,7 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, fx: &mut Fx) {
         Intent::RemoveUnheld { workspace, path, tag, discard } => {
             // A workspace that is leaving takes nothing new — its close
             // removes what it holds; a removal begun now would outlive it.
-            if workspace_leaving(state, &workspace) {
+            if Reading::live(state).workspace_leaving(&workspace) {
                 return refuse(fx, ask, Refusal::TargetLeaving);
             }
             if teardown::folder_held(state, &path, None) {
@@ -566,25 +571,64 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, fx: &mut Fx) {
     }
 }
 
-/// Why an ask about one pane would be refused before what it asks is read:
-/// the pane is not there, its workspace is put away, or an operation holds
-/// it — a suspend still under way is busy, not "nothing to resume": the pane
-/// is marked suspended only once it is over.
-fn pane_refusal(state: &State, workspace: &WorkspaceId, pane: PaneId) -> Option<Refusal> {
-    if !state.world.panes.get(&pane).is_some_and(|row| &row.workspace == workspace) {
-        return Some(Refusal::NotFound);
+/// A pane's actions share the checks, but order refusals differently.
+/// A wake reports a conflicting operation before a missing host, a pause
+/// reports the host or an existing suspension first.
+struct PaneCheck<'a> {
+    read: &'a Reading<'a>,
+    pane: PaneId,
+    target: Option<Refusal>,
+    process: Option<Refusal>,
+    conflict: Option<Refusal>,
+}
+
+impl<'a> PaneCheck<'a> {
+    fn new(read: &'a Reading, workspace: &WorkspaceId, pane: PaneId) -> Self {
+        let state = read.state;
+        let target = match state.world.panes.get(&pane) {
+            Some(row) if &row.workspace == workspace => put_away(read, workspace).then_some(Refusal::Archived),
+            _ => Some(Refusal::NotFound),
+        };
+        let conflict = if target.is_none() { conflict(state, &read.holders_of_pane(&pane)) } else { None };
+        Self { read, pane, target, process: process_block(state, pane), conflict }
     }
-    if put_away(state, workspace) {
-        return Some(Refusal::Archived);
+
+    fn pane_refusal(&self) -> Option<Refusal> {
+        self.target.clone().or_else(|| self.conflict.clone())
     }
-    conflict(state, &state.holders_of_pane(&pane))
+
+    fn wake_refusal(&self) -> Option<Refusal> {
+        self.pane_refusal().or_else(|| self.process.clone())
+    }
+
+    fn pause_refusal(&self, kind: model::Teardown) -> Option<Refusal> {
+        let state = self.read.state;
+        if let Some(reason) = self.target.as_ref().or(self.process.as_ref()) {
+            return Some(reason.clone());
+        }
+        if kind == model::Teardown::Suspend && suspended(state, self.pane) {
+            return Some(if resume_of(state, self.pane).is_some() { Refusal::Busy } else { Refusal::NotFound });
+        }
+        self.conflict.clone()
+    }
+}
+
+/// No launch or replacement can proceed until the host accounts for
+/// the old process. A close can still take ownership and await its exit.
+fn process_block(state: &State, pane: PaneId) -> Option<Refusal> {
+    if state.sessions_down {
+        return Some(Refusal::SessionsDown);
+    }
+    super::launch::unconfirmed(state, pane).then_some(Refusal::Busy)
 }
 
 /// Why a wake of the pane by name would be refused now, if it would — past
 /// the barrier: the intent's own rules, so the page's offer of it and its
 /// answer cannot disagree.
-pub fn wake_blocked(state: &State, workspace: &WorkspaceId, pane: PaneId) -> Option<Refusal> {
-    if let Some(refusal) = pane_refusal(state, workspace, pane) {
+fn wake_blocked(check: &PaneCheck, status: Option<start::AgentLifecycle>) -> Option<Refusal> {
+    let state = check.read.state;
+    let pane = check.pane;
+    if let Some(refusal) = check.wake_refusal() {
         return Some(refusal);
     }
     // Joined: taken.
@@ -602,7 +646,24 @@ pub fn wake_blocked(state: &State, workspace: &WorkspaceId, pane: PaneId) -> Opt
     if state.starts.facts.is_none() {
         return Some(Refusal::NotFound);
     }
-    start::woken(state, pane).err()
+    start::woken(check.read, pane, status).err()
+}
+
+/// A single and a grouped wake both join any existing request.
+pub(super) fn wake(state: &mut State, workspace: WorkspaceId, pane: PaneId, fx: &mut Fx) -> Result<OpId, Refusal> {
+    if let Some(refusal) = wake_blocked(&PaneCheck::new(&Reading::live(state), &workspace, pane), None) {
+        return Err(refusal);
+    }
+    if let Some(op) = joined(state, pane) {
+        return Ok(op);
+    }
+    if suspended(state, pane) {
+        let id = resume(state, None, workspace, pane, fx);
+        start::resuming(state, pane, RunId(id));
+        Ok(id)
+    } else {
+        start::wake(state, pane)
+    }
 }
 
 fn suspended(state: &State, pane: PaneId) -> bool {
@@ -612,7 +673,7 @@ fn suspended(state: &State, pane: PaneId) -> bool {
 /// What a wake by name joins, by the id its ask is told: a resume of the
 /// suspended pane under way, or — of one not suspended — a start the person
 /// asked for already.
-fn joined(state: &State, pane: PaneId) -> Option<OpId> {
+pub(super) fn joined(state: &State, pane: PaneId) -> Option<OpId> {
     if suspended(state, pane) {
         resume_of(state, pane)
     } else {
@@ -652,7 +713,7 @@ pub(super) fn wake_moved(state: &mut State, workspace: &WorkspaceId, relocate: &
     let resume = if suspended(state, pane) {
         Some(match resume_of(state, pane) {
             Some(id) => id,
-            None if wake_blocked(state, workspace, pane).is_some() => return,
+            None if wake_blocked(&PaneCheck::new(&Reading::live(state), workspace, pane), None).is_some() => return,
             None => resume(state, None, workspace.clone(), pane, fx),
         })
     } else {
@@ -661,42 +722,116 @@ pub(super) fn wake_moved(state: &mut State, workspace: &WorkspaceId, relocate: &
     start::relocated(state, pane, resume.map(RunId), by, revision);
 }
 
-/// A restart or a suspend: the pane's exact session stopped quickly, its
+/// The process controls for the same pane as its status. Close has a
+/// separate preview because it also offers disband for the last member.
+pub(super) fn pane_actions(read: &Reading, pane: PaneId, status: start::AgentLifecycle) -> start::PaneActions {
+    let state = read.state;
+    let owner = state.world.panes.get(&pane).filter(|row| state.open() && state.world.workspaces.contains_key(&row.workspace));
+    let check = owner.map(|row| PaneCheck::new(read, &row.workspace, pane));
+    let block = match &check {
+        Some(check) => suspend_block(check, Some(status)),
+        None => Some(start::SuspendBlock::Busy),
+    };
+    start::PaneActions {
+        can_wake: check.as_ref().is_some_and(|check| wake_blocked(check, Some(status)).is_none()),
+        restart: check.filter(|check| check.pause_refusal(model::Teardown::Restart).is_none())
+            .and_then(|_| start::restart_target(state, pane, status)),
+        can_stop: stop_allowed(status, block) && owner.is_some_and(|row| {
+            state.starts.facts.as_ref().and_then(|facts| facts.panes.get(&pane)).is_some_and(|fact| fact.workspace == row.workspace)
+        }),
+        suspend_block: block,
+    }
+}
+
+// Stop shares Suspend's process checks, but cannot take a relocation
+// that has not yet reached Starting.
+fn stop_allowed(status: start::AgentLifecycle, block: Option<start::SuspendBlock>) -> bool {
+    block.is_none() && matches!(status, start::AgentLifecycle::Starting | start::AgentLifecycle::Running)
+}
+
+/// A stop, restart or suspend: the pane's exact session stopped quickly, its
 /// launch state retired; a suspend also marks the pane.
 fn pause(state: &mut State, ask: AskId, workspace: WorkspaceId, pane: PaneId, teardown: Teardown, fx: &mut Fx) {
-    match pause_refusal(state, &workspace, pane, teardown.kind) {
+    let read = Reading::live(state);
+    let check = PaneCheck::new(&read, &workspace, pane);
+    let refusal = check.pause_refusal(teardown.kind).or_else(|| {
+        if !matches!(teardown.kind, model::Teardown::Suspend | model::Teardown::Stop) {
+            return None;
+        }
+        let status = start::current_status(&read, pane);
+        let block = suspend_block(&check, status);
+        if teardown.kind == model::Teardown::Stop {
+            return (!status.is_some_and(|status| stop_allowed(status, block))).then_some(Refusal::CannotStop);
+        }
+        block.map(|why| match why {
+            start::SuspendBlock::Provisioning => Refusal::Provisioning,
+            start::SuspendBlock::InFlight | start::SuspendBlock::Busy => Refusal::Busy,
+            start::SuspendBlock::Remote | start::SuspendBlock::Stopped => Refusal::CannotSuspend,
+        })
+    });
+    match refusal {
         Some(refusal) => refuse(fx, ask, refusal),
-        None => {
-            open_teardown(state, Some(ask), workspace, teardown, Vec::new(), false);
-            // Asked down, or anew, after a start fresh: its move brings it
-            // up no more.
-            for op in state.ops.values_mut() {
-                if let Kind::Relocate(relocate) = &mut op.kind {
-                    relocate.outrun |= relocate.pane == pane;
-                }
-            }
+        None => begin_pause(state, Some(ask), workspace, pane, teardown),
+    }
+}
+
+pub(super) fn suspend_member(state: &mut State, workspace: WorkspaceId, pane: PaneId) {
+    begin_pause(state, None, workspace, pane, Teardown::of_pane(model::Teardown::Suspend, pane));
+}
+
+fn begin_pause(state: &mut State, ask: Option<AskId>, workspace: WorkspaceId, pane: PaneId, teardown: Teardown) {
+    open_teardown(state, ask, workspace, teardown, Vec::new(), false);
+    // Asked down, or anew, after a start fresh: its move brings it up no more.
+    for op in state.ops.values_mut() {
+        if let Kind::Relocate(relocate) = &mut op.kind {
+            relocate.outrun |= relocate.pane == pane;
         }
     }
 }
 
-/// Why the pane may not be stopped or suspended now, if it may not.
-fn pause_refusal(state: &State, workspace: &WorkspaceId, pane: PaneId, kind: model::Teardown) -> Option<Refusal> {
-    let Some(row) = state.world.panes.get(&pane).filter(|row| &row.workspace == workspace) else {
-        return Some(Refusal::NotFound);
-    };
-    if put_away(state, workspace) {
-        return Some(Refusal::Archived);
+/// Only an explicit Suspend needs a live process or a cancellable start.
+/// Restoring the previous marker after a failed wake is a separate operation.
+fn suspend_block(check: &PaneCheck, status: Option<start::AgentLifecycle>) -> Option<start::SuspendBlock> {
+    use start::{AgentLifecycle, SuspendBlock};
+    let state = check.read.state;
+    let pane = check.pane;
+    let Some(world) = state.world.panes.get(&pane) else { return Some(SuspendBlock::Busy) };
+    if matches!(status, Some(AgentLifecycle::Suspending)) {
+        return Some(SuspendBlock::InFlight);
     }
-    if kind == model::Teardown::Suspend && row.suspended {
-        return Some(Refusal::NotFound);
+    if world.suspended {
+        return Some(if resume_of(state, pane).is_some() { SuspendBlock::Busy } else { SuspendBlock::Stopped });
     }
-    conflict(state, &state.holders_of_pane(&pane))
+    if world.remote || state.starts.facts.as_ref().and_then(|facts| facts.panes.get(&pane)).is_some_and(|fact| fact.remote) {
+        return Some(SuspendBlock::Remote);
+    }
+    if matches!(check.read.team_phase(&world.team), Some(TeamPhase::Creating | TeamPhase::Failed)) {
+        return Some(SuspendBlock::Provisioning);
+    }
+    if !state.open() || check.pause_refusal(model::Teardown::Suspend).is_some() {
+        return Some(SuspendBlock::Busy);
+    }
+    if state.ops.values().any(|op| matches!(&op.kind, Kind::Fork(fork) if fork.pane == pane && fork.stage != create::ForkStage::Finishing)) {
+        return Some(SuspendBlock::Busy);
+    }
+    // With the legacy handshake the page owns starts. After the handshake
+    // switches to machine-owned starts, a missing view grants no permission.
+    let Some(status) = status else { return state.starts.facts.is_some().then_some(SuspendBlock::Busy) };
+    match status {
+        AgentLifecycle::Running | AgentLifecycle::Starting => None,
+        // The page may still show the missing directory a Start Fresh
+        // is moving the pane out of.
+        AgentLifecycle::WorktreeMissing if state.ops.values().any(|op| {
+            matches!(&op.kind, Kind::Relocate(moving) if moving.pane == pane && !moving.outrun)
+        }) => None,
+        _ => Some(SuspendBlock::Stopped),
+    }
 }
 
 /// A pane whose wake from a suspension failed, suspended again as it was —
 /// by the machine, for its start: refused as a person's suspend would be.
 pub fn put_back(state: &mut State, workspace: WorkspaceId, pane: PaneId) -> Option<Refusal> {
-    let refusal = pause_refusal(state, &workspace, pane, model::Teardown::Suspend);
+    let refusal = PaneCheck::new(&Reading::live(state), &workspace, pane).pause_refusal(model::Teardown::Suspend);
     if refusal.is_none() {
         let mut teardown = Teardown::of_pane(model::Teardown::Suspend, pane);
         teardown.put_back = true;

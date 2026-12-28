@@ -105,8 +105,7 @@ export interface SpawnPlan {
    * settled once and a later `/new` in the same process is not taken for
    * it. */
   forkSessionId?: string;
-  /** Host bookkeeping: who requested this resume. The origin determines
-   * whether a silent refusal is eligible for the one-shot fresh fallback. */
+  /** The origin determines whether a quiet exit requires a registry check. */
   resumeOrigin?: ResumeOrigin;
   /** Host bookkeeping: the pane's accepted-postback count when this plan
    * was built. An exit with the count still here means the resume never

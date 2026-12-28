@@ -13,7 +13,7 @@
  */
 import {
   paneCanPark,
-  paneCanSuspend,
+  suspensionWriteBlock,
   type PaneIdle,
   type PaneSession,
   type PaneStopped,
@@ -82,9 +82,7 @@ export function clearPaneIdle(
 
 /** Ask for a stopped pane back: it starts waking, which the revive sweep acts
  * on exactly like a restored pane — same directory probe, same resume-plan
- * build, same wake — while recording that a HUMAN asked. That distinction is
- * not cosmetic: a boot restore whose session id turns out dead may fall back
- * to a fresh conversation, and a resume someone clicked may not.
+ * build and the same conversation. The origin records the explicit request.
  *
  * The state the pane rose FROM rides along whole, so a wake that FAILS can
  * put it back exactly there ([`failPaneWake`]) rather than inventing a state
@@ -142,9 +140,7 @@ export function requestPanesWake(
 }
 
 /** A wake the user asked for could not be prepared — put the pane back down
- * instead of letting it come up as something else. Only a MANUAL wake is
- * reversed: a boot restore that can't build a resume plan takes the documented
- * fresh-start degradation, because nobody is watching it.
+ * after a manual request. The lifecycle machine holds a failed restore.
  *
  * This writes only what is the page's own: a pane that rose from nothing —
  * parked at launch, or restored and then asked for — goes back to `parked`,
@@ -172,26 +168,15 @@ export function failPaneWake(
   );
 }
 
-/**
- * Park a pane the launch policy says must not start: it stops rising and gets
- * the card its state deserves, instead of waiting behind a "starting" one for
- * a start that is never coming.
- *
- * Only a pane still on its way up by the SWEEP's own reasons. A pane asked for
- * by name is exempt — the policy governs what starts on its own, not what a
- * user just asked for — and a pane that is already running is never touched:
- * the setting decides how agents come back, and killing a live agent because
- * a preference changed would be a destruction nobody asked for.
- *
- * `parked` is runtime-only, so turning the policy off brings these panes back
- * on the next launch. Returns the SAME array when the pane is not eligible.
- */
+/** Only an explicit Stop may park a live panel or cancel a manual wake. */
 export function parkPane(
   workspaces: Workspace[],
   workspaceId: string,
   paneId: string,
+  reason: "stop" | "restore" = "restore",
 ): Workspace[] {
-  if (!paneCanPark(findPane(workspaces, workspaceId, paneId))) {
+  const pane = findPane(workspaces, workspaceId, paneId);
+  if (!pane || pane.idle?.reason === "parked" || (reason === "restore" && !paneCanPark(pane))) {
     return workspaces;
   }
   return mapWorkspace(workspaces, workspaceId, (panes) =>
@@ -201,20 +186,7 @@ export function parkPane(
   );
 }
 
-/** Suspend a pane: mark it idle by the user's own decision, so nothing wakes
- * it but an explicit resume. The PTY teardown is the app layer's half — this
- * records the intent that outlives it (and the save).
- *
- * Returns the SAME array for any pane [`paneCanSuspend`] rejects. The guard
- * consults that predicate rather than restating it: this action is exported
- * through the deck barrel, so a future "suspend every agent here" would
- * otherwise park the remote panes the predicate exists to protect.
- *
- * `blocked` is false here because the domain has no sweep verdict to consult
- * — that lives in the app layer, which refuses such a pane before dispatching
- * (the orchestrator's). This guard is the backstop for the rules the MODEL can see,
- * and the argument is spelled out rather than defaulted so the omission is a
- * decision on the page instead of an invisible one. */
+/** Apply lifecycle's MarkSuspended even if it overtook BeginManual. */
 export function suspendPane(
   workspaces: Workspace[],
   workspaceId: string,
@@ -223,7 +195,7 @@ export function suspendPane(
 ): Workspace[] {
   const ws = workspaces.find((candidate) => candidate.id === workspaceId);
   const pane = findPane(workspaces, workspaceId, paneId);
-  if (!ws || !pane || !paneCanSuspend(ws, pane, false)) return workspaces;
+  if (!ws || !pane || suspensionWriteBlock(ws, pane) !== null) return workspaces;
   return mapWorkspace(workspaces, workspaceId, (panes) =>
     panes.map((p) =>
       p.id === paneId ? suspendedAt(p, at) : p,
@@ -232,9 +204,7 @@ export function suspendPane(
 }
 
 /** Suspend each of `paneIds` that [`suspendPane`]'s own guard admits, in
- * ONE change — a team's suspend: one snapshot, one save, so no crash can
- * leave half a team marked. The ids are the caller's exact cohort; nothing
- * outside them is touched. The SAME array when none was admitted. */
+ * one change. The same array comes back when no pane was admitted. */
 export function suspendPanes(
   workspaces: Workspace[],
   workspaceId: string,

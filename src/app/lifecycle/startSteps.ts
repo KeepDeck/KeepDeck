@@ -59,6 +59,7 @@ export interface StartStepPorts {
   /** The plan the machine asked for, as the pane's plan was built — by
    * whichever command built it — while it stands. */
   planOf(pane: string): AskedPlan | null;
+  deliverContinuation(pane: string, plan: CommandId, command: CommandId, landing: () => string | null, stands: () => boolean): Promise<void>;
   /** Settles once this page life's terminals are claimed: a session opened
    * before has no screen for good. */
   claimed(): Promise<void>;
@@ -79,6 +80,7 @@ export interface StartStepPorts {
     permit: PermitId;
     owner: LaunchOwner;
     open: CommandId;
+    afterTerminal?: number;
     origin: "restore" | "manual" | null;
   }): { postbackMark: number } | null;
   /** The machine's command that opened the pane's process, while the page
@@ -157,8 +159,11 @@ export function createStartSteps(ports: StartStepPorts): StartSteps {
    * measured from what `epoch` names. A size known before the permit waits
    * for this page life's terminals too — a session opened before they are
    * claimed has no screen for good — and is checked again after. */
-  async function measure(id: CommandId, target: StartTarget, before: boolean, epoch: number): Promise<Outcome> {
-    const measured = (result: MeasureResult) => held(id, target, epoch) ?? start({ kind: "measured", result });
+  async function measure(id: CommandId, target: StartTarget, plan: CommandId, before: boolean, epoch: number): Promise<Outcome> {
+    const measured = (result: MeasureResult) => held(id, target, epoch) ??
+      (sameCommand(ports.planOf(target.pane)?.command ?? null, plan)
+        ? start({ kind: "measured", result })
+        : start({ kind: "stale", seq: ports.facts.seq() }));
     let answer: TileAnswer;
     try {
       answer = await ports.measure(target.workspace, target.pane);
@@ -173,6 +178,9 @@ export function createStartSteps(ports: StartStepPorts): StartSteps {
       if (stale) return stale;
       try {
         await ports.claimed();
+        await ports.deliverContinuation(target.pane, plan, id,
+          () => held(id, target, epoch) ? null : ports.facts.localCwd(target.pane),
+          () => held(id, target) === null);
       } catch {
         return measured({ kind: "fault", code: "claimed", epoch });
       }
@@ -201,7 +209,7 @@ export function createStartSteps(ports: StartStepPorts): StartSteps {
     // A remote pane's permit names no folder; it runs where its plan was
     // built for.
     const cwd = cmd.dir ?? plan.cwd;
-    const launched = ports.launch({ workspace: target.workspace, pane, cwd, cols: cmd.cols, rows: cmd.rows, permit: cmd.permit, owner: cmd.owner, open: id, origin });
+    const launched = ports.launch({ workspace: target.workspace, pane, cwd, cols: cmd.cols, rows: cmd.rows, permit: cmd.permit, owner: cmd.owner, open: id, afterTerminal: cmd.afterTerminal, origin });
     if (!launched) return stale;
     // A launch whose slot no longer holds it has ended: told or not, no
     // end of it is reported any more.
@@ -234,7 +242,7 @@ export function createStartSteps(ports: StartStepPorts): StartSteps {
         case "preparePlan":
           return waits(id, cmd.target, () => preparePlan(id, cmd));
         case "measure":
-          return waits(id, cmd.target, () => measure(id, cmd.target, cmd.pass.kind === "before", cmd.epoch), cmd.epoch);
+          return waits(id, cmd.target, () => measure(id, cmd.target, cmd.plan, cmd.pass.kind === "before", cmd.epoch), cmd.epoch);
         case "openPane":
           return Promise.resolve(openPane(id, cmd));
         case "readRegistry":

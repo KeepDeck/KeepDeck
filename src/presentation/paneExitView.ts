@@ -5,7 +5,7 @@
  * person. Everything the strip says and offers is decided here;
  * `PaneExitStrip` only maps it.
  */
-import type { AgentRestartMode } from "../domain/agents";
+export type StartAfterExit = "start" | "fresh";
 
 /** How the pane's program ended, as the session registry says. */
 export type PaneEnd = { kind: "exited"; code: number | null } | { kind: "failed"; message: string };
@@ -28,7 +28,7 @@ export interface PaneExitRestart {
 }
 
 /** What one of the strip's buttons asks for. */
-export type PaneExitAct = { kind: "restart"; mode: AgentRestartMode } | { kind: "fork" } | { kind: "leave" };
+export type PaneExitAct = { kind: "restart"; mode: StartAfterExit } | { kind: "fork" } | { kind: "leave" };
 
 export interface PaneExitAction {
   act: PaneExitAct;
@@ -55,9 +55,9 @@ export interface PaneExitInput {
   idle: boolean;
   /** Nothing can run the pane's agent. */
   unavailable: boolean;
-  /** There is a session to come back to: Restart resumes it, and a fresh
-   * start is offered beside it. */
-  canResume: boolean;
+  needsChoice?: boolean;
+  canStart: boolean;
+  canStartFresh: boolean;
   /** The restart as it stands; none where the pane offers no restart. */
   restart: PaneExitRestart | null;
   /** The occupied choice can be let go. */
@@ -72,10 +72,10 @@ export interface PaneExitInput {
  */
 export function paneExitView(input: PaneExitInput): PaneExitView | null {
   const { ended, occupied } = input;
-  if (!ended) return null;
+  if (!ended && !input.needsChoice) return null;
   if (occupied) return occupiedView(occupied, input.canLeave);
   if (input.idle || input.unavailable) return null;
-  return endedView(ended, input.canResume, input.restart);
+  return endedView(ended, input);
 }
 
 function occupiedView(occupied: PaneOccupied, canLeave: boolean): PaneExitView {
@@ -94,27 +94,27 @@ function occupiedView(occupied: PaneOccupied, canLeave: boolean): PaneExitView {
   };
 }
 
-function endedView(ended: PaneEnd, canResume: boolean, restart: PaneExitRestart | null): PaneExitView {
+function endedView(ended: PaneEnd | null, { canStart, canStartFresh, restart }: PaneExitInput): PaneExitView {
   return {
-    title: ended.kind === "failed" ? "Agent didn't start" : "Agent exited",
-    detail: ended.kind === "failed" ? ended.message : ended.code !== null ? `exit code ${ended.code}` : "terminated",
-    actions: restart ? restartActions(canResume, restart.restarting) : [],
-    alerts: restart ? [...(restart.failed ? ["Restart failed"] : []), ...(restart.refusal !== null ? [restart.refusal] : [])] : [],
+    title: !ended ? "Start paused" : ended.kind === "failed" ? "Agent didn't start" : "Agent exited",
+    detail: !ended ? "The original session could not be reopened." : ended.kind === "failed" ? ended.message : ended.code !== null ? `exit code ${ended.code}` : "terminated",
+    actions: restart ? restartActions(canStart, canStartFresh, restart.restarting) : [],
+    alerts: restart ? [...(restart.failed ? ["Start failed"] : []), ...(restart.refusal !== null ? [restart.refusal] : [])] : [],
   };
 }
 
-/** Restart resumes the session when there is one, else starts fresh; with a
- * session, starting fresh is the second choice. */
-function restartActions(canResume: boolean, restarting: boolean): PaneExitAction[] {
+/** Start lets lifecycle reopen the recorded conversation. Only the
+ * secondary action explicitly requests a new one. */
+function restartActions(canStart: boolean, canStartFresh: boolean, restarting: boolean): PaneExitAction[] {
   const primary: PaneExitAction = {
-    act: { kind: "restart", mode: canResume ? "resume" : "fresh" },
-    label: restarting ? "Restarting…" : "Restart agent",
+    act: { kind: "restart", mode: "start" },
+    label: restarting ? "Starting…" : "Start agent",
     tone: "primary",
     disabled: restarting,
   };
-  if (!canResume) return [primary];
-  return [
-    primary,
-    { act: { kind: "restart", mode: "fresh" }, label: "Start new session", tone: "secondary", disabled: restarting },
-  ];
+  const actions = canStart ? [primary] : [];
+  if (canStartFresh) actions.push({
+    act: { kind: "restart", mode: "fresh" }, label: "Start new session", tone: canStart ? "secondary" : "primary", disabled: restarting,
+  });
+  return actions;
 }

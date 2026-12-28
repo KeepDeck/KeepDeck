@@ -66,7 +66,7 @@ pub fn handshake(state: &mut State, ask: AskId, deck: DeckFacts, load: Load, sta
     let closing = Closing::of(&journal);
     let mut finishing = Vec::new();
     for entry in &journal {
-        if let Some(op) = restore(state, entry, &journal, &closing) {
+        if let Some(op) = restore(state, entry, &journal, &closing, &deck) {
             state.ops.insert(entry.op, op);
             finishing.push(entry.op);
         }
@@ -196,18 +196,41 @@ impl Closing {
 /// plan's build, which only the launch that asked for it could hold, lapsed
 /// with that launch and is never asked again, nor is what a fork asked of a
 /// team that is no longer its own.
-fn restore(state: &mut State, entry: &Entry, journal: &[Entry], closing: &Closing) -> Option<Op> {
+fn restore(state: &mut State, entry: &Entry, journal: &[Entry], closing: &Closing, deck: &DeckFacts) -> Option<Op> {
+    // A receipt names a revision in a previous deck lifetime. If the
+    // loaded rows disagree, require the idempotent change again before
+    // releasing owners or cleaning up. Keep all original command indices.
+    let still_needed = |cmd: &Cmd| match cmd {
+        Cmd::RemovePane { pane, workspace } => state.world.panes.get(pane).is_some_and(|p| &p.workspace == workspace),
+        Cmd::RemoveTeam { team, workspace } => state.world.teams.get(team).is_some_and(|t| &t.workspace == workspace),
+        Cmd::RemoveWorkspace { workspace } => state.world.workspaces.contains_key(workspace),
+        Cmd::MarkArchived { workspace, .. } => state.world.workspaces.get(workspace).is_some_and(|ws| !ws.archived),
+        Cmd::SettleArchive { workspace, .. } => deck.workspaces.iter().any(|ws| &ws.id == workspace && (!ws.archived || ws.archiving)),
+        _ => false,
+    };
     let mut sent: Vec<Sent> = entry
         .commands
         .iter()
-        .map(|sent| {
-            let outcome = match (&sent.rejected, sent.settled) {
+        .enumerate()
+        .map(|(index, sent)| {
+            let repeat = sent.settled && matches!(entry.work, Work::Close { .. } | Work::Archive { .. } | Work::Fork { .. })
+                && still_needed(&sent.command.cmd)
+                && !entry.commands[index + 1..].iter().any(|later| later.command.cmd == sent.command.cmd
+                    || matches!((&sent.command.cmd, &later.command.cmd), (Cmd::SettleArchive { .. }, Cmd::SettleArchive { .. })));
+            let outcome = match (&sent.rejected, sent.settled && !repeat) {
                 (Some(why), _) => Some(Outcome::Rejected { why: why.clone() }),
                 (None, true) => Some(Outcome::Unchanged { revision: None }),
                 (None, false) => None,
             };
             let lapsed = outcome.is_none() && sent.command.cmd.builds_a_plan();
-            Sent { cmd: sent.command.cmd.clone(), outcome, lapsed }
+            let mut cmd = sent.command.cmd.clone();
+            // The archive survives a relaunch. Its list of session-local
+            // pauses must reach neither the page nor the world on replay.
+            if let Cmd::MarkArchived { panes, park, .. } = &mut cmd {
+                panes.clear();
+                park.clear();
+            }
+            Sent { cmd, outcome, lapsed, retries: 0 }
         })
         .collect();
     let book = Some(Book { written: Some(entry.clone()), ..Book::default() });
@@ -272,6 +295,14 @@ fn restore(state: &mut State, entry: &Entry, journal: &[Entry], closing: &Closin
             Kind::Create(Box::new(create))
         }
         Work::Fork { pane, source, team, ticket, discard } => {
+            // A restored fork only rolls back what made it onto disk.
+            // Replaying its unconfirmed additions would create new rows
+            // outside the rollback's capture, possibly in a deleted folder.
+            for sent in &mut sent {
+                if matches!(sent.cmd, Cmd::AddPane { .. } | Cmd::AddTeam { .. } | Cmd::SettleTeam { .. } | Cmd::FailTeam { .. }) {
+                    sent.lapsed = true;
+                }
+            }
             // A build before this one let others land on a team its fork had
             // not bound. Standing in its folder with one of them, the team is
             // theirs now: the fork gives it up — its checkout and branch with
@@ -282,11 +313,11 @@ fn restore(state: &mut State, entry: &Entry, journal: &[Entry], closing: &Closin
                 state.world.teams.get(team).is_some_and(|row| matches!(row.at, TeamAt::Attached { .. }))
                     && state.world.members(team).iter().any(|member| member != pane)
             });
-            // What that build asked of the team, or of a pane but the fork's
-            // own, while it took the team for the fork's is not asked again:
-            // it lapses where it stands, so every other command keeps its id.
-            if let Some(team) = team.as_ref().filter(|_| shared) {
-                for sent in sent.iter_mut().filter(|sent| !sent.answered() && asks_of_others(&sent.cmd, team, *pane)) {
+            // Leave commands for a shared team under their original ids
+            // but never repeat them. The next journal drops the team
+            // claim, so the same rule must hold on the following boot.
+            if shared || team.is_none() {
+                for sent in sent.iter_mut().filter(|sent| asks_of_others(&sent.cmd, *pane)) {
                     sent.lapsed = true;
                 }
             }
@@ -329,11 +360,11 @@ fn restore(state: &mut State, entry: &Entry, journal: &[Entry], closing: &Closin
     Some(Op { workspace: entry.workspace.clone(), ask: None, book, sent, kind, owed: false })
 }
 
-/// A fork's command that asks something of `team` as a whole, or of a pane
+/// A fork's command that asks something of a team as a whole, or of a pane
 /// other than the fork's own `pane`. A fork asks nothing else of either.
-fn asks_of_others(cmd: &Cmd, team: &TeamId, pane: PaneId) -> bool {
+fn asks_of_others(cmd: &Cmd, pane: PaneId) -> bool {
     match cmd {
-        Cmd::AddTeam { team: asked, .. } | Cmd::SettleTeam { team: asked, .. } | Cmd::FailTeam { team: asked, .. } | Cmd::RemoveTeam { team: asked, .. } => asked == team,
+        Cmd::RemoveTeam { .. } => true,
         Cmd::AddPane { pane: asked, .. } | Cmd::RemovePane { pane: asked, .. } | Cmd::Retire { pane: asked, .. } | Cmd::Release { pane: asked, .. } => *asked != pane,
         _ => false,
     }

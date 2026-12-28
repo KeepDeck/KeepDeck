@@ -21,22 +21,23 @@ import { log } from "../../ipc/log";
 import type { CommandId } from "../../ipc/generated/lifecycle/CommandId";
 import type { Discard } from "../../ipc/generated/lifecycle/Discard";
 import type { Outcome } from "../../ipc/generated/lifecycle/Outcome";
-import type { SessionKey } from "../../ipc/generated/lifecycle/SessionKey";
 import { ownerRefused, sameCommand, type CommandOwner } from "../lifecycleSnapshot";
 import type { Built, ContinuationPlans } from "./continuationPlans";
 import type { StartSteps } from "./startSteps";
 
 export interface RunStatePorts {
+  seatOf: import("./reassign").AssignmentPort["observe"];
   /** Build the fork plan of `pane` from `source`, into `cwd`, as its own
    * ask's `draft` says, through the plugin's fork hook — the scaffolding it
    * declared, under its plugin; or why it was not built. */
   buildFork: ContinuationPlans["buildFork"];
   /** Build the plan that resumes `source` in `pane`, as its own ask's
    * `draft` says; or why it was not built. */
-  buildResume(args: { workspace: string; pane: string; source: SessionKey; draft: unknown; plan: CommandId }): Promise<Built<null>>;
+  buildResume: ContinuationPlans["buildResume"];
+  due(id: CommandId): boolean;
   /** End a pane's plan and the secrets in it; a build still running for it
    * lands nowhere. */
-  dropPlan(pane: string): void;
+  dropPlan(pane: string, expectedPlan?: CommandId): void;
   /** Let go of what the page holds for a pane's process, now that it is
    * over: its session slot, and — for a process replaced in place — the
    * terminal it was shown in. */
@@ -69,7 +70,7 @@ const REPLACED: Outcome = ownerRefused({ kind: "gone", what: "agent" });
 
 export function createPaneRunState(ports: RunStatePorts): PaneRunState {
   /** Each build's pane, by the operation's id. */
-  const attempts = new Map<number, string>();
+  const attempts = new Map<number, { pane: string; plan: CommandId }>();
   /** Attempts the machine dropped. */
   const dropped = new Set<number>();
   /** A fork may have created a copy before its pane is bound. */
@@ -105,14 +106,14 @@ export function createPaneRunState(ports: RunStatePorts): PaneRunState {
     return new Promise((resolve) => waiting.set(pane, [...(waiting.get(pane) ?? []), resolve]));
   }
 
-  /** Build `pane`'s plan for attempt `op`. Built for an attempt the machine
-   * already dropped, its plan goes again, never to be spawned; what the
-   * build hands back still goes to the machine. */
-  async function buildFor<T>(op: number, pane: string, build: () => Promise<T>): Promise<T> {
-    attempts.set(op, pane);
-    const built = await build();
-    if (dropped.has(op)) ports.dropPlan(pane);
-    return built;
+  /** A late build cannot publish or drop a newer plan. The cache checks
+   * ownership again after the plugin finishes, including a fork whose
+   * scaffolding still has to be reported for rollback. */
+  function begin(plan: CommandId, pane: string) {
+    const stands = () => !dropped.has(plan.op) && ports.due(plan);
+    if (!stands()) return null;
+    attempts.set(plan.op, { pane, plan });
+    return stands;
   }
 
   /** What a command named by the launch it ends finds in the pane's slot,
@@ -129,6 +130,15 @@ export function createPaneRunState(ports: RunStatePorts): PaneRunState {
       if (step) return step;
       const { id, cmd } = due;
       switch (cmd.kind) {
+        case "retireSeat": {
+          // No await between the comparison and retirement. The machine
+          // only authorizes the exact idle observation in this command.
+          const current = ports.seatOf(cmd.pane);
+          if (!current || current.terminal !== cmd.terminal || current.activity !== cmd.activity ||
+              !sameCommand(ports.opened(cmd.pane), cmd.expectedOpen)) return REPLACED;
+          ports.dropPlan(cmd.pane);
+          return DONE;
+        }
         case "retire": {
           const other = notOwn(cmd.pane, cmd.expectedOpen);
           if (other) return other;
@@ -153,13 +163,16 @@ export function createPaneRunState(ports: RunStatePorts): PaneRunState {
           return DONE;
         }
         case "prepareResume": {
-          const built = await buildFor(id.op, cmd.pane, () => ports.buildResume({ workspace: cmd.workspace, pane: cmd.pane, source: cmd.source, draft: cmd.draft, plan: id }));
+          const stands = begin(id, cmd.pane);
+          if (!stands) return ownerRefused({ kind: "notAsked" });
+          const built = await ports.buildResume({ workspace: cmd.workspace, pane: cmd.pane, source: cmd.source, draft: cmd.draft, plan: id, stands });
           return built.kind === "refused" ? ownerRefused(built.why) : DONE;
         }
         case "dropBuild": {
           dropped.add(cmd.op);
-          const pane = attempts.get(cmd.op);
-          if (pane !== undefined) ports.dropPlan(pane);
+          const attempt = attempts.get(cmd.op);
+          attempts.delete(cmd.op);
+          if (attempt) ports.dropPlan(attempt.pane, attempt.plan);
           return DONE;
         }
         case "reportBinding":
@@ -180,12 +193,14 @@ export function createPaneRunState(ports: RunStatePorts): PaneRunState {
       let accepting = true;
       try {
         const pending: Preparation = { op: id.op };
-        built = await buildFor(id.op, cmd.pane, () => ports.buildFork({
+        const stands = begin(id, cmd.pane);
+        if (!stands) return ownerRefused({ kind: "notAsked" });
+        built = await ports.buildFork({
           workspace: cmd.workspace, pane: cmd.pane, source: cmd.source,
-          cwd: cmd.cwd, draft: cmd.draft, plan: id,
+          cwd: cmd.cwd, draft: cmd.draft, plan: id, stands,
           preparation: {
             handoff: crypto.randomUUID(),
-            cancelled: () => dropped.has(id.op),
+            cancelled: () => !stands(),
             onFinish(releaseService) {
               pending.release = releaseService;
               if (!accepting || bound.has(cmd.pane)) void release(pending);
@@ -198,7 +213,7 @@ export function createPaneRunState(ports: RunStatePorts): PaneRunState {
               preparations.set(cmd.pane, pending);
             },
           },
-        }));
+        });
       } finally {
         accepting = false;
         ports.hookEnded(id.op);

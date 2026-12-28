@@ -90,7 +90,7 @@ function nameOf(id: CommandId): string {
 /** Whether `a` names the command `b` does: the same operation's same
  * command. */
 export function sameCommand(a: CommandId | null, b: CommandId): boolean {
-  return a !== null && nameOf(a) === nameOf(b);
+  return a !== null && a.op === b.op && a.index === b.index;
 }
 
 export function createLifecycleSnapshot(deps: LifecycleSnapshotDeps): LifecycleSnapshot {
@@ -112,7 +112,8 @@ export function createLifecycleSnapshot(deps: LifecycleSnapshotDeps): LifecycleS
   const sending = new Map<string, ReturnType<typeof setTimeout>>();
   let disposed = false;
 
-  const due = (name: string) => held?.snapshot.commands.some((command) => nameOf(command.id) === name) ?? false;
+  const pending = new Set<string>();
+  const due = (name: string) => !disposed && pending.has(name);
 
   function send(id: CommandId, outcome: Outcome, waitMs: number): void {
     if (disposed) return;
@@ -172,6 +173,8 @@ export function createLifecycleSnapshot(deps: LifecycleSnapshotDeps): LifecycleS
     receive(versioned) {
       if (disposed || (held && versioned.version <= held.version)) return;
       held = versioned;
+      pending.clear();
+      for (const command of versioned.snapshot.commands) pending.add(nameOf(command.id));
       for (const [name, timer] of sending) {
         if (!due(name)) {
           clearTimeout(timer);
@@ -192,6 +195,7 @@ export function createLifecycleSnapshot(deps: LifecycleSnapshotDeps): LifecycleS
       disposed = true;
       for (const timer of sending.values()) clearTimeout(timer);
       sending.clear();
+      pending.clear();
     },
   };
 }

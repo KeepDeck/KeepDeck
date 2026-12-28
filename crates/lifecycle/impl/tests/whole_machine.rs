@@ -234,6 +234,10 @@ impl World {
                             let session = SessionId(self.sessions);
                             self.live.push(session);
                             self.mail.push_back(Event::SessionAppeared { session, attempt: Some(attempt), owner, dir });
+                        } else if self.doors.fail == 0 {
+                            // A responsive spawn door eventually reports the
+                            // failed opening, even if cancellation raced it.
+                            self.mail.push_back(Event::NotStarted { attempt });
                         }
                     }
                 }
@@ -327,7 +331,13 @@ impl World {
             10 => Intent::CloseWorkspace { workspace, consent: self.consent() },
             11 => Intent::Archive { workspace },
             12 => Intent::Restore { workspace },
-            13 => Intent::Restart { workspace, pane: self.any_pane(), mode: RestartMode::Resume },
+            13 => Intent::Restart {
+                workspace, pane: self.any_pane(), mode: RestartMode::Resume,
+                target: keepdeck_lifecycle::domain::machine::start::RestartTarget {
+                    instance: "stale".into(), run: keepdeck_lifecycle::domain::model::RunId(OpId(0)), input: 0,
+                    slot: keepdeck_lifecycle::domain::machine::start::Slot::Empty, conversation: None, can_resume: false,
+                },
+            },
             14 => Intent::RemoveUnheld { workspace, path: dir("/repo/wt/orphan"), tag: None, discard: false },
             _ if self.rng.chance(50) => Intent::Suspend { workspace, pane: self.any_pane() },
             _ => Intent::Resume { workspace, pane: self.any_pane() },

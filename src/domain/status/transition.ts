@@ -27,7 +27,8 @@ export function activityTransition(
     case "waiting":
       return "announce";
     case "failed":
-      return "announce";
+      // A more precise code on the same ending only updates its badge.
+      return before?.state === "failed" && before.at === after.at ? "none" : "announce";
     case "working":
       return "none";
     // Nobody needs telling that an agent came up or is at its prompt: the

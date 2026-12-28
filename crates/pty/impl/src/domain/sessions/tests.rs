@@ -171,6 +171,23 @@ fn a_kill_that_could_not_be_sent_is_unconfirmed_at_once_and_a_silent_one_at_the_
 }
 
 #[test]
+fn a_lost_reader_revokes_the_terminal_but_only_its_late_exit_releases_the_slot() {
+    let (lost, effects) = step(&registered(), Event::ReaderLost { id: 1 });
+    assert_eq!(effects, [Effect::Kill { id: 1 }]);
+    assert!(lost.rows[&1].over());
+    assert!(!lost.rows[&1].exit_confirmed());
+    assert_eq!(lost.rows[&1].secret, None);
+    assert_eq!(lost.accepts(1, Writer::Page), Err(Refused::NotLive));
+    for event in [Event::ReaderLost { id: 1 }, Event::Stop { id: 1 }, Event::Exited { id: 2, served_on: false }] {
+        assert_eq!(step(&lost, event), (lost.clone(), vec![]));
+    }
+    let (late, _) = step(&lost, Event::Exited { id: 1, served_on: false });
+    assert!(late.rows[&1].exit_confirmed());
+    assert!(!late.rows[&1].has_written_all());
+    assert_eq!(step(&late, Event::ReaderLost { id: 1 }).0, late);
+}
+
+#[test]
 fn over_never_comes_back_and_a_stop_again_is_safe() {
     let (stopping, _) = step(&registered(), Event::Stop { id: 1 });
     let (again, effects) = step(&stopping, Event::Stop { id: 1 });

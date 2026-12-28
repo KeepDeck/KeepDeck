@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import type { AgentRestartMode } from "../../domain/agents";
+import type { StartAfterExit } from "../../presentation/paneExitView";
 import type { IntentOutcome } from "../../domain/lifecycle";
-import { intentOutcomeText } from "../../presentation/lifecycleWords";
+import { intentOutcomeText, restartOutcomeText } from "../../presentation/lifecycleWords";
 
 /**
  * The restart card's own state machine.
@@ -33,47 +33,52 @@ export interface RestartState {
    * did not refuse. A refusal said, never a card gone quiet. */
   refusal: string | null;
   /** Ask for one. Ignored while another is in flight, or with no handler. */
-  restart(mode: AgentRestartMode): void;
+  restart(mode: StartAfterExit): void;
 }
 
 export function useRestart(
-  onRestart: ((mode: AgentRestartMode) => Promise<IntentOutcome>) | undefined,
+  onRestart: ((mode: StartAfterExit) => Promise<IntentOutcome>) | undefined,
   /** Whether the pane is idle — any truthy value resets the machine, because
    * a pane that stopped has no restart in flight to describe. */
   idle: unknown,
+  freshOnly = false,
 ): RestartState {
-  const inFlight = useRef(false);
+  const inFlight = useRef<{ mode: StartAfterExit } | null>(null);
   const [restarting, setRestarting] = useState(false);
   const [restartFailed, setRestartFailed] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!idle) return;
-    inFlight.current = false;
+    // A changed binding can end an accepted Start before Release. The
+    // old component then stays mounted with only a new session available.
+    if (!idle && !(freshOnly && inFlight.current?.mode === "start")) return;
+    inFlight.current = null;
     setRestarting(false);
     setRestartFailed(false);
     setRefusal(null);
-  }, [idle]);
+  }, [idle, freshOnly]);
 
-  const restart = (mode: AgentRestartMode) => {
+  const restart = (mode: StartAfterExit) => {
     if (!onRestart || inFlight.current) return;
-    inFlight.current = true;
+    const request = { mode };
+    inFlight.current = request;
     setRestarting(true);
     setRestartFailed(false);
     setRefusal(null);
 
     const recover = () => {
-      inFlight.current = false;
+      if (inFlight.current !== request) return;
+      inFlight.current = null;
       setRestarting(false);
       setRestartFailed(true);
     };
     const settle = (outcome: IntentOutcome) => {
-      // See rule one: only a remount clears a real restart.
+      if (inFlight.current !== request) return;
       if (outcome.kind === "accepted") return;
       if (outcome.kind === "unanswered") return recover();
-      inFlight.current = false;
+      inFlight.current = null;
       setRestarting(false);
-      setRefusal(intentOutcomeText(outcome));
+      setRefusal(mode === "fresh" ? restartOutcomeText(outcome, mode) : intentOutcomeText(outcome));
     };
     try {
       void Promise.resolve(onRestart(mode)).then(settle, recover);

@@ -7,6 +7,7 @@ import {
   frameTeammateMail,
   isJsonRecord,
   turnFailedEvent,
+  unmatchedFailure,
   type AgentStatus,
   type AgentStatusEvent,
   type EventAttribution,
@@ -314,9 +315,23 @@ export const normalizeCodexStatus: StatusNormalizer = (payload, at, context) => 
   const decoded = decodeStatusPayload(payload);
   const record = decoded?.source === "record" ? decoded.record : null;
   const state = decoderState(context?.state);
+  const hook = decoded?.source === "hook" ? decoded.event : null;
+  const session = asNonEmptyString(hook?.session_id);
+  if (context?.conversation && session && session !== context.conversation) return null;
+  const id = asNonEmptyString(record?.["payload.turn_id"] ?? hook?.turn_id);
+  const type = record?.["payload.type"];
+  const current = state?.asyncQuestions?.turn;
+  // Reject before folding questions. Receipt time cannot identify a turn.
+  if (type === "task_complete" && isJsonRecord(record?.["payload.error"]) &&
+    (!id || !state?.confirmedTurn || id !== current || context?.conversation === null)) return unmatchedFailure(state);
+  if ((type === "turn_aborted" || hook?.hook_event_name === "Interrupt" || hook?.hook_event_name === "Stop") &&
+    id && current && id !== current) return null;
   const reduction = codexQuestionStatus(state, {
     record,
-    hook: decoded?.source === "hook" ? decoded.event : null,
+    hook,
+    confirmed: !!id && (context?.conversation === undefined || session === context.conversation) &&
+      (hook?.hook_event_name === "UserPromptSubmit" ||
+        (hook?.hook_event_name === "PreModelRequest" && hook.kind === "sampling")),
     edge: readCodexStatus(payload, at, state, context),
     receivedAt: at,
   });

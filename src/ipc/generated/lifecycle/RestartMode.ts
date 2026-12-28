@@ -2,7 +2,6 @@
 
 /**
  * How a restarted pane comes back: on the conversation it holds, or fresh,
- * its conversation let go. A restart an older page asked names none, and
- * keeps the conversation: resumed when the pane holds one, else fresh.
+ * its conversation let go. A fresh start must be explicit.
  */
 export type RestartMode = "fresh" | "resume";
