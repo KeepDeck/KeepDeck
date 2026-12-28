@@ -423,6 +423,8 @@ export function useLibraryEditor<
     // What the editor is showing, and what may be done to it.
     selection,
     form,
+    /** A successful save advances this even if newer input is still on screen. */
+    baseline,
     /** The read-only row on show, live from the list; null otherwise. */
     viewRow,
     dirty,

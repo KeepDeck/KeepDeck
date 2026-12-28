@@ -31,6 +31,7 @@ interface McpEditorProps {
   /** The stored file could not be read: what is typed here replaces it. */
   repairing: string | null;
   form: McpForm;
+  baseline: McpForm;
   dirty: boolean;
   validation: McpValidation;
   canSave: boolean;
@@ -88,6 +89,7 @@ export function McpEditor({
   readOnlyHint,
   repairing,
   form,
+  baseline,
   dirty,
   validation,
   canSave,
@@ -102,7 +104,7 @@ export function McpEditor({
   const [environment, showEnvironment] = useState(Boolean(form.env));
   const login = useBrowserLogin(form, workspace, savedName, onField, loginRequest);
   const [panel, setPanel] = useState<
-    | { kind: "headers"; original: string }
+    | { kind: "headers"; original: string; baseline: McpForm }
     | { kind: "permissions"; selected: string[] | null }
     | null
   >(null);
@@ -123,6 +125,8 @@ export function McpEditor({
   if (panel) {
     const grants = panel.kind === "permissions" && login.viewingGrants;
     const invalid = panel.kind === "headers" ? validation.badLine !== null : panel.selected?.length === 0;
+    // A keyboard save can land while this panel stays open, even as the user types.
+    const savedHeaders = panel.kind === "headers" && panel.baseline !== baseline;
     return (
       <>
         <div className="library__editor-head">
@@ -136,13 +140,17 @@ export function McpEditor({
             <>
               <HeaderField value={form.headers} onChange={(value) => onField("headers", value)} />
               {invalid && <div className="form__error">Use one Name: value pair per line.</div>}
+              {error && <div className="form__error kd-selectable" role="alert">{error}</div>}
+              {savedHeaders && form.headers === baseline.headers && !busy && !error && (
+                <div className="library__outcome" role="status">Headers saved</div>
+              )}
             </>
           )}
         </div>
         <div className="library__actions">
           <span className="library__actions-gap" />
           <button type="button" className="form__cancel" disabled={busy} onClick={() => {
-            if (panel.kind === "headers") onField("headers", panel.original);
+            if (panel.kind === "headers") onField("headers", savedHeaders ? baseline.headers : panel.original);
             else if (login.pending) login.cancel();
             setPanel(null);
           }}>{grants ? "Back" : "Cancel"}</button>
@@ -261,7 +269,7 @@ export function McpEditor({
               <label className="form__label" htmlFor="mcp-url">URL</label>
               {!readOnly && form.authentication !== "headers" && (
                 <button type="button" className="mcp-link" disabled={busy || login.pending}
-                  onClick={() => setPanel({ kind: "headers", original: form.headers })}>
+                  onClick={() => setPanel({ kind: "headers", original: form.headers, baseline })}>
                   {form.headers.trim() ? "HTTP headers · Set" : "HTTP headers"}
                 </button>
               )}

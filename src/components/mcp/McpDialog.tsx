@@ -72,6 +72,7 @@ export function McpDialog({ activeWs, onClose, canClose = true }: McpDialogProps
             readOnlyHint={bundledHint(editor.viewRow)}
             repairing={verdicts.repairReason}
             form={form}
+            baseline={editor.baseline}
             dirty={editor.dirty}
             validation={{
               nameProblem: verdicts.shownNameProblem,

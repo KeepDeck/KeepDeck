@@ -324,6 +324,66 @@ describe("McpDialog", () => {
     type(textarea("mcp-headers"), "X-Org: test");
     await saveByKeyboard();
     expect(lib.save.mock.calls[0]?.[1].body).toMatchObject({ headers: { "X-Org": "test" } });
+    await click("Cancel");
+    expect(textarea("mcp-headers").value).toBe("X-Org: test");
+    expect(button("Discard changes")).toBeUndefined();
+  });
+
+  it("keeps edits typed during a keyboard save and cancels back to the last saved headers", async () => {
+    lib.servers = [landed({ kind: "global" }, { name: "remote", body: {
+      transport: "http", url: "https://example.test", headers: { Org: "old" }, bearerToken: "secret",
+    } })];
+    render();
+    act(() => present(row("remote"), "server").click());
+    await click("HTTP headers · Set");
+    type(textarea("mcp-headers"), "Org: first");
+    await saveByKeyboard();
+    let finish = () => {};
+    lib.save.mockImplementationOnce((scope, draft) => new Promise<boolean>((resolve) => {
+      finish = () => {
+        lib.servers = [landed(scope, draft)];
+        resolve(true);
+      };
+    }));
+    type(textarea("mcp-headers"), "Org: second");
+    await saveByKeyboard();
+    type(textarea("mcp-headers"), "Org: third");
+    await act(async () => finish());
+    expect(lib.save.mock.lastCall?.[1].body).toMatchObject({ headers: { Org: "second" } });
+    expect(textarea("mcp-headers").value).toBe("Org: third");
+    expect(document.body.textContent).not.toContain("Headers saved");
+    await click("Cancel");
+    await click("HTTP headers · Set");
+    expect(textarea("mcp-headers").value).toBe("Org: second");
+  });
+
+  it("keeps invalid or failed header edits visible without moving the cancel point", async () => {
+    lib.servers = [landed({ kind: "global" }, { name: "remote", body: {
+      transport: "http", url: "https://example.test", headers: { Org: "old" }, bearerToken: "secret",
+    } })];
+    render();
+    act(() => present(row("remote"), "server").click());
+    await click("HTTP headers · Set");
+    type(textarea("mcp-headers"), "Org: saved");
+    await saveByKeyboard();
+    expect(document.body.textContent).toContain("Headers saved");
+    type(textarea("mcp-headers"), "invalid");
+    await saveByKeyboard();
+    expect(lib.save).toHaveBeenCalledTimes(1);
+    expect(textarea("mcp-headers").value).toBe("invalid");
+    expect(document.body.textContent).not.toContain("Headers saved");
+    lib.save.mockImplementationOnce(async () => {
+      lib.error = "Unable to write server";
+      return false;
+    });
+    type(textarea("mcp-headers"), "Org: retry");
+    await saveByKeyboard();
+    expect(textarea("mcp-headers").value).toBe("Org: retry");
+    expect(document.body.textContent).toContain("Unable to write server");
+    expect(document.body.textContent).not.toContain("Headers saved");
+    await click("Cancel");
+    await click("HTTP headers · Set");
+    expect(textarea("mcp-headers").value).toBe("Org: saved");
   });
 
   it("keeps existing credentials visible and discards cancelled header edits", () => {
