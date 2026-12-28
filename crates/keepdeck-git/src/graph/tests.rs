@@ -112,7 +112,7 @@ fn fixed_tips_walk_merge_and_nested_tag_once_in_both_object_formats() {
                 .env("GIT_TEMPLATE_DIR", "")
                 .args([
                     "-c",
-                    "user.name=Test",
+                    "user.name=Ирина",
                     "-c",
                     "user.email=test@example.invalid",
                 ])
@@ -135,7 +135,7 @@ fn fixed_tips_walk_merge_and_nested_tag_once_in_both_object_formats() {
         ]);
         let tree = git(&["mktree"]);
         let blob = git(&["hash-object", "-w", "--stdin"]);
-        let root = git(&["commit-tree", &tree, "-m", "root"]);
+        let root = git(&["commit-tree", &tree, "-m", "Начало"]);
         let left = git(&["commit-tree", &tree, "-p", &root, "-m", "left"]);
         let right = git(&["commit-tree", &tree, "-p", &root, "-m", "right"]);
         std::fs::write(repo.join("msg"), "界".repeat(90_000)).unwrap();
@@ -199,6 +199,18 @@ fn fixed_tips_walk_merge_and_nested_tag_once_in_both_object_formats() {
             missing.next_page(1),
             Err(Error::Git(GitError::Command { .. }))
         ));
+
+        // A display preference can recode both text and NUL separators.
+        for encoding in ["UTF-16", "windows-1251"] {
+            git(&["config", "--local", "i18n.logOutputEncoding", encoding]);
+            let mut cursor = Cursor::open(repo, [root.as_str()]).unwrap();
+            let page = cursor.next_page(1).unwrap();
+            assert!(!page.has_more);
+            assert_eq!(page.rows.len(), 1);
+            let commit = &page.rows[0].commit;
+            assert_eq!(commit.author, "Ирина", "{encoding}");
+            assert_eq!(commit.subject, "Начало", "{encoding}");
+        }
     }
 }
 

@@ -27,6 +27,8 @@ const ARGS: &[&str] = &[
     "--no-color",
     "--no-show-signature",
     "--no-patch",
+    // i18n.logOutputEncoding can introduce NULs inside fields.
+    "--encoding=UTF-8",
     "--format=%H%x00%P%x00%an%x00%at%x00%s",
     "--stdin",
 ];
