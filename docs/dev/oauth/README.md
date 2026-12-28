@@ -14,9 +14,12 @@ Run this from the app repository after the website change. It checks the public 
 python3 - <<'PY'
 import json
 from pathlib import Path
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 document = json.loads(Path("docs/dev/oauth/client.json").read_text())
-with urlopen(document["client_id"], timeout=10) as response:
+request = Request(document["client_id"], headers={
+    "User-Agent": "KeepDeck-CIMD-Check/1.0", "Accept": "application/json",
+})
+with urlopen(request, timeout=10) as response:
     assert response.status == 200 and response.url == document["client_id"]
     assert response.headers.get_content_type() == "application/json"
     assert json.load(response) == document
