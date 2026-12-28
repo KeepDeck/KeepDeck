@@ -20,10 +20,12 @@ const asked: TokenRequest[] = [];
 
 class TokenWorker extends EventTarget {
   postMessage(data: unknown): void {
-    if (!isHighlightRequest(data) || data.kind !== "tokenize") return;
-    const { id, text, lang } = data;
-    asked.push({ text, lang });
-    const reply: HighlightReply = { id, lines: linesOf(text) };
+    if (!isHighlightRequest(data)) return;
+    if (data.kind === "tokenize") asked.push({ text: data.text, lang: data.lang });
+    const reply: HighlightReply = {
+      id: data.id,
+      lines: data.kind === "warm" ? null : linesOf(data.text),
+    };
     queueMicrotask(() => this.dispatchEvent(new MessageEvent("message", { data: reply })));
   }
   terminate(): void {}

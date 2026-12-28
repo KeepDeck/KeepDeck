@@ -8,6 +8,7 @@ interface Entry {
   lang: string;
   result: Promise<LineTokens[] | null>;
   readers: number;
+  controller: AbortController;
 }
 
 const languages = new Map<string, Map<string, Entry>>();
@@ -36,6 +37,8 @@ function release(entry: Entry): void {
   readers--;
   entry.readers--;
   if (entry.readers === 0 && languages.get(entry.lang)?.get(entry.text) === entry) {
+    // Already dispatched work can finish. Only queued jobs listen for abort.
+    entry.controller.abort();
     const units = weight(entry);
     if (units > MAX_IDLE_UNITS) forget(entry);
     else {
@@ -59,7 +62,9 @@ export function acquireHighlight(text: string, lang: string) {
   }
   let entry = versions.get(text);
   if (!entry) {
-    entry = { text, lang, result: tokenizeLines(text, lang), readers: 0 };
+    const controller = new AbortController();
+    const result = tokenizeLines(text, lang, controller.signal);
+    entry = { text, lang, result, readers: 0, controller };
     versions.set(text, entry);
     const created = entry;
     created.result.then(

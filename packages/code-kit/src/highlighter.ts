@@ -28,15 +28,39 @@ export const REPLY_DEADLINE_MS = 30_000;
 export const MAX_FAILURES = 3;
 
 interface Pending {
+  request: HighlightRequest;
   resolve: (lines: LineTokens[] | null) => void;
   reject: (cause: Error) => void;
-  deadline: ReturnType<typeof setTimeout>;
+  signal?: AbortSignal;
+  cancel: () => void;
 }
 
 let worker: Worker | null = null;
-const pending = new Map<number, Pending>();
+const visible = new Set<Pending>();
+const warming = new Set<Pending>();
+let active: { job: Pending; deadline: ReturnType<typeof setTimeout> } | null = null;
 let nextId = 0;
 let failures = 0;
+
+/** Only the running job is on the other side of the worker boundary. */
+function dispatch(target: Worker): void {
+  if (active || worker !== target) return;
+  const queue = visible.size ? visible : warming;
+  const job = queue.values().next().value;
+  if (!job) return;
+  queue.delete(job);
+  job.signal?.removeEventListener("abort", job.cancel);
+  const deadline = setTimeout(
+    () => fail(target, `no answer in ${REPLY_DEADLINE_MS / 1000}s`),
+    REPLY_DEADLINE_MS,
+  );
+  active = { job, deadline };
+  try {
+    target.postMessage(job.request);
+  } catch (cause) {
+    fail(target, String(cause));
+  }
+}
 
 /** Drop `failed` and everything waiting on it. */
 function fail(failed: Worker, reason: string): void {
@@ -44,12 +68,19 @@ function fail(failed: Worker, reason: string): void {
   worker = null;
   failures++;
   failed.terminate();
-  const waiting = [...pending.values()];
-  pending.clear();
-  for (const waiter of waiting) {
-    clearTimeout(waiter.deadline);
-    waiter.reject(new Error(`highlight worker failed: ${reason}`));
+  const error = new Error(`highlight worker failed: ${reason}`);
+  if (active) {
+    clearTimeout(active.deadline);
+    active.job.reject(error);
+    active = null;
   }
+  for (const job of visible) {
+    job.signal?.removeEventListener("abort", job.cancel);
+    job.reject(error);
+  }
+  visible.clear();
+  for (const job of warming) job.reject(error);
+  warming.clear();
 }
 
 /** The worker, spawned on first use — none in a realm without workers, or
@@ -57,17 +88,24 @@ function fail(failed: Worker, reason: string): void {
 function getWorker(): Worker | null {
   if (typeof Worker === "undefined" || failures >= MAX_FAILURES) return null;
   if (worker) return worker;
-  const spawned = new HighlightWorker();
+  let spawned: Worker;
+  try {
+    spawned = new HighlightWorker();
+  } catch {
+    failures++;
+    return null;
+  }
   spawned.addEventListener("message", (event: MessageEvent<unknown>) => {
     const reply = event.data;
-    if (!isHighlightReply(reply)) return;
-    const waiter = pending.get(reply.id);
-    if (!waiter) return;
-    pending.delete(reply.id);
-    clearTimeout(waiter.deadline);
-    failures = 0;
-    if ("error" in reply) waiter.reject(new Error(reply.error));
-    else waiter.resolve(reply.lines);
+    if (worker !== spawned || !active || !isHighlightReply(reply)) return;
+    const { job, deadline } = active;
+    if (reply.id !== job.request.id) return;
+    clearTimeout(deadline);
+    active = null;
+    if (job.request.kind === "tokenize") failures = 0;
+    if ("error" in reply) job.reject(new Error(reply.error));
+    else job.resolve(reply.lines);
+    dispatch(spawned);
   });
   spawned.addEventListener("error", (event) => {
     event.preventDefault();
@@ -77,31 +115,41 @@ function getWorker(): Worker | null {
   return spawned;
 }
 
+function enqueue(request: HighlightRequest, signal?: AbortSignal): Promise<LineTokens[] | null> {
+  const target = getWorker();
+  if (!target || signal?.aborted) return Promise.resolve(null);
+  const queue = request.kind === "tokenize" ? visible : warming;
+  return new Promise((resolve, reject) => {
+    const cancel = () => {
+      if (queue.delete(job)) resolve(null);
+    };
+    const job = { request, resolve, reject, signal, cancel };
+    signal?.addEventListener("abort", cancel, { once: true });
+    queue.add(job);
+    dispatch(target);
+  });
+}
+
 /**
  * Tokenize `text` into per-line colored runs, aligned to `text.split("\n")`
  * (see tokens.ts for the alignment guarantees). `lang` may be a canonical id
  * (what `langFor` emits) or any grammar alias — "bash", "ts", "py" — which is
- * what a Markdown fence names. Null for a language the kit didn't load, or
- * where there is no worker to ask — the caller renders plain. Engine failures
- * reject; the caller decides how loudly to fall back.
+ * what a Markdown fence names. Return null for an unavailable language or
+ * worker, or when aborted before dispatch. Running work can still complete.
  */
-export function tokenizeLines(text: string, lang: string): Promise<LineTokens[] | null> {
-  const target = getWorker();
-  if (!target) return Promise.resolve(null);
-  return new Promise((resolve, reject) => {
-    const id = nextId++;
-    const deadline = setTimeout(
-      () => fail(target, `no answer in ${REPLY_DEADLINE_MS / 1000}s`),
-      REPLY_DEADLINE_MS,
-    );
-    pending.set(id, { resolve, reject, deadline });
-    target.postMessage({ kind: "tokenize", id, text, lang } satisfies HighlightRequest);
-  });
+export function tokenizeLines(
+  text: string,
+  lang: string,
+  signal?: AbortSignal,
+): Promise<LineTokens[] | null> {
+  return enqueue({ kind: "tokenize", id: nextId++, text, lang }, signal);
 }
 
-/** Have the worker pay its cold cost now — the instance, then `lang`'s
- * grammar when given — rather than on the first file a person opens. Free on
- * the main thread: one message. */
+/** A foreground request waits for at most one running warm-up. */
 export function warmLanguage(lang: string | null): void {
-  getWorker()?.postMessage({ kind: "warm", lang } satisfies HighlightRequest);
+  if (active?.job.request.kind === "warm" && active.job.request.lang === lang) return;
+  for (const job of warming) if (job.request.lang === lang) return;
+  enqueue({ kind: "warm", id: nextId++, lang }).catch((cause: unknown) => {
+    console.warn(`code-kit: warming ${lang ?? "the highlighter"} failed:`, cause);
+  });
 }

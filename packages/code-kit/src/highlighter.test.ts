@@ -57,19 +57,18 @@ describe("the highlight client", () => {
     vi.unstubAllGlobals();
   });
 
-  it("asks the worker and resolves with its lines, pairing replies by id", async () => {
+  it("keeps queued work local and advances after an engine error", async () => {
     const { tokenizeLines } = await load();
     const first = tokenizeLines("a", "typescript");
     const second = tokenizeLines("b", "rust");
     const worker = only();
-    expect(worker.posted).toEqual([
-      { kind: "tokenize", id: 0, text: "a", lang: "typescript" },
-      { kind: "tokenize", id: 1, text: "b", lang: "rust" },
-    ]);
+    expect(worker.posted).toEqual([{ kind: "tokenize", id: 0, text: "a", lang: "typescript" }]);
+    worker.reply({ id: 1, lines: null });
+    worker.reply({ id: 0, error: "invalid input" });
+    await expect(first).rejects.toThrow("invalid input");
+    expect(worker.posted[1]).toEqual({ kind: "tokenize", id: 1, text: "b", lang: "rust" });
     worker.reply({ id: 1, lines: [[{ text: "b", color: "#fff" }]] });
-    worker.reply({ id: 0, lines: null });
     await expect(second).resolves.toEqual([[{ text: "b", color: "#fff" }]]);
-    await expect(first).resolves.toBeNull();
   });
 
   it("rejects on an engine failure and ignores a reply it cannot read", async () => {
@@ -85,16 +84,18 @@ describe("the highlight client", () => {
   it("drops a failed worker with everything waiting on it, and spawns a fresh one next time", async () => {
     const { tokenizeLines } = await load();
     const waiting = tokenizeLines("a", "typescript");
+    const queued = tokenizeLines("queued", "typescript");
     const failed = only();
     failed.fail("out of memory");
     await expect(waiting).rejects.toThrow("highlight worker failed: out of memory");
+    await expect(queued).rejects.toThrow("out of memory");
     expect(failed.terminated).toBe(true);
 
-    void tokenizeLines("b", "typescript");
+    const next = tokenizeLines("b", "typescript");
     expect(FakeWorker.spawned).toHaveLength(2);
-    expect(FakeWorker.spawned[1].posted).toEqual([
-      { kind: "tokenize", id: 1, text: "b", lang: "typescript" },
-    ]);
+    failed.reply({ id: 2, lines: null });
+    FakeWorker.spawned[1].reply({ id: 2, lines: [[{ text: "b" }]] });
+    await expect(next).resolves.toEqual([[{ text: "b" }]]);
   });
 
   it("drops a worker that leaves a request unanswered past the deadline", async () => {
@@ -150,14 +151,29 @@ describe("the highlight client", () => {
     expect(FakeWorker.spawned).toHaveLength(spawned);
   });
 
-  it("warms with a message, no reply expected", async () => {
+  it("skips abandoned files and finishes shared visible work before more warm-ups", async () => {
     const { warmLanguage } = await load();
+    const { acquireHighlight } = await import("./highlightCache");
     warmLanguage(null);
     warmLanguage("cpp");
-    expect(only().posted).toEqual([
-      { kind: "warm", lang: null },
-      { kind: "warm", lang: "cpp" },
+    const old = acquireHighlight("old", "rust");
+    const left = acquireHighlight("shown", "rust");
+    const right = acquireHighlight("shown", "rust");
+    old.release();
+    left.release();
+    await Promise.resolve();
+    const worker = only();
+    worker.reply({ id: 0, lines: null });
+    expect(worker.posted).toEqual([
+      { kind: "warm", id: 0, lang: null },
+      { kind: "tokenize", id: 3, text: "shown", lang: "rust" },
     ]);
+    await expect(old.result).resolves.toBeNull();
+    worker.reply({ id: 3, lines: [[{ text: "shown" }]] });
+    await expect(right.result).resolves.toEqual([[{ text: "shown" }]]);
+    expect(worker.posted[2]).toEqual({ kind: "warm", id: 1, lang: "cpp" });
+    worker.reply({ id: 1, lines: null });
+    right.release();
   });
 
   it("renders plain where there is no worker to ask", async () => {

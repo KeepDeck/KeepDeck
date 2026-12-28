@@ -6,8 +6,8 @@ import { warmLanguage } from "./highlighter";
  * Warm-up: the highlighter's cold cost — the instance, and each grammar's
  * first compile (cpp ~650 ms, most well under 100) — paid in the highlight
  * worker while nobody waits, instead of as a plain-text pause on the first
- * file or diff a person opens. The main thread only sends messages; the
- * worker does the work in arrival order.
+ * file or diff a person opens. Visible files take priority over
+ * any warm-up that has not started yet.
  */
 
 /** The languages `paths` would be highlighted in, each once, in a stable

@@ -14,15 +14,11 @@ import { isHighlightRequest, type HighlightReply } from "./protocol";
 
 export function serve(data: unknown, reply: (message: HighlightReply) => void): void {
   if (!isHighlightRequest(data)) return;
-  if (data.kind === "warm") {
-    const { lang } = data;
-    warm(lang).catch((cause: unknown) => {
-      console.warn(`code-kit: warming ${lang ?? "the highlighter"} failed:`, cause);
-    });
-    return;
-  }
-  const { id, text, lang } = data;
-  tokenize(text, lang).then(
+  const { id, lang } = data;
+  const job = data.kind === "warm"
+    ? warm(lang).then(() => null)
+    : tokenize(data.text, data.lang);
+  job.then(
     (lines) => reply({ id, lines }),
     (cause: unknown) => reply({ id, error: errorMessage(cause) }),
   );

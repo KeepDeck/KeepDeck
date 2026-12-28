@@ -40,23 +40,10 @@ describe("serve", () => {
     });
   });
 
-  it("warms on a warm-up and sends no reply for it, nor for a message that is not a request", async () => {
-    const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
-    engine.warm.mockRejectedValueOnce(new Error("no wasm"));
-    const reply = vi.fn();
-
-    serve({ kind: "warm", lang: "rust" }, reply);
-    serve({ kind: "tokenize", id: "x" }, reply);
-    serve("noise", reply);
-    // The failed warm-up settles: said on the console, answered to no one.
-    await vi.waitFor(() => expect(warned).toHaveBeenCalled());
-
-    expect(engine.warm).toHaveBeenCalledWith("rust");
+  it("acknowledges failed and successful warm-ups so the queue can advance", async () => {
+    engine.warm.mockRejectedValueOnce(new Error("no wasm")).mockResolvedValueOnce(undefined);
+    expect(await ask({ kind: "warm", id: 1, lang: "rust" })).toEqual({ id: 1, error: "no wasm" });
+    expect(await ask({ kind: "warm", id: 2, lang: null })).toEqual({ id: 2, lines: null });
     expect(engine.tokenize).not.toHaveBeenCalled();
-    expect(reply).not.toHaveBeenCalled();
-
-    // A failed warm-up costs the next request nothing: it is answered.
-    engine.tokenize.mockResolvedValueOnce(null);
-    expect(await ask({ kind: "tokenize", id: 1, text: "fn main() {}", lang: "rust" })).toEqual({ id: 1, lines: null });
   });
 });
