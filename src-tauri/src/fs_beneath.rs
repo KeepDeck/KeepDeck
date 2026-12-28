@@ -12,10 +12,10 @@
 use std::ffi::{CString, OsStr, OsString};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind, Read as _};
-use std::os::fd::{AsRawFd, FromRawFd};
+use std::os::fd::AsRawFd;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::ops::ControlFlow;
-use std::path::{Component, Path};
+use std::path::Path;
 
 /// How much one tree copy may carry: far above any skill library, low enough
 /// that one call cannot fill a disk. Every directory and file under the
@@ -38,100 +38,9 @@ pub(crate) fn copy_mode(runnable: bool) -> u32 {
     }
 }
 
-/// What one name in a directory is, read without following it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Kind {
-    Dir,
-    File,
-    Link,
-    /// A FIFO, a socket, a device: nothing a copy makes.
-    Other,
-}
-
-/// One entry's identity and shape.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct Stat {
-    pub kind: Kind,
-    pub dev: u64,
-    pub ino: u64,
-    pub len: u64,
-    pub runnable: bool,
-}
-
-/// Open the directory at `path` itself, refusing a link in its place.
-pub(crate) fn open_dir(path: &Path) -> io::Result<File> {
-    use std::os::unix::fs::OpenOptionsExt;
-    OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
-        .open(path)
-}
-
-/// Open the entry at `rel` inside the directory `dir` one name at a time,
-/// following no link at any step: a directory replaced by a link refuses the
-/// open instead of leading out of the tree. Non-blocking, so a FIFO answers at
-/// once (and is then refused as no file) rather than waiting for a writer.
-pub(crate) fn open_beneath(dir: &File, rel: &Path) -> io::Result<File> {
-    let mut parts = rel.components().peekable();
-    let mut at: Option<File> = None;
-    while let Some(part) = parts.next() {
-        let Component::Normal(name) = part else {
-            return Err(io::Error::new(ErrorKind::InvalidInput, "not a plain relative path"));
-        };
-        let step = if parts.peek().is_some() { libc::O_DIRECTORY } else { libc::O_NONBLOCK };
-        at = Some(open_at(at.as_ref().unwrap_or(dir), name, step)?);
-    }
-    at.ok_or_else(|| io::Error::new(ErrorKind::InvalidInput, "an empty path"))
-}
-
-/// Open `name` inside `dir` read-only, never following it.
-pub(crate) fn open_at(dir: &File, name: &OsStr, flags: libc::c_int) -> io::Result<File> {
-    open_with(dir, name, libc::O_RDONLY | flags, 0)
-}
-
-/// Open `name` inside `dir` as `flags` say, never following it; a file it
-/// makes gets `mode`.
-pub(crate) fn open_with(dir: &File, name: &OsStr, flags: libc::c_int, mode: u32) -> io::Result<File> {
-    let name = c_name(name)?;
-    let flags = flags | libc::O_NOFOLLOW | libc::O_CLOEXEC;
-    // SAFETY: a NUL-terminated name and an open directory, both alive for the
-    // call; the mode is passed as the variadic argument O_CREAT reads.
-    let fd = unsafe { libc::openat(dir.as_raw_fd(), name.as_ptr(), flags, mode as libc::c_uint) };
-    if fd < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: a descriptor this call just opened, owned by nothing else.
-    Ok(unsafe { File::from_raw_fd(fd) })
-}
-
-/// What `name` inside `dir` is, the name itself and not what it points to.
-pub(crate) fn stat_at(dir: &File, name: &OsStr) -> io::Result<Stat> {
-    let name = c_name(name)?;
-    let mut st = std::mem::MaybeUninit::<libc::stat>::uninit();
-    // SAFETY: a NUL-terminated name, an open directory and a buffer the size
-    // of a stat, all alive for the call.
-    if unsafe { libc::fstatat(dir.as_raw_fd(), name.as_ptr(), st.as_mut_ptr(), libc::AT_SYMLINK_NOFOLLOW) } != 0 {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: fstatat succeeded, so it filled the buffer.
-    let st = unsafe { st.assume_init() };
-    let kind = match st.st_mode & libc::S_IFMT {
-        libc::S_IFDIR => Kind::Dir,
-        libc::S_IFREG => Kind::File,
-        libc::S_IFLNK => Kind::Link,
-        _ => Kind::Other,
-    };
-    // Widened to what `stat_of` reads through std: `dev_t` is an i32 on
-    // macOS and a u64 on Linux, so its cast names no type; `off_t` is an i64,
-    // and `ino_t` a u64 already.
-    Ok(Stat {
-        kind,
-        dev: st.st_dev as _,
-        ino: st.st_ino,
-        len: st.st_size as u64,
-        runnable: st.st_mode & (libc::S_IXUSR | libc::S_IXGRP | libc::S_IXOTH) != 0,
-    })
-}
+pub(crate) use keepdeck_fs::beneath::{
+    open_at, open_beneath, open_dir, open_with, stat_at, stat_of, Kind, Stat,
+};
 
 /// What tells one file or directory from any other, ever: its device and
 /// inode — which a filesystem may hand a later entry once this one is gone —
@@ -199,26 +108,6 @@ fn born(fd: libc::c_int, name: &std::ffi::CStr, flags: libc::c_int) -> io::Resul
     let dev = libc::makedev(stx.stx_dev_major, stx.stx_dev_minor) as u64;
     let born = (stx.stx_btime.tv_sec, i64::from(stx.stx_btime.tv_nsec));
     Ok(Some(Identity { dev, ino: stx.stx_ino, born }))
-}
-
-/// What an open entry is.
-pub(crate) fn stat_of(file: &File) -> io::Result<Stat> {
-    use std::os::unix::fs::{MetadataExt, PermissionsExt};
-    let meta = file.metadata()?;
-    let kind = if meta.is_dir() {
-        Kind::Dir
-    } else if meta.is_file() {
-        Kind::File
-    } else {
-        Kind::Other
-    };
-    Ok(Stat {
-        kind,
-        dev: meta.dev(),
-        ino: meta.ino(),
-        len: meta.len(),
-        runnable: meta.permissions().mode() & 0o111 != 0,
-    })
 }
 
 /// Visit the names in the open directory `dir`, one at a time, without `.` and

@@ -11,6 +11,8 @@
 //! three copies of the verdict's wrapper did until it moved here).
 
 mod backup;
+#[cfg(unix)]
+pub mod beneath;
 pub mod jsonl;
 mod keep;
 

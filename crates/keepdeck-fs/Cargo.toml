@@ -7,5 +7,8 @@ description = "The filesystem rules KeepDeck's features share: the path-segment 
 [dependencies]
 log = "0.4"
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [dev-dependencies]
 tempfile = "3"
