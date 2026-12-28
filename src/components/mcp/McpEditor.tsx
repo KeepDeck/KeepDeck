@@ -151,7 +151,7 @@ export function McpEditor({
               onClick={() => {
                 if (panel.kind === "permissions") {
                   login.select(panel.selected);
-                  if (!login.account?.extra.length) login.cancel();
+                  if (!login.review?.additional) login.cancel();
                 }
                 setPanel(null);
               }}>Done</button>

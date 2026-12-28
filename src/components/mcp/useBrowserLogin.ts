@@ -5,6 +5,8 @@ import type { McpLoginResult } from "../../ipc/generated/mcp/McpLoginResult";
 import type { McpForm } from "./mcpForm";
 
 export type Review = Extract<McpLoginResult, { kind: "review" }>;
+// A focus refresh can change the account while this request is still open.
+type ActiveReview = Review & { additional: boolean };
 type Account = Extract<McpLoginResult, { kind: "account" }>;
 const problems = {
   expired: "Sign in again to restore access.",
@@ -18,7 +20,7 @@ const problems = {
 
 /** The library must guard permission edits and suspend saves during consent. */
 export function useLoginRequest() {
-  const [review, setReview] = useState<Review | null>(null);
+  const [review, setReview] = useState<ActiveReview | null>(null);
   const [selection, select] = useState<string[] | null>(null);
   const [pending, setPending] = useState(false);
   return { review, setReview, selection, select, pending, setPending };
@@ -93,7 +95,7 @@ export function useBrowserLogin(form: McpForm, workspace: string | null, savedNa
   const endReview = () => {
     // Extra permissions belong to this request. A pre-login choice survives
     // cancellation so the next attempt can use the same permissions.
-    if (account?.extra.length) select(null);
+    if (review?.additional) select(null);
     setReview(null);
   };
 
@@ -105,8 +107,9 @@ export function useBrowserLogin(form: McpForm, workspace: string | null, savedNa
     if (attempt) void login.cancel(attempt).catch(() => undefined);
   };
 
-  const run = async (inspect: boolean) => {
+  const run = async (intent: "inspect" | "signIn" | "extend") => {
     if (current.current || !url) return;
+    const inspect = intent === "inspect";
     const attempt = crypto.randomUUID();
     current.current = attempt;
     setError(null);
@@ -122,7 +125,7 @@ export function useBrowserLogin(form: McpForm, workspace: string | null, savedNa
       }
       if (result.kind === "review") {
         setCatalog(result);
-        if (!inspect) setReview(result);
+        if (!inspect) setReview({ ...result, additional: review?.additional ?? (intent === "extend") });
       } else if (result.kind === "account") {
         if (staged.current) void login.discard(staged.current).catch(() => undefined);
         staged.current = result.id;
@@ -151,7 +154,7 @@ export function useBrowserLogin(form: McpForm, workspace: string | null, savedNa
   return {
     enabled, pending, signingOut, signOut, undoSignOut, account: id && account?.id === id ? account : null, error,
     cancel, run, review, catalog, selection, select, signedIn, viewingGrants: signedIn && !review,
-    inspect: () => { if (!catalog && (!id || account?.expired)) void run(true); },
+    inspect: () => { if (!catalog && (!id || account?.expired)) void run("inspect"); },
   };
 }
 

@@ -42,7 +42,7 @@ export function AccountNotice({
   const status = signingOut ? "Sign-out pending" : account?.expired ? "Sign-in expired"
     : signedIn ? "Signed in" : "Not signed in";
   const dot = signingOut || account?.expired ? " mcp-account__dot--warn" : signedIn ? "" : " mcp-account__dot--off";
-  const signIn = () => void login.run(false);
+  const signIn = () => void login.run("signIn");
   return (
     <>
       <div className="mcp-account">
@@ -84,15 +84,15 @@ export function AccountNotice({
       {!signingOut && extra.length > 0 && !review && (
         <div className="library__hint" role="status">
           The provider requested additional access · {extra.join(", ")}. The previous call will not be repeated.
-          <button type="button" className="form__cancel" disabled={busy || !canSignIn} onClick={signIn}>Review access</button>
+          <button type="button" className="form__cancel" disabled={busy || !canSignIn} onClick={() => void login.run("extend")}>Review access</button>
         </div>
       )}
       {!signingOut && review && (
         <div className="library__hint" role="alert">
-          {extra.length ? "Keep current permissions and request additional access?" :
+          {review.additional ? "Keep current permissions and request additional access?" :
             `Request all ${review.requested.length} permissions? The server lists no minimum.`}
           <div className="mcp-access">
-            <button type="button" className="form__cancel" disabled={busy} onClick={onLimit}>{extra.length ? "Show permissions" : "Limit access"}</button>
+            <button type="button" className="form__cancel" disabled={busy} onClick={onLimit}>{review.additional ? "Show permissions" : "Limit access"}</button>
             <button type="button" className="form__cancel" disabled={busy} onClick={cancel}>Cancel</button>
           </div>
         </div>

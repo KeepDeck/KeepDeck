@@ -532,6 +532,33 @@ describe("McpDialog", () => {
     },
   );
 
+  it.each(["before", "after"])("drops cancelled extra permissions if sign-in expires %s Done", async (when) => {
+    lib.servers = [landed({ kind: "global" }, { name: "remote", body: {
+      transport: "http", url: "https://example.test", headers: {}, oauth: "original-id",
+    } })];
+    const account = { kind: "account" as const, id: "original-id", granted: ["read"], extra: ["write"], expired: false };
+    const required = ["read", "write"];
+    mcp.login.status.mockResolvedValue(account);
+    mcp.login.run.mockResolvedValueOnce({ kind: "review", available: required, required, requested: required });
+    render();
+    await act(async () => present(row("remote"), "server").click());
+    act(() => input("mcp-share-connection").click());
+    await click("Review access");
+    await click("Show permissions");
+    if (when === "after") await click("Done");
+    mcp.login.status.mockResolvedValue({ ...account, expired: true, extra: [] });
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    if (when === "before") await click("Done");
+    expect(button("Show permissions")).toBeDefined();
+    await click("Cancel");
+    expect(present(button("Save"), "save").disabled).toBe(false);
+    mcp.login.run.mockResolvedValueOnce({ kind: "cancelled" });
+    await click("Sign in again…");
+    expect(mcp.login.run.mock.lastCall?.[0]).toMatchObject({ selection: null, confirmed: null });
+    await click("Save");
+    expect(lib.save.mock.calls[0]?.[1].body).toMatchObject({ oauth: "original-id", shareConnection: true });
+  });
+
   it.each(["pending", "review"])("blocks keyboard save while additional access is in %s", async (phase) => {
     lib.servers = [landed({ kind: "global" }, { name: "remote", body: {
       transport: "http", url: "https://example.test", headers: {}, oauth: "original-id",
