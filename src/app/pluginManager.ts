@@ -56,6 +56,7 @@ import {
   onProjectFsChange,
   projectFsReadDir,
   projectFsReadFile,
+  projectFsReadImage,
   projectFsUnwatch,
   projectFsWatch,
 } from "../ipc/projectFs";
@@ -492,6 +493,8 @@ export function createPluginManager(
       copyDir: pluginsFsWriteCopyDir,
     },
     fs: {
+      readImage: (documentPath, source) =>
+        projectFsReadImage(documentPath, source, fsRoots("workspace")),
       readDir: (path, scope) =>
         projectFsReadDir(path, fsRoots(scope), scope === "everywhere"),
       readFile: (path, scope, opts) =>

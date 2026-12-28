@@ -52,6 +52,7 @@ export interface FsBackend {
     scope: FsScope,
     opts?: FsReadFileOptions,
   ): Promise<FsFile>;
+  readImage(documentPath: string, source: string): Promise<string>;
   watch(path: string, scope: FsScope, onChange: () => void): WatchHandle;
 }
 
@@ -243,6 +244,10 @@ export function createCapabilityGate(
    * and routing the reader through this object is what makes that true by
    * construction instead of by a second check kept in step by hand. */
   const fs: PluginFs = {
+    ...(opts.builtin && hasFsCapability(manifest.capabilities) && {
+      readImage: (documentPath: string, source: string) =>
+        backend.fs.readImage(documentPath, source),
+    }),
     readDir(path) {
       admit(
         hasFsCapability(manifest.capabilities),

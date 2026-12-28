@@ -43,6 +43,14 @@ export function projectFsReadFile(
   });
 }
 
+export function projectFsReadImage(
+  documentPath: string,
+  source: string,
+  roots: string[],
+): Promise<string> {
+  return invoke<string>("project_fs_read_image", { documentPath, source, roots });
+}
+
 /** The Tauri event a directory watcher emits when its listing changes. Mirrors
  * PROJECT_FS_CHANGE_EVENT in src-tauri/src/project_fs.rs. */
 export const PROJECT_FS_CHANGE_EVENT = "deck://project-fs/change";

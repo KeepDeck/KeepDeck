@@ -273,6 +273,10 @@ export interface PluginFs {
    * `text: null` / `isBinary: true`; a file past the read cap with
    * `truncated: true` — the plugin decides how to present either. */
   readFile(path: string, opts?: FsReadFileOptions): Promise<FsFile>;
+  /** Built-ins with fs only. Resolve a relative image URL against a document
+   * in the same workspace directory or worktree. Returns a raster data URL
+   * (PNG, JPEG, GIF, WebP), rejecting links and files above 8 MiB. */
+  readImage?(documentPath: string, source: string): Promise<string>;
   /** Watch a directory for changes to its LISTING — a child added, removed, or
    * renamed, NOT a content edit. `onChange` fires (coalesced) when the entries
    * change; re-`readDir` to get the new listing. Passive OS notification, so

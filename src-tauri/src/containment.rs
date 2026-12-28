@@ -88,15 +88,23 @@ pub fn resolve_within_from(
     if everywhere {
         return Ok(canonical);
     }
-    let contained = roots
-        .iter()
-        .filter_map(|root| fs::canonicalize(root).ok())
-        .any(|root| canonical.starts_with(&root));
-    if contained {
+    if containing_roots(&canonical, roots).next().is_some() {
         Ok(canonical)
     } else {
         Err(format!("path is outside the allowed workspace roots: {path}"))
     }
+}
+
+/// All workspace roots enclosing an already canonical path. A document
+/// inside a nested worktree can bind its dependencies to the closest one.
+pub(crate) fn containing_roots<'a>(
+    canonical: &'a Path,
+    roots: &'a [String],
+) -> impl Iterator<Item = PathBuf> + 'a {
+    roots
+        .iter()
+        .filter_map(|root| fs::canonicalize(root).ok())
+        .filter(move |root| canonical.starts_with(root))
 }
 
 /// `path` with its deepest existing ancestor canonicalized and the missing

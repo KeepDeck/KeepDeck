@@ -25,7 +25,7 @@ const DEFAULT_MAX_FILE_BYTES: u64 = 1024 * 1024;
 /// Hard ceiling on what a caller may request, so a plugin passing an enormous
 /// `maxBytes` can't turn a read into an out-of-memory. Above the default to
 /// leave headroom for a legitimately large source file.
-const MAX_FILE_BYTES: u64 = 8 * 1024 * 1024;
+pub(super) const MAX_FILE_BYTES: u64 = 8 * 1024 * 1024;
 
 /// How a zstd frame begins (RFC 8878) — what tells a compressed store from
 /// a plain one, file by file, since codex's holds both (task-418).

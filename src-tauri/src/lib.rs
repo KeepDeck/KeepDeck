@@ -656,6 +656,7 @@ fn compose<R: tauri::Runtime>(
             plugins_fs::plugin_external_resource_path,
             project_fs::read::project_fs_read_dir,
             project_fs::read::project_fs_read_file,
+            project_fs::images::project_fs_read_image,
             project_fs::watch::project_fs_watch,
             project_fs::watch::project_fs_unwatch,
             project_git::project_git_status,

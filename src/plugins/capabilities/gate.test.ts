@@ -71,6 +71,7 @@ function fakeBackend() {
     http: { get: vi.fn(async () => ({ status: 200, body: "{}", truncated: false, sentAt: 1 })) },
     fs: {
       readDir: vi.fn(async () => []),
+      readImage: vi.fn(async () => "data:image/png;base64,AAAA"),
       readFile: vi.fn(async (path: string) => ({
         path,
         text: "",
@@ -687,6 +688,17 @@ describe("createCapabilityGate — clipboard", () => {
 });
 
 describe("createCapabilityGate — fs", () => {
+  it("only offers document images to built-ins declaring fs", async () => {
+    const { backend } = fakeBackend();
+    const opts = { diagnostics: "silent" as const, log: fakeLog(), permissions: NO_PERMISSIONS, builtin: true };
+    const files = manifest([{ kind: "fs", scope: "workspace" }]);
+    expect(createCapabilityGate(files, backend, { ...opts, builtin: false }).fs.readImage).toBeUndefined();
+    expect(createCapabilityGate(manifest([]), backend, opts).fs.readImage).toBeUndefined();
+    const gate = createCapabilityGate(files, backend, opts);
+    await gate.fs.readImage?.("/repo/docs/index.md", "../logo.png");
+    expect(backend.fs.readImage).toHaveBeenCalledWith("/repo/docs/index.md", "../logo.png");
+  });
+
   it("forwards a declared call and passes the derived scope, defaulting to workspace", async () => {
     const { backend } = fakeBackend();
     const log = fakeLog();

@@ -37,6 +37,8 @@
 /// list names, and a re-export moves the function without the macro — so the
 /// registration says `project_fs::read::…`, the way `mcp::library::…` does.
 pub mod read;
+/// Automatic image reads are always bound to the document's own root.
+pub mod images;
 pub mod watch;
 
 pub use watch::ProjectFsWatchers;
