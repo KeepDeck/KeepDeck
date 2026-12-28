@@ -48,9 +48,9 @@ describe("diffHighlightPlan", () => {
     expect(plan.texts).toEqual(["x\nz", "y\nz", "w\nq", "w\np"]);
   });
 
-  it("forgives the CR a working file has where the diff shows none, and drops it from the colors", () => {
+  it("matches CRLF files to the lines returned by the document", () => {
     const plan = diffHighlightPlan(parseDiff(ONE_HUNK), { old: OLD, new: "a\r\nB\r\nc\r\n" }, fitsAll);
-    expect(plan.sources[0][2]).toEqual({ doc: 0, line: 1, dropCr: true });
+    expect(plan.sources[0][2]).toEqual({ doc: 0, line: 1 });
     const docs: HighlightedDocument[] = [{
       lineCount: 3,
       line: (i) => i === 1 ? [{ text: "B", color: "#f00" }] : [{ text: "a" }],

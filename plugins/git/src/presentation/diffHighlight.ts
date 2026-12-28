@@ -28,8 +28,6 @@ export interface LineSource {
   doc: number;
   /** 0-based line within that document. */
   line: number;
-  /** The document's line ends in a CR the diff line does not show. */
-  dropCr: boolean;
 }
 
 export interface DiffHighlightPlan {
@@ -63,7 +61,7 @@ export function diffHighlightPlan(
   const add = (text: string) => texts.push(text) - 1;
 
   const whole = (text: string | null): WholeSide | null =>
-    text !== null && fits(text) ? { text, lines: text.split("\n") } : null;
+    text !== null && fits(text) ? { text, lines: text.split(/\r?\n/) } : null;
   const wholeSides: Record<Side, WholeSide | null> = {
     old: whole(sides.old),
     new: whole(sides.new),
@@ -74,12 +72,9 @@ export function diffHighlightPlan(
   const fromWhole = (side: Side, number: number | null, text: string): LineSource | null => {
     const source = wholeSides[side];
     if (!source || number === null) return null;
-    const stored = source.lines[number - 1];
-    if (stored === undefined) return null;
-    const dropCr = stored !== text && stored === `${text}\r`;
-    if (stored !== text && !dropCr) return null;
+    if (source.lines[number - 1] !== text) return null;
     wholeDocs[side] ??= add(source.text);
-    return { doc: wholeDocs[side], line: number - 1, dropCr };
+    return { doc: wholeDocs[side], line: number - 1 };
   };
 
   const sources = diff.hunks.map((hunk) => {
@@ -96,7 +91,7 @@ export function diffHighlightPlan(
         };
         hunkDocs[side] = made;
       }
-      return { doc: made.doc, line: made.at.get(line) ?? 0, dropCr: false };
+      return { doc: made.doc, line: made.at.get(line) ?? 0 };
     };
     return hunk.lines.map((line): LineSource | null => {
       switch (line.kind) {
@@ -134,14 +129,5 @@ export function lineTokens(
   i: number,
 ): LineTokens | undefined {
   const source = plan.sources[h]?.[i];
-  const runs = source ? docs?.[source.doc]?.line(source.line) : undefined;
-  return runs && source?.dropCr ? withoutCr(runs) : runs;
-}
-
-/** `runs` without the trailing CR the aligner keeps as a run of its own. */
-function withoutCr(runs: LineTokens): LineTokens {
-  const last = runs[runs.length - 1];
-  if (!last?.text.endsWith("\r")) return runs;
-  const rest = last.text.slice(0, -1);
-  return rest === "" ? runs.slice(0, -1) : [...runs.slice(0, -1), { ...last, text: rest }];
+  return source ? docs?.[source.doc]?.line(source.line) : undefined;
 }
