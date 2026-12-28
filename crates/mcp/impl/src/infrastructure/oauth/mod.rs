@@ -222,6 +222,10 @@ pub async fn login(
             stored,
         };
         credentials.check(&http)?;
+        if !crate::domain::consent::within_request(&scopes, &credentials.scopes()) {
+            revoke(url, credentials).await;
+            return Err(Error::Invalid);
+        }
         Ok(credentials)
     })
     .await
@@ -251,7 +255,15 @@ pub async fn token(url: &str, credentials: &mut Credentials) -> Result<String, E
             manager.configure_client(client)?;
         }
         let token = manager.get_access_token().await?;
-        credentials.stored = store.load().await?.ok_or(Error::Expired)?;
+        let refreshed = store.load().await?.ok_or(Error::Expired)?;
+        if !crate::domain::consent::within_request(&credentials.scopes(), &refreshed.granted_scopes)
+        {
+            let mut denied = credentials.clone();
+            denied.stored = refreshed;
+            revoke(url, denied).await;
+            return Err(Error::Expired);
+        }
+        credentials.stored = refreshed;
         credentials.check(&http)?;
         Ok(token)
     })

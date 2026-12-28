@@ -172,3 +172,43 @@ async fn dropping_a_pending_login_releases_the_callback_port() {
     };
     TcpListener::bind(address).await.unwrap();
 }
+
+#[tokio::test]
+async fn provider_cannot_silently_expand_a_limited_login() {
+    let server = Server::new().await;
+    let (send, opened) = oneshot::channel();
+    let attempt = login(&server.url, vec!["read".into()], |auth| {
+        send.send(auth).unwrap();
+        Ok(())
+    });
+    let provider = async {
+        server.discovery(true).await;
+        let authorize = Url::parse(&opened.await.unwrap()).unwrap();
+        let query = form(authorize.query().unwrap().as_bytes());
+        let mut callback = Url::parse(&query["redirect_uri"]).unwrap();
+        callback
+            .query_pairs_mut()
+            .append_pair("state", &query["state"])
+            .append_pair("code", "one")
+            .append_pair("iss", &server.issuer);
+        let browser = reqwest::Client::builder().no_proxy().build().unwrap();
+        assert_eq!(browser.get(callback).send().await.unwrap().status(), 200);
+        server
+            .respond(
+                "POST /token",
+                "200 OK",
+                json!({
+                    "access_token":"too-wide", "token_type":"Bearer", "scope":"read write"
+                }),
+            )
+            .await;
+        let revoked = form(&server.respond("POST /revoke", "200 OK", Value::Null).await);
+        assert_eq!(revoked["token"], "too-wide");
+    };
+    let (result, _) = timeout(Duration::from_secs(10), async {
+        tokio::join!(attempt, provider)
+    })
+    .await
+    .unwrap();
+    assert!(matches!(result, Err(Error::Invalid)));
+}

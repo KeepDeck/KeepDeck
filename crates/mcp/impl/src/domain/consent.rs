@@ -82,6 +82,12 @@ pub(crate) fn update(_: &Consent, request: Request) -> Next<Consent, Decision> {
     to(Consent::Accepted(requested))
 }
 
+/// Without a scope parameter the provider chooses its default grant.
+/// Once an explicit set was sent, a response cannot expand it.
+pub(crate) fn within_request(requested: &[String], granted: &[String]) -> bool {
+    requested.is_empty() || granted.iter().all(|scope| requested.contains(scope))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -97,6 +103,14 @@ mod tests {
             inspect: false,
         }
     }
+    #[test]
+    fn only_a_provider_default_may_supply_an_unrequested_permission() {
+        let granted = vec!["read".to_owned(), "write".to_owned()];
+        assert!(!within_request(&["read".into()], &granted));
+        assert!(within_request(&[], &granted));
+        assert!(within_request(&granted, &["read".into()]));
+    }
+
     #[test]
     fn challenge_beats_a_large_catalog_and_absent_metadata_omits_scope() {
         for minimum in [vec!["read".to_owned()], vec![]] {
