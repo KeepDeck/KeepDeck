@@ -303,11 +303,19 @@ fn signing_out_reports_failed_cleanup_without_exposing_the_grant() {
     symlink("missing", &marker).unwrap();
     let lines = crate::infrastructure::tests::logged();
     let start = lines.lock().unwrap().len();
+    let warnings = || {
+        lines.lock().unwrap()[start..]
+            .iter()
+            .filter(|line| line.contains("account cleanup skipped"))
+            .cloned()
+            .collect::<Vec<_>>()
+    };
     let row = json!({"transport":"http","url":tests::URL,"oauth":"signed-out"}).to_string();
     accounts
         .commit(&dir, "s", Some(&row), false, || Err(invalid()))
         .unwrap_err();
     assert!(!access.closed().is_cancelled());
+    assert!(warnings().is_empty());
     let server = dir.join("s.json");
     accounts
         .commit(&dir, "s", Some(&row), false, || fs::write(&server, &row))
@@ -316,21 +324,18 @@ fn signing_out_reports_failed_cleanup_without_exposing_the_grant() {
     assert_eq!(fs::read_to_string(&server).unwrap(), row);
     assert_eq!(fs::read(&file).unwrap(), before);
     assert!(marker.is_symlink());
-    // Deleting an already signed-out row requires no cleanup.
-    accounts
-        .commit(&dir, "s", None, false, || {
-            fs::remove_file(dir.join("s.json"))
-        })
-        .unwrap();
-    let messages: Vec<_> = lines.lock().unwrap()[start..]
-        .iter()
-        .filter(|line| line.contains("account cleanup skipped"))
-        .cloned()
-        .collect();
+    let messages = warnings();
     assert_eq!(messages.len(), 1);
     let message = &messages[0];
     assert!(message.starts_with("WARN"));
     for private in [id, tests::URL, "fake-token", root.to_str().unwrap()] {
         assert!(!message.contains(private));
     }
+    // Deleting an already signed-out row requires no cleanup.
+    accounts
+        .commit(&dir, "s", None, false, || {
+            fs::remove_file(dir.join("s.json"))
+        })
+        .unwrap();
+    assert_eq!(warnings(), messages);
 }
