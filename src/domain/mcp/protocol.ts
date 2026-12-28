@@ -36,6 +36,10 @@ export interface McpServerIdentity {
  * the page. */
 export interface McpCaller {
   pane: string;
+  /** The admitted PTY. Older events and early discovery have no live grant. */
+  session?: number | null;
+  /** A service adapter attested this line for one pane. */
+  viaService?: boolean;
 }
 
 /** The one refusal the page makes itself: the door admitted the caller, and

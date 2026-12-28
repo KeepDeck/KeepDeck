@@ -22,6 +22,7 @@ use tauri::{AppHandle, Emitter, Manager, Runtime};
 use crate::mcp::connections::Library;
 use crate::mcp::server::{LineHandler, Reply};
 use crate::session_machine::SessionMachine;
+use keepdeck_lifecycle_api::SessionId;
 use keepdeck_pty_sessions::domain::sessions::{CallerRefusal, Door, Named, Secret};
 
 /// Mirrored by `MCP_REQUEST_EVENT` in src/ipc/mcpBridge.ts.
@@ -48,6 +49,9 @@ struct McpRequest {
     /// for this very line ([`SessionMachine::caller`]). A caller that is no
     /// pane's never gets here.
     pane: String,
+    /// Taken from this line's admission, never resolved again by pane id.
+    session: Option<SessionId>,
+    via_service: bool,
 }
 
 /// The JSON-RPC error code of a refused caller: one of the server's own
@@ -284,7 +288,7 @@ pub(crate) fn webview_handler<R: Runtime>(app: AppHandle<R>) -> LineHandler {
         }
         let sessions = app.state::<SessionMachine>().inner().clone();
         let caller = || tauri::async_runtime::block_on(sessions.caller(peer, client.as_ref(), Named::None, Door::Mcp))
-            .map(|(pane, _)| (pane, client.as_ref()));
+            .map(|(pane, session)| (pane, Some(session), client.as_ref()));
         let service = match &library {
             // A managed service names each server; none is served them joined.
             Some(Library::Joined) => None,
@@ -292,10 +296,10 @@ pub(crate) fn webview_handler<R: Runtime>(app: AppHandle<R>) -> LineHandler {
             None => crate::service_client::mcp(peer, client.as_ref(), None, line),
         };
         let caller = || {
-            service.as_ref().map_or_else(caller, |(pane, token)| Ok((*pane, Some(token))))
+            service.as_ref().map_or_else(caller, |grant| Ok((grant.pane, grant.session, Some(&grant.library))))
         };
-        let (pane, authorized) = match caller() {
-            Ok((pane, token)) => (pane.to_string(), token),
+        let (pane, session, authorized) = match caller() {
+            Ok((pane, session, token)) => (pane.to_string(), session, token),
             Err(refusal) => {
                 if refused.insert(refusal) {
                     log_refusal(peer, refusal);
@@ -311,24 +315,21 @@ pub(crate) fn webview_handler<R: Runtime>(app: AppHandle<R>) -> LineHandler {
             }));
         }
         let bridge = app.state::<McpBridge>();
+        let request = |id| McpRequest {
+            id,
+            line: line.to_string(),
+            pane,
+            session,
+            via_service: service.is_some(),
+        };
         if is_notification(line) {
-            let request = McpRequest {
-                id: NOTIFICATION_ID,
-                line: line.to_string(),
-                pane,
-            };
-            if let Err(e) = app.emit(MCP_REQUEST_EVENT, &request) {
+            if let Err(e) = app.emit(MCP_REQUEST_EVENT, &request(NOTIFICATION_ID)) {
                 log::warn!("mcp: emitting notification failed: {e}");
             }
             return Reply::Nothing;
         }
         let (id, reply) = bridge.begin();
-        let request = McpRequest {
-            id,
-            line: line.to_string(),
-            pane,
-        };
-        if let Err(e) = app.emit(MCP_REQUEST_EVENT, &request) {
+        if let Err(e) = app.emit(MCP_REQUEST_EVENT, &request(id)) {
             bridge.abandon(id);
             log::warn!("mcp: emitting request {id} failed: {e}");
             return Reply::Line(error_reply(

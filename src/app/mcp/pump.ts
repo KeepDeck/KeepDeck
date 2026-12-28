@@ -50,12 +50,12 @@ export function createMcpRequestPump(
   }
 
   const ready = ports
-    .subscribe(({ id, line, pane }) => {
+    .subscribe(({ id, line, pane, session, viaService }) => {
       if (disposed) return;
       void (async () => {
         let reply: string | null;
         try {
-          reply = await handleLine(line, { pane });
+          reply = await handleLine(line, { pane, session, viaService });
         } catch {
           reply = errorReply(line, INTERNAL_ERROR, "The request could not be processed.");
         }

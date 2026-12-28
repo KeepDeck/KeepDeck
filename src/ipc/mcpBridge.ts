@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import type { McpCaller } from "../domain/mcp";
 
 /**
  * The MCP socket's webview leg. A socket client's request line arrives as a
@@ -10,12 +11,9 @@ import { listen } from "@tauri-apps/api/event";
 export const MCP_REQUEST_EVENT = "deck://mcp/request";
 
 /** Mirrors the Rust `McpRequest` (camelCase). */
-export interface McpRequest {
+export interface McpRequest extends McpCaller {
   id: number;
   line: string;
-  /** The pane the caller speaks for, as the socket door admitted it for
-   * this very line. A caller that is no pane's never gets here. */
-  pane: string;
 }
 
 /** Subscribe to socket requests; resolves to the unlisten function. */

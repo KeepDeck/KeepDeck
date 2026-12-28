@@ -5,7 +5,7 @@
 //! the reply. A team pane also uses it to follow user starts after /new.
 use crate::{
     bridge::{Inbound, AGENT_STATUS_EVENT},
-    service_client::{Adapter, Request},
+    service_client::{Adapter, McpAdmission, Request},
 };
 use keepdeck_lifecycle_api::{PaneId, SessionId};
 use keepdeck_pty::{parent_of, peer_pid, session_of};
@@ -105,27 +105,40 @@ fn mcp(
     token: &Secret,
     library: Option<&str>,
     line: &str,
-) -> Option<(PaneId, Secret)> {
+) -> Option<McpAdmission> {
     let grant = lookup(|g| &g.client == token)?;
     if parent_of(peer?) != Some(grant.pid) {
         return None;
     }
     let request: Value = serde_json::from_str(line).ok()?;
     // Codex enumerates tools before thread/start returns.
-    match request["method"].as_str()? {
-        "initialize" | "notifications/initialized" | "tools/list" | "server/discover"
-            if grant.activation.pending() || grant.activation.live() => {}
-        "tools/call"
-            if grant.activation.live()
-                && grant.control.verify(
-                    &grant,
-                    library.unwrap_or("keepdeck"),
-                    &request["params"],
-                )
-                && grant.activation.live() => {}
+    let session = match request["method"].as_str()? {
+        "initialize" | "notifications/initialized" | "tools/list" | "server/discover" => {
+            if grant.activation.pending() {
+                None
+            } else {
+                Some(grant.activation.live_session()?)
+            }
+        }
+        "tools/call" => {
+            let session = grant.activation.live_session()?;
+            if !grant.control.verify(
+                &grant,
+                library.unwrap_or("keepdeck"),
+                &request["params"],
+            ) || grant.activation.live_session() != Some(session)
+            {
+                return None;
+            }
+            Some(session)
+        }
         _ => return None,
-    }
-    (!grant.activation.revoked()).then(|| (grant.activation.pane, grant.library.clone()))
+    };
+    (!grant.activation.revoked()).then(|| McpAdmission {
+        pane: grant.activation.pane,
+        session,
+        library: grant.library.clone(),
+    })
 }
 
 fn report(
@@ -803,7 +816,7 @@ mod tests {
     async fn early_report_has_no_authority_until_the_terminal_is_registered() {
         let peer = std::process::id();
         let grant = Arc::new(Grant {
-            activation: Arc::new(Activation::new(PaneId(1), |_| None)),
+            activation: Arc::new(Activation::new(PaneId(1), |_| Some(PaneId(1)))),
             pid: parent_of(peer).unwrap(),
             client: Secret::new("client-early"),
             hook: Secret::new("hook-early"),
@@ -826,7 +839,11 @@ mod tests {
                 &json!({"method":method}).to_string(),
             )
         };
-        assert!(request("tools/list").is_some());
+        assert_eq!(request("tools/list").unwrap().session, None);
+        assert!(request("tools/call").is_none());
+        grant.activation.activate(SessionId(17));
+        assert_eq!(request("tools/list").unwrap().session, Some(SessionId(17)));
+        // A live terminal still needs a verified call from its own thread.
         assert!(request("tools/call").is_none());
         grant.control.revoke(&grant);
         assert!(request("tools/list").is_none());

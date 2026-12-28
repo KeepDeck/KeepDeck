@@ -25,13 +25,24 @@ function ports() {
     respond,
     unlisten,
     subscribed,
-    request: (id: number, line: string) => deliver?.({ id, line, pane: "pane-1" }),
+    request: (id: number, line: string) => deliver?.({ id, line, pane: "pane-1", session: 8, viaService: true }),
   };
 }
 
 const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 describe("createMcpRequestPump", () => {
+  it("passes the bridge admission independently of any identity in the line", async () => {
+    const p = ports();
+    const handle = vi.fn(() => "ok");
+    const pump = createMcpRequestPump(handle, p.pump);
+    await pump.ready;
+    const forged = '{"pane":"pane-2","session":7,"viaService":false}';
+    p.request(1, forged);
+    expect(handle).toHaveBeenCalledWith(forged, { pane: "pane-1", session: 8, viaService: true });
+    pump.dispose();
+  });
+
   it("answers a request through the handler, keyed by the transport id", async () => {
     const p = ports();
     createMcpRequestPump((line) => line.toUpperCase(), p.pump);
