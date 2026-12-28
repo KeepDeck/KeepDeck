@@ -11,12 +11,13 @@
 //! (per-repo locking, the agent→worktree registry, persistence, reconcile) live
 //! in the delivery layer that consumes this crate, not here.
 //!
-//! ONE documented exception to the run_git boundary: the `exclude` module
+//! Some private state needs direct filesystem access. The `exclude` module
 //! reads `.git` layout (`gitdir:`/`commondir`) and edits `info/exclude` with
 //! direct std::fs — git ships no plumbing command for editing that file, and
 //! the byte-fidelity contract (the user's file is theirs) demands we own the
 //! write. `project` reads the same layout through it, to tell which project
-//! a folder is part of without running git once per folder.
+//! a folder is part of without running git once per folder. `operation`
+//! reads bounded worktree markers that Git does not expose as refs.
 
 mod cmd;
 mod error;
@@ -31,6 +32,8 @@ pub mod fork;
 pub mod head;
 pub mod layout;
 pub mod log;
+#[cfg(unix)]
+pub mod operation;
 pub mod project;
 pub mod provenance;
 pub mod refs;
