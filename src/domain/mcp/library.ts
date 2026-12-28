@@ -88,6 +88,9 @@ export interface McpHttpBody extends McpConnectionOptions {
   oauth?: string;
 }
 
+/** Keep an explicitly signed-out entry in its scope without making it anonymous. */
+export const MCP_SIGNED_OUT = "signed-out";
+
 export type McpServerBody = McpStdioBody | McpHttpBody;
 
 /** A server as the editor and the commands work with it. */

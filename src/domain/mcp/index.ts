@@ -24,6 +24,7 @@ export {
 export { shellLine } from "./shellLine";
 export {
   MCP_SERVER_NAME_RULE,
+  MCP_SIGNED_OUT,
   MCP_SPEC_SHAPE,
   NEW_MCP_SERVER_SHARES_CONNECTION,
   composeMcpServerFile,

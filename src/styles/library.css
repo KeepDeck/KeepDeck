@@ -336,3 +336,52 @@
   margin-top: 4px;
   overflow-wrap: anywhere;
 }
+
+.mcp-access {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.mcp-access .form__input {
+  flex: 1 1 140px;
+  min-width: 0;
+  margin: 0;
+}
+
+.mcp-scopes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
+  gap: 16px;
+}
+
+.mcp-scopes__list {
+  max-height: min(36vh, 300px);
+  overflow-y: auto;
+  border: 1px solid var(--kd-seam);
+  border-radius: 8px;
+  color: var(--kd-text-2);
+  font-size: var(--kd-font-small);
+}
+
+.mcp-scopes__list > * {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  overflow-wrap: anywhere;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  text-align: left;
+}
+
+.mcp-scopes__list > button:hover,
+.mcp-scopes__list > button:focus-visible {
+  background: var(--kd-hover);
+  color: var(--kd-text);
+}

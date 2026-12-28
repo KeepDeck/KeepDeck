@@ -1,3 +1,5 @@
+import { AccountNotice, Permissions } from "./McpAccess";
+import { useBrowserLogin } from "./useBrowserLogin";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { MCP_SERVER_NAME_RULE, type McpServerBodyProblem } from "../../domain/mcp";
 import { EditorFrame } from "../library/EditorFrame";
@@ -16,6 +18,8 @@ export interface McpValidation {
 }
 
 interface McpEditorProps {
+  workspace: string | null;
+  canSignIn: boolean;
   creating: boolean;
   savedName: string | null;
   scopeLabel: string;
@@ -45,6 +49,7 @@ const TRANSPORTS: { value: McpForm["transport"]; label: string }[] = [
 
 const AUTHENTICATION: { value: McpForm["authentication"]; label: string }[] = [
   { value: "none", label: "None" },
+  { value: "browser", label: "Browser sign-in" },
   { value: "token", label: "Bearer token" },
   { value: "headers", label: "Custom headers" },
 ];
@@ -71,6 +76,8 @@ export function HeaderField({ value, onChange }: { value: string; onChange(value
  * the dialog's state machine owns every decision; this only renders it. */
 export function McpEditor({
   creating,
+  workspace,
+  canSignIn,
   savedName,
   scopeLabel,
   readOnly = false,
@@ -90,12 +97,21 @@ export function McpEditor({
 }: McpEditorProps) {
   const [environment, showEnvironment] = useState(Boolean(form.env));
   const [advanced, setAdvanced] = useState<string | null>(null);
-  const nameField = useRef<HTMLInputElement>(null);
-  // Focus on ENTERING create mode, not at mount: the panel is not remounted
-  // per selection, so mount is not when the create form appears.
+  const login = useBrowserLogin(form, workspace, savedName, onField);
+  const [tab, setTab] = useState<"permissions" | "headers">("headers");
+  const [selection, select] = useState<string[] | null>(null);
+  const openAdvanced = (limit = false) => {
+    setAdvanced(form.headers);
+    setTab(login.enabled ? "permissions" : "headers");
+    select(limit ? login.catalog?.required ?? null : login.selection);
+    if (login.enabled) login.inspect();
+  };
+  const signIn = login.enabled && !login.signingOut && (!login.signedIn || !!login.review);
+  const firstField = useRef<HTMLInputElement>(null);
+  // The keyboard starts at the first editable connection detail.
   useEffect(() => {
-    if (creating) nameField.current?.focus();
-  }, [creating]);
+    if (creating) firstField.current?.focus();
+  }, [creating, form.transport]);
 
   const field = (key: keyof McpForm) => (e: { target: { value: string } }) => {
     if (!readOnly) onField(key, e.target.value);
@@ -104,9 +120,18 @@ export function McpEditor({
   if (advanced !== null) {
     return (
       <>
-        <h3 className="library__editor-title">Advanced · HTTP headers</h3>
+        <h3 className="library__editor-title">Advanced</h3>
+        {login.enabled && (
+          <Segmented<"permissions" | "headers"> ariaLabel="Advanced settings" options={[
+            { value: "permissions", label: "Permissions" }, { value: "headers", label: "HTTP headers" },
+          ]} value={tab} onChange={(value) => setTab(value)} />
+        )}
         <div className="library__meta">
-          <HeaderField value={form.headers} onChange={(value) => onField("headers", value)} />
+          {tab === "permissions" ? (
+            <Permissions login={login} selected={selection} onSelect={select} />
+          ) : (
+            <HeaderField value={form.headers} onChange={(value) => onField("headers", value)} />
+          )}
           {keyValueLinesProblem(form.headers, ":") !== null && (
             <div className="form__error">Use one Name: value pair per line.</div>
           )}
@@ -114,10 +139,17 @@ export function McpEditor({
         <div className="library__actions">
           <span className="library__actions-gap" />
           <button type="button" className="form__cancel" disabled={busy} onClick={() => {
+            if (login.pending) login.cancel();
             onField("headers", advanced);
             setAdvanced(null);
           }}>Cancel</button>
-          <button type="button" className="form__create" disabled={busy} onClick={() => setAdvanced(null)}>Done</button>
+          <button type="button" className="form__create"
+            disabled={busy || login.pending || selection?.length === 0 || keyValueLinesProblem(form.headers, ":") !== null}
+            onClick={() => {
+              login.select(selection);
+              if (!login.account?.extra.length) login.cancel();
+              setAdvanced(null);
+            }}>Done</button>
         </div>
       </>
     );
@@ -134,14 +166,15 @@ export function McpEditor({
       dirty={dirty}
       vanished={validation.vanished}
       error={error}
-      canSave={canSave}
-      busy={busy}
-      onSubmit={onSubmit}
+      submitLabel={signIn ? login.review ? "Continue in browser" : login.account?.expired ? "Sign in again…" : "Sign in…" : undefined}
+      canSave={signIn ? canSignIn : canSave}
+      busy={busy || login.pending}
+      onSubmit={signIn ? () => void login.run(false) : onSubmit}
       onDelete={onDelete}
       actions={<>
         {actions}
         {form.transport === "http" && form.authentication !== "headers" && (
-          <button type="button" className="form__cancel" disabled={busy} onClick={() => setAdvanced(form.headers)}>
+          <button type="button" className="form__cancel" disabled={busy || login.pending} onClick={() => openAdvanced()}>
             Advanced…
           </button>
         )}
@@ -169,6 +202,7 @@ export function McpEditor({
             </label>
             <input
               id="mcp-command"
+              ref={firstField}
               className="form__input"
               value={form.command}
               onChange={field("command")}
@@ -202,6 +236,7 @@ export function McpEditor({
             </label>
             <input
               id="mcp-url"
+              ref={firstField}
               className="form__input"
               value={form.url}
               onChange={field("url")}
@@ -215,7 +250,8 @@ export function McpEditor({
             )}
             {validation.bodyProblem === "two-credentials" && (
               <div className="form__error">
-                Remove Authorization in Advanced or select Custom headers.
+                {login.enabled ? "Remove Authorization, Proxy-Authorization and Host in Advanced." :
+                  "Remove Authorization in Advanced or select Custom headers."}
               </div>
             )}
           </>
@@ -226,7 +262,6 @@ export function McpEditor({
         <input
           id="mcp-name"
           className="form__input"
-          ref={nameField}
           value={form.name}
           onChange={field("name")}
           readOnly={readOnly}
@@ -281,6 +316,18 @@ export function McpEditor({
               disabled={busy}
               onChange={(value) => onField("authentication", value)}
             />
+            {login.signingOut ? (
+              <div className="library__hint">Save to sign out and disconnect existing panes.</div>
+            ) : login.enabled && (
+              <AccountNotice login={login} scope={scopeLabel} onLimit={() => openAdvanced(true)}
+                onSignOut={login.signOut} />
+            )}
+            {login.enabled && !login.signedIn && login.selection && (
+              <div className="library__hint">{login.selection.length} permissions requested</div>
+            )}
+            {!login.enabled && form.originalOauth && (
+              <div className="library__hint">Save to sign out and remove access for existing panes.</div>
+            )}
             {form.authentication === "token" ? (
               <>
                 <label className="form__label" htmlFor="mcp-token">
@@ -316,6 +363,9 @@ export function McpEditor({
           <div className="form__error">
             {`This line is not a pair: ${validation.badLine}`}
           </div>
+        )}
+        {login.enabled && login.signedIn && form.originalOauth !== form.oauth && (
+          <div className="library__hint" role="status">Save this server, then relaunch existing agents to use this login.</div>
         )}
         {!readOnly && (
           <label className="settings__toggle library__toggle">

@@ -2,6 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { mcpLogin } from "../../ipc/mcpLogin";
 import type { McpLibraryRow } from "../../app/mcpLibrary";
 import type { McpEditorState } from "../../app/useMcpLibrary";
 import type { BundledMcpDescription } from "../../app/mcp";
@@ -81,6 +82,8 @@ beforeEach(() => {
   lib.servers = [];
   lib.error = null;
   lib.listTrusted = true;
+  mcp.login.run.mockReset();
+  mcp.login.status.mockReset();
   lib.save.mockClear();
   lib.remove.mockClear();
   onClose.mockClear();
@@ -94,7 +97,14 @@ afterEach(() => {
   host.remove();
 });
 
-const mcp = vi.hoisted(() => ({ restart: vi.fn<(scope: McpScope, name: string) => Promise<number>>() }));
+const mcp = vi.hoisted(() => ({
+  login: {
+    run: vi.fn<typeof mcpLogin.run>(),
+    cancel: vi.fn<typeof mcpLogin.cancel>().mockResolvedValue(undefined),
+    discard: vi.fn<typeof mcpLogin.discard>().mockResolvedValue(undefined),
+    status: vi.fn<typeof mcpLogin.status>(),
+  },
+  restart: vi.fn<(scope: McpScope, name: string) => Promise<number>>() }));
 vi.mock("../../app/runtimeContext", () => ({ useRuntimePart: () => mcp }));
 
 describe("McpDialog", () => {
@@ -288,6 +298,70 @@ describe("McpDialog", () => {
     act(() => present(button("None"), "none").click());
     expect(present(button("Save"), "save").disabled).toBe(true);
     expect(document.body.textContent).toContain("Remove Authorization");
+  });
+
+  it("reviews a large permission set, narrows it and saves only after returning from the browser", async () => {
+    const available = Array.from({ length: 100 }, (_, i) => `files:${i}`);
+    const account = { kind: "account" as const, id: "reference", granted: ["files:73"], extra: [], expired: false };
+    mcp.login.run.mockResolvedValueOnce({ kind: "review", available, required: [], requested: available })
+      .mockResolvedValueOnce(account);
+    mcp.login.status.mockResolvedValue(account);
+    render();
+    const click = async (label: string) => act(async () => present(button(label), label).click());
+    act(() => present(buttonByTitle("New workspace server"), "workspace").click());
+    await click("Remote endpoint");
+    type(input("mcp-name"), "files");
+    type(input("mcp-url"), "https://example.test/mcp");
+    await click("Browser sign-in");
+    expect(mcp.login.run).not.toHaveBeenCalled();
+    await click("Sign in…");
+    expect(document.body.textContent).toContain("Request all 100");
+    await click("Limit access");
+    type(present(document.querySelector<HTMLInputElement>('[aria-label="Find permission"]'), "search"), "files:73");
+    expect(document.querySelectorAll(".mcp-scopes__list button")).toHaveLength(1);
+    act(() => present(document.querySelector<HTMLButtonElement>('[aria-label="Add files:73"]'), "add").click());
+    await click("Done");
+    await click("Sign in…");
+    expect(mcp.login.run.mock.calls[1]?.[0]).toMatchObject({ workspace: "ws-1", selection: ["files:73"], confirmed: null });
+    expect(lib.save).not.toHaveBeenCalled();
+    await click("Create");
+    expect(lib.save.mock.calls[0]?.[1].body).toStrictEqual({
+      transport: "http", url: "https://example.test/mcp", headers: {}, shareConnection: true, oauth: "reference",
+    });
+    type(input("mcp-url"), "https://different.test");
+    expect(button("Save")).toBeUndefined();
+    expect(button("Sign in…")).toBeDefined();
+  });
+
+  it("cancels the browser attempt when the endpoint changes and discards a late result", async () => {
+    let resolve = (_: Awaited<ReturnType<typeof mcpLogin.run>>) => {};
+    mcp.login.run.mockImplementationOnce(() => new Promise((land) => { resolve = land; }));
+    render();
+    act(() => present(buttonByTitle("New workspace server"), "workspace").click());
+    act(() => present(button("Remote endpoint"), "remote").click());
+    type(input("mcp-name"), "server");
+    type(input("mcp-url"), "https://example.test");
+    act(() => present(button("Browser sign-in"), "browser").click());
+    act(() => present(button("Sign in…"), "sign in").click());
+    type(input("mcp-url"), "https://other.test");
+    expect(mcp.login.cancel).toHaveBeenCalledWith(mcp.login.run.mock.calls[0]?.[0].attempt);
+    await act(async () => resolve({ kind: "account", id: "late", granted: [], extra: [], expired: false }));
+    expect(mcp.login.discard).toHaveBeenCalledWith("late");
+    expect(button("Sign in…")).toBeDefined();
+  });
+
+  it("keeps a signed-out entry private and asks for a fresh login on reopening", async () => {
+    lib.servers = [landed({ kind: "global" }, { name: "original", body: {
+      transport: "http", url: "https://example.test", headers: {}, oauth: "original-id",
+    } })];
+    mcp.login.status.mockResolvedValue({ kind: "account", id: "original-id", granted: ["read"], extra: [], expired: false });
+    render();
+    await act(async () => present(row("original"), "server").click());
+    act(() => present(button("Sign out"), "sign out").click());
+    expect(lib.save).not.toHaveBeenCalled();
+    await act(async () => present(button("Save"), "save").click());
+    expect(lib.save.mock.calls[0]?.[1].body).toMatchObject({ oauth: "signed-out" });
+    expect(button("Sign in…")).toBeDefined();
   });
 
   it("creates a private server once sharing is turned off", async () => {

@@ -26,7 +26,10 @@ export interface McpForm {
   url: string;
   /** One `Name: value` per line. */
   headers: string;
-  authentication: "none" | "token" | "headers";
+  oauth: string;
+  originalOauth: string;
+  oauthUrl: string;
+  authentication: "none" | "browser" | "token" | "headers";
   bearerToken: string;
 }
 
@@ -39,6 +42,9 @@ export const EMPTY_MCP_FORM: McpForm = {
   env: "",
   url: "",
   headers: "",
+  oauth: "",
+  originalOauth: "",
+  oauthUrl: "",
   authentication: "none",
   bearerToken: "",
 };
@@ -71,7 +77,10 @@ export function formOfDraft(draft: McpServerDraft): McpForm {
   return {
     ...form,
     url: body.url,
-    authentication: body.bearerToken ? "token" : Object.keys(body.headers).length ? "headers" : "none",
+    oauth: body.oauth ?? "",
+    originalOauth: body.oauth ?? "",
+    oauthUrl: body.oauth ? body.url : "",
+    authentication: body.oauth ? "browser" : body.bearerToken ? "token" : Object.keys(body.headers).length ? "headers" : "none",
     headers: linesOf(body.headers, ": "),
     bearerToken: body.bearerToken ?? "",
   };
@@ -139,6 +148,7 @@ export function draftOfForm(form: McpForm): McpServerDraft {
       transport: "http",
       ...connection,
       url: form.url.trim(),
+      ...(form.authentication === "browser" && form.oauth && form.oauthUrl === form.url.trim() ? { oauth: form.oauth } : {}),
       headers: keyValues(form.headers, ":"),
       ...(token !== "" ? { bearerToken: token } : {}),
     },

@@ -264,7 +264,11 @@ impl Accounts {
             if !row.matches(id, &row.url) {
                 return Err(invalid());
             }
-            if old == new {
+            if id == "signed-out" {
+                if old.is_none() {
+                    return Err(invalid());
+                }
+            } else if old == new {
                 if current.as_ref().is_none_or(|old| old.url != row.url) {
                     return Err(invalid());
                 }

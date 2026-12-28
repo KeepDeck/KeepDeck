@@ -408,6 +408,8 @@ export function useLibraryEditor<
       | "loading"
       | "unknown"
       | "empty",
+    // A rename during submit is still the same editing session.
+    selectionEpoch: navEpoch.current,
     // What the editor is showing, and what may be done to it.
     selection,
     form,

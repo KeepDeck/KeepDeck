@@ -33,6 +33,7 @@ export interface McpFormVerdicts extends Omit<LibraryVerdicts, "retitled"> {
   /** The open file could not be read, and this is why: the editor holds the
    * name alone, and what is saved replaces the file. `null` otherwise. */
   repairReason: string | null;
+  canSignIn: boolean;
   canSave: boolean;
 }
 
@@ -46,18 +47,21 @@ export function mcpFormVerdicts(world: EditorWorld<McpScope, McpRow, McpForm>): 
   const open = selection?.mode === "edit" ? mcpRowAt(rows, selection.scope, selection.name) : undefined;
   const repairReason = open?.verdict.kind === "malformed" ? open.verdict.reason : null;
   const { body } = draftOfForm(form);
-  const bodyProblem = body.transport === "http" && form.authentication === "none" &&
-    Object.keys(body.headers).some((key) => key.toLowerCase() === "authorization")
+  const bodyProblem = body.transport === "http" &&
+    Object.keys(body.headers).some((key) => {
+      const name = key.toLowerCase();
+      return (form.authentication === "none" && name === "authorization") ||
+        (form.authentication === "browser" && ["authorization", "host", "proxy-authorization"].includes(name));
+    })
     ? "two-credentials" : mcpServerBodyProblem(body);
   const badLine =
     form.transport === "stdio"
       ? keyValueLinesProblem(form.env, "=")
       : keyValueLinesProblem(form.headers, ":");
 
-  const canSave =
+  const valid =
     world.selection !== null &&
     !shared.isView &&
-    world.dirty &&
     (!shared.vanished || retitled) &&
     shared.nameProblem === null &&
     !shared.nameTaken &&
@@ -67,5 +71,7 @@ export function mcpFormVerdicts(world: EditorWorld<McpScope, McpRow, McpForm>): 
       (form.authentication !== "headers" || form.headers.trim() !== "")) &&
     badLine === null;
 
-  return Object.freeze({ ...shared, bodyProblem, badLine, repairReason, canSave });
+  const canSignIn = valid && body.transport === "http" && form.authentication === "browser";
+  const canSave = valid && world.dirty && (!canSignIn || (body.transport === "http" && !!body.oauth));
+  return Object.freeze({ ...shared, bodyProblem, badLine, repairReason, canSignIn, canSave });
 }

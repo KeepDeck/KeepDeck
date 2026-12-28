@@ -32,6 +32,7 @@ describe("the host's library connections", () => {
     expect(JSON.stringify(local.injected)).not.toContain("opaque");
     expect(JSON.stringify(local.injected)).not.toContain("private");
     expect(routeMcp(all, { ...plain, remote: true }).withheld).toEqual(["app"]);
+    expect(routeMcp([...entries.slice(0, 1), { ...entry, oauth: "signed-out" }], plain).withheld).toEqual(["app"]);
     expect(routeMcp([entry], plain)).toEqual({ injected: [], library: [], withheld: ["app"] });
     expect(routeMcp(all, { ...plain, bridge: false }).injected).toEqual([]);
   });

@@ -1,3 +1,4 @@
+import { MCP_SIGNED_OUT } from "../../domain/mcp";
 import { isDeckServer, type McpStdioServerSpec } from "@keepdeck/plugin-api";
 import type { McpAccess } from "./plan";
 import type { SpawnPlan } from "./plans";
@@ -34,7 +35,7 @@ export function routeMcp(entries: McpAccess["entries"], { bridge, managed, joine
   const deck = entries.map(({ spec }) => spec).find(isDeckServer);
   const served = bridge && (deck !== undefined || !joined || remote);
   const given = entries.filter((item) =>
-    item.oauth !== undefined ? !remote && bridge && deck !== undefined : served || !throughDeck(item),
+    item.oauth !== undefined ? item.oauth !== MCP_SIGNED_OUT && !remote && bridge && deck !== undefined : served || !throughDeck(item),
   );
   const withheld = entries.filter((item) => !given.includes(item)).map(({ spec }) => spec.name);
   const library: NonNullable<SpawnPlan["library"]> = [];
