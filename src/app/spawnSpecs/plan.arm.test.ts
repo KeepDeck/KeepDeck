@@ -73,11 +73,11 @@ describe("cwd plantings through the plan", () => {
     const measure = { op: 9, index: 0 };
     if (mode === "resume") await buildResumeSpec(plugins, "claude", facts, ctx, "old-id", "manual", false, plan);
     else await buildForkSpec(plugins, "claude", facts, ctx, { sessionId: "src", sourceCwd: "/old" }, plan);
-    await deliverContinuation("pane-9", measure, measure, "/other", () => true);
-    await deliverContinuation("pane-9", plan, measure, "/closed", () => false);
+    await deliverContinuation("pane-9", measure, measure, () => "/other", () => true);
+    await deliverContinuation("pane-9", plan, measure, () => "/closed", () => false);
     expect(seen).toEqual([]);
-    await deliverContinuation("pane-9", plan, measure, "/landing", () => true);
-    await deliverContinuation("pane-9", plan, measure, "/landing", () => true);
+    await deliverContinuation("pane-9", plan, measure, () => "/landing", () => true);
+    await deliverContinuation("pane-9", plan, measure, () => "/landing", () => true);
     expect(seen).toEqual(["/landing"]);
     expect(armState.calls.map(([, request]) => request.cwd)).toEqual(["/landing"]);
   });

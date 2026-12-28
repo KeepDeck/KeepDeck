@@ -958,6 +958,7 @@ export function createAppRuntime(
       stopStandingWords();
       lifecycleConnection.dispose();
       startFactsSender.dispose();
+      orchestrator.startFacts.dispose();
       sizeMoves.dispose();
       planInputs.dispose();
       lifecycleSnapshot.dispose();

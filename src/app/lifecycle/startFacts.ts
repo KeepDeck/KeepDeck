@@ -129,6 +129,7 @@ export interface StartFactsSources {
 export interface StartFactsOwner extends StartFactsPort {
   /** The newest set: made anew when anything it is made of moved. */
   current(): StartFacts;
+  dispose(): void;
   /** The machine's own clearing of `conversation` from `pane` is about to
    * be written: not a move of what its plan is built from. */
   clearing(pane: string, conversation: SessionKey): void;
@@ -156,6 +157,12 @@ export function createStartFacts(sources: StartFactsSources): StartFactsOwner {
   const clearings = new Map<string, SessionKey>();
   let made: { key: string; facts: StartFacts } | null = null;
   let seq = 0;
+  let dirty = true;
+  const listeners = new Set<() => void>();
+  const unsubscribe = sources.subscribe(() => {
+    dirty = true;
+    for (const listener of listeners) listener();
+  });
 
   /** `pane`'s versions as its inputs stand now. */
   function versioned(ws: Workspace, pane: Pane, conversation: SessionKey | null): Versions {
@@ -193,6 +200,19 @@ export function createStartFacts(sources: StartFactsSources): StartFactsOwner {
   }
 
   function current(): StartFacts {
+    // A deck dispatch is synchronous. Earlier subscribers can read this
+    // owner before it has heard the dispatch itself.
+    if (!dirty && made && made.facts.deckRev === sources.deck.revision()) return made.facts;
+    dirty = false;
+    try {
+      return rebuild();
+    } catch (error) {
+      dirty = true;
+      throw error;
+    }
+  }
+
+  function rebuild(): StartFacts {
     const deck = sources.deck.getSnapshot();
     const agents = sources.agents();
     const panes: Record<string, StartPane> = {};
@@ -256,7 +276,14 @@ export function createStartFacts(sources: StartFactsSources): StartFactsOwner {
     clearing(pane, conversation) {
       clearings.set(pane, conversation);
     },
-    subscribe: sources.subscribe,
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    dispose() {
+      unsubscribe();
+      listeners.clear();
+    },
   };
 }
 

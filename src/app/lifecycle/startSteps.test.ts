@@ -21,7 +21,7 @@ function rig() {
     probe: vi.fn(() => Promise.resolve({ exists: true })),
     build: vi.fn((_args: Parameters<StartStepPorts["build"]>[0]): ReturnType<StartStepPorts["build"]> => Promise.resolve("ready")),
     planOf: vi.fn((): AskedPlan | null => ({ command: PLAN, cwd: "/wt/kd-app-1" })),
-    deliverContinuation: vi.fn(async () => {}),
+    deliverContinuation: vi.fn<StartStepPorts["deliverContinuation"]>(async () => {}),
     claimed: vi.fn(() => Promise.resolve()),
     measure: vi.fn((): ReturnType<StartStepPorts["measure"]> => Promise.resolve({ kind: "answered", size: { kind: "ready", grid: { cols: 120, rows: 40 } } })),
     slotFree: vi.fn(() => true),
@@ -129,11 +129,14 @@ describe("the start steps, as the machine commands them", () => {
     const { ports, carry } = rig();
     const id = { op: 19, index: 0 };
     await carry(before, id);
-    expect(ports.deliverContinuation).toHaveBeenCalledWith("pane-1", PLAN, id, "/landing", expect.any(Function));
+    expect(ports.deliverContinuation).toHaveBeenCalledWith("pane-1", PLAN, id, expect.any(Function), expect.any(Function));
+    expect(ports.facts.localCwd).not.toHaveBeenCalled();
+    const landing = ports.deliverContinuation.mock.calls[0][3];
+    expect(landing()).toBe("/landing");
     await carry(after);
-    ports.facts.localCwd.mockReturnValue(null);
-    await carry(before);
     expect(ports.deliverContinuation).toHaveBeenCalledOnce();
+    ports.facts.localCwd.mockReturnValue(null);
+    expect(landing()).toBeNull();
   });
 
   it("measures a first size for the epoch asked, one known before the permit once this page life's terminals are claimed", async () => {
@@ -166,6 +169,11 @@ describe("the start steps, as the machine commands them", () => {
     ports.claimed.mockImplementationOnce(() => {
       ports.facts.sizeEpoch.mockReturnValue(4);
       return Promise.resolve();
+    });
+    expect(await carry(before)).toEqual(stale(7));
+    ports.facts.sizeEpoch.mockReturnValue(3);
+    ports.claimed.mockImplementationOnce(async () => {
+      ports.planOf.mockReturnValue({ command: OPEN, cwd: "/tmp" });
     });
     expect(await carry(before)).toEqual(stale(7));
   });

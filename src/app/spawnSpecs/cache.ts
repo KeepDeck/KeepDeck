@@ -64,11 +64,13 @@ const deliveries = new WeakMap<AskedPlan, BuiltPlan["deliver"]>();
 
 /** A continued conversation may land away from its recorded folder.
  * Only the measure of the installed plan can deliver it there. */
-export async function deliverContinuation(pane: string, plan: CommandId, command: CommandId, cwd: string, stands: () => boolean): Promise<void> {
+export async function deliverContinuation(pane: string, plan: CommandId, command: CommandId, landing: () => string | null, stands: () => boolean): Promise<void> {
   const installed = askedPlans.get(pane);
   if (!installed || !sameCommand(installed.command, plan)) return;
   const deliver = deliveries.get(installed);
   if (!deliver) return;
+  const cwd = landing();
+  if (cwd === null) return;
   const current = () => askedPlans.get(pane) === installed && stands();
   if (!current()) return;
   await deliver(current, command, cwd).catch(() => {});
@@ -106,7 +108,9 @@ function reserveBuild(paneId: string): number {
   const generation = (buildGenerations.get(paneId) ?? 0) + 1;
   buildGenerations.set(paneId, generation);
   pending.add(paneId);
-  askedPlans.delete(paneId);
+  // The old command stops naming this plan now, even while the next
+  // build is waiting. The start facts must see that gap.
+  if (askedPlans.delete(paneId)) notifySpecs();
   return generation;
 }
 

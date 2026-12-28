@@ -59,7 +59,7 @@ export interface StartStepPorts {
   /** The plan the machine asked for, as the pane's plan was built — by
    * whichever command built it — while it stands. */
   planOf(pane: string): AskedPlan | null;
-  deliverContinuation(pane: string, plan: CommandId, command: CommandId, cwd: string, stands: () => boolean): Promise<void>;
+  deliverContinuation(pane: string, plan: CommandId, command: CommandId, landing: () => string | null, stands: () => boolean): Promise<void>;
   /** Settles once this page life's terminals are claimed: a session opened
    * before has no screen for good. */
   claimed(): Promise<void>;
@@ -160,7 +160,10 @@ export function createStartSteps(ports: StartStepPorts): StartSteps {
    * for this page life's terminals too — a session opened before they are
    * claimed has no screen for good — and is checked again after. */
   async function measure(id: CommandId, target: StartTarget, plan: CommandId, before: boolean, epoch: number): Promise<Outcome> {
-    const measured = (result: MeasureResult) => held(id, target, epoch) ?? start({ kind: "measured", result });
+    const measured = (result: MeasureResult) => held(id, target, epoch) ??
+      (sameCommand(ports.planOf(target.pane)?.command ?? null, plan)
+        ? start({ kind: "measured", result })
+        : start({ kind: "stale", seq: ports.facts.seq() }));
     let answer: TileAnswer;
     try {
       answer = await ports.measure(target.workspace, target.pane);
@@ -175,10 +178,9 @@ export function createStartSteps(ports: StartStepPorts): StartSteps {
       if (stale) return stale;
       try {
         await ports.claimed();
-        const cwd = ports.facts.localCwd(target.pane);
-        if (cwd !== null && !held(id, target, epoch)) {
-          await ports.deliverContinuation(target.pane, plan, id, cwd, () => held(id, target) === null);
-        }
+        await ports.deliverContinuation(target.pane, plan, id,
+          () => held(id, target, epoch) ? null : ports.facts.localCwd(target.pane),
+          () => held(id, target) === null);
       } catch {
         return measured({ kind: "fault", code: "claimed", epoch });
       }
