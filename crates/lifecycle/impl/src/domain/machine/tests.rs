@@ -2555,7 +2555,7 @@ fn without_the_sessions_machine_nothing_launches_and_stops_count_as_unconfirmed(
         sim.apply(|_| true);
         sim.save();
     }
-    let session = *sim.state.sessions.keys().next().unwrap();
+    let session = sim.state.sessions.latest().unwrap();
     sim.send(Event::SessionsGone);
     assert_eq!(lease(&mut sim, 3, "/repo"), Answer::refused(Refusal::SessionsDown));
     assert_eq!(sim.state.sessions[&session].state, SessionState::Unconfirmed);
@@ -8794,6 +8794,30 @@ fn the_last_live_slot_does_not_outvote_an_exit_or_a_lost_session_watcher() {
     sim.send(Event::SessionsGone);
     assert_eq!(status_of(&sim, 1), Some(AgentLifecycle::Unconfirmed));
     assert!(snapshot(&sim.state).starts.unwrap().running_teams.is_empty());
+}
+
+#[test]
+fn an_exit_survives_late_reports_without_hiding_an_older_id_that_arrives_late() {
+    let mut sim = Sim::booted();
+    let appeared = |id| Event::SessionAppeared { session: SessionId(id), attempt: None, owner: own(2), dir: None };
+    sim.send(appeared(42));
+    let before = sim.state.sessions.clone();
+    sim.send(Event::SessionEnded { session: SessionId(42) });
+    sim.send(appeared(41));
+    sim.send(appeared(42));
+    assert!(sim.state.sessions[&SessionId(42)].ended());
+    assert!(launch::sessions_match(&sim.state, PaneId(2), Some(SessionId(41))));
+    sim.send(Event::SessionUnconfirmed { session: SessionId(42) });
+    sim.send(Event::SessionEnded { session: SessionId(42) });
+    let sessions = &sim.state.sessions;
+    assert!(!before[&SessionId(42)].ended());
+    assert_eq!(sessions.latest(), Some(SessionId(42)));
+    assert!(sessions[&SessionId(42)].ended());
+    assert!(sessions.had_exit(PaneId(2)));
+    assert!(launch::sessions_match(&sim.state, PaneId(2), Some(SessionId(41))));
+    let bytes = serde_json::to_vec(sessions).unwrap();
+    let restored: Sessions = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(&restored, sessions);
 }
 
 #[test]

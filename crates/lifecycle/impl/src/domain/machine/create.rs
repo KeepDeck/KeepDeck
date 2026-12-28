@@ -1107,8 +1107,9 @@ fn fork_folder_sessions(state: &State, fork: &Fork) -> Vec<SessionId> {
     let Some(ticket) = fork.create.as_ref().and_then(|create| create.ticket.as_ref()) else { return Vec::new() };
     state
         .sessions
+        .open()
         .iter()
-        .filter(|(_, row)| !row.ended() && row.dir.as_ref() == Some(&ticket.path) && row.owner.pane() != Some(fork.pane))
+        .filter(|(_, row)| row.dir.as_ref() == Some(&ticket.path) && row.owner.pane() != Some(fork.pane))
         .map(|(&session, _)| session)
         .collect()
 }
@@ -1134,7 +1135,7 @@ fn take_to_boundary(state: &mut State, id: OpId) {
 
 /// The pane's launch is still alive, or about to be.
 fn fork_pane_busy(state: &State, pane: PaneId) -> bool {
-    state.sessions.values().any(|row| !row.ended() && row.owner.pane() == Some(pane))
+    state.sessions.on(pane).is_some()
         || state.attempts.values().any(|attempt| attempt.owner.pane() == Some(pane))
 }
 
@@ -1231,8 +1232,8 @@ pub fn advance_fork(state: &mut State, id: OpId, fx: &mut Fx) {
                     // its pane taken by a teardown, whose stop may come
                     // before any session does: a launch cancelled at the
                     // start boundary makes none, and no binding ever comes.
-                    let ended = state.sessions.values().any(|row| row.owner.pane() == Some(pane) && row.ended());
-                    let live = state.sessions.values().any(|row| row.owner.pane() == Some(pane) && !row.ended());
+                    let ended = state.sessions.had_exit(pane);
+                    let live = state.sessions.on(pane).is_some();
                     let taken = taken_by_teardown(state, pane);
                     if (ended && !live) || taken.is_some() {
                         let op = state.ops.get_mut(&id).expect("the op");

@@ -179,7 +179,7 @@ fn rejection_of_release_abandons_the_restart_even_when_the_slot_later_clears() {
 #[test]
 fn a_replacement_excludes_the_ended_terminal_before_its_own_id_is_known() {
     let (mut sim, _) = restarting_bound(RestartMode::Resume);
-    let previous = *sim.state.sessions.keys().next().unwrap();
+    let previous = sim.state.sessions.latest().unwrap();
     let plan = sim.steps(1).remove(0).id;
     sim.apply(|cmd| is_plan(cmd) && for_pane(cmd, 1));
     sim.pane_facts(1, |pane| pane.plan = Some(plan));

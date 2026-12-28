@@ -291,8 +291,8 @@ pub fn claims(state: &State, dir: &Dir) -> Vec<Claim> {
             _ => {}
         }
     }
-    for (&session, row) in &state.sessions {
-        if !row.ended() && row.dir.as_ref() == Some(dir) {
+    for (&session, row) in state.sessions.open() {
+        if row.dir.as_ref() == Some(dir) {
             claims.push(Claim::Session { session });
         }
     }

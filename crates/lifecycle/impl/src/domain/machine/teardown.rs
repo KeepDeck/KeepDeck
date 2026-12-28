@@ -248,9 +248,8 @@ pub fn folder_held(state: &State, dir: &Dir, except: Option<OpId>) -> bool {
                 TeamAt::Unplaced => false,
             }
     });
-    let sessions = state.sessions.values().any(|session| {
-        !session.ended()
-            && session.dir.as_ref() == Some(dir)
+    let sessions = state.sessions.open().values().any(|session| {
+        session.dir.as_ref() == Some(dir)
             && !except.and_then(|id| state.ops.get(&id)).is_some_and(|op| matches!(&op.kind, Kind::Teardown(t) if t.covers(op, session)))
     });
     // Admitted, not yet a session: the process may cross into the folder at
@@ -552,7 +551,7 @@ fn begin_stopping(state: &mut State, id: OpId) {
 fn stopped(state: &State, id: OpId) -> bool {
     let op = &state.ops[&id];
     let Kind::Teardown(teardown) = &op.kind else { return false };
-    let sessions = state.sessions.iter().all(|(&id, session)| session.ended() || !teardown.stops(op, id, session));
+    let sessions = state.sessions.open().iter().all(|(&id, session)| !teardown.stops(op, id, session));
     let boundary = teardown.boundary.settled(&state.attempts);
     let leases = (teardown.waited.leases || !leases_out(state, op, teardown))
         && !plantings_out(state, op, teardown, state.plantings.values());
@@ -963,8 +962,8 @@ pub fn work(state: &State, id: OpId, op: &Op, teardown: &Teardown, mut owed: Owe
             owed = owed.after(RETIRE_WAIT, Event::Timer(Timer::Retire { op: id }));
         }
         TearPhase::Stopping => {
-            for (&session, row) in &state.sessions {
-                if !row.ended() && teardown.stops(op, session, row) {
+            for (&session, row) in state.sessions.open() {
+                if teardown.stops(op, session, row) {
                     owed = owed.run(Effect::Stop { session });
                 }
             }

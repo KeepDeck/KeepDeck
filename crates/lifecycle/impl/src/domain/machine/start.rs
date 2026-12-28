@@ -1815,7 +1815,7 @@ fn issue(state: &mut State, pane: PaneId, id: OpId, next: &NextStart) {
             // The PTY table can only reserve this launch's id after the
             // page receives OpenPane. Every id already observed (including
             // ended sessions) is therefore too old for this launch.
-            let after_terminal = state.sessions.last_key_value().map(|(&id, _)| id);
+            let after_terminal = state.sessions.latest();
             Cmd::OpenPane { target, after_terminal, plan, mode, permit, owner, dir, cols, rows: lines, epoch }
         }
         NextStart::ReadRegistry => {

@@ -262,7 +262,7 @@ async fn a_pane_s_end_is_told_before_the_lifecycle_hears_of_it() {
         move |pane: PaneId, seen: bool| {
             // Time enough for a lifecycle that was told first.
             std::thread::sleep(Duration::from_millis(100));
-            let knows = lifecycle.machine().state().borrow().value.sessions.values().any(|row| row.ended());
+            let knows = lifecycle.machine().state().borrow().value.sessions.had_exit(pane);
             tell.send((pane, seen, knows)).unwrap();
         }
     };

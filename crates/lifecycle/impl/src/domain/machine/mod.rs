@@ -12,6 +12,7 @@ mod boundary;
 mod capture;
 mod create;
 mod launch;
+mod sessions;
 mod rows;
 pub mod queries;
 pub mod snapshot;
@@ -33,6 +34,7 @@ use std::time::Duration;
 
 pub use boot::Load;
 pub use create::{Create, CreateStage, Fork, ForkStage};
+pub use sessions::Sessions;
 pub use launch::{Attempt, LaunchOwner, LeaseAsk, Permit, Session, SessionOwner, SessionState};
 pub use teardown::{TearPhase, Teardown};
 
@@ -257,10 +259,7 @@ pub struct State {
     #[serde(default)]
     pub plantings: BTreeMap<PermitId, Permit>,
     pub attempts: BTreeMap<AttemptId, Attempt>,
-    pub sessions: BTreeMap<SessionId, Session>,
-    /// An index into sessions, so the cost of judging a pane does not
-    /// grow with the number of processes that have already exited.
-    open_by_pane: BTreeMap<PaneId, BTreeSet<SessionId>>,
+    pub sessions: Sessions,
     /// The highest deck revision reported saved.
     pub saved: Option<Revision>,
     pub next: Counters,
@@ -437,8 +436,7 @@ impl State {
             permits: BTreeMap::new(),
             plantings: BTreeMap::new(),
             attempts: BTreeMap::new(),
-            sessions: BTreeMap::new(),
-            open_by_pane: BTreeMap::new(),
+            sessions: Sessions::default(),
             saved: None,
             next,
             starts: start::Starts::default(),
@@ -529,17 +527,11 @@ fn step(state: &mut State, event: Event, fx: &mut Fx) {
         Event::StepDone { op, step, result } => teardown::step_done(state, op, step, result, fx),
         Event::Cancelled { op, started } => boundary::cancelled(state, op, started),
         Event::SessionAppeared { session, attempt, owner, dir } => launch::appeared(state, session, attempt, owner, dir),
-        Event::SessionUnconfirmed { session } => {
-            if let Some(row) = state.sessions.get_mut(&session) {
-                row.unconfirm();
-            }
-        }
-        Event::SessionEnded { session } => launch::ended(state, session),
+        Event::SessionUnconfirmed { session } => state.sessions.unconfirm(session),
+        Event::SessionEnded { session } => state.sessions.end(session),
         Event::SessionsGone => {
             state.sessions_down = true;
-            for row in state.sessions.values_mut() {
-                row.unconfirm();
-            }
+            state.sessions.lost_watcher();
         }
         Event::Timer(timer) => self::timer(state, timer, fx),
     }

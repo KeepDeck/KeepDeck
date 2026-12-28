@@ -104,14 +104,14 @@ impl Session {
 /// Exact ownership of the pane, including any unconfirmed sessions.
 /// The index drops an id only on a confirmed exit and has no empty sets.
 pub(super) fn sessions_match(state: &State, pane: PaneId, expected: Option<SessionId>) -> bool {
-    match state.open_by_pane.get(&pane) {
+    match state.sessions.on(pane) {
         None => expected.is_none(),
         Some(ids) => ids.len() == 1 && ids.first().copied() == expected,
     }
 }
 
 pub(super) fn unconfirmed(state: &State, pane: PaneId) -> bool {
-    state.open_by_pane.get(&pane).is_some_and(|ids| ids.iter().any(|id| state.sessions[id].state == SessionState::Unconfirmed))
+    state.sessions.on(pane).is_some_and(|ids| ids.iter().any(|id| state.sessions[id].state == SessionState::Unconfirmed))
 }
 
 fn refused(fx: &mut Fx, ask: AskId, refusal: Refusal) {
@@ -204,7 +204,7 @@ fn unseen_blocked(read: &Reading, pane: &PaneId) -> Option<Refusal> {
 /// Read at the lease and again at the admission.
 pub(super) fn pane_busy(state: &State, owner: &LaunchOwner) -> bool {
     let Some(pane) = owner.pane() else { return false };
-    state.open_by_pane.contains_key(&pane) || state.attempts.values().any(|attempt| attempt.owner.pane() == Some(pane))
+    state.sessions.on(pane).is_some() || state.attempts.values().any(|attempt| attempt.owner.pane() == Some(pane))
 }
 
 /// Why a lease for this target would be refused now, if it would: where
@@ -344,7 +344,7 @@ pub fn admit(state: &mut State, ask: AskId, permit: PermitId, owner: LaunchOwner
 }
 
 pub fn appeared(state: &mut State, session: SessionId, attempt: Option<AttemptId>, owner: SessionOwner, dir: Option<Dir>) {
-    if state.sessions.contains_key(&session) {
+    if state.sessions.get(&session).is_some() {
         return;
     }
     // A replay, or a session for another target, cannot release a launch
@@ -355,22 +355,7 @@ pub fn appeared(state: &mut State, session: SessionId, attempt: Option<AttemptId
         LaunchOwner::Pane { pane } | LaunchOwner::Remote { pane } => state.world.panes.get(pane).map(|row| row.workspace.clone()),
     });
     let status = if state.sessions_down || attempt != matched { SessionState::Unconfirmed } else { SessionState::Live };
-    if let Some(pane) = owner.pane() {
-        state.open_by_pane.entry(pane).or_default().insert(session);
-    }
     state.sessions.insert(session, Session { owner, workspace, dir, attempt: matched, state: status });
-}
-
-pub(super) fn ended(state: &mut State, session: SessionId) {
-    let Some(row) = state.sessions.get_mut(&session) else { return };
-    row.state = SessionState::Ended;
-    let Some(pane) = row.owner.pane() else { return };
-    if let Some(ids) = state.open_by_pane.get_mut(&pane) {
-        ids.remove(&session);
-        if ids.is_empty() {
-            state.open_by_pane.remove(&pane);
-        }
-    }
 }
 
 /// Revoke expired permits and stop sessions whose target was forgotten.
@@ -378,10 +363,7 @@ pub fn work(state: &State, mut owed: Owed<Effect, Event>) -> Owed<Effect, Event>
     for &permit in state.permits.keys() {
         owed = owed.after(PERMIT_LIFE, Event::Timer(Timer::Permit { permit }));
     }
-    for (&session, row) in &state.sessions {
-        if row.ended() {
-            continue;
-        }
+    for (&session, row) in state.sessions.open() {
         if capture::session_in_teardown(state, row) {
             continue;
         }
