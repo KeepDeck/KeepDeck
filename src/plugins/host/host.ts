@@ -320,8 +320,11 @@ export class PluginHost {
     // Teardown takes the instance before awaiting the hook. A second
     // restart must not activate over the outgoing registrations.
     if (!entry || entry.status.kind !== "active" || !entry.plugin) return;
+    const seq = entry.setEnabledSeq;
     await this.teardown(entry);
-    if (this.entries.get(id) !== entry || entry.status.kind !== "active") return;
+    // A disable and re-enable can leave the same entry active again with
+    // a fresh instance that already owns its registrations.
+    if (this.entries.get(id) !== entry || entry.setEnabledSeq !== seq || entry.status.kind !== "active") return;
     entry.status = { kind: "registered" };
     this.notify();
     await this.activate(id);

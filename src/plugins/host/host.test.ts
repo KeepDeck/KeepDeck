@@ -649,6 +649,35 @@ describe("PluginHost", () => {
     expect(allEmpty(registries)).toBe(true);
   });
 
+  it("a slow restart leaves the instance from a later disable and re-enable alone", async () => {
+    const { deps, registries, host } = hostWithRegistries();
+    const outgoing = spyDisposable();
+    const current = spyDisposable();
+    vi.mocked(deps.events.onDeckChanged).mockReturnValueOnce(outgoing).mockReturnValueOnce(current);
+    let finish!: () => void;
+    const pending = new Promise<void>((ready) => { finish = ready; });
+    const deactivate = vi.fn().mockReturnValueOnce(pending);
+    const load = vi.fn(async () => registrar(deactivate));
+    host.install({ manifest: manifest("p"), load }, "builtin");
+    await host.activate("p");
+
+    const restarting = host.restart("p");
+    await host.setEnabled("p", false);
+    await host.setEnabled("p", true);
+    finish();
+    await restarting;
+
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(statusOf(host, "p")?.kind).toBe("active");
+    expect(viewOwners(registries)).toEqual(["p"]);
+    expect(outgoing.dispose).toHaveBeenCalledOnce();
+    expect(current.dispose).not.toHaveBeenCalled();
+    await host.setEnabled("p", false);
+    expect(deactivate).toHaveBeenCalledTimes(2);
+    expect(current.dispose).toHaveBeenCalledOnce();
+    expect(allEmpty(registries)).toBe(true);
+  });
+
   it("restart reloads: teardown, then a fresh load and re-registration", async () => {
     const { registries, host } = hostWithRegistries();
     const deactivate = vi.fn();
