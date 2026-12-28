@@ -41,6 +41,15 @@ fn form(data: &[u8]) -> BTreeMap<String, String> {
 
 #[tokio::test]
 async fn selected_scopes_pkce_and_rotated_tokens_survive_a_round_trip() {
+    rotated_grant(false).await;
+}
+
+#[tokio::test]
+async fn reject_a_refresh_that_adds_an_unrequested_permission() {
+    rotated_grant(true).await;
+}
+
+async fn rotated_grant(expanded: bool) {
     let server = Server::new().await;
     let (send, opened) = oneshot::channel();
     let flow = async {
@@ -60,6 +69,10 @@ async fn selected_scopes_pkce_and_rotated_tokens_survive_a_round_trip() {
             token(&format!("{}/other", server.issuer), &mut saved).await,
             Err(Error::Expired)
         );
+        if expanded {
+            assert_eq!(token(&server.url, &mut saved).await, Err(Error::Expired));
+            return;
+        }
         assert_eq!(token(&server.url, &mut saved).await.unwrap(), "new");
         assert_eq!(token(&server.url, &mut saved).await.unwrap(), "new");
         revoke(&server.url, saved).await;
@@ -94,9 +107,13 @@ async fn selected_scopes_pkce_and_rotated_tokens_survive_a_round_trip() {
             URL_SAFE_NO_PAD.encode(Sha256::digest(exchange["code_verifier"].as_bytes())),
             query["code_challenge"]
         );
-        let refresh = form(&server.respond("POST /token", "200 OK", json!({
+        let mut response = json!({
             "access_token":"new", "token_type":"Bearer", "refresh_token":"second", "expires_in":3600
-        })).await);
+        });
+        if expanded {
+            response["scope"] = json!("read write");
+        }
+        let refresh = form(&server.respond("POST /token", "200 OK", response).await);
         assert_eq!(refresh["refresh_token"], "first");
         assert_eq!(refresh["resource"], server.url);
         for value in ["second", "new"] {

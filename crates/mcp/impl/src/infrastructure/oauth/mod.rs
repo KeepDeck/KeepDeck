@@ -256,8 +256,18 @@ pub async fn token(url: &str, credentials: &mut Credentials) -> Result<String, E
         }
         let token = manager.get_access_token().await?;
         let refreshed = store.load().await?.ok_or(Error::Expired)?;
-        if !crate::domain::consent::within_request(&credentials.scopes(), &refreshed.granted_scopes)
-        {
+        // rmcp keeps the refresh token's original grant in granted_scopes.
+        // An access token can have its own explicit (usually narrower) scope.
+        let actual = refreshed
+            .token_response
+            .as_ref()
+            .and_then(|token| token.scopes())
+            .map(|scopes| scopes.iter().map(ToString::to_string).collect::<Vec<_>>());
+        let access_scopes = actual.as_deref().unwrap_or(&refreshed.granted_scopes);
+        if !crate::domain::consent::within_request(
+            &credentials.stored.granted_scopes,
+            access_scopes,
+        ) {
             let mut denied = credentials.clone();
             denied.stored = refreshed;
             revoke(url, denied).await;
