@@ -62,8 +62,10 @@ describe("FileViewer", () => {
   /** What this test asked to be colored. */
   const askedHere = () => asked.slice(askedBefore);
 
-  const mount = async (path: string, files: Record<string, FsFile>) => {
-    setRuntime(makeCtx(files));
+  const mount = async (path: string, files: Record<string, FsFile>, readImage?: FilesPorts["services"]["fs"]["readImage"]) => {
+    const ctx = makeCtx(files);
+    if (readImage) ctx.services.fs.readImage = readImage;
+    setRuntime(ctx);
     const onClose = vi.fn();
     await act(async () => {
       root.render(
@@ -207,7 +209,79 @@ describe("FileViewer", () => {
     ).toContain("const x = 1");
   });
 
-  it("never executes or renders raw HTML from the document", async () => {
+  const pixel = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
+  it("uses the opened path and original sources for centered, inline and Markdown images", async () => {
+    const path = "/repo/docs/README.md";
+    const requested = "~/docs/README.md";
+    const text = [
+      '<div align="center">',
+      '<img src="../icons/logo@2x.png" width="96" height="96" alt="Logo">',
+      "# Heading",
+      "<img src='docs/team.png' width='880' alt='Team > plans' />",
+      "</div>",
+      'See <img alt="Inline" src="./item.png"> and ![Plan](pic%20one.png).',
+      '<div align=center><img src="diagram.png" alt="Diagram"></div>',
+    ].join("\n\n");
+    const read = vi.fn(async () => pixel);
+    await mount(requested, { [requested]: fsFile(path, text) }, read);
+    expect(read.mock.calls).toEqual(["../icons/logo@2x.png", "docs/team.png", "./item.png", "pic%20one.png", "diagram.png"]
+      .map((source) => [path, source]));
+    const centered = host.querySelector(".kd-md-center");
+    expect(centered?.querySelector("h1")?.textContent).toBe("Heading");
+    expect([...host.querySelectorAll(".kd-md-center img")].map((image) => image.getAttribute("alt")))
+      .toEqual(["Logo", "Team > plans", "Diagram"]);
+    expect(centered?.querySelector("img")?.getAttribute("height")).toBe("96");
+    expect(centered?.querySelectorAll("img")[1]?.getAttribute("width")).toBe("880");
+    expect([...host.querySelectorAll(".files__md img")].map((img) => img.getAttribute("src"))).toEqual(Array(5).fill(pixel));
+  });
+
+  it("does not turn code, active HTML or denied sources into image requests", async () => {
+    const path = "/repo/guide.md";
+    const example = '<img src="example.png">';
+    const text = [
+      "`" + example + "`", "    " + example,
+      "```html\n" + example + "\n![code](code.png)\n```",
+      '<img src="event.png" onerror="attack()">',
+      '<img style="display:none" src="styled.png">',
+      '<img src="https://example.invalid/track" alt="Tracker">',
+      '![Private](file:///a) ![Other](//example.invalid/a) ![Missing](gone.png)',
+      '![Bad](unsafe.png) ![Remote](https://example.invalid/picture.png)',
+    ].join("\n\n");
+    const read = vi.fn(async (_document: string, source: string) => {
+      if (source === "gone.png") throw new Error("denied");
+      return "https://example.invalid/redirect";
+    });
+    await mount(path, { [path]: fsFile(path, text) }, read);
+    expect(read.mock.calls).toEqual([[path, "gone.png"], [path, "unsafe.png"]]);
+    const preview = present(host.querySelector(".files__md"), "document");
+    expect(preview.querySelectorAll("img")).toHaveLength(1);
+    expect(preview.querySelector("img")?.getAttribute("src")).toBe("https://example.invalid/picture.png");
+    for (const alt of ["Tracker", "Private", "Other", "Missing", "Bad"]) expect(preview.textContent).toContain(alt);
+    await mount("/repo/b.md", { "/repo/b.md": fsFile("/repo/b.md", "![No service](a.png)") });
+    expect(host.querySelector(".files__md img")).toBeNull();
+    expect(host.textContent).toContain("No service");
+  });
+
+  it("shares reads, bounds concurrency and abandons queued work when the document changes", async () => {
+    const a = "/repo/a.md";
+    const b = "/repo/sub/b.md";
+    let finish!: (data: string) => void;
+    const pending = new Promise<string>((resolve) => { finish = resolve; });
+    const read = vi.fn((path: string, _source: string) => path === a ? pending : Promise.resolve(pixel));
+    const many = Array.from({ length: 60 }, (_, i) => "![" + i + "](" + i + ".png)").join(" ");
+    await mount(a, { [a]: fsFile(a, "![repeat](0.png) " + many) }, read);
+    const started = read.mock.calls.length;
+    expect(started).toBeGreaterThan(0);
+    expect(started).toBeLessThanOrEqual(4);
+    expect(read.mock.calls.filter(([, source]) => source === "0.png")).toHaveLength(1);
+    await mount(b, { [b]: fsFile(b, "![New](0.png)") }, read);
+    await act(async () => finish("data:image/png;base64,OLD"));
+    expect(read.mock.calls.slice(started)).toEqual([[b, "0.png"]]);
+    expect(host.querySelector(".files__md img")?.getAttribute("src")).toBe(pixel);
+  });
+
+  it("keeps scripts and event handlers in the document inert", async () => {
     const path = "/repo/README.md";
     const hostile =
       '# Hi\n\n<script>window.pwned = true</script>\n<img src="x" onerror="window.pwned = true">\n';

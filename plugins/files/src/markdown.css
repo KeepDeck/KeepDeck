@@ -136,9 +136,15 @@
   text-align: left;
 }
 
-/* A remote image renders if the network allows; a relative one has no base
-   to resolve against here and shows its alt text. Either way it never
-   overflows the column. */
+.files__md .kd-md-center {
+  display: block;
+  text-align: center;
+}
+
 .files__md img {
   max-width: 100%;
+}
+
+.files__md img[width][height] {
+  height: auto;
 }

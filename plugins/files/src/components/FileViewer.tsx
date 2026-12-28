@@ -30,7 +30,10 @@ export function FileViewer({
   root: string;
   onClose: () => void;
 }) {
-  const [file, setFile] = useState<FsFile | null>(null);
+  const [opened, setOpened] = useState<{ path: string; file: FsFile } | null>(null);
+  // A new path renders once before the read effect clears the old document.
+  // Never resolve an image from that document against the new path.
+  const file = opened?.path === path ? opened.file : null;
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [wrap, setWrap] = useState(false);
@@ -38,7 +41,7 @@ export function FileViewer({
 
   useEffect(() => {
     let cancelled = false;
-    setFile(null);
+    setOpened(null);
     setError(null);
     setLoading(true);
     // A per-file view choice, not a session preference: the next file opens
@@ -49,7 +52,7 @@ export function FileViewer({
       .readFile(path)
       .then((result) => {
         if (cancelled) return;
-        setFile(result);
+        setOpened({ path, file: result });
         setLoading(false);
       })
       .catch((cause: unknown) => {
@@ -137,7 +140,7 @@ export function FileViewer({
       )}
       {file && !file.isBinary && file.text !== null && showRendered && (
         <>
-          <MarkdownView text={file.text} />
+          <MarkdownView key={file.path} documentPath={file.path} text={file.text} />
           {file.truncated && <TruncatedNote size={file.size} />}
         </>
       )}

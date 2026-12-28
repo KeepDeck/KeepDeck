@@ -1,6 +1,7 @@
 import { memo, useContext, type ComponentType, type MouseEvent } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { documentImages } from "./markdownImages";
 import { cutRefs, REF_ELEMENT, type FoundRef } from "./markdownRefs";
 import { CODE_COMPONENTS, CodeClipboard, FoldLongText, InLink, type CopyCode } from "./MarkdownCode";
 
@@ -26,6 +27,9 @@ export interface MarkdownProps {
   /** What this surface draws its own way. The same object every time, or
    * each render of the caller draws the text again. */
   components?: Components;
+  /** Opt a document into the restricted image and centered block syntax.
+   * Its renderer decides which sources can be loaded. */
+  documentImage?: Components["img"];
   /** The same object every time too: what a reference shows of the moment
    * reaches `Ref` by a context of the surface's. */
   refs?: MarkdownRefs;
@@ -37,7 +41,7 @@ export interface MarkdownProps {
  * task's brief and comments. The text is nobody's to trust — a README just
  * cloned, notes fetched unsigned, a comment an agent wrote — and it is drawn
  * inside the privileged webview:
- * - raw HTML is shown as the text it is (no rehype-raw here, deliberately);
+ * - raw HTML stays text outside the opt-in document image grammar;
  * - a link never navigates the webview, which holds the deck and not this
  *   document: an http(s) one is handed to the caller, any other does nothing.
  *   The rule stands on the whole text, so an override's link is under it
@@ -47,7 +51,7 @@ export interface MarkdownProps {
  * Parsing a long text takes milliseconds, so it is `memo`: a surface that
  * renders on every keystroke draws the same text once.
  */
-export const Markdown = memo(function Markdown({ text, mode = "document", onOpenUrl, onCopyCode, components, refs, className }: MarkdownProps) {
+export const Markdown = memo(function Markdown({ text, mode = "document", onOpenUrl, onCopyCode, components, documentImage, refs, className }: MarkdownProps) {
   const follow = (event: MouseEvent<HTMLElement>) => {
     const link = event.target instanceof Element ? event.target.closest("a") : null;
     if (!link) return;
@@ -56,15 +60,17 @@ export const Markdown = memo(function Markdown({ text, mode = "document", onOpen
     // The right button comes here too; it asks for a menu, not for the page.
     if (event.button !== RIGHT_BUTTON && /^https?:\/\//i.test(href)) onOpenUrl(href);
   };
+  const image = mode === "document" && documentImage;
   const parts = {
     ...(onCopyCode && CODE_COMPONENTS),
     ...components,
+    ...(image && { img: image }),
     ...((onCopyCode || mode === "message") && { a: Link }),
     ...(mode === "message" && { img: ImageLink }),
     ...(refs && { [REF_ELEMENT]: refs.Ref }),
   };
   const body = (
-    <ReactMarkdown remarkPlugins={PLUGINS} rehypePlugins={refs && [[cutRefs, refs.keysIn]]} components={parts}>
+    <ReactMarkdown remarkPlugins={image ? IMAGE_PLUGINS : PLUGINS} rehypePlugins={refs && [[cutRefs, refs.keysIn]]} components={parts}>
       {text}
     </ReactMarkdown>
   );
@@ -81,6 +87,7 @@ const RIGHT_BUTTON = 2;
 
 /** Tables, task lists, strikethrough and bare addresses. */
 const PLUGINS = [remarkGfm];
+const IMAGE_PLUGINS = [...PLUGINS, documentImages];
 
 const Link: Components["a"] = ({ node: _node, ...props }) => (
   <InLink value><a {...props} /></InLink>
