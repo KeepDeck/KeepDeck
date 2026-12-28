@@ -16,7 +16,13 @@ impl Server {
 
     async fn discovery(&self, cimd: bool) {
         let root = &self.issuer;
-        self.respond("GET /mcp", "401 Unauthorized\r\nWWW-Authenticate: Bearer scope=\"read\", resource_metadata=\"/resource\"", Value::Null).await;
+        self.respond(
+            "GET /mcp",
+            "307 Temporary Redirect\r\nLocation: /mcp/",
+            Value::Null,
+        )
+        .await;
+        self.respond("GET /mcp/", "401 Unauthorized\r\nWWW-Authenticate: Bearer scope=\"read\", resource_metadata=\"/resource\"", Value::Null).await;
         self.respond("GET /resource", "200 OK", json!({
             "resource": self.url, "authorization_servers":[root], "scopes_supported":["read","write"]
         })).await;

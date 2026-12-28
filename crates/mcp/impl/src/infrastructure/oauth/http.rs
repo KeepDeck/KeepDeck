@@ -95,25 +95,28 @@ impl OAuthHttpClient for Http {
             let request = Request::try_from(operation.request)?;
             self.endpoint(request.url().as_str())
                 .map_err(|_| "invalid endpoint")?;
-            let probe = request.method() == Method::GET && request.url() == &self.server;
+            // resolve_metadata probes the resource first. rmcp handles each
+            // same-origin redirect as a separate GET, so the first final
+            // response may be at a different path than the configured URL.
+            let probe = request.method() == Method::GET && self.required.get().is_none();
             let mut response = self.client.execute(request).await?;
             let mut result = Response::builder().status(response.status());
             *result.headers_mut().unwrap() = response.headers().clone();
 
             // The SDK exposes the union of scopes. Remember the challenge
             // separately so callers can distinguish required permissions.
-            if probe && response.status() == StatusCode::UNAUTHORIZED {
+            if probe && !response.status().is_redirection() {
                 let scopes = response
                     .headers()
                     .get_all(WWW_AUTHENTICATE)
                     .iter()
+                    .filter(|_| response.status() == StatusCode::UNAUTHORIZED)
                     .filter_map(|header| header.to_str().ok())
-                    .find_map(|value| WWWAuthenticateParams::parse(value, &self.server).scope);
-                if let Some(scopes) = scopes {
-                    let _ = self
-                        .required
-                        .set(scopes.split_ascii_whitespace().map(str::to_owned).collect());
-                }
+                    .find_map(|value| WWWAuthenticateParams::parse(value, &self.server).scope)
+                    .unwrap_or_default();
+                let _ = self
+                    .required
+                    .set(scopes.split_ascii_whitespace().map(str::to_owned).collect());
             }
 
             // A successful resource GET may be an unbounded SSE stream.
