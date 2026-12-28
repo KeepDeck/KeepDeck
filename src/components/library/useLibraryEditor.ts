@@ -433,6 +433,12 @@ export function useLibraryEditor<
     selectionFor,
     isActive,
     navigate,
+    // Explicit discard reloads the selection, including its editor-local
+    // state, through the same transition as confirmed navigation.
+    discardChanges() {
+      if (!selection || selection.mode === "view" || saving.held || deletingLatch.held) return;
+      apply(selection);
+    },
     submit,
     /** A field changed in the editor. A value equal to what the field holds
      * (a focus/blur cycle, a paste of the same text) changes nothing — and

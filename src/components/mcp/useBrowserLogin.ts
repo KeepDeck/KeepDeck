@@ -124,9 +124,10 @@ export function useBrowserLogin(form: McpForm, workspace: string | null, savedNa
     }
   };
 
+  const signedIn = Boolean(id && !account?.expired);
   return {
     enabled, pending, signingOut, signOut, account: id && account?.id === id ? account : null, error,
-    cancel, run, review, catalog, selection, select, signedIn: Boolean(id && !account?.expired),
+    cancel, run, review, catalog, selection, select, signedIn, viewingGrants: signedIn && !review,
     inspect: () => { if (!catalog && (!id || account?.expired)) void run(true); },
   };
 }

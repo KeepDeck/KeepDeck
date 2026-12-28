@@ -9,7 +9,7 @@ export function McpRestart({ scope, name }: { scope: McpScope; name: string }) {
     <>
       <button
         type="button"
-        className="form__cancel"
+        className="form__cancel mcp-restart"
         title={MCP_RESTART_HINT}
         disabled={state.phase === "running"}
         onClick={() => void restart()}

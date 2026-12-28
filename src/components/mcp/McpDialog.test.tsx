@@ -235,7 +235,7 @@ describe("McpDialog", () => {
     type(input("mcp-url"), "https://api.githubcopilot.com/mcp/");
     expect(document.querySelector("#mcp-token")).toBeNull();
     act(() => present(button("Bearer token"), "authentication").click());
-    act(() => present(button("Advanced…"), "advanced").click());
+    act(() => present(button("HTTP headers"), "headers").click());
     type(textarea("mcp-headers"), "X-Org: keepdeck");
     act(() => present(button("Done"), "headers").click());
     type(input("mcp-token"), "ghp_y");
@@ -257,7 +257,7 @@ describe("McpDialog", () => {
     );
   });
 
-  it("includes Advanced edits when saving with the keyboard", async () => {
+  it("includes HTTP header edits when saving with the keyboard", async () => {
     render();
     act(() => present(buttonByTitle("New workspace server"), "buttonByTitle \"New workspace server\"").click());
     type(input("mcp-name"), "gh-remote");
@@ -265,7 +265,7 @@ describe("McpDialog", () => {
     expect(present(button("Create"), "button \"Create\"").disabled).toBe(true); // no url yet
     type(input("mcp-url"), "https://api.githubcopilot.com/mcp/");
     expect(document.querySelector("#mcp-token")).toBeNull();
-    act(() => present(button("Advanced…"), "advanced").click());
+    act(() => present(button("HTTP headers"), "headers").click());
     type(textarea("mcp-headers"), "X-Org: test");
     await act(async () => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "s", code: "KeyS", metaKey: true }));
@@ -279,7 +279,7 @@ describe("McpDialog", () => {
     render();
     act(() => present(row("original"), "server").click());
     expect(input("mcp-token").value).toBe("secret");
-    act(() => present(button("Advanced…"), "advanced").click());
+    act(() => present(button("HTTP headers · Set"), "headers").click());
     type(textarea("mcp-headers"), "Org: changed");
     act(() => present(button("Cancel"), "cancel").click());
     expect(present(button("Save"), "save").disabled).toBe(true);
@@ -324,6 +324,9 @@ describe("McpDialog", () => {
     expect(document.querySelectorAll(".mcp-scopes__list button")).toHaveLength(1);
     act(() => present(document.querySelector<HTMLButtonElement>('[aria-label="Add files:73"]'), "add").click());
     await click("Done");
+    await click("HTTP headers");
+    type(textarea("mcp-headers"), "X-Test: discard");
+    await click("Cancel");
     await click("Sign in…");
     expect(mcp.login.run.mock.calls[1]?.[0]).toMatchObject({ workspace: "ws-1", selection: ["files:73"], confirmed: null });
     expect(lib.save).not.toHaveBeenCalled();
@@ -331,14 +334,44 @@ describe("McpDialog", () => {
     expect(lib.save.mock.calls[0]?.[1].body).toStrictEqual({
       transport: "http", url: "https://example.test/mcp", headers: {}, shareConnection: true, oauth: "reference",
     });
+    await click("1 permission");
+    expect(document.querySelector(".mcp-scopes__list")?.textContent).toBe("files:73");
+    expect(mcp.login.run).toHaveBeenCalledTimes(2);
+    await click("Back");
     mcp.login.status.mockResolvedValue({ ...account, extra: ["files:write"] });
     await act(async () => { window.dispatchEvent(new Event("focus")); });
     mcp.login.run.mockResolvedValueOnce({ kind: "review", available, required: ["files:73", "files:write"], requested: ["files:73", "files:write"] });
     await click("Review access");
     expect(mcp.login.run.mock.lastCall?.[0]).toMatchObject({ selection: null, confirmed: null, previous: "reference" });
     type(input("mcp-url"), "https://different.test");
-    expect(button("Save")).toBeUndefined();
+    expect(present(button("Save"), "save").disabled).toBe(true);
     expect(button("Sign in…")).toBeDefined();
+  });
+
+  it("discards a staged login and the edited endpoint without changing the saved account", async () => {
+    lib.servers = [landed({ kind: "global" }, { name: "original", body: {
+      transport: "http", url: "https://example.test", headers: {}, oauth: "original-id",
+    } })];
+    const account = { kind: "account" as const, granted: ["read"], extra: [], expired: false };
+    mcp.login.status.mockImplementation(async (_, __, id) => ({ ...account, id }));
+    mcp.login.run.mockResolvedValueOnce({ ...account, id: "replacement-id" });
+    render();
+    const click = async (label: string) => act(async () => present(button(label), label).click());
+    await act(async () => present(row("original"), "server").click());
+    type(input("mcp-name"), "renamed");
+    await click("Sign out");
+    await click("Undo");
+    expect(input("mcp-name").value).toBe("renamed");
+    expect(button("Sign out")).toBeDefined();
+    type(input("mcp-url"), "https://replacement.test");
+    await click("Sign in…");
+    await click("Discard changes");
+    expect(mcp.login.discard).toHaveBeenCalledWith("replacement-id");
+    expect(input("mcp-url").value).toBe("https://example.test");
+    expect(input("mcp-name").value).toBe("original");
+    expect(mcp.login.status).toHaveBeenLastCalledWith(null, "https://example.test", "original-id");
+    expect(present(button("Save"), "save").disabled).toBe(true);
+    expect(lib.save).not.toHaveBeenCalled();
   });
 
   it("cancels the browser attempt when the endpoint changes and discards a late result", async () => {

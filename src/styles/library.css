@@ -236,16 +236,6 @@
   margin-top: 8px;
 }
 
-/* A checkbox row in an editor: the settings toggle's anatomy, set off from
-   the field above as a field is. An error above already leaves the gap. */
-.library__toggle {
-  margin-top: 20px;
-}
-
-.form__error + .library__toggle {
-  margin-top: 0;
-}
-
 /* ---- Instructions + actions ---- */
 
 .library__body-label {
@@ -337,7 +327,184 @@
   overflow-wrap: anywhere;
 }
 
+/* The server actions operate on the saved server, above its draft. */
+.library__editor-head:has(.mcp-restart) {
+  align-items: center;
+  flex-wrap: wrap;
+  margin-bottom: 20px;
+}
+
+.library__editor-head:has(.mcp-restart) .library__editor-title {
+  color: var(--kd-text);
+  max-width: 100%;
+}
+
+.library__editor-head:has(.mcp-restart) .library__scope {
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.mcp-restart {
+  margin-left: auto;
+}
+
+.mcp-restart + .library__outcome {
+  flex-basis: 100%;
+  overflow-wrap: anywhere;
+}
+
+.mcp-restart + .library__outcome:empty {
+  display: none;
+}
+
+.mcp-fields,
+.mcp-url-label,
+.mcp-account,
+.mcp-account__actions,
+.mcp-account__status {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.mcp-fields {
+  align-items: flex-start;
+  gap: 0 20px;
+}
+
+.mcp-fields > :first-child {
+  flex: 1 1 200px;
+}
+
+.mcp-fields > .library__meta,
+.mcp-form .form__input {
+  min-width: 0;
+}
+
+.mcp-form .form__types {
+  flex-wrap: wrap;
+}
+
+.mcp-url-label {
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.mcp-url-label .form__label {
+  margin: 0;
+}
+
+.mcp-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0;
+  background: transparent;
+  border: none;
+  color: var(--kd-text-2);
+  font: inherit;
+  font-size: var(--kd-font-normal);
+  font-weight: 400;
+  line-height: 1.35;
+  cursor: pointer;
+}
+
+.mcp-link::after {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-top: 1px solid;
+  border-right: 1px solid;
+  transform: rotate(45deg);
+  margin-right: 2px;
+}
+
+.mcp-link:hover:not(:disabled) {
+  color: var(--kd-text);
+  text-decoration: underline;
+}
+
 .mcp-authentication {
+  margin-bottom: 16px;
+}
+
+.mcp-account {
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.mcp-account__main {
+  flex: 1 1 300px;
+  min-width: 0;
+}
+
+.mcp-account__status {
+  color: var(--kd-text);
+  font-weight: 500;
+  line-height: 20px;
+}
+
+.mcp-account__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--kd-ok);
+}
+
+.mcp-account__dot--warn {
+  background: var(--kd-warn);
+}
+
+.mcp-account__dot--off {
+  background: var(--kd-text-3);
+}
+
+.mcp-account__separator {
+  color: var(--kd-text-3);
+}
+
+.mcp-account__hint,
+.mcp-share .settings__hint {
+  color: var(--kd-text-3);
+  font-size: var(--kd-font-small);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.mcp-account__hint {
+  margin-top: 3px;
+}
+
+.mcp-account + .form__error,
+.mcp-form + .form__error {
+  margin-top: 8px;
+}
+
+.mcp-form .library__hint {
+  overflow-wrap: anywhere;
+}
+
+.mcp-share {
+  padding-top: 18px;
+  margin-top: 20px;
+  border-top: 1px solid var(--kd-seam);
+}
+
+.form__error + .mcp-share,
+.form__input + .mcp-share,
+.form__types + .mcp-share {
+  margin-top: 0;
+}
+
+.mcp-share .settings__toggle-text > :first-child {
+  color: var(--kd-text);
+  font-weight: 500;
+}
+
+.mcp-form ~ .library__actions {
+  margin-top: 20px;
+  padding-top: 16px;
   flex-wrap: wrap;
 }
 
