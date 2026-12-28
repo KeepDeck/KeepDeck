@@ -1,3 +1,4 @@
+import { paneAddress } from "../paneAddress";
 import { sameCommand } from "../lifecycleSnapshot";
 import { seatOf } from "../../domain/mail";
 import { matchesPlannedRole } from "../spawnSpecs/role";
@@ -104,12 +105,11 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
 
   const continuations = createContinuationPlans({ plugins, spawnContext, skillsAsk, mcpAccess, armCwd });
   function paneAt(workspace: string, pane: string) {
-    const ws = findWorkspace(deck.getSnapshot().workspaces, workspace);
-    const at = ws?.panes.find((candidate) => candidate.id === pane);
-    return ws && at ? { ws, pane: at } : null;
+    const at = paneAddress(deck.getSnapshot().workspaces, pane);
+    return at?.ws.id === workspace ? at : null;
   }
   /** The workspace that holds `paneId`, as the deck stands. */
-  const workspaceOf = (paneId: string) => deck.getSnapshot().workspaces.find((ws) => ws.panes.some((pane) => pane.id === paneId)) ?? null;
+  const workspaceOf = (paneId: string) => paneAddress(deck.getSnapshot().workspaces, paneId)?.ws ?? null;
 
   /** The facts a plan for `pane` is built from. */
   function factsOf(ws: Workspace, pane: Pane, cwd: string) {

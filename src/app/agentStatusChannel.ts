@@ -6,7 +6,8 @@ import { log } from "../ipc/log";
 import { onAgentStatus } from "../ipc/status";
 import type { AgentStatusTracker } from "./agentStatusTracker";
 import type { DeckWatch } from "./deckStore";
-import { reportingPane, type PaneAttribution } from "./paneAttribution";
+import type { PaneAttribution } from "./paneAttribution";
+import { paneAddress } from "./paneAddress";
 import type { PaneSessionState } from "./ptyManager";
 import { attributedEvent } from "./statusPayloadLabel";
 import { createVerifiedPaneReports } from "./verifiedPaneReports";
@@ -175,7 +176,7 @@ export function createAgentStatusChannel(
     syncProcesses();
   });
 
-  const paneOf = (paneId: string) => reportingPane(deck.getSnapshot().workspaces, paneId);
+  const paneOf = (paneId: string) => paneAddress(deck.getSnapshot().workspaces, paneId)?.pane;
 
   const reports = createVerifiedPaneReports(attribution, {
     label: "status report",
