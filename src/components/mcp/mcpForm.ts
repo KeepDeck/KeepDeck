@@ -40,7 +40,6 @@ export interface McpForm {
   /** One `Name: value` per line. */
   headers: string;
   oauth: string;
-  originalOauth: string;
   oauthUrl: string;
   authentication: "none" | "browser" | "token" | "headers";
   bearerToken: string;
@@ -56,7 +55,6 @@ export const EMPTY_MCP_FORM: McpForm = {
   url: "",
   headers: "",
   oauth: "",
-  originalOauth: "",
   oauthUrl: "",
   authentication: "none",
   bearerToken: "",
@@ -91,7 +89,6 @@ export function formOfDraft(draft: McpServerDraft): McpForm {
     ...form,
     url: body.url,
     oauth: body.oauth ?? "",
-    originalOauth: body.oauth ?? "",
     oauthUrl: body.oauth ? body.url : "",
     authentication: body.oauth ? "browser" : body.bearerToken ? "token" : Object.keys(body.headers).length ? "headers" : "none",
     headers: linesOf(body.headers, ": "),

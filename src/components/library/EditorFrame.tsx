@@ -22,7 +22,6 @@ interface EditorFrameProps {
   /** Backend text, not authored copy — selectable so it can be copied into
    * a bug report. */
   error: string | null;
-  submitLabel?: string;
   canSave: boolean;
   /** A write is in flight. Both buttons go quiet — a delete racing a save can
    * re-create the item the user just confirmed deleting, and the guard has to
@@ -30,8 +29,9 @@ interface EditorFrameProps {
   busy: boolean;
   onSubmit(): void;
   onDelete(): void;
-  /** Additional actions alongside the primary submit button. */
-  actions?: ReactNode;
+  /** Actions on the saved item, independent of the draft. */
+  headingActions?: ReactNode;
+  onDiscard?(): void;
   /** The library's own fields. */
   children: ReactNode;
 }
@@ -51,12 +51,12 @@ export function EditorFrame({
   dirty,
   vanished,
   error,
-  submitLabel,
   canSave,
   busy,
   onSubmit,
   onDelete,
-  actions,
+  headingActions,
+  onDiscard,
   children,
 }: EditorFrameProps) {
   return (
@@ -70,6 +70,7 @@ export function EditorFrame({
           )}
         </h3>
         <Chip size="inline" className="library__scope" label={scopeLabel} />
+        {!readOnly && headingActions}
       </div>
 
       {children}
@@ -87,15 +88,19 @@ export function EditorFrame({
               Delete
             </DestructiveButton>
           )}
-          {actions}
           <span className="library__actions-gap" />
+          {dirty && onDiscard && (
+            <button type="button" className="form__cancel" disabled={busy} onClick={onDiscard}>
+              Discard changes
+            </button>
+          )}
           <button
             type="button"
             className="form__create"
             onClick={onSubmit}
             disabled={!canSave || busy}
           >
-            {submitLabel ?? (creating ? "Create" : "Save")}
+            {creating ? "Create" : "Save"}
           </button>
         </div>
       )}

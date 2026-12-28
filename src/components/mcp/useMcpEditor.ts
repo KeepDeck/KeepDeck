@@ -11,6 +11,7 @@
  */
 import { useMemo } from "react";
 import { useBundledMcp } from "../../app/mcp/useBundledMcp";
+import { useMcpRestart } from "../../app/mcp/useMcpRestart";
 import { useMcpLibrary } from "../../app/useMcpLibrary";
 import type { McpScope, McpServerDraft } from "../../domain/mcp";
 import { useLibraryEditor, type LibraryConfirm } from "../library/useLibraryEditor";
@@ -19,6 +20,7 @@ import { EMPTY_MCP_FORM, draftOfForm, formOfDraft, formOfRow, type McpForm } fro
 import { mcpFormVerdicts } from "./mcpFormVerdicts";
 import { buildMcpGroups, type GroupWorkspace, type McpNavGroup } from "./mcpGroups";
 import { mcpRowAt, sameMcpEditorScope, type McpEditorScope, type McpRow } from "./mcpRows";
+import { useLoginRequest } from "./useBrowserLogin";
 
 export type McpConfirm = LibraryConfirm<McpScope>;
 
@@ -48,6 +50,7 @@ export function useMcpEditor({ activeWs, onClose, canClose }: McpEditorDeps) {
     [servers, bundled],
   );
 
+  const loginRequest = useLoginRequest();
   const editor = useLibraryEditor<
     McpEditorScope,
     McpScope,
@@ -61,13 +64,14 @@ export function useMcpEditor({ activeWs, onClose, canClose }: McpEditorDeps) {
     formOf: formOfRow,
     draftOf: draftOfForm,
     sameForm: sameFields,
+    pendingEdits: loginRequest.selection !== null,
     afterSave: (form) => formOfDraft(draftOfForm(form)),
     rowAt: mcpRowAt,
     // The bundled tier is read-only: its rows open the view panel.
     writeScopeOf: (row) => (row.scope.kind === "bundled" ? null : row.scope),
     viewRowAt: (all, name) => mcpRowAt(all, { kind: "bundled" }, name),
     sameRef: (a, b) => a.name === b.name && sameMcpEditorScope(a.scope, b.scope),
-    verdicts: mcpFormVerdicts,
+    verdicts: (world) => mcpFormVerdicts(world, loginRequest),
     onClose,
     canClose,
   });
@@ -86,6 +90,11 @@ export function useMcpEditor({ activeWs, onClose, canClose }: McpEditorDeps) {
     [servers, bundled, activeIdentity],
   );
 
+  const restart = useMcpRestart(
+    editor.selection?.mode === "edit" ? editor.selection : null,
+    servers,
+    { listTrusted: editor.listTrusted && !editor.busy, vanished: editor.verdicts.vanished },
+  );
   const { rows: _rows, ...machine } = editor;
-  return { ...machine, servers, groups };
+  return { ...machine, servers, groups, loginRequest, restart };
 }

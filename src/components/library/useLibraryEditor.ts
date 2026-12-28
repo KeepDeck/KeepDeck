@@ -84,6 +84,8 @@ export interface LibraryEditorConfig<
   /** Drop transient inputs that were deliberately excluded from the saved draft. */
   afterSave?(form: Form): Form;
   sameForm?(current: Form, saved: Form): boolean;
+  /** Edits that must be resolved before they can become part of the stored draft. */
+  pendingEdits?: boolean;
   /** The listed row at (scope, name). */
   rowAt(rows: Row[] | null, scope: WriteScope, name: string): Row | undefined;
   /** The scope a row can be written back to — `null` for a row of the
@@ -132,7 +134,7 @@ export function useLibraryEditor<
   const [edited, setForm] = useState<Form>(emptyForm);
   const [changed, setDirty] = useState(false);
   const [baseline, setBaseline] = useState<Form>(emptyForm);
-  const dirty = changed && !config.sameForm?.(edited, baseline);
+  const dirty = !!config.pendingEdits || (changed && !config.sameForm?.(edited, baseline));
   /** Whether the user has typed in the Name field — see `shownNameProblem`. */
   const [nameTouched, setNameTouched] = useState(false);
   /** The synchronous re-entry guards. A rename is not idempotent, and a
@@ -421,6 +423,8 @@ export function useLibraryEditor<
     // What the editor is showing, and what may be done to it.
     selection,
     form,
+    /** A successful save advances this even if newer input is still on screen. */
+    baseline,
     /** The read-only row on show, live from the list; null otherwise. */
     viewRow,
     dirty,
@@ -433,6 +437,12 @@ export function useLibraryEditor<
     selectionFor,
     isActive,
     navigate,
+    // Explicit discard reloads the selection, including its editor-local
+    // state, through the same transition as confirmed navigation.
+    discardChanges() {
+      if (!selection || selection.mode === "view" || saving.held || deletingLatch.held) return;
+      apply(selection);
+    },
     submit,
     /** A field changed in the editor. A value equal to what the field holds
      * (a focus/blur cycle, a paste of the same text) changes nothing — and

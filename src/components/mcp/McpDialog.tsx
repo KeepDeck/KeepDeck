@@ -60,6 +60,7 @@ export function McpDialog({ activeWs, onClose, canClose = true }: McpDialogProps
             key={editor.selectionEpoch}
             workspace={selection.mode !== "view" && selection.scope.kind === "workspace" ? selection.scope.wsId : null}
             canSignIn={verdicts.canSignIn}
+            loginRequest={editor.loginRequest}
             creating={editor.creating}
             savedName={selection.mode === "create" ? null : selection.name}
             scopeLabel={labelForMcpScope(
@@ -71,6 +72,7 @@ export function McpDialog({ activeWs, onClose, canClose = true }: McpDialogProps
             readOnlyHint={bundledHint(editor.viewRow)}
             repairing={verdicts.repairReason}
             form={form}
+            baseline={editor.baseline}
             dirty={editor.dirty}
             validation={{
               nameProblem: verdicts.shownNameProblem,
@@ -85,15 +87,8 @@ export function McpDialog({ activeWs, onClose, canClose = true }: McpDialogProps
             onSubmit={() => void editor.submit()}
             busy={busy}
             onDelete={editor.requestDelete}
-            actions={
-              selection.mode === "edit" && (
-                <McpRestart
-                  key={JSON.stringify([selection.scope, selection.name])}
-                  scope={selection.scope}
-                  name={selection.name}
-                />
-              )
-            }
+            onDiscard={editor.discardChanges}
+            headingActions={editor.restart && <McpRestart {...editor.restart} />}
           />
         )
       }

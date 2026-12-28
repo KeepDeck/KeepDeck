@@ -18,6 +18,7 @@ import {
 import type { EditorWorld } from "../library/useLibraryEditor";
 import { draftOfForm, keyValueLinesProblem, type McpForm } from "./mcpForm";
 import { mcpRowAt, type McpRow } from "./mcpRows";
+import type { LoginRequest } from "./useBrowserLogin";
 
 /** Which server the editor shows: an edit or a create names a LIBRARY scope;
  * the view mode is a bundled row and names none. */
@@ -37,7 +38,10 @@ export interface McpFormVerdicts extends Omit<LibraryVerdicts, "retitled"> {
   canSave: boolean;
 }
 
-export function mcpFormVerdicts(world: EditorWorld<McpScope, McpRow, McpForm>): McpFormVerdicts {
+export function mcpFormVerdicts(
+  world: EditorWorld<McpScope, McpRow, McpForm>,
+  login?: Pick<LoginRequest, "pending" | "review" | "selection">,
+): McpFormVerdicts {
   const { retitled, ...shared } = libraryVerdicts({
     ...world,
     rowAt: mcpRowAt,
@@ -72,6 +76,9 @@ export function mcpFormVerdicts(world: EditorWorld<McpScope, McpRow, McpForm>): 
     badLine === null;
 
   const canSignIn = valid && body.transport === "http" && form.authentication === "browser";
-  const canSave = valid && world.dirty && (!canSignIn || (body.transport === "http" && !!body.oauth));
+  // A permission selection only becomes durable through a completed browser login.
+  const canSave = valid && world.dirty && (!canSignIn || (
+    body.transport === "http" && !!body.oauth && !login?.pending && !login?.review && !login?.selection
+  ));
   return Object.freeze({ ...shared, bodyProblem, badLine, repairReason, canSignIn, canSave });
 }

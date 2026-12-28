@@ -25,6 +25,7 @@ import {
   sameMcpScope,
   type McpScope,
   type McpServerDraft,
+  type McpServerRef,
   type McpServerVerdict,
 } from "../domain/mcp";
 import type { WriteSource } from "../domain/lifecycle";
@@ -70,6 +71,12 @@ export interface McpLibraryRow {
   login?: McpAccountState;
 }
 
+/** Only successful changes of identity invalidate a server's ongoing actions. */
+interface IdentityChange {
+  removed?: McpServerRef;
+  added?: McpServerRef;
+}
+
 export interface McpLibrary extends McpServerSource {
   /** The stored servers — one scope's, or every scope's when none is named.
    * THROWS on a backend failure: an empty library and one that could not be
@@ -92,8 +99,9 @@ export interface McpLibrary extends McpServerSource {
    * calls a missing file a success, which would answer "done" to a caller
    * that named the wrong server. */
   remove(scope: McpScope, name: string, writer: WriteSource | null): Promise<void>;
-  /** Be told when the library changed, whoever changed it. */
-  subscribe(listener: () => void): () => void;
+  /** Refresh on every write. Successful creates, removals and renames also
+   * name the entries whose previous identity no longer applies. */
+  subscribe(listener: (change?: IdentityChange) => void): () => void;
 }
 
 /** How a scope reads inside a refusal. Without the workspace id: no surface
@@ -102,7 +110,7 @@ const describeScope = (scope: McpScope): string =>
   scope.kind === "global" ? "the global library" : "this workspace's library";
 
 export function createMcpLibrary(ports: McpLibraryPorts): McpLibrary {
-  const notifier = createLibraryNotifier();
+  const notifier = createLibraryNotifier<[change?: IdentityChange]>();
 
   /** THE scope filter — asked by every read, answered once here. */
   async function rows(scope?: McpScope): Promise<LibraryMcpServer[]> {
@@ -133,12 +141,14 @@ export function createMcpLibrary(ports: McpLibraryPorts): McpLibrary {
   /** Every mutation goes through here, so "a write changed the library" is
    * said once — and said for a FAILED write too: once a call has reached the
    * storage the library may have changed whatever it answers. */
-  async function writeThenNotify(write: () => Promise<void>): Promise<void> {
+  async function writeThenNotify(write: () => Promise<void>, change?: IdentityChange): Promise<void> {
     try {
       await write();
-    } finally {
+    } catch (error) {
       notifier.notify();
+      throw error;
     }
+    notifier.notify(change);
   }
 
   /** One home for the two rules a NAME must pass to be authored: the grammar
@@ -201,7 +211,9 @@ export function createMcpLibrary(ports: McpLibraryPorts): McpLibrary {
     create: async (scope, draft, writer) => {
       requireAuthorable(draft.name);
       const content = authoredFile(draft);
-      await writeThenNotify(() => ports.storage.save(scope, draft.name, content, true, writer));
+      await writeThenNotify(() => ports.storage.save(scope, draft.name, content, true, writer), {
+        added: { scope, name: draft.name },
+      });
     },
 
     update: async (scope, draft, writer) => {
@@ -215,12 +227,14 @@ export function createMcpLibrary(ports: McpLibraryPorts): McpLibrary {
       const scoped = await library(scope);
       scoped.existing(from);
       scoped.requireFree(to);
-      await writeThenNotify(() => ports.storage.rename(scope, from, to, writer));
+      await writeThenNotify(() => ports.storage.rename(scope, from, to, writer), {
+        removed: { scope, name: from }, added: { scope, name: to },
+      });
     },
 
     remove: async (scope, name, writer) => {
       (await library(scope)).existing(name);
-      await writeThenNotify(() => ports.storage.remove(scope, name, writer));
+      await writeThenNotify(() => ports.storage.remove(scope, name, writer), { removed: { scope, name } });
     },
 
     subscribe: notifier.subscribe,
