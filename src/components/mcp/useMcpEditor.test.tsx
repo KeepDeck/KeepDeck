@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { present } from "@keepdeck/plugin-api/testing";
-import { createMcpLibrary, type McpLibrary, type LibraryMcpServer, type McpStorage } from "../../app/mcpLibrary";
+import { createMcpLibrary, type McpLibrary, type LibraryMcpServer, type McpStorage } from "../../app/testing";
 import { composeMcpServerFile, type McpScope, type McpServerDraft } from "../../domain/mcp";
 import { useMcpEditor } from "./useMcpEditor";
 

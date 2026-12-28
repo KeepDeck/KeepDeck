@@ -23,6 +23,7 @@ export { createAgentStatusTracker, type AgentStatusTracker } from "./agentStatus
 export { createDeckStore, type DeckStore } from "./deckStore";
 export { createPluginViews, type PluginViews } from "./pluginViews";
 export { createLimitsFeed } from "./limitsFeed";
+export { createMcpLibrary, type McpLibrary, type LibraryMcpServer, type McpStorage } from "./mcpLibrary";
 export { createUsageFeed } from "./usageFeed";
 export { createPaneUsage, type PaneUsageStore } from "./paneUsage";
 export { createFileOpenManager, type FileOpenManager } from "./fileOpenManager";
