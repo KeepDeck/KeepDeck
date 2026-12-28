@@ -687,6 +687,32 @@ describe("McpDialog", () => {
     expect(lib.save.mock.calls[0]?.[1].body).toMatchObject({ oauth: "original-id", shareConnection: true });
   });
 
+  it("warns about a broader request if the account expires before additional access is confirmed", async () => {
+    lib.servers = [landed({ kind: "global" }, { name: "remote", body: {
+      transport: "http", url: "https://example.test", headers: {}, oauth: "original-id",
+    } })];
+    const account = { kind: "account" as const, id: "original-id", granted: ["read"], extra: ["write"], expired: false };
+    const required = ["read", "write"];
+    const available = [...required, "delete"];
+    mcp.login.status.mockResolvedValue(account);
+    mcp.login.run.mockResolvedValueOnce({ kind: "review", available, required, requested: required })
+      .mockResolvedValueOnce({ kind: "review", available, required: [], requested: available })
+      .mockResolvedValueOnce({ kind: "cancelled" });
+    render();
+    await act(async () => present(row("remote"), "server").click());
+    await click("Review access");
+    mcp.login.status.mockResolvedValue({ ...account, expired: true, extra: [] });
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    await click("Continue in browser");
+    expect(mcp.login.run.mock.lastCall?.[0]).toMatchObject({ selection: null, confirmed: required });
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain("Request all 3 permissions?");
+    await click("Limit access");
+    act(() => present(document.querySelector<HTMLButtonElement>('[aria-label="Add read"]'), "add").click());
+    await click("Done");
+    await click("Sign in again…");
+    expect(mcp.login.run.mock.lastCall?.[0]).toMatchObject({ selection: ["read"], confirmed: null });
+  });
+
   it.each(["pending", "review"])("blocks keyboard save while additional access is in %s", async (phase) => {
     lib.servers = [landed({ kind: "global" }, { name: "remote", body: {
       transport: "http", url: "https://example.test", headers: {}, oauth: "original-id",

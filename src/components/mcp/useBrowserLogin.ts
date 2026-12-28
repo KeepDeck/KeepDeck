@@ -5,8 +5,9 @@ import type { McpLoginResult } from "../../ipc/generated/mcp/McpLoginResult";
 import type { McpForm } from "./mcpForm";
 
 export type Review = Extract<McpLoginResult, { kind: "review" }>;
-// A focus refresh can change the account while this request is still open.
-type ActiveReview = Review & { additional: boolean };
+// A focus refresh can change the account, and a later review can ask for
+// different permissions. Only cancellation needs the original intent.
+type ActiveReview = Review & { startedAsExtension: boolean; additional: boolean };
 type Account = Extract<McpLoginResult, { kind: "account" }>;
 const problems = {
   expired: "Sign in again to restore access.",
@@ -95,7 +96,7 @@ export function useBrowserLogin(form: McpForm, workspace: string | null, savedNa
   const endReview = () => {
     // Extra permissions belong to this request. A pre-login choice survives
     // cancellation so the next attempt can use the same permissions.
-    if (review?.additional) {
+    if (review?.startedAsExtension) {
       select(null);
       setCatalog(null);
     }
@@ -128,7 +129,15 @@ export function useBrowserLogin(form: McpForm, workspace: string | null, savedNa
       }
       if (result.kind === "review") {
         setCatalog(result);
-        if (!inspect) setReview({ ...result, additional: review?.additional ?? (intent === "extend") });
+        if (!inspect) {
+          setReview({
+            ...result,
+            startedAsExtension: review?.startedAsExtension ?? (intent === "extend"),
+            // Consent includes the granted and extra scopes in the required
+            // set for extensions. An all-scopes prompt has no minimum.
+            additional: result.required.length > 0,
+          });
+        }
       } else if (result.kind === "account") {
         if (staged.current) void login.discard(staged.current).catch(() => undefined);
         staged.current = result.id;
@@ -156,7 +165,11 @@ export function useBrowserLogin(form: McpForm, workspace: string | null, savedNa
   const signedIn = Boolean(id && !account?.expired);
   return {
     enabled, pending, signingOut, signOut, undoSignOut, account: id && account?.id === id ? account : null, error,
-    cancel, run, review, catalog, selection, select, signedIn, viewingGrants: signedIn && !review,
+    cancel, run, review, catalog, selection, signedIn, viewingGrants: signedIn && !review,
+    select(scopes: string[] | null) {
+      select(scopes);
+      if (!review?.additional) setReview(null);
+    },
     inspect: () => { if (!catalog && (!id || account?.expired)) void run("inspect"); },
   };
 }

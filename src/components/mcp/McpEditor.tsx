@@ -160,10 +160,7 @@ export function McpEditor({
           {!grants && (
             <button type="button" className="form__create" disabled={busy || login.pending || invalid}
               onClick={() => {
-                if (panel.kind === "permissions") {
-                  login.select(panel.selected);
-                  if (!login.review?.additional) login.cancel();
-                }
+                if (panel.kind === "permissions") login.select(panel.selected);
                 setPanel(null);
               }}>Done</button>
           )}
