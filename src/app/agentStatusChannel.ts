@@ -270,15 +270,18 @@ export function createAgentStatusChannel(
   // "Started" through every turn it ever ran.
   let terminalsByPane = new Map<string, SessionId>();
   function syncProcesses(rebound?: string): void {
-    const live = new Map<string, SessionId>();
+    const occupied = new Map<string, SessionId>();
     // Metadata can exist before a published activity. Sweep the pane roster,
     // not the activity snapshot, or a restarted pane inherits the old mode.
     for (const workspace of deck.getSnapshot().workspaces) {
       for (const { id, agentType } of workspace.panes) {
         const { kind, session } = sessions.state(id);
         const previous = terminalsByPane.get(id);
-        if (kind === "live" && session != null) live.set(id, session);
-        if (kind === "exited" || kind === "failed" || (previous !== undefined && previous !== live.get(id))) {
+        // A fast exit can be the first time we learn the terminal id.
+        if ((kind === "live" || kind === "exited") && session != null) occupied.set(id, session);
+        const released = previous !== undefined && previous !== occupied.get(id);
+        if (released) attribution.releaseTerminal(id, previous);
+        if (kind === "exited" || kind === "failed" || released) {
           tracker.clear(id);
         }
         if (kind === "live" && declaring.has(agentType)) {
@@ -291,7 +294,7 @@ export function createAgentStatusChannel(
         }
       }
     }
-    terminalsByPane = live;
+    terminalsByPane = occupied;
   }
   const unsubscribeSessions = sessions.subscribe(() => syncProcesses());
   const unsubscribeBegun = sessions.onSessionBegan?.(syncProcesses);

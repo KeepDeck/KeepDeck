@@ -3,6 +3,7 @@ import { isJsonRecord, type AgentStatus } from "@keepdeck/plugin-api";
 import { onAgentStatus } from "../ipc/status";
 import type { BridgeReport } from "../ipc/bridgeReport";
 import { createAgentStatusChannel } from "./agentStatusChannel";
+import type { HookReplies } from "./mail/hookReply";
 import { createAgentStatusTracker } from "./agentStatusTracker";
 import { createPaneAttribution } from "./paneAttribution";
 import { createDeckStore } from "./deckStore";
@@ -94,7 +95,10 @@ describe("a failure belongs to one launch and conversation", () => {
     });
     let sync!: () => void;
     let session = 7;
-    let kind: "live" | "starting" | "exited" = "live";
+    let kind: "live" | "starting" | "exited" | "none" = "live";
+    const answer = vi.fn<HookReplies["answer"]>();
+    const available = vi.fn(() => true);
+    const liveTerminal = () => kind === "live" ? session : undefined;
     const deck = createDeckStore();
     createDeckActions(deck).createWorkspace(seatOnRoot({
       id: "ws-1", instance: createWorkspaceInstance(), name: "ws", cwd: "/repo", worktreeBaseDir: null,
@@ -107,20 +111,69 @@ describe("a failure belongs to one launch and conversation", () => {
         ? { kind: "turn-start", at }
         : { kind: "turn-failed", at, error: "APIError", httpStatus: 429 },
     };
+    const attribution = createPaneAttribution({
+      workspaces: () => deck.getSnapshot().workspaces, reports: available, liveTerminal, swapSources: () => [],
+    });
     createAgentStatusChannel(deck,
       { list: () => [{ entry: { id: "test", status: reports } }], subscribe: () => () => {} }, tracker,
-      { state: () => ({ kind, session }), canReport: () => true, subscribe(fn) { sync = fn; return () => {}; } },
-      createPaneAttribution({ workspaces: () => deck.getSnapshot().workspaces, reports: () => true, swapSources: () => [] }),
-      { subscribe: () => () => {} });
+      {
+        state: () => ({ kind, session: kind === "exited" ? session : liveTerminal() }),
+        canReport: available,
+        subscribe(fn) { sync = fn; return () => {}; },
+      },
+      attribution, { subscribe: () => () => {} }, answer);
     return {
-      move(next: typeof kind, id: number) { kind = next; session = id; sync(); },
+      answer, available, attribution,
+      move(next: typeof kind, id = session) { kind = next; session = id; sync(); },
       activity: () => tracker.getSnapshot().panes.get("p"),
-      start: () => hear({ paneId: "p", terminalId: session, payload: { agent: "test", event: "start" } }),
+      start: (terminalId = session) => hear({ paneId: "p", terminalId, payload: { agent: "test", event: "start" } }),
       fail: (terminalId?: number, source = "same") => hear({
         paneId: "p", terminalId, payload: { agent: "test", kind: "store.record", record: {}, session: source },
       }),
     };
   }
+
+  it("refuses a delayed prompt before handover while the next spawn has no id", () => {
+    const h = launch();
+    h.attribution.retire("p");
+    h.move("exited");
+    h.move("none");
+    h.move("starting");
+    h.start(7);
+    expect(h.activity()).toBeUndefined();
+    expect(h.answer).not.toHaveBeenCalled();
+
+    h.start(8);
+    expect(h.answer).toHaveBeenCalledOnce();
+    expect(h.activity()?.state).toBe("working");
+    h.move("live", 8);
+    expect(h.activity()?.state).toBe("working");
+  });
+
+  it("recognizes even a terminal that exited before its spawn answered", () => {
+    const h = launch();
+    h.move("starting");
+    h.move("exited", 8);
+    h.move("none");
+    h.move("starting");
+    h.start(7);
+    h.start(8);
+    expect(h.answer).not.toHaveBeenCalled();
+    h.start(9);
+    expect(h.answer).toHaveBeenCalledOnce();
+  });
+
+  it("rechecks reporting rights when a hook reply arrives before the process exits", async () => {
+    const h = launch();
+    let finish!: () => void;
+    const pending = new Promise<undefined>((resolve) => { finish = () => resolve(undefined); });
+    h.answer.mockReturnValueOnce(pending);
+    h.start();
+    h.available.mockReturnValue(false);
+    finish();
+    await pending;
+    expect(h.activity()?.state).toBe("started");
+  });
 
   it("drops a prior terminal's result on replacement, during startup, after exit and on redelivery", () => {
     const h = launch();

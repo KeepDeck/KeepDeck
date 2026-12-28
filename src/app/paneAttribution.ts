@@ -59,6 +59,9 @@ export interface PaneAttribution {
    * a retirement. A pin that moves is announced by its binding, which every
    * reader of this already follows. */
   subscribeCompanions(listener: (paneId: string) => void): () => void;
+  /** A terminal has left the pane's slot. Even during the next spawn,
+   * reports admitted for that terminal can no longer speak for the pane. */
+  releaseTerminal(paneId: string, terminalId: number): void;
   /** The pane's process is retiring — the next fresh session it reports is
    * legitimately its own again. */
   retire(paneId: string): void;
@@ -146,9 +149,18 @@ export function createPaneAttribution(
     }
   };
 
+  // Table::reserve gives successive launches increasing ids. Keep one
+  // boundary per pane, including across retire and the gap before the
+  // next spawn answers. A final usage report can still arrive on exit,
+  // while the same terminal occupies the slot.
+  const releasedThrough = new Map<string, number>();
   function reports(pane: string, terminal?: number) {
+    if (!deps.reports(pane)) return false;
+    if (terminal === undefined) return true;
+    const released = releasedThrough.get(pane);
+    if (released !== undefined && terminal <= released) return false;
     const current = deps.liveTerminal?.(pane);
-    return deps.reports(pane) && (terminal === undefined || current === undefined || current === terminal);
+    return current === undefined || current === terminal;
   }
 
   return {
@@ -235,11 +247,17 @@ export function createPaneAttribution(
       companionListeners.add(listener);
       return () => companionListeners.delete(listener);
     },
+    releaseTerminal(paneId, terminalId) {
+      releasedThrough.set(paneId, Math.max(terminalId, releasedThrough.get(paneId) ?? terminalId));
+    },
     retire(paneId) {
       bound.delete(paneId);
       if (companions.delete(paneId)) companionChanged(paneId);
     },
     forget(live) {
+      for (const paneId of releasedThrough.keys()) {
+        if (!live.has(paneId)) releasedThrough.delete(paneId);
+      }
       for (const paneId of [...bound.keys()]) {
         if (!live.has(paneId)) bound.delete(paneId);
       }
