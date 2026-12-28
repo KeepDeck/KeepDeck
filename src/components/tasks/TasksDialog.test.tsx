@@ -18,7 +18,7 @@ import type { Match } from "../../ipc/generated/tasks/Match";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtualGeometry.test-support";
 import { TasksDialog } from "./TasksDialog";
-import { TASK_REFS, TASK_TEXT_PARTS } from "./TaskText";
+import { TASK_REFS } from "./TaskText";
 import { LAST_LIFE, heldAt, publishedFacts, shownAt } from "../../presentation/tasks/published.test-support";
 import { addLabel, removeBlocker, removeLabel } from "../../presentation/tasks/changes";
 import { NO_QUERY } from "../../presentation/tasks/queryView";
@@ -2487,26 +2487,20 @@ describe("TasksDialog", () => {
     };
   }
 
-  it("draws a brief and a comment as Markdown: raw HTML as text, only a web link opens, an image is a link and is not fetched", async () => {
+  it("uses the message image policy for Markdown in briefs and comments", async () => {
     const { brief, comment } = await shownSaying(
-      "## Done when\n\n- `pnpm test` passes\n\none line\nanother",
-      [
-        "<b>loud</b> [run](javascript:alert(1)) [docs](https://a.dev/docs)",
-        "![the plan](https://a.dev/plan.png)",
-        "![](https://a.dev/bare.png)",
-        "[![build](https://a.dev/badge.svg)](https://a.dev/ci)",
-      ].join("\n\n"),
+      "## Done when\n\n- `pnpm test` passes\n\none line\nanother\n\n![plan](https://a.dev/plan.png)",
+      "[![build](https://a.dev/badge.svg)](https://a.dev/ci)",
     );
     expect(brief.querySelector("h2")?.textContent).toBe("Done when");
     expect(brief.querySelector("li code")?.textContent).toBe("pnpm test");
     expect(brief.querySelector("p")?.textContent).toBe("one line\nanother");
 
-    expect(comment.querySelector("b, img")).toBeNull();
-    expect(comment.textContent).toContain("<b>loud</b>");
-    const links = [...comment.querySelectorAll("a")];
-    expect(links.map((link) => link.textContent)).toEqual(["run", "docs", "the plan", "https://a.dev/bare.png", "build"]);
-    for (const link of links) act(() => link.click());
-    expect(onOpenUrl.mock.calls).toEqual([["https://a.dev/docs"], ["https://a.dev/plan.png"], ["https://a.dev/bare.png"], ["https://a.dev/ci"]]);
+    for (const message of [brief, comment]) {
+      expect(message.querySelector("img")).toBeNull();
+      act(() => present(message.querySelector("a"), "the image link").click());
+    }
+    expect(onOpenUrl.mock.calls).toEqual([["https://a.dev/plan.png"], ["https://a.dev/ci"]]);
   });
 
   it("keeps what is changed most apart from the other properties, and an epic's tasks between them", async () => {
@@ -2649,9 +2643,9 @@ describe("TasksDialog", () => {
   });
 
   it("does not draw the texts in view again as a comment is typed", async () => {
-    const drawn = vi.spyOn(TASK_TEXT_PARTS, "img");
+    const drawn = vi.spyOn(TASK_REFS, "keysIn");
     onTestFinished(() => drawn.mockRestore());
-    await shownSaying("![brief](https://a.dev/1.png)", "![comment](https://a.dev/2.png)");
+    await shownSaying("The brief", "A comment");
     const before = drawn.mock.calls.length;
     expect(before).toBeGreaterThan(0);
     typeInto(present(document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Comment"]'), "the comment field"), "On it");

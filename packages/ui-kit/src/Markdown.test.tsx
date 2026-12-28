@@ -63,6 +63,26 @@ describe("Markdown", () => {
     expect(onOpenUrl).toHaveBeenCalledWith("https://a.dev/plan.png");
   });
 
+  it("opens message images only on request and keeps a linked badge inside its one outer link", () => {
+    render([
+      "![plan](https://a.dev/plan.png) ![](https://a.dev/bare.png)",
+      "[**![build](https://a.dev/badge.svg)**](https://a.dev/ci)",
+      "![local](file:///private.txt)",
+      '<img src="https://a.dev/tracker.png">',
+    ].join("\n\n"), { mode: "message" });
+    expect(host.querySelector("img, a a")).toBeNull();
+    expect(host.textContent).toContain('<img src="https://a.dev/tracker.png">');
+    expect(onOpenUrl).not.toHaveBeenCalled();
+    const links = [...host.querySelectorAll("a")];
+    expect(links.map((link) => link.textContent)).toEqual(["plan", "https://a.dev/bare.png", "build", "local"]);
+    expect(click(links[0]).defaultPrevented).toBe(true);
+    expect(click(links[3]).defaultPrevented).toBe(true);
+    const middle = new MouseEvent("auxclick", { bubbles: true, cancelable: true, button: 1 });
+    act(() => void present(links[2].querySelector("strong"), "the badge").dispatchEvent(middle));
+    expect(middle.defaultPrevented).toBe(true);
+    expect(onOpenUrl.mock.calls).toEqual([["https://a.dev/plan.png"], ["https://a.dev/ci"]]);
+  });
+
   it("draws a reference by the surface's own component, in prose and not in code or a link", () => {
     const refs = {
       keysIn: (text: string) => [...text.matchAll(/#\d+/g)].map((found) => ({ key: found[0], from: found.index, to: found.index + found[0].length })),
