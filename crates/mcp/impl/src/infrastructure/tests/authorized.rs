@@ -71,30 +71,37 @@ async fn an_unchallenged_401_during_initialize_expires_the_grant_without_logging
 async fn tool_calls_report_scope_and_session_failures_without_replay() {
     let server = Server::new().await;
     let (_home, pool, _lease, access) = attached(&server);
-    let call = || {
+    let call = |name: &str| {
         pool.request(
             "a",
             "memory",
             "tools/call",
-            json!({"name":"write","arguments":{}}),
+            json!({"name":name,"arguments":{}}),
         )
     };
     let caller = async {
-        assert_eq!(call().await, Err(Failure::Call));
+        assert_eq!(call("write").await, Err(Failure::Call));
         assert_eq!(access.additional_scopes(), ["write", "list"]);
         assert!(!access.closed().is_cancelled());
-        assert_eq!(call().await, Err(Failure::Call));
+        assert!(matches!(
+            call("expired").await,
+            Err(Failure::Call | Failure::Lost)
+        ));
         assert!(!access.closed().is_cancelled());
-        assert!(call().await.is_err());
+        assert!(call("fresh").await.is_ok());
+        assert!(call("revoked").await.is_err());
         assert!(access.closed().is_cancelled());
     };
     let provider = async {
-        for (method, status) in [
-            ("initialize", "200 OK\r\nMcp-Session-Id: session"),
-            ("notifications/initialized", "202 Accepted"),
-            ("tools/call", "403 Forbidden\r\nWWW-Authenticate: Bearer error=\"insufficient_scope\", scope=\"write list\""),
-            ("tools/call", "404 Not Found"),
-            ("tools/call", "401 Unauthorized\r\nWWW-Authenticate: Bearer error=\"invalid_token\""),
+        for (method, tool, status) in [
+            ("initialize", None, "200 OK\r\nMcp-Session-Id: session"),
+            ("notifications/initialized", None, "202 Accepted"),
+            ("tools/call", Some("write"), "403 Forbidden\r\nWWW-Authenticate: Bearer error=\"insufficient_scope\", scope=\"write list\""),
+            ("tools/call", Some("expired"), "404 Not Found"),
+            ("initialize", None, "200 OK\r\nMcp-Session-Id: replacement"),
+            ("notifications/initialized", None, "202 Accepted"),
+            ("tools/call", Some("fresh"), "200 OK"),
+            ("tools/call", Some("revoked"), "401 Unauthorized\r\nWWW-Authenticate: Bearer error=\"invalid_token\""),
         ] {
             let mut request = server.request().await;
             if request.route == "GET /mcp" {
@@ -109,10 +116,13 @@ async fn tool_calls_report_scope_and_session_failures_without_replay() {
             );
             let message: Value = serde_json::from_slice(&request.body).unwrap();
             assert_eq!(message["method"], method);
+            assert_eq!(message["params"]["name"].as_str(), tool);
             let body = if method == "initialize" {
                 json!({"jsonrpc":"2.0","id":message["id"],
                     "result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},
                     "serverInfo":{"name":"fixture","version":"1"}}})
+            } else if tool == Some("fresh") {
+                json!({"jsonrpc":"2.0","id":message["id"],"result":{"content":[]}})
             } else {
                 Value::Null
             };

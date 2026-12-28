@@ -19,6 +19,7 @@ use rmcp::{
 };
 use std::collections::HashMap;
 use std::sync::Arc;
+use tokio_util::sync::CancellationToken;
 
 type Headers = HashMap<HeaderName, HeaderValue>;
 type Stream = BoxStream<'static, Result<sse_stream::Sse, SseError>>;
@@ -29,6 +30,7 @@ pub(super) struct Authorized {
     client: Client,
     url: Url,
     access: Access,
+    pub(super) expired: CancellationToken,
 }
 
 impl Authorized {
@@ -53,6 +55,7 @@ impl Authorized {
         Ok(Self {
             client,
             url,
+            expired: access.closed().child_token(),
             access,
         })
     }
@@ -85,9 +88,13 @@ impl Authorized {
             Error::InsufficientScope(error) => {
                 self.forbidden(&error.www_authenticate_header, token)
             }
-            Error::ServerDoesNotSupportSse
-            | Error::SessionExpired
-            | Error::ResponseBodyTooLarge { .. } => error,
+            Error::SessionExpired => {
+                // Retire only this session. The next caller opens a new
+                // client using the same grant, without replaying this POST.
+                self.expired.cancel();
+                error
+            }
+            Error::ServerDoesNotSupportSse | Error::ResponseBodyTooLarge { .. } => error,
             Error::HttpStatus(status) => Error::HttpStatus(
                 rmcp::transport::streamable_http_client::HttpStatusError::new(status.status, None),
             ),
@@ -190,6 +197,9 @@ impl StreamableHttpClient for Authorized {
         _: Option<String>,
         headers: Headers,
     ) -> Result<(), HttpError> {
+        if self.expired.is_cancelled() {
+            return Ok(());
+        }
         // rmcp's DELETE discards the challenge. Keep it until the grant
         // has seen the requested scopes, as for POST and GET.
         let token = self.token().await?;

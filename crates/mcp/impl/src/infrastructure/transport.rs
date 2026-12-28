@@ -488,8 +488,9 @@ async fn connect(
                 let access = accounts
                     .access(recipe.workspace.as_deref(), &recipe.name, url, id, headers)
                     .map_err(|_| Failure::HttpInitialize)?;
-                let closed = access.closed().child_token();
                 let client = authorized::Authorized::new(url, access)?;
+                // A normal client shutdown still sends DELETE for a live session.
+                let closed = client.expired.child_token();
                 let transport = StreamableHttpClientTransport::with_client(
                     client,
                     config.reinit_on_expired_session(false),
