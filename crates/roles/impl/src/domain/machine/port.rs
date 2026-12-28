@@ -8,13 +8,27 @@
 
 use crate::domain::file::RoleFile;
 
+/// Only an edit may replace a file already on disk.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PutMode {
+    Create,
+    Edit,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WriteStatus {
+    Applied,
+    /// A file occupied the destination when a create tried to publish it.
+    AlreadyExists,
+}
+
 /// The role folder: one file per stored role.
 pub trait RoleFolder: Send + Sync + 'static {
     /// Every role file, by the id its name carries. A folder not made yet
     /// holds none.
     fn read(&self) -> Result<Vec<RoleFile>, String>;
     /// Put `content` down as the file of `id`, whole or not at all.
-    fn put(&self, id: &str, content: &str) -> Result<(), String>;
+    fn put(&self, id: &str, content: &str, mode: PutMode) -> Result<WriteStatus, String>;
     /// Remove the file of `id`; one already gone is removed.
     fn delete(&self, id: &str) -> Result<(), String>;
 }

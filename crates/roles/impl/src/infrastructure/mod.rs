@@ -72,7 +72,14 @@ pub enum Asked {
 #[serde(rename_all = "camelCase", tag = "kind")]
 #[ts(export, export_to = "roles/")]
 pub enum CommandAsked {
-    Asked { asked: Asked },
+    Asked {
+        asked: Asked,
+        /// The page waits for this catalog revision or a later one before
+        /// returning a create or name collision to its caller.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        revision: Option<u32>,
+    },
     BadForm { fault: FormFault },
 }
 
@@ -82,7 +89,7 @@ impl CommandAsked {
     /// arguments', said as ever — and nothing sent.
     pub fn without_catalog(form: CommandForm) -> CommandAsked {
         match form.create() {
-            Ok(_) => CommandAsked::Asked { asked: Asked::NotSent },
+            Ok(_) => CommandAsked::Asked { asked: Asked::NotSent, revision: None },
             Err(fault) => CommandAsked::BadForm { fault },
         }
     }
@@ -158,7 +165,16 @@ impl Catalog {
     /// asked — then [`Catalog::ask`].
     pub async fn create(&self, caller: Caller, form: CommandForm) -> CommandAsked {
         match form.create() {
-            Ok(change) => CommandAsked::Asked { asked: self.ask(caller, change).await },
+            Ok(change) => {
+                let asked = self.ask(caller, change).await;
+                // The runtime publishes state before running the answer effect.
+                // A later refresh here also covers the one the caller needs.
+                let revision = match asked {
+                    Asked::Done { .. } | Asked::Refused { refusal: Refusal::Taken } => Some(self.states.borrow().value.revision),
+                    _ => None,
+                };
+                CommandAsked::Asked { asked, revision }
+            }
             Err(fault) => CommandAsked::BadForm { fault },
         }
     }
@@ -169,13 +185,13 @@ mod tests {
     use super::{Asked, CommandAsked, CommandForm, FormFault, TOLD_PATIENCE};
 
     fn form(implements: Option<&str>, standing: Option<&str>) -> CommandForm {
-        CommandForm { label: "Docs".into(), summary: "writes".into(), charter: "You WRITE.".into(), implements: implements.map(str::to_string), standing: standing.map(str::to_string), repeatable: None, grants: None }
+        CommandForm { label: "Docs".into(), summary: "writes".into(), core: None, charter: "You WRITE.".into(), implements: implements.map(str::to_string), standing: standing.map(str::to_string), repeatable: None, grants: None }
     }
 
     #[test]
     fn with_no_catalog_a_command_s_form_fault_is_still_said_and_nothing_is_sent() {
         assert_eq!(CommandAsked::without_catalog(form(Some("reviewer"), Some("peer"))), CommandAsked::BadForm { fault: FormFault::BothPlaces });
-        assert_eq!(CommandAsked::without_catalog(form(None, None)), CommandAsked::Asked { asked: Asked::NotSent });
+        assert_eq!(CommandAsked::without_catalog(form(None, None)), CommandAsked::Asked { asked: Asked::NotSent, revision: None });
     }
 
     /// The page's wait for a told catalog, as the page reads it — written

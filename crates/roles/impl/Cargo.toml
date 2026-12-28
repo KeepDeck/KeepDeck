@@ -20,6 +20,7 @@ ts-rs = "12"
 # folder's files, and the handler's log.
 keepdeck-fsm-runtime = { path = "../../keepdeck-fsm-runtime" }
 keepdeck-fs = { path = "../../keepdeck-fs" }
+tempfile = "3"
 log = "0.4"
 # The publisher runs as a task over the machine's states, and the boot read
 # is bounded in time.
@@ -28,6 +29,5 @@ tokio = { version = "1", features = ["rt", "sync", "time"] }
 [dev-dependencies]
 # The domain held pure, read from its source.
 keepdeck-purity = { path = "../../keepdeck-purity" }
-tempfile = "3"
 # The machine run on the runtime under paused time, against fake ports.
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "test-util"] }

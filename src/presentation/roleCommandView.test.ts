@@ -31,8 +31,8 @@ describe("roleCommandView", () => {
     });
   });
 
-  it("reads one role with its charter too — the one field a list leaves out — and never whether a file stands", () => {
-    expect(readRole(deep)).toEqual({ ...listedRole(deep), charter: ["You READ.", "You do not ship."] });
+  it("reads the whole charter and its core length without exposing storage", () => {
+    expect(readRole(deep)).toEqual({ ...listedRole(deep), charter: ["You READ.", "You do not ship."], coreLines: 1 });
     expect(readRole(deep)).not.toHaveProperty("stored");
   });
 

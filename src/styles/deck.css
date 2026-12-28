@@ -247,6 +247,10 @@ button.deck__ws-name--up:hover {
   flex: 1;
   display: flex;
   min-height: 0;
+  /* A tab can receive focus while the dock slides in from offscreen.
+     Keep its travel out of the page's scroll range without making
+     the stage itself scrollable. */
+  overflow-x: clip;
   /* The containing block a floating dock (dock.css) positions against, so it
      spans the body's height and stops at the top bar rather than the viewport.
      It steals nothing: every absolutely-positioned descendant under the stage

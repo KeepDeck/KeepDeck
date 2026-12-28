@@ -53,8 +53,8 @@ pub enum Problem {
     /// role stands, briefs its whole charter and keeps its powers, with no
     /// core. The next save of it drops the mark.
     CoreIgnored { id: String },
-    /// The folder could not be read back after the last write: the catalog
-    /// is the files as last read, with that write applied.
+    /// The folder could not be refreshed. The catalog holds the last known
+    /// files with successful writes applied.
     NotReadBack,
     /// The folder could not be read when the catalog started: the built-ins
     /// stand alone, and nothing is written.

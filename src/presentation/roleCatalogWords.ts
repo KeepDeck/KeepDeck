@@ -24,13 +24,13 @@ import { STANDING_WORDS } from "./rolePlaceView";
 
 /** The grammar every label is written in — said under the label field and
  * when a save is refused for it, so the two read the same. */
-const LABEL_GRAMMAR = "a label is written in Latin letters, digits, spaces and hyphens";
+const LABEL_GRAMMAR = "Use only A–Z, a–z, digits, spaces and hyphens in the label.";
 
 /** What the form says under a new role's label before anything is typed:
  * what the label is made into — the role's name in the catalog, which is
  * its address only for a role of its own pseudonym, so it is never called
  * one here. Which labels the catalog takes it says when one is refused. */
-export const NEW_ROLE_LABEL_HINT = `How a person picks it, and what its name in the catalog is made of — Deep Reviewer makes deep-reviewer. As ${LABEL_GRAMMAR}.`;
+export const NEW_ROLE_LABEL_HINT = `${LABEL_GRAMMAR} Deep Reviewer becomes deep-reviewer. The resulting id must start with a letter, fit in 24 characters and avoid endings like -2.`;
 
 /** Why the id a file's NAME spells cannot name a role: the person who can
  * fix it renames the file. */
@@ -53,11 +53,11 @@ export function idProblemWords(problem: IdProblem): string {
 function labelIdWords(problem: IdProblem): string {
   switch (problem) {
     case "notAnAddress":
-      return "a label starts with a Latin letter — the role's name in the catalog is made of it";
+      return "The id made from the label must start with a letter (A–Z or a–z).";
     case "tooLong":
-      return "the name that label makes in the catalog is too long — shorten the label";
+      return `The id made from the label is too long. ${NEW_ROLE_LABEL_HINT}`;
     case "numberedTail":
-      return "a label cannot end in a number — the name made of it would end the way holders are numbered (Reviewer 2 makes reviewer-2)";
+      return "KeepDeck reserves a hyphen followed by digits at the end of an id for numbered team members. Try a label like Reviewer2 instead of Reviewer 2.";
     case "reserved":
       return "that label makes a name the deck reads as something other than a role";
   }
@@ -126,7 +126,7 @@ export function textProblemWords(problem: TextProblem): string {
     case "noSummary":
       return "summary is missing or empty";
     case "blankCharter":
-      return "charter must be a non-empty list of non-empty lines";
+      return "Provide at least one charter paragraph. Each paragraph needs text.";
   }
 }
 
@@ -181,7 +181,7 @@ export function roleProblemWords(problem: Problem): string {
     case "coreIgnored":
       return `${problem.id}: coreLines must be a whole number, no more than the charter has paragraphs — the role works with its whole charter as details, and saving it drops the mark`;
     case "notReadBack":
-      return "the role folder could not be re-read after a write — showing the last known records plus that write; the next successful change refreshes this";
+      return "the role folder could not be re-read. Showing the last known records with successful changes applied.";
     case "folderUnreadable":
       return `the stored role files could not be read (${folderFaultWords(problem.fault)}) — running on the built-in roles, and NOT saving role edits this session: a save could overwrite records that were never seen. Restart to try again.`;
     case "catalogStopped":
@@ -223,7 +223,8 @@ export function roleRefusalWords(refusal: Refusal): string {
 }
 
 /** Why a roles command found no role under the id it was given. */
-export function noSuchRoleWords(id: string): string {
+export function noSuchRoleWords(id: string, warning?: string): string {
+  if (warning) return `Role "${id}" is unavailable. ${warning}`;
   return `the catalog has no role "${id}" — roles.list names every one`;
 }
 

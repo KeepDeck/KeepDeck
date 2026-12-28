@@ -9,13 +9,14 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::{self, ErrorKind};
+use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
 use keepdeck_fs::{is_safe_segment, require_safe, write_atomic};
+use tempfile::NamedTempFile;
 
 use crate::domain::file::RoleFile;
-use crate::domain::machine::RoleFolder;
+use crate::domain::machine::{PutMode, RoleFolder, WriteStatus};
 
 /// The role folder at `root`.
 pub struct RoleDir {
@@ -38,8 +39,13 @@ impl RoleFolder for RoleDir {
         list(&self.root).map_err(|e| e.to_string())
     }
 
-    fn put(&self, id: &str, content: &str) -> Result<(), String> {
-        write_atomic(&self.file(id)?, content.as_bytes()).map_err(|e| e.to_string())
+    fn put(&self, id: &str, content: &str, mode: PutMode) -> Result<WriteStatus, String> {
+        let path = self.file(id)?;
+        match mode {
+            PutMode::Create => create(&self.root, id, &path, content.as_bytes()),
+            PutMode::Edit => write_atomic(&path, content.as_bytes()).map(|()| WriteStatus::Applied),
+        }
+        .map_err(|e| e.to_string())
     }
 
     /// Every file of `id`, in whatever spelling of the extension: a removal
@@ -47,6 +53,25 @@ impl RoleFolder for RoleDir {
     fn delete(&self, id: &str) -> Result<(), String> {
         require_safe(id, "role id").map_err(|refused| refused.to_string())?;
         remove_all(&self.root, id).map_err(|e| e.to_string())
+    }
+}
+
+/// The catalog's last read cannot reserve the name. Publish a complete
+/// file in one no-replace operation, even if another writer got there first.
+fn create(root: &Path, id: &str, path: &Path, bytes: &[u8]) -> io::Result<WriteStatus> {
+    fs::create_dir_all(root)?;
+    let mut pending = NamedTempFile::new_in(root)?;
+    pending.write_all(bytes)?;
+    pending.as_file().sync_all()?;
+    // On a case-sensitive disk a late docs.JSON would be shadowed by
+    // docs.json. The exact destination still needs the atomic check below.
+    if role_files(root)?.iter().any(|(other, found)| other != path && found.id.eq_ignore_ascii_case(id)) {
+        return Ok(WriteStatus::AlreadyExists);
+    }
+    match pending.persist_noclobber(path) {
+        Ok(_) => Ok(WriteStatus::Applied),
+        Err(e) if e.error.kind() == ErrorKind::AlreadyExists => Ok(WriteStatus::AlreadyExists),
+        Err(e) => Err(e.error),
     }
 }
 
@@ -146,8 +171,9 @@ mod tests {
     #[test]
     fn puts_reads_and_deletes_one_role_by_its_file() {
         let (_tmp, folder, root) = folder();
-        folder.put("docs", "{\"label\":\"Docs\"}").unwrap();
-        folder.put("buddy", "{}").unwrap();
+        folder.put("docs", "{}", PutMode::Create).unwrap();
+        folder.put("docs", "{\"label\":\"Docs\"}", PutMode::Edit).unwrap();
+        folder.put("buddy", "{}", PutMode::Create).unwrap();
         assert_eq!(ids(&folder), ["buddy", "docs"], "by id, the id from the file's name");
         assert_eq!(fs::read_to_string(root.join("docs.json")).unwrap(), "{\"label\":\"Docs\"}");
         folder.delete("docs").unwrap();
@@ -158,7 +184,7 @@ mod tests {
     #[test]
     fn refuses_an_unsafe_id_before_touching_the_disk() {
         let (_tmp, folder, root) = folder();
-        assert_eq!(folder.put("../escape", "{}"), Err(r#"unsafe role id: "../escape""#.into()));
+        assert_eq!(folder.put("../escape", "{}", PutMode::Create), Err(r#"unsafe role id: "../escape""#.into()));
         assert!(folder.delete("a/b").is_err());
         assert!(!root.exists());
     }
@@ -166,7 +192,7 @@ mod tests {
     #[test]
     fn reads_only_json_files_with_a_safe_name() {
         let (_tmp, folder, root) = folder();
-        folder.put("docs", "{}").unwrap();
+        folder.put("docs", "{}", PutMode::Create).unwrap();
         fs::write(root.join("notes.txt"), "not a role").unwrap();
         fs::write(root.join("dotted.name.json"), "{}").unwrap();
         fs::write(root.join(".briefed"), "0").unwrap();

@@ -646,10 +646,16 @@ export const attributeClaudeEvent = (payload: unknown): EventAttribution | null 
  * `agent_id`, every hook the session's `session_id`. */
 const CLAUDE_HOOK_ACTOR_FIELDS = { childId: "agent_id", sessionId: "session_id" } as const;
 
+const HOOK_CONTEXT_LIMIT = 10_000;
+
 /** Never extend a turn merely to repeat a role. Stop remains a mail channel. */
+function carriesRole(name: unknown) {
+  return name === "SessionStart" || name === "UserPromptSubmit" || name === "PostToolBatch";
+}
+
 export function claudeRoleContext(event: Record<string, unknown>) {
   const name = event.hook_event_name;
-  if (name !== "SessionStart" && name !== "UserPromptSubmit" && name !== "PostToolBatch") return null;
+  if (!carriesRole(name)) return null;
   const conversation = asNonEmptyString(event.session_id);
   return conversation ? { conversation, compacted: name === "SessionStart" && event.source === "compact" } : null;
 }
@@ -657,10 +663,18 @@ export function claudeRoleContext(event: Record<string, unknown>) {
 export const renderClaudeMail: MailReplyRenderer = ({ event, messages, waiting, role }) => {
   const mail = frameTeammateMail(messages, waiting);
   let text = role ? [role, mail].filter(Boolean).join("\n") : mail;
-  // Claude 2.1.358 replaces a longer answer with a 2,000-unit preview
-  // and a file reference. Let the host send the role separately instead.
-  if (role && text.length > 10_000) {
-    if (messages.length || role.length > 10_000) return null;
+  if (role && text.length > HOOK_CONTEXT_LIMIT) {
+    // Let the host retry with just the role, keeping mail for the next hook.
+    if (messages.length || !carriesRole(event.hook_event_name)) return null;
+    if (role.length > HOOK_CONTEXT_LIMIT) {
+      // Claude saves the whole field but shows only the first 2,000 UTF-16
+      // units and a path. Put recovery instructions inside that preview.
+      const read = "If you see only a preview, read the entire output file linked by this hook before acting on the KeepDeck role. If you cannot read it in full, pause and tell the user.";
+      return JSON.stringify({
+        systemMessage: "The KeepDeck role exceeds Claude's hook limit. Claude may need permission to read the full instructions.",
+        hookSpecificOutput: { hookEventName: event.hook_event_name, additionalContext: `${read}\n${role}` },
+      });
+    }
     // The optional count of waiting letters would spill the role.
     text = role;
   }

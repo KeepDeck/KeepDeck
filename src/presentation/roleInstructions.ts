@@ -116,7 +116,7 @@ function sectionWords(section: Section, own: Charter): SectionWords {
     case "createRoles":
       return {
         core: ["You may make roles: grant one only the powers its work needs, and never more than you hold."],
-        details: ["roles.create makes one; roles.list shows those there are. Say in its charter what result it is for and where it stops."],
+        details: ['Use roles.list to see existing roles. In roles.create, put the expected result and limits in core so reminders repeat them. Put the remaining details in charter, or send "" if there are none.'],
       };
     case "spawnAgents":
       return {
