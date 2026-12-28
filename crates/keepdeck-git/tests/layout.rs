@@ -173,3 +173,41 @@ fn a_linked_checkout_tracks_its_private_directory_and_shared_repository() {
     fs::rename(dir.join(".git"), dir.join("former.git")).unwrap();
     assert!(other.verify().is_err());
 }
+
+#[test]
+fn the_callers_environment_cannot_redirect_checkout_or_index() {
+    const CHILD: &str = "KEEPDECK_TEST_GIT_SELECTED";
+    if let Some(selected) = std::env::var_os(CHILD) {
+        let path = Path::new(&selected);
+        assert_eq!(layout::discover(path).unwrap().root, path);
+        let status = keepdeck_git::status::status(path).unwrap();
+        assert_eq!(status.branch.as_deref(), Some("selected"));
+        assert_eq!(status.entries.len(), 1);
+        assert_eq!(status.entries[0].staged, 'A');
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().canonicalize().unwrap();
+    let selected = dir.join("selected");
+    git(&dir, &["init", "-q", "-b", "selected", "selected"]);
+    fs::write(selected.join("new"), "staged").unwrap();
+    git(&selected, &["add", "new"]);
+    git(&dir, &["init", "-q", "-b", "other", "other"]);
+    let other = dir.join("other");
+    let result = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "the_callers_environment_cannot_redirect_checkout_or_index",
+        ])
+        .env(CHILD, selected)
+        .env("GIT_DIR", other.join(".git"))
+        .env("GIT_WORK_TREE", &other)
+        .env("GIT_INDEX_FILE", other.join(".git/index"))
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stdout)
+    );
+}
