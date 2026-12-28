@@ -36,7 +36,14 @@ impl PaletteRange {
     }
 }
 
-/// Visit exact number, visible fields, then text. The cursor identifies
+#[derive(Clone, Copy, PartialEq)]
+enum Pass {
+    Title,
+    Row,
+    Text,
+}
+
+/// Visit exact number, exact title, other visible fields, then text. The cursor identifies
 /// the first unreturned hit by pass and reverse position, so later pages
 /// need neither a sort nor a replay of earlier matches.
 pub fn palette_matches(board: &Board, query: &str, teams: &BTreeMap<String, String>, range: &PaletteRange) -> Matches {
@@ -51,14 +58,20 @@ pub fn palette_matches(board: &Board, query: &str, teams: &BTreeMap<String, Stri
     }
     let tasks = board.tasks();
     let n = tasks.len();
-    for deep in [false, true] {
-        let base = if deep { n } else { 0 };
+    let title = index::title_key(query);
+    for (pass, kind) in [Pass::Title, Pass::Row, Pass::Text].into_iter().enumerate() {
+        let base = pass * n;
+        let deep = kind == Pass::Text;
         let skip = range.start.saturating_sub(base + 1);
         let end = n.saturating_sub(skip);
         for at in (0..end.div_ceil(index::WIDTH)).rev() {
             let from = at * index::WIDTH;
             let block = &tasks[from..n.min(from + index::WIDTH)];
-            let mut candidates = board.palette.candidates(at, block, &terms, deep);
+            let mut candidates = match kind {
+                Pass::Title => board.palette.titles(at, block, &title),
+                Pass::Row => board.palette.candidates(at, block, &terms, false) & !board.palette.titles(at, block, &title),
+                Pass::Text => board.palette.candidates(at, block, &terms, true),
+            };
             while candidates != 0 {
                 let i = (u128::BITS - 1 - candidates.leading_zeros()) as usize;
                 candidates ^= 1u128 << i;
@@ -192,6 +205,47 @@ mod tests {
         assert!(!second.more);
         let all: Vec<_> = first.hits.iter().chain(&second.hits).map(|hit| hit.id.clone()).collect();
         assert!(all.into_iter().eq((2..=100).rev().map(|n| format!("task-{n}"))));
+    }
+
+    #[test]
+    fn exact_titles_precede_newer_fragments_across_pages_but_follow_the_number() {
+        let mut tasks = vec![Arc::new(Task { title: "Wallet".into(), ..task("task-1") })];
+        tasks.extend((2..=65).map(|n| Arc::new(Task { title: format!("Fix wallet {n}"), ..task(&format!("task-{n}")) })));
+        tasks.push(Arc::new(Task { title: "1".into(), ..task("task-66") }));
+        let board = Board::new(67, tasks, vec![]);
+        let teams = BTreeMap::new();
+        let first = palette_matches(&board, " wallet ", &teams, &PaletteRange::default());
+        assert_eq!(first.hits.len(), PAGE);
+        assert_eq!(first.hits[0].id, "task-1");
+        assert!(!first.hits[0].number);
+        let second = palette_matches(&board, " wallet ", &teams, &PaletteRange { start: first.next.unwrap(), ..Default::default() });
+        let ids = first.hits.iter().chain(&second.hits).map(|hit| hit.id.clone());
+        assert!(ids.eq(std::iter::once("task-1".to_string()).chain((2..=65).rev().map(|n| format!("task-{n}")))));
+        assert!(!second.more);
+
+        let numbered = palette_matches(&board, "1", &teams, &PaletteRange::default());
+        assert_eq!(numbered.hits[0].id, "task-1");
+        assert!(numbered.hits[0].number);
+        assert_eq!(numbered.hits[1].id, "task-66");
+        assert!(!numbered.hits[1].number);
+    }
+
+    #[test]
+    fn equal_titles_can_span_pages_and_a_rename_only_changes_the_new_snapshot() {
+        let tasks = (1..=65).map(|n| Arc::new(Task { title: "Кошелёк".into(), ..task(&format!("task-{n}")) })).collect();
+        let board = Board::new(66, tasks, vec![]);
+        let page = |board: &Board, start| palette_matches(board, "КОШЕЛЁК", &BTreeMap::new(), &PaletteRange { start, ..Default::default() });
+        let first = page(&board, 0);
+        let mut edited = board.clone();
+        let mut row = (**board.tasks().last().unwrap()).clone();
+        row.title = "Изменить кошелёк".into();
+        edited.replace_task(Arc::new(row));
+        for (snapshot, next, last) in [(&board, first.next.unwrap(), "task-1"), (&edited, page(&edited, 0).next.unwrap(), "task-65")] {
+            let tail = page(snapshot, next);
+            assert_eq!(tail.hits.len(), 1);
+            assert_eq!(tail.hits[0].id, last);
+            assert!(!tail.more);
+        }
     }
 
     #[test]
