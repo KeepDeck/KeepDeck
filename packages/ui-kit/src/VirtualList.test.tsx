@@ -109,6 +109,34 @@ describe("VirtualList", () => {
     expect(list.scrollTop).toBe(590);
   });
 
+  it("lays out the tail once when the whole mounted window changes height", () => {
+    const many = Array.from({ length: 60_000 }, (_, i) => String(i));
+    let reads = 0;
+    const keyOf = (item: string) => {
+      reads++;
+      return item;
+    };
+    const draw = (layoutKey: boolean) => act(() => root.render(
+      <VirtualList items={many} itemKey={keyOf} estimate={ROW} className="list"
+        layoutKey={layoutKey} render={(item) => item} />,
+    ));
+    restore = pinListViewport("list", 400, 800, ROW);
+    draw(false);
+    const list = elementOf(host, ".list", HTMLElement);
+    act(() => {
+      list.scrollTop = 100 * ROW + 5;
+      list.dispatchEvent(new Event("scroll"));
+    });
+    restore();
+    restore = pinListViewport("list", 400, 800, ROW * 2);
+    reads = 0;
+    draw(true);
+    // Six mounted rows before the visible one grew. The partly visible
+    // row itself must grow below the reading position.
+    expect(list.scrollTop).toBe(106 * ROW + 5);
+    expect(reads).toBeLessThan(2 * many.length);
+  });
+
   it("reuses the fold layout across scrolling but refreshes it even when measured heights cancel out", () => {
     restore = pinListViewport("list", 200, 300, ROW);
     const scrollRef = createRef<HTMLDivElement>();

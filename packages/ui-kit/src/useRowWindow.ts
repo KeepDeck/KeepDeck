@@ -241,14 +241,42 @@ export function useRowWindow<Row>({
     reveal,
     revealEnd,
     measureDrawn: () => {
+      const list = scrollRef.current;
+      if (!list) return;
+      // Read the old geometry once. Calling getTotalSize between writes
+      // would rebuild every following row for each height change.
+      const top = list.scrollTop;
+      virtualizer.getTotalSize();
+      const changes: [number, number][] = [];
+      let shift = 0;
       for (const { index } of items) {
-        const row = scrollRef.current?.querySelector(`[data-index="${index}"]`);
-        const size = row && Math.round(row.getBoundingClientRect().height);
-        if (!size || size === virtualizer.measurementsCache[index]?.size) continue;
-        // Placed by the heights taken just before it: the scroll makes up for
-        // a row over the view, and by its old place it may not be one.
-        virtualizer.getTotalSize();
-        virtualizer.resizeItem(index, size);
+        const old = virtualizer.measurementsCache[index];
+        const element = list.querySelector(`[data-index="${index}"]`);
+        const size = element && Math.round(element.getBoundingClientRect().height);
+        if (!old || !size || old.size === size) continue;
+        changes.push([index, size]);
+        if (old.end <= top) shift += size - old.size;
+      }
+      if (!changes.length) return;
+      // A fold owns the scroll while it runs. Otherwise keep the first
+      // visible row in place with one correction for the entire batch.
+      const held = virtualizer.shouldAdjustScrollPositionOnItemSizeChange;
+      virtualizer.shouldAdjustScrollPositionOnItemSizeChange = () => false;
+      try {
+        for (const [index, size] of changes) virtualizer.resizeItem(index, size);
+      } finally {
+        virtualizer.shouldAdjustScrollPositionOnItemSizeChange = held;
+      }
+      if (!held && shift) {
+        list.scrollTop = correctedScroll(shift, {
+          scrollTop: top,
+          heard: virtualizer.scrollOffset ?? top,
+          end: list.scrollHeight - list.clientHeight,
+        });
+        // React draws the corrected range before the browser delivers
+        // scroll. Using the old offset here mounts extra rows above it.
+        virtualizer.scrollOffset = list.scrollTop;
+        movedItself();
       }
     },
     rowAt: (offset) => virtualizer.getVirtualItemForOffset(offset),
