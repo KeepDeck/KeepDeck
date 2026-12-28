@@ -1,10 +1,12 @@
 //! One local service per host. Only its handler holds directory descriptors.
 //! A late open cannot overwrite the descriptor of a newer selection.
 
+mod graph;
 mod snapshot;
 
 use crate::domain::wire::{
-    GitExtent, GitFailure, GitHead, GitNotice, GitScope, GitSnapshot, GitTarget,
+    GitExtent, GitFailure, GitGraphPage, GitGraphRequest, GitHead, GitNotice, GitScope,
+    GitSnapshot, GitTarget,
 };
 use crate::domain::{update, work, Effect, Event, Observed, Read, Reply, Roots, State};
 use keepdeck_fsm_runtime::request::{PendingReplies, Requester, Response};
@@ -26,6 +28,7 @@ type Watch = Arc<dyn Fn(&Checkout, Signal) -> Option<Subscription> + Send + Sync
 #[derive(Default)]
 struct Pin {
     checkout: OnceLock<Checkout>,
+    prepared: Mutex<Option<Arc<graph::Tips>>>,
     subscription: Mutex<Option<Subscription>>,
     gate: Arc<Gate>,
 }
@@ -64,6 +67,8 @@ impl GitOperations {
             latest: latest.clone(),
             pending: pending.clone(),
             pin: None,
+            tips: None,
+            walk: None,
             watch: Arc::new(watch),
         };
         let machine = Runtime::start(State::new(latest()), update, work, handler);
@@ -130,6 +135,27 @@ impl GitOperations {
         }
     }
 
+    pub async fn graph(
+        &self,
+        owner: String,
+        key: String,
+        request: GitGraphRequest,
+    ) -> Result<GitGraphPage, GitFailure> {
+        match self
+            .request(|ask| Event::Graph {
+                ask,
+                owner,
+                key,
+                request,
+                roots: (self.latest)(),
+            })
+            .await?
+        {
+            Observed::Page(page) => Ok(page),
+            _ => Err(GitFailure::Unavailable),
+        }
+    }
+
     pub async fn wait(&self, owner: String, key: String) -> Result<GitNotice, GitFailure> {
         match self
             .request(|ask| Event::Wait {
@@ -158,11 +184,59 @@ struct Handler {
     pending: PendingReplies<u64, Reply>,
     watch: Watch,
     pin: Option<(String, Arc<Pin>)>,
+    tips: Option<Arc<graph::Tips>>,
+    walk: Option<graph::Walk>,
 }
 
 impl Effects<Effect, Event> for Handler {
     fn run(&mut self, effect: Effect, events: &Events<Event>) {
         match effect {
+            Effect::AcceptGraph(key) => {
+                self.tips = self
+                    .pin
+                    .as_ref()
+                    .filter(|(active, _)| *active == key)
+                    .and_then(|(_, pin)| pin.prepared.lock().unwrap().clone());
+            }
+            Effect::StopGraph => self.walk = None,
+            Effect::ReadPage {
+                ask,
+                key,
+                attempt,
+                open,
+            } => {
+                if open {
+                    self.walk = Some(graph::Walk::default());
+                }
+                let pin = self
+                    .pin
+                    .as_ref()
+                    .filter(|(active, _)| *active == key)
+                    .map(|(_, pin)| Arc::downgrade(pin));
+                let tips = self.tips.clone();
+                let slot = self.walk.as_ref().map(|walk| walk.slot.clone());
+                let latest = self.latest.clone();
+                events.spawn(async move {
+                    let scope = key.clone();
+                    let result = supervised(move || {
+                        Ok(match (pin.and_then(|p| p.upgrade()), tips, slot) {
+                            (Some(pin), Some(tips), Some(slot)) => {
+                                graph::read(&pin, &tips, &slot, scope)
+                            }
+                            _ => Err(GitFailure::Stale),
+                        })
+                    })
+                    .await
+                    .unwrap_or(Err(GitFailure::Unavailable));
+                    Some(Event::Page {
+                        ask,
+                        key,
+                        attempt,
+                        roots: latest(),
+                        result,
+                    })
+                });
+            }
             Effect::Answer(ask, result) => {
                 self.pending.complete(ask, result);
             }
@@ -180,6 +254,8 @@ impl Effects<Effect, Event> for Handler {
             }
             Effect::Release(key) => {
                 if self.pin.as_ref().is_some_and(|(active, _)| *active == key) {
+                    self.walk = None;
+                    self.tips = None;
                     // A native watcher can join a thread on drop.
                     let old = self.pin.take();
                     events.spawn(async move {
@@ -230,8 +306,7 @@ fn probe(pin: &Pin, scope: String, read: Read, watch: Watch, events: Events<Even
     let path = match read {
         Read::Open(path) => path,
         Read::Snapshot { include_shared } => {
-            let checkout = pin.checkout.get().ok_or(GitFailure::Revoked)?;
-            return snapshot::read(checkout, scope, include_shared)
+            return snapshot::read(pin, scope, include_shared)
                 .map(|value| Observed::Snapshot(Box::new(value)));
         }
     };

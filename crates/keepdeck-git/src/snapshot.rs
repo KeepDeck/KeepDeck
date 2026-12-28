@@ -23,6 +23,7 @@ pub struct Snapshot {
     pub refs: Option<Vec<Reference>>,
     /// HEAD, visible refs and shallow boundary within this checkout.
     pub graph_version: Option<String>,
+    pub shallow: Option<Shallow>,
     pub operation: Option<Operation>,
     /// Process-local change detector for the visible state, including WIP
     /// metadata. Does not fingerprint file contents or the entire index.
@@ -36,6 +37,30 @@ pub enum SnapshotError {
 }
 
 use SnapshotError::{Changed, Unavailable};
+
+/// Boundary captured with the graph version. A deepening fetch can
+/// expose more parents without moving a single ref.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Shallow(Option<Stat>);
+
+impl Shallow {
+    fn read(checkout: &Checkout) -> Result<Self, SnapshotError> {
+        let common = open_dir(&checkout.layout().common).map_err(|_| Unavailable)?;
+        match stat_beneath(&common, Path::new("shallow")) {
+            Ok(stat) if stat.kind == Kind::File => Ok(Self(Some(stat))),
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(Self(None)),
+            _ => Err(Unavailable),
+        }
+    }
+
+    pub fn verify(&self, checkout: &Checkout) -> Result<(), SnapshotError> {
+        if Self::read(checkout)? == *self {
+            Ok(())
+        } else {
+            Err(Changed)
+        }
+    }
+}
 
 /// Only a full checkout can include refs and operation markers. A selection
 /// below it always keeps the original status pathspec, whatever the caller asks.
@@ -96,18 +121,13 @@ fn observe(
     // Take the graph token before mixing in worktree state. Even a large
     // reference list only goes through the hasher once per observation.
     (&status.branch, &status.oid, &refs).hash(&mut hash);
-    let graph_version = if refs.is_some() {
-        // A deepening fetch can reveal more parents without moving a ref.
-        let common = open_dir(&checkout.layout().common).map_err(|_| Unavailable)?;
-        match stat_beneath(&common, Path::new("shallow")) {
-            Ok(stat) if stat.kind == Kind::File => hash_stat(stat, &mut hash),
-            Err(error) if error.kind() == ErrorKind::NotFound => (),
-            _ => return Err(Unavailable),
+    let shallow = refs.as_ref().map(|_| Shallow::read(checkout)).transpose()?;
+    let graph_version = shallow.map(|boundary| {
+        if let Some(stat) = boundary.0 {
+            hash_stat(stat, &mut hash);
         }
-        Some(format!("{:016x}", hash.finish()))
-    } else {
-        None
-    };
+        format!("{:016x}", hash.finish())
+    });
     // HEAD plus the visible changes carry the staged modes, OIDs and conflict
     // stages. Avoid listing the entire index on every refresh.
     (&status, &operation).hash(&mut hash);
@@ -118,6 +138,7 @@ fn observe(
         status,
         refs,
         graph_version,
+        shallow,
         operation,
         version: format!("{:016x}", hash.finish()),
     })

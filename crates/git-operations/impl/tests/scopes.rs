@@ -1,5 +1,5 @@
 use keepdeck_git_operations::domain::wire::{
-    GitExtent, GitFailure, GitHead, GitName, GitTarget, GitTeam,
+    GitExtent, GitFailure, GitGraphRequest, GitHead, GitName, GitTarget, GitTeam,
 };
 use keepdeck_git_operations::domain::Roots;
 use keepdeck_git_operations::infrastructure::GitOperations;
@@ -144,6 +144,16 @@ async fn a_team_has_its_own_detached_checkout_and_never_uses_a_workspace_fallbac
         .await
         .unwrap();
     assert!(snapshot.repository.is_none());
+    assert_eq!(
+        service
+            .graph(
+                owner.clone(),
+                scope.scope.clone(),
+                request("unknown", 1, None)
+            )
+            .await,
+        Err(GitFailure::NotCheckout)
+    );
     assert_eq!(snapshot.changes.len(), 1);
     assert_eq!(snapshot.changes[0].path, GitName::Text("visible".into()));
     // Do not deliver a watch update. Admission must sample current facts.
@@ -301,4 +311,152 @@ async fn notices_survive_a_gap_between_waiters_and_stop_when_the_owner_leaves() 
     service.revoke(owner.clone());
     signal(false);
     assert_eq!(wait().await.unwrap(), Err(GitFailure::Revoked));
+}
+
+fn request(version: &str, attempt: u64, next: Option<String>) -> GitGraphRequest {
+    GitGraphRequest {
+        version: version.into(),
+        attempt,
+        next,
+    }
+}
+
+fn history(dir: &Path) {
+    use std::io::Write;
+    use std::process::Stdio;
+    git(dir, &["init", "-q", "-b", "main"]);
+    let mut import = command(dir)
+        .args(["fast-import", "--quiet"])
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = import.stdin.take().unwrap();
+    for i in 1..=132 {
+        let subject = format!("commit {i}");
+        writeln!(input, "commit refs/heads/main\ncommitter Test <test@example.invalid> {} +0000\ndata {}\n{subject}\n", 1700000000 + i, subject.len()).unwrap();
+    }
+    drop(input);
+    assert!(import.wait().unwrap().success());
+}
+
+#[tokio::test]
+async fn one_shot_pages_survive_wip_but_not_new_tips_or_a_replaced_checkout() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    history(dir);
+    let state = roots(dir);
+    let ops = GitOperations::start(move || state.clone(), |_, _| None);
+    let owner = ops.bind().unwrap();
+    let key = ops
+        .discover(owner.clone(), target(), 1)
+        .await
+        .unwrap()
+        .scope;
+    let snapshot = || ops.snapshot(owner.clone(), key.clone());
+    let read = |r| ops.graph(owner.clone(), key.clone(), r);
+    assert_eq!(
+        read(request("unknown", 1, None)).await,
+        Err(GitFailure::Stale)
+    );
+    let version = snapshot().await.unwrap().repository.unwrap().graph_version;
+    let start = || request(&version, 1, None);
+    assert_eq!(
+        ops.graph("wrong".into(), key.clone(), start()).await,
+        Err(GitFailure::Revoked)
+    );
+    let first = read(start()).await.unwrap();
+    assert_eq!((&first.scope, &first.version), (&key, &version));
+    assert_eq!(first.rows.len(), 128);
+    assert_eq!(first.rows[0].subject, "commit 132");
+    let next = request(&version, 1, Some(first.next.unwrap()));
+    std::fs::write(dir.join("wip"), "edit").unwrap();
+    assert_eq!(
+        snapshot().await.unwrap().repository.unwrap().graph_version,
+        version
+    );
+    let (a, b) = tokio::join!(read(next.clone()), read(next));
+    let last = match (a, b) {
+        (Ok(page), Err(GitFailure::Stale)) | (Err(GitFailure::Stale), Ok(page)) => page,
+        pair => panic!("{pair:?}"),
+    };
+    assert_eq!(last.rows.len(), 4);
+    assert!(last.next.is_none());
+    assert_eq!(first.rows[127].parents, [last.rows[0].oid.clone()]);
+    assert!(last.rows[3].parents.is_empty());
+    assert_eq!(last.rows[3].subject, "commit 1");
+
+    let second = read(request(&version, 2, None)).await.unwrap();
+    git(dir, &["tag", "added"]);
+    let changed = snapshot().await.unwrap().repository.unwrap().graph_version;
+    assert_ne!(changed, version);
+    assert_eq!(
+        read(request(&version, 2, second.next)).await,
+        Err(GitFailure::Stale)
+    );
+    let live = read(request(&changed, 3, None)).await.unwrap();
+    std::fs::rename(dir.join(".git"), dir.join("old.git")).unwrap();
+    git(dir, &["init", "-q", "-b", "main"]);
+    assert_eq!(
+        read(request(&changed, 3, live.next)).await,
+        Err(GitFailure::Changed)
+    );
+    assert_eq!(snapshot().await, Err(GitFailure::Revoked));
+}
+
+#[tokio::test]
+async fn linked_checkout_checks_common_shallow_before_open_and_between_pages() {
+    let source = tempfile::tempdir().unwrap();
+    history(source.path());
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    git(
+        dir,
+        &[
+            "clone",
+            "-q",
+            "--no-local",
+            "--depth=129",
+            source.path().to_str().unwrap(),
+            ".",
+        ],
+    );
+    git(dir, &["worktree", "add", "-q", "--detach", "linked"]);
+    let state = roots(&dir.join("linked"));
+    let ops = GitOperations::start(move || state.clone(), |_, _| None);
+    let owner = ops.bind().unwrap();
+    let key = ops
+        .discover(owner.clone(), target(), 1)
+        .await
+        .unwrap()
+        .scope;
+    let snapshot = || ops.snapshot(owner.clone(), key.clone());
+    let read = |r| ops.graph(owner.clone(), key.clone(), r);
+    let before = snapshot().await.unwrap().repository.unwrap();
+    git(dir, &["fetch", "-q", "--deepen=1"]);
+    assert_eq!(
+        read(request(&before.graph_version, 1, None)).await,
+        Err(GitFailure::Stale)
+    );
+    let deeper = snapshot().await.unwrap().repository.unwrap();
+    assert_eq!(before.refs, deeper.refs);
+    assert_ne!(before.graph_version, deeper.graph_version);
+    let first = read(request(&deeper.graph_version, 2, None)).await.unwrap();
+    let next = first.next.unwrap();
+    git(dir, &["fetch", "-q", "--unshallow"]);
+    assert_eq!(
+        read(request(&deeper.graph_version, 2, Some(next))).await,
+        Err(GitFailure::Stale)
+    );
+    let full = snapshot().await.unwrap().repository.unwrap();
+    assert_eq!(full.refs, deeper.refs);
+    assert_ne!(full.graph_version, deeper.graph_version);
+    let first = read(request(&full.graph_version, 3, None)).await.unwrap();
+    assert_eq!(
+        read(request(&full.graph_version, 3, first.next))
+            .await
+            .unwrap()
+            .rows
+            .len(),
+        4
+    );
 }

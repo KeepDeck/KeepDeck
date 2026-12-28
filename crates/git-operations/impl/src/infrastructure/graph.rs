@@ -1,0 +1,195 @@
+use super::Pin;
+use crate::domain::wire::{GitFailure, GitGraphPage, GitGraphRow, GitHead, GitRepository};
+use crate::domain::GRAPH_PAGE_SIZE;
+use keepdeck_git::checkout::Checkout;
+use keepdeck_git::graph::{Cancel, Cursor, Error, Row};
+use keepdeck_git::snapshot::Shallow;
+use std::sync::{Arc, Mutex};
+use uuid::Uuid;
+
+pub(super) struct Tips {
+    version: String,
+    starts: Vec<String>,
+    boundary: Shallow,
+}
+
+// There is only one snapshot probe per pin. Stage its inputs on that worker.
+// Only AcceptGraph publishes them, before answering the snapshot request.
+pub(super) fn prepare(pin: &Pin, repo: &GitRepository, head: &GitHead, boundary: Shallow) {
+    if pin
+        .prepared
+        .lock()
+        .unwrap()
+        .as_ref()
+        .is_some_and(|t| t.version == repo.graph_version)
+    {
+        return;
+    }
+    let mut starts: Vec<_> = repo.refs.iter().map(|r| r.oid.clone()).collect();
+    if let GitHead::Branch { oid, .. } | GitHead::Detached { oid } = head {
+        starts.push(oid.clone());
+    }
+    let tips = Tips {
+        version: repo.graph_version.clone(),
+        starts,
+        boundary,
+    };
+    *pin.prepared.lock().unwrap() = Some(Arc::new(tips));
+}
+
+// The handler alone owns Walk. A worker can outlive it, but only has
+// access to its own slot, never the slot of a subsequent walk.
+#[derive(Default)]
+pub(super) struct Walk {
+    pub(super) slot: Arc<Mutex<Slot>>,
+}
+
+#[derive(Default)]
+pub(super) enum Slot {
+    #[default]
+    Opening,
+    Live {
+        cancel: Cancel,
+        idle: Option<Cursor>,
+    },
+    Closed,
+}
+
+impl Drop for Walk {
+    fn drop(&mut self) {
+        let old = std::mem::replace(&mut *self.slot.lock().unwrap(), Slot::Closed);
+        if let Slot::Live { cancel, .. } = old {
+            cancel.cancel();
+        }
+    }
+}
+
+impl Slot {
+    fn take(&mut self) -> Result<Option<Cursor>, GitFailure> {
+        match self {
+            Self::Opening => Ok(None),
+            Self::Live { idle, .. } => idle.take().map(Some).ok_or(GitFailure::Stale),
+            Self::Closed => Err(GitFailure::Stale),
+        }
+    }
+
+    fn publish(&mut self, cursor: &Cursor) -> Result<(), GitFailure> {
+        if !matches!(self, Self::Opening) {
+            cursor.cancel_handle().cancel();
+            return Err(GitFailure::Stale);
+        }
+        *self = Self::Live {
+            cancel: cursor.cancel_handle(),
+            idle: None,
+        };
+        Ok(())
+    }
+}
+
+fn verify(checkout: &Checkout, tips: &Tips) -> Result<(), GitFailure> {
+    checkout.verify().map_err(|_| GitFailure::Changed)?;
+    tips.boundary
+        .verify(checkout)
+        .map_err(|_| GitFailure::Stale)
+}
+
+fn failure(error: Error) -> GitFailure {
+    match error {
+        Error::Cancelled => GitFailure::Stale,
+        _ => GitFailure::Unavailable,
+    }
+}
+
+fn consume(
+    checkout: &Checkout,
+    tips: &Tips,
+    slot: &Mutex<Slot>,
+) -> Result<keepdeck_git::graph::Page, GitFailure> {
+    let ready = slot.lock().unwrap().take()?;
+    let mut cursor = match ready {
+        Some(cursor) => cursor,
+        None => {
+            let cursor = Cursor::open(checkout.selected(), tips.starts.iter().map(String::as_str))
+                .map_err(failure)?;
+            // Release may have arrived during open, before we had a handle.
+            slot.lock().unwrap().publish(&cursor)?;
+            cursor
+        }
+    };
+    let page = cursor.next_page(GRAPH_PAGE_SIZE).map_err(failure)?;
+    if page.has_more {
+        let mut state = slot.lock().unwrap();
+        let Slot::Live { idle, .. } = &mut *state else {
+            return Err(GitFailure::Stale);
+        };
+        *idle = Some(cursor);
+    }
+    Ok(page)
+}
+
+pub(super) fn read(
+    pin: &Pin,
+    tips: &Tips,
+    slot: &Mutex<Slot>,
+    scope: String,
+) -> Result<GitGraphPage, GitFailure> {
+    if matches!(*slot.lock().unwrap(), Slot::Closed) {
+        return Err(GitFailure::Stale);
+    }
+    let checkout = pin.checkout.get().ok_or(GitFailure::Revoked)?;
+    verify(checkout, tips)?;
+    let result = consume(checkout, tips, slot);
+    if matches!(*slot.lock().unwrap(), Slot::Closed) {
+        return Err(GitFailure::Stale);
+    }
+    verify(checkout, tips)?;
+    let page = result?;
+    Ok(GitGraphPage {
+        scope,
+        version: tips.version.clone(),
+        rows: page.rows.into_iter().map(Into::into).collect(),
+        next: page.has_more.then(|| Uuid::new_v4().to_string()),
+    })
+}
+
+impl From<Row> for GitGraphRow {
+    fn from(row: Row) -> Self {
+        Self {
+            oid: row.commit.sha,
+            parents: row.parents,
+            author: row.commit.author,
+            timestamp: row.commit.timestamp,
+            subject: row.commit.subject,
+            author_truncated: row.author_truncated,
+            subject_truncated: row.subject_truncated,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn release_cancels_the_cursor_on_either_side_of_handle_publication() {
+        // An empty cursor normally returns a clean EOF. Its cancellation
+        // signal is observable without scheduling a reader or sleeping.
+        let open = || Cursor::open(Path::new("."), []).unwrap();
+        let first = Walk::default();
+        let worker = first.slot.clone();
+        let mut late = open();
+        drop(first);
+        let fresh = Walk::default();
+        let mut active = open();
+        fresh.slot.lock().unwrap().publish(&active).unwrap();
+        assert_eq!(
+            worker.lock().unwrap().publish(&late),
+            Err(GitFailure::Stale)
+        );
+        assert!(matches!(late.next_page(1), Err(Error::Cancelled)));
+        assert!(active.next_page(1).unwrap().rows.is_empty());
+        drop(fresh);
+        assert!(matches!(active.next_page(1), Err(Error::Cancelled)));
+    }
+}

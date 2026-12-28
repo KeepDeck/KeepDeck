@@ -79,6 +79,41 @@ pub enum GitFailure {
     Changed,
     NotCheckout,
     Busy,
+    Stale,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export, export_to = "gitOperations/")]
+pub struct GitGraphRequest {
+    pub version: String,
+    #[ts(type = "number")]
+    pub attempt: u64,
+    pub next: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "gitOperations/")]
+pub struct GitGraphPage {
+    pub scope: String,
+    pub version: String,
+    pub rows: Vec<GitGraphRow>,
+    pub next: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "gitOperations/")]
+pub struct GitGraphRow {
+    pub oid: String,
+    pub parents: Vec<String>,
+    pub author: String,
+    #[ts(type = "number")]
+    pub timestamp: i64,
+    pub subject: String,
+    pub author_truncated: bool,
+    pub subject_truncated: bool,
 }
 
 /// A refresh token is only for invalidating the UI. A write requires its own

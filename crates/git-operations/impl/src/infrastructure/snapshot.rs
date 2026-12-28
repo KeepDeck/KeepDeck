@@ -5,16 +5,16 @@ use crate::domain::wire::{
     GitChange, GitDetail, GitFailure, GitMovement, GitOperation, GitRebaseBackend, GitReference,
     GitRepository, GitSnapshot, GitStage,
 };
-use keepdeck_git::checkout::Checkout;
 use keepdeck_git::operation::{Operation, RebaseBackend};
 use keepdeck_git::snapshot::{self, SnapshotError};
 use keepdeck_git::status::{Stage, StatusEntry, StatusKind, Tracked};
 
 pub(super) fn read(
-    checkout: &Checkout,
+    pin: &super::Pin,
     scope: String,
     include_shared: bool,
 ) -> Result<GitSnapshot, GitFailure> {
+    let checkout = pin.checkout.get().ok_or(GitFailure::Revoked)?;
     let observation = snapshot::read(checkout, include_shared).map_err(|error| match error {
         SnapshotError::Changed => GitFailure::Changed,
         SnapshotError::Unavailable => GitFailure::Unavailable,
@@ -45,7 +45,7 @@ pub(super) fn read(
         (false, None, None, None) => None,
         _ => return Err(GitFailure::Changed),
     };
-    Ok(GitSnapshot {
+    let result = GitSnapshot {
         scope,
         head: super::git_head(status.branch, status.oid)?,
         version: observation.version,
@@ -55,7 +55,12 @@ pub(super) fn read(
             .map(change)
             .collect::<Result<_, _>>()?,
         repository,
-    })
+    };
+    if let Some(repo) = &result.repository {
+        let boundary = observation.shallow.ok_or(GitFailure::Changed)?;
+        super::graph::prepare(pin, repo, &result.head, boundary);
+    }
+    Ok(result)
 }
 
 fn tracked(t: Tracked, movement: Option<GitMovement>) -> GitDetail {

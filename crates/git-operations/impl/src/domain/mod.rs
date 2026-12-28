@@ -1,11 +1,17 @@
 //! One selected checkout per activation. The lifecycle link supplies whole
 //! snapshots, including at the two ends of every disk request.
 
+mod graph;
 pub mod wire;
+
+pub(crate) const GRAPH_PAGE_SIZE: usize = 128;
 
 use keepdeck_fsm::{stay, to, Next, Owed};
 use keepdeck_lifecycle_api::{LiveDirectory, LiveRoots};
-use wire::{GitExtent, GitFailure, GitNotice, GitScope, GitSnapshot, GitTarget};
+use wire::{
+    GitExtent, GitFailure, GitGraphPage, GitGraphRequest, GitNotice, GitScope, GitSnapshot,
+    GitTarget,
+};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Roots {
@@ -38,6 +44,7 @@ struct Selection {
     extent: Option<GitExtent>,
     waiting: Option<u64>,
     notice: Notice,
+    graph: graph::Graph,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,6 +97,7 @@ pub(crate) enum Observed {
     Selected(GitScope),
     Notice(GitNotice),
     Snapshot(Box<GitSnapshot>),
+    Page(GitGraphPage),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -116,6 +124,25 @@ pub(crate) enum Event {
         owner: String,
         key: String,
         roots: Roots,
+    },
+    Graph {
+        ask: u64,
+        owner: String,
+        key: String,
+        request: GitGraphRequest,
+        roots: Roots,
+    },
+    Page {
+        ask: u64,
+        key: String,
+        attempt: u64,
+        result: Result<GitGraphPage, GitFailure>,
+        roots: Roots,
+    },
+    Expire {
+        key: String,
+        attempt: u64,
+        next: String,
     },
     Wait {
         ask: u64,
@@ -145,10 +172,25 @@ pub(crate) type Reply = Result<Observed, GitFailure>;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Effect {
-    Probe { ask: u64, key: String, read: Read },
+    AcceptGraph(String),
+    ReadPage {
+        ask: u64,
+        key: String,
+        attempt: u64,
+        open: bool,
+    },
+    StopGraph,
+    Probe {
+        ask: u64,
+        key: String,
+        read: Read,
+    },
     Release(String),
     Listen(String),
-    Check { key: String, ask: u64 },
+    Check {
+        key: String,
+        ask: u64,
+    },
     Answer(u64, Reply),
 }
 
@@ -160,10 +202,18 @@ impl State {
         }
     }
 
-    fn clear(&mut self, effects: &mut Vec<Effect>) {
-        if let Some(old) = self.selected.take() {
+    fn clear(&mut self, cause: GitFailure, effects: &mut Vec<Effect>) {
+        if let Some(mut old) = self.selected.take() {
+            // Unavailable on a page means only log failed and the scope
+            // remains usable. A failed snapshot has revoked that scope.
+            let graph_cause = if cause == GitFailure::Changed {
+                cause
+            } else {
+                GitFailure::Revoked
+            };
+            old.graph.stop(graph_cause, effects);
             for ask in [old.pending, old.waiting].into_iter().flatten() {
-                effects.push(Effect::Answer(ask, Err(GitFailure::Revoked)));
+                effects.push(Effect::Answer(ask, Err(cause)));
             }
             effects.push(Effect::Release(old.key));
         }
@@ -178,7 +228,7 @@ impl State {
             if self.roots.resolve(&selected.target).map(|d| d.generation)
                 != Some(selected.generation)
             {
-                self.clear(effects);
+                self.clear(GitFailure::Revoked, effects);
             }
         }
     }
@@ -186,13 +236,13 @@ impl State {
     fn step(&mut self, event: Event, effects: &mut Vec<Effect>) {
         match event {
             Event::Bound(owner) => {
-                self.clear(effects);
+                self.clear(GitFailure::Revoked, effects);
                 self.owner = Some(owner);
                 self.last_selection = 0;
             }
             Event::Revoke(owner) => {
                 if owner.is_none() || self.owner == owner {
-                    self.clear(effects);
+                    self.clear(GitFailure::Revoked, effects);
                     self.owner = None;
                 }
             }
@@ -215,7 +265,7 @@ impl State {
                     return;
                 }
                 self.last_selection = selection;
-                self.clear(effects);
+                self.clear(GitFailure::Revoked, effects);
                 let Some(at) = self
                     .roots
                     .resolve(&target)
@@ -232,6 +282,7 @@ impl State {
                     extent: None,
                     waiting: None,
                     notice: Notice::Quiet,
+                    graph: graph::Graph::default(),
                 });
                 effects.push(Effect::Probe {
                     ask,
@@ -289,6 +340,54 @@ impl State {
                 selected.waiting = Some(ask);
                 selected.deliver(effects);
             }
+            Event::Graph {
+                ask,
+                owner,
+                key,
+                request,
+                roots,
+            } => {
+                self.observe(roots, effects);
+                let Some(current) = self
+                    .selected
+                    .as_mut()
+                    .filter(|s| s.key == key && self.owner.as_ref() == Some(&owner))
+                else {
+                    effects.push(Effect::Answer(ask, Err(GitFailure::Revoked)));
+                    return;
+                };
+                if current.extent != Some(GitExtent::Checkout) {
+                    effects.push(Effect::Answer(ask, Err(GitFailure::NotCheckout)));
+                    return;
+                }
+                current.graph.request(key, ask, request, effects);
+            }
+            Event::Page {
+                ask,
+                key,
+                attempt,
+                roots,
+                result,
+            } => {
+                self.observe(roots, effects);
+                let Some(current) = self
+                    .selected
+                    .as_mut()
+                    .filter(|s| s.key == key && s.graph.reading(attempt, ask))
+                else {
+                    return;
+                };
+                if let Err(cause @ (GitFailure::Changed | GitFailure::Revoked)) = result {
+                    self.clear(cause, effects);
+                } else {
+                    current.graph.finish(ask, result, effects);
+                }
+            }
+            Event::Expire { key, attempt, next } => {
+                if let Some(current) = self.selected.as_mut().filter(|s| s.key == key) {
+                    current.graph.expire(attempt, next, effects);
+                }
+            }
             Event::Snapshot {
                 ask,
                 owner,
@@ -336,11 +435,13 @@ impl State {
                 if let Ok(Observed::Selected(scope)) = &result {
                     current.extent = Some(scope.extent);
                 }
-                if let Err(cause) = &result {
-                    if let Some(waiter) = current.waiting.take() {
-                        effects.push(Effect::Answer(waiter, Err(*cause)));
+                if let Ok(Observed::Snapshot(snapshot)) = &result {
+                    if let Some(repo) = &snapshot.repository {
+                        current.graph.accept(&key, &repo.graph_version, effects);
                     }
-                    self.clear(effects);
+                }
+                if let Err(cause) = &result {
+                    self.clear(*cause, effects);
                 }
                 effects.push(Effect::Answer(ask, result));
             }
@@ -360,17 +461,23 @@ pub(crate) fn update(state: &State, event: Event) -> Next<State, Effect> {
 // the last notification forever. A change during a read stays ready.
 pub(crate) fn work(state: &State) -> Owed<Effect, Event> {
     let owed = Owed::nothing();
-    match state.selected.as_ref() {
-        Some(s) if s.notice == Notice::Grouping => owed.after(
+    let Some(s) = &state.selected else {
+        return owed;
+    };
+    let owed = if s.notice == Notice::Grouping {
+        owed.after(
             std::time::Duration::from_millis(100),
             Event::Flush(s.key.clone()),
-        ),
-        _ => owed,
-    }
+        )
+    } else {
+        owed
+    };
+    s.graph.work(&s.key, owed)
 }
 
 #[cfg(test)]
 mod tests {
+    mod graph;
     use super::*;
     use keepdeck_lifecycle_api::{LiveWorkspace, WorkspaceId};
     use std::collections::BTreeMap;
