@@ -641,6 +641,15 @@ describe("McpDialog", () => {
     expect(button("Show permissions")).toBeDefined();
     await click("Cancel");
     expect(present(button("Save"), "save").disabled).toBe(false);
+    expect(button("2 permissions requested")).toBeUndefined();
+    mcp.login.run.mockResolvedValueOnce({
+      kind: "review", available: ["profile"], required: ["profile"], requested: ["profile"],
+    });
+    await click("Permissions");
+    expect(mcp.login.run.mock.lastCall?.[0]).toMatchObject({ inspect: true, selection: null, confirmed: null });
+    expect(document.querySelector(".mcp-scopes")?.textContent).toContain("profile");
+    expect(document.querySelector(".mcp-scopes")?.textContent).not.toContain("write");
+    await click("Cancel");
     mcp.login.run.mockResolvedValueOnce({ kind: "cancelled" });
     await click("Sign in again…");
     expect(mcp.login.run.mock.lastCall?.[0]).toMatchObject({ selection: null, confirmed: null });

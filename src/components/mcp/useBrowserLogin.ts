@@ -95,7 +95,10 @@ export function useBrowserLogin(form: McpForm, workspace: string | null, savedNa
   const endReview = () => {
     // Extra permissions belong to this request. A pre-login choice survives
     // cancellation so the next attempt can use the same permissions.
-    if (review?.additional) select(null);
+    if (review?.additional) {
+      select(null);
+      setCatalog(null);
+    }
     setReview(null);
   };
 
