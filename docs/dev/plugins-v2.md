@@ -1,6 +1,6 @@
 # Plugins v2
 
-Plugins v2 uses [API revision 100](../../packages/plugin-api/src/manifest/version.ts). Both the current revision and the minimum accepted revision are 100. The host can show an incompatible installation in Settings while keeping its code inactive. Existing plugin settings and session data keep their storage identities.
+Plugins v2 uses [API revision 101](../../packages/plugin-api/src/manifest/version.ts) and accepts a minimum revision of 100. The [external bridge protocol](../../src/plugins/external/rpc/protocol.ts) stays at revision 100 for both logic and views. Its historical `apiVersion` field identifies the wire format. The host can show an incompatible installation in Settings while keeping its code inactive. Existing plugin settings and session data keep their storage identities.
 
 ## The decision
 
@@ -87,11 +87,26 @@ The [host](../../src/plugins/external/realmPlugin.ts) registers these views from
 
 The [logic bridge](../../packages/plugin-guest/src/connect.ts) and the [view channel](../../packages/plugin-guest/src/view.ts) have separate lifetimes.
 
-1. Discovery checks compatibility before loading code. The parent passes the hidden logic frame an RPC port with `kd-connect`. The guest sends `ready` with its API revision. The host replies with `init`, its revision and the manifest. The guest checks the revision before activation and reports `activated` or `failed`.
+1. Discovery checks compatibility before loading code. The parent passes the hidden logic frame an RPC port with `kd-connect`. The guest sends `ready` with its bridge revision. The host replies with `init`, its bridge revision and the manifest. The guest checks the wire format and manifest compatibility before activation and reports `activated` or `failed`.
 2. On each view load the host sends a `kd-view` challenge to the expected origin. The [view host](../../src/plugins/external/externalView.tsx) checks the source, origin, URL, nonce and revision before accepting the document’s new port. This port carries only view facts and state. The privileged RPC port stays with the logic frame.
 3. `init(facts, state, save)` receives the latest facts and the previous JSON snapshot, initially `null`. Call `save(snapshot)` when working state changes. The logic frame retains the snapshot for that registration and workspace instance. `update(facts)` reports subsequent changes. Replacing the document closes its channel. Disposing the instance ends its saved state.
 
 Run `node scripts/pack-plugin.mjs <plugin-dir> -o <out.kdplugin>` from the repository root. The [packer](../../scripts/pack-plugin.mjs) validates the tree and writes a stored ZIP with a generated `container.json`. Container format 1 is independent of the plugin API revision. Leave `container.json` and `SIGNATURE` out of the input tree.
+
+## Git checkout selection
+
+The host always loads the required built-in Git plugin. Once activation succeeds, only that instance can use [`services.gitOperations`](../../packages/plugin-api/src/context/gitOperations.ts). The external bridge exposes no such service. The main page is trusted to keep its activation key private.
+
+Call `discover(workspace, teamId?)` to select a directory. The host resolves the workspace instance and assignment revisions. Rust checks the [live directories](../../crates/lifecycle/impl/src/domain/machine/roots.rs) before and after the read. A team must have its own live attachment. Omitting the team selects the workspace folder. Each discovery replaces the preceding selection for the activation, including when a later request reaches Rust first.
+
+| Observation | What the client can infer |
+| --- | --- |
+| `extent: "folder"` | Only the selected subtree is in scope. Keep file operations relative to it. Do not offer repository-wide history or writes from this selection. |
+| `extent: "checkout"` | The selection is the checkout root. Other worktrees still require their own selection. |
+| `linked: true` | The private Git directory and shared repository differ. HEAD and the index belong to the selected worktree. |
+| `head.kind` | An unborn branch has a name, a checked-out branch has a name and a commit, and a detached checkout has only a commit. |
+
+Call `inspect(scope)` to read HEAD again. The handle can survive a new commit. A directory replacement, loss of a live attachment or plugin restart invalidates it. Discard invalid handles and discover the target again. These two operations grant no write permission. Verification around a read cannot exclude a concurrent external write.
 
 ## The right dock
 
