@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act, createRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { installTokenWorker } from "@keepdeck/code-kit/testing";
 import { CodeView } from "./CodeView";
 import { installResizeObserver, pinListViewport } from "./virtualGeometry.test-support";
@@ -46,6 +46,74 @@ describe("CodeView", () => {
       </div>,
     ));
     expect(panel.querySelector(".kd-code__text")?.textContent).toBe("plain");
+  });
+
+  function key(key: string, options: KeyboardEventInit = {}, target: HTMLElement = panel) {
+    act(() => {
+      target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...options }));
+    });
+  }
+
+  function copy() {
+    const clipboardData = new DataTransfer();
+    const event = new ClipboardEvent("copy", { bubbles: true, cancelable: true, clipboardData });
+    panel.dispatchEvent(event);
+    return clipboardData.getData("text/plain");
+  }
+
+  it("copies ranges beyond the window and selects whole graphemes from the keyboard", async () => {
+    const text = "😀\tA\r\n" + "more\r\n".repeat(200) + "finish";
+    await show(text);
+    key("ArrowRight", { shiftKey: true });
+    expect(copy()).toBe("😀");
+    key("PageDown", { shiftKey: true });
+    key("PageDown", { shiftKey: true });
+    expect(copy()).toBe(text.slice(0, text.indexOf("more") + 37 * 6 + 2));
+    key("a", { metaKey: true });
+    scroll(2000);
+    expect(copy()).toBe(text);
+    expect(panel.querySelector('[data-index="0"]')).toBeNull();
+    expect(panel.querySelector("mark")?.textContent).toBe("more");
+  });
+
+  it("keeps a mouse selection when its start scrolls out of the window", async () => {
+    const text = "first\n" + "more\t\r\n".repeat(199) + "last";
+    await show(text);
+    const start = panel.querySelector<HTMLElement>('[data-line="0"]');
+    if (!start) throw new Error("Missing first line");
+    act(() => { start.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, clientX: 0 })); });
+    scroll(2000);
+    const end = panel.querySelector('[data-line="101"]');
+    const hit = vi.spyOn(document, "elementFromPoint").mockReturnValue(end);
+    try {
+      act(() => {
+        window.dispatchEvent(new MouseEvent("mousemove", { clientX: 799, clientY: 28 }));
+        window.dispatchEvent(new MouseEvent("mouseup"));
+      });
+      expect(copy()).toBe("first\n" + "more\t\r\n".repeat(100) + "more\t");
+    } finally {
+      hit.mockRestore();
+    }
+  });
+
+  it("finds a line beyond the DOM, selects the match and returns focus on Escape", async () => {
+    await show("start\n" + "row\n".repeat(500) + "found it");
+    panel.tabIndex = 0;
+    key("f", { metaKey: true });
+    const input = panel.querySelector("input");
+    if (!input) throw new Error("Missing search");
+    act(() => {
+      const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+      set?.call(input, "found");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(panel.scrollTop).toBeGreaterThan(9000);
+    scroll(panel.scrollTop);
+    expect(panel.querySelector("mark")?.textContent).toBe("found");
+    key("Escape", {}, input);
+    expect(panel.querySelector("input")).toBeNull();
+    expect(document.activeElement).toBe(panel);
+    expect(copy()).toBe("found");
   });
 
   it("only mounts a viewport plus overscan and reuses the color request across 60k lines", async () => {

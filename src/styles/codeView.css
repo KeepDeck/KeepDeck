@@ -43,3 +43,39 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+.kd-code mark {
+  color: inherit;
+  background: #35527c;
+}
+
+.kd-code__find {
+  position: sticky;
+  top: 0;
+  left: 0;
+  width: fit-content;
+  height: 0;
+  z-index: 3;
+}
+
+.kd-code__find > div {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  background: var(--kd-float);
+  border: 1px solid var(--kd-seam);
+  color: var(--kd-text-2);
+}
+
+.kd-code__find input,
+.kd-code__find button {
+  background: var(--kd-tile);
+  border: 1px solid var(--kd-seam);
+  color: var(--kd-text);
+  padding: 4px 8px;
+}
+
+.kd-code__find button:hover {
+  background: var(--kd-hover);
+}

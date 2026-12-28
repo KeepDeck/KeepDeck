@@ -1,5 +1,7 @@
-import { memo, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { sourceFile, TokenLine, useHighlight, type HighlightedDocument, type SourceFile } from "@keepdeck/code-kit";
+import { useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { sourceFile, useHighlight } from "@keepdeck/code-kit";
+import { CodeLine } from "./CodeLine";
+import { useCodeSelection } from "./useCodeSelection";
 import { useRowWindow } from "./useRowWindow";
 
 interface CodeViewProps {
@@ -58,8 +60,15 @@ export function CodeView({ text, lang, wrap, scrollRef }: CodeViewProps) {
     if (wrap) panel.scrollLeft = 0;
   }, [rows, scrollRef, wrap]);
 
+  const { findBar, selection, onMouseDown } = useCodeSelection({
+    after: source,
+    scrollRef,
+    firstLine: () => rows.rowAt(scrollRef.current?.scrollTop ?? 0)?.index ?? 0,
+    reveal: (_, line) => rows.reveal(line),
+  });
   return (
     <div
+      onMouseDown={onMouseDown}
       className={wrap ? "kd-code kd-code--wrap" : "kd-code"}
       style={{
         height: rows.totalSize,
@@ -67,24 +76,13 @@ export function CodeView({ text, lang, wrap, scrollRef }: CodeViewProps) {
         minWidth: wrap ? undefined : `calc(${source.columns}ch + 80px)`,
       }}
     >
+      {findBar}
       {rows.items.map(({ index, key, start }) => (
         <div key={key} className="kd-code__row" data-index={index} ref={rows.measure} style={{ top: start }}>
           <span className="kd-code__number kd-inert" aria-hidden>{index + 1}</span>
-          <CodeLine source={source} colors={colors} index={index} />
+          <CodeLine side="after" selection={selection} source={source} colors={colors} index={index} />
         </div>
       ))}
     </div>
   );
 }
-
-const CodeLine = memo(function CodeLine({ source, colors, index }: {
-  source: SourceFile;
-  colors: HighlightedDocument | null;
-  index: number;
-}) {
-  return (
-    <span className="kd-code__text">
-      {colors ? <TokenLine tokens={colors.line(index)} /> : source.line(index) || " "}
-    </span>
-  );
-});
