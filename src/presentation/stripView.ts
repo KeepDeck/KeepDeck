@@ -128,7 +128,7 @@ export function stripView(
   // is put away or restored.
   const letters = workspaceMarks(workspaces);
   const order = shown.map((ws) => ws.id);
-  const marks = shown.map((ws): WorkspaceMark => {
+  const marks = shown.map((ws, position): WorkspaceMark => {
     const openTeam = openTeamOf(ws, viewByWs[ws.id]);
     // ONE pass: each team's dot is the row's, and the same dots fold into
     // the mark's — the two can never rank a team differently.
@@ -143,7 +143,7 @@ export function stripView(
       };
     });
     const dot = markDot(teams.map((team) => team.dot), ws.panes.length);
-    const steps = stepPlaces(order, ws.id);
+    const steps = stepPlaces(order, ws.id, position);
     if (ws.id === activeId) {
       active = { id: ws.id, name: ws.name, moveUp: steps.up, moveDown: steps.down };
     }

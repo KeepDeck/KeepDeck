@@ -282,6 +282,12 @@ describe("stepPlaces", () => {
 
   it("offers no step for an id the column does not hold", () => {
     expect(stepPlaces(order, "zz")).toEqual({ up: null, down: null });
+    expect(stepPlaces(order, "zz", 1)).toEqual({ up: null, down: null });
+  });
+
+  it("uses the current neighbours if a move changed a known position", () => {
+    const moved = ["c", "a", "b"];
+    expect(stepPlaces(moved, "b", 1)).toEqual({ up: { before: "a" }, down: null });
   });
 });
 

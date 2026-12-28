@@ -453,8 +453,11 @@ export function moveWorkspace<T extends { id: string }>(
 export function stepPlaces(
   order: readonly string[],
   id: string,
+  position?: number,
 ): { up: WorkspacePlace | null; down: WorkspacePlace | null } {
-  const at = order.indexOf(id);
+  // The strip already knows the row. An older position may name another
+  // workspace after a move, so the id remains authoritative.
+  const at = position !== undefined && order[position] === id ? position : order.indexOf(id);
   if (at < 0) return { up: null, down: null };
   return {
     up: at > 0 ? { before: order[at - 1] } : null,

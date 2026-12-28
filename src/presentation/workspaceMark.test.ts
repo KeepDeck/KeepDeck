@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Workspace } from "../domain/deck";
 import { createWorkspaceInstance } from "../domain/workspaceInstance";
 import { workspaceInitials, workspaceMarks } from "./workspaceMark";
@@ -12,7 +12,10 @@ const ws = (id: string, name: string, mark?: string): Workspace => ({
   panes: [],
   ...(mark !== undefined && { mark }),
 });
-const marksOf = (deck: Workspace[]) => deck.map((w) => workspaceMarks(deck).get(w.id));
+const marksOf = (deck: Workspace[]) => {
+  const marks = workspaceMarks(deck);
+  return deck.map((w) => marks.get(w.id));
+};
 
 describe("workspaceInitials", () => {
   it("takes two words' initials, else a word's first two letters, case as typed", () => {
@@ -41,6 +44,41 @@ describe("workspaceMarks — unique across the deck", () => {
   it("gives two of one name the next rung, and the digit when the ladder runs out", () => {
     expect(marksOf([ws("a", "Test"), ws("b", "Test")])).toEqual(["Te", "Tt"]);
     expect(marksOf([ws("a", "x"), ws("b", "x"), ws("c", "x")])).toEqual(["x", "x2", "x3"]);
+  });
+
+  it("tries each numbered mark once even when the entire deck shares one prefix", () => {
+    const deck = Array.from({ length: 128 }, (_, i) => ws(`id-${i}`, "x"));
+    const probes = vi.spyOn(Set.prototype, "has");
+    const count = () => probes.mock.calls.filter(([key]) => typeof key === "string" && /^x\d*$/.test(key)).length;
+    try {
+      const assigned = workspaceMarks(deck);
+      const cold = count();
+      const again = workspaceMarks(deck);
+      const changedPanes = workspaceMarks(deck.map((entry) => ({ ...entry, panes: [] })));
+      const total = count();
+      expect(assigned.get("id-127")).toBe("x128");
+      expect(cold).toBeGreaterThan(0);
+      expect(cold).toBeLessThanOrEqual(2 * deck.length);
+      expect(total).toBe(cold);
+      expect(again).toBe(assigned);
+      expect(changedPanes).toBe(assigned);
+    } finally {
+      probes.mockRestore();
+    }
+  });
+
+  it("keeps reservations in deck order across edits, restores and reads of older versions", () => {
+    const a = ws("a", "𐐀");
+    const b = ws("b", "𐐀");
+    const reserved = ws("c", "custom", "𐐀2");
+    const archived: Workspace = { ...a, archived: { phase: "archived", at: "2026-12-01T00:00:00Z" } };
+    const original = [archived, b, reserved];
+    expect(marksOf(original)).toEqual(["𐐀", "𐐀3", "𐐀2"]);
+    expect(marksOf([a, b, reserved])).toEqual(["𐐀", "𐐀3", "𐐀2"]);
+    expect(workspaceMarks([b, a, reserved]).get("b")).toBe("𐐀");
+    expect(marksOf([b, a, { ...reserved, mark: "𐐀4" }])).toEqual(["𐐀", "𐐀2", "𐐀4"]);
+    expect(marksOf([b, { ...a, name: "Beta" }, { ...reserved, mark: "𐐀4" }])).toEqual(["𐐀", "Be", "𐐀4"]);
+    expect(marksOf(original)).toEqual(["𐐀", "𐐀3", "𐐀2"]);
   });
 
   it("lets deck order decide who keeps the plain initials", () => {

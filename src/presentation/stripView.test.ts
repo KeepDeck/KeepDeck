@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { team, teamedWorkspace, workspace } from "../domain/deck/reducer.testSupport";
 import type { Workspace } from "../domain/deck";
 import type { AgentMark, MarkOf } from "./agentMark";
@@ -95,6 +95,19 @@ describe("stripView active workspace", () => {
       ["ws-b", { before: "ws-a" }, { after: "ws-e" }],
       ["ws-e", { before: "ws-b" }, null],
     ]);
+  });
+
+  it("uses each visible position without searching the order for that workspace again", () => {
+    const deck = Array.from({ length: 128 }, (_, i) => workspace(`row-${i}`, []));
+    const searches = vi.spyOn(Array.prototype, "indexOf");
+    try {
+      const { marks } = stripView(deck, frames({}), "row-64", {});
+      const lookups = searches.mock.calls.filter(([id]) => typeof id === "string" && id.startsWith("row-"));
+      expect(lookups).toHaveLength(0);
+      expect(marks[64]).toMatchObject({ moveUp: { before: "row-63" }, moveDown: { after: "row-65" } });
+    } finally {
+      searches.mockRestore();
+    }
   });
 
   it("draws no mark for an archived workspace, and moves among the marks there are", () => {

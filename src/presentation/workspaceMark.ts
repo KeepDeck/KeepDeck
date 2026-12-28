@@ -51,11 +51,36 @@ function ladder(words: string[][]): string[] {
   return rungs.filter((rung): rung is string => rung !== null);
 }
 
-/** Every workspace's letters, by id: its own when the person chose them,
- * else the first rung of its name's ladder no workspace before it — and no
- * workspace's own letters — holds. */
+// The strip and window read the same immutable deck. A change to a pane
+// creates another array, but only the ordered ids, names and manual marks
+// can change the letters. Keep just those inputs across revisions.
+type MarkInput = { id: string; name: string; mark: string | undefined };
+const byDeck = new WeakMap<readonly Workspace[], ReadonlyMap<string, string>>();
+let previous: { inputs: MarkInput[]; letters: ReadonlyMap<string, string> } | undefined;
+
 export function workspaceMarks(workspaces: readonly Workspace[]): ReadonlyMap<string, string> {
-  const taken = new Set(workspaces.flatMap((ws) => (ws.mark !== undefined ? [ws.mark] : [])));
+  const cached = byDeck.get(workspaces);
+  if (cached) return cached;
+  if (!previous || !sameInputs(previous.inputs, workspaces)) {
+    const next = workspaces.map(({ id, name, mark }) => ({ id, name, mark }));
+    previous = { inputs: next, letters: assignMarks(next) };
+  }
+  byDeck.set(workspaces, previous.letters);
+  return previous.letters;
+}
+
+function sameInputs(inputs: readonly MarkInput[], workspaces: readonly Workspace[]): boolean {
+  return inputs.length === workspaces.length && workspaces.every(({ id, name, mark }, i) =>
+    id === inputs[i].id && name === inputs[i].name && mark === inputs[i].mark
+  );
+}
+
+/** Reserve the person's own marks first, then take the first available
+ * rung in deck order, archived workspaces included. */
+function assignMarks(workspaces: readonly MarkInput[]): ReadonlyMap<string, string> {
+  const taken = new Set<string>();
+  for (const { mark } of workspaces) if (mark !== undefined) taken.add(mark);
+  const nextNumber = new Map<string, number>();
   const marks = new Map<string, string>();
   for (const ws of workspaces) {
     if (ws.mark !== undefined) {
@@ -64,9 +89,15 @@ export function workspaceMarks(workspaces: readonly Workspace[]): ReadonlyMap<st
     }
     const rungs = ladder(wordsOf(ws.name));
     let letters = rungs.find((rung) => !taken.has(rung));
-    for (let n = 2; letters === undefined; n++) {
-      const numbered = `${rungs[0] === "?" ? "?" : Array.from(rungs[0])[0]}${n}`;
-      if (!taken.has(numbered)) letters = numbered;
+    if (letters === undefined) {
+      // Taken marks only accumulate during this pass. Earlier numbers
+      // for this prefix are still occupied, even across different names.
+      const prefix = Array.from(rungs[0])[0];
+      let n = nextNumber.get(prefix) ?? 2;
+      do {
+        letters = `${prefix}${n++}`;
+      } while (taken.has(letters));
+      nextNumber.set(prefix, n);
     }
     taken.add(letters);
     marks.set(ws.id, letters);
