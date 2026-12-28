@@ -9170,3 +9170,82 @@ fn archive_parks_remote_clients_added_singly_or_with_a_team_before_and_after_rel
         assert!(sim.carried.contains(&Cmd::MarkArchived { workspace: ws(), panes: vec![], park: clients }));
     }
 }
+
+fn root_facts() -> StartFacts {
+    let mut facts = start_facts();
+    let mut workspace = start::StartWorkspace {
+        instance: "ws-a#1".into(),
+        cwd: "/repo".into(),
+        assigned_at: Revision(0),
+        teams: BTreeMap::new(),
+    };
+    workspace.teams.insert(team("1"), start::StartDirectory { cwd: "/wt/kd-app-1".into(), assigned_at: Revision(0) });
+    facts.workspaces.insert(ws(), workspace);
+    facts.workspaces.insert(elsewhere(), start::StartWorkspace {
+        instance: "ws-b#1".into(),
+        cwd: "/b".into(),
+        assigned_at: Revision(0),
+        teams: BTreeMap::new(),
+    });
+    facts
+}
+
+#[test]
+fn live_roots_only_publish_matching_assignments_even_without_panes() {
+    let mut sim = Sim::starting(root_facts());
+    let first = sim.state.live_roots().clone();
+    assert_eq!(first.0[&elsewhere()].directory.cwd, "/b");
+    assert_eq!(first.0[&ws()].teams[&team("1")].cwd, "/wt/kd-app-1");
+    assert!(!first.0[&ws()].teams.contains_key(&team("r")));
+    sim.facts(|facts| facts.active = Some(ws()));
+    assert_eq!(&first, sim.state.live_roots());
+    sim.facts(|facts| facts.workspaces.get_mut(&elsewhere()).unwrap().cwd = "/b ".into());
+    assert!(!sim.state.live_roots().0.contains_key(&elsewhere()));
+    sim.facts(|facts| facts.workspaces.get_mut(&elsewhere()).unwrap().cwd = "/b".into());
+    assert_ne!(sim.state.live_roots().0[&elsewhere()], first.0[&elsewhere()]);
+    assert_eq!(sim.state.live_roots().0[&ws()], first.0[&ws()]);
+}
+
+#[test]
+fn live_roots_change_on_a_batched_return_or_new_instance_but_ignore_stale_facts() {
+    let mut sim = Sim::starting(root_facts());
+    let first = sim.state.live_roots().0[&ws()].clone();
+    sim.revision += 2;
+    sim.facts(|facts| facts.workspaces.get_mut(&ws()).unwrap().assigned_at = facts.deck_rev);
+    let returned = sim.state.live_roots().0[&ws()].clone();
+    assert_ne!(returned.directory.generation, first.directory.generation);
+    assert_ne!(returned.teams[&team("1")].generation, first.teams[&team("1")].generation);
+    sim.send(Event::StartFacts { facts: root_facts() });
+    assert_eq!(returned, sim.state.live_roots().0[&ws()]);
+    sim.facts(|facts| facts.workspaces.get_mut(&ws()).unwrap().instance = "ws-a#2".into());
+    assert_ne!(returned.directory.generation, sim.state.live_roots().0[&ws()].directory.generation);
+}
+
+#[test]
+fn live_roots_revoke_before_cleanup_and_never_fall_back_to_the_workspace() {
+    let mut sim = Sim::starting(root_facts());
+    let before = sim.state.live_roots().0[&ws()].clone();
+    let ask = sim.close(disband("1", consent_for_team_1()));
+    assert_eq!(sim.refusal(ask), None);
+    assert!(sim.state.world.teams.contains_key(&team("1")));
+    assert!(!sim.state.live_roots().0[&ws()].teams.contains_key(&team("1")));
+    assert_eq!(before.directory, sim.state.live_roots().0[&ws()].directory);
+    sim.drive();
+    assert!(!sim.state.live_roots().0[&ws()].teams.contains_key(&team("1")));
+    sim.intent(Intent::Archive { workspace: ws() });
+    assert!(!sim.state.live_roots().0.contains_key(&ws()));
+    assert!(sim.state.live_roots().0.contains_key(&elsewhere()));
+}
+
+#[test]
+fn live_roots_revoke_when_the_lifecycle_moves_first() {
+    let mut sim = Sim::starting(root_facts());
+    let before = sim.state.live_roots().0[&elsewhere()].clone();
+    let describe = |cwd| Intent::Describe {
+        workspace: elsewhere(), name: "b".into(), cwd: Dir::new(cwd), worktree_base: None, repo: None,
+    };
+    sim.intent(describe("/other"));
+    assert!(!sim.state.live_roots().0.contains_key(&elsewhere()));
+    sim.intent(describe("/b"));
+    assert_ne!(before.directory.generation, sim.state.live_roots().0[&elsewhere()].directory.generation);
+}

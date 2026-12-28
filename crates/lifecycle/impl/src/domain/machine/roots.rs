@@ -1,0 +1,90 @@
+//! A directory is usable while both the deck and the lifecycle own the
+//! same attachment. Number it here, before a watch can skip a revocation.
+
+use super::snapshot::{Reading, TeamPhase, WorkspacePhase};
+use super::State;
+use crate::domain::dir::Dir;
+use crate::domain::ids::Counter;
+use crate::domain::world::TeamAt;
+use keepdeck_lifecycle_api::{LiveDirectory, LiveRoots, LiveWorkspace};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct Assignments {
+    live: LiveRoots,
+    next: Counter,
+}
+
+impl State {
+    /// For links to local services. This says where a workspace and its
+    /// teams are, independently of any caller's permission to use them.
+    pub fn live_roots(&self) -> &LiveRoots {
+        &self.roots.live
+    }
+}
+
+fn matches_directory(cwd: &str, known: &Dir) -> bool {
+    // Dir removes surrounding whitespace. Never grant a neighbouring
+    // folder because its name happens to end in a space.
+    cwd.starts_with('/') && known.as_str().starts_with('/') && !cwd.contains('\0')
+        && cwd.trim_end_matches('/') == known.as_str().trim_end_matches('/')
+}
+
+#[test]
+fn an_empty_directory_never_confirms_the_filesystem_root() {
+    assert!(!matches_directory("/", &Dir::new("   ")));
+    assert!(matches_directory("/", &Dir::new("/")));
+}
+
+fn directory(cwd: &str, assigned_at: u64, next: &mut Counter) -> LiveDirectory {
+    let (generation, following) = next.next();
+    *next = following;
+    LiveDirectory { cwd: cwd.to_owned(), assigned_at, generation }
+}
+
+pub(super) fn refresh(state: &mut State) {
+    let mut assignments = std::mem::take(&mut state.roots);
+    let Assignments { live: LiveRoots(roots), next } = &mut assignments;
+    let facts = state.starts.facts.as_ref().filter(|_| state.open() && !state.sessions_down);
+    if let Some(facts) = facts {
+        let read = Reading::batch(state);
+        roots.retain(|id, _| facts.workspaces.contains_key(id));
+        for (id, fact) in &facts.workspaces {
+            let present = state.world.workspaces.get(id).is_some_and(|ws| {
+                matches_directory(&fact.cwd, &ws.cwd) && !read.folder_leaving(&ws.cwd)
+            });
+            if !present || fact.instance.is_empty() || fact.assigned_at.0 > facts.deck_rev.0
+                || read.workspace_phase(id) != Some(WorkspacePhase::Live)
+            {
+                roots.remove(id);
+                continue;
+            }
+            if !roots.get(id).is_some_and(|old| {
+                old.instance == fact.instance && old.directory.cwd == fact.cwd && old.directory.assigned_at == fact.assigned_at.0
+            }) {
+                roots.insert(id.clone(), LiveWorkspace {
+                    instance: fact.instance.clone(),
+                    directory: directory(&fact.cwd, fact.assigned_at.0, next),
+                    teams: BTreeMap::new(),
+                });
+            }
+            let teams = &mut roots.get_mut(id).expect("live workspace").teams;
+            teams.retain(|team, _| fact.teams.contains_key(team));
+            for (team, at) in &fact.teams {
+                let attached = state.world.teams.get(team).is_some_and(|row| {
+                    row.workspace == *id && matches!(&row.at, TeamAt::Attached { cwd, .. }
+                        if matches_directory(&at.cwd, cwd) && !read.folder_leaving(cwd))
+                });
+                if !attached || at.assigned_at.0 > facts.deck_rev.0 || read.team_phase(team) != Some(TeamPhase::Live) {
+                    teams.remove(team);
+                } else if !teams.get(team).is_some_and(|old| old.cwd == at.cwd && old.assigned_at == at.assigned_at.0) {
+                    teams.insert(team.clone(), directory(&at.cwd, at.assigned_at.0, next));
+                }
+            }
+        }
+    } else {
+        roots.clear();
+    }
+    state.roots = assignments;
+}

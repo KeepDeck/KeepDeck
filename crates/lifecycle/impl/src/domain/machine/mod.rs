@@ -14,6 +14,7 @@ mod create;
 mod launch;
 mod sessions;
 mod rows;
+mod roots;
 pub mod queries;
 pub mod snapshot;
 pub mod start;
@@ -265,6 +266,8 @@ pub struct State {
     pub next: Counters,
     #[serde(default)]
     pub starts: start::Starts,
+    #[serde(default)]
+    roots: roots::Assignments,
 }
 
 /// A timer of the machine.
@@ -440,6 +443,7 @@ impl State {
             saved: None,
             next,
             starts: start::Starts::default(),
+            roots: roots::Assignments::default(),
         }
     }
 
@@ -486,6 +490,7 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
     let mut fx = Fx(Vec::new());
     step(&mut next, event, &mut fx);
     settle(&mut next, &mut fx);
+    roots::refresh(&mut next);
     let mut out = if &next == state { stay() } else { to(next) };
     for effect in fx.0 {
         out = out.run(effect);

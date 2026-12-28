@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Pane, PaneIdle, TeamLocation, Workspace } from "../../domain/deck";
+import { teamsOf } from "../../domain/deck";
 import { createWorkspaceInstance } from "../../domain/workspaceInstance";
 import { deckState, teamedWorkspace } from "../../domain/deck/reducer.testSupport";
 import type { CommandId } from "../../ipc/generated/lifecycle/CommandId";
@@ -106,6 +107,33 @@ function rig() {
 }
 
 describe("the page's start facts", () => {
+  it("drops the last team when its workspace also changes position", () => {
+    const { actions, store, facts } = rig();
+    const ws = store.getSnapshot().workspaces[0];
+    const other: Workspace = { ...ws, id: "ws-2", instance: createWorkspaceInstance(), panes: [], teams: undefined };
+    actions.hydrate({ ...store.getSnapshot(), workspaces: [other, ws] });
+    expect(facts.current().workspaces[ws.id].teams).toHaveProperty("team-1");
+    actions.hydrate({ ...store.getSnapshot(), workspaces: [{ ...ws, panes: [], teams: undefined }] });
+    expect(facts.current().workspaces[ws.id].teams).toEqual({});
+  });
+
+  it("records a team's reattachment without changing its workspace assignment", () => {
+    const { actions, store, facts } = rig();
+    const ws = store.getSnapshot().workspaces[0];
+    const team = teamsOf(ws)[0];
+    const move = (cwd: string) => actions.hydrate({
+      ...store.getSnapshot(),
+      workspaces: [{ ...ws, teams: [{ ...team, location: { kind: "attached", cwd } }] }],
+    });
+    move("/wt");
+    const before = facts.current().workspaces[ws.id];
+    move("/other");
+    move("/wt");
+    const after = facts.current().workspaces[ws.id];
+    expect(after.assignedAt).toBe(before.assignedAt);
+    expect(after.teams[team.id].assignedAt).toBeGreaterThan(before.teams[team.id].assignedAt);
+  });
+
   it("distinguishes a return to the same folder before an empty workspace is sent again", () => {
     const { actions, store, facts } = rig();
     const empty: Workspace = { ...store.getSnapshot().workspaces[0], cwd: "/a", panes: [], teams: [] };

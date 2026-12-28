@@ -1,5 +1,6 @@
 import {
   initialDeckState,
+  teamsOf,
   type DeckAction,
   type DeckState,
   type TitleAgent,
@@ -55,12 +56,22 @@ export function createDeckStore(
   let roots = new Map<string, StartWorkspace>();
   function trackRoots(deck: DeckState): void {
     const next = new Map<string, StartWorkspace>();
-    for (const ws of deck.workspaces) {
+    for (const [index, ws] of deck.workspaces.entries()) {
       if (ws.archived) continue;
       const old = roots.get(ws.id);
-      next.set(ws.id, old?.instance === ws.instance && old.cwd === ws.cwd
-        ? old
-        : { instance: ws.instance, cwd: ws.cwd, assignedAt: revision });
+      const same = old?.instance === ws.instance && old.cwd === ws.cwd;
+      const previous = state.workspaces[index];
+      if (same && previous?.id === ws.id && previous.teams === ws.teams) {
+        next.set(ws.id, old);
+        continue;
+      }
+      const attached = new Map<string, StartWorkspace["teams"][string]>();
+      for (const { id, location } of teamsOf(ws)) {
+        if (location.kind !== "attached") continue;
+        const prior = same ? old.teams[id] : undefined;
+        attached.set(id, prior?.cwd === location.cwd ? prior : { cwd: location.cwd, assignedAt: revision });
+      }
+      next.set(ws.id, { instance: ws.instance, cwd: ws.cwd, assignedAt: same ? old.assignedAt : revision, teams: Object.fromEntries(attached) });
     }
     roots = next;
   }

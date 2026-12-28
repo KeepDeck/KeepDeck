@@ -52,6 +52,16 @@ pub struct StartWorkspace {
     pub instance: String,
     pub cwd: String,
     pub assigned_at: Revision,
+    #[serde(default)]
+    pub teams: BTreeMap<TeamId, StartDirectory>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "lifecycle/")]
+pub struct StartDirectory {
+    pub cwd: String,
+    pub assigned_at: Revision,
 }
 
 /// One pane, as the page has it.

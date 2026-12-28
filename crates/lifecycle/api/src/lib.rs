@@ -59,6 +59,31 @@ pub struct AttemptId(pub u64);
 #[ts(export, export_to = "lifecycle/")]
 pub struct TeamId(pub String);
 
+/// `ws-` and a random token; older decks hold `ws-N`, which stays valid.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "lifecycle/")]
+pub struct WorkspaceId(pub String);
+
+/// Current local directories. A generation identifies one uninterrupted
+/// attachment within a host launch. A reader can miss intermediate states
+/// without confusing a later attachment to the same path for the first.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LiveRoots(pub std::collections::BTreeMap<WorkspaceId, LiveWorkspace>);
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LiveWorkspace {
+    pub instance: String,
+    pub directory: LiveDirectory,
+    pub teams: std::collections::BTreeMap<TeamId, LiveDirectory>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LiveDirectory {
+    pub cwd: String,
+    pub assigned_at: u64,
+    pub generation: u64,
+}
+
 /// How the deck loaded, as TS says at the handshake.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
