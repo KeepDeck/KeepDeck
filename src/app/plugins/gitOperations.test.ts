@@ -106,9 +106,34 @@ describe("Git activation and scope", () => {
     expect(await service.discover({ ...workspace, instance: "old" })).toEqual(revoked);
     expect(ipc.discover).toHaveBeenCalledOnce();
     expect(ipc.inspect).not.toHaveBeenCalled();
+    expect(ipc.revoke).toHaveBeenCalledExactlyOnceWith("owner");
+    expect(ipc.bind).toHaveBeenCalledOnce();
     ipc.discover.mockRejectedValueOnce("notCheckout").mockRejectedValueOnce(new Error("/private"));
     expect(await service.discover(workspace)).toEqual({ ok: false, error: "notCheckout" });
     expect(await service.discover(workspace)).toEqual({ ok: false, error: "unavailable" });
+  });
+
+  it.each(["ready", "pending"])("retires a %s owner on local refusal before a rapid reselection", async (state) => {
+    const { ipc, service } = fixture();
+    const entered = deferred<void>();
+    const bound = deferred<string>();
+    ipc.bind.mockImplementationOnce(() => { entered.resolve(); return bound.promise; });
+    const prior = service.discover(workspace);
+    await entered.promise;
+    if (state === "ready") {
+      bound.resolve("old");
+      expect((await prior).ok).toBe(true);
+    }
+    const refused = service.discover(workspace, "missing");
+    const next = service.discover(workspace);
+    bound.resolve("old");
+    expect(await refused).toEqual(revoked);
+    if (state === "pending") expect(await prior).toEqual(revoked);
+    expect((await next).ok).toBe(true);
+    expect(ipc.revoke).toHaveBeenCalledExactlyOnceWith("old");
+    expect(ipc.revoke.mock.invocationCallOrder[0]).toBeLessThan(ipc.bind.mock.invocationCallOrder[1]);
+    expect(ipc.discover).toHaveBeenLastCalledWith("owner", expect.anything(), 1);
+    expect(ipc.discover).toHaveBeenCalledTimes(state === "ready" ? 2 : 1);
   });
 
   it("checks a team's original assignment after binding and the workspace again after inspection", async () => {

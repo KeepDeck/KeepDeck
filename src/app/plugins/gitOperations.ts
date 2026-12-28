@@ -66,10 +66,22 @@ export function createGitOperations(roots: Roots, ipc = gitOperations) {
       return now?.assignedAt === target.assignedAt && now.team?.assignedAt === target.team?.assignedAt;
     }
 
+    function retireOwner() {
+      // Read the key inside the queue so this also retires a pending bind.
+      void enqueue(async () => {
+        if (owner === undefined) return;
+        retiring = owner;
+        owner = undefined;
+        sequence = 0;
+        await release();
+      });
+    }
+
     async function query(selection: Selection, scope?: string): Promise<GitResult> {
       if (!current(selection)) return failure("revoked");
       try {
-        const key = owner ?? await enqueue(async () => {
+        // Even a bound owner may already be queued for retirement.
+        const key = await enqueue(async () => {
           await release();
           if (!current(selection)) return undefined;
           owner ??= await ipc.bind();
@@ -94,7 +106,10 @@ export function createGitOperations(roots: Roots, ipc = gitOperations) {
         if (revoked || !active()) return failure("revoked");
         selected = undefined;
         const target = targetOf(roots, workspace, teamId);
-        if (!target) return failure("revoked");
+        if (!target) {
+          retireOwner();
+          return failure("revoked");
+        }
         selected = { target };
         return query(selected);
       },
@@ -110,14 +125,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations) {
         if (revoked) return;
         revoked = true;
         selected = undefined;
-        // A pending bind also belongs to this activation. Its key is
-        // available here even when its original caller has already left.
-        void enqueue(async () => {
-          if (owner === undefined) return;
-          retiring = owner;
-          owner = undefined;
-          await release();
-        });
+        retireOwner();
       },
     };
   };
