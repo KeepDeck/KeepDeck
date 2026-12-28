@@ -1,9 +1,14 @@
 import type { PluginCategory } from "@keepdeck/plugin-api";
 import type { PluginSource } from "../model/installed";
+import catalog from "./builtins.json";
+
+/** Source binding and required status come from the same shipped record. */
+export const builtinCatalog: ReadonlyMap<string, (typeof catalog)[number]> =
+  new Map(catalog.map((entry) => [entry.id, entry]));
 
 /**
- * The default-enabled policy, given a plugin's stored flag and what kind of
- * plugin it is. An explicit stored choice always wins. Without one:
+ * The preference for a switchable plugin. An explicit stored choice wins.
+ * Without one:
  *
  * - built-in CLI agents are ON — they are the deck's reason to exist, and a
  *   fresh install with every agent off is an empty picker;

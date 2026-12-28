@@ -82,6 +82,7 @@ describe("useAgents", () => {
           },
         },
         source: "builtin",
+        required: false,
         status: { kind: "active" },
       },
     ];

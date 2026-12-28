@@ -16,6 +16,7 @@ import {
 import type { ContributionRegistries } from "../registries/contributions";
 import { buildPluginContext } from "./context";
 import type { PluginHostDeps } from "./deps";
+import { builtinCatalog } from "./enabledPolicy";
 
 
 /** What `install` takes: the pre-validated manifest plus a lazy loader for the
@@ -33,6 +34,7 @@ export interface PluginInstall {
 interface HostEntry {
   readonly manifest: PluginManifest;
   readonly source: PluginSource;
+  readonly required: boolean;
   readonly load: () => Promise<KeepDeckPlugin>;
   status: PluginStatus;
   /** Set while active — the module whose `deactivate` hook we owe a call. */
@@ -98,12 +100,14 @@ export class PluginHost {
     // Keep an incompatible installation visible without consulting enablement
     // or exposing its static declarations to the CLI and settings catalogs.
     const compatible = satisfiesApiFloor(install.manifest.minApiVersion);
-    const enabled = !compatible || (this.deps.isEnabled?.(id) ?? true);
+    const required = source === "builtin" && builtinCatalog.get(id)?.required === true;
+    const enabled = !compatible || required || (this.deps.isEnabled?.(id) ?? true);
     this.entries.set(id, {
       manifest: compatible ? install.manifest : {
         ...install.manifest, capabilities: [], contributes: {},
       },
       source,
+      required,
       load: install.load,
       status: enabled ? { kind: "registered" } : { kind: "disabled" },
       plugin: null,
@@ -249,7 +253,7 @@ export class PluginHost {
    */
   async setEnabled(id: string, enabled: boolean): Promise<void> {
     const entry = this.entries.get(id);
-    if (!entry || !satisfiesApiFloor(entry.manifest.minApiVersion)) return;
+    if (!entry || entry.required || !satisfiesApiFloor(entry.manifest.minApiVersion)) return;
     const currentlyEnabled = entry.status.kind !== "disabled";
     if (currentlyEnabled === enabled) return;
     // A gesture starts here; anything that lands while an enable is suspended
@@ -291,6 +295,7 @@ export class PluginHost {
    * deliberately survives — reinstalling must not start from amnesia.
    */
   async uninstall(id: string): Promise<void> {
+    if (this.entries.get(id)?.required) return;
     await this.retire(id);
     this.notify();
   }
@@ -383,6 +388,7 @@ export class PluginHost {
         (entry): InstalledPlugin => ({
           manifest: entry.manifest,
           source: entry.source,
+          required: entry.required,
           status: entry.status,
         }),
       ),

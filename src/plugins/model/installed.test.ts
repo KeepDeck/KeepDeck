@@ -59,6 +59,7 @@ describe("unavailableAgentReasons", () => {
       contributes: { agents: agents.map((agent) => ({ ...agent, features: [] })) },
     } as PluginManifest,
     source: "builtin",
+    required: false,
     status,
   });
 

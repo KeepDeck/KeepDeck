@@ -45,7 +45,7 @@ export function PluginPage({
         <label className="settings__toggle">
           <input
             type="checkbox"
-            disabled={!compatible}
+            disabled={plugin.required || !compatible}
             checked={compatible && plugin.status.kind !== "disabled"}
             onChange={(e) =>
               void pluginHost.setEnabled(plugin.manifest.id, e.target.checked)
@@ -55,6 +55,7 @@ export function PluginPage({
           <span className="settings__toggle-text">
             <span className="settings__plugin-name">
               {plugin.manifest.name}
+              {plugin.required && <span className="settings__badge">Required</span>}
               {external?.dev && <span className="settings__badge">dev</span>}
               {plugin.manifest.experimental && (
                 <span className="settings__badge settings__badge--experimental">
@@ -69,6 +70,11 @@ export function PluginPage({
             )}
           </span>
         </label>
+        {plugin.required && compatible && plugin.status.kind === "failed" && (
+          <Button size="sm" onClick={() => void pluginHost.activate(plugin.manifest.id)}>
+            Retry
+          </Button>
+        )}
         {plugin.status.kind === "active" && (
           <button
             type="button"

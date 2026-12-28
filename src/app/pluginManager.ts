@@ -71,8 +71,7 @@ import {
   projectGitWatch,
 } from "../ipc/projectGit";
 import type { CommandRegistry } from "../domain/commands";
-import { enabledByPolicy } from "../plugins/host/enabledPolicy";
-import catalog from "../plugins/host/builtins.json";
+import { builtinCatalog as shipped, enabledByPolicy } from "../plugins/host/enabledPolicy";
 import {
   composePluginNotification,
   createPluginNotifyPort,
@@ -257,8 +256,6 @@ type BuiltinCandidate = PluginInstall & {
   source?: string;
 };
 export type BuiltinPlugins = () => Promise<BuiltinCandidate[]>;
-
-const shipped = new Map(catalog.map((entry) => [entry.id, entry]));
 
 export function createPluginManager(
   appDownloads: DownloadManager,
@@ -670,7 +667,7 @@ export function createPluginManager(
           const receipt = consentReceipt(external.manifest);
           return receipt !== null && consented === receipt;
         }
-        // Built-ins resolve through the default policy: cli agents ON unless
+        // Optional built-ins resolve through the default policy: cli agents ON unless
         // explicitly turned off, deck plugins opt-in (user decisions,
         // 2026-07-06 opt-in / 2026-07-11 cli override).
         return enabledByPolicy(
@@ -1071,7 +1068,7 @@ export function createPluginManager(
       accepted.set(id, candidate);
       reserved.add(id);
     }
-    for (const { id, required } of catalog) {
+    for (const { id, required } of shipped.values()) {
       if (required && !accepted.get(id)) log.error("web:plugins", `Missing required built-in plugin ${id}`);
     }
     return [...accepted.values()].filter((install) => install !== null);

@@ -75,6 +75,36 @@ it.each(["missing", "wrong source", "injected"])("reserves built-ins before gran
   expect(load).not.toHaveBeenCalled();
 });
 
+it.each([undefined, false])("boots required Git with preference %s without rewriting the profile", async (stored) => {
+  const id = "keepdeck.git";
+  const prefs = structuredClone(DEFAULT_SETTINGS);
+  if (stored !== undefined) prefs.plugins.enabled[id] = stored;
+  const before = structuredClone(prefs);
+  vi.spyOn(settings, "initSettings").mockResolvedValue();
+  vi.spyOn(settings, "getSettings").mockReturnValue(prefs);
+  const write = vi.spyOn(settings, "updateSettings").mockImplementation(() => {});
+  vi.spyOn(agents, "detectBins").mockResolvedValue([]);
+  vi.spyOn(plugins, "scanPlugins").mockResolvedValue([]);
+  vi.spyOn(permissions, "resolvePluginPermissions").mockResolvedValue(NO_PERMISSIONS);
+  const activate = vi.fn();
+  const manager = createPluginManager(
+    new DownloadManager(tauriDownloadBackend),
+    { lease: vi.fn(), workspace: () => null, claimed: vi.fn() }, commands,
+    async () => [{
+      source: "git",
+      manifest: { id, name: "Git", version: "1.0.0", minApiVersion: API_VERSION, category: "deck", capabilities: [], contributes: {} },
+      load: async () => ({ activate }),
+    }],
+  );
+  await manager.bootstrapPlugins();
+  expect(manager.pluginHost.getInstalled()).toMatchObject([
+    { manifest: { id }, required: true, source: "builtin", status: { kind: "active" } },
+  ]);
+  expect(activate).toHaveBeenCalledOnce();
+  expect(write).not.toHaveBeenCalled();
+  expect(prefs).toEqual(before);
+});
+
 it("keeps an optional built-in disabled and discards both candidates for a duplicate id", async () => {
   vi.spyOn(settings, "initSettings").mockResolvedValue();
   vi.spyOn(settings, "getSettings").mockReturnValue(DEFAULT_SETTINGS);
@@ -94,7 +124,7 @@ it("keeps an optional built-in disabled and discards both candidates for a dupli
   );
   await manager.bootstrapPlugins();
   expect(manager.pluginHost.getInstalled()).toMatchObject([
-    { manifest: { id: manifest.id }, source: "builtin", status: { kind: "disabled" } },
+    { manifest: { id: manifest.id }, required: false, source: "builtin", status: { kind: "disabled" } },
   ]);
   expect(grant).toHaveBeenCalledExactlyOnceWith(manifest.id, []);
   expect(load).not.toHaveBeenCalled();

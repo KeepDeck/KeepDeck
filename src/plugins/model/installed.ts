@@ -38,6 +38,8 @@ export type PluginStatus =
 export interface InstalledPlugin {
   readonly manifest: PluginManifest;
   readonly source: PluginSource;
+  /** Required by the host distribution, even if an old profile opted out. */
+  readonly required: boolean;
   readonly status: PluginStatus;
 }
 

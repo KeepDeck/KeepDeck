@@ -93,6 +93,7 @@ export function installedPlugin(over: {
       contributes: {},
     },
     source: over.source ?? "builtin",
+    required: false,
     status: { kind: "active" },
   };
 }

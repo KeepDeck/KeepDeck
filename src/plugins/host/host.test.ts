@@ -200,18 +200,19 @@ describe("PluginHost", () => {
     expect(statusOf(host, "p")).toEqual({ kind: "active" });
   });
 
-  it("fails a plugin whose API floor is too new — before loading any code", async () => {
+  it.each(["builtin", "external"] as const)("refuses incompatible %s code even when required", async (source) => {
     const { deps } = fakeDeps();
     const host = new PluginHost(deps, createContributionRegistries());
     const load = vi.fn(async () => registrar());
+    const id = source === "builtin" ? "keepdeck.git" : "p";
     host.install(
-      { manifest: manifest("p", { minApiVersion: API_VERSION + 1 }), load },
-      "external",
+      { manifest: manifest(id, { minApiVersion: API_VERSION + 1 }), load },
+      source,
     );
 
-    await host.activate("p");
+    await host.activate(id);
 
-    const status = statusOf(host, "p");
+    const status = statusOf(host, id);
     expect(status?.kind).toBe("failed");
     if (status?.kind === "failed") {
       expect(status.reason).toContain(String(API_VERSION + 1));
@@ -445,6 +446,77 @@ describe("PluginHost", () => {
 
     await host.activate("p");
     expect(host.getInstalled()).not.toBe(afterInstall);
+  });
+
+  it("protects the required built-in through load, activation and use, while restart still cleans up", async () => {
+    const { deps, isEnabled, onEnabledChanged } = fakeDeps();
+    isEnabled.mockReturnValue(false);
+    const registries = createContributionRegistries();
+    const host = new PluginHost(deps, registries);
+    const id = "keepdeck.git";
+    let loaded!: () => void;
+    let started!: () => void;
+    let finish!: () => void;
+    const loading = new Promise<void>((ready) => { loaded = ready; });
+    const activating = new Promise<void>((ready) => { started = ready; });
+    const pending = new Promise<void>((ready) => { finish = ready; });
+    const deactivate = vi.fn();
+    const plugin = registrar(deactivate);
+    const load = vi.fn(async () => {
+      await loading;
+      return {
+        async activate(ctx: PluginContext) {
+          await plugin.activate(ctx);
+          started();
+          await pending;
+        },
+        deactivate,
+      };
+    });
+    host.install({ manifest: manifest(id), load }, "builtin");
+    const refuse = async () => {
+      const before = host.getInstalled();
+      await host.setEnabled(id, false);
+      await host.uninstall(id);
+      expect(host.getInstalled()).toBe(before);
+      expect(onEnabledChanged).not.toHaveBeenCalled();
+      expect(deactivate).not.toHaveBeenCalled();
+    };
+    const boot = host.activateAll();
+    expect(load).toHaveBeenCalledOnce();
+    await refuse();
+    loaded();
+    await activating;
+    await refuse();
+    finish();
+    await boot;
+    await refuse();
+    expect(viewOwners(registries)).toEqual([id]);
+    await host.restart(id);
+    expect(deactivate).toHaveBeenCalledOnce();
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(viewOwners(registries)).toEqual([id]);
+    expect(statusOf(host, id)?.kind).toBe("active");
+  });
+
+  it("retries a failed required plugin with one live registration", async () => {
+    const { registries, host } = hostWithRegistries();
+    const id = "keepdeck.git";
+    const plugin = registrar();
+    const load = vi.fn(async () => plugin).mockResolvedValueOnce({
+      async activate(ctx) {
+        await plugin.activate(ctx);
+        throw new Error("could not finish");
+      },
+    });
+    host.install({ manifest: manifest(id), load }, "builtin");
+    await host.activateAll();
+    expect(statusOf(host, id)?.kind).toBe("failed");
+    expect(allEmpty(registries)).toBe(true);
+    await Promise.all([host.activate(id), host.activate(id)]);
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(viewOwners(registries)).toEqual([id]);
+    expect(statusOf(host, id)?.kind).toBe("active");
   });
 
   it("a mid-flight disable wins over the activation — disabled, zero residue", async () => {
