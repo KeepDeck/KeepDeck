@@ -23,6 +23,10 @@ import type { AgentHistory, PluginManifest, SpawnPlanOutput, ViewFacts } from "@
  * mis-sent message is a type error at the send site.
  */
 
+/** Shared by logic and view handshakes. A host-only API addition leaves
+ * the external wire unchanged, including the historical apiVersion field. */
+export const PLUGIN_WIRE_VERSION = 100;
+
 // --------------------------------------------------------------- guest → host
 
 /** A method invocation on the host's real `PluginContext`. `path` is a dot-path

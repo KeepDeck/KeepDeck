@@ -1,7 +1,31 @@
 // @vitest-environment happy-dom
+import { PLUGIN_WIRE_VERSION } from "./protocol";
 import { describe, expect, it, vi } from "vitest";
-import { API_VERSION, type KeepDeckPlugin } from "@keepdeck/plugin-api";
+import type { KeepDeckPlugin } from "@keepdeck/plugin-api";
 import { bootstrapPluginRealm } from "./bootstrap";
+import { bootstrapPluginView } from "./view";
+
+it("answers the shipped revision-100 view challenge and ignores a different wire revision", () => {
+  const post = vi.spyOn(window.parent, "postMessage").mockImplementation((...args: unknown[]) => {
+    const ports = args[2];
+    if (Array.isArray(ports)) for (const port of ports) port.close();
+  });
+  const view = bootstrapPluginView({ init: vi.fn(), update: vi.fn() });
+  try {
+    for (const apiVersion of [101, 100]) {
+      window.dispatchEvent(new MessageEvent("message", {
+        source: window.parent, origin: "https://host", data: { kind: "kd-view", apiVersion, nonce: "load" },
+      }));
+    }
+    expect(post).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ kind: "kd-view", apiVersion: 100, nonce: "load" }),
+      "https://host", expect.any(Array),
+    );
+  } finally {
+    view.dispose();
+    post.mockRestore();
+  }
+});
 
 /** The handshake's guest half: the FIRST window message carrying a port
  * connects the plugin; port-less noise before it is ignored. */
@@ -27,7 +51,7 @@ describe("bootstrapPluginRealm", () => {
       new MessageEvent("message", { source: window.parent, data: "kd-connect", ports: [channel.port2] }),
     );
     // connectPluginGuest announces itself with `ready` on the delivered port.
-    expect(await ready).toEqual({ kind: "ready", apiVersion: API_VERSION });
+    expect(await ready).toEqual({ kind: "ready", apiVersion: PLUGIN_WIRE_VERSION });
     channel.port1.close();
     channel.port2.close();
   });
@@ -42,7 +66,7 @@ describe("bootstrapPluginRealm", () => {
     window.dispatchEvent(new MessageEvent("message", { source: window.parent, data: "kd-connect", ports: [first.port2] }));
     window.dispatchEvent(new MessageEvent("message", { source: window.parent, data: "kd-connect", ports: [second.port2] }));
 
-    expect(await firstReady).toEqual({ kind: "ready", apiVersion: API_VERSION });
+    expect(await firstReady).toEqual({ kind: "ready", apiVersion: PLUGIN_WIRE_VERSION });
     expect(second.port2.onmessage).toBeNull();
     first.port1.close();
     first.port2.close();

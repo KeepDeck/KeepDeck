@@ -1,5 +1,5 @@
-import { API_VERSION, isJsonRecord, isJsonValue, type Disposable, type JsonValue, type ViewFacts } from "@keepdeck/plugin-api";
-import type { ViewDelivery, ViewReady } from "./protocol";
+import { isJsonRecord, isJsonValue, type Disposable, type JsonValue, type ViewFacts } from "@keepdeck/plugin-api";
+import { PLUGIN_WIRE_VERSION, type ViewDelivery, type ViewReady } from "./protocol";
 
 function readState(raw: string | null): JsonValue {
   if (raw === null) return null;
@@ -25,7 +25,7 @@ export function bootstrapPluginView(view: PluginView): Disposable {
   function connect(event: MessageEvent<unknown>) {
     const data = event.data;
     if (event.source !== window.parent || !isJsonRecord(data) || data.kind !== "kd-view" ||
-        data.apiVersion !== API_VERSION || typeof data.nonce !== "string") return;
+        data.apiVersion !== PLUGIN_WIRE_VERSION || typeof data.nonce !== "string") return;
 
     current?.close();
     const { port1, port2 } = new MessageChannel();
@@ -39,7 +39,7 @@ export function bootstrapPluginView(view: PluginView): Disposable {
       }
     };
     window.parent.postMessage({
-      kind: "kd-view", apiVersion: API_VERSION, nonce: data.nonce, url: window.location.href,
+      kind: "kd-view", apiVersion: PLUGIN_WIRE_VERSION, nonce: data.nonce, url: window.location.href,
     } satisfies ViewReady, event.origin, [port2]);
   }
   window.addEventListener("message", connect);

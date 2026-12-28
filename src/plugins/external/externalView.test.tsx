@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
+import { PLUGIN_WIRE_VERSION } from "./rpc/protocol";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
-import { API_VERSION, type VisibleView } from "@keepdeck/plugin-api";
+import { type VisibleView } from "@keepdeck/plugin-api";
 import { present } from "@keepdeck/plugin-api/testing";
 import { connectPluginGuest } from "../../../packages/plugin-guest/src/connect";
 import { createFakeHost, fakeManifest } from "../../../packages/plugin-guest/src/fakeHost";
@@ -63,7 +64,7 @@ it("binds a fresh document to the current workspace and restores state from its 
       post.mockClear();
       frame.dispatchEvent(new Event("load"));
       expect(post).toHaveBeenCalledWith(
-        expect.objectContaining({ kind: "kd-view", apiVersion: API_VERSION }), origin,
+        expect.objectContaining({ kind: "kd-view", apiVersion: PLUGIN_WIRE_VERSION }), origin,
       );
       return post.mock.calls[0][0];
     }

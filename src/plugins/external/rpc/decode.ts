@@ -1,4 +1,5 @@
-import { API_VERSION, satisfiesApiFloor, COMMAND_ARG_TYPES, COMMAND_ERROR_CODES, fitsArmCaps, isAgentPresentation, isJsonValue, readManifest } from "@keepdeck/plugin-api";
+import { PLUGIN_WIRE_VERSION } from "./protocol";
+import { satisfiesApiFloor, COMMAND_ARG_TYPES, COMMAND_ERROR_CODES, fitsArmCaps, isAgentPresentation, isJsonValue, readManifest } from "@keepdeck/plugin-api";
 import { isObjectLike } from "../../../domain/json";
 import type {
   AgentPresentation,
@@ -252,8 +253,8 @@ export function decodeGuestMessage(value: unknown): GuestToHostMessage {
   const v = record(value, "guest message");
   switch (v.kind) {
     case "ready":
-      if (v.apiVersion !== API_VERSION) throw malformed("guest API revision");
-      return { kind: "ready", apiVersion: API_VERSION };
+      if (v.apiVersion !== PLUGIN_WIRE_VERSION) throw malformed("guest API revision");
+      return { kind: "ready", apiVersion: PLUGIN_WIRE_VERSION };
     case "activated":
       return { kind: "activated" };
     case "failed":
@@ -272,8 +273,8 @@ export function decodeHostMessage(value: unknown): HostToGuestMessage {
   const v = record(value, "host message");
   switch (v.kind) {
     case "init":
-      if (v.apiVersion !== API_VERSION) throw malformed("host API revision");
-      return { kind: "init", apiVersion: API_VERSION, manifest: decodeManifest(v.manifest, "init manifest") };
+      if (v.apiVersion !== PLUGIN_WIRE_VERSION) throw malformed("host API revision");
+      return { kind: "init", apiVersion: PLUGIN_WIRE_VERSION, manifest: decodeManifest(v.manifest, "init manifest") };
     case "view":
       return { kind: "view" };
     case "result":

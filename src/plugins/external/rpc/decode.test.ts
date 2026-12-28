@@ -1,3 +1,4 @@
+import { PLUGIN_WIRE_VERSION } from "./protocol";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { API_VERSION, MIN_COMPATIBLE_API_VERSION, ARM_CAPS, COMMAND_ERROR_CODES, readManifest } from "@keepdeck/plugin-api";
@@ -36,7 +37,7 @@ describe("wire decoders", () => {
       capabilities: [], contributes: {},
     };
     expect(() => decodeHostMessage({ kind: "init", manifest })).toThrow("host API revision");
-    expect(() => decodeHostMessage({ kind: "init", apiVersion: API_VERSION, manifest }))
+    expect(() => decodeHostMessage({ kind: "init", apiVersion: PLUGIN_WIRE_VERSION, manifest }))
       .toThrow("incompatible API revision");
   });
 
@@ -148,8 +149,8 @@ describe("the shapes decoders used to pass unchecked (task-488)", () => {
       const read = readManifest(raw);
       if (!read.ok) throw new Error(`${id}: ${read.errors.join("; ")}`);
       expect(decodeManifest(read.manifest, "init manifest")).toBe(read.manifest);
-      const message = decodeHostMessage({ kind: "init", apiVersion: API_VERSION, manifest: read.manifest });
-      expect(message).toEqual({ kind: "init", apiVersion: API_VERSION, manifest: read.manifest });
+      const message = decodeHostMessage({ kind: "init", apiVersion: PLUGIN_WIRE_VERSION, manifest: read.manifest });
+      expect(message).toEqual({ kind: "init", apiVersion: PLUGIN_WIRE_VERSION, manifest: read.manifest });
     }
   });
 
@@ -163,7 +164,7 @@ describe("the shapes decoders used to pass unchecked (task-488)", () => {
       .toThrow(/^malformed init manifest: .*capabilities/);
     expect(() => decodeManifest({ ...base, contributes: { views: "not a list" } }, "init manifest"))
       .toThrow(/^malformed init manifest: .*contributes/);
-    expect(() => decodeHostMessage({ kind: "init", apiVersion: API_VERSION, manifest: { ...base, capabilities: "all" } }))
+    expect(() => decodeHostMessage({ kind: "init", apiVersion: PLUGIN_WIRE_VERSION, manifest: { ...base, capabilities: "all" } }))
       .toThrow(/^malformed init manifest: /);
   });
 

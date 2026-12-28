@@ -1,5 +1,5 @@
-import { API_VERSION, isJsonRecord, type ViewFacts, type ViewInstance, type VisibleView } from "@keepdeck/plugin-api";
-import type { ViewChallenge, ViewDelivery, ViewStateRequest } from "./rpc/protocol";
+import { isJsonRecord, type ViewFacts, type ViewInstance, type VisibleView } from "@keepdeck/plugin-api";
+import { PLUGIN_WIRE_VERSION, type ViewChallenge, type ViewDelivery, type ViewStateRequest } from "./rpc/protocol";
 import { originOf } from "./url";
 
 /** One instance port to the logic realm. Only the current document can
@@ -33,7 +33,7 @@ export function createExternalView(
     function receive(event: MessageEvent<unknown>) {
       const data = event.data;
       if (event.source !== source || event.origin !== origin || !isJsonRecord(data) ||
-          data.kind !== "kd-view" || data.apiVersion !== API_VERSION || data.nonce !== nonce ||
+          data.kind !== "kd-view" || data.apiVersion !== PLUGIN_WIRE_VERSION || data.nonce !== nonce ||
           typeof data.url !== "string" || data.url.split("#", 1)[0] !== url ||
           !event.ports[0] || frame.contentWindow !== source) return;
       parent?.removeEventListener("message", receive);
@@ -63,7 +63,7 @@ export function createExternalView(
       disconnect = undefined;
     };
     parent.addEventListener("message", receive);
-    source.postMessage({ kind: "kd-view", apiVersion: API_VERSION, nonce } satisfies ViewChallenge, origin);
+    source.postMessage({ kind: "kd-view", apiVersion: PLUGIN_WIRE_VERSION, nonce } satisfies ViewChallenge, origin);
   }
 
   function attach(frame: HTMLIFrameElement | null) {

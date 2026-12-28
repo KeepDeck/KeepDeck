@@ -1,3 +1,4 @@
+import { PLUGIN_WIRE_VERSION } from "./protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { API_VERSION } from "@keepdeck/plugin-api";
 import type { PluginContext, PluginManifest, SpeechLevel } from "@keepdeck/plugin-api";
@@ -182,21 +183,30 @@ function driver(ctx: PluginContext, handshake = true) {
   channel.port2.onmessage = (event) => inbox.push(decodeHostMessage(event.data));
   const send = (message: GuestToHostMessage) => channel.port2.postMessage(message);
   const results = () => inbox.filter((m): m is RpcResult => m.kind === "result");
-  if (handshake) send({ kind: "ready", apiVersion: API_VERSION });
+  if (handshake) send({ kind: "ready", apiVersion: PLUGIN_WIRE_VERSION });
   return { bridge, inbox, send, results, port: channel.port2 };
 }
 
 describe("createHostBridge", () => {
+  it("accepts a guest built for revision 100 and echoes its unchanged wire", async () => {
+    const ctx = makeStub().ctx;
+    const old = { ...ctx.manifest, minApiVersion: 100 };
+    const { inbox, send } = driver({ ...ctx, manifest: old }, false);
+    send({ kind: "ready", apiVersion: 100 });
+    await flush();
+    expect(inbox).toEqual([{ kind: "init", apiVersion: 100, manifest: old }]);
+  });
+
   it("answers ready only once with the negotiated revision and manifest", async () => {
     const { inbox, send } = driver(makeStub().ctx);
-    send({ kind: "ready", apiVersion: API_VERSION });
+    send({ kind: "ready", apiVersion: PLUGIN_WIRE_VERSION });
     await flush();
-    expect(inbox).toEqual([{ kind: "init", apiVersion: API_VERSION, manifest }]);
+    expect(inbox).toEqual([{ kind: "init", apiVersion: PLUGIN_WIRE_VERSION, manifest }]);
   });
 
   it.each([
     { kind: "ready" },
-    { kind: "ready", apiVersion: API_VERSION - 1 },
+    { kind: "ready", apiVersion: PLUGIN_WIRE_VERSION - 1 },
     { kind: "activated" },
     { kind: "call", id: 1, path: "log.info", args: ["early"] },
   ])("rejects an invalid first message before dispatching RPC ($kind)", async (first) => {
