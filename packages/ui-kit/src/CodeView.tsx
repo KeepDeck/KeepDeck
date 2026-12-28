@@ -51,14 +51,22 @@ export function CodeView({ text, lang, wrap, scrollRef }: CodeViewProps) {
     observer.observe(panel);
     return () => observer.disconnect();
   }, [scrollRef, attached]);
+  const first = rows.items[0]?.index;
+  const last = rows.lastIndex;
   useLayoutEffect(() => {
-    if (lastWrap.current === wrap) return;
-    lastWrap.current = wrap;
     const panel = scrollRef.current;
     if (!panel) return;
-    rows.measureDrawn("reset");
-    if (wrap) panel.scrollLeft = 0;
-  }, [rows, scrollRef, wrap]);
+    if (lastWrap.current !== wrap) {
+      lastWrap.current = wrap;
+      latest.current.measureDrawn("reset");
+      if (wrap) panel.scrollLeft = 0;
+    } else if (wrap) {
+      // During a fling the virtualizer normally defers new rows to the
+      // ResizeObserver. A tall line would cover its neighbours for one
+      // frame. Resolve the visible slice before paint on a range change.
+      latest.current.measureDrawn();
+    }
+  }, [first, last, scrollRef, wrap]);
 
   const { findBar, selection, onMouseDown } = useCodeSelection({
     after: source,

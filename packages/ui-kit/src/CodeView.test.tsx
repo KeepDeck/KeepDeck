@@ -169,6 +169,21 @@ describe("CodeView", () => {
     expect(panel.scrollTop).toBe(1700);
   });
 
+  it("positions the next line before an observer reports a tall newly mounted line", async () => {
+    const rect = Element.prototype.getBoundingClientRect;
+    Element.prototype.getBoundingClientRect = function () {
+      return this.matches('[data-index="150"]') ? new DOMRect(0, 0, 800, 400) : rect.call(this);
+    };
+    globalThis.ResizeObserver = class extends ResizeObserver {
+      observe(element: Element) {
+        if (!element.hasAttribute("data-index")) super.observe(element);
+      }
+    };
+    await show("line\n".repeat(300), true);
+    scroll(3000);
+    expect(panel.querySelector<HTMLElement>('[data-index="151"]')?.style.top).toBe("3400px");
+  });
+
   it("holds the same logical row when a resize shortens it past the reading point", async () => {
     let width = 400;
     const rect = Element.prototype.getBoundingClientRect;
