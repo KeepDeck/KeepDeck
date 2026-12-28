@@ -47,13 +47,50 @@ describe("useHighlights", () => {
     ]);
   });
 
-  it("tokenizes again only when a text changes, not when the array is rebuilt", async () => {
+  it("shares identical sides and computes only the changed side, until the language changes", async () => {
+    await render(["a", "a"]);
+    expect(tokenizeLines).toHaveBeenCalledTimes(1);
+    expect(last()?.[0]).toBe(last()?.[1]);
     await render(["a", "b"]);
     await render(["a", "b"]);
     expect(tokenizeLines).toHaveBeenCalledTimes(2);
     await render(["a", "c"]);
-    expect(tokenizeLines).toHaveBeenCalledTimes(4);
+    expect(tokenizeLines).toHaveBeenCalledTimes(3);
     expect(last()?.[1]).toEqual([[{ text: "c", color: "#c" }]]);
+    await render(["a", "b"]);
+    expect(tokenizeLines).toHaveBeenCalledTimes(3);
+    await render(["a", "b"], "tsx");
+    expect(tokenizeLines).toHaveBeenCalledTimes(5);
+  });
+
+  it("keeps a pending side across replacements and retries a missing result", async () => {
+    let finish: (lines: LineTokens[]) => void = () => {};
+    vi.mocked(tokenizeLines).mockImplementationOnce(
+      () => new Promise((resolve) => (finish = resolve)),
+    );
+    await render(["a", "b"]);
+    vi.mocked(tokenizeLines).mockResolvedValueOnce(null);
+    await render(["a", "c"]);
+    await act(async () => finish([[{ text: "a" }]]));
+    expect(last()).toBeNull();
+    expect(tokenizeLines).toHaveBeenCalledTimes(3);
+    await render(["a"]);
+    await render(["a", "c"]);
+    expect(last()).toEqual([[[{ text: "a" }]], [[{ text: "c", color: "#c" }]]]);
+    expect(tokenizeLines).toHaveBeenCalledTimes(4);
+  });
+
+  it("keeps an oversized side while visible and recomputes it after eviction", async () => {
+    const large = "x".repeat(3000).concat("\n").repeat(100);
+    await render([large]);
+    const original = last()?.[0];
+    expect(original).toHaveLength(101);
+    await render([large, "b"]);
+    expect(last()?.[0]).toBe(original);
+    await render(["b"]);
+    await render([large, "b"]);
+    expect(last()?.[0]).not.toBe(original);
+    expect(last()?.[0]).toEqual(original);
   });
 
   it("never shows the previous texts' colors for new ones", async () => {
