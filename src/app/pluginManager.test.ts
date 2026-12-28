@@ -228,8 +228,9 @@ it("quarantines an incompatible package and rechecks consent when a supported bu
   await manager.rescanPlugins();
   expect(close).toHaveBeenCalledOnce();
   expect(uninstall).not.toHaveBeenCalled();
-  await host.deactivate(id);
-  await host.deactivate(sibling.id);
+  scan.mockResolvedValueOnce([]);
+  await manager.rescanPlugins();
+  expect(host.getInstalled().filter((entry) => entry.source === "external")).toEqual([]);
 });
 
 it("validates the workspace lifetime and view registration before submitting a reveal", () => {

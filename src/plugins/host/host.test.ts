@@ -335,7 +335,7 @@ describe("PluginHost", () => {
     expect(allEmpty(registries)).toBe(true);
   });
 
-  it("deactivate cascades — hook runs, contributions and event subscriptions clear", async () => {
+  it("uninstall runs the hook and clears contributions and event subscriptions", async () => {
     const { deps, events } = fakeDeps();
     const registries = createContributionRegistries();
     const host = new PluginHost(deps, registries);
@@ -348,11 +348,11 @@ describe("PluginHost", () => {
     await host.activate("p");
     expect(viewOwners(registries)).toEqual(["p"]);
 
-    await host.deactivate("p");
+    await host.uninstall("p");
     expect(deactivate).toHaveBeenCalledTimes(1);
     expect(allEmpty(registries)).toBe(true);
     expect(events.onDeckChanged.mock.results[0].value.dispose).toHaveBeenCalledTimes(1);
-    expect(statusOf(host, "p")).toEqual({ kind: "registered" });
+    expect(statusOf(host, "p")).toBeUndefined();
   });
 
   it("revokes views before disable waits for deactivate and rejects late registrations", async () => {
@@ -401,10 +401,10 @@ describe("PluginHost", () => {
     );
 
     await host.activate("p");
-    await host.deactivate("p");
+    await host.setEnabled("p", false);
 
     expect(allEmpty(registries)).toBe(true);
-    expect(statusOf(host, "p")).toEqual({ kind: "registered" });
+    expect(statusOf(host, "p")).toEqual({ kind: "disabled" });
   });
 
   it("setEnabled(false) tears an active plugin down; setEnabled(true) re-activates it", async () => {
@@ -483,6 +483,7 @@ describe("PluginHost", () => {
       expect(deactivate).not.toHaveBeenCalled();
     };
     const boot = host.activateAll();
+    expect("deactivate" in host).toBe(false);
     expect(load).toHaveBeenCalledOnce();
     await refuse();
     loaded();
@@ -627,6 +628,24 @@ describe("PluginHost", () => {
     await activation;
 
     expect(statusOf(host, "p")).toBeUndefined();
+    expect(allEmpty(registries)).toBe(true);
+  });
+
+  it("does not reactivate over a pending restart or override a subsequent disable", async () => {
+    const { registries, host } = hostWithRegistries();
+    let finish!: () => void;
+    const pending = new Promise<void>((ready) => { finish = ready; });
+    const load = vi.fn(async () => registrar(vi.fn(() => pending)));
+    host.install({ manifest: manifest("p"), load }, "builtin");
+    await host.activateAll();
+    const restarting = host.restart("p");
+    await host.restart("p");
+    expect(load).toHaveBeenCalledOnce();
+    await host.setEnabled("p", false);
+    finish();
+    await restarting;
+    expect(load).toHaveBeenCalledOnce();
+    expect(statusOf(host, "p")?.kind).toBe("disabled");
     expect(allEmpty(registries)).toBe(true);
   });
 

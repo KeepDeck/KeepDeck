@@ -54,7 +54,7 @@ interface HostEntry {
 }
 
 /**
- * The plugin host — install, activate, deactivate, enable/disable, and a
+ * The plugin host — install, activate, restart, enable/disable, and a
  * subscribable snapshot of what's installed.
  *
  * It owns the lifecycle and NOTHING else: the contribution registries and the
@@ -232,16 +232,6 @@ export class PluginHost {
     }
   }
 
-  /** Deactivate an active plugin: run its `deactivate` hook, then the cascade
-   * cleanup, and rest at `registered`. No-op on anything not active. */
-  async deactivate(id: string): Promise<void> {
-    const entry = this.entries.get(id);
-    if (!entry || entry.status.kind !== "active") return;
-    await this.teardown(entry);
-    entry.status = { kind: "registered" };
-    this.notify();
-  }
-
   /**
    * Turn a plugin on or off. Disabling an active plugin tears it down
    * immediately; enabling a disabled one activates it. A no-op when the flag
@@ -327,8 +317,13 @@ export class PluginHost {
    */
   async restart(id: string): Promise<void> {
     const entry = this.entries.get(id);
-    if (!entry || entry.status.kind !== "active") return;
-    await this.deactivate(id);
+    // Teardown takes the instance before awaiting the hook. A second
+    // restart must not activate over the outgoing registrations.
+    if (!entry || entry.status.kind !== "active" || !entry.plugin) return;
+    await this.teardown(entry);
+    if (this.entries.get(id) !== entry || entry.status.kind !== "active") return;
+    entry.status = { kind: "registered" };
+    this.notify();
     await this.activate(id);
   }
 
