@@ -79,3 +79,52 @@
 .kd-code__find button:hover {
   background: var(--kd-hover);
 }
+
+.kd-diff .kd-code__row {
+  display: grid;
+  width: 100%;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.kd-diff--split .kd-code__row {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.kd-diff__cell {
+  display: flex;
+  min-width: 0;
+}
+
+.kd-diff__cell + .kd-diff__cell {
+  border-left: 1px solid var(--kd-seam);
+}
+
+.kd-diff__before {
+  background: var(--kd-err-tint);
+}
+
+.kd-diff__after {
+  background: var(--kd-ok-tint);
+}
+
+.kd-diff__gap {
+  background: repeating-linear-gradient(135deg, var(--kd-tile) 0 5px, var(--kd-seam) 5px 6px);
+}
+
+.kd-diff--inline .kd-code__number,
+.kd-diff--hunks .kd-code__number {
+  width: 116px;
+  display: grid;
+  grid-template-columns: 1fr 1fr 12px;
+}
+
+.kd-diff__expand {
+  position: sticky;
+  left: 0;
+  justify-self: start;
+  border: 0;
+  padding: 0 12px;
+  background: var(--kd-working-tint);
+  color: var(--kd-text);
+  line-height: inherit;
+}

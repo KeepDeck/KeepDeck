@@ -6,6 +6,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./DiffView": "./src/DiffView.tsx",
     "./CodeView": "./src/CodeView.tsx",
     "./AgentGlyph": "./src/AgentGlyph.tsx",
     "./badges": "./src/badges.tsx",

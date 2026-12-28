@@ -1,5 +1,6 @@
-import { useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useMemo, type RefObject } from "react";
 import { sourceFile, useHighlight } from "@keepdeck/code-kit";
+import { LINE_HEIGHT, useCodeLayout } from "./useCodeLayout";
 import { CodeLine } from "./CodeLine";
 import { useCodeSelection } from "./useCodeSelection";
 import { useRowWindow } from "./useRowWindow";
@@ -13,7 +14,6 @@ interface CodeViewProps {
 }
 
 const offsetKey = (offset: number) => String(offset);
-const LINE_HEIGHT = 20;
 
 /** Use source offsets as stable identities within one immutable file.
  * Changing the layout never restarts the highlighter. */
@@ -26,47 +26,7 @@ export function CodeView({ text, lang, wrap, scrollRef }: CodeViewProps) {
     estimate: LINE_HEIGHT,
     scrollRef,
   });
-  // A parent DOM ref attaches after its children's layout effects. Give
-  // the window one more commit before paint to subscribe in that case.
-  const [attached, setAttached] = useState(false);
-  const lastWrap = useRef(wrap);
-  const latest = useRef(rows);
-  useLayoutEffect(() => {
-    latest.current = rows;
-  }, [rows]);
-  // Install before the rows mount. A width change can shorten the line
-  // spanning the viewport so much that scrollTop would pass its end.
-  useLayoutEffect(() => {
-    const panel = scrollRef.current;
-    if (!panel) {
-      setAttached(true);
-      return;
-    }
-    let width = panel.clientWidth;
-    const observer = new ResizeObserver(() => {
-      if (width === panel.clientWidth) return;
-      width = panel.clientWidth;
-      if (lastWrap.current) latest.current.measureDrawn("reset");
-    });
-    observer.observe(panel);
-    return () => observer.disconnect();
-  }, [scrollRef, attached]);
-  const first = rows.items[0]?.index;
-  const last = rows.lastIndex;
-  useLayoutEffect(() => {
-    const panel = scrollRef.current;
-    if (!panel) return;
-    if (lastWrap.current !== wrap) {
-      lastWrap.current = wrap;
-      latest.current.measureDrawn("reset");
-      if (wrap) panel.scrollLeft = 0;
-    } else if (wrap) {
-      // During a fling the virtualizer normally defers new rows to the
-      // ResizeObserver. A tall line would cover its neighbours for one
-      // frame. Resolve the visible slice before paint on a range change.
-      latest.current.measureDrawn();
-    }
-  }, [first, last, scrollRef, wrap]);
+  useCodeLayout(rows, scrollRef, wrap, "file");
 
   const { findBar, selection, onMouseDown } = useCodeSelection({
     after: source,
