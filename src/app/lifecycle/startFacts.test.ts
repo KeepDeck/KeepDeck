@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Pane, PaneIdle, TeamLocation, Workspace } from "../../domain/deck";
+import { createWorkspaceInstance } from "../../domain/workspaceInstance";
 import { deckState, teamedWorkspace } from "../../domain/deck/reducer.testSupport";
 import type { CommandId } from "../../ipc/generated/lifecycle/CommandId";
 import type { StartFacts } from "../../ipc/generated/lifecycle/StartFacts";
@@ -105,6 +106,27 @@ function rig() {
 }
 
 describe("the page's start facts", () => {
+  it("distinguishes a return to the same folder before an empty workspace is sent again", () => {
+    const { actions, store, facts } = rig();
+    const empty: Workspace = { ...store.getSnapshot().workspaces[0], cwd: "/a", panes: [], teams: [] };
+    const land = (workspace: Workspace) => actions.hydrate({ ...store.getSnapshot(), workspaces: [workspace] });
+    land(empty);
+    const first = facts.current();
+    const before = first.workspaces[empty.id];
+    expect(first.panes).toEqual({});
+    expect(before).toMatchObject({ instance: empty.instance, cwd: "/a" });
+    land({ ...empty, name: "Renamed" });
+    expect(facts.current().workspaces[empty.id]).toEqual(before);
+    land({ ...empty, cwd: "/b" });
+    land(empty);
+    const returned = facts.current().workspaces[empty.id];
+    expect(returned.assignedAt).toBeGreaterThan(before.assignedAt);
+    expect(returned.instance).toBe(before.instance);
+    expect(first.workspaces[empty.id]).toEqual(before);
+    land({ ...empty, instance: createWorkspaceInstance() });
+    expect(facts.current().workspaces[empty.id].instance).not.toBe(returned.instance);
+  });
+
   it("makes one whole set of every pane the deck holds, numbered anew only when what it holds moves", () => {
     const { store, world, facts, one, sources } = rig();
     const first = facts.current();
@@ -389,7 +411,7 @@ describe("sending the start facts", () => {
       sent.push(facts.seq);
       return Promise.resolve();
     });
-    const current = vi.fn((): StartFacts => ({ seq: made.seq, deckRev: 0, active: null, catalogReady: true, contextReady: true, panes: {} }));
+    const current = vi.fn((): StartFacts => ({ seq: made.seq, deckRev: 0, active: null, catalogReady: true, contextReady: true, workspaces: {}, panes: {} }));
     const handle = createStartFactsSender({
       facts: { seq: () => made.seq, current },
       send,

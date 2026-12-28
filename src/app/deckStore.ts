@@ -5,6 +5,7 @@ import {
   type TitleAgent,
 } from "../domain/deck";
 import { deckTransition } from "../presentation/stage/selection";
+import type { StartWorkspace } from "../ipc/generated/lifecycle/StartWorkspace";
 
 export interface DeckStore {
   getSnapshot(): DeckState;
@@ -12,6 +13,8 @@ export interface DeckStore {
    * names the revision its change landed at; a save names the revision it
    * wrote — the lifecycle holds a change durable once a save reaches it. */
   revision(): number;
+  /** One identity per live root, independent of how often facts are sent. */
+  workspaceRoots(): ReadonlyMap<string, StartWorkspace>;
   subscribe(listener: () => void): () => void;
   /** Apply one domain transition synchronously and return its resulting state. */
   dispatch(action: DeckAction): DeckState;
@@ -49,13 +52,29 @@ export function createDeckStore(
 ): DeckStore {
   let state = initialState;
   let revision = 0;
+  let roots = new Map<string, StartWorkspace>();
+  function trackRoots(deck: DeckState): void {
+    const next = new Map<string, StartWorkspace>();
+    for (const ws of deck.workspaces) {
+      if (ws.archived) continue;
+      const old = roots.get(ws.id);
+      next.set(ws.id, old?.instance === ws.instance && old.cwd === ws.cwd
+        ? old
+        : { instance: ws.instance, cwd: ws.cwd, assignedAt: revision });
+    }
+    roots = next;
+  }
+  trackRoots(state);
   const listeners = new Set<() => void>();
 
   /** Hold `next`, if it is a change: one revision, and the listeners told. */
   const land = (next: DeckState): DeckState => {
     if (next === state) return state;
-    state = next;
     revision += 1;
+    // A listener can dispatch again before other subscribers run. Record
+    // every root change here, before either listeners or batched senders.
+    if (next.workspaces !== state.workspaces) trackRoots(next);
+    state = next;
     for (const listener of [...listeners]) listener();
     return state;
   };
@@ -63,6 +82,7 @@ export function createDeckStore(
   return {
     getSnapshot: () => state,
     revision: () => revision,
+    workspaceRoots: () => roots,
     titleAgents,
     subscribe(listener) {
       listeners.add(listener);

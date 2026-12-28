@@ -35,7 +35,7 @@ describe("the host harness — the page's IPC against the app itself", () => {
 
   /** The page's first facts of its panes: its catalog not read yet, so the
    * machine starts nothing of its own. */
-  const STARTS: StartFacts = { seq: 1, deckRev: 0, active: "ws-1", catalogReady: false, contextReady: false, panes: {} };
+  const STARTS: StartFacts = { seq: 1, deckRev: 0, active: "ws-1", catalogReady: false, contextReady: false, workspaces: {}, panes: {} };
 
   it("answers a command the page calls by its name", async () => {
     expect(await fetchAppInfo()).toMatchObject({ name: "KeepDeck" });

@@ -2,6 +2,7 @@
 import type { PaneId } from "./PaneId";
 import type { Revision } from "./Revision";
 import type { StartPane } from "./StartPane";
+import type { StartWorkspace } from "./StartWorkspace";
 import type { WorkspaceId } from "./WorkspaceId";
 
 /**
@@ -24,4 +25,9 @@ catalogReady: boolean,
 /**
  * What a plan's build needs of the app is there.
  */
-contextReady: boolean, panes: { [key in PaneId]: StartPane }, };
+contextReady: boolean, 
+/**
+ * Includes workspaces with no panes. A missing entry cannot identify
+ * an open workspace, even if its directory is known.
+ */
+workspaces: { [key in WorkspaceId]: StartWorkspace }, panes: { [key in PaneId]: StartPane }, };

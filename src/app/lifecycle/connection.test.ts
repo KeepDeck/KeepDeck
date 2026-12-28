@@ -11,7 +11,7 @@ const settled = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 const BOOTED: Reply = { kind: "answered", answer: { kind: "booted", finishing: [] } };
 
 const ws: Workspace = { id: "ws-a", instance: createWorkspaceInstance(), name: "web", cwd: "/repo", worktreeBaseDir: null, panes: [] };
-const STARTS: StartFacts = { seq: 3, deckRev: 1, active: "ws-a", catalogReady: false, contextReady: true, panes: {} };
+const STARTS: StartFacts = { seq: 3, deckRev: 1, active: "ws-a", catalogReady: false, contextReady: true, workspaces: {}, panes: {} };
 
 function rig() {
   const order: string[] = [];

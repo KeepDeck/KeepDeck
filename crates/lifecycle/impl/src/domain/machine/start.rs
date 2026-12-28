@@ -36,7 +36,22 @@ pub struct StartFacts {
     pub catalog_ready: bool,
     /// What a plan's build needs of the app is there.
     pub context_ready: bool,
+    /// Includes workspaces with no panes. A missing entry cannot identify
+    /// an open workspace, even if its directory is known.
+    #[serde(default)]
+    pub workspaces: BTreeMap<WorkspaceId, StartWorkspace>,
     pub panes: BTreeMap<PaneId, StartPane>,
+}
+
+/// Identity of one assignment of a workspace to its root. Kept only for
+/// this page lifetime, including when two moves are sent as one update.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "lifecycle/")]
+pub struct StartWorkspace {
+    pub instance: String,
+    pub cwd: String,
+    pub assigned_at: Revision,
 }
 
 /// One pane, as the page has it.

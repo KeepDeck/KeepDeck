@@ -29,6 +29,7 @@ import type { StartIdle } from "../../ipc/generated/lifecycle/StartIdle";
 import type { StartPane } from "../../ipc/generated/lifecycle/StartPane";
 import type { StartTarget } from "../../ipc/generated/lifecycle/StartTarget";
 import type { PaneSessionState } from "../ptyManager";
+import type { DeckStore } from "../deckStore";
 
 /** A value's JSON with every object's keys in order: two values the
  * machine reads as the same write the same, however they were built. */
@@ -104,7 +105,7 @@ export function staleStep(facts: Pick<StartFactsPort, "names" | "seq">, due: boo
 }
 
 export interface StartFactsSources {
-  deck: { getSnapshot(): DeckState; revision(): number };
+  deck: Pick<DeckStore, "getSnapshot" | "revision" | "workspaceRoots">;
   /** The agent catalog has loaded. */
   catalogReady(): boolean;
   /** The agents the catalog has. */
@@ -160,7 +161,7 @@ export function createStartFacts(sources: StartFactsSources): StartFactsOwner {
   // Keep the addressable rows separate from a wire object already
   // handed to a handshake or a send. No full copy on a local read.
   const rows = new Map<string, StartPane>();
-  let header: Omit<StartFacts, "panes" | "seq"> | undefined;
+  let header: Omit<StartFacts, "panes" | "workspaces" | "seq"> | undefined;
   let previous: DeckState | undefined;
   let made: StartFacts | undefined;
   let seq = 0;
@@ -324,7 +325,12 @@ export function createStartFacts(sources: StartFactsSources): StartFactsOwner {
     current() {
       refresh();
       if (!header) throw new Error("Missing start facts");
-      return made ??= { ...header, seq, panes: Object.fromEntries(rows) };
+      return made ??= {
+        ...header,
+        seq,
+        workspaces: Object.fromEntries(sources.deck.workspaceRoots()),
+        panes: Object.fromEntries(rows),
+      };
     },
     pane,
     seq() { refresh(); return seq; },

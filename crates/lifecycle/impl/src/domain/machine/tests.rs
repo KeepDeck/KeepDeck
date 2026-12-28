@@ -5345,12 +5345,22 @@ fn start_facts() -> StartFacts {
         active: Some(elsewhere()),
         catalog_ready: true,
         context_ready: true,
+        workspaces: BTreeMap::new(),
         panes: BTreeMap::from([
             (PaneId(1), start_pane("1", "/wt/kd-app-1")),
             (PaneId(2), start_pane("1", "/wt/kd-app-1")),
             (PaneId(3), start_pane("r", "/repo")),
         ]),
     }
+}
+
+#[test]
+fn start_facts_without_workspace_roots_identify_no_checkout() {
+    let mut wire = serde_json::to_value(start_facts()).unwrap();
+    wire.as_object_mut().unwrap().remove("workspaces");
+    let facts: StartFacts = serde_json::from_value(wire).unwrap();
+    assert!(facts.workspaces.is_empty());
+    assert_eq!(facts.panes.len(), 3);
 }
 
 fn restoring() -> StartIdle {
