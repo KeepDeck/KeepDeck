@@ -74,14 +74,14 @@ export function AccountNotice({
               )}
               {!login.viewingGrants && (
                 <button type="button" className="form__create" disabled={busy || !canSignIn} onClick={signIn}>
-                  {review ? "Continue in browser" : account?.expired ? "Sign in again…" : "Sign in…"}
+                  {review ? "Continue in browser" : signedIn || account?.expired ? "Sign in again…" : "Sign in…"}
                 </button>
               )}
             </>
           )}
         </div>
       </div>
-      {!signingOut && extra.length > 0 && !review && (
+      {!signingOut && extra.length > 0 && !review && !login.selection && (
         <div className="library__hint" role="status">
           The provider requested additional access · {extra.join(", ")}. The previous call will not be repeated.
           <button type="button" className="form__cancel" disabled={busy || !canSignIn} onClick={() => void login.run("extend")}>Review access</button>

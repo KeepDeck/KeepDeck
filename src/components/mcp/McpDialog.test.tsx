@@ -690,7 +690,7 @@ describe("McpDialog", () => {
     expect(lib.save.mock.calls[0]?.[1].body).toMatchObject({ oauth: "original-id", shareConnection: true });
   });
 
-  it("warns about a broader request if the account expires before additional access is confirmed", async () => {
+  it.each(["focus", "no focus", "stale status", "cancel"])("handles a broader sign-in request with %s", async (refresh) => {
     lib.servers = [landed({ kind: "global" }, { name: "remote", body: {
       transport: "http", url: "https://example.test", headers: {}, oauth: "original-id",
     } })];
@@ -704,16 +704,30 @@ describe("McpDialog", () => {
     render();
     await act(async () => present(row("remote"), "server").click());
     await click("Review access");
-    mcp.login.status.mockResolvedValue({ ...account, expired: true, extra: [] });
-    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    if (refresh !== "stale status") mcp.login.status.mockResolvedValue({ ...account, expired: true, extra: [] });
+    if (refresh === "focus") await act(async () => { window.dispatchEvent(new Event("focus")); });
     await click("Continue in browser");
     expect(mcp.login.run.mock.lastCall?.[0]).toMatchObject({ selection: null, confirmed: required });
     expect(document.querySelector('[role="alert"]')?.textContent).toContain("Request all 3 permissions?");
+    if (refresh === "cancel") {
+      await click("Cancel");
+      expect(button("Permissions")).toBeDefined();
+      expect(button("Review access")).toBeUndefined();
+      await click("Sign in again…");
+      expect(mcp.login.run.mock.lastCall?.[0]).toMatchObject({ selection: null, confirmed: null });
+      return;
+    }
     await click("Limit access");
-    act(() => present(document.querySelector<HTMLButtonElement>('[aria-label="Add read"]'), "add").click());
+    act(() => present(document.querySelector<HTMLButtonElement>('[aria-label="Add delete"]'), "add").click());
     await click("Done");
+    expect(button("Review access")).toBeUndefined();
+    await click("1 permission requested");
+    expect(document.querySelector('[aria-label="Remove delete"]')).not.toBeNull();
+    await click("Cancel");
     await click("Sign in again…");
-    expect(mcp.login.run.mock.lastCall?.[0]).toMatchObject({ selection: ["read"], confirmed: null });
+    expect(mcp.login.run.mock.lastCall?.[0]).toMatchObject({ selection: ["delete"], confirmed: null });
+    expect(button("1 permission requested")).toBeDefined();
+    expect(button("Review access")).toBeUndefined();
   });
 
   it.each(["pending", "review"])("blocks keyboard save while additional access is in %s", async (phase) => {

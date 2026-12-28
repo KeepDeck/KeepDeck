@@ -6,7 +6,7 @@ import type { McpForm } from "./mcpForm";
 
 export type Review = Extract<McpLoginResult, { kind: "review" }>;
 // A focus refresh can change the account, and a later review can ask for
-// different permissions. Only cancellation needs the original intent.
+// different permissions. Keep the original intent until the request ends.
 type ActiveReview = Review & { startedAsExtension: boolean; additional: boolean };
 type Account = Extract<McpLoginResult, { kind: "account" }>;
 const problems = {
@@ -73,6 +73,8 @@ export function useBrowserLogin(form: McpForm, workspace: string | null, savedNa
   const undoSignOut = () => {
     if (signingOut) onField("oauth", staged.current ?? form.originalOauth);
   };
+  // A new all-scopes prompt can reveal an account change before window focus.
+  const broadened = review?.startedAsExtension === true && !review.additional;
   useEffect(() => {
     let live = true;
     if (!id) {
@@ -91,7 +93,7 @@ export function useBrowserLogin(form: McpForm, workspace: string | null, savedNa
     void refresh();
     window.addEventListener("focus", refresh);
     return () => { live = false; window.removeEventListener("focus", refresh); };
-  }, [login, workspace, url, id]);
+  }, [login, workspace, url, id, broadened]);
 
   const endReview = () => {
     // Extra permissions belong to this request. A pre-login choice survives
@@ -165,7 +167,7 @@ export function useBrowserLogin(form: McpForm, workspace: string | null, savedNa
   const signedIn = Boolean(id && !account?.expired);
   return {
     enabled, pending, signingOut, signOut, undoSignOut, account: id && account?.id === id ? account : null, error,
-    cancel, run, review, catalog, selection, signedIn, viewingGrants: signedIn && !review,
+    cancel, run, review, catalog, selection, signedIn, viewingGrants: signedIn && !review && !selection,
     select(scopes: string[] | null) {
       select(scopes);
       if (!review?.additional) setReview(null);
