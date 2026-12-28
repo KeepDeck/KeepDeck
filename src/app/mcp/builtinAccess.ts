@@ -38,6 +38,16 @@ function denied(): CommandResult {
   return { ok: false, error: { code: "not-permitted", message: toolAccessDenied } };
 }
 
+// Visibility is local to one declaration. A faulty check grants nothing
+// and must not break discovery or execution of the other commands.
+function visible(tool: BuiltinTool, caller: BuiltinCaller): boolean {
+  try {
+    return tool.visible(caller) === true;
+  } catch {
+    return false;
+  }
+}
+
 async function invoke(
   tool: BuiltinTool,
   raw: RawArgs,
@@ -100,7 +110,7 @@ export function bindCommands(
       const { caller, seat } = initial;
       for (const [name, tool] of reserved) {
         const activation = access.activation(tool.owner);
-        if (!activation || collisions.has(name) || tool.visible(caller) !== true) continue;
+        if (!activation || collisions.has(name) || !visible(tool, caller)) continue;
         const current = () => {
           const now = placement(access, admitted);
           return now !== null && now.seat === seat &&
@@ -108,7 +118,7 @@ export function bindCommands(
             now.caller.workspaceId === caller.workspaceId && now.caller.teamId === caller.teamId &&
             now.caller.role === caller.role && now.caller.roleId === caller.roleId &&
             now.caller.agentType === caller.agentType && now.caller.conversation === caller.conversation &&
-            access.activation(tool.owner) === activation && tool.visible(now.caller) === true;
+            access.activation(tool.owner) === activation && visible(tool, now.caller);
         };
         const info: CommandInfo = { id: tool.id, title: tool.title, args: [...tool.args] };
         list.push(info);

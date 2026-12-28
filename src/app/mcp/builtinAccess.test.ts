@@ -10,9 +10,10 @@ import type { BuiltinTool } from "./builtinToolCatalog";
 import { createPaneIdentity } from "./paneIdentity";
 import { createMcpService } from "./service";
 
-const { run, permission } = vi.hoisted(() => ({
+const { run, permission, visible } = vi.hoisted(() => ({
   run: vi.fn<BuiltinTool["run"]>(),
   permission: vi.fn<BuiltinTool["authorize"]>(),
+  visible: vi.fn<BuiltinTool["visible"]>(),
 }));
 
 vi.mock("./builtinTools", async () => {
@@ -20,7 +21,7 @@ vi.mock("./builtinTools", async () => {
   return { builtinTools: defineBuiltinTools([{
     id: "files.preview", owner: "keepdeck.files", title: "Preview",
     args: [{ name: "target", type: "string", required: true, description: "Workspace" }],
-    visible: (caller) => caller.roleId === "reviewer",
+    visible,
     authorize: permission,
     run,
   }]) };
@@ -72,6 +73,7 @@ function harness() {
   };
   return {
     registry, state, pane, workspace, service,
+    base: () => request(local, "tools/call", { name: "deck_base" }),
     list: async (caller: McpCaller = local) =>
       (await request(caller, "tools/list", {})).result.tools.map((tool: { name: string }) => tool.name),
     call: (caller: McpCaller = local, args: object = { target: "ws" }) =>
@@ -80,11 +82,22 @@ function harness() {
 }
 
 beforeEach(() => {
+  visible.mockReset().mockImplementation((caller) => caller.roleId === "reviewer");
   run.mockReset().mockReturnValue("ok");
   permission.mockReset().mockImplementation((caller, args) => caller.workspaceId === args.target);
 });
 
 describe("agent tools over the host request pump", () => {
+  it("isolates a throwing visibility check from the list and unrelated calls", async () => {
+    const h = harness();
+    visible.mockImplementation(() => { throw new Error("private"); });
+    expect(await h.list()).toEqual(["deck_base"]);
+    expect((await h.base()).result.isError).toBe(false);
+    expect((await h.call()).error.code).toBe(-32602);
+    expect(run).not.toHaveBeenCalled();
+    h.service.dispose();
+  });
+
   it("uses the current seat without an open view and never invokes an identically named UI command", async () => {
     const h = harness();
     const ui = vi.fn();
