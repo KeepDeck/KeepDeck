@@ -120,7 +120,9 @@ export function McpEditor({
   if (advanced !== null) {
     return (
       <>
-        <h3 className="library__editor-title">Advanced</h3>
+        <div className="library__editor-head">
+          <h3 className="library__editor-title">Advanced</h3>
+        </div>
         {login.enabled && (
           <Segmented<"permissions" | "headers"> ariaLabel="Advanced settings" options={[
             { value: "permissions", label: "Permissions" }, { value: "headers", label: "HTTP headers" },
