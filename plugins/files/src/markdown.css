@@ -115,27 +115,6 @@
   padding: 1px 5px;
 }
 
-/* Fenced blocks — the chip styling comes OFF (the pre carries the surface);
-   long lines scroll inside the block, never the page. */
-.files__md pre {
-  margin: 0.8em 0;
-  padding: 10px 14px;
-  /* A step above the peek body's tile, which it sits on. */
-  background-color: var(--kd-hover);
-  border: 1px solid var(--kd-seam);
-  border-radius: var(--kd-radius-pop);
-  overflow-x: auto;
-  line-height: 1.5;
-}
-
-.files__md pre code {
-  display: block;
-  background: none;
-  border-radius: 0;
-  padding: 0;
-  white-space: pre;
-}
-
 .files__md table {
   margin: 0.8em 0;
   border-collapse: collapse;
