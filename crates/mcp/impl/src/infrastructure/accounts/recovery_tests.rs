@@ -225,21 +225,30 @@ fn an_interruption_after_unlink_does_not_block_the_next_recovery() {
 
 #[test]
 fn sign_out_finishes_a_published_login_when_boot_could_not_scan_the_scope() {
-    let home = tempfile::tempdir().unwrap();
-    let root = home.path();
-    let (file, _) = interrupt(root, None, true);
-    let accounts = Accounts::new(Some(root.into()));
-    let dir = directory(root, None).unwrap();
-    let bad = dir.join("bad.json");
-    fs::write(&bad, "{").unwrap();
-    accounts.recover(&[]);
-    assert!(file.with_extension("pending").exists());
-    fs::remove_file(bad).unwrap();
-    let row = json!({"transport":"http","url":tests::URL,"oauth":"signed-out"}).to_string();
-    accounts
-        .commit(&dir, "s", Some(&row), false, || {
-            fs::write(dir.join("s.json"), &row)
-        })
-        .unwrap();
-    assert!(!file.exists() && !file.with_extension("pending").exists());
+    for changed in [false, true] {
+        let home = tempfile::tempdir().unwrap();
+        let root = home.path();
+        let (file, _) = interrupt(root, None, true);
+        let accounts = Accounts::new(Some(root.into()));
+        let dir = directory(root, None).unwrap();
+        let bad = dir.join("bad.json");
+        fs::write(&bad, "{").unwrap();
+        accounts.recover(&[]);
+        assert!(file.with_extension("pending").exists());
+        if changed {
+            let id = entry(&dir, "s").unwrap().unwrap().oauth.unwrap();
+            let access = accounts
+                .access(None, "s", tests::URL, &id, &BTreeMap::new())
+                .unwrap();
+            access.refused(Some(vec!["write".into()]));
+        }
+        fs::remove_file(bad).unwrap();
+        let row = json!({"transport":"http","url":tests::URL,"oauth":"signed-out"}).to_string();
+        accounts
+            .commit(&dir, "s", Some(&row), false, || {
+                fs::write(dir.join("s.json"), &row)
+            })
+            .unwrap();
+        assert!(!file.exists() && !file.with_extension("pending").exists());
+    }
 }

@@ -428,6 +428,11 @@ impl Accounts {
             .active
             .entry(file.clone())
             .or_insert_with(|| {
+                // A refresh or status update can replace the grant inode.
+                // Settle its publication first while its identity still matches.
+                if Intent::published(&dir, id).is_err() {
+                    log::warn!("mcp: account publication marker left untouched");
+                }
                 Arc::new(Grant {
                     status: Mutex::new(stored.status),
                     ..Default::default()

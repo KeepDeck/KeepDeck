@@ -151,14 +151,19 @@ impl Intent {
         if !row.matches(id, &stored.url) {
             return Err(invalid());
         }
-        // The current row proves publication even if boot deferred the scan.
-        // Consume only our own matching intent before reserving this id again.
-        if file.with_extension("pending").try_exists()? {
+        Self::published(dir, id)?;
+        Self::record(dir, id, name, after.map(str::as_bytes), &bytes)
+    }
+
+    /// The caller verified a live row even if boot deferred the full scan.
+    /// This proves we can retire its matching marker, never the secret.
+    pub(super) fn published(dir: &Path, id: &str) -> io::Result<()> {
+        if path(dir, id)?.with_extension("pending").try_exists()? {
             let previous = Self::load(dir, id)?;
             previous.verify(dir)?;
             previous.clear(dir);
         }
-        Self::record(dir, id, name, after.map(str::as_bytes), &bytes)
+        Ok(())
     }
 
     pub(super) fn clear(&self, dir: &Path) {
