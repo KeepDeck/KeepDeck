@@ -10,9 +10,22 @@
 import {
   NEW_MCP_SERVER_SHARES_CONNECTION,
   mcpConnectionOptions,
+  isValidMcpServerName,
   type McpServerDraft,
 } from "../../domain/mcp";
 import type { McpRow } from "./mcpRows";
+
+/** Propose a short label only when the user leaves a new URL field. */
+export function suggestedName(endpoint: string): string {
+  try {
+    const url = new URL(endpoint);
+    if (!["http:", "https:"].includes(url.protocol)) return "";
+    const part = url.hostname.split(".").find((label) => !["api", "www", "mcp"].includes(label));
+    return part && isValidMcpServerName(part) ? part : "";
+  } catch {
+    return "";
+  }
+}
 
 export interface McpForm {
   name: string;
@@ -26,6 +39,10 @@ export interface McpForm {
   url: string;
   /** One `Name: value` per line. */
   headers: string;
+  oauth: string;
+  originalOauth: string;
+  oauthUrl: string;
+  authentication: "none" | "browser" | "token" | "headers";
   bearerToken: string;
 }
 
@@ -38,6 +55,10 @@ export const EMPTY_MCP_FORM: McpForm = {
   env: "",
   url: "",
   headers: "",
+  oauth: "",
+  originalOauth: "",
+  oauthUrl: "",
+  authentication: "none",
   bearerToken: "",
 };
 
@@ -69,6 +90,10 @@ export function formOfDraft(draft: McpServerDraft): McpForm {
   return {
     ...form,
     url: body.url,
+    oauth: body.oauth ?? "",
+    originalOauth: body.oauth ?? "",
+    oauthUrl: body.oauth ? body.url : "",
+    authentication: body.oauth ? "browser" : body.bearerToken ? "token" : Object.keys(body.headers).length ? "headers" : "none",
     headers: linesOf(body.headers, ": "),
     bearerToken: body.bearerToken ?? "",
   };
@@ -129,13 +154,14 @@ export function draftOfForm(form: McpForm): McpServerDraft {
       },
     };
   }
-  const token = form.bearerToken.trim();
+  const token = form.authentication === "token" ? form.bearerToken.trim() : "";
   return {
     name: form.name,
     body: {
       transport: "http",
       ...connection,
       url: form.url.trim(),
+      ...(form.authentication === "browser" && form.oauth && form.oauthUrl === form.url.trim() ? { oauth: form.oauth } : {}),
       headers: keyValues(form.headers, ":"),
       ...(token !== "" ? { bearerToken: token } : {}),
     },

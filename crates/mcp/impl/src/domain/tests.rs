@@ -27,6 +27,7 @@ fn entry(shared: bool, auth: &str, header: &str) -> Definition {
             url: "http://localhost".into(),
             headers: BTreeMap::from([("tenant".into(), header.into())]),
             bearer_token: Some(auth.into()),
+            oauth: None,
         },
     }
 }

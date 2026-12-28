@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { routeMcp, type McpRoute } from "./routeMcp";
+import { composeMcpServerFile, mcpServerSummary, parseMcpServerFile, parseMcpServerSpec } from "../../domain/mcp";
+import { injectableOf } from "../mcp/injectable";
 import type { McpAccess } from "./plan";
 
 const entries: McpAccess["entries"] = [
@@ -14,6 +16,27 @@ const entries: McpAccess["entries"] = [
 const plain: McpRoute = { bridge: true, managed: false, joined: false, remote: false };
 
 describe("the host's library connections", () => {
+  it("keeps browser credentials host-only even for an unshared endpoint", () => {
+    const body = { transport: "http" as const, url: "https://example.test/mcp", headers: { Org: "private" }, oauth: "opaque" };
+    const file = composeMcpServerFile(body);
+    expect(parseMcpServerFile(file)).toEqual({ kind: "ok", body });
+    expect(parseMcpServerSpec(file, true).kind).toBe("malformed");
+    expect(parseMcpServerFile(composeMcpServerFile({ ...body, bearerToken: "x" })).kind).toBe("malformed");
+    expect(mcpServerSummary(body)).toMatchObject({ browserSignIn: true, headers: {} });
+    expect(mcpServerSummary(body)).not.toHaveProperty("oauth");
+    const entry = injectableOf("app", body);
+    const all = [...entries.slice(0, 1), entry];
+    const local = routeMcp(all, plain);
+    expect(local.library).toMatchObject([{ ...body, name: "app" }]);
+    expect(local.injected[1]).toMatchObject({ spec: { transport: "stdio" }, env: [] });
+    expect(JSON.stringify(local.injected)).not.toContain("opaque");
+    expect(JSON.stringify(local.injected)).not.toContain("private");
+    expect(routeMcp(all, { ...plain, remote: true }).withheld).toEqual(["app"]);
+    expect(routeMcp([...entries.slice(0, 1), { ...entry, oauth: "signed-out" }], plain).withheld).toEqual(["app"]);
+    expect(routeMcp([entry], plain)).toEqual({ injected: [], library: [], withheld: ["app"] });
+    expect(routeMcp(all, { ...plain, bridge: false }).injected).toEqual([]);
+  });
+
   it("keeps each server's own settings in the host, including overlapping env names", () => {
     const { injected, library } = routeMcp(entries, { ...plain, managed: true });
     expect(library).toEqual([

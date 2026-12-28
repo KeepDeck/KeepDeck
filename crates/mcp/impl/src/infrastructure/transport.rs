@@ -23,6 +23,8 @@ use tokio_util::sync::{CancellationToken, WaitForCancellationFutureOwned};
 use super::{Recipe, Target};
 use crate::domain::{Failure, Operation};
 
+mod authorized;
+
 /// How long a server is given to end by itself once its connection is over.
 const EOF_GRACE: Duration = Duration::from_secs(3);
 
@@ -110,7 +112,7 @@ impl Secrets {
         let named = |(name, value): (&String, &String)| (name.clone(), value.clone());
         let mut secrets: Vec<_> = match target {
             Target::Stdio { env, .. } => env.iter().map(named).collect(),
-            Target::Http { url, headers, bearer_token } => {
+            Target::Http { url, headers, bearer_token, .. } => {
                 let token = bearer_token.iter().map(|token| ("token".into(), token.clone()));
                 // An error shows the address as it was parsed.
                 let parsed = reqwest::Url::parse(url).map(String::from).ok();
@@ -316,24 +318,30 @@ struct Slot {
     wanted: bool,
 }
 
-#[derive(Default)]
-pub(super) struct Connection(Mutex<Slot>);
+pub(super) struct Connection {
+    slot: Mutex<Slot>,
+    accounts: crate::Accounts,
+}
 
 /// Open a connection in place of the one in `slot`, once the process before it
 /// is gone: two at once could fight over a port or a lock.
-async fn reopen(slot: &mut Slot, recipe: &Recipe) -> Result<Arc<Client>, Failure> {
+async fn reopen(slot: &mut Slot, recipe: &Recipe, accounts: &crate::Accounts) -> Result<Arc<Client>, Failure> {
     if let Some(gone) = &slot.gone {
         gone.cancelled().await;
     }
     slot.client = None;
     slot.gone = None;
-    let client = tokio::time::timeout(Duration::from_secs(15), connect(recipe, &mut slot.gone))
+    let client = tokio::time::timeout(Duration::from_secs(15), connect(recipe, &mut slot.gone, accounts))
         .await
         .map_err(|_| Failure::StartupTimeout)??;
     Ok(slot.client.insert(Arc::new(client)).clone())
 }
 
 impl Connection {
+    pub(super) fn new(accounts: crate::Accounts) -> Self {
+        Self { slot: Mutex::default(), accounts }
+    }
+
     /// The live client, opened by whoever needs it first, and again by
     /// whoever finds it over.
     async fn client(
@@ -343,14 +351,14 @@ impl Connection {
     ) -> Result<Arc<Client>, Failure> {
         // Serialize opening only. The SDK correlates concurrent calls.
         let client = {
-            let mut slot = self.0.lock().await;
+            let mut slot = self.slot.lock().await;
             if closed.is_cancelled() {
                 return Err(Failure::Closed);
             }
             slot.wanted = true;
             match slot.client.as_ref().filter(|client| !client.is_over()) {
                 Some(client) => client.clone(),
-                None => reopen(&mut slot, recipe).await?,
+                None => reopen(&mut slot, recipe, &self.accounts).await?,
             }
         };
         if closed.is_cancelled() {
@@ -363,14 +371,14 @@ impl Connection {
     /// failed to open too. Whether there was anything to restart: a server
     /// nobody has asked for yet is not started.
     pub(super) async fn restart(&self, recipe: &Recipe) -> Result<bool, Failure> {
-        let mut slot = self.0.lock().await;
+        let mut slot = self.slot.lock().await;
         if !slot.wanted {
             return Ok(false);
         }
         if let Some(client) = &slot.client {
             client.close();
         }
-        reopen(&mut slot, recipe).await?;
+        reopen(&mut slot, recipe, &self.accounts).await?;
         Ok(true)
     }
 
@@ -408,7 +416,11 @@ impl Connection {
     }
 }
 
-async fn connect(recipe: &Recipe, gone: &mut Option<CancellationToken>) -> Result<Client, Failure> {
+async fn connect(
+    recipe: &Recipe,
+    gone: &mut Option<CancellationToken>,
+    accounts: &crate::Accounts,
+) -> Result<Client, Failure> {
     let not_open = |error: &ClientInitializeError, failure| {
         let error = Secrets::of(&recipe.target).mask(&told(error));
         log::warn!("mcp: {} did not initialize: {error}", recipe.name);
@@ -454,16 +466,13 @@ async fn connect(recipe: &Recipe, gone: &mut Option<CancellationToken>) -> Resul
             url,
             headers,
             bearer_token,
+            oauth,
         } => {
-            let client = reqwest::Client::builder()
-                .redirect(reqwest::redirect::Policy::none())
-                .build()
-                .map_err(|_| Failure::HttpClient)?;
             let mut config = StreamableHttpClientTransportConfig::with_uri(url.clone());
             if let Some(token) = bearer_token {
                 config = config.auth_header(token.clone());
             }
-            let headers = headers
+            let custom = headers
                 .iter()
                 .map(|(key, value)| {
                     let key = key.parse().map_err(|_| Failure::HeaderName)?;
@@ -471,10 +480,31 @@ async fn connect(recipe: &Recipe, gone: &mut Option<CancellationToken>) -> Resul
                     Ok((key, value))
                 })
                 .collect::<Result<_, Failure>>()?;
-            let transport =
-                StreamableHttpClientTransport::with_client(client, config.custom_headers(headers));
-            let service = ().serve(transport).await;
-            let service = service.map_err(|error| not_open(&error, Failure::HttpInitialize))?;
+            config = config.custom_headers(custom);
+            let service = if let Some(id) = oauth {
+                if bearer_token.is_some() {
+                    return Err(Failure::InvalidRequest);
+                }
+                let access = accounts
+                    .access(recipe.workspace.as_deref(), &recipe.name, url, id, headers)
+                    .map_err(|_| Failure::HttpInitialize)?;
+                let client = authorized::Authorized::new(url, access)?;
+                // A normal client shutdown still sends DELETE for a live session.
+                let closed = client.expired.child_token();
+                let transport = StreamableHttpClientTransport::with_client(
+                    client,
+                    config.reinit_on_expired_session(false),
+                );
+                // An upstream may echo the bearer in its diagnostics.
+                ().serve_with_ct(transport, closed).await.map_err(|_| Failure::HttpInitialize)?
+            } else {
+                let client = reqwest::Client::builder()
+                    .redirect(reqwest::redirect::Policy::none())
+                    .build()
+                    .map_err(|_| Failure::HttpClient)?;
+                let transport = StreamableHttpClientTransport::with_client(client, config);
+                ().serve(transport).await.map_err(|error| not_open(&error, Failure::HttpInitialize))?
+            };
             Ok(Client {
                 service,
                 exited: None,

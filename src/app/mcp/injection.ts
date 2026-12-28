@@ -52,6 +52,7 @@ export interface McpInjectable {
   /** Resolved by the host. A workspace override keeps its own connection
    * even when its configuration matches the global entry byte for byte. */
   workspace?: string;
+  oauth?: string;
   spec: McpServerSpec;
   env: [string, string][];
 }

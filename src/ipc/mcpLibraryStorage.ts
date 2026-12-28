@@ -19,6 +19,7 @@ export const ipcMcpStorage: McpStorage = {
       scope: mcpScopeOf(row),
       name: row.name,
       content: row.content,
+      ...(row.login && { login: row.login }),
     })),
   save: saveMcpServer,
   rename: renameMcpServer,

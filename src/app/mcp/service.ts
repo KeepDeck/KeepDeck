@@ -1,3 +1,4 @@
+import { mcpLogin } from "../../ipc/mcpLogin";
 import type { CommandRegistry } from "../../domain/commands";
 import { mcpRefusalText } from "../../presentation/mcpWords";
 import {
@@ -88,6 +89,7 @@ export interface McpService {
   refresh(): void;
   /** Restart a library server for every pane that uses it through KeepDeck.
    * How many were running; throws when one did not start again. */
+  login: typeof mcpLogin;
   restart(scope: McpScope, name: string): Promise<number>;
   dispose(): void;
 }
@@ -219,6 +221,7 @@ export function createMcpService(deps: McpServiceDeps): McpService {
       // surface bounds it instead.
       policy?.ensure();
     },
+    login: mcpLogin,
     restart: mcpRestart,
     subscribe(listener) {
       listeners.add(listener);

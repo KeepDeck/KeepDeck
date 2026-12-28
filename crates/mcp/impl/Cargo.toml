@@ -10,15 +10,24 @@ serde = { version = "1", features = ["derive"] }
 
 keepdeck-fsm-runtime = { path = "../../keepdeck-fsm-runtime" }
 keepdeck-env = { path = "../../keepdeck-env" }
+keepdeck-fs = { path = "../../keepdeck-fs" }
 keepdeck-proc = { path = "../../keepdeck-proc" }
+uuid = { version = "1", features = ["v4"] }
+ts-rs = "12"
 serde_json = "1"
 log = "0.4"
-tokio = { version = "1", features = ["sync", "time", "process", "rt", "macros", "io-util"] }
-rmcp = { version = "3.16", default-features = false, features = ["client", "transport-async-rw", "transport-streamable-http-client-reqwest"] }
-reqwest = { version = "0.13", default-features = false, features = ["native-tls"] }
+tokio = { version = "1", features = ["sync", "time", "process", "rt", "macros", "io-util", "net"] }
+rmcp = { version = "3.16", default-features = false, features = ["client", "auth", "transport-async-rw", "transport-streamable-http-client-reqwest"] }
+reqwest = { version = "0.13", default-features = false, features = ["native-tls", "form"] }
+oauth2 = { version = "5", default-features = false }
+sha2 = "0.10"
+httparse = "1"
+futures-util = "0.3"
+sse-stream = "0.2"
+tracing = "0.1"
 tokio-util = "0.7"
 
 [dev-dependencies]
 tempfile = "3"
-tokio = { version = "1", features = ["net"] }
+base64 = "0.22"
 keepdeck-purity = { path = "../../keepdeck-purity" }

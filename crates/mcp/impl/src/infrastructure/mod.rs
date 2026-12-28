@@ -13,6 +13,9 @@ use tokio::task::JoinSet;
 use tokio::time::{timeout, timeout_at, Instant};
 use tokio_util::sync::CancellationToken;
 
+pub(crate) mod accounts;
+pub(crate) mod login;
+pub mod oauth;
 #[cfg(test)]
 mod tests;
 mod transport;
@@ -36,6 +39,7 @@ struct Pool {
 pub struct Connections {
     pool: Arc<Mutex<Pool>>,
     version: &'static str,
+    accounts: crate::Accounts,
 }
 
 pub struct Lease {
@@ -69,7 +73,13 @@ impl Connections {
         Self {
             pool: Default::default(),
             version,
+            accounts: Default::default(),
         }
+    }
+
+    pub fn with_accounts(mut self, accounts: crate::Accounts) -> Self {
+        self.accounts = accounts;
+        self
     }
 
     pub fn attach(
@@ -109,7 +119,9 @@ impl Connections {
         let (closed, binding, connection) = {
             let mut pool = self.pool.lock().unwrap();
             let (id, binding) = pool.state.resolve(token, server)?;
-            let connection = pool.clients.entry(binding.id).or_default().clone();
+            let connection = pool.clients.entry(binding.id)
+                .or_insert_with(|| Arc::new(Connection::new(self.accounts.clone())))
+                .clone();
             (pool.terminals[&id].clone(), binding, connection)
         };
         let recipe = &binding.recipe;
@@ -133,6 +145,15 @@ impl Connections {
         if closed.is_cancelled() {
             return Err(Failure::Closed);
         }
+        let result = result.map_err(|failure| {
+            if let Target::Http { url, oauth: Some(id), .. } = &recipe.target {
+                let status = self.accounts.status(recipe.workspace.as_deref(), url, id);
+                if matches!(status, crate::McpLoginResult::Expired | crate::McpLoginResult::Account { expired: true, .. }) {
+                    return Failure::SignInRequired;
+                }
+            }
+            failure
+        });
         if let Err(failure) = &result {
             log::warn!("mcp: {server}: {asked} failed: {failure:?}");
         }

@@ -124,6 +124,12 @@ impl Default for McpBridge {
 }
 
 impl McpBridge {
+    pub fn with_accounts(accounts: keepdeck_mcp_connections::Accounts) -> Self {
+        let mut bridge = Self::default();
+        bridge.connections = bridge.connections.with_accounts(accounts);
+        bridge
+    }
+
     /// Park a fresh request slot; the returned receiver rendezvouses with
     /// [`resolve`](Self::resolve).
     fn begin(&self) -> (u64, Receiver<String>) {

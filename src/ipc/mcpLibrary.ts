@@ -1,3 +1,4 @@
+import type { McpAccountState } from "./generated/mcp/McpAccountState";
 import { invoke } from "@tauri-apps/api/core";
 import type { WriteSource } from "../domain/lifecycle";
 import type { McpScope } from "../domain/mcp";
@@ -9,6 +10,7 @@ export interface StoredMcpServer {
   wsId: string | null;
   name: string;
   content: string;
+  login?: McpAccountState;
 }
 
 /** A scope in the shape the wire carries. Typed as the stored row's own two

@@ -40,6 +40,8 @@ export interface LibraryStateConfig<Scope, Row> {
   noun: string;
   /** The log lane the library's reads report on. */
   logTag: `web:${string}`;
+  /** Status can change while the user is in the browser. */
+  refreshOnFocus?: boolean;
 }
 
 export interface LibraryState<Scope, Row, Draft> {
@@ -79,7 +81,7 @@ export function useLibraryState<Scope, Row, Draft>(
   open: boolean,
   config: LibraryStateConfig<Scope, Row>,
 ): LibraryState<Scope, Row, Draft> {
-  const { sameRef, noun, logTag } = config;
+  const { sameRef, noun, logTag, refreshOnFocus } = config;
   const [rows, setRows] = useState<Row[] | null>(null);
   /** Tagged by WHERE it came from, because the two kinds have different
    * lifetimes: a read failure is answered by the next working read, an
@@ -162,14 +164,20 @@ export function useLibraryState<Scope, Row, Draft>(
   // operation the user started.
   useEffect(() => {
     if (!open) return;
-    return library.subscribe(() => {
+    const onChange = () => {
       // Not while one of OUR OWN writes is in flight: that operation re-reads
       // when it settles. But REMEMBER when it arrived — only a notify that
       // lands after our read was issued can have been missed.
       if (mutating.current) notifiedAtRead.current = reads.current;
       else void refresh("keep");
-    });
-  }, [open, library, refresh]);
+    };
+    const unsubscribe = library.subscribe(onChange);
+    if (refreshOnFocus) window.addEventListener("focus", onChange);
+    return () => {
+      if (refreshOnFocus) window.removeEventListener("focus", onChange);
+      unsubscribe();
+    };
+  }, [open, library, refresh, refreshOnFocus]);
 
   /** Run a write, then re-read — and hold the subscription off while it runs,
    * so the write's own notify does not race its reload. */

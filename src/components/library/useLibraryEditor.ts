@@ -81,6 +81,9 @@ export interface LibraryEditorConfig<
   formOf(row: Row): Form;
   /** The form as the library takes it. Identity when the two coincide. */
   draftOf(form: Form): Draft;
+  /** Drop transient inputs that were deliberately excluded from the saved draft. */
+  afterSave?(form: Form): Form;
+  sameForm?(current: Form, saved: Form): boolean;
   /** The listed row at (scope, name). */
   rowAt(rows: Row[] | null, scope: WriteScope, name: string): Row | undefined;
   /** The scope a row can be written back to — `null` for a row of the
@@ -127,7 +130,9 @@ export function useLibraryEditor<
   const { rows, listTrusted, clearError, save, rename, remove } = state;
   const [selection, setSelection] = useState<Selection<WriteScope> | null>(null);
   const [edited, setForm] = useState<Form>(emptyForm);
-  const [dirty, setDirty] = useState(false);
+  const [changed, setDirty] = useState(false);
+  const [baseline, setBaseline] = useState<Form>(emptyForm);
+  const dirty = changed && !config.sameForm?.(edited, baseline);
   /** Whether the user has typed in the Name field — see `shownNameProblem`. */
   const [nameTouched, setNameTouched] = useState(false);
   /** The synchronous re-entry guards. A rename is not idempotent, and a
@@ -205,7 +210,9 @@ export function useLibraryEditor<
   const openRow = (row: Row) => {
     // Both selection modes route through here — the one hydration home.
     setSelection(selectionFor(row));
-    setForm(formOf(row));
+    const loaded = formOf(row);
+    setForm(loaded);
+    setBaseline(loaded);
     setDirty(false);
     setNameTouched(false);
   };
@@ -286,6 +293,7 @@ export function useLibraryEditor<
     }
     setSelection(next);
     setForm(emptyForm);
+    setBaseline(emptyForm);
     setDirty(false);
     setNameTouched(false);
   };
@@ -355,7 +363,12 @@ export function useLibraryEditor<
       setSelection({ mode: "edit", scope, name: captured.name });
       // Keystrokes typed DURING the save are on screen but not on disk —
       // marking them clean would silently drop them at the next navigation.
-      if (formRef.current === captured) setDirty(false);
+      const written = config.afterSave?.(captured) ?? captured;
+      setBaseline(written);
+      if (formRef.current === captured) {
+        setForm(written);
+        setDirty(false);
+      }
     }
   };
 
@@ -403,6 +416,8 @@ export function useLibraryEditor<
       | "loading"
       | "unknown"
       | "empty",
+    // A rename during submit is still the same editing session.
+    selectionEpoch: navEpoch.current,
     // What the editor is showing, and what may be done to it.
     selection,
     form,

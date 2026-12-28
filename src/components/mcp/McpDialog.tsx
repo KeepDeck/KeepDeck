@@ -57,6 +57,9 @@ export function McpDialog({ activeWs, onClose, canClose = true }: McpDialogProps
       editor={
         selection && (
           <McpEditor
+            key={editor.selectionEpoch}
+            workspace={selection.mode !== "view" && selection.scope.kind === "workspace" ? selection.scope.wsId : null}
+            canSignIn={verdicts.canSignIn}
             creating={editor.creating}
             savedName={selection.mode === "create" ? null : selection.name}
             scopeLabel={labelForMcpScope(

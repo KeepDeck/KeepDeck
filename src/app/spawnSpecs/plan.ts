@@ -38,7 +38,7 @@ export interface McpAccess {
   /** Each server with what the pane's environment must carry for it — the
    * values its spec only NAMES, kept off argv by design. One entry, so that
    * dropping a server here drops its values with it. */
-  entries: { spec: McpServerSpec; env: [string, string][]; workspace?: string }[];
+  entries: { spec: McpServerSpec; env: [string, string][]; workspace?: string; oauth?: string }[];
 }
 
 export interface McpAccessTarget {
@@ -331,7 +331,7 @@ export async function buildPlan(
     remote: !!facts.target,
   });
   if (withheld.length > 0) {
-    log.warn("web:mcp", `pane ${paneId} starts without ${withheld.join(", ")}: it has no bridge for the deck to know it by, or the deck's socket is down`);
+    log.warn("web:mcp", `pane ${paneId} starts without ${withheld.join(", ")}: the target cannot use the local KeepDeck bridge`);
   }
   const mcpServers = injected.map((item) => item.spec);
   // Owed by every plan, the bare one included: a file-fed CLI reads its

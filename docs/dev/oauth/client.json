@@ -1,0 +1,10 @@
+{
+  "client_id": "https://keepdeck.ai/oauth/client.json",
+  "client_name": "KeepDeck",
+  "client_uri": "https://keepdeck.ai/",
+  "redirect_uris": ["http://127.0.0.1/oauth/callback"],
+  "grant_types": ["authorization_code", "refresh_token"],
+  "response_types": ["code"],
+  "token_endpoint_auth_methods_supported": ["none"],
+  "token_endpoint_auth_method": "none"
+}

@@ -1,5 +1,8 @@
 use super::*;
 
+pub(super) mod http;
+mod authorized;
+
 /// Shell: hold until the test writes `ready`. The loop reads no stdin, so it
 /// would not see a test that failed or was killed: it ends with its parent.
 const UNTIL_READY: &str =
@@ -433,7 +436,7 @@ async fn a_server_that_ended_is_started_again_for_every_terminal_that_shares_it(
 
 /// Every line this process logged. Tests run at once: look for a name only
 /// one of them uses.
-fn logged() -> &'static Mutex<Vec<String>> {
+pub(super) fn logged() -> &'static Mutex<Vec<String>> {
     struct Lines(Mutex<Vec<String>>);
     impl log::Log for Lines {
         fn enabled(&self, _: &log::Metadata) -> bool {

@@ -346,6 +346,7 @@ fn compose<R: tauri::Runtime>(
     outside: Outside,
 ) -> tauri::Builder<R> {
     let Outside { prices, waits } = outside;
+    let mcp_accounts = keepdeck_mcp_connections::Accounts::new(paths::mcp_library());
     builder
         .manage(keepdeck_window::infrastructure::dock::DockWindow::default())
         .manage(history::HistoryIndex::default())
@@ -366,8 +367,8 @@ fn compose<R: tauri::Runtime>(
         .manage(app_updater::AppUpdaterState::default())
         .manage(voice::VoiceState::default())
         .manage(mcp::server::McpServer::default())
-        .manage(mcp::bridge::McpBridge::default())
-        .manage(mcp::library::McpLibraryLock::default())
+        .manage(mcp::bridge::McpBridge::with_accounts(mcp_accounts.clone()))
+        .manage(mcp::library::McpLibraryLock::new(mcp_accounts))
         // The app's window's changes, told to its machine.
         .on_window_event(window_frame::on_window_event)
         .setup(move |app| {
@@ -551,6 +552,10 @@ fn compose<R: tauri::Runtime>(
             mcp::mcp_respond,
             mcp::mcp_restart,
             mcp::mcp_connection_command,
+            mcp::library::mcp_login,
+            mcp::library::mcp_login_cancel,
+            mcp::library::mcp_login_discard,
+            mcp::library::mcp_login_status,
             mcp::library::mcp_library_list,
             mcp::library::mcp_library_save,
             mcp::library::mcp_library_delete,

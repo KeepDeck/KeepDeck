@@ -5,7 +5,10 @@ use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+pub(crate) mod account;
+pub(crate) mod consent;
 pub(crate) mod joined;
+pub(crate) mod oauth;
 
 #[derive(Clone, Deserialize, Eq, PartialEq)]
 #[serde(tag = "transport", rename_all = "camelCase")]
@@ -20,6 +23,7 @@ pub(crate) enum Target {
         headers: BTreeMap<String, String>,
         #[serde(rename = "bearerToken")]
         bearer_token: Option<String>,
+        oauth: Option<String>,
     },
 }
 
@@ -192,6 +196,7 @@ pub enum Failure {
     HeaderName,
     HeaderValue,
     HttpInitialize,
+    SignInRequired,
 }
 
 #[derive(Clone, Copy)]

@@ -27,6 +27,7 @@ use std::sync::{Mutex, MutexGuard};
 
 use crate::forgotten::{Gate, Source};
 use keepdeck_fs::{require_safe, write_atomic_mode};
+use keepdeck_mcp_connections::{directory, oauth, Accounts, Logins, McpAccountState, McpLoginRequest, McpLoginResult};
 
 const SERVER_FILE_EXT: &str = "json";
 /// Owner-only from the first byte: the file may hold a token.
@@ -41,9 +42,13 @@ const LIBRARY_DIR_MODE: u32 = 0o700;
 /// recovered — every operation is a single file step and leaves nothing to
 /// unwind.
 #[derive(Default)]
-pub struct McpLibraryLock(Mutex<()>);
+pub struct McpLibraryLock(Mutex<()>, Accounts, Logins);
 
 impl McpLibraryLock {
+    pub fn new(accounts: Accounts) -> Self {
+        Self(Mutex::new(()), accounts, Logins::default())
+    }
+
     fn hold(&self) -> MutexGuard<'_, ()> {
         self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
@@ -77,16 +82,14 @@ pub struct McpServerDto {
     pub ws_id: Option<String>,
     pub name: String,
     pub content: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub login: Option<McpAccountState>,
 }
 
 /// The directory a scope stores its servers in.
 pub(super) fn scope_dir(root: &Path, scope: &str, ws_id: Option<&str>) -> Result<PathBuf, String> {
     match (scope, ws_id) {
-        ("global", None) => Ok(root.join("global")),
-        ("workspace", Some(ws)) => {
-            require_safe(ws, "workspace id").map_err(|e| e.to_string())?;
-            Ok(root.join("ws").join(ws))
-        }
+        ("global", None) | ("workspace", Some(_)) => directory(root, ws_id).map_err(|e| e.to_string()),
         _ => Err(format!("invalid scope: {scope:?} (wsId {ws_id:?})")),
     }
 }
@@ -101,6 +104,7 @@ pub(super) fn list(root: &Path) -> io::Result<Vec<McpServerDto>> {
     let mut out = Vec::new();
     for (name, content) in scope_servers(&root.join("global"))? {
         out.push(McpServerDto {
+            login: None,
             scope: "global".into(),
             ws_id: None,
             name,
@@ -111,6 +115,7 @@ pub(super) fn list(root: &Path) -> io::Result<Vec<McpServerDto>> {
         let ws_id = ws.file_name().unwrap_or_default().to_string_lossy().into_owned();
         for (name, content) in scope_servers(&ws)? {
             out.push(McpServerDto {
+                login: None,
                 scope: "workspace".into(),
                 ws_id: Some(ws_id.clone()),
                 name,
@@ -269,24 +274,61 @@ pub(super) fn prune(root: &Path, live: &[String]) -> io::Result<()> {
 /// One closed workspace's scope goes, under the library's lock.
 pub(crate) fn forget_scope(lock: &McpLibraryLock, ws_id: &str) -> Result<(), String> {
     let _held = lock.hold();
-    forget_workspace(&library_root()?, ws_id).map_err(|e| e.to_string())
+    let root = library_root()?;
+    let dir = scope_dir(&root, "workspace", Some(ws_id))?;
+    lock.2.forget(ws_id);
+    lock.1.forget(&dir, || forget_workspace(&root, ws_id)).map_err(|e| e.to_string())
 }
 
 /// Keep only the `live` workspaces' scopes, under the library's lock.
 pub(crate) fn retain_scopes(lock: &McpLibraryLock, live: &[String]) -> Result<(), String> {
     let _held = lock.hold();
-    prune(&library_root()?, live).map_err(|e| e.to_string())
+    let pruned = prune(&library_root()?, live);
+    lock.1.recover(live);
+    pruned.map_err(|e| e.to_string())
 }
 
 fn library_root() -> Result<PathBuf, String> {
     crate::paths::mcp_library().ok_or_else(|| "no home directory for the MCP library".to_string())
 }
 
+// Only the editor invokes these commands. No browser intent is registered
+// on the agent MCP command surface.
+#[tauri::command]
+pub async fn mcp_login<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>, lock: tauri::State<'_, McpLibraryLock>, request: McpLoginRequest,
+) -> Result<McpLoginResult, ()> {
+    use tauri_plugin_opener::OpenerExt;
+    Ok(lock.2.run(&lock.1, request, move |url| {
+        app.opener().open_url(url, None::<&str>).map_err(|_| oauth::Error::Browser)
+    }).await)
+}
+
+#[tauri::command]
+pub fn mcp_login_cancel(lock: tauri::State<'_, McpLibraryLock>, attempt: String) {
+    lock.2.cancel(&attempt);
+}
+
+#[tauri::command(async)]
+pub fn mcp_login_discard(lock: tauri::State<'_, McpLibraryLock>, id: String) {
+    lock.1.discard(&id);
+}
+
+#[tauri::command(async)]
+pub fn mcp_login_status(lock: tauri::State<'_, McpLibraryLock>, workspace: Option<String>,
+    url: String, id: String) -> McpLoginResult {
+    lock.1.status(workspace.as_deref(), &url, &id)
+}
+
 /// Every server in the library, in the order [`list`] gives.
 #[tauri::command(async)]
 pub fn mcp_library_list(lock: tauri::State<'_, McpLibraryLock>) -> Result<Vec<McpServerDto>, String> {
     let _held = lock.hold();
-    list(&library_root()?).map_err(|e| e.to_string())
+    let mut rows = list(&library_root()?).map_err(|e| e.to_string())?;
+    for row in &mut rows {
+        row.login = lock.1.summary(row.ws_id.as_deref(), &row.content);
+    }
+    Ok(rows)
 }
 
 /// Write one server's file (content is composed and validated by the webview;
@@ -307,11 +349,13 @@ pub fn mcp_library_save<R: tauri::Runtime>(
     use tauri::Manager;
     let (lock, gate) = (app.state::<McpLibraryLock>(), app.state::<Gate>());
     write_in(&lock, &gate, &library_root()?, writer.as_ref(), &scope, ws_id.as_deref(), |dir| {
-        if expect_new {
-            create(dir, &name, &content)
-        } else {
-            save(dir, &name, &content)
-        }
+        lock.1.commit(dir, &name, Some(&content), writer.is_some(), || {
+            if expect_new {
+                create(dir, &name, &content)
+            } else {
+                save(dir, &name, &content)
+            }
+        })
     })
 }
 
@@ -325,7 +369,9 @@ pub fn mcp_library_delete(
     ws_id: Option<String>,
     name: String,
 ) -> Result<(), String> {
-    write_in(&lock, &gate, &library_root()?, writer.as_ref(), &scope, ws_id.as_deref(), |dir| delete(dir, &name))
+    write_in(&lock, &gate, &library_root()?, writer.as_ref(), &scope, ws_id.as_deref(), |dir| {
+        lock.1.commit(dir, &name, None, writer.is_some(), || delete(dir, &name))
+    })
 }
 
 /// Rename one server. Refuses to move onto an existing one.
@@ -339,7 +385,9 @@ pub fn mcp_library_rename(
     from: String,
     to: String,
 ) -> Result<(), String> {
-    write_in(&lock, &gate, &library_root()?, writer.as_ref(), &scope, ws_id.as_deref(), |dir| rename(dir, &from, &to))
+    write_in(&lock, &gate, &library_root()?, writer.as_ref(), &scope, ws_id.as_deref(), |dir| {
+        lock.1.rename(dir, &from, &to, || rename(dir, &from, &to))
+    })
 }
 
 #[cfg(test)]
