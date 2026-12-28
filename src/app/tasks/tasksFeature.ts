@@ -18,7 +18,8 @@ import type { CommandRegistry } from "../../domain/commands";
 import type { Workspace } from "../../domain/deck";
 import { isEnabling } from "../../ipc/tasks";
 import { heldBoard, type HeldBoard, type Landed } from "../../presentation/tasks/boardView";
-import { enablingWords, notOpenWords } from "../../presentation/tasks/boardWords";
+import { CommandRefusal } from "../../presentation/commandFailure";
+import { enablingWords, commandOpenFailure } from "../../presentation/tasks/boardWords";
 import { refusalOf, type EnableStatus } from "../enableStatus";
 import { log } from "../../ipc/log";
 import { createBoardFeed, type BoardFeed, type BoardFeedDeps } from "./boardFeed";
@@ -61,6 +62,7 @@ export function createTasksFeature(deps: TasksFeatureDeps): TasksFeature {
   let unregister: (() => void) | null = null;
   let disposed = false;
   let opening: Promise<void> | null = null;
+  let agentFailure = commandOpenFailure(null);
   const { doors } = deps;
 
   const feed: BoardFeed = createBoardFeed(deps.channel);
@@ -84,6 +86,7 @@ export function createTasksFeature(deps: TasksFeatureDeps): TasksFeature {
           feed.opened();
         },
         (error: unknown) => {
+          agentFailure = commandOpenFailure(isEnabling(error) ? error : null);
           const detail = isEnabling(error) ? enablingWords(error) : errorMessage(error);
           log.warn("web:tasks", `the boards did not open: ${detail}`);
           if (!disposed) deps.status.record({ desired: true, ok: false, detail });
@@ -101,7 +104,7 @@ export function createTasksFeature(deps: TasksFeatureDeps): TasksFeature {
     async (...args: A): Promise<R> => {
       await open();
       const refusal = refusalOf(deps.status.last());
-      if (!feed.on() && refusal !== null) throw new Error(notOpenWords(refusal));
+      if (!feed.on() && refusal !== null) throw new CommandRefusal(agentFailure);
       return ask(...args);
     };
 

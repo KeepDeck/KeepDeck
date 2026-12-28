@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { ArgSpec } from "./args";
+import type { ArgSpec } from "../../domain/commands";
+import { unknownArgument } from "../../presentation/commandFailure";
 import { validateArgs } from "./args";
 
 const SPECS: ArgSpec[] = [
@@ -30,7 +31,7 @@ describe("validateArgs", () => {
 
   it("rejects unknown keys instead of ignoring them", () => {
     expect(validateArgs(SPECS, { workspace: "web", tsak: "typo" })).toEqual([
-      'unknown argument "tsak"',
+      unknownArgument,
     ]);
   });
 
@@ -45,7 +46,7 @@ describe("validateArgs", () => {
 
   it("collects several problems in one pass", () => {
     const errors = validateArgs(SPECS, { bogus: 1, submit: "yes" });
-    expect(errors).toContain('unknown argument "bogus"');
+    expect(errors).toContain(unknownArgument);
     expect(errors).toContain('missing required argument "workspace"');
     expect(errors).toContain('argument "submit" must be a boolean');
   });

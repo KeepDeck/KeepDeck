@@ -1,3 +1,4 @@
+import { createCommandRegistry } from "./commands/registry";
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DownloadBackend } from "./downloadManager";
@@ -61,7 +62,6 @@ vi.mock("../ipc/arrangement", async (importOriginal) => ({
   arrangementSubscribe: () => Promise.resolve(),
 }));
 
-import { createCommandRegistry } from "../domain/commands";
 import { createAppRuntime } from "./runtime";
 
 const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));

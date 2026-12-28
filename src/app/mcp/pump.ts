@@ -1,7 +1,6 @@
 import { INTERNAL_ERROR, errorReply, type McpCaller } from "../../domain/mcp";
 import { log } from "../../ipc/log";
 import { onMcpRequest, respondMcp, type McpRequest } from "../../ipc/mcpBridge";
-import { errorMessage } from "@keepdeck/plugin-api";
 
 /** Answers one request line with at most one reply line — the projection
  * layer. `null` means "no reply": notifications must never be answered, and
@@ -42,6 +41,14 @@ export function createMcpRequestPump(
   let disposed = false;
   let unlisten: (() => void) | null = null;
 
+  async function release(unsubscribe: () => void) {
+    try {
+      await unsubscribe();
+    } catch {
+      log.warn("web:mcp", "request subscription cleanup failed");
+    }
+  }
+
   const ready = ports
     .subscribe(({ id, line, pane }) => {
       if (disposed) return;
@@ -78,15 +85,15 @@ export function createMcpRequestPump(
     .then((un) => {
       // Disposed while the subscription was still settling: release it now,
       // or the dead pump would keep consuming events forever.
-      if (disposed) un();
+      if (disposed) void release(un);
       else unlisten = un;
       return true;
     })
-    .catch((e) => {
+    .catch(() => {
       // No subscription means no inbound requests, EVER. Reported, not
       // thrown — and reported as `false`, because the caller's decision
       // (whether to serve at all) depends on it.
-      log.warn("web:mcp", `request subscription failed: ${errorMessage(e)}`);
+      log.warn("web:mcp", "request subscription failed");
       return false;
     });
 
@@ -94,7 +101,7 @@ export function createMcpRequestPump(
     ready,
     dispose() {
       disposed = true;
-      unlisten?.();
+      if (unlisten) void release(unlisten);
       unlisten = null;
     },
   };

@@ -138,8 +138,19 @@ describe("createMcpRequestPump", () => {
     await flush();
     expect(log.warn).toHaveBeenCalledWith(
       "web:mcp",
-      expect.stringContaining("no tauri window"),
+      "request subscription failed",
     );
+  });
+
+  it("contains failures while releasing an asynchronous event subscription", async () => {
+    const pump = createMcpRequestPump((line) => line, {
+      subscribe: async () => async () => { throw new Error("private transport detail"); },
+      respond: vi.fn(async () => {}),
+    });
+    await pump.ready;
+    pump.dispose();
+    await flush();
+    expect(log.warn).toHaveBeenCalledWith("web:mcp", "request subscription cleanup failed");
   });
 
   it("dispose before the subscription settles still releases it", async () => {

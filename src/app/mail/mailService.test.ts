@@ -1,6 +1,6 @@
+import { createCommandRegistry } from "../commands/registry";
 import { describe, expect, it } from "vitest";
 import type { AgentStatus, MailChannel } from "@keepdeck/plugin-api";
-import { createCommandRegistry } from "../../domain/commands";
 import type { Pane, Workspace } from "../../domain/deck";
 import type { WriteSource } from "../../domain/lifecycle";
 import type { PaneActivity } from "../../domain/status";

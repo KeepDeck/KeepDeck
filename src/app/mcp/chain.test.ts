@@ -1,10 +1,10 @@
+import { createCommandRegistry } from "../commands/registry";
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("../../ipc/log", () => ({
   log: { warn: vi.fn() },
 }));
 
-import { createCommandRegistry } from "../../domain/commands";
 import { CALLER_REFUSED } from "../../domain/mcp";
 import type { McpRequest } from "../../ipc/mcpBridge";
 import { mcpRefusalText } from "../../presentation/mcpWords";
@@ -88,6 +88,9 @@ describe("mcp webview chain", () => {
       expect.objectContaining({ errorCode: "failed" }),
     ]));
     expect(JSON.stringify(seen)).not.toContain(marker);
+    for (const [id, reply] of c.respond.mock.calls) {
+      if (id !== 1) expect(reply).not.toContain(marker);
+    }
   });
 
   it("serves a full session: initialize, initialized, list, call", async () => {
@@ -123,7 +126,7 @@ describe("mcp webview chain", () => {
     expect(journal[journal.length - 1]?.source).toEqual({
       kind: "external",
       client: "mcp",
-      pane: { id: "pane-1", workspaceId: "ws-1", label: "Claude 1" },
+      pane: { id: "pane-1", workspaceId: "ws-1" },
     });
   });
 

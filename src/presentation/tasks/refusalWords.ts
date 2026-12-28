@@ -18,7 +18,7 @@ import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import { listed } from "../../domain/listed";
 import { sentence } from "../sentence";
 import type { NotDone } from "./actRefusal";
-import { TASKS_SHUT_WORDS, boardRefusalWords, storeErrorWords, unreadWords } from "./boardWords";
+import { TASKS_SHUT_WORDS, commandStoreFailure, boardRefusalWords, storeErrorWords, unreadWords } from "./boardWords";
 import { taskKeysIn } from "./taskKeys";
 import { STATUS_LABEL, isStatus, openWorkWords, statusInSentence, toStatusWords } from "./words";
 
@@ -75,6 +75,7 @@ export function refusalWords(refusal: Refusal, reader: Reader): string {
 }
 
 function eitherWords(refusal: Refusal, reader: Reader): string {
+  if (reader.kind === "agent" && refusal.kind === "unreadable") return "The task board could not be read.";
   if (refusal.kind === "unknown-team" && reader.kind === "agent") {
     return `${boardRefusalWords(refusal)}. Use the exact team ID from workspace.list in this project`;
   }
@@ -116,10 +117,12 @@ function readRefusalWords(refusal: ReadRefusal, reader: Reader): string {
 export function notReadWords(why: NotRead, reader: Reader): string {
   switch (why.kind) {
     case "board":
+      if (reader.kind === "agent" && why.refusal.kind === "refused") return eitherWords(why.refusal.refusal, reader);
       return begun(unreadWords(why.refusal), reader);
     case "read":
       return begun(readRefusalWords(why.refusal, reader), reader);
     case "store":
+      if (reader.kind === "agent") return commandStoreFailure(why.refusal);
       return begun(storeErrorWords(why.refusal), reader);
   }
 }
@@ -140,6 +143,7 @@ export function notAppliedWords(why: NotDone, reader: Reader): string {
     case "unanswered":
       return begun("the board did not answer — it may have been done; look at the task before trying again", reader);
     case "store":
+      if (reader.kind === "agent") return commandStoreFailure(why.error);
       return begun(storeErrorWords(why.error), reader);
     case "restore-failed":
       return begun("the task database was not restored — try again; the log says why", reader);

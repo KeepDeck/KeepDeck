@@ -1,3 +1,4 @@
+import { CommandRefusal } from "../../presentation/commandFailure";
 /**
  * The mail commands — `mail.send`, `mail.inbox`, `mail.cancel` — and
  * `team.role`, the one roster write an agent may make: what an agent uses
@@ -99,7 +100,7 @@ function callerWorkspace(
   sender: MailCaller,
 ): { workspace: Workspace; pane: Pane } {
   const found = locateCaller(deps, sender);
-  if (!found) throw new Error(NOT_AN_AGENT_MESSAGE);
+  if (!found) throw new CommandRefusal(NOT_AN_AGENT_MESSAGE);
   return found;
 }
 
@@ -126,7 +127,7 @@ async function resolveTo(deps: MailCommandDeps, workspace: Workspace, pane: Pane
   const workspaces = deps.workspaces();
   const resolved = await deps.resolve(addressBook(workspaces), addressSender(workspace, pane), to, reach);
   if (resolved.kind === "found") return resolved.pane;
-  throw new Error(unresolvedWords(resolved, (id) => findTeamInDeck(workspaces, id)?.team.name ?? id));
+  throw new CommandRefusal(unresolvedWords(resolved, (id) => findTeamInDeck(workspaces, id)?.team.name ?? id));
 }
 
 /** The name of the team pane `paneId` stands on as the deck holds it now,
@@ -139,7 +140,7 @@ function teamNameOfPane(deps: MailCommandDeps, paneId: string): string {
 
 function requireSender(source: CommandSource): MailCaller {
   const sender = senderOf(source);
-  if (!sender) throw new Error(NOT_AN_AGENT_MESSAGE);
+  if (!sender) throw new CommandRefusal(NOT_AN_AGENT_MESSAGE);
   return sender;
 }
 
@@ -229,7 +230,7 @@ export function registerMailCommands(
         const from = requireSender(source);
         const kind = str(args, "kind");
         if (!isOneOf(SENDABLE_KINDS, kind)) {
-          throw new Error(
+          throw new CommandRefusal(
             `unknown mail kind ${JSON.stringify(String(args.kind))} — expected one of ${SENDABLE_KINDS.join(", ")}`,
           );
         }
@@ -257,24 +258,24 @@ export function registerMailCommands(
         // the suspended team nobody noticed (task-557). Refused, so the sender
         // knows now and decides what to do.
         const reach = deps.reachOf(toPaneId);
-        if (isAgentDown(reach)) throw new Error(unreachableText(to, reach.kind));
+        if (isAgentDown(reach)) throw new CommandRefusal(unreachableText(to, reach.kind));
         // The lifecycle's fence: a pane it has forgotten — its close under
         // way — neither writes mail nor is written to; what it had goes
         // with the close's cleanup.
         if (deps.forgotten({ workspace: workspace.id, team: standing.id, pane: pane.id })) {
-          throw new Error(FORGOTTEN_SENDER_MESSAGE);
+          throw new CommandRefusal(FORGOTTEN_SENDER_MESSAGE);
         }
         // The recipient the address named when asked: one closed while the
         // door answered is gone, as one closing is.
         const recipientWs = findWorkspaceOfPane(deps.workspaces(), toPaneId);
         const recipient = recipientWs?.panes.find((candidate) => candidate.id === toPaneId);
-        if (!recipientWs || !recipient) throw new Error(unreachableText(to, "closing"));
+        if (!recipientWs || !recipient) throw new CommandRefusal(unreachableText(to, "closing"));
         if (deps.forgotten({ workspace: recipientWs.id, team: teamOf(recipientWs, recipient).id, pane: toPaneId })) {
-          throw new Error(unreachableText(to, "closing"));
+          throw new CommandRefusal(unreachableText(to, "closing"));
         }
         // The registry has refused a missing or wrong-typed body already.
         const body = args.body;
-        if (typeof body !== "string") throw new Error("body must be a string");
+        if (typeof body !== "string") throw new CommandRefusal("body must be a string");
         const result = deps.mail.send({
           from: speaking,
           roleId: pane.team.roleId,
@@ -283,7 +284,7 @@ export function registerMailCommands(
           kind,
           body,
         });
-        if (!result.ok) throw new Error(sendRefusalWords(result.refusal));
+        if (!result.ok) throw new CommandRefusal(sendRefusalWords(result.refusal));
         // Said in a word rather than a boolean. Shown `delivered: false`, a
         // lead read it as failure and re-sent, while three perfectly good
         // messages sat in the queue. `queued` is every send's outcome — the
@@ -364,7 +365,7 @@ export function registerMailCommands(
         // since every other mail argument is an address — is told what it did
         // rather than told its message does not exist.
         if (!isMessageId(id)) {
-          throw new Error(
+          throw new CommandRefusal(
             `${JSON.stringify(id)} is not a message id — pass the id exactly as mail.send answered`,
           );
         }
@@ -375,7 +376,7 @@ export function registerMailCommands(
         // covers not-yours, never-existed and long-forgotten alike.
         const mail = deps.mail.findSent(from.paneId, id);
         if (!mail) {
-          throw new Error(
+          throw new CommandRefusal(
             `no message of yours with id ${JSON.stringify(id)} — it may never have existed, or the deck may no longer be tracking it`,
           );
         }
@@ -385,7 +386,7 @@ export function registerMailCommands(
         // where its own message went. One read meanwhile answers too-late
         // below, as it would have a moment later.
         if (mail.toPaneId !== toPaneId) {
-          throw new Error(
+          throw new CommandRefusal(
             `${id} is yours but went somewhere else — check which message you meant`,
           );
         }
@@ -451,7 +452,7 @@ export function registerMailCommands(
         // no teammate can reach.
         const role = str(args, "role");
         if (role === undefined || role.trim() === "") {
-          throw new Error(`${ref} needs a role — its address is the one teammates use`);
+          throw new CommandRefusal(`${ref} needs a role — its address is the one teammates use`);
         }
         // The roster is one deck change, every role, so a handed-over
         // address is free the moment its new holder takes it — and whose
@@ -459,7 +460,7 @@ export function registerMailCommands(
         // deck as it stands then: it finds both panes again itself. Whoever's
         // roster changed hears about it off the deck, not from here.
         const reassigned = await deps.reassign(workspace.id, me.id, paneId, role);
-        if (!reassigned.ok) throw new Error(reassignRefusalWords(reassigned.refusal, ref, theirTeam));
+        if (!reassigned.ok) throw new CommandRefusal(reassignRefusalWords(reassigned.refusal, ref, theirTeam));
         // The role, said beside the address when the place holds another
         // than the one its address spells: the head of `chief` is `lead`.
         const holds = reassigned.roleId !== null && { roleId: reassigned.roleId };

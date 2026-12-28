@@ -1,3 +1,4 @@
+import { CommandRefusal } from "../../presentation/commandFailure";
 /**
  * How a command finds what it acts on: the workspace it names or the active
  * one, the team it names in it, the pane it names or the selected one, and
@@ -24,7 +25,7 @@ export function workspaceArchivedMessage(ws: Pick<Workspace, "name">): string {
 /** Refuse a workspace that is archived — asked at the door, and again after
  * any await the door makes before it acts. */
 export function requireUnarchived(ws: Workspace): Workspace {
-  if (ws.archived) throw new Error(workspaceArchivedMessage(ws));
+  if (ws.archived) throw new CommandRefusal(workspaceArchivedMessage(ws));
   return ws;
 }
 
@@ -35,13 +36,13 @@ export function requireUnarchived(ws: Workspace): Workspace {
 export function targetWorkspace(deck: CommandDeck, ref: string | undefined): Workspace {
   if (ref) {
     const resolved = resolveWorkspaceRef(deck.workspaces, ref);
-    if (!resolved.ok) throw new Error(resolved.message);
+    if (!resolved.ok) throw new CommandRefusal(resolved.message);
     return requireUnarchived(resolved.value);
   }
   // Through the domain's by-id selector, whose own doc says it exists so callers
   // stop re-implementing this `find` — two of them had.
   const active = findWorkspace(deck.workspaces, deck.activeId);
-  if (!active) throw new Error("no active workspace");
+  if (!active) throw new CommandRefusal("no active workspace");
   return active;
 }
 
@@ -50,7 +51,7 @@ export function targetWorkspace(deck: CommandDeck, ref: string | undefined): Wor
  * made here. */
 export function targetTeam(ws: Workspace, ref: string): Team {
   const resolved = resolveTeamRef(ws, ref);
-  if (!resolved.ok) throw new Error(resolved.message);
+  if (!resolved.ok) throw new CommandRefusal(resolved.message);
   return resolved.value;
 }
 
@@ -64,7 +65,7 @@ export function targetPane(
 ): Pane {
   if (ref) {
     const resolved = resolvePaneRef(ws, agents, ref);
-    if (!resolved.ok) throw new Error(resolved.message);
+    if (!resolved.ok) throw new CommandRefusal(resolved.message);
     return resolved.value;
   }
   const selected = ws.panes.find((p) => p.id === deck.viewOf(ws.id).select);
@@ -74,10 +75,10 @@ export function targetPane(
   // the other only by starting one. A workspace is born empty, so the second
   // is what a caller addressing a fresh workspace actually hits.
   if (ws.panes.length === 0)
-    throw new Error(
+    throw new CommandRefusal(
       `workspace "${ws.name}" has no agents — spawn one first`,
     );
-  throw new Error(`no agent selected in workspace "${ws.name}"`);
+  throw new CommandRefusal(`no agent selected in workspace "${ws.name}"`);
 }
 
 /** The worktree a freshly recruited pane is heading for, as the recruit

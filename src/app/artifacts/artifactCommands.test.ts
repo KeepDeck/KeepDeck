@@ -1,8 +1,8 @@
+import { createCommandRegistry } from "../commands/registry";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Workspace } from "../../domain/deck";
 import { createWorkspaceInstance } from "../../domain/workspaceInstance";
 import type { CommandSource } from "../../domain/commands";
-import { createCommandRegistry } from "../../domain/commands";
 import { registerArtifactCommands } from "./artifactCommands";
 
 vi.mock("../../ipc/artifacts", () => ({

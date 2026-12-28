@@ -1,3 +1,4 @@
+import { CommandRefusal } from "../../presentation/commandFailure";
 import type { CommandArgs } from "../../domain/commands";
 
 /**
@@ -37,7 +38,7 @@ export function str(args: CommandArgs, name: string): string | undefined {
  * to the backend. */
 export function requiredStr(args: CommandArgs, name: string): string {
   const value = str(args, name);
-  if (value === undefined) throw new Error(`argument "${name}" must not be blank`);
+  if (value === undefined) throw new CommandRefusal(`argument "${name}" must not be blank`);
   return value;
 }
 

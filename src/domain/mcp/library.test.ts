@@ -199,7 +199,7 @@ describe("the stored file", () => {
       ["not json", "not valid JSON"],
       ["[]", "must hold a JSON object"],
       ['{"transport":"sse","url":"u"}', '"transport" must be "stdio" or "http"'],
-      ['{"transport":"stdio","command":"x","startup_timeout_sec":"30"}', 'unknown field "startup_timeout_sec"'],
+      ['{"transport":"stdio","command":"x","startup_timeout_sec":"30"}', 'unknown field'],
       ['{"transport":"stdio"}', '"command" must be a non-empty string'],
       ['{"transport":"stdio","command":"x","args":"-y"}', '"args" must be an array of strings'],
       ['{"transport":"stdio","command":"x","args":null}', '"args" must be an array of strings'],

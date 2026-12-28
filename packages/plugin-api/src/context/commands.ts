@@ -64,7 +64,7 @@ export interface PluginCommandSpec {
   title: string;
   args: CommandArgSpec[];
   /** The effect. Return value must be serializable; throwing reports
-   * `failed` with the message. */
+   * `failed`. Exception text stays private to the handler. */
   run(args: CommandArgs): Promise<unknown> | unknown;
 }
 

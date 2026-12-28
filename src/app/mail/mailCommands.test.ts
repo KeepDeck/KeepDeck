@@ -1,7 +1,7 @@
+import { createCommandRegistry } from "../commands/registry";
 import { describe, expect, it, vi } from "vitest";
 import type { Reassigned } from "../lifecycle/deckCommands";
 import {
-  createCommandRegistry,
   type CommandArgs,
   type CommandRegistry,
   type CommandSource,

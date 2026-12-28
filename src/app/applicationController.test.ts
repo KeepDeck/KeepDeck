@@ -1,5 +1,5 @@
+import { createCommandRegistry } from "./commands/registry";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createCommandRegistry } from "../domain/commands";
 import {
   initialDeckState,
   type Workspace,

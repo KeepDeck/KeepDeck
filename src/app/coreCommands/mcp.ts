@@ -1,3 +1,4 @@
+import { CommandRefusal } from "../../presentation/commandFailure";
 import type { ArgSpec, CommandArgs, CommandRegistry, CommandSource } from "../../domain/commands";
 import {
   MCP_SPEC_SHAPE,
@@ -55,7 +56,7 @@ const SPEC: ArgSpec = {
  * that does not say whether to share. */
 function bodyOf(args: CommandArgs, sharing: boolean) {
   const verdict = parseMcpServerSpec(text(args, SPEC.name), sharing);
-  if (verdict.kind === "malformed") throw new Error(`spec: ${verdict.reason}`);
+  if (verdict.kind === "malformed") throw new CommandRefusal(`spec: ${verdict.reason}`);
   return verdict.body;
 }
 

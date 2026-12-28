@@ -191,7 +191,7 @@ export async function handleMcpLine(
           line,
           INVALID_PARAMS,
           plugin === undefined
-            ? `unknown tool "${name}"`
+            ? "unknown tool"
             : `"${name}" is the ${plugin} plugin's command — a plugin's command acts for the person, and is not offered to agents`,
         );
       }
@@ -235,6 +235,6 @@ export async function handleMcpLine(
     }
 
     default:
-      return errorReply(line, METHOD_NOT_FOUND, `unknown method "${method}"`);
+      return errorReply(line, METHOD_NOT_FOUND, "unknown method");
   }
 }

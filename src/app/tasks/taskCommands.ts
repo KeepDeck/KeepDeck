@@ -1,3 +1,4 @@
+import { CommandRefusal } from "../../presentation/commandFailure";
 /**
  * The task commands — `task.create`, `task.duplicate`, `task.transfer`,
  * `task.list`, `task.search`, `task.get`, `task.history`, `task.since`,
@@ -105,9 +106,9 @@ interface Caller {
 
 function caller(source: CommandSource, deps: TaskCommandDeps): Caller {
   const sender = senderOf(source);
-  if (!sender) throw new Error(BAD_ARGUMENT.notAnAgent);
+  if (!sender) throw new CommandRefusal(BAD_ARGUMENT.notAnAgent);
   const placed = agentCaller(deps.workspaces(), sender.paneId);
-  if (!placed) throw new Error(BAD_ARGUMENT.notAnAgent);
+  if (!placed) throw new CommandRefusal(BAD_ARGUMENT.notAnAgent);
   return { workspace: placed.workspace, team: placed.team, source: placed.source, asker: placed.asker, roster: placed.roster, address: placed.pane.team.role };
 }
 
@@ -138,7 +139,7 @@ function oneOf<const T extends string>(args: CommandArgs, name: string, values: 
   const value = args[name];
   if (typeof value !== "string") return undefined;
   const named = value.trim();
-  if (!isOneOf(values, named)) throw new Error(BAD_ARGUMENT.notOneOf(name, values, named));
+  if (!isOneOf(values, named)) throw new CommandRefusal(BAD_ARGUMENT.notOneOf(name, values, named));
   return named;
 }
 
@@ -157,7 +158,7 @@ function namedOrNone(value: CommandArgs[string] | undefined): string | null | un
 function changedTo(args: CommandArgs, name: keyof typeof BAD_ARGUMENT.blankChange): string | undefined {
   const value = args[name];
   if (typeof value !== "string") return undefined;
-  if (value.trim() === "") throw new Error(BAD_ARGUMENT.blankChange[name](POOL));
+  if (value.trim() === "") throw new CommandRefusal(BAD_ARGUMENT.blankChange[name](POOL));
   return value;
 }
 
@@ -165,7 +166,7 @@ function changedTo(args: CommandArgs, name: keyof typeof BAD_ARGUMENT.blankChang
  * argument, so a call that passed a role or prose is told what it did. */
 function taskIdArg(args: CommandArgs): string {
   const value = str(args, "id") ?? "";
-  if (!isTaskKey(value)) throw new Error(BAD_ARGUMENT.notATaskId(value));
+  if (!isTaskKey(value)) throw new CommandRefusal(BAD_ARGUMENT.notATaskId(value));
   return value;
 }
 
@@ -175,8 +176,8 @@ function taskIdArg(args: CommandArgs): string {
 function afterArg(args: CommandArgs, kind: (typeof HISTORY_KINDS)[number]): number | null {
   const after = args.after;
   if (typeof after !== "number") return null;
-  if (kind !== "comments") throw new Error(BAD_ARGUMENT.ofAnotherPast("after", "comments", kind));
-  if (!Number.isSafeInteger(after) || after < 0) throw new Error(BAD_ARGUMENT.notACommentNumber(after));
+  if (kind !== "comments") throw new CommandRefusal(BAD_ARGUMENT.ofAnotherPast("after", "comments", kind));
+  if (!Number.isSafeInteger(after) || after < 0) throw new CommandRefusal(BAD_ARGUMENT.notACommentNumber(after));
   return after;
 }
 
@@ -186,7 +187,7 @@ async function read(deps: TaskCommandDeps, who: Caller, query: AgentRead): Promi
   try {
     return await deps.doors.read(who.source, who.asker, who.roster, query);
   } catch (refused: unknown) {
-    if (isNotRead(refused)) throw new Error(notReadWords(refused, readerOf(who)));
+    if (isNotRead(refused)) throw new CommandRefusal(notReadWords(refused, readerOf(who)));
     throw refused;
   }
 }
@@ -195,7 +196,7 @@ async function read(deps: TaskCommandDeps, who: Caller, query: AgentRead): Promi
  * with. */
 function answerOf<K extends AgentAnswer["kind"]>(answered: Answered<AgentAnswer>, kind: K): Extract<AgentAnswer, { kind: K }> {
   const answer = answered.answer;
-  if (!isAnswerOf(answer, kind)) throw new Error(`the board answered a ${kind} read with a ${answer.kind}`);
+  if (!isAnswerOf(answer, kind)) throw new CommandRefusal(`the board answered a ${kind} read with a ${answer.kind}`);
   return answer;
 }
 
@@ -207,14 +208,14 @@ type Applied = Extract<Asked, { kind: "applied" }>;
 /** An intent asked as the caller; refused, or not decided, said in words. */
 async function intend(deps: TaskCommandDeps, who: Caller, op: Op): Promise<Applied> {
   const asked = await deps.doors.intent(who.source, who.asker, who.roster, op);
-  if (asked.kind !== "applied") throw new Error(notAppliedWords(asked, readerOf(who, op.kind === "create")));
+  if (asked.kind !== "applied") throw new CommandRefusal(notAppliedWords(asked, readerOf(who, op.kind === "create")));
   return asked;
 }
 
 /** The task an applied intent touched first — the one it was about. */
 function touched(applied: Applied): Applied["tasks"][number] {
   const first = applied.tasks[0];
-  if (!first) throw new Error("the board applied the intent and named no task");
+  if (!first) throw new CommandRefusal("the board applied the intent and named no task");
   return first;
 }
 
@@ -224,7 +225,7 @@ const savedFrom = (applied: Applied) => savedOf(applied.unsaved, applied.retryin
 /** Only "project" means no team. The board checks the exact ID. */
 function destinationArg(args: CommandArgs): string | null {
   const to = str(args, "to");
-  if (to === undefined) throw new Error(BAD_ARGUMENT.blankDestination);
+  if (to === undefined) throw new CommandRefusal(BAD_ARGUMENT.blankDestination);
   return to === "project" ? null : to;
 }
 
@@ -253,10 +254,10 @@ function createCommand(deps: TaskCommandDeps): CommandSpec {
       // It says nothing of the task made, so a blank, from an agent that sends
       // every argument, is as good as none.
       const kind = str(args, "kind") === undefined ? undefined : oneOf(args, "kind", TASK_KINDS);
-      if (args.to !== undefined && args.assignment !== undefined) throw new Error(BAD_ARGUMENT.twoDestinations);
+      if (args.to !== undefined && args.assignment !== undefined) throw new CommandRefusal(BAD_ARGUMENT.twoDestinations);
       const legacy = oneOf(args, "assignment", ["none"]);
       const to = legacy === "none" ? null : args.to === undefined ? undefined : destinationArg(args);
-      if (to === null && args.assignee !== undefined) throw new Error(BAD_ARGUMENT.conflictingAssignment);
+      if (to === null && args.assignee !== undefined) throw new CommandRefusal(BAD_ARGUMENT.conflictingAssignment);
       const applied = await intend(deps, who, {
         kind: "create",
         task: {
@@ -320,10 +321,10 @@ function transferCommand(deps: TaskCommandDeps): CommandSpec {
 function statusesArg(args: CommandArgs, required: boolean): TaskStatus[] | undefined {
   const named = ids(args, "status");
   if (named === undefined && !required) return undefined;
-  if (named === undefined || named.length === 0) throw new Error(BAD_ARGUMENT.noStatuses(RULES));
+  if (named === undefined || named.length === 0) throw new CommandRefusal(BAD_ARGUMENT.noStatuses(RULES));
   const statuses: TaskStatus[] = [];
   for (const status of named) {
-    if (!isOneOf(TASK_STATUSES, status)) throw new Error(BAD_ARGUMENT.notOneOf("status", TASK_STATUSES, status));
+    if (!isOneOf(TASK_STATUSES, status)) throw new CommandRefusal(BAD_ARGUMENT.notOneOf("status", TASK_STATUSES, status));
     statuses.push(status);
   }
   return statuses;
@@ -384,14 +385,14 @@ function searchCommand(deps: TaskCommandDeps): CommandSpec {
     run: async (args, source) => {
       const who = caller(source, deps);
       const query = str(args, "query");
-      if (query === undefined) throw new Error(BAD_ARGUMENT.noQuery);
+      if (query === undefined) throw new CommandRefusal(BAD_ARGUMENT.noQuery);
       const filters = filtersOf(args, statusesArg(args, false));
       const limit = typeof args.limit === "number" && args.limit > 0 ? Math.floor(args.limit) : SEARCH_LIMIT;
       let found: Answered<Hit[]>;
       try {
         found = await deps.doors.find(who.source, who.asker, who.roster, { query, filters, limit });
       } catch (refused: unknown) {
-        if (isNotRead(refused)) throw new Error(notReadWords(refused, readerOf(who)));
+        if (isNotRead(refused)) throw new CommandRefusal(notReadWords(refused, readerOf(who)));
         throw refused;
       }
       return answered(hitsAnswer(found.answer, filters.kind ?? null), found.rev);
@@ -427,11 +428,11 @@ function historyCommand(deps: TaskCommandDeps): CommandSpec {
     run: async (args, source) => {
       const who = caller(source, deps);
       const kind = str(args, "kind") ?? "log";
-      if (!isOneOf(HISTORY_KINDS, kind)) throw new Error(BAD_ARGUMENT.notAPast(HISTORY_KINDS, kind));
+      if (!isOneOf(HISTORY_KINDS, kind)) throw new CommandRefusal(BAD_ARGUMENT.notAPast(HISTORY_KINDS, kind));
       const id = taskIdArg(args);
       const after = afterArg(args, kind);
       const field = str(args, "field") ?? null;
-      if (field !== null && kind !== "log") throw new Error(BAD_ARGUMENT.ofAnotherPast("field", "log", kind));
+      if (field !== null && kind !== "log") throw new CommandRefusal(BAD_ARGUMENT.ofAnotherPast("field", "log", kind));
       const past = kind === "log" ? { kind, field } : kind === "comments" ? { kind, after } : { kind };
       const done = await read(deps, who, { kind: "history", id, past });
       return answered(pastAnswer(answerOf(done, "history").past), done.rev);
@@ -459,7 +460,7 @@ function sinceCommand(deps: TaskCommandDeps): CommandSpec {
       const who = caller(source, deps);
       const text = str(args, "since") ?? "";
       const mark = markOf(text);
-      if (mark === null) throw new Error(BAD_ARGUMENT.notAMark(text));
+      if (mark === null) throw new CommandRefusal(BAD_ARGUMENT.notAMark(text));
       const done = await read(deps, who, { kind: "since", mark, scope: oneOf(args, "scope", SCOPES) });
       const { tasks, cursor } = answerOf(done, "since");
       return answered(sinceAnswer(tasks, cursor), done.rev);
@@ -524,9 +525,9 @@ function updateCommand(deps: TaskCommandDeps): CommandSpec {
       if (comment !== undefined) changes.push({ kind: "comment", body: comment });
       const status = oneOf(args, "status", TASK_STATUSES);
       if (status !== undefined) changes.push({ kind: "status", to: status });
-      if (changes.length === 0) throw new Error(BAD_ARGUMENT.nothingToChange);
+      if (changes.length === 0) throw new CommandRefusal(BAD_ARGUMENT.nothingToChange);
       const expectedParent = typeof args.expectedParent === "string" ? args.expectedParent.trim() : undefined;
-      if (expectedParent !== undefined && expectedParent !== "none" && !isTaskKey(expectedParent)) throw new Error(BAD_ARGUMENT.badExpectedParent);
+      if (expectedParent !== undefined && expectedParent !== "none" && !isTaskKey(expectedParent)) throw new CommandRefusal(BAD_ARGUMENT.badExpectedParent);
       const applied = await intend(deps, who, {
         kind: "change",
         id,

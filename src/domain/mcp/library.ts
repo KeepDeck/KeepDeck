@@ -256,7 +256,7 @@ export function parseMcpServerFile(content: string): McpServerVerdict {
     return malformed('"transport" must be "stdio" or "http"');
   }
   const unknown = Object.keys(raw).find((key) => !(transport === "http" && key === "oauth") && !KNOWN_KEYS[transport].includes(key));
-  if (unknown !== undefined) return malformed(`unknown field "${unknown}"`);
+  if (unknown !== undefined) return malformed("unknown field");
   if (raw.shareConnection !== undefined && typeof raw.shareConnection !== "boolean") {
     return malformed('"shareConnection" must be a boolean');
   }

@@ -1,6 +1,6 @@
+import { createCommandRegistry } from "./commands/registry";
 import { describe, expect, it, vi } from "vitest";
 import type { DownloadRequest } from "@keepdeck/plugin-api";
-import { createCommandRegistry } from "../domain/commands";
 import type { DownloadBackend } from "./downloadManager";
 import { createWorkspaceInstance } from "../domain/workspaceInstance";
 import { seatOnRoot } from "../domain/deck/teams/testSupport";

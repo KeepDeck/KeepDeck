@@ -1,5 +1,5 @@
+import { createCommandRegistry } from "../commands/registry";
 import { describe, expect, it } from "vitest";
-import { createCommandRegistry } from "../../domain/commands";
 import { handleMcpLine } from "../../domain/mcp/protocol";
 import { listOf, recordOf } from "../../testing/values.test-support";
 import { registerTaskCommands } from "./taskCommands";

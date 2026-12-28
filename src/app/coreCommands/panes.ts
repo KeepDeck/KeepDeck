@@ -1,3 +1,4 @@
+import { CommandRefusal } from "../../presentation/commandFailure";
 import type { ArgSpec, CommandRegistry, CommandSource } from "../../domain/commands";
 import { paneDisplayTitle, teamOfPane } from "../../domain/deck";
 import { commandAsker } from "../asker";
@@ -109,7 +110,7 @@ export function registerPaneCommands(
         const pane = targetPane(deck, agents, ws, str(args, "agent"));
         const label = paneDisplayTitle(pane, ws.panes.indexOf(pane), agents);
         const refused = agentIntentOutcomeText(await deps.stopAgent(ws, pane.id), label);
-        if (refused !== null) throw new Error(refused);
+        if (refused !== null) throw new CommandRefusal(refused);
         return { workspaceId: ws.id, paneId: pane.id };
       },
     }),
@@ -123,14 +124,14 @@ export function registerPaneCommands(
       }],
       run: async (args) => {
         const mode = args.mode === undefined ? "resume" : requiredStr(args, "mode");
-        if (mode !== "resume" && mode !== "fresh") throw new Error('Expected mode "resume" or "fresh".');
+        if (mode !== "resume" && mode !== "fresh") throw new CommandRefusal('Expected mode "resume" or "fresh".');
         const deck = deps.deck();
         const agents = deps.agents();
         const ws = targetWorkspace(deck, str(args, "workspace"));
         const pane = targetPane(deck, agents, ws, str(args, "agent"));
         const label = paneDisplayTitle(pane, ws.panes.indexOf(pane), agents);
         const refused = restartOutcomeText(await deps.restartAgent(ws.id, pane.id, mode), mode);
-        if (refused !== null) throw new Error(`${label} — ${refused}`);
+        if (refused !== null) throw new CommandRefusal(`${label} — ${refused}`);
         return { workspaceId: ws.id, paneId: pane.id };
       },
     }),
@@ -151,7 +152,7 @@ export function registerPaneCommands(
         // hears "no" deserves the real reason — the same sentence the hotkey
         // shows, not a second guess at it.
         const refused = suspendResultText(await deps.suspendAgent(ws.id, pane.id), label);
-        if (refused !== null) throw new Error(refused);
+        if (refused !== null) throw new CommandRefusal(refused);
         return { workspaceId: ws.id, paneId: pane.id };
       },
     }),
@@ -170,7 +171,7 @@ export function registerPaneCommands(
         // The flow decides and reports; guessing the answer here is what let
         // the sibling command claim success for a resume that did nothing.
         const refused = resumeOutcomeText(await deps.resumeAgent(ws.id, pane.id), label);
-        if (refused !== null) throw new Error(refused);
+        if (refused !== null) throw new CommandRefusal(refused);
         return { workspaceId: ws.id, paneId: pane.id };
       },
     }),
@@ -213,7 +214,7 @@ export function registerPaneCommands(
         // domain/commands/args.ts: reject rather than silently do nothing).
         const mode = str(args, "mode");
         if (mode !== undefined && mode !== "type" && mode !== "paste") {
-          throw new Error(
+          throw new CommandRefusal(
             `unknown pane.write mode ${JSON.stringify(String(mode))} — expected "type" or "paste"`,
           );
         }
@@ -226,8 +227,8 @@ export function registerPaneCommands(
         const payload = text(args, "text");
         const took = await typeIntoPane(pane.id, deps.reachOf(pane.id), { kind: mode === "type" ? "text" : "paste", text: payload, submit: args.submit === true });
         // Refused in the words every surface says it in.
-        if (took === "leaving") throw new Error(refusalText({ kind: "targetLeaving" }));
-        if (took !== "taken") throw new Error("the pane has no live session");
+        if (took === "leaving") throw new CommandRefusal(refusalText({ kind: "targetLeaving" }));
+        if (took !== "taken") throw new CommandRefusal("the pane has no live session");
         if (args.focusInput === true) bringForward(source, ws.id, pane.id);
         return { workspaceId: ws.id, paneId: pane.id };
       },

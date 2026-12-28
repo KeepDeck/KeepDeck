@@ -1,3 +1,4 @@
+import { CommandRefusal } from "../../presentation/commandFailure";
 import { agentSupportsNew, agentSupportsYolo } from "../../domain/agents";
 import type { CommandArgs, CommandRegistry, CommandSource } from "../../domain/commands";
 import { findPane, findTeam, findWorkspaceByRef, WORKSPACE_GONE_MESSAGE, type Workspace } from "../../domain/deck";
@@ -62,9 +63,9 @@ export function registerSpawnCommands(
    */
   async function judged(source: CommandSource, onto: string | null, held: readonly TeamSeat[], role: string): Promise<Asker> {
     const asker = commandAsker(source, deps.deck().workspaces);
-    if (asker === null) throw new Error(NOT_A_PANE);
+    if (asker === null) throw new CommandRefusal(NOT_A_PANE);
     const refusal = await deps.judgeSpawn(asker, onto, held, role);
-    if (refusal !== null) throw new Error(spawnRefusalWords(refusal));
+    if (refusal !== null) throw new CommandRefusal(spawnRefusalWords(refusal));
     return asker;
   }
 
@@ -91,15 +92,15 @@ export function registerSpawnCommands(
     const workspace = { id: ws.id, instance: ws.instance };
     const live = (): Workspace => {
       const current = findWorkspaceByRef(deps.deck().workspaces, workspace);
-      if (!current) throw new Error(WORKSPACE_GONE_MESSAGE);
+      if (!current) throw new CommandRefusal(WORKSPACE_GONE_MESSAGE);
       // Archived across the await: refused like at the door.
       return requireUnarchived(current);
     };
     const agentType = requiredStr(args, "agentType");
     if (!agents.some((a) => a.id === agentType))
-      throw new Error(`unknown agent type "${agentType}"`);
+      throw new CommandRefusal(`unknown agent type "${agentType}"`);
     if (!agentSupportsNew(agents, agentType)) {
-      throw new Error(`agent type "${agentType}" does not support new sessions`);
+      throw new CommandRefusal(`agent type "${agentType}" does not support new sessions`);
     }
 
     // An explicit answer wins; without one the global default reaches
@@ -118,7 +119,7 @@ export function registerSpawnCommands(
     const { landed, joined } = await land({ current: live(), workspace, pane, live });
     if (landed.kind !== "accepted") throw refusedBy(landed);
     const id = landed.minted.panes[0];
-    if (id === undefined) throw new Error("the lifecycle made no agent");
+    if (id === undefined) throw new CommandRefusal("the lifecycle made no agent");
     const current = live();
     const held = findPane([current], current.id, id);
     const teamId = held?.team.teamId ?? landed.minted.team ?? joined ?? null;
@@ -217,11 +218,11 @@ export function registerSpawnCommands(
                 ? { kind: "root" }
                 : { kind: "existing", cwd: directory };
           const block = await teamBirthBlock({ ws: live(), workspaces: deps.deck().workspaces, name: name ?? "", site, teamsIn: deps.teamsIn });
-          if (block?.kind === "taken") throw new Error(`a team called “${block.name}” already exists here — name the new team otherwise`);
+          if (block?.kind === "taken") throw new CommandRefusal(`a team called “${block.name}” already exists here — name the new team otherwise`);
           // Whose the directory is, named — which a bare refusal could not.
           // `shared` is the agent saying what the dialog asks the person:
           // both teams work in the one directory, deliberately.
-          if (block?.kind === "shared" && args.shared !== true) throw new Error(sharedDirectoryRefusal(block.holder));
+          if (block?.kind === "shared" && args.shared !== true) throw new CommandRefusal(sharedDirectoryRefusal(block.holder));
           live();
           return { landed: await deps.createTeam({ workspace, name: name ?? "", site, member: { pane, role, asker: asker.kind } }) };
         });

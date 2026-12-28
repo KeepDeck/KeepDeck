@@ -1,3 +1,4 @@
+import { CommandRefusal } from "../../presentation/commandFailure";
 /**
  * The artifact_* commands — the agent-facing surface, registered on the
  * deck's command registry (which IS the MCP projection: registering here
@@ -72,7 +73,7 @@ export interface ArtifactCommandDeps {
 /** The refusal every artifact tool gives a caller with no live pane —
  * reason AND remedy, per the design's §3 populations. */
 function noPaneRefusal(): Error {
-  return new Error(
+  return new CommandRefusal(
     "artifact tools are deck-internal: publishing needs a KeepDeck-launched pane (no workspace to scope to); run the agent inside a KeepDeck pane or via the injected shim",
   );
 }
@@ -191,27 +192,27 @@ function publishCommand(deps: ArtifactCommandDeps): CommandSpec {
       // shipped (UTF-16 vs scalars refused different titles).
       const title = str(args, "title");
       if (title === undefined || validateTitle(title) === null) {
-        throw new Error(`title must be 1..${TITLE_MAX} chars`);
+        throw new CommandRefusal(`title must be 1..${TITLE_MAX} chars`);
       }
       const format = str(args, "format");
       if (format === undefined || !isArtifactFormat(format)) {
-        throw new Error(`unknown format ${JSON.stringify(String(args.format))} — artifacts are html pages`);
+        throw new CommandRefusal(`unknown format ${JSON.stringify(String(args.format))} — artifacts are html pages`);
       }
       const path = str(args, "path");
       const content = str(args, "content");
       if (!path && !content) {
-        throw new Error("publish needs one of `path` or `content`");
+        throw new CommandRefusal("publish needs one of `path` or `content`");
       }
       // Remote and no-cwd panes both lose the path arm — each with the
       // refusal NAMING its own reason (an agent debugging a generic
       // ENOENT never learns the arm is structurally unavailable).
       if (path && caller.remote) {
-        throw new Error(
+        throw new CommandRefusal(
           "this pane runs remotely — path publish is local-only; publish content instead",
         );
       }
       if (path && caller.cwd === null) {
-        throw new Error(
+        throw new CommandRefusal(
           "path publish needs a pane cwd (this pane has none yet) — publish `content` instead",
         );
       }
@@ -220,7 +221,7 @@ function publishCommand(deps: ArtifactCommandDeps): CommandSpec {
       // UTF-16 units and 300 emoji read as 900 there while the domain
       // (and Rust) count scalars — the refusal has one home, in scalars.
       if (message !== undefined && validateMessage(message) === null) {
-        throw new Error(`message must be ≤${MESSAGE_MAX} chars`);
+        throw new CommandRefusal(`message must be ≤${MESSAGE_MAX} chars`);
       }
       const autoOpen =
         getSettings()?.artifactAutoOpen ?? DEFAULT_SETTINGS.artifactAutoOpen;
@@ -300,13 +301,13 @@ function readCommand(deps: ArtifactCommandDeps): CommandSpec {
     run: async (args, source) => {
       const caller = callerContext(source, deps);
       const id = str(args, "id");
-      if (!id) throw new Error("read needs an id");
+      if (!id) throw new CommandRefusal("read needs an id");
       const versionText = str(args, "version");
       if (versionText !== undefined && !/^\d+$/.test(versionText)) {
         // Junk is not silence: an agent asking for version 'abc' meant
         // SOMETHING — answering latest silently could review the wrong
         // version (the teach-don't-guess discipline).
-        throw new Error("version must be a number — omit it for latest");
+        throw new CommandRefusal("version must be a number — omit it for latest");
       }
       const version =
         versionText !== undefined ? Number(versionText) : undefined;
@@ -330,7 +331,7 @@ function deleteCommand(deps: ArtifactCommandDeps): CommandSpec {
     run: async (args, source) => {
       const caller = callerContext(source, deps);
       const id = str(args, "id");
-      if (!id) throw new Error("delete needs an id");
+      if (!id) throw new CommandRefusal("delete needs an id");
       // No expected generation: an agent's delete is an instruction about
       // a NAME, not an answer about a row it was shown.
       const outcome = await deleteArtifact(

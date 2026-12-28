@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import type { CommandSpec, JournalEntry } from "./registry";
+import type { CommandSpec, JournalEntry } from "../../domain/commands";
+import { CommandRefusal, commandFailed } from "../../presentation/commandFailure";
 import { createCommandRegistry } from "./registry";
 
 const PERSON = { kind: "plugin", pluginId: "keepdeck.voice" } as const;
@@ -84,12 +85,12 @@ describe("createCommandRegistry", () => {
     expect(run).not.toHaveBeenCalled();
   });
 
-  it("reports a throwing handler as failed with its message", async () => {
+  it("reports a deliberate host refusal with its message", async () => {
     const reg = createCommandRegistry();
     reg.register(
       spawnSpec({
         run: () => {
-          throw new Error("no such workspace");
+          throw new CommandRefusal("no such workspace");
         },
       }),
     );
@@ -98,6 +99,19 @@ describe("createCommandRegistry", () => {
       ok: false,
       error: { code: "failed", message: "no such workspace" },
     });
+  });
+
+  it("never relays arbitrary exceptions or a plugin's claim to a public refusal", async () => {
+    const marker = "private-source-9fd8";
+    for (const thrown of [marker, new Error(marker), { message: marker }, new CommandRefusal(marker)]) {
+      const reg = createCommandRegistry();
+      reg.register(spawnSpec({
+        plugin: thrown instanceof CommandRefusal ? "example" : undefined,
+        run: () => { throw thrown; },
+      }));
+      const result = await reg.execute("agent.spawn", { workspace: "web" }, PERSON);
+      expect(result).toEqual({ ok: false, error: { code: "failed", message: commandFailed } });
+    }
   });
 
   it("journals every attempt — rejections included — with source and clock", async () => {
@@ -141,15 +155,16 @@ describe("createCommandRegistry", () => {
   });
 
   it("a throwing listener cannot flip a succeeded command's outcome", async () => {
-    const reported: unknown[] = [];
+    const reported = vi.fn();
     const reg = createCommandRegistry({
-      onListenerError: (error) => reported.push(error),
+      onListenerError: reported,
     });
     reg.register(spawnSpec());
     const seen: JournalEntry[] = [];
     reg.onDidExecute(() => {
       throw new Error("broken subscriber");
     });
+    reg.onDidExecute(async () => { throw new Error("private asynchronous failure"); });
     reg.onDidExecute((e) => seen.push(e));
 
     // The command's side effects already happened by the time listeners run —
@@ -161,7 +176,7 @@ describe("createCommandRegistry", () => {
     expect(reg.journal().map((e) => e.outcome)).toEqual(["ok"]);
     // The broken listener doesn't starve the one after it, and is reported.
     expect(seen).toHaveLength(1);
-    expect(reported).toHaveLength(1);
+    expect(reported.mock.calls).toEqual([[], []]);
   });
 
   it("a throwing listener cannot turn a refusal into a rejection", async () => {

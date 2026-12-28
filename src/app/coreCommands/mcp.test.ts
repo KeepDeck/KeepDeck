@@ -1,3 +1,4 @@
+import { CommandRefusal } from "../../presentation/commandFailure";
 // FIRST, before anything that reaches the mocked IPC — see testSupport.
 import {
   PERSON,
@@ -223,14 +224,33 @@ describe("mcp.create and mcp.update", () => {
     );
 
     expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error.message).toBe('spec: unknown field "startup_timeout_sec"');
+    if (!result.ok) expect(result.error.message).toBe('spec: unknown field');
     expect(mcpLibrary.create).not.toHaveBeenCalled();
+  });
+
+  it("keeps private configuration out of rejected calls and audit events", async () => {
+    const { registry, mcpLibrary } = setup([workspace({})]);
+    const marker = "private-configuration-41f";
+    const draft = { name: "example", scope: "global", spec: JSON.stringify(github) };
+    vi.mocked(mcpLibrary.create).mockRejectedValueOnce(new Error(marker));
+    for (const args of [
+      { ...draft, [marker]: true },
+      { ...draft, scope: marker },
+      { ...draft, spec: JSON.stringify({ ...github, [marker]: marker }) },
+      { ...draft, spec: JSON.stringify({ transport: "http", url: "https://example.invalid", bearerToken: marker }) },
+    ]) {
+      const result = await registry.execute("mcp.create", args, PERSON);
+      expect(result.ok).toBe(false);
+      expect(JSON.stringify(result)).not.toContain(marker);
+    }
+    expect(mcpLibrary.create).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(registry.journal())).not.toContain(marker);
   });
 
   it("updates through the library, which refuses what is not there", async () => {
     const { registry, mcpLibrary } = setup([workspace({})]);
-    vi.mocked(mcpLibrary.read).mockRejectedValue(new Error('No server "github" in the global library'));
-    vi.mocked(mcpLibrary.update).mockRejectedValue(new Error('No server "github" in the global library'));
+    vi.mocked(mcpLibrary.read).mockRejectedValue(new CommandRefusal('No server "github" in the global library'));
+    vi.mocked(mcpLibrary.update).mockRejectedValue(new CommandRefusal('No server "github" in the global library'));
 
     const result = await registry.execute(
       "mcp.update",

@@ -1,10 +1,11 @@
+import { createCommandRegistry } from "../commands/registry";
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("../../ipc/log", () => ({
   log: { warn: vi.fn() },
 }));
 
-import { createCommandRegistry, type CommandSource } from "../../domain/commands";
+import { type CommandSource } from "../../domain/commands";
 import type { McpRequest } from "../../ipc/mcpBridge";
 import { createMcpService, type McpServiceDeps } from ".";
 
@@ -176,7 +177,9 @@ describe("createMcpService", () => {
     const source = { kind: "external", client: "mcp", pane: { id: "pane-1", workspaceId: "ws-1", label: "pane-1" } };
     expect(seen).toEqual(source);
     const journal = h.registry.journal();
-    expect(journal[journal.length - 1]?.source).toEqual(source);
+    expect(journal[journal.length - 1]?.source).toEqual({
+      kind: "external", client: "mcp", pane: { id: "pane-1", workspaceId: "ws-1" },
+    });
   });
 
   it("serves the fetched identity once it lands", async () => {

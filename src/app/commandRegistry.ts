@@ -1,4 +1,4 @@
-import { createCommandRegistry } from "../domain/commands";
+import { createCommandRegistry } from "./commands/registry";
 import { log } from "../ipc/log";
 
 /**

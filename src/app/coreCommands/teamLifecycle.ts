@@ -1,3 +1,4 @@
+import { CommandRefusal } from "../../presentation/commandFailure";
 import type { CommandArgs, CommandRegistry } from "../../domain/commands";
 import { createFailed, createIsOut, teamNameTaken } from "../../domain/deck";
 import { requiredStr, str } from "./args";
@@ -71,7 +72,7 @@ export function registerTeamLifecycleCommands(
         // the same array, and an agent cannot see a silent no-op — it keeps
         // addressing a team by a name it never got.
         if (teamNameTaken(ws, name, team.id)) {
-          throw new Error(`a team called “${name}” already exists here — pick another name`);
+          throw new CommandRefusal(`a team called “${name}” already exists here — pick another name`);
         }
         deps.deck().renameTeam(ws.id, team.id, name);
         return { workspaceId: ws.id, teamId: team.id, name };
@@ -90,12 +91,12 @@ export function registerTeamLifecycleCommands(
         // and an agent sees no card — asked through the domain's own two
         // questions, the same ones the card's rim and the roster ask.
         if (createIsOut(location)) {
-          throw new Error(
+          throw new CommandRefusal(
             `team "${team.name}" has nothing to retry — its worktree is still being created`,
           );
         }
         if (!createFailed(location) || location.kind !== "provisioning") {
-          throw new Error(
+          throw new CommandRefusal(
             `team "${team.name}" has nothing to retry — it is not waiting on a worktree create`,
           );
         }

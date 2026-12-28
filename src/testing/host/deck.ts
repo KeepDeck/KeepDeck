@@ -603,7 +603,7 @@ export async function startDeck(
 ): Promise<Deck> {
   vi.resetModules();
   const { createAppRuntime } = await import("../../app/runtime");
-  const { createCommandRegistry } = await import("../../domain/commands/registry");
+  const { createCommandRegistry } = await import("../../app/commands/registry");
   const sessions = await import("../../app/ptyManager");
   const { askLease, previewIntent } = await import("../../ipc/lifecycle");
   const { openSession } = await import("../../ipc/session");

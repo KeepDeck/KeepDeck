@@ -1,3 +1,4 @@
+import { CommandRefusal } from "../presentation/commandFailure";
 import type { McpAccountState } from "../ipc/generated/mcp/McpAccountState";
 /**
  * The MCP-server library's owner: every read and every write, wherever it
@@ -125,14 +126,14 @@ export function createMcpLibrary(ports: McpLibraryPorts): McpLibrary {
     return {
       existing(name: string): LibraryMcpServer {
         const stored = all.find((row) => row.name === name);
-        if (!stored) throw new Error(`No server "${name}" in ${describeScope(scope)}`);
+        if (!stored) throw new CommandRefusal(`No server "${name}" in ${describeScope(scope)}`);
         return stored;
       },
       /** A COURTESY refusal, not the guard — the storage answers from the
        * disk, which is the check that survives a library we could not read. */
       requireFree(name: string): void {
         if (all.some((row) => row.name === name)) {
-          throw new Error(`"${name}" is already taken in ${describeScope(scope)}`);
+          throw new CommandRefusal(`"${name}" is already taken in ${describeScope(scope)}`);
         }
       },
     };
@@ -157,12 +158,12 @@ export function createMcpLibrary(ports: McpLibraryPorts): McpLibrary {
    * caller found on disk, and one a hand edit made must still be editable. */
   function requireAuthorable(name: string): void {
     const problem = mcpServerNameProblem(name);
-    if (problem === "empty") throw new Error("A server needs a name");
+    if (problem === "empty") throw new CommandRefusal("A server needs a name");
     if (problem === "invalid") {
-      throw new Error(`"${name}" is not a valid server name — ${MCP_SERVER_NAME_RULE}`);
+      throw new CommandRefusal(`"${name}" is not a valid server name — ${MCP_SERVER_NAME_RULE}`);
     }
     if (ports.reserved.includes(name)) {
-      throw new Error(
+      throw new CommandRefusal(
         `"${name}" is a server KeepDeck ships with — every agent already has it; pick another name`,
       );
     }
@@ -173,11 +174,11 @@ export function createMcpLibrary(ports: McpLibraryPorts): McpLibrary {
   function authoredFile(draft: McpServerDraft): string {
     switch (mcpServerBodyProblem(draft.body)) {
       case "empty-command":
-        throw new Error("A local server needs a command to run");
+        throw new CommandRefusal("A local server needs a command to run");
       case "empty-url":
-        throw new Error("A remote server needs a URL");
+        throw new CommandRefusal("A remote server needs a URL");
       case "two-credentials":
-        throw new Error(
+        throw new CommandRefusal(
           "A remote server takes one credential — drop the Authorization header or the bearer token",
         );
     }
@@ -188,7 +189,7 @@ export function createMcpLibrary(ports: McpLibraryPorts): McpLibrary {
   function draftOf(row: LibraryMcpServer): McpServerDraft & Pick<McpLibraryRow, "login"> {
     const verdict = parseMcpServerFile(row.content);
     if (verdict.kind === "malformed") {
-      throw new Error(
+      throw new CommandRefusal(
         `"${row.name}" cannot be edited here — ${verdict.reason}. Edit its file directly.`,
       );
     }

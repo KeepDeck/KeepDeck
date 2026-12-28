@@ -1,3 +1,4 @@
+import { createCommandRegistry } from "../commands/registry";
 /**
  * The host the core commands are registered against: the mocked IPC they
  * reach, a deck stub that records what they did, and a fresh registry.
@@ -9,7 +10,7 @@
  */
 import { vi } from "vitest";
 import type { AgentInfo } from "../../domain/agents";
-import { createCommandRegistry, type CommandSource } from "../../domain/commands";
+import { type CommandSource } from "../../domain/commands";
 import {
   nextAutoTeamName,
   sameDirectory,
