@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Workspace, WorkspaceView } from "../../domain/deck";
 import { deckState, team, teamedWorkspace } from "../../domain/deck/reducer.testSupport";
-import { aloneOnGrid, askOf, frameKey, stageAsks, teamAsk, tileAskOf } from "./frameKey";
+import { aloneOnGrid, askOf, firstSizeKey, frameKey, stageAsks, teamAsk, tileAskOf } from "./frameKey";
 
 /** `ws-1` with two teams: team-1 holds pane-1, pane-3 and pane-4, team-2
  * holds pane-2 — interleaved in the deck, as joins and forks leave them. */
@@ -100,6 +100,19 @@ describe("aloneOnGrid", () => {
 });
 
 describe("tileAskOf", () => {
+  it("shares the size inputs across a team and tracks changes to the frame, stage and window", () => {
+    const ws = mixed();
+    const view = open();
+    const stage = { area: { width: 900, height: 600 }, n: 1 };
+    const key = firstSizeKey(ws, view, "team-1", stage, 0);
+    expect(firstSizeKey(ws, view, "team-1", { ...stage }, 0)).toBe(key);
+    expect(firstSizeKey(ws, view, "team-1", stage, 1)).not.toBe(key);
+    expect(firstSizeKey(ws, view, "team-1", null, 0)).not.toBe(key);
+    expect(firstSizeKey(ws, view, "team-2", stage, 0)).not.toBe(key);
+    expect(firstSizeKey(ws, open({ minimized: ["pane-3"] }), "team-1", stage, 0)).not.toBe(key);
+    expect(firstSizeKey({ ...ws, panes: [...ws.panes].reverse() }, view, "team-1", stage, 0)).not.toBe(key);
+  });
+
   const measure = { area: { width: 800, height: 500 }, n: 3 };
 
   it("asks for the pane's tile in its own team's frame, open or not, with the stage as measured", () => {

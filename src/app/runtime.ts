@@ -54,7 +54,7 @@ import { createArrangementFeed, probeChrome } from "./arrangementFeed";
 import { createStageFrames } from "./stageFrames";
 import { createWindowPhase } from "./windowPhase";
 import { createStageMeasure } from "./stageMeasure";
-import { tileAskOf } from "../presentation/stage/frameKey";
+import { firstSizeKey, tileAskOf } from "../presentation/stage/frameKey";
 import { createDeckWrites } from "./deckWrites";
 import { createStageActions } from "./stageActions";
 import { createStageGesture } from "./stageGesture";
@@ -697,7 +697,7 @@ export function createAppRuntime(
     // machine's snapshot — heard after it took the display's cell too.
     firstSize: {
       ask: (ws, pane) => arrangementTile(tileAskFor(ws, pane)),
-      key: (ws, pane) => JSON.stringify([sizeMoves.current(), tileAskFor(ws, pane)]),
+      key: (ws, pane) => firstSizeKey(ws, deckStore.getSnapshot().viewByWs[ws.id], pane.team.teamId, stageMeasure.current(), sizeMoves.current()),
       claimed: () => terminals.claimed().then(() => {}),
       subscribe(listener) {
         const stops = [

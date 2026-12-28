@@ -3,6 +3,7 @@ import type { Pane, PaneIdle, TeamLocation, Workspace } from "../../domain/deck"
 import { deckState, teamedWorkspace } from "../../domain/deck/reducer.testSupport";
 import type { CommandId } from "../../ipc/generated/lifecycle/CommandId";
 import type { StartFacts } from "../../ipc/generated/lifecycle/StartFacts";
+import { firstSizeKey } from "../../presentation/stage/frameKey";
 import { createDeckActions } from "../deckActions";
 import { createDeckStore } from "../deckStore";
 import type { PaneSessionState } from "../ptyManager";
@@ -143,6 +144,52 @@ describe("the page's start facts", () => {
     const next = facts.current();
     expect(next.seq).toBe(2);
     expect(next.panes["pane-1"]).toMatchObject({ available: false, supportsResume: false, plan: PLAN, slot: { kind: "starting", open: OPEN } });
+  });
+
+  it("matches full refreshes through local changes, clearing, resize, removal and recreation", () => {
+    const { actions, store, world, facts, sources, change } = rig();
+    let moves = 0;
+    vi.mocked(sources.sizeKey).mockImplementation((ws, pane) =>
+      firstSizeKey(ws, store.getSnapshot().viewByWs[ws.id], pane.team.teamId, null, moves));
+    let force = () => {};
+    const full = createStartFacts({ ...sources, subscribe(global, _process, _deck, resize) {
+      force = () => { global(); resize(); };
+      return () => {};
+    } });
+    const check = () => {
+      force();
+      expect(facts.current()).toEqual(full.current());
+    };
+    check();
+    world.opens.set("pane-1", OPEN);
+    world.slots.set("pane-1", { kind: "live", session: 8 });
+    world.process("pane-1");
+    check();
+    world.plans.set("pane-2", PLAN);
+    world.process("pane-2");
+    change((p) => ({ ...p, session: { id: "s-1", boundAt: "2026-12-01T10:00:00Z" } }));
+    check();
+    for (const owner of [facts, full]) owner.clearing("pane-1", { agent: "claude", session: "s-1" });
+    change(({ session: _session, ...p }) => p);
+    check();
+    const before = store.getSnapshot();
+    actions.hydrate({ ...before, workspaces: before.workspaces.map((ws) => ({ ...ws, panes: [...ws.panes].reverse() })) });
+    check();
+    expect(facts.sizeEpoch("pane-2")).toBe(1);
+    const reordered = store.getSnapshot();
+    actions.hydrate({ ...reordered, viewByWs: { "ws-1": { minimized: ["pane-1"] } } });
+    check();
+    expect(facts.sizeEpoch("pane-2")).toBe(2);
+    moves++;
+    world.resize();
+    check();
+    const deck = store.getSnapshot();
+    actions.hydrate({ ...deck, workspaces: [], activeId: "" });
+    check();
+    actions.hydrate(deck);
+    check();
+    full.dispose();
+    facts.dispose();
   });
 
   it("skips measurement on pane selection and catalog updates", () => {
