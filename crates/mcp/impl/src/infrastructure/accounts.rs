@@ -1,5 +1,6 @@
 //! Each scope owns an unlisted, private .oauth directory. A single mutex
 //! fences file changes against refresh completions. No network IO under it.
+use super::login::McpLoginResult;
 use super::oauth::{self, Credentials, Error};
 use crate::domain::account::{update, Effect, Entry, Event, Status};
 use keepdeck_fs::{require_safe, write_atomic_mode};
@@ -117,6 +118,44 @@ impl Accounts {
     fn dir(&self, workspace: Option<&str>) -> Result<PathBuf, Error> {
         directory(self.root.as_deref().ok_or(Error::Unavailable)?, workspace)
             .map_err(|_| Error::Invalid)
+    }
+
+    pub fn status(&self, workspace: Option<&str>, url: &str, id: &str) -> McpLoginResult {
+        let Ok(dir) = self.dir(workspace) else {
+            return McpLoginResult::Invalid;
+        };
+        let Ok(file) = path(&dir, id) else {
+            return McpLoginResult::Expired;
+        };
+        let state = self.inner.lock().unwrap();
+        let account = |credentials: &Credentials, expired, extra| McpLoginResult::Account {
+            id: id.into(),
+            granted: credentials.scopes(),
+            extra,
+            expired,
+        };
+        if let Some(pending) = state.pending.get(id) {
+            if pending.dir == dir && pending.url == url {
+                return account(&pending.credentials, false, vec![]);
+            }
+            return McpLoginResult::Expired;
+        }
+        let Ok(stored) = read(&file) else {
+            return McpLoginResult::Expired;
+        };
+        if stored.url != url {
+            return McpLoginResult::Expired;
+        }
+        let status = state
+            .active
+            .get(&file)
+            .map(|g| g.status.lock().unwrap().clone())
+            .unwrap_or_default();
+        match status {
+            Status::More(extra) => account(&stored.credentials, false, extra),
+            Status::Ready => account(&stored.credentials, false, vec![]),
+            _ => account(&stored.credentials, true, vec![]),
+        }
     }
 
     pub fn stage(

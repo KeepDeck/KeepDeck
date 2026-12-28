@@ -14,6 +14,7 @@ use tokio::time::{timeout, timeout_at, Instant};
 use tokio_util::sync::CancellationToken;
 
 pub(crate) mod accounts;
+pub(crate) mod login;
 pub mod oauth;
 #[cfg(test)]
 mod tests;

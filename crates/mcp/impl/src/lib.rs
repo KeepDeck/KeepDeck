@@ -3,6 +3,7 @@
 mod domain;
 mod infrastructure;
 
-pub use infrastructure::accounts::{directory, Access, Accounts};
 pub use domain::{Definition, Failure};
+pub use infrastructure::accounts::{directory, Access, Accounts};
+pub use infrastructure::login::{Logins, McpLoginRequest, McpLoginResult};
 pub use infrastructure::{oauth, Connections, Lease};
