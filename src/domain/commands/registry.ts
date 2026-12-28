@@ -63,10 +63,11 @@ export interface JournalEntry {
   seq: number;
   at: number;
   source: CommandSource;
-  commandId: string;
-  args: RawArgs;
+  /** Only a registered identity is safe to retain. The request, its
+   * arguments and diagnostic text can contain private code or credentials. */
+  commandId: string | null;
   outcome: "ok" | "error";
-  error?: CommandError;
+  errorCode?: CommandError["code"];
 }
 
 export interface CommandRegistry {
@@ -109,18 +110,16 @@ export function createCommandRegistry(
 
   function record(
     source: CommandSource,
-    commandId: string,
-    args: RawArgs,
-    error?: CommandError,
+    commandId: string | null,
+    errorCode?: CommandError["code"],
   ): void {
     const entry: JournalEntry = {
       seq: ++seq,
       at: now(),
       source,
       commandId,
-      args,
-      outcome: error ? "error" : "ok",
-      ...(error ? { error } : {}),
+      outcome: errorCode ? "error" : "ok",
+      ...(errorCode ? { errorCode } : {}),
     };
     journal.push(entry);
     if (journal.length > cap) journal.splice(0, journal.length - cap);
@@ -176,7 +175,7 @@ export function createCommandRegistry(
           code: "unknown-command",
           message: `no command "${id}"`,
         };
-        record(source, id, args, error);
+        record(source, null, error.code);
         return { ok: false, error };
       }
       const problems = validateArgs(spec.args, args);
@@ -185,19 +184,19 @@ export function createCommandRegistry(
           code: "invalid-args",
           message: problems.join("; "),
         };
-        record(source, id, args, error);
+        record(source, id, error.code);
         return { ok: false, error };
       }
       try {
         const value = (await spec.run(checkedArgs(args), source)) ?? null;
-        record(source, id, args);
+        record(source, id);
         return { ok: true, value };
       } catch (e) {
         const error: CommandError = {
           code: "failed",
           message: errorMessage(e),
         };
-        record(source, id, args, error);
+        record(source, id, error.code);
         return { ok: false, error };
       }
     },

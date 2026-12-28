@@ -9,7 +9,7 @@ import {
   errorReply,
   resultReply,
 } from "./jsonrpc";
-import { errorMessage, isJsonRecord } from "@keepdeck/plugin-api";
+import { isJsonRecord } from "@keepdeck/plugin-api";
 
 /**
  * The MCP projection: the command registry, spoken as an MCP server. One
@@ -205,13 +205,13 @@ export async function handleMcpLine(
       let outcome: CommandResult;
       try {
         outcome = await bound.execute(command.id, args);
-      } catch (e) {
+      } catch {
         // The registry contract never throws; a port that does anyway is an
         // internal fault, not a tool failure.
         return errorReply(
           line,
           INTERNAL_ERROR,
-          errorMessage(e),
+          "The command could not be executed.",
         );
       }
       if (outcome.ok) {

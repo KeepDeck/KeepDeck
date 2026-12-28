@@ -109,13 +109,14 @@ describe("createCommandRegistry", () => {
     await reg.execute("agent.spawn", {}, { kind: "plugin", pluginId: "mcp" });
 
     const entries = reg.journal();
+    expect(entries[1].commandId).toBeNull();
     expect(entries.map((e) => [e.seq, e.at, e.outcome])).toEqual([
       [1, 1, "ok"],
       [2, 2, "error"],
       [3, 3, "error"],
     ]);
     expect(entries[1].source).toEqual({ kind: "plugin", pluginId: "voice" });
-    expect(entries[2].error?.code).toBe("invalid-args");
+    expect(entries[2].errorCode).toBe("invalid-args");
   });
 
   it("caps the journal, dropping oldest entries", async () => {

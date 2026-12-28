@@ -1,6 +1,5 @@
 import { createCommandRegistry } from "../domain/commands";
 import { log } from "../ipc/log";
-import { errorMessage } from "@keepdeck/plugin-api";
 
 /**
  * The process's one command registry. The runtime-owned application controller
@@ -9,9 +8,5 @@ import { errorMessage } from "@keepdeck/plugin-api";
  * executes against this same instance.
  */
 export const commands = createCommandRegistry({
-  onListenerError: (error) =>
-    log.warn(
-      "web:commands",
-      `onDidExecute listener failed: ${errorMessage(error)}`,
-    ),
+  onListenerError: () => log.warn("web:commands", "onDidExecute listener failed"),
 });

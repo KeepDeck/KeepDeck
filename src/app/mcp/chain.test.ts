@@ -65,6 +65,31 @@ describe("mcp webview chain", () => {
 
   const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
+  it("keeps request bodies and diagnostics out of the audit trail and listeners", async () => {
+    const c = chain();
+    const marker = "private-draft-8b107";
+    const seen: unknown[] = [];
+    c.registry.onDidExecute((entry) => seen.push(entry));
+    const call = (id: number, args: Record<string, unknown>) => c.request(id, JSON.stringify({
+      jsonrpc: "2.0", id, method: "tools/call",
+      params: { name: "workspace_switch", arguments: args },
+    }));
+    await flush();
+    call(1, { workspace: marker });
+    call(2, { [marker]: marker });
+    c.run.mockImplementationOnce(() => { throw new Error(marker); });
+    call(3, { workspace: marker });
+    await flush();
+    expect(c.respond).toHaveBeenCalledTimes(3);
+    expect(seen).toEqual(c.registry.journal());
+    expect(seen).toEqual(expect.arrayContaining([
+      expect.objectContaining({ outcome: "ok" }),
+      expect.objectContaining({ errorCode: "invalid-args" }),
+      expect.objectContaining({ errorCode: "failed" }),
+    ]));
+    expect(JSON.stringify(seen)).not.toContain(marker);
+  });
+
   it("serves a full session: initialize, initialized, list, call", async () => {
     const c = chain();
     await flush();

@@ -192,7 +192,7 @@ describe("handleMcpLine — tools", () => {
     );
     expect(reply.id).toBe(10);
     expect(reply.error.code).toBe(-32603);
-    expect(reply.error.message).toContain("port exploded");
+    expect(reply.error.message).not.toContain("port exploded");
   });
 
   it("every wire reply is one line — the framing is newline-delimited", async () => {

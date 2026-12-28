@@ -49,8 +49,8 @@ export function createMcpRequestPump(
         let reply: string | null;
         try {
           reply = await handleLine(line, { pane });
-        } catch (e) {
-          reply = errorReply(line, INTERNAL_ERROR, errorMessage(e));
+        } catch {
+          reply = errorReply(line, INTERNAL_ERROR, "The request could not be processed.");
         }
         if (reply === null) {
           // Only the TRANSPORT knows whether a slot is parked for this
@@ -67,10 +67,10 @@ export function createMcpRequestPump(
         }
         try {
           await ports.respond(id, reply);
-        } catch (e) {
+        } catch {
           log.warn(
             "web:mcp",
-            `reply ${id} failed to deliver: ${errorMessage(e)}`,
+            `reply ${id} failed to deliver`,
           );
         }
       })();

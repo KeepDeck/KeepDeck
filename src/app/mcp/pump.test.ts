@@ -55,7 +55,7 @@ describe("createMcpRequestPump", () => {
     const parsed = JSON.parse(reply);
     expect(parsed.id).toBe(41);
     expect(parsed.error.code).toBe(-32603);
-    expect(parsed.error.message).toContain("projection exploded");
+    expect(parsed.error.message).not.toContain("projection exploded");
   });
 
   it("a null reply for the notification sentinel (id 0) sends nothing back", async () => {
@@ -91,7 +91,7 @@ describe("createMcpRequestPump", () => {
     await flush();
     p.request(1, "{}");
     await flush();
-    expect(log.warn).toHaveBeenCalled();
+    expect(log.warn).toHaveBeenCalledWith("web:mcp", "reply 1 failed to deliver");
   });
 
   it("dispose stops handling and releases the subscription", async () => {
