@@ -1,4 +1,4 @@
-import { memo, useLayoutEffect, useMemo, useRef, type RefObject } from "react";
+import { memo, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { sourceFile, TokenLine, useHighlight, type HighlightedDocument, type SourceFile } from "@keepdeck/code-kit";
 import { useRowWindow } from "./useRowWindow";
 
@@ -24,6 +24,9 @@ export function CodeView({ text, lang, wrap, scrollRef }: CodeViewProps) {
     estimate: LINE_HEIGHT,
     scrollRef,
   });
+  // A parent DOM ref attaches after its children's layout effects. Give
+  // the window one more commit before paint to subscribe in that case.
+  const [attached, setAttached] = useState(false);
   const lastWrap = useRef(wrap);
   const latest = useRef(rows);
   useLayoutEffect(() => {
@@ -33,7 +36,10 @@ export function CodeView({ text, lang, wrap, scrollRef }: CodeViewProps) {
   // spanning the viewport so much that scrollTop would pass its end.
   useLayoutEffect(() => {
     const panel = scrollRef.current;
-    if (!panel) return;
+    if (!panel) {
+      setAttached(true);
+      return;
+    }
     let width = panel.clientWidth;
     const observer = new ResizeObserver(() => {
       if (width === panel.clientWidth) return;
@@ -42,7 +48,7 @@ export function CodeView({ text, lang, wrap, scrollRef }: CodeViewProps) {
     });
     observer.observe(panel);
     return () => observer.disconnect();
-  }, [scrollRef]);
+  }, [scrollRef, attached]);
   useLayoutEffect(() => {
     if (lastWrap.current === wrap) return;
     lastWrap.current = wrap;

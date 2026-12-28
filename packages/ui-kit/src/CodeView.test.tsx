@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act } from "react";
+import { act, createRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { installTokenWorker } from "@keepdeck/code-kit/testing";
@@ -37,6 +37,16 @@ describe("CodeView", () => {
       panel.dispatchEvent(new Event("scroll"));
     });
   }
+
+  it("mounts plain text even when the parent scroll ref attaches in the same commit", async () => {
+    const scrollRef = createRef<HTMLDivElement>();
+    await act(async () => root.render(
+      <div className="panel" ref={scrollRef}>
+        <CodeView scrollRef={scrollRef} text="plain" lang={null} wrap={false} />
+      </div>,
+    ));
+    expect(panel.querySelector(".kd-code__text")?.textContent).toBe("plain");
+  });
 
   it("only mounts a viewport plus overscan and reuses the color request across 60k lines", async () => {
     const requests = installTokenWorker();
