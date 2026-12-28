@@ -22,8 +22,9 @@ const snapshot = (scope: string): GitSnapshot => ({
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((done) => { resolve = done; });
-  return { promise, resolve };
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail; });
+  return { promise, resolve, reject };
 }
 
 function fixture() {
@@ -132,6 +133,27 @@ describe("Git activation and scope", () => {
     expect(await read).toEqual(revoked);
     expect(ipc.revoke).toHaveBeenCalledExactlyOnceWith("owner");
     expect(await service.waitForChange("first")).toEqual(revoked);
+  });
+
+  it.each(["wait", "read"])("preserves the cause of an invalidated read when %s arrives first", async (order) => {
+    const { ipc, service } = fixture();
+    await service.discover(workspace);
+    const wait = deferred<never>();
+    const read = deferred<never>();
+    const waiting = deferred<void>();
+    const reading = deferred<void>();
+    ipc.wait.mockImplementationOnce(async () => { waiting.resolve(); return wait.promise; });
+    ipc.snapshot.mockImplementationOnce(async () => { reading.resolve(); return read.promise; });
+    const first = service.waitForChange("first");
+    const second = service.snapshot("first");
+    await Promise.all([waiting.promise, reading.promise]);
+    const changed = { ok: false, error: "changed" };
+    const [early, late] = order === "wait" ? [wait, read] : [read, wait];
+    early.reject("changed");
+    expect(await (order === "wait" ? first : second)).toEqual(changed);
+    late.reject("changed");
+    expect(await (order === "wait" ? second : first)).toEqual(changed);
+    expect(await service.snapshot("first")).toEqual(revoked);
   });
 
   it("drops a pending snapshot after a new selection even in the same workspace", async () => {

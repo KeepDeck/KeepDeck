@@ -49,6 +49,17 @@ enum Notice {
 }
 
 impl Selection {
+    // A wait can outlive its grant. Sample lifecycle again when a native
+    // notification, rather than a new request, wakes the caller.
+    fn wake(&self, effects: &mut Vec<Effect>) {
+        if let Some(ask) = self.waiting {
+            effects.push(Effect::Check {
+                key: self.key.clone(),
+                ask,
+            });
+        }
+    }
+
     fn deliver(&mut self, effects: &mut Vec<Effect>) {
         let Some(ask) = self.waiting else { return };
         let notice = match self.notice {
@@ -117,6 +128,11 @@ pub(crate) enum Event {
         lost: bool,
     },
     Flush(String),
+    Checked {
+        key: String,
+        ask: u64,
+        roots: Roots,
+    },
     Observed {
         ask: u64,
         key: String,
@@ -132,6 +148,7 @@ pub(crate) enum Effect {
     Probe { ask: u64, key: String, read: Read },
     Release(String),
     Listen(String),
+    Check { key: String, ask: u64 },
     Answer(u64, Reply),
 }
 
@@ -226,7 +243,7 @@ impl State {
                 if let Some(selected) = self.selected.as_mut().filter(|s| s.key == key) {
                     if lost {
                         selected.notice = Notice::Lost;
-                        selected.deliver(effects);
+                        selected.wake(effects);
                     } else if selected.notice == Notice::Quiet {
                         selected.notice = Notice::Grouping;
                     }
@@ -236,8 +253,18 @@ impl State {
                 if let Some(selected) = self.selected.as_mut().filter(|s| s.key == key) {
                     if selected.notice == Notice::Grouping {
                         selected.notice = Notice::Ready;
-                        selected.deliver(effects);
+                        selected.wake(effects);
                     }
+                }
+            }
+            Event::Checked { key, ask, roots } => {
+                self.observe(roots, effects);
+                if let Some(selected) = self
+                    .selected
+                    .as_mut()
+                    .filter(|s| s.key == key && s.waiting == Some(ask))
+                {
+                    selected.deliver(effects);
                 }
             }
             Event::Wait {
@@ -309,7 +336,10 @@ impl State {
                 if let Ok(Observed::Selected(scope)) = &result {
                     current.extent = Some(scope.extent);
                 }
-                if result.is_err() {
+                if let Err(cause) = &result {
+                    if let Some(waiter) = current.waiting.take() {
+                        effects.push(Effect::Answer(waiter, Err(*cause)));
+                    }
                     self.clear(effects);
                 }
                 effects.push(Effect::Answer(ask, result));
@@ -463,6 +493,48 @@ mod tests {
     }
 
     #[test]
+    fn a_wait_cannot_deliver_when_the_current_generation_has_already_changed() {
+        let open = update(&reading(1), finish(1, 1)).state.unwrap();
+        let waiting = update(&open, wait(2)).state.unwrap();
+        for lost in [false, true] {
+            let first = update(
+                &waiting,
+                Event::Invalidate {
+                    key: "1".into(),
+                    lost,
+                },
+            );
+            let ready = if lost {
+                first
+            } else {
+                update(&first.state.unwrap(), Event::Flush("1".into()))
+            };
+            assert_eq!(
+                ready.effects,
+                [Effect::Check {
+                    key: "1".into(),
+                    ask: 2
+                }]
+            );
+            let checked = update(
+                &ready.state.unwrap(),
+                Event::Checked {
+                    key: "1".into(),
+                    ask: 2,
+                    roots: roots(2),
+                },
+            );
+            assert_eq!(
+                checked.effects,
+                [
+                    Effect::Answer(2, Err(GitFailure::Revoked)),
+                    Effect::Release("1".into())
+                ]
+            );
+        }
+    }
+
+    #[test]
     fn a_change_during_a_read_remains_ready_and_a_new_selection_cancels_the_wait() {
         let opened = update(&reading(1), finish(1, 1)).state.unwrap();
         let reading = update(
@@ -496,6 +568,20 @@ mod tests {
             update(&waiting, wait(5)).effects,
             [Effect::Answer(5, Err(GitFailure::Busy))]
         );
+        let failed = update(
+            &waiting,
+            Event::Observed {
+                ask: 2,
+                key: "1".into(),
+                roots: roots(1),
+                result: Err(GitFailure::Changed),
+            },
+        );
+        for n in [2, 4] {
+            assert!(failed
+                .effects
+                .contains(&Effect::Answer(n, Err(GitFailure::Changed))));
+        }
         let moved = update(&waiting, discover(6));
         for n in [2, 4] {
             assert!(moved

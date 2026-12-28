@@ -5,9 +5,15 @@ import { gitOperations } from "../../ipc/gitOperations";
 import type { DeckStore } from "../deckStore";
 
 type Roots = DeckStore["workspaceRoots"];
-type Selection = { target: GitTarget; scope?: string; reading?: boolean; waiting?: boolean };
+type Selection = {
+  target: GitTarget;
+  scope?: string;
+  reading?: boolean;
+  waiting?: boolean;
+  failure?: GitFailure;
+};
 
-function failure(error: unknown): GitResult<never> {
+function failure(error: unknown): { ok: false; error: GitFailure } {
   switch (error) {
     case "revoked":
     case "changed":
@@ -95,12 +101,16 @@ export function createGitOperations(roots: Roots, ipc = gitOperations) {
         if (typeof value !== "string") selection.scope = value.scope;
         return { ok: true, value };
       } catch (error) {
-        if (!current(selection)) return failure("revoked");
-        if (error !== "busy") {
+        // The native service cancels a concurrent wait with the same cause
+        // as a failed snapshot. IPC can deliver either reply first.
+        if (!current(selection)) return failure(selection.failure ?? "revoked");
+        const result = failure(error);
+        if (result.error !== "busy") {
+          selection.failure = result.error;
           selected = undefined;
           retireOwner();
         }
-        return failure(error);
+        return result;
       }
     }
 

@@ -27,7 +27,22 @@ type Watch = Arc<dyn Fn(&Checkout, Signal) -> Option<Subscription> + Send + Sync
 struct Pin {
     checkout: OnceLock<Checkout>,
     subscription: Mutex<Option<Subscription>>,
-    queued: Arc<AtomicBool>,
+    gate: Arc<Gate>,
+}
+
+#[derive(Default)]
+struct Gate {
+    queued: AtomicBool,
+    lost: AtomicBool,
+}
+
+impl Gate {
+    fn accept(&self, lost: bool) -> bool {
+        if lost {
+            return !self.lost.swap(true, Ordering::AcqRel);
+        }
+        !self.lost.load(Ordering::Acquire) && !self.queued.swap(true, Ordering::AcqRel)
+    }
 }
 
 #[derive(Clone)]
@@ -151,9 +166,16 @@ impl Effects<Effect, Event> for Handler {
             Effect::Answer(ask, result) => {
                 self.pending.complete(ask, result);
             }
+            Effect::Check { key, ask } => {
+                events.send(Event::Checked {
+                    key,
+                    ask,
+                    roots: (self.latest)(),
+                });
+            }
             Effect::Listen(key) => {
                 if let Some((_, pin)) = self.pin.as_ref().filter(|(active, _)| *active == key) {
-                    pin.queued.store(false, Ordering::Release);
+                    pin.gate.queued.store(false, Ordering::Release);
                 }
             }
             Effect::Release(key) => {
@@ -224,10 +246,10 @@ fn probe(pin: &Pin, scope: String, read: Read, watch: Watch, events: Events<Even
         .map_err(|_| GitFailure::Changed)?;
     let checkout = pin.checkout.get().ok_or(GitFailure::Revoked)?;
     let key = scope.clone();
-    let queued = pin.queued.clone();
+    let gate = pin.gate.clone();
     let notify = events.clone();
     let signal = Box::new(move |lost: bool| {
-        if lost || !queued.swap(true, Ordering::AcqRel) {
+        if gate.accept(lost) {
             notify.send(Event::Invalidate {
                 key: key.clone(),
                 lost,
@@ -273,4 +295,19 @@ fn git_head(branch: Option<Box<[u8]>>, oid: Option<String>) -> Result<GitHead, G
         (None, Some(oid)) => GitHead::Detached { oid },
         (None, None) => return Err(GitFailure::Changed),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_stream_loss_overtakes_a_queued_change_only_once() {
+        let gate = Gate::default();
+        for lost in [false, true] {
+            assert_eq!((0..500).filter(|_| gate.accept(lost)).count(), 1);
+        }
+        gate.queued.store(false, Ordering::Release);
+        assert!(!gate.accept(false));
+        assert!(!gate.accept(true));
+    }
 }
