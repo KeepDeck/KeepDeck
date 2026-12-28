@@ -2,7 +2,7 @@ use std::cell::Cell;
 use std::ffi::OsStr;
 use std::io::Read;
 use std::path::Path;
-use std::process::{Command, ExitStatus, Stdio};
+use std::process::{ChildStderr, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
@@ -252,13 +252,7 @@ fn run(
     let mut child = keepdeck_proc::spawn(&mut command).map_err(GitError::Spawn)?;
     let started = Instant::now();
 
-    let mut stderr = child.stderr.take().expect("stderr was piped");
-    let (stderr_tx, stderr_rx) = mpsc::channel();
-    std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = stderr.read_to_end(&mut buf);
-        let _ = stderr_tx.send(buf);
-    });
+    let stderr = StderrDrain::start(child.stderr.take().expect("stderr was piped"));
 
     let mut stdout = child.stdout.take().expect("stdout was piped");
     let (stdout_tx, stdout_rx) = mpsc::channel();
@@ -335,7 +329,7 @@ fn run(
             });
         }
     };
-    let stderr_bytes = stderr_rx.recv_timeout(STDERR_GRACE).unwrap_or_default();
+    let stderr = stderr.finish();
     if let Some(error) = read_error {
         return Err(GitError::Spawn(error));
     }
@@ -348,7 +342,7 @@ fn run(
         return Err(GitError::Command {
             args: shown,
             status: status.code(),
-            stderr: stderr_head(&stderr_bytes),
+            stderr,
         });
     }
     Ok(answer)
@@ -364,6 +358,30 @@ fn died_of_broken_pipe(status: &ExitStatus) -> bool {
 #[cfg(not(unix))]
 fn died_of_broken_pipe(_status: &ExitStatus) -> bool {
     false
+}
+
+/// Start before consuming stdout. A full stderr pipe can stop Git from
+/// writing the next record to stdout.
+pub(crate) struct StderrDrain(mpsc::Receiver<Vec<u8>>);
+
+impl StderrDrain {
+    pub(crate) fn start(mut pipe: ChildStderr) -> Self {
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            // One extra byte distinguishes an exact fit from a cut.
+            let limit = STDERR_MAX_BYTES + 1;
+            let mut head = Vec::with_capacity(limit);
+            let _ = (&mut pipe).take(limit as u64).read_to_end(&mut head);
+            let _ = tx.send(head);
+            // Keep the pipe open and flowing even if the caller has left.
+            let _ = std::io::copy(&mut pipe, &mut std::io::sink());
+        });
+        Self(rx)
+    }
+
+    pub(crate) fn finish(self) -> String {
+        stderr_head(&self.0.recv_timeout(STDERR_GRACE).unwrap_or_default())
+    }
 }
 
 /// The head of a failed command's stderr, as the error keeps it: trimmed,
@@ -486,18 +504,53 @@ mod tests {
     }
 
     #[test]
-    fn a_failure_keeps_a_bounded_head_of_stderr() {
-        let script = format!(
-            "head -c {} /dev/zero | tr '\\0' x 1>&2; exit 3",
-            STDERR_MAX_BYTES * 4
+    fn stderr_drain_keeps_only_the_prefix_before_formatting() {
+        let mut command = Command::new("sh");
+        command
+            .args([
+                "-c",
+                "printf 'first' >&2 && exec head -c 4194304 /dev/zero >&2",
+            ])
+            .stderr(Stdio::piped());
+        let mut child = keepdeck_proc::spawn(&mut command).unwrap();
+        let drain = StderrDrain::start(child.stderr.take().unwrap());
+        assert!(child
+            .wait_until(Instant::now() + GIT_TIMEOUT)
+            .unwrap()
+            .success());
+        let raw = drain.0.recv_timeout(STDERR_GRACE).unwrap();
+        assert_eq!(raw.len(), STDERR_MAX_BYTES + 1);
+        assert!(
+            raw.capacity() < 4 * 1024 * 1024,
+            "the drain retained the entire allocation"
         );
-        let err = sh(&script, None, GIT_TIMEOUT).unwrap_err();
+        assert!(raw.starts_with(b"first"));
+    }
+
+    #[test]
+    fn a_full_stderr_pipe_never_blocks_stdout_or_the_timeout() {
+        let out = sh(
+            "head -c 4194304 /dev/zero >&2 && printf done",
+            None,
+            GIT_TIMEOUT,
+        )
+        .unwrap();
+        assert_eq!(out.text, "done");
+        let started = Instant::now();
+        let error = sh("exec yes >&2", None, Duration::from_millis(200)).unwrap_err();
+        assert!(matches!(error, GitError::Timeout { .. }));
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn a_failure_keeps_a_bounded_head_of_stderr() {
+        let script = "head -c 4194304 /dev/zero | tr '\\0' x 1>&2 && exit 3";
+        let err = sh(script, None, GIT_TIMEOUT).unwrap_err();
         let GitError::Command { status, stderr, .. } = err else {
             panic!("expected a command failure, got {err:?}");
         };
         assert_eq!(status, Some(3));
-        assert!(stderr.ends_with(" …"), "cut with a mark: {}", &stderr[stderr.len() - 8..]);
-        assert!(stderr.len() <= STDERR_MAX_BYTES + 4);
+        assert_eq!(stderr, format!("{} …", "x".repeat(STDERR_MAX_BYTES)));
     }
 
     #[test]
