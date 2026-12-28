@@ -121,6 +121,20 @@ describe("mcp.list and mcp.read", () => {
     expect(mcpLibrary.list).toHaveBeenCalledWith({ kind: "global" });
   });
 
+  it("reports the login state without exposing its reference or custom headers", async () => {
+    const { registry, mcpLibrary } = setup(twoWorkspaces());
+    const body = { transport: "http" as const, url: "https://example.test", headers: { Key: "secret" }, oauth: "private-id" };
+    vi.mocked(mcpLibrary.list).mockResolvedValue([row({ name: "remote", login: "expired", verdict: { kind: "ok", body } })]);
+    vi.mocked(mcpLibrary.read).mockResolvedValue({ name: "remote", body, login: "expired" });
+    const summary = { name: "remote", transport: "http", url: body.url, login: "expired",
+      shareConnection: false, headers: {}, bearerToken: false, browserSignIn: true };
+    const list = await registry.execute("mcp.list", { scope: "workspace" }, paneIn("ws-2"));
+    const read = await registry.execute("mcp.read", { scope: "workspace", name: "remote" }, paneIn("ws-2"));
+    expect(list).toMatchObject({ ok: true, value: [summary] });
+    expect(read).toMatchObject({ ok: true, value: summary });
+    expect(JSON.stringify([list, read])).not.toMatch(/secret|private-id/);
+  });
+
   it("reads one server the same way, in the scope asked", async () => {
     const { registry, mcpLibrary } = setup(twoWorkspaces());
     vi.mocked(mcpLibrary.read).mockResolvedValue({

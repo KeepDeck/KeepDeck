@@ -76,7 +76,7 @@ export function registerMcpCommands(
       run: async (args, source) =>
         (await library.list(scope(args, source))).map((row) =>
           row.verdict.kind === "ok"
-            ? { name: row.name, ...mcpServerSummary(row.verdict.body) }
+            ? { name: row.name, ...mcpServerSummary(row.verdict.body), ...(row.login && { login: row.login }) }
             : // A file the codec cannot read is still listed, with its reason:
               // hidden, the caller could neither fix nor delete it.
               { name: row.name, malformed: row.verdict.reason },
@@ -89,7 +89,7 @@ export function registerMcpCommands(
       args: [SCOPE, NAME],
       run: async (args, source) => {
         const draft = await library.read(scope(args, source), requiredStr(args, NAME.name));
-        return { name: draft.name, ...mcpServerSummary(draft.body) };
+        return { name: draft.name, ...mcpServerSummary(draft.body), ...(draft.login && { login: draft.login }) };
       },
     }),
 

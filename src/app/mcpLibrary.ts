@@ -1,3 +1,4 @@
+import type { McpAccountState } from "../ipc/generated/mcp/McpAccountState";
 /**
  * The MCP-server library's owner: every read and every write, wherever it
  * comes from — the editor, an agent's command, the spawn path asking what a
@@ -37,6 +38,7 @@ export interface LibraryMcpServer {
   scope: McpScope;
   name: string;
   content: string;
+  login?: McpAccountState;
 }
 
 /** The stored library itself. Injected so the owner can be driven without
@@ -65,6 +67,7 @@ export interface McpLibraryRow {
   scope: McpScope;
   name: string;
   verdict: McpServerVerdict;
+  login?: McpAccountState;
 }
 
 export interface McpLibrary extends McpServerSource {
@@ -75,7 +78,7 @@ export interface McpLibrary extends McpServerSource {
   /** One server as the editable draft. REFUSES a name the scope does not
    * hold, and a file the codec cannot read — with the reason, so the user
    * can repair the file by hand. */
-  read(scope: McpScope, name: string): Promise<McpServerDraft>;
+  read(scope: McpScope, name: string): Promise<McpServerDraft & Pick<McpLibraryRow, "login">>;
   /** Write a new server. Refused if the name is taken — by the STORAGE, the
    * one precondition this owner does not answer itself: the check has to
    * hold when the library could not be read at all. */
@@ -172,14 +175,14 @@ export function createMcpLibrary(ports: McpLibraryPorts): McpLibrary {
   }
 
   /** The draft a stored row holds, or the refusal that it holds none. */
-  function draftOf(row: LibraryMcpServer): McpServerDraft {
+  function draftOf(row: LibraryMcpServer): McpServerDraft & Pick<McpLibraryRow, "login"> {
     const verdict = parseMcpServerFile(row.content);
     if (verdict.kind === "malformed") {
       throw new Error(
         `"${row.name}" cannot be edited here — ${verdict.reason}. Edit its file directly.`,
       );
     }
-    return { name: row.name, body: verdict.body };
+    return { name: row.name, body: verdict.body, ...(row.login && { login: row.login }) };
   }
 
   // Every method is `async` so a refusal reaches the caller the same way a
@@ -190,6 +193,7 @@ export function createMcpLibrary(ports: McpLibraryPorts): McpLibrary {
         scope: row.scope,
         name: row.name,
         verdict: parseMcpServerFile(row.content),
+        ...(row.login && { login: row.login }),
       })),
 
     read: async (scope, name) => draftOf((await library(scope)).existing(name)),

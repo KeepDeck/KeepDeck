@@ -1,3 +1,4 @@
+import type { McpLibraryRow } from "../../app/mcpLibrary";
 /**
  * The rows the server dialog lists — the library's servers and the bundled
  * tier under one shape, so one nav shows both — and the scope vocabulary
@@ -24,6 +25,7 @@ export interface McpRow {
   scope: McpEditorScope;
   name: string;
   verdict: McpRowVerdict;
+  login?: McpLibraryRow["login"];
 }
 
 /** Whether two dialog scopes name the same library or tier. */

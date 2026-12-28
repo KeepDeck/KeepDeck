@@ -21,6 +21,12 @@ const row = (name: string, scope: McpLibraryRow["scope"] = { kind: "global" }): 
 });
 
 describe("the server nav's groups", () => {
+  it("shows a sign-in problem before the URL in the navigation", () => {
+    expect(describeMcpRow({ ...row("remote"), login: "expired", verdict: { kind: "ok", body: {
+      transport: "http", url: "https://example.test", oauth: "opaque", headers: {},
+    } } })).toBe("Sign-in expired · https://example.test");
+  });
+
   it("orders Global, the workspace, then Bundled — always present, never authorable", () => {
     const groups = buildMcpGroups(
       [row("github"), row("fs", { kind: "workspace", wsId: "ws-1" })],

@@ -53,7 +53,15 @@ export function describeMcpRow(row: McpRow): string {
   if (row.verdict.kind === "bundled") return bundledMcpStateText(row.verdict.state);
   if (row.verdict.kind === "malformed") return `Cannot be read — ${row.verdict.reason}`;
   const { body } = row.verdict;
-  if (body.transport === "http") return body.url;
+  if (body.transport === "http") {
+    const state = {
+      signedIn: "Signed in",
+      signedOut: "Signed out",
+      expired: "Sign-in expired",
+      moreAccess: "Additional permissions requested",
+    };
+    return row.login ? `${state[row.login]} · ${body.url}` : body.url;
+  }
   return [body.command, ...body.args].join(" ").trim();
 }
 

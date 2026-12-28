@@ -13,6 +13,16 @@ use std::sync::{Arc, Mutex};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, ts_rs::TS)]
+#[ts(export, export_to = "mcp/")]
+#[serde(rename_all = "camelCase")]
+pub enum McpAccountState {
+    SignedOut,
+    SignedIn,
+    Expired,
+    MoreAccess,
+}
+
 #[derive(Clone, Default)]
 pub struct Accounts {
     root: Option<PathBuf>,
@@ -121,6 +131,23 @@ impl Accounts {
     fn dir(&self, workspace: Option<&str>) -> Result<PathBuf, Error> {
         directory(self.root.as_deref().ok_or(Error::Unavailable)?, workspace)
             .map_err(|_| Error::Invalid)
+    }
+
+    pub fn summary(&self, workspace: Option<&str>, content: &str) -> Option<McpAccountState> {
+        let row: Entry = serde_json::from_str(content).ok()?;
+        let id = row.oauth.as_deref()?;
+        if id == "signed-out" {
+            return Some(McpAccountState::SignedOut);
+        }
+        Some(match self.status(workspace, &row.url, id) {
+            McpLoginResult::Account {
+                expired: false,
+                extra,
+                ..
+            } if extra.is_empty() => McpAccountState::SignedIn,
+            McpLoginResult::Account { expired: false, .. } => McpAccountState::MoreAccess,
+            _ => McpAccountState::Expired,
+        })
     }
 
     pub fn status(&self, workspace: Option<&str>, url: &str, id: &str) -> McpLoginResult {
@@ -522,7 +549,15 @@ mod tests {
             .commit(&dir, "copy", Some(&body), false, || Ok(()))
             .is_err());
         let client = access(Some("w"), "s", URL).unwrap();
+        assert_eq!(
+            accounts.summary(Some("w"), &body),
+            Some(McpAccountState::SignedIn)
+        );
         client.refused(Some(vec!["write".into()]));
+        assert_eq!(
+            accounts.summary(Some("w"), &body),
+            Some(McpAccountState::MoreAccess)
+        );
         let reopened = Accounts::new(Some(home.path().into()));
         assert!(
             matches!(reopened.status(Some("w"), URL, &id), McpLoginResult::Account { extra, .. } if extra == ["write"])

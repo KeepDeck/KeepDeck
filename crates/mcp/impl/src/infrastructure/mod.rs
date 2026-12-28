@@ -145,6 +145,15 @@ impl Connections {
         if closed.is_cancelled() {
             return Err(Failure::Closed);
         }
+        let result = result.map_err(|failure| {
+            if let Target::Http { url, oauth: Some(id), .. } = &recipe.target {
+                let status = self.accounts.status(recipe.workspace.as_deref(), url, id);
+                if matches!(status, crate::McpLoginResult::Expired | crate::McpLoginResult::Account { expired: true, .. }) {
+                    return Failure::SignInRequired;
+                }
+            }
+            failure
+        });
         if let Err(failure) = &result {
             log::warn!("mcp: {server}: {asked} failed: {failure:?}");
         }

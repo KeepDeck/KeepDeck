@@ -196,6 +196,7 @@ pub enum Failure {
     HeaderName,
     HeaderValue,
     HttpInitialize,
+    SignInRequired,
 }
 
 #[derive(Clone, Copy)]

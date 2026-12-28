@@ -30,6 +30,7 @@ pub(crate) fn message(failure: Failure) -> &'static str {
         Failure::HttpClient => "Cannot create MCP HTTP client",
         Failure::HeaderName => "Invalid MCP header name",
         Failure::HeaderValue => "Invalid MCP header value",
+        Failure::SignInRequired => "Open this server in the KeepDeck MCP library and sign in again",
         Failure::HttpInitialize => "MCP HTTP server did not initialize",
     }
 }

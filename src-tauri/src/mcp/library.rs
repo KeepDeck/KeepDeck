@@ -27,7 +27,7 @@ use std::sync::{Mutex, MutexGuard};
 
 use crate::forgotten::{Gate, Source};
 use keepdeck_fs::{require_safe, write_atomic_mode};
-use keepdeck_mcp_connections::{directory, Accounts, Logins, McpLoginRequest, McpLoginResult, oauth};
+use keepdeck_mcp_connections::{directory, oauth, Accounts, Logins, McpAccountState, McpLoginRequest, McpLoginResult};
 
 const SERVER_FILE_EXT: &str = "json";
 /// Owner-only from the first byte: the file may hold a token.
@@ -82,6 +82,8 @@ pub struct McpServerDto {
     pub ws_id: Option<String>,
     pub name: String,
     pub content: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub login: Option<McpAccountState>,
 }
 
 /// The directory a scope stores its servers in.
@@ -102,6 +104,7 @@ pub(super) fn list(root: &Path) -> io::Result<Vec<McpServerDto>> {
     let mut out = Vec::new();
     for (name, content) in scope_servers(&root.join("global"))? {
         out.push(McpServerDto {
+            login: None,
             scope: "global".into(),
             ws_id: None,
             name,
@@ -112,6 +115,7 @@ pub(super) fn list(root: &Path) -> io::Result<Vec<McpServerDto>> {
         let ws_id = ws.file_name().unwrap_or_default().to_string_lossy().into_owned();
         for (name, content) in scope_servers(&ws)? {
             out.push(McpServerDto {
+                login: None,
                 scope: "workspace".into(),
                 ws_id: Some(ws_id.clone()),
                 name,
@@ -318,7 +322,11 @@ pub fn mcp_login_status(lock: tauri::State<'_, McpLibraryLock>, workspace: Optio
 #[tauri::command(async)]
 pub fn mcp_library_list(lock: tauri::State<'_, McpLibraryLock>) -> Result<Vec<McpServerDto>, String> {
     let _held = lock.hold();
-    list(&library_root()?).map_err(|e| e.to_string())
+    let mut rows = list(&library_root()?).map_err(|e| e.to_string())?;
+    for row in &mut rows {
+        row.login = lock.1.summary(row.ws_id.as_deref(), &row.content);
+    }
+    Ok(rows)
 }
 
 /// Write one server's file (content is composed and validated by the webview;

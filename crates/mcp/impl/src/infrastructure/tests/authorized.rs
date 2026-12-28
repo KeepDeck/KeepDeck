@@ -58,7 +58,7 @@ async fn an_unchallenged_401_during_initialize_expires_the_grant_without_logging
     })
     .await
     .unwrap();
-    assert_eq!(result, Err(Failure::HttpInitialize));
+    assert_eq!(result, Err(Failure::SignInRequired));
     assert!(access.closed().is_cancelled());
     assert!(!lines
         .lock()
@@ -89,7 +89,7 @@ async fn tool_calls_report_scope_and_session_failures_without_replay() {
         ));
         assert!(!access.closed().is_cancelled());
         assert!(call("fresh").await.is_ok());
-        assert!(call("revoked").await.is_err());
+        assert_eq!(call("revoked").await, Err(Failure::SignInRequired));
         assert!(access.closed().is_cancelled());
     };
     let provider = async {
