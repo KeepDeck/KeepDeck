@@ -12,7 +12,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::cmd::run_git;
+use crate::layout;
 use crate::error::GitError;
 
 /// Where a worktree's `HEAD` points.
@@ -30,8 +30,7 @@ pub enum Head {
 /// itself (one shell-out at watch-registration time), so exotic layouts
 /// (`--separate-git-dir`, nested worktrees) resolve correctly too.
 pub fn git_dir(worktree: &Path) -> Result<PathBuf, GitError> {
-    let out = run_git(worktree, ["rev-parse", "--absolute-git-dir"])?;
-    Ok(PathBuf::from(out.trim()))
+    layout::path(worktree, layout::PRIVATE)
 }
 
 /// The repository's COMMON gitdir — where the SHARED state lives: refs,
@@ -40,11 +39,7 @@ pub fn git_dir(worktree: &Path) -> Result<PathBuf, GitError> {
 /// the worktree's private gitdir holds only its own HEAD/index. A watcher
 /// that wants to see branches move must look here.
 pub fn git_common_dir(worktree: &Path) -> Result<PathBuf, GitError> {
-    let out = run_git(
-        worktree,
-        ["rev-parse", "--path-format=absolute", "--git-common-dir"],
-    )?;
-    Ok(PathBuf::from(out.trim()))
+    layout::path(worktree, layout::COMMON)
 }
 
 /// Read and parse `<git_dir>/HEAD`. `None` when the file is missing, unreadable

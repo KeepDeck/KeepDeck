@@ -167,6 +167,20 @@ where
     run(command, shown, Some(max_bytes), Some(GIT_TIMEOUT))
 }
 
+pub(crate) fn probe_paths(dir: &Path, flags: &[&str]) -> Result<Vec<u8>, GitError> {
+    let args = ["rev-parse", "--path-format=absolute"]
+        .into_iter()
+        .chain(flags.iter().copied());
+    let (command, shown) = git_command(dir, args);
+    let out = run(command, shown, Some(64 * 1024), Some(GIT_TIMEOUT))?;
+    if out.truncated {
+        return Err(GitError::InvalidInput(
+            "Git directory response exceeded the limit".into(),
+        ));
+    }
+    Ok(out.bytes)
+}
+
 /// `git -C <dir> <args...>` with the crate's PATH, and the args as an error
 /// names them (display-only; the command itself gets the lossless OsStrs).
 fn git_command<I, S>(dir: &Path, args: I) -> (Command, Vec<String>)
@@ -176,6 +190,29 @@ where
 {
     let args: Vec<S> = args.into_iter().collect();
     let mut command = Command::new("git");
+    // A hook can launch the application with repository-local variables.
+    // Discovery, reads and writes must all honor the same explicit -C.
+    for name in [
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_COMMON_DIR",
+        "GIT_IMPLICIT_WORK_TREE",
+        "GIT_PREFIX",
+        "GIT_CEILING_DIRECTORIES",
+        "GIT_DISCOVERY_ACROSS_FILESYSTEM",
+        "GIT_CONFIG",
+        "GIT_CONFIG_PARAMETERS",
+        "GIT_CONFIG_COUNT",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_INDEX_FILE",
+        "GIT_SHALLOW_FILE",
+        "GIT_GRAFT_FILE",
+        "GIT_NO_REPLACE_OBJECTS",
+        "GIT_REPLACE_REF_BASE",
+    ] {
+        command.env_remove(name);
+    }
     command
         .env("PATH", keepdeck_env::augmented_path())
         .arg("-C")

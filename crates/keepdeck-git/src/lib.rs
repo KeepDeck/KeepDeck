@@ -27,6 +27,7 @@ pub mod diff;
 pub mod exclude;
 pub mod fork;
 pub mod head;
+pub mod layout;
 pub mod log;
 pub mod project;
 pub mod provenance;

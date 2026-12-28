@@ -30,10 +30,7 @@ pub fn is_git_repo(path: &Path) -> bool {
 /// repo, or when `git` can't be run — same collapse-to-"no" contract as
 /// [`is_git_repo`].
 pub fn is_worktree_root(path: &Path) -> bool {
-    let Ok(out) = run_git(path, ["rev-parse", "--show-toplevel"]) else {
-        return false;
-    };
-    match (Path::new(out.trim()).canonicalize(), path.canonicalize()) {
+    match (crate::layout::root(path), path.canonicalize()) {
         (Ok(top), Ok(probed)) => top == probed,
         _ => false,
     }

@@ -1,0 +1,108 @@
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+
+use keepdeck_git::{head, layout, repo};
+
+fn git(dir: &Path, args: &[&str]) {
+    let output = Command::new("git")
+        .current_dir(dir)
+        .env_clear()
+        .env("PATH", keepdeck_env::augmented_path())
+        .env("HOME", dir)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_TEMPLATE_DIR", "")
+        .args([
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+        ])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{args:?}: {:?}", output.stderr);
+}
+
+#[test]
+fn the_checkout_owns_an_index_even_before_its_first_commit() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().canonicalize().unwrap();
+    git(&dir, &["init", "-q", "-b", "main"]);
+    let sub = dir.join("search/src");
+    fs::create_dir_all(&sub).unwrap();
+    let unborn = layout::discover(&sub).unwrap();
+    assert_eq!(unborn.root, dir);
+    assert_eq!(unborn.private, dir.join(".git"));
+    assert_eq!(unborn.common, unborn.private);
+    assert!(layout::discover(&unborn.private).is_err());
+    git(&dir, &["commit", "-q", "--allow-empty", "-m", "root"]);
+    git(
+        &dir,
+        &["worktree", "add", "-q", "--detach", "detached copy"],
+    );
+    let copy = dir.join("detached copy");
+    let other = layout::discover(&copy).unwrap();
+    assert_eq!(other.root, copy);
+    assert_ne!(other.private, unborn.private);
+    assert_eq!(other.common, unborn.common);
+    assert_eq!(head::git_dir(&copy).unwrap(), other.private);
+    assert_eq!(head::git_common_dir(&copy).unwrap(), other.common);
+    assert!(matches!(
+        head::read_head(&other.private),
+        Some(head::Head::Detached(_))
+    ));
+    assert_eq!(layout::discover(&dir).unwrap(), unborn);
+}
+
+#[test]
+fn a_bare_repository_is_not_a_checkout() {
+    let tmp = tempfile::tempdir().unwrap();
+    let parent = tmp.path().canonicalize().unwrap();
+    let bare = parent.join("bare.git");
+    git(&parent, &["init", "-q", "-b", "main", "seed"]);
+    git(
+        &parent.join("seed"),
+        &["commit", "-q", "--allow-empty", "-m", "root"],
+    );
+    git(&parent, &["clone", "-q", "--bare", "seed", "bare.git"]);
+    assert!(layout::discover(&bare).is_err());
+    git(&bare, &["worktree", "add", "-q", "-b", "topic", "topic"]);
+    let topic = bare.join("topic");
+    let sub = topic.join("src");
+    fs::create_dir(&sub).unwrap();
+    let linked = layout::discover(&sub).unwrap();
+    assert_eq!(linked.root, topic);
+    assert_eq!(linked.common, bare);
+    assert_ne!(linked.private, linked.common);
+    assert!(repo::is_worktree_root(&topic));
+    assert_eq!(
+        repo::current_branch(&topic).unwrap().as_deref(),
+        Some("topic")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn aliases_and_unusual_path_bytes_keep_the_same_identity() {
+    use std::os::unix::{ffi::OsStrExt, fs::symlink};
+    let tmp = tempfile::tempdir().unwrap();
+    let parent = tmp.path().canonicalize().unwrap();
+    // APFS requires valid UTF-8. Linux also exercises non-UTF-8 paths.
+    let name: &[u8] = if cfg!(target_os = "linux") {
+        b"raw-\xff\ncheckout "
+    } else {
+        "пример\ncheckout ".as_bytes()
+    };
+    let dir = parent.join(std::ffi::OsStr::from_bytes(name));
+    fs::create_dir(&dir).unwrap();
+    git(&dir, &["init", "-q", "-b", "main"]);
+    let alias = parent.join("alias");
+    symlink(&dir, &alias).unwrap();
+    let through_alias = layout::discover(&alias).unwrap();
+    assert_eq!(through_alias.root, dir);
+    assert_eq!(through_alias.private, dir.join(".git"));
+    assert_eq!(head::git_dir(&alias).unwrap(), through_alias.private);
+    assert!(repo::is_worktree_root(&alias));
+}
