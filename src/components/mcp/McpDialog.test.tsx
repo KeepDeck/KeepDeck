@@ -123,7 +123,10 @@ const mcp = vi.hoisted(() => ({
     status: vi.fn<typeof mcpLogin.status>(),
   },
   restart: vi.fn<(scope: McpScope, name: string) => Promise<number>>() }));
-vi.mock("../../app/runtimeContext", () => ({ useRuntimePart: () => mcp }));
+const library = { subscribe: () => () => {} };
+vi.mock("../../app/runtimeContext", () => ({
+  useRuntimePart: (part: string) => part === "mcpLibrary" ? library : mcp,
+}));
 
 describe("McpDialog", () => {
   it("restarts the saved server it shows and says what came of it, for that server alone", async () => {
