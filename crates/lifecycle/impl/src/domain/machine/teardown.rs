@@ -187,6 +187,20 @@ impl Teardown {
         })
     }
 
+    /// A pane-only stop cannot reach a plugin or another pane. Broader
+    /// teardowns also cover workspace and folder owners. In either case
+    /// preserve session order and check the exact named target.
+    fn stopping<'a>(&'a self, state: &'a State, op: &'a Op) -> impl Iterator<Item = super::SessionId> + 'a {
+        let single = match self.panes.as_slice() {
+            [pane] if !self.whole_workspace() && self.consent.folders.is_empty() => Some(*pane),
+            _ => None,
+        };
+        let pane = single.and_then(|id| state.sessions.on(id)).into_iter().flatten();
+        let all = single.is_none().then(|| state.sessions.open()).into_iter().flatten();
+        let targeted = pane.map(move |id| (id, &state.sessions[id]));
+        targeted.chain(all).filter_map(move |(&id, row)| self.stops(op, id, row).then_some(id))
+    }
+
     /// The entry it keeps on disk, once its membership is final.
     pub fn journaled(&self) -> Option<Work> {
         if matches!(self.phase, TearPhase::Queued | TearPhase::Abandoned) {
@@ -551,7 +565,7 @@ fn begin_stopping(state: &mut State, id: OpId) {
 fn stopped(state: &State, id: OpId) -> bool {
     let op = &state.ops[&id];
     let Kind::Teardown(teardown) = &op.kind else { return false };
-    let sessions = state.sessions.open().iter().all(|(&id, session)| !teardown.stops(op, id, session));
+    let sessions = teardown.stopping(state, op).next().is_none();
     let boundary = teardown.boundary.settled(&state.attempts);
     let leases = (teardown.waited.leases || !leases_out(state, op, teardown))
         && !plantings_out(state, op, teardown, state.plantings.values());
@@ -962,10 +976,8 @@ pub fn work(state: &State, id: OpId, op: &Op, teardown: &Teardown, mut owed: Owe
             owed = owed.after(RETIRE_WAIT, Event::Timer(Timer::Retire { op: id }));
         }
         TearPhase::Stopping => {
-            for (&session, row) in state.sessions.open() {
-                if teardown.stops(op, session, row) {
-                    owed = owed.run(Effect::Stop { session });
-                }
+            for session in teardown.stopping(state, op) {
+                owed = owed.run(Effect::Stop { session });
             }
             owed = teardown.boundary.work(id, owed);
             if !teardown.waited.leases && leases_out(state, op, teardown) {

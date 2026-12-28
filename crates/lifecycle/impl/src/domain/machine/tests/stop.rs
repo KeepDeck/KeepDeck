@@ -36,6 +36,49 @@ fn stop_waits_for_the_process_and_the_parked_marker_and_preserves_the_conversati
 }
 
 #[test]
+fn stop_follows_only_its_panes_open_terminals_including_late_unconfirmed_ones() {
+    let (mut sim, _, first) = fresh_and_running();
+    let neighbour = sim.appear(own(2), None, Some("/wt/kd-app-1"));
+    let ask = sim.intent(stop("ws-a#1"));
+    sim.accepted_op(ask);
+    sim.apply(|cmd| matches!(cmd, Cmd::Retire { .. }));
+    let late = sim.appear(own(1), None, Some("/wt/kd-app-1"));
+    sim.send(Event::SessionUnconfirmed { session: late });
+    let stops = |sim: &Sim| sim.owed().into_iter().filter_map(|effect| match effect {
+        Effect::Stop { session } => Some(session),
+        _ => None,
+    }).collect::<Vec<_>>();
+    assert_eq!(stops(&sim), [first, late]);
+    sim.send(Event::SessionEnded { session: first });
+    assert_eq!(stops(&sim), [late]);
+    sim.send(Event::SessionEnded { session: late });
+    assert!(stops(&sim).is_empty());
+    assert!(!sim.state.sessions[&neighbour].ended());
+}
+
+#[test]
+fn a_single_pane_does_not_narrow_the_workspace_or_folder_of_a_teardown() {
+    for (intent, dir) in [(Intent::Archive { workspace: ws() }, "/repo"), (disband("1", consent_for_team_1()), "/wt/kd-app-1")] {
+        let mut deck = deck();
+        deck.workspaces[0].panes.truncate(1);
+        let mut sim = Sim::booted_with(deck, vec![]);
+        sim.drive();
+        let session = sim.appear(LaunchOwner::Plugin { plugin: "run".into(), workspace: ws() }, None, Some(dir));
+        sim.close(intent);
+        for _ in 0..4 {
+            sim.write_journals();
+            sim.apply(|_| true);
+            sim.save();
+        }
+        assert!(sim.owed().contains(&Effect::Stop { session }));
+        assert!(!sim.owed().iter().any(|effect| matches!(effect, Effect::Clean { .. })));
+        sim.send(Event::SessionEnded { session });
+        sim.drive();
+        assert!(sim.state.ops.is_empty());
+    }
+}
+
+#[test]
 fn stop_cancels_the_start_and_a_late_open_cannot_spend_its_permit() {
     let (mut sim, _, permit, _) = opening_on_screen();
     assert!(view(&sim, 1).unwrap().actions.can_stop);

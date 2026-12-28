@@ -364,14 +364,11 @@ pub fn work(state: &State, mut owed: Owed<Effect, Event>) -> Owed<Effect, Event>
         owed = owed.after(PERMIT_LIFE, Event::Timer(Timer::Permit { permit }));
     }
     for (&session, row) in state.sessions.open() {
-        if capture::session_in_teardown(state, row) {
-            continue;
-        }
         let forgotten = match &row.owner {
             LaunchOwner::Pane { pane } | LaunchOwner::Remote { pane } => state.forgotten.pane(&state.world, pane),
             LaunchOwner::Plugin { workspace, .. } => state.forgotten.workspaces.contains(workspace),
         };
-        if forgotten {
+        if forgotten && !capture::session_in_teardown(state, row) {
             owed = owed.run(Effect::Stop { session });
         }
     }
