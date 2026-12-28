@@ -1,5 +1,5 @@
 import { findTeam, findTeamByName, membersOf, visibleWorkspaces } from "../../domain/deck";
-import { goToView, teamVisible, type GoToRow } from "../goTo/goToView";
+import { anyDestinationMatches, goToView, teamVisible, type GoToRow } from "../goTo/goToView";
 import { matching, type RowSection } from "../rowSearch";
 import { group, option, step, unavailable, type PageView, type PaletteContext, type Row } from "./rows";
 import type { Scope } from "./session";
@@ -77,8 +77,7 @@ export function navigationRows(ctx: PaletteContext, now: number): PageView {
   const hits = tasks.sections.flatMap((section) => section.items);
   if (hits.length) sections.push(group("Tasks · " + ctx.workspace?.name, hits));
   const results = ranked(sections, query);
-  const hiddenOnly = facts.teamFilter && !sections.length &&
-    goToView({ ...navigation, teamFilter: null }, text).sections.some((section) => section.items.length);
+  const hiddenOnly = facts.teamFilter && !sections.length && anyDestinationMatches(navigation, text);
   const label = facts.teamFilter ? "Show all teams" : "Show only running teams";
   const toggle = group(hiddenOnly ? "Matches in hidden teams" : "View", [option(label, { kind: "toggle" }, "⌃S")]);
   if (hiddenOnly || (query.length >= 2 && label.toLowerCase().includes(query.toLowerCase()))) results.push(toggle);

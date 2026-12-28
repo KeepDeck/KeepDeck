@@ -4,10 +4,10 @@
  * inside a team its agents. A section has a builder of its own, and a row
  * says what its pick does.
  */
-import { paneIsSuspended, membersOf, teamsOf, visibleWorkspaces, type Pane, type RunningTeams, type TeamActs, type Team, type Workspace } from "../../domain/deck";
+import { findTeam, paneIsSuspended, membersOf, teamsOf, visibleWorkspaces, type Pane, type RunningTeams, type TeamActs, type Team, type Workspace } from "../../domain/deck";
 import type { AgentMark, MarkOf } from "../agentMark";
 import { byCount } from "../countWords";
-import { matching, readAgain, rowCount, type RowSection, type SearchedRow } from "../rowSearch";
+import { matchesEitherLayout, matching, readAgain, rowCount, type RowSection, type SearchedRow } from "../rowSearch";
 import { teamDot, type TeamCardDot } from "../teamCardView";
 
 /** Where a pick leads. */
@@ -78,7 +78,7 @@ interface TeamAt {
 }
 
 export function goToView(facts: GoToFacts, text: string, insideTeam?: string): GoToView {
-  const teams = teamsByRecency(facts).filter(({ team }) => teamVisible(facts, team.id));
+  const teams = teamsByRecency(facts);
   // One that is gone meanwhile is looked into no more.
   const inside = teams.find(({ team }) => team.id === insideTeam);
   const isTyped = text.trim() !== "";
@@ -99,12 +99,31 @@ export function goToView(facts: GoToFacts, text: string, insideTeam?: string): G
 
 /** Every team a person may go to: those last on screen, the latest first,
  * then the rest as the deck has them. */
-function teamsByRecency({ workspaces, recentTeams }: GoToFacts): TeamAt[] {
+function teamsByRecency(facts: GoToFacts): TeamAt[] {
+  const { workspaces, recentTeams } = facts;
   const rank = new Map(recentTeams.map((id, at) => [id, at]));
   const rankOf = ({ team }: TeamAt) => rank.get(team.id) ?? recentTeams.length;
   return visibleWorkspaces(workspaces)
-    .flatMap((ws) => teamsOf(ws).map((team) => ({ ws, team, members: membersOf(ws, team.id) })))
+    .flatMap((ws) => teamsOf(ws)
+      .filter((team) => teamVisible(facts, team.id))
+      .map((team) => ({ ws, team, members: membersOf(ws, team.id) })))
     .sort((a, b) => rankOf(a) - rankOf(b));
+}
+
+const teamTerms = (ws: Workspace, team: Team) => ({ name: team.name, also: ws.name });
+const agentTerms = (ws: Workspace, team: Team, pane: Pane) => ({ name: pane.team.role, also: `${team.name} ${ws.name}` });
+
+/** After a miss in the running list, any match in the full deck is hidden.
+ * A stopped member can belong to a visible team. No marks or ordering needed. */
+export function anyDestinationMatches({ workspaces, openTeamId }: GoToFacts, text: string): boolean {
+  const matches = matchesEitherLayout(text);
+  return visibleWorkspaces(workspaces).some((ws) =>
+    teamsOf(ws).some((team) => team.id !== openTeamId && matches(teamTerms(ws, team))) ||
+    ws.panes.some((pane) => {
+      const team = findTeam(ws, pane.team.teamId);
+      return team !== undefined && matches(agentTerms(ws, team, pane));
+    }),
+  );
 }
 
 function fullySuspended(members: readonly Pane[]): boolean {
@@ -125,8 +144,7 @@ function teamsSection(title: string, teams: readonly TeamAt[], facts: GoToFacts)
         return {
           value: team.id,
           teamId: team.id,
-          name: team.name,
-          also: ws.name,
+          ...teamTerms(ws, team),
           aside: ws.id === activeId ? state : `${ws.name} · ${state}`,
           dot: `team-dot team-dot--${dot}`,
           pick: { kind: "team", wsId: ws.id, teamId: team.id },
@@ -147,13 +165,7 @@ function visibleAgents({ members, team }: TeamAt, { teamFilter }: GoToFacts): re
 function agentsSection(teams: readonly TeamAt[], facts: GoToFacts): RowSection<GoToRow> {
   return {
     title: GO_TO_WORDS.agents,
-    items: teams.flatMap((entry) =>
-      visibleAgents(entry, facts).map((pane) => {
-        const { ws, team } = entry;
-        const row = agentRow(ws, pane, facts);
-        return { ...row, also: `${team.name} ${ws.name}`, aside: `${team.name} · ${row.aside}` };
-      }),
-    ),
+    items: teams.flatMap((entry) => visibleAgents(entry, facts).map((pane) => agentRow(entry.ws, pane, facts, entry.team))),
   };
 }
 
@@ -162,13 +174,14 @@ function agentsInside(entry: TeamAt, facts: GoToFacts): RowSection<GoToRow> {
   return { title: GO_TO_WORDS.agents, items: visibleAgents(entry, facts).map((pane) => agentRow(entry.ws, pane, facts)) };
 }
 
-function agentRow(ws: Workspace, pane: Pane, { markOf }: GoToFacts): GoToRow {
+function agentRow(ws: Workspace, pane: Pane, { markOf }: GoToFacts, team?: Team): GoToRow {
   const mark = markOf(pane.id);
+  const aside = paneIsSuspended(pane) ? "suspended" : AGENT_WORDS[mark];
   return {
     value: pane.id,
     teamId: pane.team.teamId,
-    name: pane.team.role,
-    aside: paneIsSuspended(pane) ? "suspended" : AGENT_WORDS[mark],
+    ...(team ? agentTerms(ws, team, pane) : { name: pane.team.role }),
+    aside: team ? `${team.name} · ${aside}` : aside,
     dot: `team-dot team-dot--${mark}`,
     pick: { kind: "agent", wsId: ws.id, paneId: pane.id },
   };
