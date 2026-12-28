@@ -90,7 +90,7 @@ export function useMcpEditor({ activeWs, onClose, canClose }: McpEditorDeps) {
     [servers, bundled, activeIdentity],
   );
 
-  const restart = useMcpRestart(editor.selection?.mode === "edit" ? editor.selection : null);
+  const restart = useMcpRestart(editor.selection?.mode === "edit" ? editor.selection : null, servers);
   const { rows: _rows, ...machine } = editor;
   return { ...machine, servers, groups, loginRequest, restart };
 }

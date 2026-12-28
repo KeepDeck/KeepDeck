@@ -190,6 +190,35 @@ describe("McpDialog", () => {
     expect(document.querySelector(".library__outcome")?.textContent).toBe(mcpRestartText({ phase: "done", restarted: 1 }));
   });
 
+  it.each(["finished", "pending"])("forgets a deleted server's %s restart if its name is reused", async (phase) => {
+    lib.servers = [server("fs")];
+    render();
+    act(() => present(row("fs"), "server").click());
+    let fail = () => {};
+    if (phase === "finished") mcp.restart.mockResolvedValueOnce(1);
+    else mcp.restart.mockImplementationOnce(() => new Promise((_, reject) => {
+      fail = () => reject(new Error("Deleted server"));
+    }));
+    await click("Restart");
+    await click("Delete");
+    await act(async () => present(confirmButton("Delete"), "confirm delete").click());
+    act(() => present(buttonByTitle("New global server"), "new").click());
+    type(input("mcp-name"), "fs");
+    type(input("mcp-command"), "replacement");
+    await click("Create");
+    const outcome = () => document.querySelector(".library__outcome")?.textContent;
+    expect(outcome()).toBe("");
+    expect(present(button("Restart"), "restart").disabled).toBe(false);
+    let finish = (_: number) => {};
+    mcp.restart.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    await click("Restart");
+    await act(async () => fail());
+    expect(outcome()).toBe(mcpRestartText({ phase: "running" }));
+    expect(present(button("Restart"), "restart").disabled).toBe(true);
+    await act(async () => finish(2));
+    expect(outcome()).toBe(mcpRestartText({ phase: "done", restarted: 2 }));
+  });
+
   it("lists Global, the workspace and the Bundled tier, the tier without + New", () => {
     lib.servers = [server("github"), server("fs", { kind: "workspace", wsId: "ws-1" })];
     render();
