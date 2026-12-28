@@ -5,8 +5,8 @@
 //! same repo in parallel without colliding on files or git state.
 //!
 //! This crate is the domain layer: pure Rust with NO external crates and NO
-//! Tauri dependency. It shells out to the user's `git` through a single IO
-//! boundary (`run_git`) and keeps everything else — branch-name sanitization,
+//! Tauri dependency. It shells out to the user's `git` through a shared
+//! command builder and keeps everything else — branch-name sanitization,
 //! `--porcelain` parsing — as pure, unit-tested logic. Orchestration concerns
 //! (per-repo locking, the agent→worktree registry, persistence, reconcile) live
 //! in the delivery layer that consumes this crate, not here.
@@ -29,6 +29,7 @@ pub mod checkout;
 pub mod diff;
 pub mod exclude;
 pub mod fork;
+pub mod graph;
 pub mod head;
 pub mod layout;
 pub mod log;

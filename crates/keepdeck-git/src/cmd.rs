@@ -27,8 +27,20 @@ pub fn spawns() -> u64 {
     SPAWNS.with(Cell::get)
 }
 
-fn count_spawn() {
+/// Both buffered commands and the graph stream use the same process
+/// boundary. Start draining stderr before either caller can block on IO.
+pub(crate) fn spawn(
+    mut command: Command,
+    stdin: Stdio,
+) -> Result<(keepdeck_proc::Helper, StderrDrain), GitError> {
     SPAWNS.with(|count| count.set(count.get() + 1));
+    command
+        .stdin(stdin)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = keepdeck_proc::spawn(&mut command).map_err(GitError::Spawn)?;
+    let stderr = StderrDrain::start(child.stderr.take().expect("stderr was piped"));
+    Ok((child, stderr))
 }
 
 /// How long one READ may run. Every read this crate makes answers in
@@ -91,10 +103,9 @@ impl CappedBytes {
 
 /// Run `git -C <dir> <args...>` and return its stdout on success.
 ///
-/// This is the single boundary where the crate shells out to the user's `git`;
-/// everything else is pure logic over the strings it returns. Args are
-/// `AsRef<OsStr>` so callers can pass paths losslessly — a `to_string_lossy`
-/// would corrupt a non-UTF-8 path (real on Linux). A non-zero exit becomes
+/// Args are `AsRef<OsStr>` so callers can pass paths losslessly. A
+/// `to_string_lossy` would corrupt a non-UTF-8 path (real on Linux).
+/// A non-zero exit becomes
 /// [`GitError::Command`] carrying the args and stderr; a git that has not
 /// finished within [`GIT_TIMEOUT`] is killed and becomes [`GitError::Timeout`].
 ///
@@ -183,7 +194,7 @@ pub(crate) fn probe_paths(dir: &Path, flags: &[&str]) -> Result<Vec<u8>, GitErro
 
 /// `git -C <dir> <args...>` with the crate's PATH, and the args as an error
 /// names them (display-only; the command itself gets the lossless OsStrs).
-fn git_command<I, S>(dir: &Path, args: I) -> (Command, Vec<String>)
+pub(crate) fn git_command<I, S>(dir: &Path, args: I) -> (Command, Vec<String>)
 where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
@@ -225,7 +236,7 @@ where
     (command, shown)
 }
 
-/// The one engine under every runner: spawn, stream stdout (under the cap,
+/// Buffered commands spawn, stream stdout (under the cap,
 /// when there is one), bound the whole thing by `timeout` (when there is
 /// one), drain stderr on the side, and kill the child — with its process
 /// group — when the cap or the clock says so.
@@ -239,20 +250,13 @@ where
 /// holding the pipes open; and the app's exit stops it, as it stops a
 /// provisioning run on no clock.
 fn run(
-    mut command: Command,
+    command: Command,
     shown: Vec<String>,
     cap: Option<usize>,
     timeout: Option<Duration>,
 ) -> Result<CappedBytes, GitError> {
-    count_spawn();
-    command
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let mut child = keepdeck_proc::spawn(&mut command).map_err(GitError::Spawn)?;
+    let (mut child, stderr) = spawn(command, Stdio::null())?;
     let started = Instant::now();
-
-    let stderr = StderrDrain::start(child.stderr.take().expect("stderr was piped"));
 
     let mut stdout = child.stdout.take().expect("stdout was piped");
     let (stdout_tx, stdout_rx) = mpsc::channel();
