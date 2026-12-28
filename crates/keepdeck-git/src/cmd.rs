@@ -3,6 +3,7 @@ use std::ffi::OsStr;
 use std::io::Read;
 use std::path::Path;
 use std::process::{ChildStderr, Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
@@ -178,6 +179,27 @@ where
     run(command, shown, Some(max_bytes), Some(GIT_TIMEOUT))
 }
 
+/// Capped read whose owner can revoke it even while stdout is blocked.
+pub(crate) fn run_git_cancellable<I, S>(
+    dir: &Path,
+    args: I,
+    max_bytes: usize,
+    cancelled: &AtomicBool,
+) -> Result<CappedBytes, GitError>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
+    let (command, shown) = git_command(dir, args);
+    run_interruptible(
+        command,
+        shown,
+        Some(max_bytes),
+        Some(GIT_TIMEOUT),
+        Some(cancelled),
+    )
+}
+
 pub(crate) fn probe_paths(dir: &Path, flags: &[&str]) -> Result<Vec<u8>, GitError> {
     let args = ["rev-parse", "--path-format=absolute"]
         .into_iter()
@@ -236,6 +258,42 @@ where
     (command, shown)
 }
 
+fn run(
+    command: Command,
+    shown: Vec<String>,
+    cap: Option<usize>,
+    timeout: Option<Duration>,
+) -> Result<CappedBytes, GitError> {
+    run_interruptible(command, shown, cap, timeout, None)
+}
+
+fn check(cancelled: Option<&AtomicBool>) -> Result<(), GitError> {
+    if cancelled.is_some_and(|flag| flag.load(Ordering::Acquire)) {
+        return Err(GitError::Spawn(std::io::ErrorKind::Interrupted.into()));
+    }
+    Ok(())
+}
+
+// Keep the helper on the waiting thread. A detached pipe reader cannot
+// prevent it from killing and reaping the whole group on cancellation.
+fn until<T>(
+    deadline: Instant,
+    cancelled: Option<&AtomicBool>,
+    mut wait: impl FnMut(Instant) -> Option<T>,
+) -> Option<T> {
+    let Some(flag) = cancelled else {
+        return wait(deadline);
+    };
+    while !flag.load(Ordering::Acquire) {
+        let next = deadline.min(Instant::now() + Duration::from_millis(20));
+        let result = wait(next);
+        if result.is_some() || next == deadline {
+            return result;
+        }
+    }
+    None
+}
+
 /// Buffered commands spawn, stream stdout (under the cap,
 /// when there is one), bound the whole thing by `timeout` (when there is
 /// one), drain stderr on the side, and kill the child — with its process
@@ -249,12 +307,14 @@ where
 /// diff driver, a filter, a hook — which a kill of git alone left running,
 /// holding the pipes open; and the app's exit stops it, as it stops a
 /// provisioning run on no clock.
-fn run(
+fn run_interruptible(
     command: Command,
     shown: Vec<String>,
     cap: Option<usize>,
     timeout: Option<Duration>,
+    cancelled: Option<&AtomicBool>,
 ) -> Result<CappedBytes, GitError> {
+    check(cancelled)?;
     let (mut child, stderr) = spawn(command, Stdio::null())?;
     let started = Instant::now();
 
@@ -271,18 +331,19 @@ fn run(
     // Stdout ends with the child (or at the cap) — or the clock runs out.
     let deadline = timeout.map(|timeout| started + timeout);
     let streamed = match deadline {
-        Some(deadline) => {
-            match stdout_rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+        Some(deadline) => until(deadline, cancelled, |until| {
+            match stdout_rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
                 Ok(streamed) => Some(streamed),
                 Err(RecvTimeoutError::Timeout) => None,
                 Err(RecvTimeoutError::Disconnected) => Some((Vec::new(), None)),
             }
-        }
+        }),
         None => Some(stdout_rx.recv().unwrap_or((Vec::new(), None))),
     };
     let Some((mut buf, read_error)) = streamed else {
         child.kill_tree();
         let _ = child.wait();
+        check(cancelled)?;
         return Err(GitError::Timeout {
             args: shown,
             after: started.elapsed(),
@@ -315,7 +376,7 @@ fn run(
         deadline
     };
     let exited = match bound {
-        Some(bound) => child.wait_until(bound),
+        Some(bound) => until(bound, cancelled, |until| child.wait_until(until)),
         None => child.wait().ok(),
     };
     let status = match exited {
@@ -323,6 +384,7 @@ fn run(
         None => {
             child.kill_tree();
             let _ = child.wait();
+            check(cancelled)?;
             if truncated {
                 // Ours to forgive: the child was cut off, not failing.
                 return Ok(answer);
@@ -334,6 +396,7 @@ fn run(
         }
     };
     let stderr = stderr.finish();
+    check(cancelled)?;
     if let Some(error) = read_error {
         return Err(GitError::Spawn(error));
     }
@@ -438,6 +501,34 @@ mod tests {
         let out = sh("printf 'a\\nb\\n'", None, GIT_TIMEOUT).unwrap();
         assert_eq!(out.text, "a\nb\n");
         assert!(!out.truncated);
+    }
+
+    #[test]
+    fn cancellation_interrupts_a_blocked_read_and_a_wait_after_eof() {
+        for close in ["", "exec 1>&-;"] {
+            let dir = tempfile::tempdir().unwrap();
+            let ready = dir.path().join("ready");
+            let mut command = Command::new("sh");
+            command
+                .current_dir(dir.path())
+                .args(["-c", &format!("{close} : >ready; exec sleep 30")]);
+            let cancelled = AtomicBool::new(false);
+            let timeout = Duration::from_secs(5);
+            let start = Instant::now();
+            std::thread::scope(|scope| {
+                let reader = scope.spawn(|| {
+                    run_interruptible(command, vec![], Some(8), Some(timeout), Some(&cancelled))
+                });
+                while !ready.exists() && start.elapsed() < timeout {
+                    std::thread::yield_now();
+                }
+                assert!(ready.exists());
+                cancelled.store(true, Ordering::Release);
+                assert!(matches!(reader.join().unwrap(), Err(GitError::Spawn(e))
+                    if e.kind() == std::io::ErrorKind::Interrupted));
+                assert!(start.elapsed() < timeout);
+            });
+        }
     }
 
     #[test]
