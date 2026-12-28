@@ -150,8 +150,11 @@ export function McpEditor({
         <div className="library__actions">
           <span className="library__actions-gap" />
           <button type="button" className="form__cancel" disabled={busy} onClick={() => {
-            if (panel.kind === "headers") onField("headers", savedHeaders ? baseline.headers : panel.original);
-            else if (login.pending) login.cancel();
+            if (panel.kind === "headers") {
+              onField("headers", savedHeaders ? baseline.headers : panel.original);
+              // Saving the first header can change None to Custom headers.
+              if (savedHeaders) onField("authentication", baseline.authentication);
+            } else if (login.pending) login.cancel();
             setPanel(null);
           }}>{grants ? "Back" : "Cancel"}</button>
           {!grants && (

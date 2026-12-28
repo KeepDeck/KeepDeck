@@ -83,6 +83,17 @@ const saveByKeyboard = () => act(async () => {
   window.dispatchEvent(new KeyboardEvent("keydown", { key: "s", code: "KeyS", metaKey: true }));
 });
 
+function delayNextSave() {
+  let finish = () => {};
+  lib.save.mockImplementationOnce((scope, draft) => new Promise<boolean>((resolve) => {
+    finish = () => {
+      lib.servers = [landed(scope, draft)];
+      resolve(true);
+    };
+  }));
+  return () => act(async () => finish());
+}
+
 beforeEach(() => {
   lib.servers = [];
   lib.error = null;
@@ -358,6 +369,31 @@ describe("McpDialog", () => {
     expect(button("Discard changes")).toBeUndefined();
   });
 
+  it("restores Custom headers on Cancel when the first header was saved during typing", async () => {
+    lib.servers = [landed({ kind: "global" }, { name: "remote", body: {
+      transport: "http", url: "https://example.test", headers: {},
+    } })];
+    render();
+    act(() => present(row("remote"), "server").click());
+    expect(button("None")?.getAttribute("aria-checked")).toBe("true");
+    act(() => input("mcp-share-connection").click());
+    await click("HTTP headers");
+    const finish = delayNextSave();
+    type(textarea("mcp-headers"), "Org: saved");
+    await saveByKeyboard();
+    type(textarea("mcp-headers"), "Org: later");
+    await finish();
+    expect(textarea("mcp-headers").value).toBe("Org: later");
+    await click("Cancel");
+    expect(button("Discard changes")).toBeUndefined();
+    expect(button("Custom headers")?.getAttribute("aria-checked")).toBe("true");
+    expect(textarea("mcp-headers").value).toBe("Org: saved");
+    expect(input("mcp-share-connection").checked).toBe(true);
+    expect(present(button("Save"), "save").disabled).toBe(true);
+    await saveByKeyboard();
+    expect(lib.save).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps edits typed during a keyboard save and cancels back to the last saved headers", async () => {
     lib.servers = [landed({ kind: "global" }, { name: "remote", body: {
       transport: "http", url: "https://example.test", headers: { Org: "old" }, bearerToken: "secret",
@@ -367,17 +403,11 @@ describe("McpDialog", () => {
     await click("HTTP headers · Set");
     type(textarea("mcp-headers"), "Org: first");
     await saveByKeyboard();
-    let finish = () => {};
-    lib.save.mockImplementationOnce((scope, draft) => new Promise<boolean>((resolve) => {
-      finish = () => {
-        lib.servers = [landed(scope, draft)];
-        resolve(true);
-      };
-    }));
+    const finish = delayNextSave();
     type(textarea("mcp-headers"), "Org: second");
     await saveByKeyboard();
     type(textarea("mcp-headers"), "Org: third");
-    await act(async () => finish());
+    await finish();
     expect(lib.save.mock.lastCall?.[1].body).toMatchObject({ headers: { Org: "second" } });
     expect(textarea("mcp-headers").value).toBe("Org: third");
     expect(document.body.textContent).not.toContain("Headers saved");
