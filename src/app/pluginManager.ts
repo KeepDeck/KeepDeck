@@ -72,6 +72,7 @@ import {
 } from "../ipc/projectGit";
 import type { CommandRegistry } from "../domain/commands";
 import { enabledByPolicy } from "../plugins/host/enabledPolicy";
+import catalog from "../plugins/host/builtins.json";
 import {
   composePluginNotification,
   createPluginNotifyPort,
@@ -250,7 +251,14 @@ export function makeWatchFanout(
 /** Where the built-in plugins come from: the app's own — from source in dev,
  * the prebuilt bundles in a build — or the ones a host test runs the page
  * with, which must not be whatever CLIs this machine happens to have. */
-export type BuiltinPlugins = () => Promise<PluginInstall[]>;
+type BuiltinCandidate = PluginInstall & {
+  /** Source directory from the host catalog. Only a synthetic test plugin
+   * with an id outside that catalog can omit it. */
+  source?: string;
+};
+export type BuiltinPlugins = () => Promise<BuiltinCandidate[]>;
+
+const shipped = new Map(catalog.map((entry) => [entry.id, entry]));
 
 export function createPluginManager(
   appDownloads: DownloadManager,
@@ -788,6 +796,7 @@ export function createPluginManager(
    * narrow port and needs the category to resolve the default policy. */
   let stores = historyStores([]);
   const builtinCategories = new Map<string, PluginCategory>();
+  const reserved = new Set(shipped.keys());
 
   // ----------------------------------------------------- external discovery
 
@@ -900,7 +909,7 @@ export function createPluginManager(
       // gate at all, so a plugin the user turned off could activate on the
       // default policy before the file was read.
       await initSettings();
-      const builtins = await discovery;
+      const builtins = selectBuiltins(await discovery);
       const compatible = builtins.filter(({ manifest }) => satisfiesApiFloor(manifest.minApiVersion));
       // Resolve identity before activation. A missing binary does not
       // revoke its old history or make the remaining client a new store.
@@ -971,7 +980,7 @@ export function createPluginManager(
   async function syncExternalPlugins(restart?: string): Promise<boolean> {
     let records: Awaited<ReturnType<typeof scanPlugins>>;
     try {
-      records = await scanPlugins([...builtinCategories.keys()], restart);
+      records = await scanPlugins([...reserved], restart);
     } catch (e) {
       log.warn("web:plugins", `plugin scan failed: ${errorMessage(e)}`);
       return false;
@@ -984,7 +993,7 @@ export function createPluginManager(
     >();
     for (const record of records) {
       const manifest = validate(record.dirName, safeJson(record.manifestJson));
-      if (!manifest || builtinCategories.has(manifest.id) || !record.generation) continue;
+      if (!manifest || reserved.has(manifest.id) || !record.generation) continue;
       if (restart !== undefined && manifest.id !== restart) continue;
       if (satisfiesApiFloor(manifest.minApiVersion) && hasBuiltinOnlyDownloadMigrations(manifest)) {
         loggerFor(manifest.id).error(
@@ -1042,16 +1051,42 @@ export function createPluginManager(
     }
   }
 
+  /** Check identity before history, download migrations or permissions see
+   * any declarations. The test harness also reserves its synthetic ids. */
+  function selectBuiltins(candidates: BuiltinCandidate[]): PluginInstall[] {
+    const accepted = new Map<string, PluginInstall | null>();
+    for (const candidate of candidates) {
+      const { id } = candidate.manifest;
+      const expected = shipped.get(id);
+      const fixture = builtinPlugins && !expected && candidate.source === undefined;
+      if (!fixture && (!expected || expected.source !== candidate.source)) {
+        log.error("web:plugins", `Unexpected built-in plugin ${id} from ${candidate.source}`);
+        continue;
+      }
+      if (accepted.has(id)) {
+        accepted.set(id, null);
+        log.error("web:plugins", `Duplicate built-in plugin ${id}`);
+        continue;
+      }
+      accepted.set(id, candidate);
+      reserved.add(id);
+    }
+    for (const { id, required } of catalog) {
+      if (required && !accepted.get(id)) log.error("web:plugins", `Missing required built-in plugin ${id}`);
+    }
+    return [...accepted.values()].filter((install) => install !== null);
+  }
+
   /** Dev: every `plugins/<dir>/manifest.json` in the workspace, entries loaded
    * from source through Vite. Both globs are dev-only dead code in the built
    * bundle (`bootstrapPlugins` never reaches them there). */
-  function discoverDevPlugins(): PluginInstall[] {
+  function discoverDevPlugins(): BuiltinCandidate[] {
     const manifests = import.meta.glob("/plugins/*/manifest.json", {
       eager: true,
       import: "default",
     });
     const entries = import.meta.glob("/plugins/*/src/index.{ts,tsx}");
-    const installs: PluginInstall[] = [];
+    const installs: BuiltinCandidate[] = [];
     for (const [path, raw] of Object.entries(manifests)) {
       const manifest = validate(path, raw);
       if (!manifest) continue;
@@ -1064,6 +1099,7 @@ export function createPluginManager(
         continue;
       }
       installs.push({
+        source: dir.slice("/plugins/".length),
         manifest,
         load: () => entries[entryKey]().then(defaultExport),
       });
@@ -1077,22 +1113,29 @@ export function createPluginManager(
    * entry flagged `css: true` carries the second half of its bundle, the
    * emitted `index.css` — linked alongside the module import (awaited, so the
    * tab never renders before its styles) the first time the plugin loads. */
-  async function discoverBuiltPlugins(): Promise<PluginInstall[]> {
+  async function discoverBuiltPlugins(): Promise<BuiltinCandidate[]> {
     let index: unknown;
     try {
       index = await (await fetch("/plugins/index.json")).json();
     } catch {
-      // A build without the plugins step (or a dev preview) simply has none.
-      log.warn("web:plugins", "no plugins index — starting without plugins");
+      log.warn("web:plugins", "No built-in plugins index");
       return [];
     }
     const listed = isJsonRecord(index) ? index.plugins : undefined;
-    if (!Array.isArray(listed)) throw new Error("the plugins index is malformed");
+    if (!Array.isArray(listed)) {
+      log.error("web:plugins", "Malformed plugins index");
+      return [];
+    }
     const entries: unknown[] = listed;
-    const installs: PluginInstall[] = [];
+    const installs: BuiltinCandidate[] = [];
     for (const entry of entries) {
-      if (!isJsonRecord(entry) || typeof entry.dir !== "string") {
-        log.error("web:plugins", "a plugins index entry names no folder — skipped");
+      if (!isJsonRecord(entry) || typeof entry.id !== "string" || entry.dir !== `plugins/${entry.id}`) {
+        log.error("web:plugins", "Unexpected built-in plugin index entry");
+        continue;
+      }
+      const expected = shipped.get(entry.id);
+      if (!expected) {
+        log.error("web:plugins", `Unknown built-in plugin ${entry.id}`);
         continue;
       }
       const { dir, css } = entry;
@@ -1101,6 +1144,7 @@ export function createPluginManager(
         const manifest = validate(dir, raw);
         if (!manifest) continue;
         installs.push({
+          source: expected.source,
           manifest,
           load: async () => {
             const bundle: Promise<unknown> = import(/* @vite-ignore */ `/${dir}/index.js`);

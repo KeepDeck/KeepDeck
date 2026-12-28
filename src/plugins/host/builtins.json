@@ -1,0 +1,12 @@
+[
+  { "source": "claude", "id": "keepdeck.claude", "required": false },
+  { "source": "codex", "id": "keepdeck.codex", "required": false },
+  { "source": "files", "id": "keepdeck.files", "required": false },
+  { "source": "git", "id": "keepdeck.git", "required": true },
+  { "source": "kimi", "id": "keepdeck.kimi", "required": false },
+  { "source": "opencode", "id": "keepdeck.opencode", "required": false },
+  { "source": "opencode-native", "id": "keepdeck.opencode-native", "required": false },
+  { "source": "run", "id": "keepdeck.run", "required": false },
+  { "source": "terminal", "id": "keepdeck.terminal", "required": false },
+  { "source": "voice", "id": "keepdeck.voice", "required": false }
+]

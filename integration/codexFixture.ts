@@ -12,13 +12,14 @@ export type Launch = { mode: "start" | "delayed" | "native" } | { mode: "resume"
 // Exercise the installed hooks. Substitute only the isolated launcher and
 // the saved ID supplied by the test's pane recreation. Node version
 // detection is suppressed so the adapter checks the actual CLI handshake.
-export function fixture(launcher: string, shared: boolean, next: () => Launch): PluginInstall {
+export function fixture(launcher: string, shared: boolean, next: () => Launch): PluginInstall & { source: string } {
   const agent = activateCodex(null);
   const spawn = agent.hooks["spawn.plan"];
   const validate = agent.hooks["service.validate"];
   const connect = agent.hooks["service.connect"];
   if (!spawn || !validate || !connect) throw new Error("Missing Codex launch plan");
   return {
+    source: "codex",
     manifest: {
       id: "keepdeck.codex", name: "Codex", version: "1.0.0", minApiVersion: API_VERSION, category: "cli",
       description: "Isolated Codex", capabilities: [{ kind: "exec", commands: ["node"] }],

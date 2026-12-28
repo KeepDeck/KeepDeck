@@ -20,10 +20,10 @@ import { startDeck, type Deck } from "../src/testing/host/deck";
 import { answersTo, callsOf, useHost, type Host } from "../src/testing/host/host";
 import { pointerEvent } from "../src/ui/dragManager.test-support";
 
-function install(raw: unknown, plugin: KeepDeckPlugin) {
+function install(source: string, raw: unknown, plugin: KeepDeckPlugin) {
   const parsed = readManifest(raw);
   if (!parsed.ok) throw new Error(parsed.errors.join(", "));
-  return { manifest: parsed.manifest, load: async () => plugin };
+  return { source, manifest: parsed.manifest, load: async () => plugin };
 }
 
 // The mock webview has no native pointer. Only DOM events report its location.
@@ -77,7 +77,7 @@ describe("Files and Git on the host", () => {
 
   it("releases hidden watches twice and keeps only an open diff live across edits", async () => {
     const h = host();
-    const d = await startDeck(h, {}, { plugins: [install(filesManifest, files), install(gitManifest, git)] });
+    const d = await startDeck(h, {}, { plugins: [install("files", filesManifest, files), install("git", gitManifest, git)] });
     const mount = document.body.appendChild(document.createElement("main"));
     const root = createRoot(mount);
     installResizeObserver();

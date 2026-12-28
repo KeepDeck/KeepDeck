@@ -8,6 +8,7 @@ import * as agents from "../ipc/agents";
 import * as permissions from "../ipc/permissions";
 import * as plugins from "../ipc/plugins";
 import * as downloads from "../ipc/downloads";
+import { log } from "../ipc/log";
 import { NO_PERMISSIONS } from "../plugins/capabilities";
 import { capabilityFingerprint } from "../plugins/external/consent";
 import { domRealm } from "../plugins/external/realmPlugin";
@@ -18,7 +19,86 @@ import * as settings from "./settingsManager";
 
 vi.mock("../ipc/log", () => ({ log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 vi.mock("./notificationCenter", () => ({ notify: vi.fn() }));
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+});
+
+it.each(["missing", "wrong source", "injected"])("reserves built-ins before grants (%s)", async (scenario) => {
+  vi.stubEnv("DEV", false);
+  const manifest: PluginManifest = {
+    id: "keepdeck.git", name: "Example", version: "1.0.0", minApiVersion: API_VERSION,
+    category: "deck", capabilities: [], contributes: {},
+  };
+  const fetchBundle = vi.fn(async (path: string) => {
+    if (scenario === "missing") throw new Error("no index");
+    if (path === "/plugins/index.json") return Response.json({ plugins: [
+      { id: manifest.id, dir: "plugins/another" },
+      { id: "keepdeck.files", dir: "plugins/keepdeck.files" },
+    ] });
+    return Response.json(manifest);
+  });
+  vi.stubGlobal("fetch", fetchBundle);
+  vi.spyOn(settings, "initSettings").mockResolvedValue();
+  vi.spyOn(settings, "getSettings").mockReturnValue(DEFAULT_SETTINGS);
+  const write = vi.spyOn(settings, "updateSettings").mockImplementation(() => {});
+  vi.spyOn(agents, "detectBins").mockResolvedValue([]);
+  const grant = vi.spyOn(permissions, "resolvePluginPermissions").mockResolvedValue(NO_PERMISSIONS);
+  const migrate = vi.spyOn(downloads, "adoptPluginDownloads").mockResolvedValue(undefined);
+  const scan = vi.spyOn(plugins, "scanPlugins").mockResolvedValue([
+    { source: "dev", generation: "first", dirName: "renamed", manifestJson: JSON.stringify(manifest) },
+    { source: "archive", generation: "second", dirName: "git", manifestJson: JSON.stringify({ ...manifest, id: "keepdeck.files" }) },
+  ]);
+  const load = vi.fn(async () => ({ activate() {} }));
+  vi.mocked(log.error).mockClear();
+  const manager = createPluginManager(
+    new DownloadManager(tauriDownloadBackend),
+    { lease: vi.fn(), workspace: () => null, claimed: vi.fn() }, commands,
+    scenario === "injected" ? async () => [{ source: "files", manifest: {
+      ...manifest, capabilities: [{ kind: "legacyDownloads", migrations: [{ source: "old", target: "new", stripSingleRoots: true }] }],
+    }, load }] : undefined,
+  );
+  await manager.bootstrapPlugins();
+  await manager.rescanPlugins(manifest.id);
+  if (scenario === "wrong source") {
+    expect(fetchBundle.mock.calls).toEqual([["/plugins/index.json"], ["/plugins/keepdeck.files/manifest.json"]]);
+  }
+  const reserved = expect.arrayContaining([manifest.id, "keepdeck.files"]);
+  expect(scan).toHaveBeenCalledWith(reserved, undefined);
+  expect(scan).toHaveBeenCalledWith(reserved, manifest.id);
+  expect(log.error).toHaveBeenCalledWith("web:plugins", expect.stringContaining("Missing required built-in plugin keepdeck.git"));
+  expect(manager.pluginHost.getInstalled()).toEqual([]);
+  expect(grant).not.toHaveBeenCalled();
+  expect(migrate).not.toHaveBeenCalled();
+  expect(write).not.toHaveBeenCalled();
+  expect(load).not.toHaveBeenCalled();
+});
+
+it("keeps an optional built-in disabled and discards both candidates for a duplicate id", async () => {
+  vi.spyOn(settings, "initSettings").mockResolvedValue();
+  vi.spyOn(settings, "getSettings").mockReturnValue(DEFAULT_SETTINGS);
+  vi.spyOn(agents, "detectBins").mockResolvedValue([]);
+  vi.spyOn(plugins, "scanPlugins").mockResolvedValue([]);
+  const grant = vi.spyOn(permissions, "resolvePluginPermissions").mockResolvedValue(NO_PERMISSIONS);
+  const load = vi.fn(async () => ({ activate() {} }));
+  const manifest: PluginManifest = {
+    id: "keepdeck.files", name: "Files", version: "1.0.0", minApiVersion: API_VERSION,
+    category: "deck", capabilities: [], contributes: {},
+  };
+  const duplicate = { source: "git", manifest: { ...manifest, id: "keepdeck.git" }, load };
+  const manager = createPluginManager(
+    new DownloadManager(tauriDownloadBackend),
+    { lease: vi.fn(), workspace: () => null, claimed: vi.fn() }, commands,
+    async () => [duplicate, { source: "files", manifest, load }, duplicate],
+  );
+  await manager.bootstrapPlugins();
+  expect(manager.pluginHost.getInstalled()).toMatchObject([
+    { manifest: { id: manifest.id }, source: "builtin", status: { kind: "disabled" } },
+  ]);
+  expect(grant).toHaveBeenCalledExactlyOnceWith(manifest.id, []);
+  expect(load).not.toHaveBeenCalled();
+});
 
 it("quarantines an incompatible package and rechecks consent when a supported build returns", async () => {
   const id = "dev.sample";
@@ -111,7 +191,7 @@ it("quarantines an incompatible package and rechecks consent when a supported bu
   close.mockClear();
   scan.mockResolvedValueOnce([current, { ...other, generation: "new" }]);
   await manager.restartPlugin(id);
-  expect(scan).toHaveBeenLastCalledWith(["dev.old"], id);
+  expect(scan).toHaveBeenLastCalledWith(expect.arrayContaining(["dev.old", "keepdeck.git", "keepdeck.files"]), id);
   expect(close).toHaveBeenCalledOnce();
   expect(manager.externalPluginInfo(sibling.id)).toEqual(running);
   scan.mockRejectedValueOnce(new Error("root unavailable"));

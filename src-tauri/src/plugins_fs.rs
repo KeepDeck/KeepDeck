@@ -404,7 +404,17 @@ impl PluginSources {
         }
         let mut selected = HashMap::new();
         let mut records = Vec::new();
-        let mut claimed: HashSet<String> = reserved.iter().cloned().collect();
+        // The page can reserve additional ids. Even a direct command with an
+        // empty list must never publish an external snapshot for a built-in.
+        #[derive(serde::Deserialize)]
+        struct Builtin {
+            id: String,
+        }
+        let builtins: Vec<Builtin> =
+            serde_json::from_str(include_str!("../../src/plugins/host/builtins.json"))
+                .map_err(|e| format!("invalid built-in plugin catalog: {e}"))?;
+        let mut claimed: HashSet<String> = builtins.into_iter().map(|entry| entry.id).collect();
+        claimed.extend(reserved.iter().cloned());
         let dir = match root.map(fsb::open_dir).transpose() {
             Ok(dir) => dir,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
@@ -1371,6 +1381,63 @@ mod tests {
         assert!(sources
             .resolve("demo.plugin", &records[0].generation)
             .is_some());
+    }
+
+    #[test]
+    fn scan_command_reserves_shipped_ids_even_with_an_empty_list_from_the_page() {
+        let root = crate::paths::keepdeck_home().unwrap().join("plugins");
+        let app = tauri::test::mock_app();
+        app.manage(PluginSources::default());
+        let scan = |only| plugins_scan(app.state(), vec![], only, 98, 98).unwrap();
+        write(
+            &root.join("renamed/manifest.json"),
+            &manifest("keepdeck.git"),
+        );
+        let archive = valid_container_entries("keepdeck.files");
+        write_container(&root.join("other.kdplugin"), &archive);
+        write(&root.join("git/manifest.json"), &manifest("demo.plugin"));
+        let records = scan(None);
+        assert_eq!(records.len(), 1);
+        let first = &records[0].generation;
+        let sources = app.state::<PluginSources>();
+        assert!(sources.resolve("demo.plugin", first).is_some());
+
+        let dev = Files::from([(
+            "manifest.json".into(),
+            manifest("keepdeck.git").into_bytes(),
+        )]);
+        let archive = archive.into_iter().collect();
+        for (id, dir, kind, files) in [
+            ("keepdeck.git", "renamed", PluginSourceKind::Dev, &dev),
+            (
+                "keepdeck.files",
+                "other.kdplugin",
+                PluginSourceKind::Archive,
+                &archive,
+            ),
+        ] {
+            assert!(scan(Some(id.into())).is_empty());
+            let version = generation(dir, kind, files);
+            let req = get(&format!("kdplugin://{id}/{version}/manifest.json"));
+            assert_eq!(
+                handle_request(&sources, "tauri://localhost", &req).status(),
+                StatusCode::NOT_FOUND
+            );
+        }
+        assert!(sources.resolve("demo.plugin", first).is_some());
+        write(&root.join("git/main.js"), "updated");
+        let updated = scan(Some("demo.plugin".into()));
+        assert_eq!(updated.len(), 1);
+        assert_ne!(&updated[0].generation, first);
+        assert!(sources.resolve("demo.plugin", first).is_none());
+        let req = get(&format!(
+            "kdplugin://demo.plugin/{}/main.js",
+            updated[0].generation
+        ));
+        assert_eq!(
+            handle_request(&sources, "tauri://localhost", &req).body(),
+            b"updated"
+        );
     }
 
     #[test]

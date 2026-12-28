@@ -39,7 +39,7 @@ interface Fleet {
   changed?: boolean;
 }
 
-function adapter(id: Plugin, fleet: Fleet): PluginInstall {
+function adapter(id: Plugin, fleet: Fleet): PluginInstall & { source: string } {
   const { work, other, log } = fleet;
   const home = join(work, "fixture-" + id);
   mkdirSync(home);
@@ -151,6 +151,7 @@ function adapter(id: Plugin, fleet: Fleet): PluginInstall {
     },
   };
   return {
+    source: id,
     manifest: {
       id: "keepdeck." + id, name: id, version: "1.0.0", minApiVersion: API_VERSION, category: "cli",
       description: "Isolated process fixture", capabilities: [{ kind: "exec", commands: ["node"] }],

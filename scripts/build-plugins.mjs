@@ -25,8 +25,8 @@
 // import. Dev needs none of this: plugins load from source and Vite injects
 // their styles on import.
 //
-// Runs AFTER `vite build` in the "build" script (see package.json): the app
-// build's `emptyOutDir` would otherwise wipe whatever this script wrote.
+// Run with --check before Vite to validate all source identities and entry
+// points. Write bundles after Vite empties the app's output directory.
 // Conversely, this script only ever touches <dist>/plugins/ — dist/ may not
 // exist yet on a fresh checkout, or may already hold the app build; neither
 // case is this script's concern.
@@ -45,7 +45,8 @@ import {
   readFileSync,
   writeFileSync,
 } from "node:fs";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
+import builtins from "../src/plugins/host/builtins.json" with { type: "json" };
 import { isEntryPoint } from "./lib/entry.mjs";
 import { findPluginDirs } from "./lib/plugin-dirs.mjs";
 
@@ -113,15 +114,38 @@ export function validateManifest(pluginDir) {
   return result.manifest;
 }
 
+/** Validate the entire source set before Vite writes any output. An optional
+ * package can be absent, but its source and id stay reserved.
+ * @param {string} [root]
+ * @param {typeof builtins} [catalog]
+ */
+export function builtinSources(root = "plugins", catalog = builtins) {
+  const expected = new Map(catalog.map(({ source, id }) => [source, id]));
+  if (expected.size !== catalog.length || new Set(expected.values()).size !== catalog.length) {
+    throw new Error("Duplicate source or id in the built-in plugin catalog");
+  }
+  /** @type {Map<string, string>} */
+  const sources = new Map();
+  for (const dir of findPluginDirs(root)) {
+    const { id } = validateManifest(dir);
+    if (expected.get(basename(dir)) !== id) {
+      throw new Error(`${dir}: unexpected built-in plugin ${id}`);
+    }
+    sources.set(id, dir);
+  }
+  for (const { id, required } of catalog) {
+    if (required && !sources.has(id)) throw new Error(`Missing required built-in plugin ${id}`);
+  }
+  return sources;
+}
+
 /**
- * @param {string} pluginDir
+ * @param {{dir: string, id: string, entry: string}} plugin
  * @param {string} distRoot
  * @returns {Promise<BuiltPlugin>}
  */
-async function buildOne(pluginDir, distRoot) {
-  const manifest = validateManifest(pluginDir);
-  const entry = findEntry(pluginDir);
-  const outDir = resolve(join(distRoot, "plugins", manifest.id));
+async function buildOne({ dir: pluginDir, id, entry }, distRoot) {
+  const outDir = resolve(join(distRoot, "plugins", id));
 
   // Vite only defaults process.env.NODE_ENV to "production" for a build when
   // it isn't ALREADY set — and it usually already is, e.g. to "test" when
@@ -155,8 +179,8 @@ async function buildOne(pluginDir, distRoot) {
   // ground truth (not a manifest claim), so the flag can never point the
   // loader at a file that isn't there.
   const css = existsSync(join(outDir, "index.css"));
-  console.log(`  built ${manifest.id}  (${pluginDir} -> ${join(distRoot, "plugins", manifest.id)})`);
-  return { id: manifest.id, css };
+  console.log(`  built ${id}  (${pluginDir} -> ${outDir})`);
+  return { id, css };
 }
 
 /**
@@ -221,19 +245,14 @@ function writeIndex(distRoot, built) {
  */
 export async function run(argv = process.argv.slice(2), env = process.env) {
   const distRoot = resolveDistRoot(argv, env);
-  const pluginDirs = findPluginDirs();
+  const sources = Array.from(builtinSources(), ([id, dir]) => ({ id, dir, entry: findEntry(dir) }));
+  if (argv.includes("--check")) return sources.map(({ id }) => id);
 
-  if (pluginDirs.length === 0) {
-    console.log("No plugins found under plugins/; nothing to build.");
-    writeIndex(distRoot, []);
-    return [];
-  }
-
-  console.log(`Building ${pluginDirs.length} plugin(s)...`);
+  console.log(`Building ${sources.length} plugin(s)...`);
   /** @type {BuiltPlugin[]} */
   const built = [];
-  for (const dir of pluginDirs) {
-    built.push(await buildOne(dir, distRoot));
+  for (const source of sources) {
+    built.push(await buildOne(source, distRoot));
   }
 
   const indexPath = writeIndex(distRoot, built);
