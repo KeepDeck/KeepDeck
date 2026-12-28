@@ -3,15 +3,19 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useHighlights } from "./useHighlight";
-import { tokenizeLines } from "./highlighter";
 import { MAX_HIGHLIGHT_LINE_CHARS } from "./limits";
 import type { LineTokens } from "./tokens";
 
 /** One run per line, colored by the text — enough to tell documents apart. */
-vi.mock("./highlighter", () => ({
-  tokenizeLines: vi.fn(async (text: string, lang: string) =>
+const tokenizeLines = vi.fn(
+  async (text: string, lang: string): Promise<LineTokens[] | null> =>
     lang === "none" ? null : text.split("\n").map((line) => [{ text: line, color: `#${line}` }]),
-  ),
+);
+vi.mock("./highlighter", () => ({
+  scheduleHighlight: (text: string, lang: string) => ({
+    result: tokenizeLines(text, lang),
+    cancelQueued: () => false,
+  }),
 }));
 
 describe("useHighlights", () => {
@@ -31,7 +35,7 @@ describe("useHighlights", () => {
 
   beforeEach(() => {
     seen = [];
-    vi.mocked(tokenizeLines).mockClear();
+    tokenizeLines.mockClear();
     root = createRoot(document.createElement("div"));
   });
   afterEach(() => {
@@ -65,11 +69,11 @@ describe("useHighlights", () => {
 
   it("keeps a pending side across replacements and retries a missing result", async () => {
     let finish: (lines: LineTokens[]) => void = () => {};
-    vi.mocked(tokenizeLines).mockImplementationOnce(
+    tokenizeLines.mockImplementationOnce(
       () => new Promise((resolve) => (finish = resolve)),
     );
     await render(["a", "b"]);
-    vi.mocked(tokenizeLines).mockResolvedValueOnce(null);
+    tokenizeLines.mockResolvedValueOnce(null);
     await render(["a", "c"]);
     await act(async () => finish([[{ text: "a" }]]));
     expect(last()).toBeNull();
@@ -98,7 +102,7 @@ describe("useHighlights", () => {
   it("never shows the previous texts' colors for new ones", async () => {
     await render(["a"]);
     let resolve: (lines: LineTokens[]) => void = () => {};
-    vi.mocked(tokenizeLines).mockImplementationOnce(
+    tokenizeLines.mockImplementationOnce(
       () => new Promise((done) => (resolve = done)),
     );
     await render(["b"]);

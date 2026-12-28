@@ -162,6 +162,10 @@ describe("the highlight client", () => {
     old.release();
     left.release();
     await Promise.resolve();
+    const reopened = acquireHighlight("old", "rust");
+    expect(reopened.result).not.toBe(old.result);
+    reopened.release();
+    await Promise.resolve();
     const worker = only();
     worker.reply({ id: 0, lines: null });
     expect(worker.posted).toEqual([

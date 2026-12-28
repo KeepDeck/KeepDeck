@@ -31,8 +31,6 @@ interface Pending {
   request: HighlightRequest;
   resolve: (lines: LineTokens[] | null) => void;
   reject: (cause: Error) => void;
-  signal?: AbortSignal;
-  cancel: () => void;
 }
 
 let worker: Worker | null = null;
@@ -49,7 +47,6 @@ function dispatch(target: Worker): void {
   const job = queue.values().next().value;
   if (!job) return;
   queue.delete(job);
-  job.signal?.removeEventListener("abort", job.cancel);
   const deadline = setTimeout(
     () => fail(target, `no answer in ${REPLY_DEADLINE_MS / 1000}s`),
     REPLY_DEADLINE_MS,
@@ -74,10 +71,7 @@ function fail(failed: Worker, reason: string): void {
     active.job.reject(error);
     active = null;
   }
-  for (const job of visible) {
-    job.signal?.removeEventListener("abort", job.cancel);
-    job.reject(error);
-  }
+  for (const job of visible) job.reject(error);
   visible.clear();
   for (const job of warming) job.reject(error);
   warming.clear();
@@ -115,19 +109,31 @@ function getWorker(): Worker | null {
   return spawned;
 }
 
-function enqueue(request: HighlightRequest, signal?: AbortSignal): Promise<LineTokens[] | null> {
+function enqueue(request: HighlightRequest) {
   const target = getWorker();
-  if (!target || signal?.aborted) return Promise.resolve(null);
   const queue = request.kind === "tokenize" ? visible : warming;
-  return new Promise((resolve, reject) => {
-    const cancel = () => {
-      if (queue.delete(job)) resolve(null);
-    };
-    const job = { request, resolve, reject, signal, cancel };
-    signal?.addEventListener("abort", cancel, { once: true });
+  let cancelQueued = () => false;
+  const result = new Promise<LineTokens[] | null>((resolve, reject) => {
+    if (!target) {
+      resolve(null);
+      return;
+    }
+    const job = { request, resolve, reject };
     queue.add(job);
+    cancelQueued = () => {
+      if (!queue.delete(job)) return false;
+      resolve(null);
+      return true;
+    };
     dispatch(target);
   });
+  return { result, cancelQueued };
+}
+
+/** A successful cancellation invalidates the cache entry synchronously.
+ * Running and completed jobs have already left the queue. */
+export function scheduleHighlight(text: string, lang: string) {
+  return enqueue({ kind: "tokenize", id: nextId++, text, lang });
 }
 
 /**
@@ -137,19 +143,15 @@ function enqueue(request: HighlightRequest, signal?: AbortSignal): Promise<LineT
  * what a Markdown fence names. Return null for an unavailable language or
  * worker, or when aborted before dispatch. Running work can still complete.
  */
-export function tokenizeLines(
-  text: string,
-  lang: string,
-  signal?: AbortSignal,
-): Promise<LineTokens[] | null> {
-  return enqueue({ kind: "tokenize", id: nextId++, text, lang }, signal);
+export function tokenizeLines(text: string, lang: string): Promise<LineTokens[] | null> {
+  return scheduleHighlight(text, lang).result;
 }
 
 /** A foreground request waits for at most one running warm-up. */
 export function warmLanguage(lang: string | null): void {
   if (active?.job.request.kind === "warm" && active.job.request.lang === lang) return;
   for (const job of warming) if (job.request.lang === lang) return;
-  enqueue({ kind: "warm", id: nextId++, lang }).catch((cause: unknown) => {
+  enqueue({ kind: "warm", id: nextId++, lang }).result.catch((cause: unknown) => {
     console.warn(`code-kit: warming ${lang ?? "the highlighter"} failed:`, cause);
   });
 }

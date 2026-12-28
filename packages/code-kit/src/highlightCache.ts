@@ -1,4 +1,4 @@
-import { tokenizeLines } from "./highlighter";
+import { scheduleHighlight } from "./highlighter";
 import type { LineTokens } from "./tokens";
 
 // The engine, grammars and theme are fixed for the lifetime of this bundle.
@@ -8,7 +8,7 @@ interface Entry {
   lang: string;
   result: Promise<LineTokens[] | null>;
   readers: number;
-  controller: AbortController;
+  cancelQueued: () => boolean;
 }
 
 const languages = new Map<string, Map<string, Entry>>();
@@ -37,10 +37,8 @@ function release(entry: Entry): void {
   readers--;
   entry.readers--;
   if (entry.readers === 0 && languages.get(entry.lang)?.get(entry.text) === entry) {
-    // Already dispatched work can finish. Only queued jobs listen for abort.
-    entry.controller.abort();
     const units = weight(entry);
-    if (units > MAX_IDLE_UNITS) forget(entry);
+    if (entry.cancelQueued() || units > MAX_IDLE_UNITS) forget(entry);
     else {
       idle.add(entry);
       idleUnits += units;
@@ -62,9 +60,7 @@ export function acquireHighlight(text: string, lang: string) {
   }
   let entry = versions.get(text);
   if (!entry) {
-    const controller = new AbortController();
-    const result = tokenizeLines(text, lang, controller.signal);
-    entry = { text, lang, result, readers: 0, controller };
+    entry = { text, lang, readers: 0, ...scheduleHighlight(text, lang) };
     versions.set(text, entry);
     const created = entry;
     created.result.then(
