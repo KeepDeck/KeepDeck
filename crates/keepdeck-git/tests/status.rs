@@ -488,6 +488,26 @@ fn ascii_status_only_discovers_layout_before_and_after_each_read() {
     if let Some(trace) = env::var_os(CHILD) {
         let repo = init_repo();
         let check = |dir: &Path, entries| {
+            // Probe the supported spelling independently of the traced
+            // command. An option typo also returns usage on current Git.
+            let probe = Command::new(env::var_os("REAL_GIT").unwrap())
+                .current_dir(dir)
+                .args([
+                    "-c",
+                    "submodule.recurse=false",
+                    "ls-files",
+                    "--format=%(objectmode)",
+                    "-z",
+                    "--",
+                    ".",
+                ])
+                .output()
+                .unwrap();
+            let fallback = match probe.status.code() {
+                Some(0) => 0,
+                Some(129) => 1,
+                other => panic!("ls-files probe {other:?} {:?}", probe.stderr),
+            };
             fs::write(&trace, "").unwrap();
             let result = status::status(dir).unwrap();
             assert_eq!(result.entries.len(), entries);
@@ -495,9 +515,8 @@ fn ascii_status_only_discovers_layout_before_and_after_each_read() {
             let count = |arg: &str| calls.lines().filter(|line| *line == arg).count();
             assert_eq!(count("--show-toplevel"), 2, "{calls}");
             assert_eq!(count("--show-prefix"), 0, "{calls}");
-            // Only a usage error permits an extra ls-files --stage on older Git.
-            let fallback = count("exit 129");
-            assert!(fallback <= 1, "{calls}");
+            assert_eq!(count("--format=%(objectmode)"), 1, "{calls}");
+            assert_eq!(count("exit 129"), fallback, "{calls}");
             assert_eq!(count("--stage"), fallback, "{calls}");
             assert_eq!(count("ls-files"), 1 + fallback, "{calls}");
             // Two layout probes, filter configuration, porcelain and file modes.
