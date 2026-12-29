@@ -281,6 +281,34 @@ it("keeps the staged draft across a failed check and a retry without probing on 
   expect(field.value).toBe("Update notes");
 });
 
+it("switches private draft pages without composing against a hidden review", async () => {
+  const { host, click, git } = await mount();
+  const review = vi.mocked(git.review);
+  const scope = { snapshot: "s", recipients: [], ok: true as const };
+  const draft = (id: string) => ({
+    message: { reviewUid: id, messageId: id }, threadId: id, round: 1, version: 1, anchor: null, body: id,
+  });
+  const recent = { ...scope, result: { kind: "drafts" as const, before: 4, items: [draft("recent")] } };
+  review.mockResolvedValueOnce(recent)
+    .mockResolvedValueOnce({ ...scope, result: { kind: "reviews", items: [], before: null } })
+    .mockResolvedValueOnce({ ...scope, result: { kind: "drafts", before: null, items: [draft("earlier")] } })
+    .mockResolvedValueOnce(recent);
+  await click("Unstaged, Modified, notes");
+  await click("Code review");
+  const field = host.querySelector<HTMLSelectElement>('select[aria-label="Review"]')!;
+  act(() => {
+    field.value = "recent";
+    field.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(host.querySelector(".kdg-publish")?.textContent).toContain("recent");
+  await click("Older drafts");
+  expect(field.value).toBe("");
+  expect([...field.options].map(option => option.value)).toEqual(["", "earlier"]);
+  expect(host.querySelector(".kdg-publish")).toBeNull();
+  await click("Newer drafts");
+  expect([...field.options].map(option => option.value)).toEqual(["", "recent"]);
+});
+
 it("checks a past publication in place and keeps retry available if the first request fails", async () => {
   const { host, click, git } = await mount();
   const review = vi.mocked(git.review);
@@ -290,7 +318,7 @@ it("checks a past publication in place and keeps retry available if the first re
     message: { reviewUid: "uid", messageId: "m" }, body: "Check this", threadId: "thread",
     round: 1, version: 1, anchor: null,
   };
-  review.mockResolvedValueOnce({ ...scope, result: { kind: "drafts", items: [] } })
+  review.mockResolvedValueOnce({ ...scope, result: { kind: "drafts", before: null, items: [] } })
     .mockResolvedValueOnce({ ...scope, result: { kind: "reviews", items: [summary], before: null } })
     .mockResolvedValueOnce({ ...scope, result: {
       kind: "review", review: summary, assignment: null, next: null,
@@ -326,7 +354,7 @@ it("keeps revocation available when the assigned agent is no longer in the check
   const scope = { snapshot: "s", recipients: [], ok: true as const };
   const current = { reviewUid: "uid", number: 2 };
   const summary = { current, number: 7, snapshot: "s" };
-  review.mockResolvedValueOnce({ ...scope, result: { kind: "drafts", items: [] } })
+  review.mockResolvedValueOnce({ ...scope, result: { kind: "drafts", before: null, items: [] } })
     .mockResolvedValueOnce({ ...scope, result: { kind: "reviews", items: [summary], before: null } })
     .mockResolvedValueOnce({ ...scope, result: {
       kind: "review", review: summary, assignment: { assignmentUuid: "previous", epoch: "old" },
@@ -357,7 +385,7 @@ it("distinguishes equally named implementers across assignment, title change, re
   const summary = { current, snapshot: "s", number: 3 };
   const scope = { ok: true as const, snapshot: "s",
     recipients: panes.map(({ id }, index) => ({ pane: id, assignmentUuid: "agent-" + index })) };
-  review.mockResolvedValueOnce({ ...scope, result: { kind: "drafts", items: [] } })
+  review.mockResolvedValueOnce({ ...scope, result: { kind: "drafts", before: null, items: [] } })
     .mockResolvedValueOnce({ ...scope, result: { kind: "reviews", items: [summary], before: null } })
     .mockResolvedValueOnce({ ...scope, result: {
       kind: "review", review: summary, assignment: null, items: { kind: "threads", rows: [] }, next: null,
@@ -398,7 +426,7 @@ it("keeps only the unsent text when the diff refreshes, moves to staged or hides
   const review = vi.mocked(git.review);
   review.mockImplementation(async (file, _, action) => ({
     ok: true as const, snapshot: file.version, recipients: [],
-    result: action.kind === "list" ? { kind: "drafts" as const, items: [] }
+    result: action.kind === "list" ? { kind: "drafts" as const, before: null, items: [] }
       : { kind: "reviews" as const, items: [], before: null },
   }));
   await click("Unstaged, Modified, notes");
@@ -438,7 +466,7 @@ it("comments on either split side without staging lines or moving the diff", asy
   const { host, click, button, git, pairs, changeIndex } = await mount();
   const review = vi.mocked(git.review);
   const scope = { snapshot: "s", recipients: [], ok: true } as const;
-  review.mockResolvedValueOnce({ ...scope, recipients: [], result: { kind: "drafts", items: [] } })
+  review.mockResolvedValueOnce({ ...scope, recipients: [], result: { kind: "drafts", before: null, items: [] } })
     .mockResolvedValueOnce({ ...scope, recipients: [], result: { kind: "reviews", items: [], before: null } })
     .mockResolvedValueOnce({ ...scope, recipients: [], result: { kind: "draft", draft: {
       message: { reviewUid: "uid", messageId: "draft" }, body: "Check this", threadId: "thread",

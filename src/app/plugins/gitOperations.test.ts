@@ -1262,7 +1262,7 @@ describe("Git commit changes and file versions", () => {
       { kind: "commit", range, index: 0, graph: "refs" }, null, { kind: "list" });
     ipc.changes.mockResolvedValueOnce(changePage("first", "list", 0));
     await changes();
-    waiting.resolve({ ok: true, snapshot: "s", result: { kind: "drafts", items: [] }, recipients: [] });
+    waiting.resolve({ ok: true, snapshot: "s", result: { kind: "drafts", before: null, items: [] }, recipients: [] });
     expect(await pending).toEqual(denied);
     expect(await service.review(pair.value, null, { kind: "list" })).toEqual(denied);
     expect(ipc.review).toHaveBeenCalledTimes(1);

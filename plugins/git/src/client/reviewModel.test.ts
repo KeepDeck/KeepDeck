@@ -24,9 +24,41 @@ function reply(result: GitReviewResult) {
 }
 const history = reply({ kind: "review", review: summary, assignment: null, items: { kind: "threads", rows: [root] }, next: null });
 
+it("bounds a full page after saving and never carries an invisible selection to publication", async () => {
+  const page = Array.from({ length: 16 }, (_, i) => ({
+    ...draft, message: { ...draft.message, messageId: String(i) },
+  }));
+  const review = vi.fn<GitOperations["review"]>()
+    .mockResolvedValueOnce(reply({ kind: "drafts", items: page, before: null }))
+    .mockResolvedValueOnce(reply({ kind: "reviews", items: [], before: null }))
+    .mockResolvedValueOnce(reply({ kind: "draft", draft }))
+    .mockResolvedValueOnce(reply({ kind: "drafts", items: [draft, ...page.slice(0, 15)], before: 2 }))
+    .mockResolvedValueOnce(reply({ kind: "drafts", items: [page[15]], before: null }))
+    .mockResolvedValueOnce({ ok: false, error: "denied" });
+  const model = createReview({ review }, file);
+  await model.refresh();
+  model.select(current, false);
+  model.toggleDraft("15");
+  model.toggleDraft("1");
+  model.pick("after", 0, false);
+  model.body("Text");
+  await model.save();
+  expect(model.getSnapshot().drafts).toHaveLength(16);
+  expect(model.getSnapshot().selected).toEqual(["draft", "1"]);
+  await model.turnDraftPage("older");
+  expect(review.mock.calls.at(-1)?.slice(1)).toEqual(["s", { kind: "list", before: 2 }]);
+  expect(model.getSnapshot().drafts).toEqual([page[15]]);
+  expect(model.getSnapshot().selected).toEqual([]);
+  await model.publish();
+  expect(review).toHaveBeenCalledTimes(5);
+  await model.turnDraftPage("newer");
+  expect(model.getSnapshot()).toMatchObject({ drafts: [], failure: "denied", draftCursors: [] });
+  expect(model.getSnapshot().snapshot).toBeUndefined();
+});
+
 it("grants explicitly on a published review and reloads the assignment after a lost revocation receipt", async () => {
   const review = vi.fn<GitOperations["review"]>()
-    .mockResolvedValueOnce(reply({ kind: "drafts", items: [] }))
+    .mockResolvedValueOnce(reply({ kind: "drafts", before: null, items: [] }))
     .mockResolvedValueOnce(reply({ kind: "reviews", items: [summary], before: null }))
     .mockResolvedValueOnce(history)
     .mockResolvedValueOnce(reply({ kind: "assignment", assignment: { assignmentUuid: "seat", epoch: "first" } }))
@@ -58,7 +90,7 @@ it("grants explicitly on a published review and reloads the assignment after a l
 
 it("publishes only checked revisions and keeps the same key across an uncertain delivery", async () => {
   const review = vi.fn<GitOperations["review"]>()
-    .mockResolvedValueOnce(reply({ kind: "drafts", items: [
+    .mockResolvedValueOnce(reply({ kind: "drafts", before: null, items: [
       draft, { ...draft, message: { reviewUid: "uid", messageId: "private" } },
     ] }))
     .mockResolvedValueOnce(reply({ kind: "reviews", items: [], before: null }))
@@ -90,7 +122,7 @@ it("publishes only checked revisions and keeps the same key across an uncertain 
 
 it("keeps a reply on the published thread and separates changed lines from its original quote", async () => {
   const review = vi.fn<GitOperations["review"]>()
-    .mockResolvedValueOnce(reply({ kind: "drafts", items: [] }))
+    .mockResolvedValueOnce(reply({ kind: "drafts", before: null, items: [] }))
     .mockResolvedValueOnce(reply({ kind: "reviews", items: [summary], before: null }))
     .mockResolvedValueOnce(history)
     .mockResolvedValueOnce(reply({ kind: "review", review: summary, assignment: null, items: { kind: "replies", rows: [] }, next: null }))
@@ -113,7 +145,7 @@ it("keeps a reply on the published thread and separates changed lines from its o
 
 it("drops a removed Notify recipient on refresh without selecting its replacement", async () => {
   const seat = [{ pane: "p", assignmentUuid: "replacement" }];
-  const drafts = reply({ kind: "drafts", items: [draft] });
+  const drafts = reply({ kind: "drafts", before: null, items: [draft] });
   const reviews = reply({ kind: "reviews", items: [], before: null });
   const review = vi.fn<GitOperations["review"]>()
     .mockResolvedValueOnce(drafts).mockResolvedValueOnce(reviews)
@@ -140,7 +172,7 @@ it("drops a removed Notify recipient on refresh without selecting its replacemen
 it("keeps an earlier selection in the picker and refreshes the exact round a new comment will target", async () => {
   const first = reply({ kind: "reviews", items: [{ ...summary, number: 98,
     current: { ...current, reviewUid: "newer" } }], before: 98 });
-  const drafts = reply({ kind: "drafts", items: [] });
+  const drafts = reply({ kind: "drafts", before: null, items: [] });
   const review = vi.fn<GitOperations["review"]>()
     .mockResolvedValueOnce(drafts).mockResolvedValueOnce(first)
     .mockResolvedValueOnce(reply({ kind: "reviews", items: [summary], before: null }))
@@ -189,7 +221,7 @@ it("bounds unsent text without evicting earlier input or reusing its review or c
 it("retires only the saved input when a save completes after a comparison was replaced", async () => {
   const inputs: ReviewInputs = new Map();
   const review = vi.fn<GitOperations["review"]>()
-    .mockResolvedValueOnce(reply({ kind: "drafts", items: [] }))
+    .mockResolvedValueOnce(reply({ kind: "drafts", before: null, items: [] }))
     .mockResolvedValueOnce(reply({ kind: "reviews", items: [], before: null }))
     .mockResolvedValueOnce(reply({ kind: "draft", draft }));
   const old = createReview({ review }, file, inputs);
@@ -205,13 +237,13 @@ it("retires only the saved input when a save completes after a comparison was re
 
 it("retries a failed receipt check with the same publication, including on Refresh, without republishing", async () => {
   const review = vi.fn<GitOperations["review"]>()
-    .mockResolvedValueOnce(reply({ kind: "drafts", items: [draft] }))
+    .mockResolvedValueOnce(reply({ kind: "drafts", before: null, items: [draft] }))
     .mockResolvedValueOnce(reply({ kind: "reviews", items: [], before: null }))
     .mockResolvedValueOnce(reply({ kind: "publication", publication: { id: "batch", reviewUid: "uid", number: 78, round: 2 } }))
     .mockResolvedValueOnce(history)
     .mockRejectedValueOnce(new Error("network"))
     .mockResolvedValueOnce(reply({ kind: "deliveries", items: [{ recipient: { kind: "user" }, status: "pending" }] }))
-    .mockResolvedValueOnce(reply({ kind: "drafts", items: [] }))
+    .mockResolvedValueOnce(reply({ kind: "drafts", before: null, items: [] }))
     .mockResolvedValueOnce(reply({ kind: "reviews", items: [summary], before: null }))
     .mockResolvedValueOnce(history)
     .mockResolvedValueOnce(reply({ kind: "deliveries", items: [{ recipient: { kind: "user" }, status: "delivered" }] }));

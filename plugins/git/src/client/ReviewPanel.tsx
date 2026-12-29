@@ -177,6 +177,15 @@ export function ReviewPanel({ model, panes, copy, close }: PanelProps) {
       <div className="kdg-review-body" aria-busy={loading}>
         {state.failure && <div role="alert">{errors[state.failure]}</div>}
         {loading && <span role="status">Updating review…</span>}
+        {!thread && (state.olderDrafts || state.draftCursors.length > 0) && (
+          <div className="kdg-review-row">
+            Private drafts · Page {state.draftCursors.length + 1}
+            <Button size="sm" disabled={locked || !!edit || !state.draftCursors.length}
+              onClick={() => void model.turnDraftPage("newer")}>Newer drafts</Button>
+            <Button size="sm" disabled={locked || !!edit || !state.olderDrafts}
+              onClick={() => void model.turnDraftPage("older")}>Older drafts</Button>
+          </div>
+        )}
         {state.notice === "saved" && <span role="status">Draft saved · Only visible to you</span>}
         {state.notice === "published" && <span role="status">Published in KeepDeck</span>}
         {summary && !thread && state.assignment !== undefined &&

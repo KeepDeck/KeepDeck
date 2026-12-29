@@ -60,7 +60,7 @@ export type ReviewReceipt = {
 };
 
 export type GitReviewAction =
-  | { kind: "list" }
+  | { kind: "list"; before?: number }
   | { kind: "reviews"; before?: number }
   | { kind: "review"; reviewUid: string; page: ReviewPage }
   | { kind: "create"; key: string; review?: ReviewRound; side: ReviewAnchor["side"]; first: number; end: number; body: string }
@@ -73,7 +73,7 @@ export type GitReviewAction =
   | { kind: "deliveries"; publicationId: string };
 
 export type GitReviewResult =
-  | { kind: "drafts"; items: ReviewDraft[] }
+  | { kind: "drafts"; items: ReviewDraft[]; before: number | null }
   | { kind: "draft"; draft: ReviewDraft }
   | { kind: "reviews"; items: ReviewSummary[]; before: number | null }
   | { kind: "assignment"; assignment: ReviewAssignment }

@@ -18,6 +18,8 @@ type State = {
   snapshot?: string;
   seats: ReviewRecipient[];
   drafts: ReviewDraft[];
+  draftCursors: number[];
+  olderDrafts?: number | null;
   catalog: ReviewSummary[];
   before?: number | null;
   current?: ReviewRound;
@@ -43,7 +45,7 @@ type State = {
 const emptyThread = { thread: undefined, replies: [], decisions: [] };
 const emptyReview = { ...emptyThread, assignment: undefined, threads: [], next: {}, selected: [], recipients: [], edit: undefined };
 const initial: State = {
-  ...emptyReview, open: false, seats: [], drafts: [], catalog: [], body: "", recovered: [],
+  ...emptyReview, open: false, seats: [], drafts: [], draftCursors: [], catalog: [], body: "", recovered: [],
 };
 
 export function currentSummary(state: State) {
@@ -80,8 +82,8 @@ export function createReview(git: Pick<GitOperations, "review">, file: GitCompar
   }
   let previous: { input: string; key: string } | undefined;
 
-  function set(patch: Partial<State>) {
-    state = { ...state, ...patch };
+  function set(patch: Partial<State>, base = state) {
+    state = { ...base, ...patch };
     for (const listener of listeners) listener();
   }
 
@@ -165,11 +167,32 @@ export function createReview(git: Pick<GitOperations, "review">, file: GitCompar
     set(patch);
   }
 
-  async function list(id: number) {
-    const result = await request(id, { kind: "list" });
-    if (result?.kind !== "drafts") return false;
-    set({ drafts: result.items, selected: [] });
+  async function list(id: number, draftCursors: number[] = []) {
+    const before = draftCursors.at(-1);
+    const result = await request(id, { kind: "list", before });
+    if (result?.kind !== "drafts") {
+      // A revoked selection cannot keep showing the previous private page.
+      if (id === attempt && (state.failure === "denied" || state.failure === "conflict")) {
+        set({ open: state.open, loading: true, failure: state.failure, recovered: [...inputs.values()] }, initial);
+      }
+      return false;
+    }
+    set({ drafts: result.items, draftCursors, olderDrafts: result.before, selected: [] });
     return true;
+  }
+
+  function turnDraftPage(direction: "newer" | "older") {
+    const { olderDrafts, draftCursors, body, thread, edit } = state;
+    if (body.trim() || thread || edit) return;
+    if (direction === "older" ? !olderDrafts : !draftCursors.length) return;
+    const cursors = direction === "older" && olderDrafts
+      ? [...draftCursors, olderDrafts] : draftCursors.slice(0, -1);
+    return run(async id => {
+      if (!await list(id, cursors)) return;
+      if (state.current && !currentSummary(state) && !reviewDrafts(state).length) {
+        set({ ...emptyReview, current: undefined, delivery: undefined, receipts: undefined });
+      }
+    });
   }
 
   async function catalog(id: number, before?: number) {
@@ -252,13 +275,22 @@ export function createReview(git: Pick<GitOperations, "review">, file: GitCompar
       const result = await request(id, { ...change, key: key(change) });
       if (result?.kind !== "draft") return;
       const { draft } = result;
+      const messageId = draft.message.messageId;
+      const selected = new Set([...state.selected, messageId]);
+      const drafts = [draft, ...state.drafts.filter(d => d.message.messageId !== messageId)];
+      // Local saves may fill a page before the first navigation. Get a fresh
+      // server cursor instead of dropping a draft from the middle of the list.
+      const reload = !edit && (state.draftCursors.length > 0 || drafts.length > 16);
       forgetInput();
       set({
         inputLimit: undefined, current: { reviewUid: draft.message.reviewUid, number: draft.round },
         body: "", span: undefined, edit: undefined, notice: "saved",
-        drafts: [draft, ...state.drafts.filter(d => d.message.messageId !== draft.message.messageId)],
-        selected: [...new Set([...state.selected, draft.message.messageId])],
+        drafts: reload ? [draft] : drafts,
+        selected: reload ? [messageId] : [...selected],
       });
+      if (reload && await list(id)) {
+        set({ selected: reviewDrafts(state).map(d => d.message.messageId).filter(key => selected.has(key)) });
+      }
     });
   }
 
@@ -324,7 +356,7 @@ export function createReview(git: Pick<GitOperations, "review">, file: GitCompar
   return {
     subscribe(fn: () => void) { listeners.add(fn); return () => { listeners.delete(fn); }; },
     getSnapshot: () => state,
-    pick, show, save, openThread, select, publish, assign, submit, refresh, currentExcerpt,
+    pick, show, save, openThread, select, publish, assign, submit, refresh, currentExcerpt, turnDraftPage,
     close() { set({ open: false }); },
     body,
     discardRecovered(id: string) {
