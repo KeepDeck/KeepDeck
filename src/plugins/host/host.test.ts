@@ -357,6 +357,40 @@ describe("PluginHost", () => {
     expect(statusOf(host, "p")).toBeUndefined();
   });
 
+  it("cancels preview reads and refuses both late pixels and a retained document on disable", async () => {
+    const { deps } = fakeDeps();
+    const host = new PluginHost(deps, createContributionRegistries());
+    const render = vi.fn<import("@keepdeck/plugin-api").FsPreview["render"]>();
+    const open = vi.fn(async () => ({
+      file: { path: "/p", text: null, isBinary: true, readBytes: 4, size: 4, truncated: false },
+      kind: "image" as const, render,
+    }));
+    const services = deps.services(manifest("p"), "builtin");
+    services.fs.preview = open;
+    let fs!: PluginServices["fs"];
+    host.install({
+      manifest: manifest("p", { capabilities: [{ kind: "fs", scope: "workspace" }] }),
+      load: async () => ({ activate(ctx) { fs = ctx.services.fs; } }),
+    }, "builtin");
+    await host.activate("p");
+    const document = await fs.preview?.("/p");
+    if (!document) throw new Error("Missing file preview");
+    let finish!: () => void;
+    render.mockImplementation(() => new Promise(resolve => {
+      finish = () => resolve({ kind: "image", width: 1, height: 1, src: "late" });
+    }));
+    const result = document.render("image");
+    const disabling = host.setEnabled("p", false);
+    expect(render.mock.calls[0][1]?.aborted).toBe(true);
+    finish();
+    await expect(result).rejects.toBe("cancelled");
+    await expect(document.render("image")).rejects.toBe("cancelled");
+    await expect(fs.preview?.("/p")).rejects.toBe("cancelled");
+    expect(render).toHaveBeenCalledOnce();
+    expect(open).toHaveBeenCalledOnce();
+    await disabling;
+  });
+
   it("revokes views before disable waits for deactivate and rejects late registrations", async () => {
     const { deps } = fakeDeps();
     const registries = createContributionRegistries();

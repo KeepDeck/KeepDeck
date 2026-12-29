@@ -89,10 +89,13 @@ export function buildPluginContext(
 
   // Revoke authority and stop accepting views before async deactivate.
   // An old context can finish after a replacement has claimed the same id.
+  const previews = new Set<AbortController>();
   let revoked = false;
   function revokeContext(): void {
     if (revoked) return;
     revoked = true;
+    for (const controller of previews) controller.abort();
+    previews.clear();
     git?.revoke();
     registries.views.removeAllFor(pluginId);
   }
@@ -120,22 +123,39 @@ export function buildPluginContext(
     return { ...services, sessions: { spawn: (opts, onEvent) => sessions.spawn(opts, onEvent) } };
   }
 
-  /**
-   * `ctx.services` passes through as the gate built it, with one exception:
-   * the two `watch` calls hand back a Disposable that owns an OS watcher, and
-   * every other Disposable this context produces is tracked. A built-in that
-   * watches directly would otherwise keep its watcher — and the callback
-   * behind it — alive past `deactivate`, with nothing left holding the handle.
-   * (The external tier comes through here too — `hostDispatch` stores these
-   * TRACKED braces in its own watches map, so a realm's watches end up
-   * covered twice, idempotently: both routes funnel through the same
-   * `disposers.delete` gate, like every other external registration.)
-   */
-  function withTrackedWatches(services: PluginContext["services"]): PluginContext["services"] {
+  async function whileActive<T>(signal: AbortSignal | undefined, read: (active: AbortSignal) => Promise<T>): Promise<T> {
+    if (revoked || signal?.aborted) throw "cancelled";
+    const controller = new AbortController();
+    const cancel = () => controller.abort();
+    previews.add(controller);
+    signal?.addEventListener("abort", cancel, { once: true });
+    try {
+      const result = await read(controller.signal);
+      if (controller.signal.aborted) throw "cancelled";
+      return result;
+    } finally {
+      previews.delete(controller);
+      signal?.removeEventListener("abort", cancel);
+    }
+  }
+
+  // Abort work on either viewer cancellation or context revocation.
+  // Watch handles share the normal disposable lifetime.
+  function withTrackedResources(services: PluginContext["services"]): PluginContext["services"] {
+    const open = services.fs.preview;
+    const preview: typeof open = open && (async (path, signal) => {
+      const doc = await whileActive(signal, (active) => open(path, active));
+      return {
+        file: doc.file,
+        kind: doc.kind,
+        render: (mode, next) => whileActive(next, (active) => doc.render(mode, active)),
+      };
+    });
     return {
       ...services,
       fs: {
         ...services.fs,
+        ...(preview && { preview }),
         watch: (path, onChange) => trackWatch(services.fs.watch(path, onChange)),
       },
       git: {
@@ -340,7 +360,7 @@ export function buildPluginContext(
       onPaneSelected: (cb) => track(deps.events.onPaneSelected(cb)),
       onDeckChanged: (cb) => track(deps.events.onDeckChanged(cb)),
     },
-    services: withTrackedWatches(ofTier(deps.services(manifest, source))),
+    services: withTrackedResources(ofTier(deps.services(manifest, source))),
     host: deps.hostFacts,
     log,
     notify: deps.notifications(manifest, source),

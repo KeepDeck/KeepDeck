@@ -2,6 +2,7 @@ import type { WorkspaceRef } from "../domain/workspaceInstance";
 import { createPluginViews, type ViewRegistration } from "./pluginViews";
 import { historyStores } from "./historyStores";
 import { invoke } from "@tauri-apps/api/core";
+import { projectPreviewOpen, projectPreviewRender } from "../ipc/filePreview";
 import { execRunOnce } from "../ipc/exec";
 import { pluginRpcRequest, pluginRpcStop } from "../ipc/rpc";
 import { pluginsSqliteQuery } from "../ipc/history";
@@ -295,6 +296,17 @@ export function createPluginManager(
     return [...roots];
   }
 
+  // A registered team directory may outlive its last pane. The fs grant
+  // covers only folders in the deck projection, even while the native
+  // generation still exists. Rust checks components and descriptor ancestry.
+  async function previewRead<T>(path: string, read: () => Promise<T>): Promise<T> {
+    const allowed = () => fsRoots("workspace").some(root => path.startsWith(root.replace(/\/+$/, "") + "/"));
+    if (!allowed()) throw "denied";
+    const result = await read();
+    if (!allowed()) throw "denied";
+    return result;
+  }
+
   const watchProjectDir = makeWatchFanout(
     {
       label: "fs",
@@ -384,6 +396,13 @@ export function createPluginManager(
       copyDir: pluginsFsWriteCopyDir,
     },
     fs: {
+      async preview(path, signal) {
+        const { file, kind, version } = await previewRead(path, () => projectPreviewOpen(path, signal));
+        return {
+          file, kind,
+          render: (mode, next) => previewRead(path, () => projectPreviewRender(path, version, mode, next)),
+        };
+      },
       readImage: (documentPath, source) =>
         projectFsReadImage(documentPath, source, fsRoots("workspace")),
       readDir: (path, scope) =>

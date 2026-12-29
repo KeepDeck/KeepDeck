@@ -4,6 +4,7 @@ import { API_VERSION, MIN_COMPATIBLE_API_VERSION, type PluginContext, type Plugi
 import { connectPluginGuest } from "../../packages/plugin-guest/src/connect";
 import { createWorkspaceInstance } from "../domain/workspaceInstance";
 import { DEFAULT_SETTINGS } from "../domain/settings";
+import * as previewIpc from "../ipc/filePreview";
 import * as fsIpc from "../ipc/projectFs";
 import * as gitIpc from "../ipc/projectGit";
 import * as agents from "../ipc/agents";
@@ -285,6 +286,28 @@ it.each(["fs", "git"] as const)("rechecks live %s grants when the deck changes",
   await manager.bootstrapPlugins();
   const always = vi.fn();
   const scoped = vi.fn();
+  if (service === "fs") {
+    const preview = narrow.mock.calls[0][0].services.fs.preview;
+    if (!preview) throw new Error("Missing built-in preview");
+    const path = "/repo/image";
+    const read = vi.spyOn(previewIpc, "projectPreviewOpen").mockResolvedValue({
+      kind: "image", version: "original",
+      file: { path, text: null, truncated: false, size: 12, isBinary: true, readBytes: 12 },
+    });
+    const render = vi.spyOn(previewIpc, "projectPreviewRender").mockImplementation(async () => {
+      open = false;
+      return { kind: "image", width: 3, height: 1, src: "late" };
+    });
+    await expect(preview("/repo-neighbor/image")).rejects.toBe("denied");
+    expect(read).not.toHaveBeenCalled();
+    const document = await preview(path);
+    document.file.path = "/repo/other";
+    await expect(document.render("image")).rejects.toBe("denied");
+    expect(render).toHaveBeenCalledExactlyOnceWith(path, "original", "image", expect.any(AbortSignal));
+    await expect(document.render("image")).rejects.toBe("denied");
+    expect(render).toHaveBeenCalledOnce();
+    open = true;
+  }
   const limited = narrow.mock.calls[0][0].services[service];
   const owner = wide.mock.calls[0][0].services[service].watch("/repo", always);
   await owner.ready;

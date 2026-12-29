@@ -257,6 +257,18 @@ export interface PluginOpener {
   openPathWith(path: string, application: string): Promise<void>;
 }
 
+/** A render request always targets the exact document returned at open.
+ * Reopen after a change. The host checks the owning live directory again. */
+export interface FsPreview {
+  file: FsFile;
+  kind: "text" | "binary" | "image" | "pdf";
+  render(mode: FsPreviewResult["kind"], signal?: AbortSignal): Promise<FsPreviewResult>;
+}
+
+export type FsPreviewResult =
+  | { kind: "html"; html: string }
+  | { kind: "image"; src: string; width: number; height: number };
+
 /** Read-only access to the user's PROJECT files, gated by the `fs` capability —
  * its scope (`workspace` / `everywhere`) decides which folders are reachable,
  * enforced host-side by path containment the plugin cannot see or bypass.
@@ -277,6 +289,9 @@ export interface PluginFs {
    * in the same workspace directory or worktree. Returns a raster data URL
    * (PNG, JPEG, GIF, WebP), rejecting links and files above 8 MiB. */
   readImage?(documentPath: string, source: string): Promise<string>;
+  /** Built-ins declaring fs only. Restricted to live workspace directories,
+   * even with an everywhere grant. Abort on viewer close or replacement. */
+  preview?(path: string, signal?: AbortSignal): Promise<FsPreview>;
   /** Watch a directory for changes to its LISTING — a child added, removed, or
    * renamed, NOT a content edit. `onChange` fires (coalesced) when the entries
    * change; re-`readDir` to get the new listing. Passive OS notification, so
