@@ -821,7 +821,20 @@ mod tests {
     fn inherited_stderr_delivers_the_full_prefix_before_eof() {
         use std::io::Write;
 
+        // Helper's process-group cleanup is Unix-only. Reap the writer even
+        // if it blocks on stderr before ready or an assertion unwinds.
+        struct Writer(keepdeck_proc::Helper);
+        impl Drop for Writer {
+            fn drop(&mut self) {
+                if !matches!(self.0.try_wait(), Ok(Some(_))) {
+                    self.0.kill_tree();
+                    let _ = self.0.wait();
+                }
+            }
+        }
+
         const ROLE: &str = "KEEPDECK_TEST_STDERR_ROLE";
+        const READY: &str = "KEEPDECK_TEST_STDERR_READY";
         const TEST: &str = "cmd::tests::inherited_stderr_delivers_the_full_prefix_before_eof";
         let mut command = Command::new(std::env::current_exe().unwrap());
         command.args(["--exact", TEST, "--nocapture"]);
@@ -838,26 +851,34 @@ mod tests {
                 return;
             }
             Ok("holder") => {
-                // Inherit both pipes. The caller releases us only after finish.
-                fs::File::create_new("ready").unwrap();
-                std::io::stdin().read_exact(&mut [0]).unwrap();
+                // Retain stderr until finish. Bound this wait independently
+                // in case the writer is killed without its descendants.
+                let ready = PathBuf::from(std::env::var_os(READY).unwrap());
+                fs::File::create_new(&ready).unwrap();
+                let deadline = Instant::now() + GIT_TIMEOUT;
+                while ready.exists() {
+                    assert!(Instant::now() < deadline, "stderr holder stalled");
+                    std::thread::sleep(Duration::from_millis(10));
+                }
                 return;
             }
             _ => {}
         }
 
         let dir = tempfile::tempdir().unwrap();
-        command.current_dir(dir.path()).env(ROLE, "writer");
-        let (mut child, drain) = spawn(command, Stdio::piped()).unwrap();
-        let deadline = Instant::now() + GIT_TIMEOUT;
         let ready = dir.path().join("ready");
+        command.env(ROLE, "writer").env(READY, &ready);
+        let (child, drain) = spawn(command, Stdio::null()).unwrap();
+        let mut writer = Writer(child);
+        let child = &mut writer.0;
+        let deadline = Instant::now() + GIT_TIMEOUT;
         while !ready.exists() {
             assert!(child.try_wait().unwrap().is_none());
             assert!(Instant::now() < deadline, "stderr writer stalled");
             std::thread::sleep(Duration::from_millis(10));
         }
         let message = drain.finish();
-        child.stdin.take().unwrap().write_all(b"!").unwrap();
+        fs::remove_file(ready).unwrap();
         assert!(child.wait_until(deadline).unwrap().success());
         assert_eq!(message, format!("{} …", "x".repeat(STDERR_MAX_BYTES)));
     }
