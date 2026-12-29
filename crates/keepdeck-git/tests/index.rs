@@ -2,7 +2,8 @@
 mod support;
 
 use keepdeck_git::checkout::Checkout;
-use keepdeck_git::index::{prepare, Action::*, Error, MAX_PATHS};
+use keepdeck_git::index::{prepare, prepare_partial, Action::*, Error, Partial, MAX_PATHS};
+use keepdeck_git::status::Stage as Entry;
 use std::fs;
 use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::Path;
@@ -354,4 +355,102 @@ fn stage_empty_intent_only_when_it_becomes_a_real_entry() {
     let current = index(root);
     assert_eq!(pending.apply(&checkout), Err(Error::Changed));
     assert_eq!(index(root), current);
+}
+
+fn partial(root: &Path, working: Option<&[u8]>, result: &[u8]) -> Partial {
+    let entry = |rev| Entry {
+        mode: 0o100644,
+        oid: git(root, &["rev-parse", rev], b"").into(),
+    };
+    Partial {
+        head: entry("HEAD:file"),
+        index: entry(":file"),
+        working: working.map(<[u8]>::to_vec),
+        result: result.to_vec(),
+    }
+}
+
+#[test]
+fn partial_stage_and_unstage_keep_exact_crlf_eof_and_unselected_edits() {
+    let (dir, checkout) = committed();
+    let root = dir.path();
+    let file = root.join("file");
+    fs::write(&file, b"a\r\nb\r\nc").unwrap();
+    git(root, &["commit", "-qam", "text"], b"");
+    fs::write(&file, b"A\r\nB\r\nc").unwrap();
+    git(root, &["add", "file"], b"");
+    git(root, &["update-index", "--skip-worktree", "other"], b"");
+    let working = b"AA\r\nB\r\nCC";
+    fs::write(&file, working).unwrap();
+    let original = index(root);
+    let selected = b"A\r\nB\r\nCC";
+    let oid = git(root, &["hash-object", "--no-filters", "--stdin"], selected);
+    let stage = prepare_partial(
+        &checkout,
+        Stage,
+        b"file",
+        partial(root, Some(working), selected),
+    )
+    .unwrap();
+    assert_eq!(stage.changes()[0].after.as_ref().unwrap().oid.as_ref(), oid);
+    assert_eq!(index(root), original);
+    assert!(!root
+        .join(format!(".git/objects/{}/{}", &oid[..2], &oid[2..]))
+        .exists());
+    stage.apply(&checkout).unwrap();
+    assert_eq!(git(root, &["rev-parse", ":file"], b""), oid);
+    assert_eq!(fs::read(&file).unwrap(), working);
+
+    // Unstage works entirely between the stored sides, even if a clean
+    // conversion would be required for the working file.
+    fs::write(root.join(".git/info/attributes"), "file text eol=lf\n").unwrap();
+    let restored = b"A\r\nb\r\nCC";
+    let unstage =
+        prepare_partial(&checkout, Unstage, b"file", partial(root, None, restored)).unwrap();
+    unstage.apply(&checkout).unwrap();
+    assert_eq!(
+        git(root, &["rev-parse", ":file"], b""),
+        git(root, &["hash-object", "--no-filters", "--stdin"], restored)
+    );
+    assert_eq!(fs::read(&file).unwrap(), working);
+    assert_eq!(git(root, &["ls-files", "-v", "other"], b""), "S other");
+}
+
+#[test]
+fn partial_stage_refuses_stale_sides_and_conversion_of_either_byte_stream() {
+    let (dir, checkout) = committed();
+    let root = dir.path();
+    let file = root.join("file");
+    let old = index(root);
+    let stage = |edit| prepare_partial(&checkout, Stage, b"file", edit);
+    let edit = || partial(root, Some(b"new\r\n"), b"chosen");
+    let mut stale = edit();
+    stale.head.oid = "a".repeat(40).into();
+    assert_eq!(stage(stale).unwrap_err(), Error::Changed);
+    let mut stale = edit();
+    stale.index.oid = "b".repeat(40).into();
+    assert_eq!(stage(stale).unwrap_err(), Error::Changed);
+    assert_eq!(
+        stage(partial(root, Some(b"old\r\n"), b"chosen")).unwrap_err(),
+        Error::Changed
+    );
+    // This changes conversion without changing check-attr's output.
+    let pending = stage(edit()).unwrap();
+    git(root, &["config", "core.autocrlf", "true"], b"");
+    assert_eq!(pending.apply(&checkout), Err(Error::Unsupported));
+    git(root, &["config", "--unset", "core.autocrlf"], b"");
+    let pending = stage(edit()).unwrap();
+    fs::write(root.join(".git/info/attributes"), "file text eol=lf\n").unwrap();
+    assert_eq!(pending.apply(&checkout), Err(Error::Changed));
+    assert_eq!(stage(edit()).unwrap_err(), Error::Unsupported);
+    fs::write(&file, b"new\n").unwrap();
+    assert_eq!(
+        stage(partial(root, Some(b"new\n"), b"chosen\r\n")).unwrap_err(),
+        Error::Unsupported
+    );
+    let pending = stage(partial(root, Some(b"new\n"), b"chosen\n")).unwrap();
+    fs::write(&file, b"now\n").unwrap();
+    assert_eq!(pending.apply(&checkout), Err(Error::Changed));
+    assert_eq!(index(root), old);
+    assert_eq!(fs::read(file).unwrap(), b"now\n");
 }

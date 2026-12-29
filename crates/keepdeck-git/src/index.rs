@@ -1,10 +1,13 @@
 //! One exact set of index edits. Preview uses a private object store. Apply
 //! rebuilds the edits under Git's locks and publishes only the same result.
-//! No lock, subprocess or working-tree snapshot in memory while waiting.
+//! No lock or subprocess while waiting for confirmation.
 
 mod edit;
 mod inputs;
 mod lock;
+mod partial;
+
+pub use partial::Partial;
 
 use crate::{
     checkout::Checkout,
@@ -98,11 +101,37 @@ pub struct Candidate {
     action: Action,
     inputs: Inputs,
     changes: Vec<Change>,
+    partial: Option<Partial>,
 }
 
 /// Checkout-relative byte names in the caller's order. A staged rename
 /// needs both its old and new names for Unstage. Never infer extra paths.
 pub fn prepare(checkout: &Checkout, action: Action, paths: &[Vec<u8>]) -> Result<Candidate, Error> {
+    prepare_edit(checkout, action, paths, None)
+}
+
+/// One regular file. The caller derives the result from the accepted
+/// comparison. Neither a stale input nor a failed conversion may widen
+/// a partial edit to the entire working file.
+pub fn prepare_partial(
+    checkout: &Checkout,
+    action: Action,
+    path: &[u8],
+    partial: Partial,
+) -> Result<Candidate, Error> {
+    if path.len() > NAME_BYTES {
+        return Err(TooLarge);
+    }
+    partial.validate(action)?;
+    prepare_edit(checkout, action, &[path.to_vec()], Some(partial))
+}
+
+fn prepare_edit(
+    checkout: &Checkout,
+    action: Action,
+    paths: &[Vec<u8>],
+    partial: Option<Partial>,
+) -> Result<Candidate, Error> {
     if checkout.selected() != checkout.layout().root {
         return Err(Unsupported);
     }
@@ -129,7 +158,7 @@ pub fn prepare(checkout: &Checkout, action: Action, paths: &[Vec<u8>]) -> Result
     let base = Base::read(checkout)?;
     let mut inputs = Inputs::capture(&base.layout, action, paths)?;
     let mut edit = edit::Edit::new(&base, &mut inputs, false)?;
-    let changes = edit.build(action, paths)?;
+    let changes = edit.build(action, paths, partial.as_ref())?;
     base.verify(checkout)?;
     inputs.verify(&base.layout, paths)?;
     Ok(Candidate {
@@ -137,6 +166,7 @@ pub fn prepare(checkout: &Checkout, action: Action, paths: &[Vec<u8>]) -> Result
         action,
         inputs,
         changes,
+        partial,
     })
 }
 
@@ -159,7 +189,7 @@ impl Candidate {
         let paths: Vec<_> = self.changes.iter().map(|c| c.path.clone()).collect();
         self.inputs.verify(&self.base.layout, &paths)?;
         let mut edit = edit::Edit::new(&self.base, &mut self.inputs, true)?;
-        if edit.build(self.action, &paths)? != self.changes {
+        if edit.build(self.action, &paths, self.partial.as_ref())? != self.changes {
             return Err(Changed);
         }
         index.write(&edit.index, self.inputs.mode)?;

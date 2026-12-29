@@ -31,6 +31,23 @@ fn inspect(dir: &File, path: &Path) -> Result<Option<Stat>, Error> {
 }
 
 impl Inputs {
+    // A partial edit has exactly one file, immediately after the saved
+    // index. Compare against that capture, not a second read of the path.
+    pub fn check_working(&mut self, bytes: &[u8], mode: u32) -> Result<(), Error> {
+        let [Some(stat)] = self.files.as_slice() else {
+            return Err(Changed);
+        };
+        if stat.kind != Kind::File
+            || stat.len != bytes.len() as u64
+            || stat.runnable != (mode == 0o100755)
+        {
+            return Err(Changed);
+        }
+        let offset = self.index.ok_or(Changed)?.len;
+        self.copy.seek(io::SeekFrom::Start(offset))?;
+        compare_or_save(&mut self.copy, bytes, true)
+    }
+
     pub fn empty_file(&self, index: usize) -> bool {
         matches!(self.files.get(index), Some(Some(stat)) if stat.kind == Kind::File && stat.len == 0)
     }

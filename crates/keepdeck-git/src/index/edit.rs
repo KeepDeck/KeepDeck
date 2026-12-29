@@ -1,11 +1,12 @@
 //! Git owns the index format, byte paths, mode handling and conversions.
 //! Compare the whole entry list, including flags, before trusting its delta.
 use super::{
-    cmd, command, Action, Base, Change, Changed, Error, Inputs, Invalid, Stage, TooLarge,
+    cmd, command, Action, Base, Change, Changed, Error, Inputs, Invalid, Partial, Stage, TooLarge,
     Unavailable, Unsupported, INDEX_BYTES,
 };
 use crate::{head::is_commit_sha, GitError};
 use std::collections::HashMap;
+use std::ffi::OsStr;
 use std::fs;
 use std::io::{Seek, Write};
 use std::os::unix::ffi::OsStrExt;
@@ -38,22 +39,6 @@ impl<'a> Edit<'a> {
     }
 
     fn git(&self, args: &[&str], paths: &[Vec<u8>], cap: usize) -> Result<Vec<u8>, Error> {
-        let root = &self.base.layout.root;
-        let (mut git, shown) = if args.contains(&"update-index") || args.contains(&"restore") {
-            super::guarded_command(root, args)?
-        } else {
-            command(root, args)
-        };
-        git.env("GIT_INDEX_FILE", &self.index);
-        if !self.publish {
-            let objects = self.base.layout.common.join("objects");
-            // A colon would introduce a second object directory.
-            if objects.as_os_str().as_bytes().contains(&b':') {
-                return Err(Unsupported);
-            }
-            git.env("GIT_OBJECT_DIRECTORY", self.scratch.path().join("objects"))
-                .env("GIT_ALTERNATE_OBJECT_DIRECTORIES", objects);
-        }
         let ignore = args.first() == Some(&"check-ignore");
         let stdin = if paths.is_empty() {
             Stdio::null()
@@ -71,6 +56,37 @@ impl<'a> Edit<'a> {
             input.rewind()?;
             input.into()
         };
+        self.run(args, stdin, None, cap)
+    }
+
+    fn run(
+        &self,
+        args: &[&str],
+        stdin: Stdio,
+        convert: Option<&[u8]>,
+        cap: usize,
+    ) -> Result<Vec<u8>, Error> {
+        let root = &self.base.layout.root;
+        let (mut git, shown) =
+            if convert.is_some() || args.contains(&"update-index") || args.contains(&"restore") {
+                super::guarded_command(root, args)?
+            } else {
+                command(root, args)
+            };
+        git.env("GIT_INDEX_FILE", &self.index);
+        if !self.publish {
+            let objects = self.base.layout.common.join("objects");
+            // A colon would introduce a second object directory.
+            if objects.as_os_str().as_bytes().contains(&b':') {
+                return Err(Unsupported);
+            }
+            git.env("GIT_OBJECT_DIRECTORY", self.scratch.path().join("objects"))
+                .env("GIT_ALTERNATE_OBJECT_DIRECTORIES", objects);
+        }
+        if let Some(path) = convert {
+            git.arg("--path").arg(OsStr::from_bytes(path));
+        }
+        let ignore = args.first() == Some(&"check-ignore");
         let result =
             cmd::run_interruptible(git, stdin, shown, Some(cap), Some(cmd::GIT_TIMEOUT), None);
         match result {
@@ -169,7 +185,61 @@ impl<'a> Edit<'a> {
         Ok(staged)
     }
 
-    pub fn build(&mut self, action: Action, paths: &[Vec<u8>]) -> Result<Vec<Change>, Error> {
+    fn empty_tree(&self) -> Result<String, Error> {
+        parse_oid(self.git(&["hash-object", "-t", "tree", "--stdin"], &[], 65)?)
+    }
+
+    // Raw stdin, never the NUL-delimited name stream used by git().
+    fn hash(&self, bytes: &[u8], path: Option<&[u8]>, write: bool) -> Result<String, Error> {
+        let mut input = tempfile::tempfile()?;
+        input.write_all(bytes)?;
+        input.rewind()?;
+        let args: &[&str] = if path.is_some() {
+            &["hash-object", "--stdin"]
+        } else if write {
+            &["hash-object", "--stdin", "--no-filters", "-w"]
+        } else {
+            &["hash-object", "--stdin", "--no-filters"]
+        };
+        parse_oid(self.run(args, input.into(), path, 65)?)
+    }
+
+    fn partial_edit(&mut self, paths: &[Vec<u8>], partial: &Partial) -> Result<Stage, Error> {
+        let path = &paths[0];
+        if let Some(working) = &partial.working {
+            self.attributes(paths)?;
+            // Either side may undergo conversion independently (e.g. a
+            // range can restore CRLF in an otherwise LF-only file).
+            for bytes in [working, &partial.result] {
+                let raw = self.hash(bytes, None, false)?;
+                if self.hash(bytes, Some(path), false)? != raw {
+                    return Err(Unsupported);
+                }
+                if raw == partial.index.oid.as_ref() {
+                    return Err(Invalid);
+                }
+            }
+        }
+        let oid = self.hash(&partial.result, None, true)?;
+        let mode = partial.index.mode;
+        let mut record = format!("{mode:o} {oid}\t").into_bytes();
+        record.extend_from_slice(path);
+        self.git(&["update-index", "-z", "--index-info"], &[record], 0)?;
+        if partial.working.is_some() {
+            self.attributes(paths)?;
+        }
+        Ok(Stage {
+            mode,
+            oid: oid.into(),
+        })
+    }
+
+    pub fn build(
+        &mut self,
+        action: Action,
+        paths: &[Vec<u8>],
+        partial: Option<&Partial>,
+    ) -> Result<Vec<Change>, Error> {
         self.standalone()?;
         let list = ["ls-files", "--sparse", "-v", "--stage", "-z"];
         let before = self.git(&list, &[], INDEX_BYTES)?;
@@ -180,22 +250,32 @@ impl<'a> Edit<'a> {
             .collect();
         let (mut old, rest) = entries(&before, &positions)?;
         let mut visibility = None;
-        match (action, &self.base.oid) {
-            (Action::Stage, _) => {
+        let mut expected = None;
+        match (partial, action, &self.base.oid) {
+            (Some(partial), _, _) => {
+                if old[0].as_ref() != Some(&partial.index) {
+                    return Err(Changed);
+                }
+                // Apply already reverified the entire index, HEAD and
+                // worktree capture. Their identities cannot be retargeted.
+                if !self.publish {
+                    partial.verify(self.base, self.inputs, &paths[0])?;
+                    if !self.staged(&self.empty_tree()?, &positions)?[0] {
+                        return Err(Unsupported);
+                    }
+                }
+                expected = Some(self.partial_edit(paths, partial)?);
+            }
+            (None, Action::Stage, _) => {
                 self.attributes(paths)?;
                 if old
                     .iter()
                     .enumerate()
                     .any(|(i, entry)| entry.is_some() && self.inputs.empty_file(i))
                 {
-                    let output = self.git(&["hash-object", "-t", "tree", "--stdin"], &[], 65)?;
-                    let tree = std::str::from_utf8(&output)
-                        .map_err(|_| Unavailable)?
-                        .trim_end();
-                    if !is_commit_sha(tree) {
-                        return Err(Unavailable);
-                    }
-                    visibility = Some((tree.to_owned(), self.staged(tree, &positions)?));
+                    let tree = self.empty_tree()?;
+                    let staged = self.staged(&tree, &positions)?;
+                    visibility = Some((tree, staged));
                 }
                 self.git(
                     &["check-ignore", "-z", "--stdin"],
@@ -211,7 +291,7 @@ impl<'a> Edit<'a> {
                 )?;
                 self.attributes(paths)?;
             }
-            (Action::Unstage, Some(oid)) => {
+            (None, Action::Unstage, Some(oid)) => {
                 self.git(
                     &[
                         "--literal-pathspecs",
@@ -225,7 +305,7 @@ impl<'a> Edit<'a> {
                     0,
                 )?;
             }
-            (Action::Unstage, None) => {
+            (None, Action::Unstage, None) => {
                 self.git(
                     &["update-index", "--force-remove", "-z", "--stdin"],
                     paths,
@@ -238,7 +318,7 @@ impl<'a> Edit<'a> {
         }
         let after = self.git(&list, &[], INDEX_BYTES)?;
         let (new, remaining) = entries(&after, &positions)?;
-        if rest != remaining {
+        if rest != remaining || (expected.is_some() && new[0] != expected) {
             return Err(Unsupported);
         }
         if let Some((tree, was_staged)) = visibility {
@@ -266,6 +346,15 @@ impl<'a> Edit<'a> {
             })
             .collect()
     }
+}
+
+fn parse_oid(bytes: Vec<u8>) -> Result<String, Error> {
+    let oid = std::str::from_utf8(&bytes)
+        .ok()
+        .and_then(|s| s.strip_suffix('\n'))
+        .filter(|s| is_commit_sha(s))
+        .ok_or(Unavailable)?;
+    Ok(oid.into())
 }
 
 // Hold the untouched entries as slices. A large repository only allocates
