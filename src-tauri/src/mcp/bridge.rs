@@ -342,7 +342,7 @@ pub(crate) fn webview_handler<R: Runtime>(app: AppHandle<R>) -> LineHandler {
         if let Some(reply) = bridge.panel(&app, &request, peer, &sessions, deadline) {
             return reply;
         }
-        if let Some(reply) = bridge.native_reply(&mut request, deadline, Arc::default(), |r| {
+        if let Some(reply) = bridge.native_reply(&mut request, deadline, Arc::default(), None, |r| {
             app.emit_to(crate::window_frame::MAIN, MCP_REQUEST_EVENT, r).is_ok()
         }) {
             return reply;

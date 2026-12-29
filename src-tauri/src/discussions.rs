@@ -38,6 +38,8 @@ enum Caller {
     Agent {
         original: ResourceGrant,
         current: Current,
+        // A terminal plugin authenticates one conversation within a shared PTY.
+        conversation: Option<Arc<str>>,
     },
 }
 
@@ -203,7 +205,10 @@ impl Access {
         let mut grant = None;
         let mut pane = None;
         let mut team = None;
-        if let Caller::Agent { original, current } = caller {
+        if let Caller::Agent {
+            original, current, ..
+        } = caller
+        {
             let held = current.try_lock().ok()?;
             if held.as_ref()? != original
                 || original.workspace != workspace_id
@@ -256,10 +261,24 @@ impl Access {
                 }
                 (Subject::User, None)
             }
-            Caller::Agent { original, .. } => {
+            Caller::Agent {
+                original,
+                conversation,
+                ..
+            } => {
                 let pane = pane?;
                 let team = team?;
                 let fact = machine.starts.facts.as_ref()?.panes.get(&pane)?;
+                if let Some(expected) = conversation {
+                    let bound = fact.conversation.as_ref()?;
+                    if fact.remote
+                        || !fact.bound
+                        || bound.session != expected.as_ref()
+                        || bound.agent != fact.agent
+                    {
+                        return None;
+                    }
+                }
                 let rows = self.sessions.borrow();
                 self.sessions.has_changed().ok()?;
                 if fact.workspace != workspace
@@ -522,7 +541,11 @@ impl Discussions {
         deadline: Instant,
     ) -> Result<(Ticket, Revocation), Failure> {
         self.approve(
-            Caller::Agent { original, current },
+            Caller::Agent {
+                original,
+                current,
+                conversation: None,
+            },
             target,
             request,
             deadline,

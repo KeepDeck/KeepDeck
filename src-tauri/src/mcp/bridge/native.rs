@@ -2,7 +2,7 @@
 //! one decision on a channel separate from ordinary MCP replies.
 use super::*;
 use crate::{
-    discussions::mcp::{Cancellation, Owner},
+    discussions::mcp::{Cancellation, Owner, Panel},
     mcp::git::{self, Intent},
 };
 use serde_json::{json, Value};
@@ -78,6 +78,7 @@ impl McpBridge {
         frame: &mut McpRequest,
         deadline: Instant,
         cancel: Arc<Cancellation>,
+        panel: Option<&Panel>,
         emit: impl FnOnce(&McpRequest) -> bool,
     ) -> Option<Reply> {
         let message: Value = serde_json::from_str(&frame.line).ok()?;
@@ -107,6 +108,10 @@ impl McpBridge {
                 intent,
                 deadline,
             )?;
+            let call = match panel {
+                Some(route) => call.in_panel(route)?,
+                None => call,
+            };
             frame.id = self.next.fetch_add(1, Ordering::Relaxed) + 1;
             let (approved, epoch) = self.native.ask(frame, deadline, emit)?;
             if approved != name || Instant::now() >= deadline {
@@ -161,6 +166,7 @@ impl McpBridge {
             &mut frame,
             Instant::now() + REPLY_TIMEOUT,
             Arc::default(),
+            None,
             |r| {
                 let name = serde_json::from_str::<Value>(&r.line).unwrap()["params"]["name"]
                     .as_str()
@@ -238,6 +244,7 @@ mod tests {
                     &mut r,
                     Instant::now() + REPLY_TIMEOUT,
                     Arc::default(),
+                    None,
                     |_| panic!()
                 ),
                 Some(Reply::Line(_))
@@ -249,6 +256,7 @@ mod tests {
                     &mut r,
                     Instant::now() + REPLY_TIMEOUT,
                     Arc::default(),
+                    None,
                     |_| panic!()
                 ),
                 Some(Reply::Nothing)

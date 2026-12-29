@@ -78,7 +78,7 @@ impl McpBridge {
                 let result = if method == "tools/list" {
                     bridge.panel_list(&mut private, deadline, emit)
                 } else {
-                    match bridge.native_reply(&mut private, deadline, token, emit) {
+                    match bridge.native_reply(&mut private, deadline, token, Some(&route), emit) {
                         Some(Reply::Line(line)) => Some(line),
                         _ => None,
                     }

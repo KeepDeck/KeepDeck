@@ -53,10 +53,11 @@ struct Lease {
 }
 
 impl Lease {
-    fn caller(&self) -> Caller {
+    fn caller(&self, conversation: Option<&Arc<str>>) -> Caller {
         Caller::Agent {
             original: self.original.clone(),
             current: self.current.clone(),
+            conversation: conversation.cloned(),
         }
     }
 
@@ -76,6 +77,7 @@ impl Lease {
         let caller = Caller::Agent {
             original: original.clone(),
             current: current.clone(),
+            conversation: None,
         };
         let (identity, live) =
             service
@@ -102,9 +104,10 @@ impl Lease {
     fn held<T>(
         &self,
         service: &Discussions,
+        conversation: Option<&Arc<str>>,
         check: impl FnOnce(&MutexGuard<'_, Option<ResourceGrant>>) -> T,
     ) -> Option<T> {
-        let caller = self.caller();
+        let caller = self.caller(conversation);
         let (identity, live) =
             service
                 .access
@@ -131,7 +134,7 @@ impl Lease {
         if let Some(mount) = self.mount.get() {
             return Some(mount);
         }
-        self.held(service, |_| ())?;
+        self.held(service, None, |_| ())?;
         let root = Path::new(&self.directory.cwd);
         let checkout = Checkout::open(root).ok()?;
         if checkout.selected() != checkout.layout().root {
@@ -161,7 +164,7 @@ impl Lease {
                     {
                         return false;
                     }
-                    let caller = lease.caller();
+                    let caller = lease.caller(None);
                     access
                         .live(&caller, target)
                         .is_some_and(|(id, _)| id == lease.identity)
@@ -169,7 +172,7 @@ impl Lease {
             )
             .ok()?;
         checkout.verify().ok()?;
-        self.held(service, |_| ())?;
+        self.held(service, None, |_| ())?;
         self.mount
             .set(Mount {
                 checkout: Arc::new(checkout),
@@ -377,13 +380,14 @@ impl Owner {
         if lease.seat.shared && !via_service {
             return None;
         }
-        let request = lease.held(&service, |held| {
+        let request = lease.held(&service, None, |held| {
             WorkerRequest::begin(pane, session, deadline, held)
         })??;
         Some(Call {
             service,
             lease,
             request,
+            conversation: None,
             intent,
             deadline,
         })
@@ -395,7 +399,7 @@ impl Owner {
 pub(crate) struct Panel {
     service: Discussions,
     lease: Arc<Lease>,
-    conversation: String,
+    conversation: Arc<str>,
     pub(crate) native: bool,
 }
 
@@ -406,26 +410,12 @@ impl Panel {
 }
 
 impl Lease {
-    fn panel(&self, service: &Discussions, conversation: &str) -> Option<bool> {
+    fn panel(&self, service: &Discussions, conversation: &Arc<str>) -> Option<bool> {
         if !self.seat.shared || conversation.is_empty() {
             return None;
         }
-        let caller = self.caller();
-        let (identity, live) =
-            service
-                .access
-                .live_scope(&caller, &self.seat.workspace, &self.seat.instance)?;
-        if identity != self.identity || directory(&live, &self.seat)? != &self.directory {
-            return None;
-        }
-        let pane = PaneId::parse(&self.seat.pane)?;
-        let seat = live.state.value.starts.facts.as_ref()?.panes.get(&pane)?;
-        let bound = seat.conversation.as_ref()?;
-        if seat.remote || !seat.bound || bound.session != conversation || bound.agent != seat.agent
-        {
-            return None;
-        }
-        Some(matches!(self.seat.panel?, PanelProcess::Worker))
+        let native = matches!(self.seat.panel?, PanelProcess::Worker);
+        self.held(service, Some(conversation), |_| native)
     }
 }
 
@@ -436,11 +426,12 @@ impl Owner {
         if lease.original.session != session {
             return None;
         }
-        let native = lease.panel(&service, conversation)?;
+        let conversation = Arc::from(conversation);
+        let native = lease.panel(&service, &conversation)?;
         Some(Panel {
             service,
             lease,
-            conversation: conversation.to_owned(),
+            conversation,
             native,
         })
     }
@@ -450,8 +441,19 @@ pub(crate) struct Call {
     service: Discussions,
     lease: Arc<Lease>,
     request: WorkerRequest,
+    conversation: Option<Arc<str>>,
     intent: Intent,
     deadline: Instant,
+}
+
+impl Call {
+    pub(crate) fn in_panel(mut self, route: &Panel) -> Option<Self> {
+        if !Arc::ptr_eq(&self.lease, &route.lease) {
+            return None;
+        }
+        self.conversation = Some(route.conversation.clone());
+        Some(self)
+    }
 }
 
 pub use execute::Cancellation;

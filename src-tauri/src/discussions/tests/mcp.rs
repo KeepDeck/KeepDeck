@@ -399,30 +399,71 @@ fn losing_delivery_after_commit_allows_the_same_key_to_recover_only_one_draft() 
     assert_eq!(drafts["result"]["items"].as_array().unwrap().len(), 1);
 }
 
+fn bind_conversation(lifecycle: &watch::Sender<At<State>>, name: &str) {
+    lifecycle.send_modify(|at| {
+        let row = at
+            .value
+            .starts
+            .facts
+            .as_mut()
+            .unwrap()
+            .panes
+            .get_mut(&PaneId(1))
+            .unwrap();
+        row.bound = true;
+        row.conversation = Some(keepdeck_lifecycle::domain::model::SessionKey {
+            agent: row.agent.clone(),
+            session: name.into(),
+        });
+    })
+}
+
+#[test]
+fn a_conversation_switch_during_commit_rejects_the_queued_panel_draft() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = Host::open(dir.path(), FIRST, Forget::default().gate());
+    bind_conversation(&host.lifecycle, "alpha");
+    let caller = Caller::Agent {
+        original: grant(),
+        current: current(),
+        conversation: Some("alpha".into()),
+    };
+    let (ticket, _held) = host
+        .db
+        .approve(caller, target(), create(), deadline())
+        .unwrap();
+
+    // The store reopens the source outside the lifecycle guard, including
+    // just before commit. Switch only the conversation, keeping the PTY,
+    // owner registration and assignment unchanged.
+    let lifecycle = host.lifecycle.clone();
+    let reads = Arc::new(AtomicUsize::new(0));
+    let count = reads.clone();
+    let verify: Verify = Box::new(move |_, _, _| {
+        if count.fetch_add(1, Ordering::SeqCst) == 1 {
+            bind_conversation(&lifecycle, "beta");
+        }
+        Some(())
+    });
+    let grant = Grant::Approved(Box::new(ticket), verify, None);
+    assert_eq!(host.db.execute(grant, |_| panic!()), Err(Failure::Denied));
+    assert_eq!(reads.load(Ordering::SeqCst), 2);
+    let Reply::Drafts { items, .. } = host
+        .run(host.agent(Request::List { before: None }))
+        .unwrap()
+    else {
+        panic!()
+    };
+    assert!(items.is_empty());
+}
+
 #[test]
 fn the_private_peer_needs_its_own_bound_conversation_and_current_activation() {
     let dir = tempfile::tempdir().unwrap();
     let host = Host::open(dir.path(), FIRST, Forget::default().gate());
     let owner = Arc::new(crate::discussions::mcp::Owner::default());
     owner.connect(host.db.clone());
-    let bind = |name: &str| {
-        host.lifecycle.send_modify(|at| {
-            let row = at
-                .value
-                .starts
-                .facts
-                .as_mut()
-                .unwrap()
-                .panes
-                .get_mut(&PaneId(1))
-                .unwrap();
-            row.bound = true;
-            row.conversation = Some(keepdeck_lifecycle::domain::model::SessionKey {
-                agent: row.agent.clone(),
-                session: name.into(),
-            });
-        })
-    };
+    let bind = |name: &str| bind_conversation(&host.lifecycle, name);
     let panel_seat = || {
         serde_json::from_value(json!({"pane":"pane-1","session":7,"assignment":FIRST,
         "workspace":ws().0,"instance":"ws-a#1","team":"team-r","role":"impl",
@@ -437,11 +478,19 @@ fn the_private_peer_needs_its_own_bound_conversation_and_current_activation() {
     assert!(owner.panel("pane-1", 7, "beta").is_none());
     let route = owner.panel("pane-1", 7, "alpha").unwrap();
     assert!(route.native && route.current());
+    let start = || {
+        owner
+            .begin("pane-1", Some(7), true, Intent::Changes, deadline())
+            .unwrap()
+    };
+    let queued = start().in_panel(&route).unwrap();
     bind("beta");
+    assert!(!queued.run("live", &Default::default(), |_| panic!(), |_| panic!()));
     assert!(!route.current());
     assert!(owner.replace(host.page(), 3, vec![]));
     bind("alpha");
     assert!(owner.replace(host.page(), 4, vec![panel_seat()]));
+    assert!(start().in_panel(&route).is_none());
     assert!(!route.current());
 }
 

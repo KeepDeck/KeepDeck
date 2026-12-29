@@ -69,6 +69,7 @@ impl Discussions {
         let caller = Caller::Agent {
             original: original.clone(),
             current: current.clone(),
+            conversation: None,
         };
         let identity = self.access.live(&caller, &target).ok_or(Failure::Denied)?.0;
         let registration = Registration {

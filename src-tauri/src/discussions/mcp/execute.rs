@@ -58,6 +58,7 @@ impl Mount {
 struct Work<'a> {
     service: &'a Discussions,
     lease: &'a Lease,
+    conversation: Option<&'a Arc<str>>,
     mount: &'a Mount,
     cancel: &'a Cancellation,
     deadline: Instant,
@@ -69,9 +70,8 @@ impl Work<'_> {
             resource: self.mount.resource.clone(),
             presentation,
         };
-        let (ticket, handle) = self.service.agent(
-            self.lease.original.clone(),
-            self.lease.current.clone(),
+        let (ticket, handle) = self.service.approve(
+            self.lease.caller(self.conversation),
             target,
             request,
             self.deadline,
@@ -199,12 +199,13 @@ impl Call {
             service,
             lease,
             mut request,
+            conversation,
             intent,
             deadline,
         } = self;
         if epoch != lease.seat.epoch
             || cancel.cancelled.load(Ordering::Acquire)
-            || lease.held(&service, |held| request.admit(held)) != Some(true)
+            || lease.held(&service, conversation.as_ref(), |held| request.admit(held)) != Some(true)
         {
             return false;
         }
@@ -215,12 +216,16 @@ impl Call {
             lease.revoke();
             return false;
         }
-        if lease.held(&service, |_| ()).is_none() {
+        if lease
+            .held(&service, conversation.as_ref(), |_| ())
+            .is_none()
+        {
             return false;
         }
         let work = Work {
             service: &service,
             lease: &lease,
+            conversation: conversation.as_ref(),
             mount,
             cancel,
             deadline,
@@ -245,7 +250,7 @@ impl Call {
         }
         let finish = || {
             lease
-                .held(&service, |held| {
+                .held(&service, conversation.as_ref(), |held| {
                     !cancel.cancelled.load(Ordering::Acquire)
                         && request.finish(held, || send(bytes))
                 })
