@@ -192,6 +192,14 @@ fn discard_then_restore_after_restart_preserves_the_partial_index_and_unselected
     assert_eq!(fs::read(repo.join(".git/index")).unwrap(), index);
     assert!(!repo.join(".git/index.lock").exists());
 
+    // A normal status refreshes the replaced file's cached stat information.
+    fs::File::open(&path)
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH)
+        .unwrap();
+    git(repo, &["status", "--porcelain"], b"");
+    let refreshed = fs::read(repo.join(".git/index")).unwrap();
+    assert_ne!(refreshed, index);
     let c = Checkout::open(repo).unwrap();
     let back = restore(&c, &version(&c), &archive, digest).unwrap();
     back.apply_recorded(&c, &archive, |hash| {
@@ -207,9 +215,43 @@ fn discard_then_restore_after_restart_preserves_the_partial_index_and_unselected
     assert!(!repo.join("missing").exists());
     assert_eq!(fs::read(repo.join("new")).unwrap(), b"untracked");
     assert_eq!(fs::read(repo.join("neighbour")).unwrap(), b"unsaved");
-    assert_eq!(fs::read(repo.join(".git/index")).unwrap(), index);
+    assert_eq!(fs::read(repo.join(".git/index")).unwrap(), refreshed);
     assert_eq!(git(repo, &["show", ":file"], b""), "B");
     assert_eq!(git(repo, &["show", "HEAD:file"], b""), "A");
+}
+
+#[test]
+fn refreshed_index_proof_preserves_flags_and_does_not_relax_a_pending_write() {
+    let dir = private();
+    let storage = private();
+    let archive = storage.path().join("backup");
+    let repo = dir.path();
+    let c = setup(repo);
+    let plan = prepare(&c, &version(&c), &paths()).unwrap();
+    let digest = plan.backup(&c, &archive).unwrap();
+    fs::write(repo.join("file"), b"B").unwrap();
+    let back = restore(&c, &version(&c), &archive, digest).unwrap();
+
+    // A v1 archive has only the original byte digest.
+    let bytes = fs::read(&archive).unwrap();
+    let body = bytes.strip_prefix(b"keepdeck-worktree\0\x02").unwrap();
+    let legacy = [&b"keepdeck-worktree\0\x01"[..], &body[32..]].concat();
+    let old = storage.path().join("old");
+    fs::write(&old, &legacy).unwrap();
+    fs::set_permissions(&old, fs::Permissions::from_mode(0o600)).unwrap();
+    let prior = Sha256::digest(legacy).into();
+    assert!(inspect(&c, &old, prior).unwrap().index_matches);
+
+    git(repo, &["update-index", "--index-version=4"], b"");
+    assert!(!inspect(&c, &old, prior).unwrap().index_matches);
+    assert!(inspect(&c, &archive, digest).unwrap().index_matches);
+    assert_eq!(
+        back.apply_recorded(&c, &archive, |_| panic!("stale preview")),
+        Err(Error::Changed)
+    );
+    git(repo, &["update-index", "--assume-unchanged", "neighbour"], b"");
+    assert!(!inspect(&c, &archive, digest).unwrap().index_matches);
+    assert_eq!(fs::read(repo.join("file")).unwrap(), b"B");
 }
 
 #[test]

@@ -3,12 +3,16 @@
 use super::*;
 use crate::index::archive::{self as storage, bytes, field, image, read_bytes};
 
-const MAGIC: &[u8] = b"keepdeck-worktree\0\x01";
+const V1: &[u8] = b"keepdeck-worktree\0\x01";
+const V2: &[u8] = b"keepdeck-worktree\0\x02";
 const MAX: usize = WORK_BYTES + crate::index::NAME_BYTES + 8192;
 
 impl Archive {
     fn encode(&self) -> Vec<u8> {
-        let mut out = MAGIC.to_vec();
+        let mut out = match self.logical {
+            Some(logical) => [V2, &logical].concat(),
+            None => V1.to_vec(),
+        };
         out.extend(self.checkout);
         out.extend(self.evidence.context);
         out.push(self.evidence.index.is_some() as u8);
@@ -33,7 +37,13 @@ impl Archive {
     }
 
     fn decode(data: &[u8]) -> Result<Self, Error> {
-        let input = &mut data.strip_prefix(MAGIC).ok_or(Unsupported)?;
+        let (mut body, logical) = if let Some(mut body) = data.strip_prefix(V2) {
+            let logical = field(&mut body)?;
+            (body, Some(logical))
+        } else {
+            (data.strip_prefix(V1).ok_or(Unsupported)?, None)
+        };
+        let input = &mut body;
         let checkout = field(input)?;
         let context = field(input)?;
         let index = match field(input)? {
@@ -71,6 +81,7 @@ impl Archive {
         Ok(Self {
             checkout,
             evidence: Evidence { context, index },
+            logical,
             entries,
         })
     }

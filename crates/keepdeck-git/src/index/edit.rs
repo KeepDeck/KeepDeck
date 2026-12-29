@@ -258,7 +258,12 @@ impl<'a> Edit<'a> {
     // empty file. Against the empty tree only real entries are additions,
     // even on an unborn branch or when HEAD already contains this path.
     fn staged(&self, tree: &str, positions: &HashMap<&[u8], usize>) -> Result<Vec<bool>, Error> {
-        let names = self.git(
+        let names = self.staged_names(tree)?;
+        Ok(visible(&names, positions))
+    }
+
+    fn staged_names(&self, tree: &str) -> Result<Vec<u8>, Error> {
+        self.git(
             &[
                 "diff-index",
                 "--cached",
@@ -274,14 +279,7 @@ impl<'a> Edit<'a> {
             ],
             &[],
             INDEX_BYTES,
-        )?;
-        let mut staged = vec![false; positions.len()];
-        for name in names.split(|b| *b == 0) {
-            if let Some(&i) = positions.get(name) {
-                staged[i] = true;
-            }
-        }
-        Ok(staged)
+        )
     }
 
     fn empty_tree(&self) -> Result<String, Error> {
@@ -399,6 +397,10 @@ impl<'a> Edit<'a> {
     /// Unchanged stage-zero entries for a working-tree-only operation.
     /// An intent-to-add placeholder must never supply an empty replacement.
     pub(super) fn working_base(&mut self, paths: &[Vec<u8>]) -> Result<Vec<Option<Stage>>, Error> {
+        Ok(self.working_index(paths)?.stages)
+    }
+
+    pub(super) fn working_index(&mut self, paths: &[Vec<u8>]) -> Result<WorkingIndex, Error> {
         self.standalone()?;
         let positions = positions(paths);
         let data = self.git(
@@ -407,7 +409,8 @@ impl<'a> Edit<'a> {
             INDEX_BYTES,
         )?;
         let (stages, _) = entries(&data, &positions)?;
-        let visible = self.staged(&self.empty_tree()?, &positions)?;
+        let names = self.staged_names(&self.empty_tree()?)?;
+        let visible = visible(&names, &positions);
         if stages
             .iter()
             .zip(visible)
@@ -430,7 +433,7 @@ impl<'a> Edit<'a> {
                 return Err(Unsupported);
             }
         }
-        Ok(stages)
+        Ok(WorkingIndex { stages, data, names })
     }
 
     pub fn build(
@@ -589,6 +592,35 @@ fn positions(paths: &[Vec<u8>]) -> HashMap<&[u8], usize> {
         .enumerate()
         .map(|(i, p)| (p.as_slice(), i))
         .collect()
+}
+
+pub(super) struct WorkingIndex {
+    pub stages: Vec<Option<Stage>>,
+    data: Vec<u8>,
+    names: Vec<u8>,
+}
+
+impl WorkingIndex {
+    // -v preserves assume-unchanged and skip-worktree. The second
+    // stream separates intent-to-add from a real empty staged blob.
+    pub(super) fn digest(&self) -> [u8; 32] {
+        use sha2::{Digest, Sha256};
+        let mut hash = Sha256::new();
+        hash.update((self.data.len() as u64).to_be_bytes());
+        hash.update(&self.data);
+        hash.update(&self.names);
+        hash.finalize().into()
+    }
+}
+
+fn visible(names: &[u8], positions: &HashMap<&[u8], usize>) -> Vec<bool> {
+    let mut staged = vec![false; positions.len()];
+    for name in names.split(|b| *b == 0) {
+        if let Some(&i) = positions.get(name) {
+            staged[i] = true;
+        }
+    }
+    staged
 }
 
 type Entries<'a> = (Vec<Option<Stage>>, Vec<&'a [u8]>);

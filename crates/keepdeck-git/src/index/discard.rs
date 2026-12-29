@@ -90,6 +90,7 @@ impl Entry {
 struct Archive {
     checkout: [u8; 32],
     evidence: Evidence,
+    logical: Option<[u8; 32]>,
     entries: Vec<Entry>,
 }
 
@@ -98,6 +99,7 @@ struct Archive {
 pub struct Candidate {
     version: String,
     archive: Archive,
+    expected: Evidence,
     changes: Vec<Change>,
     restore: Option<[u8; 32]>,
 }
@@ -243,12 +245,19 @@ pub fn prepare(checkout: &Checkout, version: &str, paths: &[Vec<u8>]) -> Result<
     if paths.len() > MAX_FILES {
         return Err(TooLarge);
     }
-    let snap = snapshot(checkout, version)?;
+    if checkout.selected() != checkout.layout().root {
+        return Err(Unsupported);
+    }
     let base = Base::read(checkout)?;
     let mut inputs = Inputs::index_only(&base.layout)?;
     let evidence = base.evidence(inputs.index_digest()?);
     let mut edit = Edit::new(&base, &mut inputs, false)?;
-    let stages = edit.working_base(paths)?;
+    let (stages, logical) = {
+        let index = edit.working_index(paths)?;
+        let digest = index.digest();
+        (index.stages, digest)
+    };
+    let snap = snapshot(checkout, version)?;
     let root = open_dir(checkout.selected())?;
     let mut remaining = WORK_BYTES;
     let mut entries = Vec::new();
@@ -304,20 +313,48 @@ pub fn prepare(checkout: &Checkout, version: &str, paths: &[Vec<u8>]) -> Result<
     let changes = entries.iter().map(|entry| entry.change(false)).collect();
     let archive = Archive {
         checkout: identity(checkout)?,
-        evidence,
+        evidence: evidence.clone(),
+        logical: Some(logical),
         entries,
     };
     Ok(Candidate {
         version: version.into(),
         archive,
+        expected: evidence,
         changes,
         restore: None,
     })
 }
 
 impl Archive {
-    fn inspect(&self, checkout: &Checkout) -> Result<Inspection, Error> {
-        let evidence = super::evidence(checkout)?;
+    fn matches_index(&self, checkout: &Checkout, current: &Evidence) -> Result<bool, Error> {
+        if self.evidence.index == current.index {
+            return Ok(true);
+        }
+        let (Some(expected), Some(_), Some(_)) =
+            (self.logical, self.evidence.index, current.index)
+        else {
+            // An older archive can only prove an exact byte match.
+            return Ok(false);
+        };
+        let base = Base::read(checkout)?;
+        let mut inputs = Inputs::index_only(&base.layout)?;
+        if inputs.index_digest()? != current.index {
+            return Err(Changed);
+        }
+        let mut edit = Edit::new(&base, &mut inputs, false)?;
+        let paths = self
+            .entries
+            .iter()
+            .map(|e| e.path.clone())
+            .collect::<Vec<_>>();
+        let logical = edit.working_index(&paths)?.digest();
+        inputs.verify(&base.layout, &[])?;
+        Ok(logical == expected)
+    }
+
+    fn inspect(&self, checkout: &Checkout, evidence: &Evidence) -> Result<Inspection, Error> {
+        let index_matches = self.matches_index(checkout, evidence)?;
         let root = open_dir(checkout.selected())?;
         let mut files = Vec::new();
         let mut remaining = WORK_BYTES;
@@ -336,12 +373,12 @@ impl Archive {
             };
             files.push((entry.path.clone(), state));
         }
-        if super::evidence(checkout)? != evidence || self.checkout != identity(checkout)? {
+        if &super::evidence(checkout)? != evidence || self.checkout != identity(checkout)? {
             return Err(Changed);
         }
         Ok(Inspection {
             head_matches: self.evidence.context == evidence.context,
-            index_matches: self.evidence.index == evidence.index,
+            index_matches,
             files,
         })
     }
@@ -349,7 +386,7 @@ impl Archive {
 
 /// Report observations only. A matching file does not identify its writer.
 pub fn inspect(checkout: &Checkout, backup: &Path, digest: [u8; 32]) -> Result<Inspection, Error> {
-    Archive::load(checkout, backup, digest)?.inspect(checkout)
+    Archive::load(checkout, backup, digest)?.inspect(checkout, &super::evidence(checkout)?)
 }
 
 /// Offer only paths still in the discarded state. A partial application
@@ -362,7 +399,8 @@ pub fn restore(
 ) -> Result<Candidate, Error> {
     snapshot(checkout, version)?;
     let archive = Archive::load(checkout, backup, digest)?;
-    let inspection = archive.inspect(checkout)?;
+    let expected = super::evidence(checkout)?;
+    let inspection = archive.inspect(checkout, &expected)?;
     if !inspection.head_matches || !inspection.index_matches {
         return Err(Changed);
     }
@@ -381,6 +419,7 @@ pub fn restore(
     Ok(Candidate {
         version: version.into(),
         archive,
+        expected,
         changes,
         restore: Some(digest),
     })

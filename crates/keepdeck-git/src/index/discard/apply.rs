@@ -128,7 +128,7 @@ impl Candidate {
         let mut inputs = Inputs::index_only(&base.layout)?;
         let lock = FileLock::index(&inputs.private)?;
         let mut head = Head::acquire(&base)?;
-        if base.evidence(inputs.index_digest()?) != self.archive.evidence {
+        if base.evidence(inputs.index_digest()?) != self.expected {
             return Err(Changed);
         }
         let private = inputs.private.try_clone()?;
@@ -185,7 +185,10 @@ impl Candidate {
         )?;
         head.verify().map_err(|_| Uncertain)?;
         lock.owned().map_err(|_| Uncertain)?;
-        let actual = self.archive.inspect(checkout).map_err(|_| Uncertain)?;
+        let actual = self
+            .archive
+            .inspect(checkout, &self.expected)
+            .map_err(|_| Uncertain)?;
         let expected = if restoring {
             State::Original
         } else {
