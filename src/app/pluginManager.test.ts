@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { API_VERSION, MIN_COMPATIBLE_API_VERSION, type PluginContext, type PluginManifest } from "@keepdeck/plugin-api";
 import { connectPluginGuest } from "../../packages/plugin-guest/src/connect";
 import { createWorkspaceInstance } from "../domain/workspaceInstance";
-import { initialDeckState } from "../domain/deck";
+import { initialDeckState, type Workspace } from "../domain/deck";
 import { createDeckStore } from "./deckStore";
 import { createFileAccess } from "./fileOpenManager";
 import { DEFAULT_SETTINGS } from "../domain/settings";
@@ -269,7 +269,11 @@ it.each(["fs", "git"] as const)("rechecks live %s grants when the deck changes",
 
   const wide = vi.fn<(ctx: PluginContext) => void>();
   const narrow = vi.fn<(ctx: PluginContext) => void>();
-  const workspace = { id: "ws", instance: createWorkspaceInstance(), cwd: "/repo", name: "ws", worktreeBaseDir: null, panes: [] };
+  const workspace: Workspace = {
+    id: "ws", instance: createWorkspaceInstance(), cwd: "/repo", name: "ws", worktreeBaseDir: null,
+    teams: [{ id: "team", name: "work", location: { kind: "attached", cwd: "/repo/nested" } }],
+    panes: [{ id: "pane", agentType: "claude", team: { teamId: "team", role: "lead", roleId: null } }],
+  };
   const deck = createDeckStore({ ...initialDeckState, activeId: workspace.id, workspaces: [workspace] });
   const files = createFileAccess(deck);
   const manager = createPluginManager(
@@ -289,6 +293,7 @@ it.each(["fs", "git"] as const)("rechecks live %s grants when the deck changes",
   );
   let open = true;
   const access = { workspaces: () => open ? [workspace] : [], setPluginSlot: vi.fn() };
+  const expectedRoots = ["/repo", "/repo/nested"];
   manager.wireDeckAccess(access);
   await manager.bootstrapPlugins();
   const always = vi.fn();
@@ -296,13 +301,16 @@ it.each(["fs", "git"] as const)("rechecks live %s grants when the deck changes",
   if (service === "fs") {
     const preview = narrow.mock.calls[0][0].services.fs.preview;
     if (!preview) throw new Error("Missing built-in preview");
-    const path = "/repo/image";
+    const path = "/repo/nested/image";
     const read = vi.spyOn(previewIpc, "projectPreviewOpen").mockResolvedValue({
       kind: "image", version: "original",
       file: { path, text: null, truncated: false, size: 12, isBinary: true, readBytes: 12 },
     });
     const render = vi.spyOn(previewIpc, "projectPreviewRender").mockImplementation(async () => {
-      deck.dispatch({ type: "hydrate", state: initialDeckState });
+      const before = deck.getSnapshot();
+      deck.dispatch({ type: "hydrate", state: { ...before, workspaces: [{ ...workspace, panes: [] }] } });
+      await expect(preview(path)).rejects.toBe("denied");
+      deck.dispatch({ type: "hydrate", state: before });
       return { kind: "image", width: 3, height: 1, src: "late" };
     });
     await expect(preview("/repo-neighbor/image")).rejects.toBe("denied");
@@ -312,11 +320,13 @@ it.each(["fs", "git"] as const)("rechecks live %s grants when the deck changes",
     const scope = capture?.(path, workspace);
     expect(scope?.current()).toBe(true);
     const document = await preview(path);
-    const target = { workspace: workspace.id, instance: workspace.instance, team: null, assignedAt: 0 };
+    const target = { workspace: workspace.id, instance: workspace.instance, team: "team", assignedAt: 0 };
     expect(read).toHaveBeenCalledWith(path, expect.any(AbortSignal), target);
     document.file.path = "/repo/other";
     await expect(document.render("image")).rejects.toBe("denied");
     expect(scope?.current()).toBe(false);
+    expect(capture?.(path, workspace)?.current()).toBe(true);
+    expect(deck.workspaceRoots().get(workspace.id)?.teams.team.assignedAt).toBe(0);
     expect(render).toHaveBeenCalledExactlyOnceWith(path, "original", "image", expect.any(AbortSignal), target);
     await expect(document.render("image")).rejects.toBe("denied");
     expect(render).toHaveBeenCalledOnce();
@@ -329,7 +339,7 @@ it.each(["fs", "git"] as const)("rechecks live %s grants when the deck changes",
   const peer = limited.watch("/repo", scoped);
   await peer.ready;
   manager.pluginDeckEvents.emitDeckChanged();
-  expect(start.mock.calls).toEqual([["/repo", [], true, false], ["/repo", ["/repo"], false, true]]);
+  expect(start.mock.calls).toEqual([["/repo", [], true, false], ["/repo", expectedRoots, false, true]]);
   emit("/repo");
   expect(scoped).toHaveBeenCalledOnce();
 

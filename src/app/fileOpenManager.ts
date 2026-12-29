@@ -1,5 +1,5 @@
 import { errorMessage, type FileOpenHandler, type FileOpenRequest } from "@keepdeck/plugin-api";
-import { workspaceDirectories } from "../domain/deck";
+import { workspaceDirectories, type Workspace } from "../domain/deck";
 import type { PreviewTarget } from "../ipc/filePreview";
 import type { DeckStore } from "./deckStore";
 import type { Contribution } from "../plugins/registries/contributions";
@@ -30,28 +30,41 @@ export function createFileAccess(deck: Pick<DeckStore, "getSnapshot" | "workspac
   let disposed = false;
   let active = deck.getSnapshot().activeId;
   let epoch = 0;
-  const stop = deck.subscribe(() => {
-    const id = deck.getSnapshot().activeId;
-    if (active !== id) {
-      active = id;
+  // A directory can outlive its last pane. Keep a token only for the
+  // uninterrupted period in which the deck actually grants that directory.
+  let shown: Workspace | undefined;
+  let grants = new Map<string, object>();
+  function follow() {
+    const { workspaces, activeId } = deck.getSnapshot();
+    const next = workspaces.find(ws => ws.id === activeId && !ws.archived);
+    if (active !== activeId || shown?.instance !== next?.instance) {
+      active = activeId;
       epoch++;
     }
-  });
+    if (shown === next) return;
+    shown = next;
+    const visible = new Map<string, object>();
+    if (shown) {
+      for (const dir of workspaceDirectories(shown)) visible.set(dir, grants.get(dir) ?? {});
+    }
+    grants = visible;
+  }
+  follow();
+  const stop = deck.subscribe(follow);
 
-  function owner(path: string): PreviewTarget | null | undefined {
-    const { workspaces, activeId } = deck.getSnapshot();
-    const shown = workspaces.find(ws => ws.id === activeId && !ws.archived);
+  type Owner = { target: PreviewTarget; grant: object };
+  function owner(path: string): Owner | null | undefined {
     let depth = 0;
-    let selected: PreviewTarget | null | undefined = null;
+    let selected: Owner | null | undefined = null;
     for (const [workspace, root] of deck.workspaceRoots()) {
       const home = root.cwd.replace(/\/+$/, "");
       const consider = (team: string | null, cwd: string, assignedAt: number) => {
         const dir = cwd.replace(/\/+$/, "");
         if (!dir || (team !== null && dir === home) || dir.length < depth) return;
         if (path !== dir && !path.startsWith(dir + "/")) return;
-        selected = dir.length > depth && shown?.id === workspace && shown.instance === root.instance
-          && workspaceDirectories(shown).has(cwd)
-          ? { workspace, instance: root.instance, team, assignedAt } : undefined;
+        const grant = grants.get(cwd);
+        selected = dir.length > depth && shown?.id === workspace && shown.instance === root.instance && grant
+          ? { target: { workspace, instance: root.instance, team, assignedAt }, grant } : undefined;
         depth = dir.length;
       };
       consider(null, root.cwd, root.assignedAt);
@@ -65,16 +78,18 @@ export function createFileAccess(deck: Pick<DeckStore, "getSnapshot" | "workspac
   return {
     capture(path: string) {
       const turn = epoch;
-      const target = owner(path);
+      const original = owner(path);
+      const target = original?.target;
       return {
         target,
         subscribe: deck.subscribe,
         current() {
-          if (disposed || turn !== epoch || target === undefined) return false;
+          if (disposed || turn !== epoch || original === undefined) return false;
           const now = owner(path);
-          return target === null ? now === null :
-            now?.workspace === target.workspace && now.instance === target.instance
-            && now.team === target.team && now.assignedAt === target.assignedAt;
+          if (!original || !now) return original === now;
+          return original.grant === now.grant && now.target.workspace === original.target.workspace
+            && now.target.instance === original.target.instance && now.target.team === original.target.team
+            && now.target.assignedAt === original.target.assignedAt;
         },
       };
     },
