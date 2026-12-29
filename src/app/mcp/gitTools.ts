@@ -19,6 +19,7 @@ const body = text("body", "Comment text.");
 const version = number("version", "Expected current version.");
 const change = [file, snapshot];
 const current = [...change, review, round];
+const epoch = "Current assignment.epoch from the published review.";
 
 function tool(name: string, title: string, ...args: CommandArgSpec[]): BuiltinTool {
   return {
@@ -50,9 +51,10 @@ export const gitTools = [
   tool("publish", "Publish exact revisions of your drafts together.", ...current,
     text("selected", 'JSON array of {"messageId":"…","version":1}.'),
     text("recipients", 'Optional JSON array of {"kind":"user"} or {"kind":"agent","assignmentUuid":"…"}.', false), key),
-  tool("present", "Present this snapshot as a new round if assigned to implement this review.", ...current, key),
+  tool("present", "Present this snapshot as a new round if assigned to implement this review.", ...current, text("assignmentEpoch", epoch), key),
   tool("transition", "Change a thread status within your permissions.", ...current, thread, version,
-    text("action", "ready, accept, return or reopen."), text("explanation", "Required for return.", false), key),
+    text("action", "ready, accept, return or reopen."), text("explanation", "Required for return.", false),
+    text("assignmentEpoch", "Required only for ready. " + epoch, false), key),
   tool("deliveries", "Check delivery of your publication.", ...change, text("publication", "Publication ID.")),
   tool("open", "Read a published batch linked in your review mail in this checkout.", review, text("publication", "Publication ID.")),
 ];

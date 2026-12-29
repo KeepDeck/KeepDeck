@@ -52,6 +52,8 @@ it("admits a native Git request only for a live assignment and returns no page r
     });
   }
   expect(await call({ author: "other" })).toEqual([null, null]);
+  const present = bind(caller).list().find(c => c.id === "keepdeck.git.present");
+  expect(present?.args).toContainEqual(expect.objectContaining({ name: "assignmentEpoch", required: true }));
   const [name, epoch] = await call({});
   expect(name).toBe("keepdeck_git_changes");
   expect(epoch).toBeTruthy();
