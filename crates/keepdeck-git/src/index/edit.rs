@@ -15,6 +15,9 @@ use std::process::Stdio;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
+#[cfg(test)]
+mod policy;
+
 pub(crate) struct Edit<'a> {
     base: &'a Base,
     inputs: &'a mut Inputs,

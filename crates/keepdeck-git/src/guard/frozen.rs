@@ -273,8 +273,11 @@ fn project<'a>(
             (b"filter", Some(_), b"required") => {}
             (b"user" | b"committer", None, b"name" | b"email")
             | (b"user", None, b"useconfigonly")
-            | (b"core", None, b"logallrefupdates" | b"sharedrepository")
+            | (b"core", None, b"logallrefupdates")
                 if usage == Use::UpdateRef => {}
+            // Index commands publish loose objects in the same store as
+            // reference updates. Git applies its own mode and umask rules.
+            (b"core", None, b"sharedrepository") if usage != Use::Status => {}
             (
                 b"core",
                 None,
