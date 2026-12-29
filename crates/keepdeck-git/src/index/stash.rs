@@ -111,27 +111,34 @@ fn contents(c: &Checkout, oid: &str) -> Result<Vec<File>, Error> {
             file.working = after;
         }
     }
+    let mut files: Vec<_> = files.into_values().collect();
     if let [other] = rest {
         if !parents(c, other)?.is_empty() {
             return Err(Unsupported);
         }
         for change in compare::paths(c.selected(), None, other)? {
             let entry = change.after.ok_or(Unsupported)?;
-            let path = entry.path.clone();
-            let file = File {
-                path: path.clone(),
+            // After rm --cached, U can share a path with H → I → W.
+            // Keep both rows, even if the two working images happen to match.
+            files.push(File {
+                path: entry.path.clone(),
                 base: None,
                 index: None,
                 working: stage(Some(entry)),
                 untracked: true,
-            };
-            if files.insert(path, file).is_some() {
-                return Err(Unsupported);
-            }
+            });
         }
+        files.sort_by(|a, b| a.path.cmp(&b.path));
     }
-    validate_paths(&files.keys().cloned().collect::<Vec<_>>())?;
-    Ok(files.into_values().collect())
+    if files.len() > super::MAX_PATHS
+        || files.iter().map(|f| f.path.len()).sum::<usize>() > super::NAME_BYTES
+    {
+        return Err(TooLarge);
+    }
+    let mut names: Vec<_> = files.iter().map(|file| file.path.clone()).collect();
+    names.dedup();
+    validate_paths(&names)?;
+    Ok(files)
 }
 
 pub fn read(c: &Checkout, version: &str, key: &Key) -> Result<Vec<File>, Error> {

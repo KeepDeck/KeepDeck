@@ -68,6 +68,13 @@ export function StashForm({ git, snapshot, busy, leaving, close, start }: {
   const invalidMessage = /\p{Cc}/u.test(message) || new TextEncoder().encode(message).length > 1024;
   const plan = result?.ok ? result.value : undefined;
   const restore = request?.kind === "apply" ? request : undefined;
+  const overlaps = new Set<number>();
+  plan?.files.forEach((file, i, files) => {
+    if (i && file.untracked && gitName(files[i - 1].path) === gitName(file.path)) {
+      overlaps.add(i - 1);
+      overlaps.add(i);
+    }
+  });
   return <section className="kdg-plan-form kdg-stash" aria-label="Stash">
     <header><strong>Stash</strong><Button ref={cancel} size="sm" onClick={close}>Close</Button></header>
     {snapshot.submodulesUnchecked && <p role="status">{submoduleNotice}</p>}
@@ -136,10 +143,16 @@ export function StashForm({ git, snapshot, busy, leaving, close, start }: {
         <div className="kdg-stash-list kd-selectable">
           {plan.files.map((file, i) => <div className="kdg-plan-source" key={i}>
             <bdi>{gitName(file.path)}</bdi><span>{layers(file)}</span>
+            {overlaps.has(i) && <code>{file.untracked
+              ? file.working?.oid
+              : <>Base {file.base?.oid ?? "absent"}<br />Index {file.index?.oid ?? "absent"}
+                  <br />Working tree {file.working?.oid ?? "absent"}</>}</code>}
           </div>)}
         </div>
         {!!plan.conflicts.length ? <div role="alert">
-          <p>Nothing changed. The stash is still available. Resolve these paths, refresh and try again.</p>
+          <p>{overlaps.size
+            ? "The stash contains tracked and untracked versions of the same path. Neither was applied. The stash is still available."
+            : "Nothing changed. The stash is still available. Resolve these paths, refresh and try again."}</p>
           <ul>{plan.conflicts.map((path, i) => <li key={i}><bdi>{gitName(path)}</bdi></li>)}</ul>
           <Button size="sm" disabled={disabled} onClick={() => review({ ...request })}>Check again</Button>
         </div> : <>

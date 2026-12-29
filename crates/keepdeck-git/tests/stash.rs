@@ -66,6 +66,57 @@ fn git_stashes_expose_both_axes_and_untracked_paths_and_reject_a_shifted_positio
     }
 }
 
+#[test]
+fn cached_removal_keeps_both_stash_rows_and_blocks_ambiguous_writes() {
+    for format in ["--object-format=sha1", "--object-format=sha256"] {
+        let home = tempfile::tempdir().unwrap();
+        let dir = home.path();
+        let c = setup(dir, format);
+        git(dir, &["rm", "--cached", "file"], b"");
+        fs::write(dir.join("file"), b"new").unwrap();
+        git(dir, &["stash", "push", "-u", "-qm", "cached"], b"");
+        let v = version(&c);
+        let key = stash::list(&c, &v).unwrap().remove(0).key;
+        let files = stash::read(&c, &v, &key).unwrap();
+        assert_eq!(files.len(), 2);
+        let oid = |spec| git(dir, &["rev-parse", spec], b"");
+        assert!(files.iter().all(|f| f.path == b"file" && f.index.is_none()));
+        assert!(!files[0].untracked);
+        assert_eq!(
+            files[0].base.as_ref().unwrap().oid.as_ref(),
+            oid("stash^1:file")
+        );
+        assert_eq!(
+            files[0].working.as_ref().unwrap().oid.as_ref(),
+            oid("stash:file")
+        );
+        assert!(files[1].untracked && files[1].base.is_none());
+        assert_eq!(
+            files[1].working.as_ref().unwrap().oid.as_ref(),
+            oid("stash^3:file")
+        );
+        for pop in [false, true] {
+            let action = Action::Apply {
+                key: key.clone(),
+                index: true,
+                pop,
+            };
+            let plan = stash::preview(&c, &v, &action).unwrap();
+            assert_eq!(plan.files, files);
+            assert_eq!(plan.conflicts, [b"file".to_vec()]);
+            assert_eq!(
+                stash::run(&c, &v, &action, &plan.evidence),
+                Err(Error::Changed)
+            );
+            assert_eq!(stash::read(&c, &v, &key).unwrap(), files);
+        }
+        let drop = Action::Drop { key };
+        assert_eq!(stash::preview(&c, &v, &drop).unwrap().files, files);
+        run(&c, &drop);
+        assert!(stash::list(&c, &version(&c)).unwrap().is_empty());
+    }
+}
+
 fn run(c: &Checkout, action: &Action) -> stash::Plan {
     let v = version(c);
     let plan = stash::preview(c, &v, action).unwrap();

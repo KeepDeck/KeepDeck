@@ -98,12 +98,28 @@ fn build(c: &Checkout, version: &str, action: &Action, seconds: Option<u64>) -> 
         }
     };
     let paths = paths(&files);
-    validate_paths(&paths)?;
+    if save {
+        validate_paths(&paths)?;
+    }
     let mut work = Vec::new();
     let mut index = Vec::new();
     let mut conflicts = Vec::new();
+    if matches!(action, Action::Apply { .. }) {
+        // There is no unambiguous single working image for overlapping
+        // tracked and untracked layers. Never install either one implicitly.
+        for pair in paths.windows(2) {
+            if pair[0] == pair[1] {
+                conflicts.push(pair[0].clone());
+            }
+        }
+    }
     let mut retains = false;
-    let (oid, time) = if let Action::Drop { key } = action {
+    let inspect_only = match action {
+        Action::Drop { key } => Some(key),
+        Action::Apply { key, .. } if !conflicts.is_empty() => Some(key),
+        _ => None,
+    };
+    let (oid, time) = if let Some(key) = inspect_only {
         (key.oid.clone(), 0)
     } else {
         if files.is_empty() || files.len() > discard::MAX_FILES {
