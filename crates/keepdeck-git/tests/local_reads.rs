@@ -164,6 +164,52 @@ fn index_and_range_reads_skip_fsmonitor_and_diff_drivers() {
 }
 
 #[test]
+fn stored_diffs_require_a_complete_bounded_filter_probe() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    init(dir);
+    fs::write(dir.join("file"), "committed\n").unwrap();
+    git(dir, &["commit", "-qam", "second"], b"");
+    fs::write(dir.join("file"), "staged\n").unwrap();
+    git(dir, &["add", "file"], b"");
+    fs::write(dir.join("file"), "working\n").unwrap();
+    fs::write(dir.join(".git/info/attributes"), "file filter=probe\n").unwrap();
+    git(
+        dir,
+        &["config", "filter.probe.clean", "echo ran > .git/ran; cat"],
+        b"",
+    );
+    git(dir, &["config", "include.path", "filters"], b"");
+    let filters = dir.join(".git/filters");
+    let staged = || diff::diff_file(dir, "file", true, None);
+    let range = || diff::diff_file_range(dir, "file", "HEAD~1", Some("HEAD"), None);
+    let paths = || diff::changed_files(dir, "HEAD~1", Some("HEAD"));
+    let refused = || {
+        assert!(matches!(staged(), Err(GitError::InvalidInput(_))));
+        assert!(matches!(range(), Err(GitError::InvalidInput(_))));
+        assert!(matches!(paths(), Err(GitError::InvalidInput(_))));
+    };
+
+    // The active clean driver and the included process drivers share a limit.
+    let included: String = (0..127)
+        .map(|i| format!("[filter \"f{i}\"]\nprocess = cat\n"))
+        .collect();
+    fs::write(&filters, &included).unwrap();
+    assert!(staged().unwrap().text.contains("+staged"));
+    assert!(range().unwrap().text.contains("+committed"));
+    assert_eq!(paths().unwrap()[0].path, "file");
+    fs::write(&filters, included + "[filter \"extra\"]\nclean = cat\n").unwrap();
+    refused();
+
+    // Repeated keys exceed the byte budget even with a single driver.
+    fs::write(&filters, "[filter \"probe\"]\nsmudge = cat\n".repeat(1024)).unwrap();
+    refused();
+    assert!(!dir.join(".git/ran").exists());
+    git(dir, &["hash-object", "--path=file", "--stdin"], b"check");
+    assert!(dir.join(".git/ran").exists());
+}
+
+#[test]
 fn working_diffs_refuse_required_conversions_without_starting_them() {
     for key in ["filter.probe.clean", "filter.probe.process"] {
         let temp = tempfile::tempdir().unwrap();
@@ -286,6 +332,8 @@ fn stored_diffs_and_blobs_do_not_fetch_from_a_reachable_promisor() {
     };
     assert!(missing().lines().any(|line| line.starts_with('?')));
     assert!(blob::file_at(&copy, "file", Some("HEAD")).is_err());
+    // With no checkout the index is empty. The staged deletion needs the blob.
+    assert!(diff::diff_file(&copy, "file", true, None).is_err());
     assert!(diff::diff_file_range(&copy, "file", "HEAD^", Some("HEAD"), None).is_err());
     assert!(missing().lines().any(|line| line.starts_with('?')));
     assert_eq!(git(&copy, &["cat-file", "blob", "HEAD:file"], b""), "base");

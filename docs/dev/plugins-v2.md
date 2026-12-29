@@ -75,6 +75,14 @@ Every asynchronous result belongs to a particular owner and request. Invalidate 
 
 For `services.fs.watch` and `services.git.watch`, each handle needs its own grant even when several subscribers share an OS watch. Await `ready` to detect refusal. A workspace change can revoke access after a successful start. During a recheck the host holds back notifications and coalesces them into one refresh if access survives. A refused handle stays silent. Dispose it and subscribe again when opening an available directory. The built-in Git view separately follows its checkout through `waitForChange`.
 
+### Local Git diffs
+
+`services.git.diffFile` and `services.git.changedFiles` use the same [filter checks](../../crates/keepdeck-git/src/guard.rs) for working files, staged patches (`--cached`) and comparisons between two revisions. A comparison can fail even when the file has no filter. The host needs a complete list of configured drivers so it can disable them for the Git process. External diff and text conversion programs are disabled. A patch that needs a missing blob fails without fetching it.
+
+The oldest version tested here is Apple Git 2.39.5. Git 2.98.0 also passed the [local read tests](../../crates/keepdeck-git/tests/local_reads.rs). The host checks capabilities at runtime. Git must report a key supplied through `GIT_CONFIG_COUNT` in the `command` scope of `git config --show-scope`. A failed probe or missing key rejects the read.
+
+The probe follows Git configuration includes. Its output may contain at most 16 KiB of filter key names, scopes and separators, including the probe key. Repeated keys count toward this byte limit. The host can override at most 128 distinct drivers with a `clean` or `process` setting. Exceeding either limit rejects the read before Git runs the diff.
+
 ### External plugins
 
 A package has three kinds of entry point at its root.
