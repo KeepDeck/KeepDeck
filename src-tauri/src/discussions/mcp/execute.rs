@@ -178,7 +178,10 @@ impl Work<'_> {
                 let mut reply = Err(Failure::Unavailable);
                 self.service
                     .execute_git(ticket, checkout, selection, |answer| reply = answer)?;
-                Ok(json!(file.answer(reply?)?))
+                let reader = Author::Agent {
+                    assignment_uuid: self.lease.seat.assignment.clone(),
+                };
+                Ok(json!(file.answer(reply?, &reader)?))
             }
         }
     }

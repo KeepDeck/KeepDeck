@@ -3,6 +3,82 @@ use crate::infrastructure::tests::git;
 use std::{fs, path::Path};
 
 #[test]
+fn only_the_author_gets_a_delivery_handle_from_thread_or_reply_history() {
+    use keepdeck_discussions_api::{
+        Draft, Message, PublishedMessage, Review, ReviewItems, ReviewRound, Thread, ThreadStatus,
+    };
+    let first = Author::Agent {
+        assignment_uuid: "one".into(),
+    };
+    let other = Author::Agent {
+        assignment_uuid: "two".into(),
+    };
+    for author in [&first, &Author::User] {
+        let post = PublishedMessage {
+            publication_id: "sent".into(),
+            author: author.clone(),
+            revision: Draft {
+                message: Message {
+                    review_uid: "r".into(),
+                    message_id: "m".into(),
+                },
+                thread_id: "t".into(),
+                round: 1,
+                version: 1,
+                anchor: None,
+                body: "note".into(),
+            },
+        };
+        let root = Thread {
+            root: post.clone(),
+            status: ThreadStatus::Open,
+            version: 1,
+            can_mark_ready: false,
+            can_decide: false,
+            can_reopen: false,
+        };
+        for (items, path) in [
+            (
+                ReviewItems::Threads(vec![root]),
+                "/result/items/rows/0/root",
+            ),
+            (ReviewItems::Replies(vec![post]), "/result/items/rows/0"),
+        ] {
+            let history = Review {
+                assignment: None,
+                number: 12,
+                current: ReviewRound {
+                    review_uid: "r".into(),
+                    number: 1,
+                },
+                presentation: Presentation::Git {
+                    snapshot: "s".into(),
+                },
+                items,
+                next: None,
+            };
+            for reader in [&Author::User, &first, &other] {
+                let view = Answer::project(
+                    "s".into(),
+                    Reply::Review(history.clone()),
+                    reader,
+                    |_, _| unreachable!(),
+                )
+                .unwrap();
+                let data = serde_json::to_value(view).unwrap();
+                let message = data.pointer(path).unwrap();
+                assert_eq!(message["revision"]["body"], "note");
+                if author == reader {
+                    assert_eq!(message["publicationId"], "sent");
+                } else {
+                    assert!(message.get("publicationId").is_none());
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn the_client_chooses_lines_but_cannot_supply_the_author_anchor_or_snapshot() {
     use serde_json::{from_value, json, to_value};
     let temp = repo();
@@ -19,7 +95,7 @@ fn the_client_chooses_lines_but_cannot_supply_the_author_anchor_or_snapshot() {
     let action = || from_value::<Action>(draft.clone()).unwrap();
     let list = file.request(None, Action::List).unwrap();
     assert!(matches!(list, Request::List));
-    let initial = file.answer(Reply::Drafts(vec![])).unwrap();
+    let initial = file.answer(Reply::Drafts(vec![]), &Author::User).unwrap();
     for id in [None, Some("other")] {
         assert_eq!(file.request(id, action()), Err(Failure::Conflict));
     }
@@ -39,7 +115,11 @@ fn the_client_chooses_lines_but_cannot_supply_the_author_anchor_or_snapshot() {
         round: 1,
         version: 1,
     };
-    let reply = to_value(file.answer(Reply::Draft(message.clone())).unwrap()).unwrap();
+    let reply = to_value(
+        file.answer(Reply::Draft(message.clone()), &Author::User)
+            .unwrap(),
+    )
+    .unwrap();
     assert_eq!(
         reply["result"]["draft"]["anchor"],
         json!({"path":"a","side":"after","lines":{"start":1,"end":2},"quote":"item\r\n","position":{"kind":"exact","lines":{"start":1,"end":2}}})
@@ -50,7 +130,7 @@ fn the_client_chooses_lines_but_cannot_supply_the_author_anchor_or_snapshot() {
         next.request(Some(&initial.snapshot), action()),
         Err(Failure::Conflict)
     );
-    let reply = to_value(next.answer(Reply::Draft(message)).unwrap()).unwrap();
+    let reply = to_value(next.answer(Reply::Draft(message), &Author::User).unwrap()).unwrap();
     assert_eq!(
         reply["result"]["draft"]["anchor"]["position"]["kind"],
         "missing"

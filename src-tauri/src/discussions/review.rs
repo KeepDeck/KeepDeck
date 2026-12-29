@@ -134,7 +134,7 @@ pub(super) fn run(
     let mut out = Err(Failure::Unavailable);
     service.execute_git(ticket, checkout, query.selection, |reply| out = reply)?;
     // Locate quotations outside the Store transaction and lifecycle guard.
-    file.answer(out?)
+    file.answer(out?, &Author::User)
 }
 
 #[tauri::command]

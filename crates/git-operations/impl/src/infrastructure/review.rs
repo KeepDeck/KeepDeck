@@ -11,7 +11,7 @@ pub use crate::domain::{
 };
 use keepdeck_discussions_api::{
     anchor::{Anchor, Comparison, Side},
-    Failure, Presentation, Reply, Request, Source,
+    Author, Failure, Presentation, Reply, Request, Source,
 };
 use keepdeck_git::{blob::Body, checkout::Checkout};
 use sha2::{Digest, Sha256};
@@ -327,8 +327,9 @@ impl ReviewFile {
         })
     }
 
-    pub fn answer(&self, reply: Reply) -> Result<Answer, Failure> {
-        Answer::project(hex(self.snapshot), reply, |anchor, side| {
+    /// The caller supplies its admitted subject outside the action payload.
+    pub fn answer(&self, reply: Reply, reader: &Author) -> Result<Answer, Failure> {
+        Answer::project(hex(self.snapshot), reply, reader, |anchor, side| {
             self.locate(self.source(), anchor, side)
         })
     }

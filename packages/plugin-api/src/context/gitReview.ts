@@ -22,7 +22,12 @@ export type ReviewDraft = {
   body: string;
   anchor: ReviewAnchor | null;
 };
-export type ReviewPost = { author: ReviewAuthor; revision: ReviewDraft };
+export type ReviewPost = {
+  author: ReviewAuthor;
+  revision: ReviewDraft;
+  /** Only the author can look up delivery receipts for this publication. */
+  publicationId?: string;
+};
 export type ReviewThread = {
   root: ReviewPost;
   status: "open" | "ready" | "closed";

@@ -270,6 +270,8 @@ struct Discussion {
 
 #[derive(Serialize)]
 struct Post {
+    #[serde(rename = "publicationId", skip_serializing_if = "Option::is_none")]
+    publication_id: Option<String>,
     author: Author,
     revision: Comment,
 }
@@ -305,6 +307,7 @@ impl Answer {
     pub(crate) fn project(
         snapshot: String,
         reply: Reply,
+        reader: &Author,
         locate: impl Fn(&Anchor, Side) -> Position,
     ) -> Result<Self, Failure> {
         let comment = |d: Draft| -> Result<Comment, Failure> {
@@ -337,6 +340,7 @@ impl Answer {
         };
         let post = |p: PublishedMessage| -> Result<Post, Failure> {
             Ok(Post {
+                publication_id: (&p.author == reader).then_some(p.publication_id),
                 author: p.author,
                 revision: comment(p.revision)?,
             })
