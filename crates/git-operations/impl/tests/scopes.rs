@@ -1,6 +1,7 @@
 use keepdeck_git_operations::domain::wire::{
-    GitContent, GitExtent, GitFailure, GitGraphRequest, GitHead, GitLocalRequest, GitLocalView,
-    GitName, GitTarget, GitTeam, GitTreeDirectory,
+    GitCommitRange, GitCommitRequest, GitContent, GitExtent, GitFailure, GitFileRequest,
+    GitGraphPage, GitGraphRequest, GitHead, GitLocalRequest, GitLocalView, GitName, GitTarget,
+    GitTeam, GitTreeDirectory,
 };
 use keepdeck_git_operations::domain::Roots;
 use keepdeck_git_operations::infrastructure::GitOperations;
@@ -165,9 +166,53 @@ async fn a_team_has_its_own_detached_checkout_and_never_uses_a_workspace_fallbac
                 scope.scope.clone(),
                 request("unknown", 1, None),
                 GitTreeDirectory {
-                    commit: oid,
+                    commit: oid.clone(),
                     path: GitName::Text(String::new())
                 }
+            )
+            .await,
+        Err(GitFailure::NotCheckout)
+    );
+    assert_eq!(
+        service
+            .changes(
+                owner.clone(),
+                scope.scope.clone(),
+                request("unknown", 1, None),
+                GitCommitRange {
+                    commit: oid.clone(),
+                    parent: None
+                },
+            )
+            .await,
+        Err(GitFailure::NotCheckout)
+    );
+    assert_eq!(
+        service
+            .file(
+                owner.clone(),
+                scope.scope.clone(),
+                GitFileRequest {
+                    version: "unknown".into(),
+                    attempt: 1,
+                    commit: oid,
+                    path: GitName::Text("outside".into()),
+                },
+            )
+            .await,
+        Err(GitFailure::NotCheckout)
+    );
+    assert_eq!(
+        service
+            .compare_commit(
+                owner.clone(),
+                scope.scope.clone(),
+                GitCommitRequest {
+                    version: "unknown".into(),
+                    attempt: 2,
+                    selection: "unknown".into(),
+                    index: 0,
+                },
             )
             .await,
         Err(GitFailure::NotCheckout)
@@ -510,6 +555,152 @@ async fn linked_checkout_checks_common_shallow_before_open_and_between_pages() {
     );
 }
 
+async fn open_history(dir: &Path) -> (GitOperations, String, GitGraphPage) {
+    let state = roots(dir);
+    let ops = GitOperations::start(move || state.clone(), |_, _| None);
+    let owner = ops.bind().unwrap();
+    let key = ops
+        .discover(owner.clone(), target(), 1)
+        .await
+        .unwrap()
+        .scope;
+    let snapshot = ops.snapshot(owner.clone(), key.clone()).await.unwrap();
+    let version = snapshot.repository.unwrap().graph_version;
+    let page = ops
+        .graph(owner.clone(), key, request(&version, 1, None))
+        .await
+        .unwrap();
+    assert_eq!(page.version, version);
+    (ops, owner, page)
+}
+
+#[tokio::test]
+async fn the_last_changes_page_keeps_earlier_root_files_readable() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    git(dir, &["init", "-q", "-b", "main"]);
+    for i in 0..129 {
+        std::fs::write(dir.join(format!("file-{i:03}")), format!("content {i}")).unwrap();
+    }
+    git(dir, &["add", "."]);
+    git(dir, &["commit", "-qm", "root"]);
+    let (ops, owner, history) = open_history(dir).await;
+    let range = GitCommitRange {
+        commit: history.rows[0].oid.clone(),
+        parent: None,
+    };
+    let changes = |next| {
+        ops.changes(
+            owner.clone(),
+            history.scope.clone(),
+            request(&history.version, 1, next),
+            range.clone(),
+        )
+    };
+    let first = changes(None).await.unwrap();
+    assert_eq!(
+        (&first.scope, &first.version),
+        (&history.scope, &history.version)
+    );
+    assert_eq!(first.changes.len(), 128);
+    let last = changes(Some(first.next.unwrap())).await.unwrap();
+    assert!(last.next.is_none());
+    assert_eq!(last.changes.len(), 1);
+    assert_eq!(last.changes[0].index, 128);
+    assert_eq!(first.selection, last.selection);
+    let comparison = ops
+        .compare_commit(
+            owner,
+            history.scope.clone(),
+            GitCommitRequest {
+                version: first.version,
+                attempt: 1,
+                selection: first.selection,
+                index: first.changes[7].index,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        (comparison.scope, comparison.version),
+        (history.scope, history.version)
+    );
+    assert!(comparison.before.is_none());
+    let after = comparison.after.unwrap();
+    assert_eq!(after.path, GitName::Text("file-007".into()));
+    assert_eq!(
+        after.content,
+        GitContent::Text {
+            text: "content 7".into()
+        }
+    );
+}
+
+#[tokio::test]
+async fn switching_merge_parents_invalidates_the_old_selection_even_for_the_same_path() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    conflicting_merge(dir);
+    std::fs::write(dir.join("file"), "merged").unwrap();
+    git(dir, &["add", "file"]);
+    git(dir, &["commit", "-qm", "merge"]);
+    let (ops, owner, history) = open_history(dir).await;
+    let merge = &history.rows[0];
+    let text = |s: &str| GitContent::Text { text: s.into() };
+    // A file can be opened before any change table exists.
+    let file = ops
+        .file(
+            owner.clone(),
+            history.scope.clone(),
+            GitFileRequest {
+                version: history.version.clone(),
+                attempt: 1,
+                commit: merge.parents[1].clone(),
+                path: GitName::Text("file".into()),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        (&file.scope, &file.version),
+        (&history.scope, &history.version)
+    );
+    assert_eq!(file.file.content, text("theirs\n"));
+
+    let changes = |attempt, parent: usize| {
+        ops.changes(
+            owner.clone(),
+            history.scope.clone(),
+            request(&history.version, attempt, None),
+            GitCommitRange {
+                commit: merge.oid.clone(),
+                parent: Some(merge.parents[parent].clone()),
+            },
+        )
+    };
+    let compare = |attempt, selection: &str| {
+        ops.compare_commit(
+            owner.clone(),
+            history.scope.clone(),
+            GitCommitRequest {
+                version: history.version.clone(),
+                attempt,
+                selection: selection.into(),
+                index: 0,
+            },
+        )
+    };
+    let main = changes(1, 0).await.unwrap();
+    let first = compare(2, &main.selection).await.unwrap();
+    assert_eq!(first.before.unwrap().content, text("ours\n"));
+    let topic = changes(2, 1).await.unwrap();
+    assert_eq!(compare(3, &main.selection).await, Err(GitFailure::Stale));
+    let second = compare(4, &topic.selection).await.unwrap();
+    assert_eq!(second.before.unwrap(), file.file);
+    assert_eq!(first.after, second.after);
+    assert_eq!(second.after.unwrap().content, text("merged"));
+}
+
 #[tokio::test]
 async fn separate_rows_for_the_same_path_distinguish_deletion_from_empty_text() {
     let tmp = tempfile::tempdir().unwrap();
@@ -563,11 +754,7 @@ async fn separate_rows_for_the_same_path_distinguish_deletion_from_empty_text() 
     );
 }
 
-#[tokio::test]
-async fn conflict_compares_selected_stages_and_distinguishes_a_missing_base() {
-    use keepdeck_git_operations::domain::wire::GitConflictSide::{Base, Ours, Theirs, Working};
-    let tmp = tempfile::tempdir().unwrap();
-    let dir = tmp.path();
+fn conflicting_merge(dir: &Path) {
     git(dir, &["init", "-q", "-b", "main"]);
     git(dir, &["commit", "--allow-empty", "-qm", "root"]);
     git(dir, &["branch", "topic"]);
@@ -586,6 +773,14 @@ async fn conflict_compares_selected_stages_and_distinguishes_a_missing_base() {
             .code(),
         Some(1)
     );
+}
+
+#[tokio::test]
+async fn conflict_compares_selected_stages_and_distinguishes_a_missing_base() {
+    use keepdeck_git_operations::domain::wire::GitConflictSide::{Base, Ours, Theirs, Working};
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    conflicting_merge(dir);
     let state = roots(dir);
     let ops = GitOperations::start(move || state.clone(), |_, _| None);
     let owner = ops.bind().unwrap();
