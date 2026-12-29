@@ -34,8 +34,18 @@ pub(crate) fn write_checked<E: From<Error>>(
     deadline: Instant,
     verify: impl FnOnce() -> Result<(), E>,
 ) -> Result<bool, E> {
+    let config = Frozen::for_update(checkout.layout()).map_err(|_| Error::Unsupported)?;
+    write_frozen(checkout, &config, edits, deadline, verify)
+}
+
+pub(crate) fn write_frozen<E: From<Error>>(
+    checkout: &Checkout,
+    config: &Frozen,
+    edits: String,
+    deadline: Instant,
+    verify: impl FnOnce() -> Result<(), E>,
+) -> Result<bool, E> {
     use Error::*;
-    let config = Frozen::for_update(checkout.layout()).map_err(|_| Unsupported)?;
     let (mut git, _) = guard::command(
         checkout.selected(),
         &["update-ref", "--no-deref", "--stdin"],

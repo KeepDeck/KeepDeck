@@ -182,9 +182,10 @@ fn inspect(
     exists(&common, "packed-refs", Kind::File).map_err(|_| Unsupported)?;
     exists(&common, &format!("logs/{full}"), Kind::File).map_err(|_| Unsupported)?;
     let loose = exists(&common, &full, Kind::File).map_err(|_| Unsupported)?;
-    let conflicts = refs
-        .iter()
-        .any(|r| r.name != full.as_bytes() && branch::conflicts(&r.name, full.as_bytes()));
+    let conflicts = !branch::exact_parents(&common, &full)
+        || refs.iter().any(|r| {
+            r.name != full.as_bytes() && branch::conflicts(&r.name, full.as_bytes())
+        });
     let mut annotation = None;
     let tag = match action {
         Action::Create {
@@ -192,6 +193,9 @@ fn inspect(
         } => {
             if loose || conflicts || find(refs, &full).is_some() {
                 return Err(Exists);
+            }
+            if !branch::representable(dir, &full) {
+                return Err(InvalidName);
             }
             check_signing(checkout, message.is_some())?;
             if oid(commit.as_bytes(), width).is_none()

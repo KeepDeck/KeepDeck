@@ -48,6 +48,42 @@ fn delete(tag: &Tag) -> Action {
 }
 
 #[test]
+fn packed_tags_and_each_existing_directory_keep_their_exact_spelling() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let (c, first) = init(dir, "--object-format=sha1");
+    let next = git(dir, &["rev-parse", "HEAD"], b"");
+    for name in ["café", "v/Release/first", "d/Å/one"] {
+        git(dir, &["tag", name, &first], b"");
+    }
+    git(dir, &["pack-refs", "--all", "--prune"], b"");
+    let packed = fs::read(dir.join(".git/packed-refs")).unwrap();
+    let v = version(&c);
+    for name in ["cafe\u{301}", "v/release/second", "d/a\u{30a}/two"] {
+        assert_eq!(preview(&c, &v, &create(name, &next, Some("tag"))), Err(Error::Exists));
+    }
+    let action = create("v/Release/second", &next, Some("tag"));
+    let plan = preview(&c, &v, &action).unwrap();
+    assert_eq!(run(&c, &v, &action, &plan.evidence()), Ok(Outcome::Completed));
+    assert_eq!(read(&c, &version(&c), "v/Release/second").unwrap(), plan.tag);
+    assert_eq!(fs::read(dir.join(".git/packed-refs")).unwrap(), packed);
+    assert_eq!(git(dir, &["rev-parse", "refs/tags/café"], b""), first);
+}
+
+#[test]
+fn an_empty_directory_with_a_different_spelling_can_appear_after_preview() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let (c, first) = init(dir, "--object-format=sha1");
+    let action = create("release/next", &first, Some("tag"));
+    let v = version(&c);
+    let plan = preview(&c, &v, &action).unwrap();
+    fs::create_dir(dir.join(".git/refs/tags/Release")).unwrap();
+    assert!(run(&c, &v, &action, &plan.evidence()).is_err());
+    assert_eq!(git(dir, &["tag", "--list"], b""), "");
+}
+
+#[test]
 fn preview_predicts_the_exact_object_without_writing_and_delete_keeps_the_other_tag() {
     for format in ["--object-format=sha1", "--object-format=sha256"] {
         let tmp = tempfile::tempdir().unwrap();

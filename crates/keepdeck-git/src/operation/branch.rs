@@ -108,12 +108,94 @@ pub(super) fn check_name(root: &Path, name: &str) -> Result<(), Error> {
     }
 }
 
+// Comparison only. Never pass a folded spelling to Git or the file system.
+pub(super) fn folded(name: &str) -> String {
+    use unicode_normalization::UnicodeNormalization;
+    name.nfd()
+        .flat_map(char::to_lowercase)
+        .flat_map(char::to_uppercase)
+        .nfd()
+        .collect()
+}
+
 pub(super) fn conflicts(existing: &[u8], name: &[u8]) -> bool {
-    let n = existing.len().min(name.len());
-    existing[..n].eq_ignore_ascii_case(&name[..n])
-        && (existing.len() == name.len()
-            || existing.get(n) == Some(&b'/')
-            || name.get(n) == Some(&b'/'))
+    let components = |b: &u8| *b == b'/';
+    for (a, b) in existing.split(components).zip(name.split(components)) {
+        if a == b {
+            continue;
+        }
+        // Even when the leaves differ, a directory cannot safely have
+        // two spellings. Unrelated subtrees are independent.
+        return if a.is_ascii() && b.is_ascii() {
+            a.eq_ignore_ascii_case(b)
+        } else if let (Ok(a), Ok(b)) = (std::str::from_utf8(a), std::str::from_utf8(b)) {
+            folded(a) == folded(b)
+        } else {
+            a.eq_ignore_ascii_case(b)
+        };
+    }
+    // Equal names or a file occupying a required directory.
+    true
+}
+
+// Git omits empty directories and dangling symrefs from for-each-ref.
+// Check the actual spelling of each existing directory, including those
+// Git created while preparing its locks.
+pub(super) fn exact_parents(common: &std::fs::File, full: &str) -> bool {
+    use keepdeck_fs::beneath::open_beneath;
+    let Ok(mut dir) = common.try_clone() else { return false };
+    let mut parts = full.split('/').peekable();
+    while let Some(part) = parts.next() {
+        if parts.peek().is_none() {
+            break;
+        }
+        let Ok(entries) = rustix::fs::Dir::read_from(&dir) else { return false };
+        let mut found = false;
+        for (i, entry) in entries.enumerate() {
+            if i >= crate::status::MAX_ENTRIES {
+                return false;
+            }
+            let Ok(entry) = entry else { return false };
+            let name = entry.file_name().to_bytes();
+            if name == part.as_bytes() {
+                found = true;
+            } else if conflicts(name, part.as_bytes()) {
+                return false;
+            }
+        }
+        match open_beneath(&dir, Path::new(part)) {
+            Ok(child) if found => dir = child,
+            Err(error) if !found && error.kind() == std::io::ErrorKind::NotFound => return true,
+            _ => return false,
+        }
+    }
+    true
+}
+
+// A freshly written decomposed name can be reported under a different
+// spelling even when Git has no other ref to collide with.
+pub(super) fn representable(root: &Path, full: &str) -> bool {
+    !cfg!(target_os = "macos")
+        || unicode_normalization::is_nfc(full)
+        || git(root, &[
+            "config", "--includes", "--type=bool", "--default=false", "--get",
+            "core.precomposeunicode",
+        ]).is_ok_and(|value| value == b"false\n")
+}
+
+fn vacant(checkout: &Checkout, full: &str, refs: &[Reference]) -> Result<(), Error> {
+    let common = open_dir(&checkout.layout().common).map_err(|_| Changed)?;
+    if refs.iter().any(|r| conflicts(&r.name, full.as_bytes())) || !exact_parents(&common, full) {
+        return Err(Exists);
+    }
+    if !representable(checkout.selected(), full) {
+        return Err(InvalidName);
+    }
+    match stat_beneath(&common, Path::new(full)) {
+        Ok(_) => Err(Exists),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(_) => Err(Unavailable),
+    }
 }
 
 pub(super) fn config(root: &Path) -> Result<Vec<u8>, Error> {
@@ -300,12 +382,7 @@ fn inspect(
     };
     if let Some(name) = new {
         check_name(root, name)?;
-        if refs
-            .iter()
-            .filter_map(|r| r.name.strip_prefix(b"refs/heads/"))
-            .any(|r| conflicts(r, name.as_bytes()))
-            || branch.is_some_and(|b| conflicts(b.as_bytes(), name.as_bytes()))
-        {
+        if branch.is_some_and(|b| conflicts(b.as_bytes(), name.as_bytes())) {
             return Err(Exists);
         }
     }
@@ -325,12 +402,7 @@ fn inspect(
     // for-each-ref omits dangling symbolic refs. Older Git will replace
     // such a ref even in a no-deref create transaction.
     if let Some(full) = &destination {
-        let common = open_dir(&checkout.layout().common).map_err(|_| Changed)?;
-        match stat_beneath(&common, Path::new(full)) {
-            Ok(_) => return Err(Exists),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(_) => return Err(Unavailable),
-        }
+        vacant(checkout, full, refs)?;
     }
     held.extend(destination.as_deref());
     let (source, recovery) = if matches!(action, Action::Restore { .. }) {
@@ -483,10 +555,13 @@ fn create(
     } else if let (Some(_), Some(head)) = (plan.recovery, &plan.head) {
         edits.push_str(&format!("verify HEAD {head}\n"));
     }
-    edits.push_str(&format!("create refs/heads/{name} {}\n", plan.target));
+    let full = format!("refs/heads/{name}");
+    edits.push_str(&format!("create {full} {}\n", plan.target));
+    let deadline = std::time::Instant::now() + cmd::GIT_TIMEOUT;
+    let layout = checkout.layout();
+    let config = guard::Frozen::for_update(layout)?;
+    let mut head_verify;
     if let Some(expected) = plan.recovery {
-        let layout = checkout.layout();
-        let config = guard::Frozen::for_update(layout)?;
         if recovery(checkout, reference, &plan.target)? != expected {
             return Err(Changed);
         }
@@ -494,7 +569,6 @@ fn create(
         // zero -> zero HEAD record. Prepare a dereferencing verify instead:
         // Git holds HEAD and its missing referent through the separate
         // no-deref create. Drop aborts the verify without a reflog write.
-        let mut head_verify;
         if plan.head.is_none() && reference.is_none() {
             let branch = plan.branch.as_deref().ok_or(Changed)?;
             check_name(root, branch)?;
@@ -503,7 +577,7 @@ fn create(
             head_verify = transaction::Transaction::prepare(
                 probe,
                 "verify HEAD\n".into(),
-                std::time::Instant::now() + cmd::GIT_TIMEOUT,
+                deadline,
             )?;
             if git(root, &["symbolic-ref", "--no-recurse", "HEAD"])?
                 != format!("refs/heads/{branch}\n").as_bytes()
@@ -512,13 +586,11 @@ fn create(
                 return Err(Changed);
             }
         }
-        return Ok(control::transaction_with(
-            root,
-            &edits,
-            Some((layout, &config)),
-        )?);
     }
-    Ok(control::transaction(root, &edits)?)
+    transaction::write_frozen(checkout, &config, edits, deadline, || {
+        checkout.verify().map_err(|_| Changed)?;
+        vacant(checkout, &full, &refs::read(root)?)
+    })
 }
 
 /// Delete only the direct, unoccupied tip observed before checkout removal.

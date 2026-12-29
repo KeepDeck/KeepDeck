@@ -3297,6 +3297,7 @@ dependencies = [
  "rustix",
  "sha2",
  "tempfile",
+ "unicode-normalization",
 ]
 
 [[package]]

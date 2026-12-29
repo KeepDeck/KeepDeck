@@ -205,6 +205,22 @@ fn an_unborn_linked_head_restores_to_shared_refs_without_changing_either_log() {
 }
 
 #[test]
+fn a_packed_branch_reserves_each_equivalent_component() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let tip = init(root);
+    git(root, &["branch", "topic/café/first"], b"");
+    git(root, &["pack-refs", "--all", "--prune"], b"");
+    let checkout = Checkout::open(root).unwrap();
+    let v = version(&checkout);
+    for name in ["Topic/second", "topic/CAFE\u{301}/second", "topic/cafe\u{301}"] {
+        assert_eq!(preview(&checkout, &v, &create(name), &tip, Some(MAIN)), Err(Error::Exists));
+    }
+    apply(&checkout, create("topic/café/second"), &tip, Some(MAIN));
+    assert_eq!(git(root, &["rev-parse", "refs/heads/topic/café/second"], b""), tip);
+}
+
+#[test]
 fn create_from_a_tag_or_ancestor_then_switch_rename_detach_and_delete() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();

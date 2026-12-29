@@ -14,6 +14,7 @@ keepdeck-fs = { path = "../keepdeck-fs" }
 keepdeck-proc = { path = "../keepdeck-proc" }
 # Private scratch space for index transactions and their unpublished objects.
 tempfile = "3"
+unicode-normalization = "0.1"
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1.1.4", features = ["event", "fs", "process"] }

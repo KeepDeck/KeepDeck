@@ -673,28 +673,13 @@ pub(super) fn command(root: &Path, args: &[&str]) -> Result<(Command, Vec<String
 /// Edits use only validated full ref names and exact object ids. After
 /// dispatch any missing acknowledgement has an uncertain outcome.
 pub(super) fn transaction(root: &Path, edits: &str) -> Result<bool, Error> {
-    transaction_with(root, edits, None)
-}
-
-pub(super) fn transaction_with(
-    root: &Path,
-    edits: &str,
-    frozen: Option<(&crate::layout::Layout, &guard::Frozen)>,
-) -> Result<bool, Error> {
     use crate::cmd;
     use std::io::{Seek, Write};
     let mut input = tempfile::tempfile().map_err(|_| Unavailable)?;
     writeln!(input, "start\n{edits}prepare\ncommit").map_err(|_| Unavailable)?;
     input.rewind().map_err(|_| Unavailable)?;
     let args = &["update-ref", "--no-deref", "--stdin"];
-    let (cmd, shown) = if let Some((layout, config)) = frozen {
-        let (mut git, shown) = guard::command(root, args);
-        config.configure(&mut git, layout);
-        config.verify().map_err(|_| Changed)?;
-        (git, shown)
-    } else {
-        command(root, args)?
-    };
+    let (cmd, shown) = command(root, args)?;
     Ok(cmd::run_interruptible(
         cmd,
         input.into(),
