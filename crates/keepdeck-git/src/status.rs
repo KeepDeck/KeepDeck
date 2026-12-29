@@ -190,7 +190,7 @@ pub(crate) fn read(
     {
         b"".as_slice()
     } else {
-        response = probe_paths(path, &["--show-prefix"])?;
+        response = probe_paths(path, &["--show-prefix"], None)?;
         response.strip_suffix(b"\n").ok_or_else(invalid)?
     };
     let mut result = parse_status(&output, prefix)?;

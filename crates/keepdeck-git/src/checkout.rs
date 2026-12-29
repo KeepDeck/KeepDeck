@@ -1,11 +1,12 @@
 //! Keep the identity of a selected directory and its Git checkout across
 //! asynchronous reads. An open directory keeps its inode from being reused.
 
-use crate::layout::{discover, Layout};
+use crate::layout::{discover, discover_with_cancel, Layout};
 use crate::GitError;
 use std::fs::{self, File};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 
 #[derive(Debug)]
 struct Directory {
@@ -98,7 +99,15 @@ impl Checkout {
     /// commondir. Use around a read and discard its result on either failure.
     /// This is not a lock against concurrent filesystem changes.
     pub fn verify(&self) -> Result<(), GitError> {
-        if !self.current() || discover(self.selected())? != self.layout || !self.current() {
+        self.verify_with_cancel(None)
+    }
+
+    /// Interrupt Git's path probes when the owner abandons a read.
+    pub fn verify_with_cancel(&self, cancelled: Option<&AtomicBool>) -> Result<(), GitError> {
+        if !self.current()
+            || discover_with_cancel(self.selected(), cancelled)? != self.layout
+            || !self.current()
+        {
             return Err(changed());
         }
         Ok(())

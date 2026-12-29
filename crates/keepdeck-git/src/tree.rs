@@ -42,7 +42,7 @@ fn read(
     cancelled: &AtomicBool,
 ) -> Result<Vec<u8>, GitError> {
     let command = std::iter::once(OsStr::new("--literal-pathspecs")).chain(args.iter().copied());
-    let output = run_git_cancellable(dir, command, cap, cancelled)?;
+    let output = run_git_cancellable(dir, command, cap, Some(cancelled))?;
     if output.truncated {
         return Err(invalid());
     }

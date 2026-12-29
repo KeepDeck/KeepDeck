@@ -38,7 +38,7 @@ fn invalid() -> GitError {
 }
 
 fn output(dir: &Path, args: &[&str], cancelled: &AtomicBool) -> Result<Vec<u8>, GitError> {
-    let result = run_git_cancellable(dir, args.iter().map(OsStr::new), MAX_BYTES, cancelled)?;
+    let result = run_git_cancellable(dir, args.iter().map(OsStr::new), MAX_BYTES, Some(cancelled))?;
     if result.truncated {
         return Err(invalid());
     }

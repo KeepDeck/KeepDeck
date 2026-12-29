@@ -1,3 +1,4 @@
+use super::content;
 use crate::domain::wire::{GitFailure, GitTreeEntry, GitTreeKind};
 use keepdeck_git::checkout::Checkout;
 use keepdeck_git::tree::{self, Kind, Listing};
@@ -83,17 +84,15 @@ impl Reader {
             Slot::Open(c) if c.root == root && c.requested == commit && c.path == path => (),
             _ => return Err(GitFailure::Stale),
         }
-        checkout.verify().map_err(|_| GitFailure::Changed)?;
-        let result = slot
-            .cursor(root, commit, path, &self.0.cancelled)
-            .and_then(|cursor| cursor.page(&self));
-        if !matches!(&result, Ok(page) if page.has_more) {
-            *slot = Slot::Closed;
-        }
-        self.active()?;
-        checkout.verify().map_err(|_| GitFailure::Changed)?;
-        self.active()?;
-        result
+        content::checked(checkout, &self.0.cancelled, || {
+            let result = slot
+                .cursor(root, commit, path, &self.0.cancelled)
+                .and_then(|cursor| cursor.page(&self));
+            if !matches!(&result, Ok(page) if page.has_more) {
+                *slot = Slot::Closed;
+            }
+            result
+        })
     }
 }
 

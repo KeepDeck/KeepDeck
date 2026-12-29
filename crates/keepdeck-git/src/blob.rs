@@ -50,7 +50,7 @@ pub fn read_oid(
             repo,
             ["cat-file", arg, oid].map(OsStr::new),
             limit,
-            cancelled,
+            Some(cancelled),
         )?;
         if out.truncated {
             return Err(invalid());

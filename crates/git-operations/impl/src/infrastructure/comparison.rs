@@ -38,20 +38,14 @@ impl Local {
         let change = self.changes.get(index).ok_or(GitFailure::Stale)?;
         let (before, after) = sides(change, &request.view)?;
         let load = |side| self.read_side(checkout, index, side, cancelled);
-        checkout.verify().map_err(|_| GitFailure::Changed)?;
-        let result = (|| {
+        content::checked(checkout, cancelled, || {
             Ok(GitComparison::new(
                 scope,
                 request.version,
                 before.map(load).transpose()?,
                 after.map(load).transpose()?,
             ))
-        })();
-        if cancelled.load(Ordering::Acquire) {
-            return Err(GitFailure::Stale);
-        }
-        checkout.verify().map_err(|_| GitFailure::Changed)?;
-        result
+        })
     }
 
     fn read_side(

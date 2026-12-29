@@ -47,6 +47,92 @@ fn open(checkout: &Checkout, commit: &str, path: &[u8]) -> Result<Page, GitFailu
 }
 
 #[test]
+fn dropping_a_walk_interrupts_checkout_verification() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::{Duration, Instant};
+    use std::{env, fs, thread};
+
+    const CHILD: &str = "KEEPDECK_TEST_VERIFY";
+    if let Some(home) = env::var_os(CHILD) {
+        let home = Path::new(&home);
+        let ready = home.join("blocked");
+        for (name, probe) in [("repo", "before"), ("new\nline", "after")] {
+            let dir = home.join(name);
+            fs::create_dir(&dir).unwrap();
+            git(&dir, &["init", "-q"], b"");
+            let tree = git(&dir, &["mktree"], b"");
+            let commit = git(&dir, &["commit-tree", &tree], b"empty");
+            let checkout = Checkout::open(&dir).unwrap();
+            let arm = home.join("arm");
+            fs::write(&arm, probe).unwrap();
+            let walk = Walk::default();
+            let reader = walk.reader();
+            thread::scope(|scope| {
+                let job = scope.spawn(|| reader.read(&checkout, &commit, b""));
+                let limit = Duration::from_secs(5);
+                let start = Instant::now();
+                while !ready.exists() && !job.is_finished() && start.elapsed() < limit {
+                    thread::yield_now();
+                }
+                assert!(ready.exists(), "rev-parse did not reach the blocking probe");
+                let stopped = Instant::now();
+                drop(walk);
+                assert_eq!(job.join().unwrap().unwrap_err(), GitFailure::Stale);
+                assert!(stopped.elapsed() < limit);
+            });
+            fs::remove_file(arm).unwrap();
+            fs::remove_file(&ready).unwrap();
+            checkout.verify().unwrap();
+        }
+        return;
+    }
+
+    // Keep the Git wrapper private to a child test process. Block the first
+    // probe, then the last newline fallback after the listing has been read.
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let script = home.join("git");
+    fs::write(
+        &script,
+        r#"#!/bin/sh
+set -e
+if [ -f "$HOME/arm" ]; then
+    read_mode=$(cat "$HOME/arm")
+    case "$read_mode $*" in
+        "after "*' ls-tree '*) echo fallback > "$HOME/arm" ;;
+        "before "*' rev-parse --path-format=absolute --is-inside-work-tree '*|\
+        "fallback "*' rev-parse --path-format=absolute --git-common-dir')
+            : > "$HOME/blocked"
+            exec sleep 10 ;;
+    esac
+fi
+PATH="${PATH#*:}" exec git "$@"
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    let path = env::var_os("PATH").unwrap();
+    let status = Command::new(env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "infrastructure::tree::tests::dropping_a_walk_interrupts_checkout_verification",
+        ])
+        .env_clear()
+        .env(CHILD, home)
+        .env("HOME", home)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env(
+            "PATH",
+            env::join_paths(std::iter::once(home.to_owned()).chain(env::split_paths(&path)))
+                .unwrap(),
+        )
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert!(home.join("new\nline").is_dir());
+}
+
+#[test]
 fn literal_byte_names_and_modes_in_both_object_formats() {
     for format in ["sha1", "sha256"] {
         let temp = tempfile::tempdir().unwrap();

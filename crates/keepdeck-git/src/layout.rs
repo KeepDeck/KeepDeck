@@ -2,6 +2,7 @@
 //! rest of a repository when the caller supplied a directory below its root.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 
 use crate::cmd::probe_paths;
 use crate::GitError;
@@ -43,7 +44,11 @@ fn directory(bytes: &[u8]) -> Result<PathBuf, GitError> {
 }
 
 pub(crate) fn path(dir: &Path, flag: &str) -> Result<PathBuf, GitError> {
-    let output = probe_paths(dir, &[flag])?;
+    probe_path(dir, flag, None)
+}
+
+fn probe_path(dir: &Path, flag: &str, cancelled: Option<&AtomicBool>) -> Result<PathBuf, GitError> {
+    let output = probe_paths(dir, &[flag], cancelled)?;
     directory(output.strip_suffix(b"\n").ok_or_else(invalid)?)
 }
 
@@ -54,6 +59,13 @@ pub(crate) fn root(dir: &Path) -> Result<PathBuf, GitError> {
 /// Discover a checkout without asking for a commit. An empty repository has
 /// a layout too. Bare repos and the inside of a gitdir have no working tree.
 pub fn discover(dir: &Path) -> Result<Layout, GitError> {
+    discover_with_cancel(dir, None)
+}
+
+pub(crate) fn discover_with_cancel(
+    dir: &Path,
+    cancelled: Option<&AtomicBool>,
+) -> Result<Layout, GitError> {
     let output = probe_paths(
         dir,
         &[
@@ -63,6 +75,7 @@ pub fn discover(dir: &Path) -> Result<Layout, GitError> {
             PRIVATE,
             COMMON,
         ],
+        cancelled,
     )?;
     // A linked checkout can be nested in a bare common directory. Only Git
     // knows which side of that boundary the supplied folder belongs to.
@@ -78,9 +91,9 @@ pub fn discover(dir: &Path) -> Result<Layout, GitError> {
         // rev-parse has no NUL delimiter for these flags. Ask separately
         // when a directory itself contains a newline.
         (_, _, _, Some(_)) => Layout {
-            root: root(dir)?,
-            private: path(dir, PRIVATE)?,
-            common: path(dir, COMMON)?,
+            root: probe_path(dir, ROOT, cancelled)?,
+            private: probe_path(dir, PRIVATE, cancelled)?,
+            common: probe_path(dir, COMMON, cancelled)?,
         },
         _ => return Err(invalid()),
     };

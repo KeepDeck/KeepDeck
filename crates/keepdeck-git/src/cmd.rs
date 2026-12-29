@@ -184,7 +184,7 @@ pub(crate) fn run_git_cancellable<'a>(
     dir: &Path,
     args: impl IntoIterator<Item = &'a OsStr>,
     max_bytes: usize,
-    cancelled: &AtomicBool,
+    cancelled: Option<&AtomicBool>,
 ) -> Result<CappedBytes, GitError> {
     let (command, shown) = crate::guard::command_os(dir, args);
     run_interruptible(
@@ -193,14 +193,18 @@ pub(crate) fn run_git_cancellable<'a>(
         shown,
         Some(max_bytes),
         Some(GIT_TIMEOUT),
-        Some(cancelled),
+        cancelled,
     )
 }
 
-pub(crate) fn probe_paths(dir: &Path, flags: &[&str]) -> Result<Vec<u8>, GitError> {
+pub(crate) fn probe_paths(
+    dir: &Path,
+    flags: &[&str],
+    cancelled: Option<&AtomicBool>,
+) -> Result<Vec<u8>, GitError> {
     let mut args = vec!["rev-parse", "--path-format=absolute"];
     args.extend_from_slice(flags);
-    let out = crate::guard::read(dir, &args, 64 * 1024)?;
+    let out = run_git_cancellable(dir, args.iter().map(OsStr::new), 64 * 1024, cancelled)?;
     if out.truncated {
         return Err(GitError::InvalidInput(
             "Git directory response exceeded the limit".into(),

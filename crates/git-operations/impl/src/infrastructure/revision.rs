@@ -35,13 +35,7 @@ fn checked<T>(
     if checkout.selected() != checkout.layout().root {
         return Err(GitFailure::NotCheckout);
     }
-    checkout.verify().map_err(|_| GitFailure::Changed)?;
-    let result = read(checkout);
-    if cancelled.load(Ordering::Acquire) {
-        return Err(GitFailure::Stale);
-    }
-    checkout.verify().map_err(|_| GitFailure::Changed)?;
-    result
+    content::checked(checkout, cancelled, || read(checkout))
 }
 
 impl Table {
