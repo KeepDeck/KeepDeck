@@ -1,8 +1,12 @@
 import type { SourceFile } from "@keepdeck/code-kit";
-import { clusterStart, rowFor, type SourceSelection } from "./sourceSelection";
+import { clusterAt, clusterStart, rowFor, type SourceSelection } from "./sourceSelection";
 import { LINE_HEIGHT } from "./useCodeLayout";
 
 type Side = SourceSelection["side"];
+
+// A fast gate for lines that can contain right-to-left runs. The browser
+// decides their actual visual order, including numbers and punctuation.
+const bidi = /[\u0590-\u08ff\u200f\u202a-\u202e\u2066-\u2069\ufb1d-\ufdff\ufe70-\ufeff\u{10800}-\u{10fff}\u{1e800}-\u{1eeff}]/u;
 
 interface Destination {
   line: number;
@@ -40,7 +44,7 @@ function layout(cell: HTMLElement, source: SourceFile, line: number) {
   }
   if (!runs.length || length < text.length) return null;
   const range = document.createRange();
-  function glyph(column: number) {
+  function runAt(column: number) {
     let lo = 0;
     let hi = runs.length;
     while (lo + 1 < hi) {
@@ -48,26 +52,98 @@ function layout(cell: HTMLElement, source: SourceFile, line: number) {
       if (runs[mid].start <= column) lo = mid;
       else hi = mid;
     }
-    const run = runs[lo];
-    range.setStart(run.node, column - run.start);
-    range.setEnd(run.node, column - run.start + 1);
-    const rect = range.getBoundingClientRect();
+    return runs[lo];
+  }
+  function span(from: number, to: number) {
+    const first = runAt(from);
+    const last = runAt(to - 1);
+    range.setStart(first.node, from - first.start);
+    range.setEnd(last.node, to - last.start);
+    return range;
+  }
+  function glyph(column: number) {
+    const rect = span(column, column + 1).getBoundingClientRect();
     const row = Math.floor((rect.top + rect.height / 2 - box.top) / LINE_HEIGHT);
     return { row, left: rect.left - box.left, right: rect.right - box.left, height: rect.height };
   }
   // An empty line is painted with a placeholder space.
   const last = glyph(Math.max(0, text.length - 1));
   if (!last.height) return null;
+  const mixed = bidi.test(text);
+  function edges(column: number) {
+    const cluster = mixed ? clusterAt(text, column) : undefined;
+    const first = cluster?.index ?? column;
+    const part = glyph(first);
+    let backwards = false;
+    if (cluster) {
+      // Neighbours share an edge inside a directional run. Use the base
+      // letter for isolated RTL graphemes, including a one-letter wrap.
+      const following = first + cluster.segment.length;
+      const prev = first > 0 ? glyph(first - 1) : null;
+      const next = following < text.length ? glyph(following) : null;
+      backwards = (prev?.row === part.row && prev.right > prev.left && prev.left === part.right)
+        || (next?.row === part.row && next.right > next.left && next.right === part.left)
+        || (bidi.test(cluster.segment) && /\p{Letter}/u.test(cluster.segment));
+    }
+    return { row: part.row, begin: backwards ? part.right : part.left, end: backwards ? part.left : part.right };
+  }
   function point(caret: Caret) {
     const column = Math.min(text.length, caret.focus - start);
     if (column > 0 && (column === text.length || caret.trailing)) {
-      const end = glyph(column - 1);
-      return { x: end.right, row: end.row };
+      const previous = edges(column - 1);
+      return { x: previous.end, row: previous.row };
     }
-    const next = glyph(column);
-    return { x: next.left, row: next.row };
+    const next = edges(column);
+    return { x: next.begin, row: next.row };
   }
+  function rowStart(row: number) {
+    let lo = 0;
+    let hi = text.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (glyph(mid).row < row) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  }
+
+  function nearestBidi(row: number, x: number): Caret {
+    // A logical interval can occupy several disjoint visual runs. Compare
+    // their individual boxes, never the gap inside their bounding rectangle.
+    function distance(from: number, to: number) {
+      let best = Infinity;
+      for (const rect of span(from, to).getClientRects()) {
+        best = Math.min(best, Math.max(rect.left - box.left - x, x - rect.right + box.left, 0));
+      }
+      return best;
+    }
+    let lo = row === 0 ? 0 : rowStart(row);
+    let hi = row === last.row ? text.length : rowStart(row + 1);
+    while (hi - lo > 8) {
+      const mid = (lo + hi) >>> 1;
+      if (distance(lo, mid) <= distance(mid, hi)) hi = mid;
+      else lo = mid;
+    }
+    let best = Infinity;
+    let column = lo;
+    for (let i = lo; i < hi; i++) {
+      const part = glyph(i);
+      const delta = Math.max(part.left - x, x - part.right, 0);
+      if (delta < best) {
+        best = delta;
+        column = i;
+      }
+    }
+    const cluster = clusterAt(text, column);
+    const first = cluster?.index ?? column;
+    const edge = edges(first);
+    const trailing = Math.abs(edge.end - x) < Math.abs(edge.begin - x);
+    const offset = first + (trailing ? cluster?.segment.length ?? 0 : 0);
+    return { focus: start + offset, goal: x, trailing };
+  }
+
   function nearest(row: number, x: number): Caret {
+    if (mixed) return nearestBidi(row, x);
     // Find the insertion point in logarithmically many glyph measurements,
     // even for a single source line spanning thousands of fragments.
     let lo = 0;

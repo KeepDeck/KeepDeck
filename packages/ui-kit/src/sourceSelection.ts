@@ -26,8 +26,12 @@ const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 const words = new Intl.Segmenter(undefined, { granularity: "word" });
 
 /** DOM ranges use UTF-16 offsets, including positions inside a cluster. */
+export function clusterAt(text: string, offset: number) {
+  return graphemes.segment(text).containing(offset);
+}
+
 export function clusterStart(text: string, offset: number) {
-  return graphemes.segment(text).containing(offset)?.index ?? text.length;
+  return clusterAt(text, offset)?.index ?? text.length;
 }
 
 export function selectWord(source: SourceFile, offset: number) {

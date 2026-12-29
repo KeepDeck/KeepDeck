@@ -77,6 +77,77 @@ describe("CodeView", () => {
     expect(panel.querySelector("mark")?.textContent).toBe("more");
   });
 
+  it("paints distinct RTL offsets and keeps the nearest visual edge across lines", async () => {
+    await show("אבגד\nאבגד");
+    const rects = glyphRects((_, col) => new DOMRect(30 - col * 10, 0, 10, 20));
+    const x = () => panel.querySelector<HTMLElement>("[data-caret]")?.style.getPropertyValue("--kd-caret-x");
+    try {
+      key("ArrowRight");
+      key("Home");
+      expect(x()).toBe("40px");
+      key("ArrowRight");
+      key("ArrowRight");
+      expect(x()).toBe("20px");
+      key("ArrowDown", { shiftKey: true });
+      expect(copy()).toBe("גד\nאב");
+      expect(x()).toBe("20px");
+      key("End");
+      expect(x()).toBe("0px");
+    } finally {
+      rects.mockRestore();
+    }
+  });
+
+  it("hits either edge of a reversed run in LTR code", async () => {
+    await show("AאבB");
+    const cell = panel.querySelector<HTMLElement>('[data-line="0"]');
+    if (!cell) throw new Error("Missing first line");
+    const rects = glyphRects((_, col) => new DOMRect([0, 20, 10, 30][col], 0, 10, 20));
+    const click = (clientX: number) => act(() => {
+      cell.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, clientX, clientY: 9 }));
+      window.dispatchEvent(new MouseEvent("mouseup"));
+    });
+    try {
+      click(29);
+      expect(cell.style.getPropertyValue("--kd-caret-x")).toBe("30px");
+      key("End", { shiftKey: true });
+      expect(copy()).toBe("אבB");
+      click(11);
+      expect(cell.style.getPropertyValue("--kd-caret-x")).toBe("10px");
+      key("End", { shiftKey: true });
+      expect(copy()).toBe("B");
+    } finally {
+      rects.mockRestore();
+    }
+  });
+
+  it("narrows a long RTL run with range boxes before measuring individual glyphs", async () => {
+    const line = "אבגד".repeat(4096);
+    await show(line);
+    const cell = panel.querySelector<HTMLElement>('[data-line="0"]');
+    if (!cell) throw new Error("Missing first line");
+    const rects = glyphRects((_, col) => new DOMRect((line.length - 1 - col) * 10, 0, 10, 20));
+    const ranges = vi.spyOn(Range.prototype, "getClientRects").mockImplementation(function (this: Range) {
+      const left = (line.length - this.endOffset) * 10;
+      const rect = new DOMRect(left, 0, (this.endOffset - this.startOffset) * 10, 20);
+      return Object.assign([rect], { item: (i: number) => i === 0 ? rect : null });
+    });
+    try {
+      act(() => {
+        cell.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, clientX: 21, clientY: 9 }));
+        window.dispatchEvent(new MouseEvent("mouseup"));
+      });
+      expect(cell.style.getPropertyValue("--kd-caret-x")).toBe("20px");
+      expect(ranges.mock.calls.length).toBeLessThan(32);
+      expect(rects.mock.calls.length).toBeLessThan(40);
+      key("End", { shiftKey: true });
+      expect(copy()).toBe("גד");
+    } finally {
+      ranges.mockRestore();
+      rects.mockRestore();
+    }
+  });
+
   it("distinguishes both edges of one soft break when clicking and moving down", async () => {
     await show("abcdefghijkl", true);
     const cell = panel.querySelector<HTMLElement>('[data-line="0"]');
