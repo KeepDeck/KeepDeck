@@ -32,8 +32,77 @@ pub struct ProtectedCall {
 /// cell for this tool, the admitted pane and the service path. Arguments
 /// can identify the target, never the caller or their permissions. A missing
 /// grant on a protected route must never fall back to ordinary dispatch.
-pub type ProtectedTools =
-    BTreeMap<String, Box<dyn Fn(&str, bool, &Value) -> Option<ProtectedCall> + Send + Sync>>;
+pub type ProtectedTools<T = ProtectedCall> =
+    BTreeMap<String, Box<dyn Fn(&str, bool, &Value) -> Option<T> + Send + Sync>>;
+
+/// A worker holds the owner's *same* guard alongside its other live facts.
+/// Never lock the cell recursively or run asynchronous work in these gates.
+pub struct WorkerRequest {
+    state: State,
+    deadline: Instant,
+}
+
+impl WorkerRequest {
+    pub fn begin(
+        pane: &str,
+        session: Option<u64>,
+        deadline: Instant,
+        held: &std::sync::MutexGuard<'_, Option<Grant>>,
+    ) -> Option<Self> {
+        let state = park(
+            pane,
+            session,
+            deadline,
+            true,
+            held.as_ref().cloned().map(Arc::new),
+        )?;
+        Some(Self { state, deadline })
+    }
+
+    fn check(&mut self, gate: Step, held: &std::sync::MutexGuard<'_, Option<Grant>>) -> bool {
+        let event = Event::Check {
+            step: gate,
+            current: held.as_ref(),
+            remaining: self.deadline.saturating_duration_since(Instant::now()),
+        };
+        matches!(
+            step(&mut self.state, event, update).as_slice(),
+            [Effect::Run(_)]
+        )
+    }
+
+    /// Permission to start once. The owner must independently check the
+    /// original grant before each read or commit after releasing this guard.
+    pub fn admit(&mut self, held: &std::sync::MutexGuard<'_, Option<Grant>>) -> bool {
+        self.check(Step::Execute, held)
+    }
+
+    pub fn finish(
+        mut self,
+        held: &std::sync::MutexGuard<'_, Option<Grant>>,
+        send: impl FnOnce() -> bool,
+    ) -> bool {
+        self.check(Step::Deliver, held) && send()
+    }
+}
+
+fn park(
+    pane: &str,
+    session: Option<u64>,
+    deadline: Instant,
+    protected: bool,
+    grant: Option<Arc<Grant>>,
+) -> Option<State> {
+    let mut state = State::New;
+    let begin = Event::Begin {
+        pane,
+        session,
+        protected,
+        remaining: deadline.saturating_duration_since(Instant::now()),
+        grant,
+    };
+    (step(&mut state, begin, update) == [Effect::Park]).then_some(state)
+}
 
 struct Slot {
     state: State,
@@ -79,17 +148,7 @@ impl Request {
             Some(owner) => owner.try_lock().ok()?.clone().map(Arc::new),
             None => None,
         };
-        let mut state = State::New;
-        let begin = Event::Begin {
-            pane,
-            session,
-            protected: authority.is_some(),
-            remaining: deadline.saturating_duration_since(Instant::now()),
-            grant,
-        };
-        if step(&mut state, begin, update) != [Effect::Park] {
-            return None;
-        }
+        let state = park(pane, session, deadline, authority.is_some(), grant)?;
         Some(Self {
             slot: Arc::new(Mutex::new(Slot { state, action })),
             ready,
@@ -179,6 +238,26 @@ mod tests {
     use std::time::Duration;
 
     const CALL: &str = r#"{"id":1,"method":"tools/call","params":{"name":"read","arguments":{"role":"lead","team":"other","generation":7}}}"#;
+
+    #[test]
+    fn worker_admission_and_delivery_share_the_live_guard_without_recursive_locking() {
+        let cell = Mutex::new(Some(grant()));
+        let mut held = cell.lock().unwrap();
+        let limit = Instant::now() + Duration::from_secs(10);
+        let begin = || WorkerRequest::begin("pane", Some(8), limit, &held).unwrap();
+        assert!(!begin().finish(&held, || panic!()));
+        assert!(WorkerRequest::begin("pane", Some(8), Instant::now(), &held).is_none());
+        let mut request = begin();
+        assert!(request.admit(&held));
+        assert!(request.finish(&held, || true));
+        let mut replay = begin();
+        assert!(replay.admit(&held));
+        assert!(!replay.admit(&held));
+        let mut stale = begin();
+        assert!(stale.admit(&held));
+        held.as_mut().unwrap().generation += 1;
+        assert!(!stale.finish(&held, || panic!()));
+    }
 
     fn grant() -> Grant {
         Grant {
