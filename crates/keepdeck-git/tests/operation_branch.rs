@@ -157,6 +157,8 @@ fn an_unborn_head_stays_unborn_until_switch_and_uses_the_repository_object_width
     let head_log = fs::read(root.join(".git/logs/HEAD")).unwrap();
     apply(&checkout, restore("from-head"), &tip, None);
     assert_eq!(fs::read(root.join(".git/logs/HEAD")).unwrap(), head_log);
+    assert!(!root.join(".git/HEAD.lock").exists());
+    assert_eq!(git(root, &["branch", "--list", "empty"], b""), "");
     assert_eq!(git(root, &["rev-parse", "from-head"], b""), tip);
     apply(&checkout, create("topic"), &tip, Some(MAIN));
     assert_eq!(

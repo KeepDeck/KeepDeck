@@ -489,6 +489,25 @@ fn create(
         if recovery(checkout, reference, &plan.target)? != expected {
             return Err(Changed);
         }
+        // Verifying an absent branch under an unborn HEAD can also append
+        // a bogus zero -> zero entry. Hold the real attachment fixed while
+        // Git verifies absence and creates the new branch in one transaction.
+        let _head_lock;
+        let isolated;
+        let layout = if plan.head.is_none() && reference.is_none() {
+            let private = open_dir(&layout.private).map_err(|_| Changed)?;
+            _head_lock = crate::index::FileLock::head(&private).map_err(|_| Busy)?;
+            let branch = plan.branch.as_deref().ok_or(Changed)?;
+            if git(root, &["symbolic-ref", "--no-recurse", "HEAD"])?
+                != format!("refs/heads/{branch}\n").as_bytes()
+            {
+                return Err(Changed);
+            }
+            isolated = config.detached(layout, &plan.target)?;
+            &isolated
+        } else {
+            layout
+        };
         return Ok(control::transaction_with(
             root,
             &edits,
