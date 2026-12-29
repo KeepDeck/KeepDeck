@@ -247,7 +247,14 @@ fn recorded(
             journal.begin_conflict(checkout, request.id.clone(), request.action)
         }
     }
-    .map_err(|_| Failure::IndexJournal)?;
+    .map_err(|_| {
+        // Capturing evidence for a receipt also checks the pinned checkout.
+        if checkout.verify().is_err() {
+            Failure::Changed
+        } else {
+            Failure::IndexJournal
+        }
+    })?;
     let mut stop = None;
     let result = match request {
         OperationWrite::AcknowledgePush(_) => return Err(Failure::Stale),

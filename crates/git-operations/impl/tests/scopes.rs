@@ -3091,8 +3091,7 @@ async fn confirmed_writes_do_not_follow_a_replacement_at_the_same_path() {
             // Stage verifies the checkout directly. Branch creation first
             // captures journal evidence, which also verifies the pinned root.
             assert!(
-                matches!(result, Err(GitFailure::Changed | GitFailure::Stale))
-                    || (branch && result == Err(GitFailure::IndexJournal)),
+                matches!(result, Err(GitFailure::Changed | GitFailure::Stale)),
                 "branch={branch}, replace_git={replace_git}, result={result:?}"
             );
             assert!(!tmp.path().join("journal").exists());
