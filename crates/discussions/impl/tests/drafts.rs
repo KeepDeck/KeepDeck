@@ -12,6 +12,8 @@ mod anchors;
 mod notices;
 #[path = "drafts/publication.rs"]
 mod publication;
+#[path = "drafts/queue.rs"]
+mod queue;
 #[path = "drafts/rounds.rs"]
 mod rounds;
 #[path = "drafts/storage.rs"]
@@ -433,7 +435,7 @@ fn revocation_and_subject_changes_gate_the_transaction_and_the_reply_separately(
             let home = tempdir().unwrap();
             let path = home.path().join("db");
             let owner = Owner::default();
-            let mut store = Store::open(&path, owner.clone()).unwrap();
+            let store = Store::open(&path, owner.clone()).unwrap();
             let create = on(&target(), create(None, "k", "secret"));
             let grant = owner.issue(agent(FIRST), &create);
             owner.change(stage, replacement);
@@ -485,7 +487,7 @@ fn a_read_grant_cannot_be_substituted_and_a_late_revocation_hides_a_private_read
             Err(Failure::Denied)
         );
     }
-    owner.change(3, None);
+    owner.change(2, None);
     assert_eq!(
         store.execute(&grant, &operation, |_| panic!("leaked read")),
         Err(Failure::Denied)

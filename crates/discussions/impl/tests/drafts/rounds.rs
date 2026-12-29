@@ -193,7 +193,7 @@ fn history_is_paged_by_publication_and_excludes_private_or_foreign_content() {
         panic!()
     };
     assert_eq!(rows, [(1, git().presentation), (2, revised().presentation)]);
-    owner.change(3, None);
+    owner.change(2, None);
     assert_eq!(run(Subject::User, &missing, threads), Err(Failure::Denied));
 }
 

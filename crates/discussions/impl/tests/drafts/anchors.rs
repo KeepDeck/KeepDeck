@@ -281,7 +281,7 @@ fn an_anchor_is_private_and_rolls_back_and_disappears_with_its_workspace() {
         owner.run(&mut store, agent(SECOND), get.clone()),
         Err(Failure::Missing)
     );
-    owner.change(3, None);
+    owner.change(2, None);
     assert_eq!(
         owner.run(&mut store, agent(FIRST), get.clone()),
         Err(Failure::Denied)

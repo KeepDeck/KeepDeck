@@ -413,7 +413,7 @@ impl Authority for Access {
             (Grant::Approved(ticket, verify, _), Operation::Draft { target, request })
                 if Arc::ptr_eq(&self.home, &ticket.home) && &ticket.operation == operation =>
             {
-                // Recheck after the store queue, then release all watch and
+                // Check before reopening the source, then release watch and
                 // owner guards during Git I/O. Reacquire before touching the
                 // transaction or passing the result to the response sink.
                 let cancelled = &ticket.active.cancelled;
@@ -451,7 +451,7 @@ pub struct Discussions {
     mail: mail::Registry,
     wake: Arc<dyn Fn() + Send + Sync>,
     access: Access,
-    store: Arc<Mutex<Result<Store<Access>, Failure>>>,
+    store: Result<Arc<Store<Access>>, Failure>,
 }
 
 impl Discussions {
@@ -473,7 +473,7 @@ impl Discussions {
         }
         Self {
             access,
-            store: Arc::new(Mutex::new(store)),
+            store: store.map(Arc::new),
             mail: mail::Registry::default(),
             wake: Arc::new(|| {}),
         }
@@ -650,8 +650,10 @@ impl Discussions {
             Grant::Approved(ticket, _, _) => &ticket.operation,
             Grant::Cleanup(op) | Grant::Storage { operation: op, .. } => op,
         };
-        let mut held = self.store.lock().map_err(|_| Failure::Unavailable)?;
-        held.as_mut().map_err(|e| *e)?.execute(&grant, op, deliver)
+        self.store
+            .as_ref()
+            .map_err(|e| *e)?
+            .execute(&grant, op, deliver)
     }
 
     fn with_current_assignment(
@@ -662,10 +664,8 @@ impl Discussions {
         epoch: &str,
         send: impl FnOnce() -> bool,
     ) -> bool {
-        self.store.lock().is_ok_and(|held| {
-            held.as_ref().is_ok_and(|store| {
-                store.with_current_assignment(resource, review_uid, assignment_uuid, epoch, send)
-            })
+        self.store.as_ref().is_ok_and(|store| {
+            store.with_current_assignment(resource, review_uid, assignment_uuid, epoch, send)
         })
     }
 
