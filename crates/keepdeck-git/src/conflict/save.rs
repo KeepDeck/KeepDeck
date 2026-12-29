@@ -52,7 +52,7 @@ impl Target {
 
 // A new inode cannot silently drop custom permissions or metadata. Linux
 // exposes POSIX ACLs as xattrs. macOS stores extended ACLs separately.
-pub(super) fn replaceable(file: &File) -> Result<u32, Error> {
+pub(crate) fn replaceable(file: &File) -> Result<u32, Error> {
     let meta = file.metadata()?;
     if !meta.is_file() || meta.nlink() != 1 || meta.mode() & 0o7000 != 0 {
         return Err(Unsupported);

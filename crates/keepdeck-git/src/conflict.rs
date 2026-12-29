@@ -2,7 +2,7 @@
 //! Resolving publishes stage zero or a deletion under Git's locks.
 mod blocks;
 mod resolve;
-mod save;
+pub(crate) mod save;
 
 use crate::{
     blob::{self, Body},

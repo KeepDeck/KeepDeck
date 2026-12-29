@@ -298,6 +298,47 @@ impl<'a> Edit<'a> {
         })
     }
 
+    /// Unchanged stage-zero entries for a working-tree-only operation.
+    /// An intent-to-add placeholder must never supply an empty replacement.
+    pub(super) fn working_base(&mut self, paths: &[Vec<u8>]) -> Result<Vec<Option<Stage>>, Error> {
+        self.standalone()?;
+        let positions = paths
+            .iter()
+            .enumerate()
+            .map(|(i, p)| (p.as_slice(), i))
+            .collect();
+        let data = self.git(
+            &["ls-files", "--sparse", "-v", "--stage", "-z"],
+            &[],
+            INDEX_BYTES,
+        )?;
+        let (stages, _) = entries(&data, &positions)?;
+        let visible = self.staged(&self.empty_tree()?, &positions)?;
+        if stages
+            .iter()
+            .zip(visible)
+            .any(|(s, present)| s.is_some() != present)
+        {
+            return Err(Unsupported);
+        }
+        // Raw blobs are a valid working image only without conversions.
+        self.attributes(paths)?;
+        if self.inputs.attrs.as_deref() != Some(&[]) {
+            return Err(Unsupported);
+        }
+        for key in ["core.autocrlf", "core.sparseCheckout"] {
+            if self.git(
+                &["config", "--default=false", "--type=bool", "--get", key],
+                &[],
+                32,
+            )? != b"false\n"
+            {
+                return Err(Unsupported);
+            }
+        }
+        Ok(stages)
+    }
+
     pub fn build(
         &mut self,
         action: Action,
