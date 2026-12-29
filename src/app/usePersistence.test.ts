@@ -2,6 +2,7 @@
 import { act, createElement, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DECK_MIN_READER, DECK_STATE_VERSION } from "../domain/migrations";
 import { createWorkspaceInstance } from "../domain/workspaceInstance";
 import type { Deck } from "./useDeck";
 import { useDeck } from "./useDeck";
@@ -443,7 +444,12 @@ describe("usePersistence", () => {
     act(() => transitions.addAgentPane("ws-1", NEW_AGENT));
     await act(async () => vi.runOnlyPendingTimers());
     const first: string = ipc.saveDeckState.mock.calls[ipc.saveDeckState.mock.calls.length - 1][0];
-    expect(JSON.parse(first)).toMatchObject({ version: 17, minVersion: 17, newer: { version: 99, minVersion: 16 } });
+    const expected = {
+      version: DECK_STATE_VERSION,
+      minVersion: DECK_MIN_READER,
+      newer: { version: 99, minVersion: 16 },
+    };
+    expect(JSON.parse(first)).toMatchObject(expected);
 
     act(() => root.unmount());
     persistence.dispose();
@@ -455,7 +461,7 @@ describe("usePersistence", () => {
     await act(async () => vi.runOnlyPendingTimers());
     const second = JSON.parse(ipc.saveDeckState.mock.calls[ipc.saveDeckState.mock.calls.length - 1][0]);
     expect(second.workspaces[0].panes).toHaveLength(3);
-    expect(second).toMatchObject({ version: 17, minVersion: 17, newer: { version: 99, minVersion: 16 } });
+    expect(second).toMatchObject(expected);
   });
 
   it("starts empty on first run (no stored state, nothing quarantined)", async () => {
