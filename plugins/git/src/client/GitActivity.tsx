@@ -90,7 +90,7 @@ function describe(entry: Entry) {
       const head = {
         original: "HEAD matched the previous commit", target: "HEAD matched the target",
         other: "HEAD pointed elsewhere", unknown: "HEAD unverified",
-      }[entry.observation.observed];
+      }[entry.observation.observed] ?? "HEAD unverified";
       return name + " unconfirmed. On open, " + head + ", " + indexObservation(entry.observation.index)
         + ". Check the working tree before retrying.";
     }
