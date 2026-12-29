@@ -47,7 +47,11 @@ function describe(entry: Entry) {
       reset: "Reset", restoreReset: "Restore reset point",
       createTag: "Create tag", deleteTag: "Delete local tag",
       publishBranch: "Push branch", forceBranch: "Force push with lease", publishTag: "Publish tag", deleteRemoteTag: "Delete remote tag", deleteRemoteBranch: "Delete remote branch",
+      clearRewrite: "Clear interrupted rebase",
       fetch: "Fetch", merge: "Merge", rebase: "Rebase", cherryPick: "Cherry-pick", revert: "Revert" }[entry.command];
+    if (entry.command === "clearRewrite" && entry.outcome === "completed") {
+      return "Interruption cleared. The rebase outcome remains unknown.";
+    }
     if (entry.outcome === "completed") return name + (entry.recovered ? " · Previously applied" : " · Applied");
     if (entry.outcome === "empty") return name + " · No changes to apply. No commit was created.";
     if (entry.outcome === "paused") return name + " · Interactive rebase paused.";

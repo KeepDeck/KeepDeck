@@ -7,6 +7,9 @@
  * meeting it finds out why.
  *
  * Revision history:
+ *   104 — Git reports worktreePathUnresolved and worktreeArchived,
+ *        distinguishes blocked replay steps and supports acknowledging an
+ *        interrupted interactive rebase after external recovery.
  *   103 — Request individual PDF pages in a file preview.
  *   102 — Built-ins with fs can render a versioned workspace file through
  *        the host's revocable preview service.
@@ -41,7 +44,7 @@
  * The team.create and team.add commands now require an explicit agentType
  * for each new member. Their argument specs are available from the registry.
  */
-export const API_VERSION = 103;
+export const API_VERSION = 104;
 
 /** Oldest contract the current host can execute. Raise only for a breaking change. */
 export const MIN_COMPATIBLE_API_VERSION = 100;

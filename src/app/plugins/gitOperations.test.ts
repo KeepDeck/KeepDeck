@@ -497,13 +497,38 @@ describe("Git activation and scope", () => {
     expect(ipc.startPlan).toHaveBeenCalledExactlyOnceWith("owner", "first", { id: expect.any(String), token: "continue" });
   });
 
+  it("binds clearing an interruption to one receipt and one confirmation", async () => {
+    const { ipc, service } = fixture();
+    const current = checkout("first");
+    const repository = current.repository;
+    if (!repository) throw new Error("Missing test repository");
+    const review = async (id: string) => {
+      const status = { kind: "recoverable" as const, id };
+      ipc.snapshot.mockResolvedValue({ ...current, repository: { ...repository, operation: { kind: "rewrite", status } } });
+      await service.snapshot("first");
+      ipc.planIntegration.mockResolvedValue({ scope: "first", version: "v", kind: "rebase", relation: "current",
+        head: "head", branch: "main", target: "head", reference: null, commits: [], published: false, token: id,
+        rewrite: { steps: [], groups: [], acknowledge: id } });
+      await service.planIntegration("first", "v", "rebase", "head", null, { kind: "acknowledge", id });
+    };
+    await service.discover(workspace);
+    const confirm = (token: string) => activate("gitPlan", token, click => service.startPlan("first", token, click));
+    await review("old");
+    await review("new");
+    expect(await confirm("old")).toEqual(stale);
+    ipc.startPlan.mockResolvedValue("completed");
+    expect(await confirm("new")).toMatchObject({ ok: true, value: "completed" });
+    expect(await confirm("new")).toEqual(stale);
+    expect(ipc.startPlan).toHaveBeenCalledOnce();
+  });
+
   it.each([true, false])("retires a rewrite token when the pause changes at the same version (abort %s)", async abort => {
     const { ipc, service } = fixture();
     const current = checkout("first");
     const repository = current.repository;
     if (!repository) throw new Error("Missing test repository");
     const paused = { kind: "paused", id: "paused", branch: "main", target: "base", group: 1, total: 2,
-      oid: "original", message: "Edit", conflict: false, canAbort: true, canContinue: true } as const;
+      oid: "original", message: "Edit", conflict: false, blocked: false, canAbort: true, canContinue: true } as const;
     const refresh = async (changed: boolean) => {
       const status = !changed ? paused : abort ? { ...paused, canAbort: false } : { kind: "unknown" as const };
       ipc.snapshot.mockResolvedValue({ ...current, head: { kind: "detached", oid: "base" },

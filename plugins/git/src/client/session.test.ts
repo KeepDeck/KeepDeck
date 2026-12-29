@@ -88,6 +88,31 @@ it("publishes a current branch plan once and reconciles a lost reply on reopenin
   session.dispose();
 });
 
+it("refreshes the reminder after a clear without reporting a successful rebase", async () => {
+  const git = fixture();
+  const head = "b".repeat(40);
+  const initial: GitSnapshot = {
+    ...snapshot("root", "first", { kind: "branch", branch: "main", oid: head }),
+    repository: { graphVersion: "g", ahead: null, behind: null, refs: [], upstream: null, resolved: [],
+      operation: { kind: "rewrite", status: { kind: "recoverable", id: "interrupted" } } },
+  };
+  git.snapshot.mockResolvedValueOnce(ok(initial));
+  git.discover.mockResolvedValueOnce(ok(scope("root"))).mockResolvedValueOnce(ok(scope("reopened")));
+  git.startPlan.mockResolvedValueOnce(ok("completed" as const));
+  const session = createSession(git, panel);
+  await until(session, state => state.snapshot === initial);
+  await session.startPlan(initial, {
+    scope: "root", version: "first", token: "clear", kind: "rebase", relation: "current",
+    head, branch: "main", target: head, reference: null, commits: [], published: false,
+    rewrite: { steps: [], groups: [], acknowledge: "interrupted" },
+  }, new MouseEvent("click"));
+  await until(session, state => state.scope?.scope === "reopened");
+  expect(session.getSnapshot().recent).toMatchObject([
+    { action: "operation", command: "clearRewrite", outcome: "completed", previousHead: undefined },
+  ]);
+  session.dispose();
+});
+
 async function writing() {
   const git = fixture();
   const initial: GitSnapshot = {

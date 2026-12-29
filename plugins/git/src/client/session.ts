@@ -350,7 +350,8 @@ export function createSession(git: GitOperations, initial: VisibleView) {
         facts.place === "hidden" || !facts.interactive || scope?.extent !== "checkout" ||
         scope.recovery?.kind === "unavailable" || !snapshot.repository || snapshot !== state.snapshot) return;
     const target = selection.target;
-    const operation = action.kind === "branch" ? action.action.kind
+    const operation = action.kind === "rebase" && action.rewrite?.acknowledge ? "clearRewrite"
+      : action.kind === "branch" ? action.action.kind
       : action.kind === "push" ? action.history ? action.history.mode === "force" ? "forceBranch" : "publishBranch"
         : action.reference.startsWith("refs/heads/") ? "deleteRemoteBranch"
         : action.after === null ? "deleteRemoteTag" : "publishTag"
@@ -377,11 +378,14 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     if (disposed) return;
     selection.write = undefined;
     activity.operation(target, operation, result.ok ? result.value : result.error, result.receiptId,
-      "head" in action && action.kind !== "worktree" ? action.head ?? undefined : undefined);
+      "head" in action && action.kind !== "worktree" && operation !== "clearRewrite" ? action.head ?? undefined : undefined);
     if (state.facts.place === "hidden" || targetOf(state.facts, state.teamId) !== target) return;
     publish({ applying: undefined, recent: activity.forTarget(target, state.scope?.recovery),
       settingsRevision: (state.settingsRevision ?? 0) + 1 });
-    if (action.kind === "push" && result.ok && result.value === "unknown" && active && !active.write) {
+    // Discovery owns recovery reminders. A clear can retire the receipt
+    // currently bound to this scope even if its acknowledgement was lost.
+    if (result.ok && active && !active.write &&
+        (operation === "clearRewrite" || (action.kind === "push" && result.value === "unknown"))) {
       start(state.facts, state.teamId);
     } else if (active && state.scope) await read(active, state.scope);
     return result;

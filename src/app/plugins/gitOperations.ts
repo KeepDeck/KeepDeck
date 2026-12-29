@@ -327,8 +327,8 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
             const operation = value.repository?.operation;
             const stop = operation?.kind === "rewrite" ? operation.status : undefined;
             const rewrite = stop?.kind === "paused"
-              ? JSON.stringify([stop.id, stop.branch, stop.target, stop.group, stop.oid, stop.conflict, stop.canAbort, stop.canContinue])
-              : stop?.kind;
+              ? JSON.stringify([stop.id, stop.branch, stop.target, stop.group, stop.oid, stop.conflict, stop.blocked, stop.canAbort, stop.canContinue])
+              : stop?.kind === "recoverable" ? stop.id : stop?.kind;
             if (rewrite !== selection.snapshot?.rewrite) selection.plan = undefined;
             selection.snapshot = { version: value.version, count: value.changes.length, rewrite };
             const version = value.repository?.graphVersion ?? null;
@@ -437,11 +437,11 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
         if (source.stream === "plan") {
           if (!("token" in value) || !value.token) return failure("stale");
           pending.planKind = "amend" in value ? "commit" : "access" in value ? "contact" : "operation";
-          // New rewrites stay preview-only until an interrupted replay can
-          // be reconciled. A verified pause has its own one-shot approval.
+          // New rewrites stay preview-only. Recovery and verified pauses
+          // each require their own one-shot approval.
           const actionable = !("relation" in value) ||
             (!(value.kind === "cherryPick" && value.mainline !== undefined) &&
-              (value.rewrite ? !!value.rewrite.resume : value.relation !== "current"));
+              (value.rewrite ? !!(value.rewrite.resume || value.rewrite.acknowledge) : value.relation !== "current"));
           const unchanged = "kind" in value && value.kind === "reset" && !value.changes;
           if (!unchanged && actionable && (!("conflicts" in value) || !value.conflicts.length)) pending.planToken = value.token;
         }

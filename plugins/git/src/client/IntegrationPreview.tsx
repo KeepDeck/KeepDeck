@@ -42,10 +42,12 @@ export function useIntegration(git: Pick<GitOperations, "planIntegration">, snap
         if (result.ok) {
           const plan = result.value;
           const resume = target.rewrite?.kind === "resume" ? target.rewrite : undefined;
+          const receipt = target.rewrite?.kind === "acknowledge" ? target.rewrite.id : undefined;
           const matches = resume
             ? head.kind === "detached" && plan.rewrite?.resume?.id === resume.id && plan.rewrite.resume.abort === resume.abort
             : head.kind === "branch" && plan.branch === head.branch && plan.head === head.oid && !plan.rewrite?.resume;
-          if (!matches || plan.scope !== scope || plan.version !== version || plan.kind !== target.kind ||
+          if (!matches || plan.rewrite?.acknowledge !== receipt || (receipt && plan.target !== plan.head) ||
+              plan.scope !== scope || plan.version !== version || plan.kind !== target.kind ||
               plan.target !== target.oid || plan.reference !== target.reference || !plan.token ||
               plan.mainline !== target.mainline || !!plan.rewrite !== !!target.rewrite ||
               ((target.kind === "cherryPick" || target.kind === "revert") &&
@@ -85,6 +87,7 @@ export function IntegrationPreview({ preview, busy, close, start, replan, edit, 
   const plan = result?.ok ? result.value : undefined;
   const single = target.kind === "cherryPick" || target.kind === "revert";
   const name = single ? target.kind === "cherryPick" ? "Cherry-pick" : "Revert"
+    : target.rewrite?.kind === "acknowledge" ? "Clear interrupted rebase"
     : target.rewrite?.kind === "resume" ? target.rewrite.abort ? "Abort rebase" : "Continue rebase"
     : target.rewrite ? "Interactive rebase" : target.ffOnly ? "Fast-forward" : target.kind === "merge" ? "Merge" : "Rebase";
   const unsafePick = target.kind === "cherryPick" && !!target.mainline;
@@ -96,13 +99,14 @@ export function IntegrationPreview({ preview, busy, close, start, replan, edit, 
     <section className="kdg-integration" aria-label={name + " preview"}>
       <header>
         <strong>{single ? <>{name} {source} on {branch ?? "current branch"}</>
+          : target.rewrite?.kind === "acknowledge" ? <>Review recovery · {branch ?? source}</>
           : target.rewrite ? <>Interactive rebase after {source} · {branch ?? "current branch"}</>
           : target.kind === "merge" ? <>{name} {source} into {branch ?? "current branch"}</>
           : <>Rebase {branch ?? "current branch"} onto {source}</>}</strong>
         <Button size="sm" onClick={close}>Cancel</Button>
         {original && !plan && !pending &&
           <Button size="sm" disabled={busy} onClick={() => replan(target)}>Review plan</Button>}
-        {plan && !refused && (plan.rewrite ? plan.rewrite.resume : plan.relation !== "current") &&
+        {plan && !refused && (plan.rewrite ? plan.rewrite.resume || plan.rewrite.acknowledge : plan.relation !== "current") &&
           <button type="button" className="kd-btn kd-btn--sm kd-btn--primary" disabled={busy}
             data-git-plan={plan.token} onClick={event => start(plan, event.nativeEvent)}>{name}</button>}
       </header>
@@ -130,7 +134,11 @@ export function IntegrationPreview({ preview, busy, close, start, replan, edit, 
       {result && !result.ok && <span role="alert">{target.rewrite && result.error === "commitMessage"
         ? "Each resulting commit needs a non-empty message of up to 64 KiB without NUL characters."
         : reasons[result.error]}</span>}
-      {original && target.rewrite && <div className="kdg-rewrite">
+      {plan?.rewrite?.acknowledge && <p>
+        Clear the local reminder and checkpoint for this interrupted rebase. Files, the index and branch history
+        stay unchanged. The outcome of the rebase remains unknown.
+      </p>}
+      {original && target.rewrite && target.rewrite.kind !== "acknowledge" && <div className="kdg-rewrite">
         <RewriteEditor original={original} request={target.rewrite} edit={edit} />
         {plan?.rewrite && <>
           {plan.published && !plan.rewrite.resume?.abort &&

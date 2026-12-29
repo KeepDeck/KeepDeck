@@ -43,18 +43,21 @@ export interface GitRewriteStep {
 
 export type GitRewriteRequest =
   | { kind: "plan"; steps: GitRewriteStep[] | null }
+  | { kind: "acknowledge"; id: string }
   | { kind: "resume"; id: string; abort: boolean; message: string | null };
 
 export interface GitRewritePlan {
   steps: GitRewriteStep[];
   groups: { members: string[]; message: string }[];
+  acknowledge?: string;
   resume?: { id: string; group: number; abort: boolean; stamp: string };
 }
 
 export type GitRewriteStatus =
   | { kind: "unknown" }
+  | { kind: "recoverable"; id: string }
   | { kind: "paused"; id: string; branch: string; target: string; group: number; total: number;
-      oid: string; message: string; conflict: boolean; canAbort: boolean; canContinue: boolean };
+      oid: string; message: string; conflict: boolean; blocked: boolean; canAbort: boolean; canContinue: boolean };
 
 export interface GitIntegrationPlan {
   rewrite?: GitRewritePlan;

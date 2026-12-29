@@ -35,16 +35,30 @@ export function OperationStatus({ snapshot, conflicts, controls, drafts, review 
   if (operation.kind === "rewrite") {
     const stop = operation.status;
     if (stop.kind === "unknown") return <div className="kdg-operation" role="alert">
-      Interactive rebase state could not be verified. Inspect HEAD, the index and your original branch before making changes.
+      Interactive rebase state could not be verified. Inspect HEAD, the index and your original branch.
+      After manual recovery, return to a clean branch and refresh.
     </div>;
+    if (stop.kind === "recoverable") {
+      const head = snapshot.head;
+      return <div className="kdg-operation" role="alert">
+        <strong>Interactive rebase interrupted</strong>
+        <span>Check the branch and its history before clearing the interruption. The rebase outcome is unknown.</span>
+        {head.kind === "branch" && <Button size="sm" disabled={controls.busy || drafts || !review}
+          onClick={() => review?.({ kind: "rebase", oid: head.oid, reference: null,
+            rewrite: { kind: "acknowledge", id: stop.id } })}>Review recovery</Button>}
+      </div>;
+    }
     const open = (abort: boolean) => review?.({ kind: "rebase", oid: stop.target, reference: null,
       rewrite: { kind: "resume", id: stop.id, abort, message: null } });
     return <div role="status" className="kdg-operation kd-selectable">
       <strong>Interactive rebase · {stop.group} of {stop.total}</strong>
-      <span>{stop.conflict ? "Conflict" : "Edit"} · {commit(stop.oid)} on <bdi>{stop.branch}</bdi></span>
-      <span>{conflicts ? conflicts + " unresolved" : "Stage your changes before continuing."}</span>
-      <Button size="sm" disabled={controls.busy || drafts || !review || !stop.canContinue}
-        onClick={() => open(false)}>Review continuation</Button>
+      <span>{stop.blocked ? "Blocked" : stop.conflict ? "Conflict" : "Edit"} · {commit(stop.oid)} on <bdi>{stop.branch}</bdi></span>
+      {stop.blocked ? <span>Git could not apply this change. Review abort to restore your original branch.</span>
+        : <>
+          <span>{conflicts ? conflicts + " unresolved" : "Stage your changes before continuing."}</span>
+          <Button size="sm" disabled={controls.busy || drafts || !review || !stop.canContinue}
+            onClick={() => open(false)}>Review continuation</Button>
+        </>}
       <Button size="sm" disabled={controls.busy || drafts || !review || !stop.canAbort}
         onClick={() => open(true)}>Review abort</Button>
       {!stop.canAbort && <span>Abort is unavailable because the paused files or index could not be verified.</span>}

@@ -1,6 +1,6 @@
 # Plugins v2
 
-Plugins v2 uses [API revision 103](../../packages/plugin-api/src/manifest/version.ts) and accepts a minimum revision of 100. The [external bridge protocol](../../src/plugins/external/rpc/protocol.ts) stays at revision 100 for both logic and views. Its historical `apiVersion` field identifies the wire format. The host can show an incompatible installation in Settings while keeping its code inactive. Existing plugin settings and session data keep their storage identities.
+Plugins v2 uses [API revision 104](../../packages/plugin-api/src/manifest/version.ts) and accepts a minimum revision of 100. The [external bridge protocol](../../src/plugins/external/rpc/protocol.ts) stays at revision 100 for both logic and views. Its historical `apiVersion` field identifies the wire format. The host can show an incompatible installation in Settings while keeping its code inactive. Existing plugin settings and session data keep their storage identities.
 
 ## The decision
 
@@ -204,11 +204,17 @@ Call `saveResolution(scope, version, index, token, text, click)` from the Save b
 
 For a clean, attached checkout, call `planIntegration(scope, version, kind, target, reference)` with merge or rebase, a full commit ID from the graph and an optional full branch ref. The plan names both tips and lists incoming commits for a merge or fast-forward and commits to replay for a divergent rebase. The published flag reflects local remote-tracking refs. Plans over 256 commits or 512 KiB of log output, shallow history and nonlinear replays are unsupported.
 
+Revision 104 adds two worktree failure codes. On `worktreePathUnresolved`, check the selected directory. On `worktreeArchived`, refresh the worktree list.
+
+For interactive rebase, pass a rewrite request as the sixth argument to `planIntegration`. New plans are preview-only. For a verified pause, review a `resume` request with the pause ID and base commit. Respect `canContinue` and `canAbort` on every refresh, even if the snapshot version stays the same. A blocked step means Git refused a change and the checkpoint stayed intact. Only abort is available.
+
+If execution was interrupted, inspect the index, HEAD and branches and recover externally first. On a clean attached branch, a `recoverable` status supplies the interrupted receipt ID. Review an `acknowledge` request with that ID, the current HEAD as target and a null reference. Confirming this plan clears only the local reminder and checkpoint. The rebase outcome remains unknown. Keep all recovery actions disabled for an unverified stop.
+
 For a local branch use `planBranch(scope, version, action, target, reference)`. Create and detach accept a commit ID, optionally pinned to a full reference. Switch, rename and delete require a local branch reference at that commit. Creating a branch leaves the checkout in place. Switching requires a clean checkout. KeepDeck reserves managed branch names and refuses changes to a team's checkout binding.
 
 Call `remotes(scope)` to read configured remotes, including ones with no tracking refs. A null URL means the configuration cannot be shown safely. A null push URL inherits the fetch URL for supported configurations. `planRemote(scope, version, action)` previews local configuration changes and the affected branches and tracking refs. Changing the fetch URL clears old tracking information before the new destination is published. Removing a remote never deletes branches on the server. These operations make no network requests.
 
-A current integration plan needs no action. For the other plans, set `data-git-plan` to the returned token on the confirmation button. Pass its click to `startPlan(scope, token, click)`. A new preview supersedes the earlier one. The native writer consumes the grant once, checks the plan again under the repository lock and records the original HEAD and target. Refresh after every outcome. A conflict hands control to the stopped operation. If the result is unknown, inspect the refs, files and operation before taking any further action.
+An ordinary integration plan with relation `current` needs no action. For the other plans, set `data-git-plan` to the returned token on the confirmation button. Pass its click to `startPlan(scope, token, click)`. A new preview supersedes the earlier one. The native writer consumes the grant once, checks the plan again under the repository lock and records the original HEAD and target. Refresh after every outcome. A conflict hands control to the stopped operation. If the result is unknown, inspect the refs, files and operation before taking any further action.
 
 Use `applyConflict(scope, version, action, token, click)` to confirm one action on the latest full checkout. For `{ kind: "resolve", index, choice }`, pass the token from the text editor or null for a whole-file choice without a text read. The original snapshot index identifies the path. Working stages the file on disk. Ours and theirs replace the file and stage that version. A submodule choice only updates its gitlink. Deletion requires the separate delete choice.
 

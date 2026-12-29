@@ -65,7 +65,7 @@ it("shows a clean detached edit and rechecks the replacement message before cont
   const { host, button, plan, close } = fixture({ ...snapshot, head: { kind: "detached", oid: base },
     repository: { refs: [], graphVersion: "g", upstream: null, ahead: null, behind: null, resolved: [],
       operation: { kind: "rewrite", status: { kind: "paused", branch: "topic", target: base, oid: a, id: "paused",
-        group: 1, total: 2, message: "One", conflict: false, canContinue: true, canAbort: false } } } });
+        group: 1, total: 2, message: "One", conflict: false, blocked: false, canContinue: true, canAbort: false } } } });
   try {
     expect(button("Review abort").disabled).toBe(true);
     const resume = { id: "paused", group: 1, abort: false, stamp: "verified" };
@@ -79,5 +79,37 @@ it("shows a clean detached edit and rechecks the replacement message before cont
     await act(async () => button("Review plan").click());
     expect(plan).toHaveBeenLastCalledWith("scope", "version", "rebase", base, null,
       { kind: "resume", id: "paused", abort: false, message: "Revised" });
+  } finally { close(); }
+});
+
+it("offers only abort when a change could not be replayed", () => {
+  const { host, button, close } = fixture({ ...snapshot, head: { kind: "detached", oid: base },
+    repository: { refs: [], graphVersion: "g", upstream: null, ahead: null, behind: null, resolved: [],
+      operation: { kind: "rewrite", status: { kind: "paused", branch: "topic", target: base, oid: a, id: "paused",
+        group: 1, total: 2, message: "One", conflict: false, blocked: true, canContinue: false, canAbort: true } } } });
+  try {
+    expect(host.textContent).toContain("Git could not apply this change");
+    expect(host.textContent).not.toContain("Review continuation");
+    expect(button("Review abort").disabled).toBe(false);
+  } finally { close(); }
+});
+
+it("reviews the exact interruption on the current branch before clearing the reminder", async () => {
+  const { host, button, plan, start, close } = fixture({ ...snapshot,
+    repository: { refs: [], graphVersion: "g", upstream: null, ahead: null, behind: null, resolved: [],
+      operation: { kind: "rewrite", status: { kind: "recoverable", id: "receipt" } } } });
+  try {
+    const review = { ...common, target: b, published: false, commits: [], token: "clear" };
+    plan.mockResolvedValueOnce({ ok: true, value: { ...review, rewrite: { steps: [], groups: [], acknowledge: "other" } } });
+    await act(async () => button("Review recovery").click());
+    expect(host.querySelector("[data-git-plan]")).toBeNull();
+    plan.mockResolvedValueOnce({ ok: true, value: { ...review, rewrite: { steps: [], groups: [], acknowledge: "receipt" } } });
+    await act(async () => button("Review recovery").click());
+    expect(plan).toHaveBeenLastCalledWith("scope", "version", "rebase", b, null, { kind: "acknowledge", id: "receipt" });
+    expect(host.textContent).toContain("outcome of the rebase remains unknown");
+    expect(host.querySelector(".kdg-rewrite")).toBeNull();
+    expect(start).not.toHaveBeenCalled();
+    act(() => button("Clear interrupted rebase").click());
+    expect(start).toHaveBeenCalledOnce();
   } finally { close(); }
 });

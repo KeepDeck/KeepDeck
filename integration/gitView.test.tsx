@@ -69,7 +69,7 @@ it("keeps the Git draft through a document move but drops it when the workspace 
         { name: "refs/tags/release", oid: "d".repeat(40), commit: match.oid, symbolic: null, upstream: null },
       ], upstream: "origin/topic", ahead: 1, behind: 0, resolved: [], stopMatch: recordedStop ? "step" : undefined, operation: replaying
         ? { kind: "rewrite", status: { kind: "paused", id: "paused", branch: "topic", target: "d".repeat(40),
-          group: 2, total: 3, oid: "e".repeat(40), message: "Replay", conflict: true, canAbort, canContinue: false } }
+          group: 2, total: 3, oid: "e".repeat(40), message: "Replay", conflict: true, blocked: false, canAbort, canContinue: false } }
         : conflict
         ? { kind: "rebase", backend: "merge", onto: "d".repeat(40), head: "e".repeat(40), step: 2, total: 3 }
         : { kind: "none" } },

@@ -9,7 +9,7 @@ interface Editor {
 
 export function RewriteEditor({ original, request, edit }: Editor) {
   const initial = original.rewrite;
-  if (!initial) return null;
+  if (!initial || request.kind === "acknowledge") return null;
   if (request.kind === "resume") {
     const group = initial.groups[(initial.resume?.group ?? 1) - 1];
     if (request.abort || !group) return null;
