@@ -179,11 +179,13 @@ impl Host {
     fn run(&self, (ticket, _revocation): (Ticket, Revocation)) -> Result<Reply, Failure> {
         let mut reply = None;
         self.db
-            .execute(Grant::Approved(Box::new(ticket)), |answer| {
-                reply = Some(answer)
-            })?;
+            .execute(fixture_grant(ticket), |answer| reply = Some(answer))?;
         reply.unwrap()
     }
+}
+
+fn fixture_grant(ticket: Ticket) -> Grant {
+    Grant::Approved(Box::new(ticket), Box::new(|_, _, _| Some(())))
 }
 
 fn grant() -> ResourceGrant {
@@ -275,8 +277,7 @@ fn expired_cancelled_regranted_or_disconnected_callers_cannot_use_queued_work() 
     let (ticket, cancel) = host.user(create());
     drop(cancel);
     assert_eq!(
-        host.db
-            .execute(Grant::Approved(Box::new(ticket)), |_| panic!()),
+        host.db.execute(fixture_grant(ticket), |_| panic!()),
         Err(Failure::Denied)
     );
     let cell = current();
@@ -358,8 +359,8 @@ fn revocation_at_commit_rolls_back_and_at_delivery_suppresses_the_reply() {
             self.0.fetch_add(1, Ordering::SeqCst) == self.1
         }
     }
-    // Admission, inspection, commit, delivery.
-    for stop in [2, 3] {
+    // Admission, then each authority check brackets the source read.
+    for stop in [4, 6] {
         let dir = tempfile::tempdir().unwrap();
         let host = Host::open(
             dir.path(),
@@ -368,15 +369,14 @@ fn revocation_at_commit_rolls_back_and_at_delivery_suppresses_the_reply() {
         );
         let (ticket, _held) = host.user(create());
         assert_eq!(
-            host.db
-                .execute(Grant::Approved(Box::new(ticket)), |_| panic!()),
+            host.db.execute(fixture_grant(ticket), |_| panic!()),
             Err(Failure::Denied)
         );
         let Reply::Drafts(saved) = host.run(host.user(Request::List)).unwrap() else {
             panic!()
         };
-        assert_eq!(saved.len(), usize::from(stop == 3));
-        if stop == 3 {
+        assert_eq!(saved.len(), usize::from(stop == 6));
+        if stop == 6 {
             assert_eq!(
                 host.run(host.user(create())),
                 Ok(Reply::Draft(saved[0].clone()))
@@ -385,15 +385,13 @@ fn revocation_at_commit_rolls_back_and_at_delivery_suppresses_the_reply() {
     }
 }
 
-#[test]
-fn git_rechecks_the_file_and_selection_before_writing() {
-    let dir = tempfile::tempdir().unwrap();
-    let repo = dir.path().join("work");
+fn working_repo(dir: &Path) -> PathBuf {
+    let repo = dir.join("work");
     fs::create_dir(&repo).unwrap();
     let git = |args: &[&str]| {
         assert!(Command::new("git")
             .current_dir(&repo)
-            .env("HOME", dir.path())
+            .env("HOME", dir)
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_TEMPLATE_DIR", "")
@@ -415,25 +413,36 @@ fn git_rechecks_the_file_and_selection_before_writing() {
         "initial",
     ]);
     fs::write(repo.join("a"), "after\n").unwrap();
-    let file = || {
-        let checkout = Checkout::open(&repo).unwrap();
-        let version = keepdeck_git::snapshot::read_for_index(&checkout)
-            .unwrap()
-            .version;
-        ReviewFile::open(
-            checkout,
-            Selection::Local(GitLocalRequest {
-                version,
-                attempt: 1,
-                index: 0,
-                view: GitLocalView::Working,
-            }),
-            &AtomicBool::new(false),
-        )
+    repo
+}
+
+fn working(repo: &Path) -> (Checkout, Selection) {
+    let checkout = Checkout::open(repo).unwrap();
+    let version = keepdeck_git::snapshot::read_for_index(&checkout)
         .unwrap()
-    };
+        .version;
+    (
+        checkout,
+        Selection::Local(GitLocalRequest {
+            version,
+            attempt: 1,
+            index: 0,
+            view: GitLocalView::Working,
+        }),
+    )
+}
+
+fn opened(repo: &Path) -> ReviewFile {
+    let (checkout, selection) = working(repo);
+    ReviewFile::open(checkout, selection, &AtomicBool::new(false)).unwrap()
+}
+
+#[test]
+fn git_rechecks_the_file_and_selection_before_writing() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = working_repo(dir.path());
     let host = Host::open(dir.path(), FIRST, Forget::default().gate());
-    let first = file();
+    let first = opened(&repo);
     let mut target = target();
     target.resource.source = first.source().clone();
     target.presentation = first.presentation();
@@ -461,22 +470,138 @@ fn git_rechecks_the_file_and_selection_before_writing() {
     };
     line.excerpt.quote = "wrong".into();
     let (bad, _held) = approve(false_anchor);
+    let (checkout, selection) = working(&repo);
     assert_eq!(
-        host.db.execute_git(bad, &file(), |_| panic!()),
+        host.db.execute_git(bad, checkout, selection, |_| panic!()),
         Err(Failure::Denied)
     );
     let (valid, _held) = approve(anchor.clone());
+    let (checkout, selection) = working(&repo);
     let mut delivered = false;
     host.db
-        .execute_git(valid, &file(), |answer| {
+        .execute_git(valid, checkout, selection, |answer| {
             delivered = matches!(answer, Ok(Reply::Draft(_)))
         })
         .unwrap();
     assert!(delivered);
     let (stale, _held) = approve(anchor);
     fs::write(repo.join("a"), "different\n").unwrap();
+    let (checkout, selection) = working(&repo);
     assert_eq!(
-        host.db.execute_git(stale, &file(), |_| panic!()),
+        host.db
+            .execute_git(stale, checkout, selection, |_| panic!()),
         Err(Failure::Denied)
     );
+}
+
+#[test]
+fn a_git_change_before_commit_rejects_the_batch_and_after_commit_only_blocks_delivery() {
+    // Change the real working file just before a chosen source read.
+    struct Change {
+        path: PathBuf,
+        after: Arc<AtomicUsize>,
+    }
+    impl crate::forgotten::Forgetting for Change {
+        fn forgotten(&self, _: &Source) -> bool {
+            if self
+                .after
+                .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+                == Ok(1)
+            {
+                fs::write(&self.path, "different\n").unwrap();
+            }
+            false
+        }
+    }
+
+    for (before_read, committed) in [(3, false), (5, true)] {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = working_repo(dir.path());
+        let after = Arc::new(AtomicUsize::new(0));
+        let host = Host::open(
+            dir.path(),
+            FIRST,
+            Gate::new(Change {
+                path: repo.join("a"),
+                after: after.clone(),
+            }),
+        );
+        let file = opened(&repo);
+        let mut target = target();
+        target.resource.source = file.source().clone();
+        target.presentation = file.presentation();
+        let approve = |req| {
+            host.db
+                .user(host.page(), target.clone(), req, deadline())
+                .unwrap()
+        };
+        let Reply::Draft(saved) = host.run(approve(create())).unwrap() else {
+            panic!()
+        };
+        let uid = saved.message.review_uid;
+        let batch = Request::Publish {
+            review_uid: uid.clone(),
+            round: saved.round,
+            key: "publish".into(),
+            selected: vec![keepdeck_discussions_api::Revision {
+                message_id: saved.message.message_id,
+                version: saved.version,
+            }],
+        };
+        let (ticket, _held) = approve(batch.clone());
+        let (checkout, selection) = working(&repo);
+        after.store(before_read, Ordering::SeqCst);
+        assert_eq!(
+            host.db
+                .execute_git(ticket, checkout, selection, |_| panic!()),
+            Err(Failure::Denied)
+        );
+
+        fs::write(repo.join("a"), "after\n").unwrap();
+        let read = || {
+            host.db
+                .agent(
+                    grant(),
+                    current(),
+                    target.clone(),
+                    Request::Published {
+                        review_uid: uid.clone(),
+                    },
+                    deadline(),
+                )
+                .unwrap()
+        };
+        let previous = host.run(read());
+        if !committed {
+            assert_eq!(previous, Err(Failure::Missing));
+        }
+        let (ticket, _held) = approve(batch);
+        let (checkout, selection) = working(&repo);
+        let mut receipt = None;
+        host.db
+            .execute_git(ticket, checkout, selection, |reply| {
+                receipt = Some(reply.unwrap())
+            })
+            .unwrap();
+        let Some(Reply::Publication(receipt)) = receipt else {
+            panic!()
+        };
+        let (ticket, _held) = read();
+        let (checkout, selection) = working(&repo);
+        let mut reply = None;
+        host.db
+            .execute_git(ticket, checkout, selection, |answer| {
+                reply = Some(answer.unwrap())
+            })
+            .unwrap();
+        if committed {
+            assert_eq!(previous.as_ref().unwrap(), reply.as_ref().unwrap());
+        }
+        let Some(Reply::Published { number, messages }) = reply else {
+            panic!()
+        };
+        assert_eq!(number, 1);
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0].publication_id, receipt.id);
+    }
 }

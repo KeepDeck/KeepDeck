@@ -5,12 +5,14 @@ use crate::session_machine::Tag;
 use keepdeck_discussions::{Authority, Store, Subject};
 use keepdeck_discussions_api::{anchor::Anchor, Failure, Operation, Reply, Request, Target};
 use keepdeck_fsm_runtime::At;
-use keepdeck_git_operations::infrastructure::review::ReviewFile;
+use keepdeck_git::checkout::Checkout;
+use keepdeck_git_operations::infrastructure::review::{ReviewFile, Selection};
 use keepdeck_lifecycle::domain::machine::{start::Slot, LaunchOwner, SessionState, State};
 use keepdeck_lifecycle_api::{PaneId, SessionId, TeamId, WorkspaceId};
 use keepdeck_mcp_connections::ResourceGrant;
 use keepdeck_pty_sessions::domain::sessions::Sessions;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
 use tokio::sync::watch;
@@ -38,15 +40,22 @@ struct Identity {
     team: Option<u64>,
 }
 
+#[derive(Default)]
+struct Activation {
+    guard: Mutex<()>,
+    cancelled: AtomicBool,
+}
+
 /// Each approval has its own cell. The owner must drop this handle on
 /// cancellation and before replacing the resource, rights or activation.
 /// A later approval can never re-enable a ticket already in the queue.
 #[must_use]
-pub struct Revocation(Arc<Mutex<bool>>);
+pub struct Revocation(Arc<Activation>);
 
 impl Drop for Revocation {
     fn drop(&mut self) {
-        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = false;
+        let _held = self.0.guard.lock().unwrap_or_else(|e| e.into_inner());
+        self.0.cancelled.store(true, Ordering::Release);
     }
 }
 
@@ -55,12 +64,14 @@ pub struct Ticket {
     caller: Caller,
     identity: Identity,
     deadline: Instant,
-    active: Arc<Mutex<bool>>,
+    active: Arc<Activation>,
     operation: Operation,
 }
 
+type Verify = Box<dyn Fn(&Target, &Request, &AtomicBool) -> Option<()>>;
+
 enum Grant {
-    Approved(Box<Ticket>),
+    Approved(Box<Ticket>, Verify),
     Cleanup(Operation),
 }
 
@@ -180,7 +191,7 @@ impl Access {
 
 impl Authority for Access {
     type Grant = Grant;
-    type Guard<'a> = Option<(MutexGuard<'a, bool>, Live<'a>)>;
+    type Guard<'a> = Option<(MutexGuard<'a, ()>, Live<'a>)>;
 
     fn lock<'a>(
         &'a self,
@@ -193,11 +204,22 @@ impl Authority for Access {
             {
                 Some((Subject::Lifecycle, None))
             }
-            (Grant::Approved(ticket), Operation::Draft { target, .. })
+            (Grant::Approved(ticket, verify), Operation::Draft { target, request })
                 if Arc::ptr_eq(&self.home, &ticket.home) && &ticket.operation == operation =>
             {
-                let active = ticket.active.lock().ok()?;
-                if !*active {
+                // Recheck after the store queue, then release all watch and
+                // owner guards during Git I/O. Reacquire before touching the
+                // transaction or passing the result to the response sink.
+                let cancelled = &ticket.active.cancelled;
+                if cancelled.load(Ordering::Acquire)
+                    || Instant::now() >= ticket.deadline
+                    || self.live(&ticket.caller, target)?.0 != ticket.identity
+                {
+                    return None;
+                }
+                verify(target, request, cancelled)?;
+                let active = ticket.active.guard.lock().ok()?;
+                if cancelled.load(Ordering::Acquire) {
                     return None;
                 }
                 let (now, live) = self.live(&ticket.caller, target)?;
@@ -281,7 +303,7 @@ impl Discussions {
         if Instant::now() >= deadline {
             return Err(Failure::Denied);
         }
-        let active = Arc::new(Mutex::new(true));
+        let active = Arc::new(Activation::default());
         let ticket = Ticket {
             home: self.access.home.clone(),
             caller,
@@ -296,41 +318,44 @@ impl Discussions {
         Ok((ticket, Revocation(active)))
     }
 
-    /// On a blocking worker, with the file reopened on the authorized
-    /// checkout at save time. Deliver must be a nonblocking, nonreentrant
-    /// response sink. Release the revocation handle outside the sink.
+    /// On the database worker. Keep the authorized checkout pinned while
+    /// reopening its selection at each gate. Deliver must not block, reenter
+    /// the authority or drop the revocation handle inside the sink.
     pub fn execute_git(
         &self,
         ticket: Ticket,
-        file: &ReviewFile,
+        checkout: Checkout,
+        selection: Selection,
         deliver: impl FnOnce(Result<Reply, Failure>),
     ) -> Result<(), Failure> {
-        let Operation::Draft { target, request } = &ticket.operation else {
-            return Err(Failure::Denied);
-        };
-        if &target.resource.source != file.source() || target.presentation != file.presentation() {
-            return Err(Failure::Denied);
-        }
-        if let Request::Create {
-            anchor: Some(anchor),
-            ..
-        } = request
-        {
-            let Anchor::GitV1(selection) = anchor else {
-                return Err(Failure::Denied);
-            };
-            let confirmed = file
-                .capture(
-                    &target.presentation,
-                    selection.side,
-                    selection.lines.clone(),
-                )
-                .map_err(|_| Failure::Denied)?;
-            if &confirmed != anchor {
-                return Err(Failure::Denied);
+        let verify = move |target: &Target, request: &Request, cancel: &AtomicBool| {
+            checkout.verify().ok()?;
+            let fresh = Checkout::open(checkout.selected()).ok()?;
+            let file = ReviewFile::open(fresh, selection.clone(), cancel).ok()?;
+            checkout.verify().ok()?;
+            if &target.resource.source != file.source()
+                || target.presentation != file.presentation()
+            {
+                return None;
             }
-        }
-        self.execute(Grant::Approved(Box::new(ticket)), deliver)
+            if let Request::Create {
+                anchor: Some(anchor),
+                ..
+            } = request
+            {
+                let Anchor::GitV1(lines) = anchor else {
+                    return None;
+                };
+                let confirmed = file
+                    .capture(&target.presentation, lines.side, lines.lines.clone())
+                    .ok()?;
+                if &confirmed != anchor {
+                    return None;
+                }
+            }
+            Some(())
+        };
+        self.execute(Grant::Approved(Box::new(ticket), Box::new(verify)), deliver)
     }
 
     fn execute(
@@ -339,7 +364,7 @@ impl Discussions {
         deliver: impl FnOnce(Result<Reply, Failure>),
     ) -> Result<(), Failure> {
         let op = match &grant {
-            Grant::Approved(ticket) => &ticket.operation,
+            Grant::Approved(ticket, _) => &ticket.operation,
             Grant::Cleanup(op) => op,
         };
         let mut held = self.store.lock().map_err(|_| Failure::Unavailable)?;
