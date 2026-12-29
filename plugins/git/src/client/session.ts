@@ -1,12 +1,13 @@
 import type {
   GitBranchPlan, GitIntegrationPlan, GitConflictAction, GitCommitRequirements, GitFailure, GitHead, GitIndexAction, GitIndexResult, GitIndexSelection, GitOperations, GitResult, GitScope, GitSnapshot,
-  ViewFacts, VisibleView,
+  GitRemote, GitRemotePlan, ViewFacts, VisibleView,
 } from "@keepdeck/plugin-api";
-import { createActivity, type Entry, type Operation } from "./activity";
+import { createActivity, remoteOperation, type Entry, type Operation } from "./activity";
 import { hasStaged, workingRows } from "./workingRows";
 import type { Group } from "./navigationModel";
 
 export interface SessionState {
+  remoteRevision?: number;
   sidebarCollapsed?: boolean;
   folded?: ReadonlySet<Group>;
   facts: ViewFacts;
@@ -33,6 +34,7 @@ interface Selection {
   retryChange: boolean;
   reading: boolean;
   checking?: boolean;
+  readingRemotes?: Promise<GitResult<GitRemote[]>>;
   queued: boolean;
   waiting: boolean;
 }
@@ -238,7 +240,7 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     void read(current, scope);
   }
 
-  async function runOperation(snapshot: GitSnapshot, action: GitConflictAction | GitIntegrationPlan | GitBranchPlan,
+  async function runOperation(snapshot: GitSnapshot, action: GitConflictAction | GitIntegrationPlan | GitBranchPlan | GitRemotePlan,
     token: string | null, click: MouseEvent) {
     const selection = active;
     const { scope, facts } = state;
@@ -246,7 +248,8 @@ export function createSession(git: GitOperations, initial: VisibleView) {
         facts.place === "hidden" || !facts.interactive || scope?.extent !== "checkout" ||
         scope.recovery?.kind === "unavailable" || !snapshot.repository || snapshot !== state.snapshot) return;
     const target = selection.target;
-    const operation = action.kind === "branch" ? action.action.kind : action.kind;
+    const operation = action.kind === "branch" ? action.action.kind
+      : action.kind === "remote" ? remoteOperation(action.action.kind) : action.kind;
     pendingActions.set(target, operation);
     // A Git transition cannot be cancelled by hiding the panel. Suppress
     // watcher reads until its single result, then observe even on failure.
@@ -267,7 +270,8 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     activity.operation(target, operation, result.ok ? result.value : result.error, result.receiptId,
       "head" in action ? action.head ?? undefined : undefined);
     if (state.facts.place === "hidden" || targetOf(state.facts, state.teamId) !== target) return;
-    publish({ applying: undefined, recent: activity.forTarget(target, state.scope?.recovery) });
+    publish({ applying: undefined, recent: activity.forTarget(target, state.scope?.recovery),
+      remoteRevision: (state.remoteRevision ?? 0) + 1 });
     if (active && state.scope) await read(active, state.scope);
   }
 
@@ -326,10 +330,23 @@ export function createSession(git: GitOperations, initial: VisibleView) {
   start(initial);
   return {
     commit,
+    // The host accepts a single settings read per checkout. A refresh
+    // during one read waits for it, then only the latest demand reads.
+    async remotes(scope: string, wanted: () => boolean): Promise<GitResult<GitRemote[]>> {
+      const selection = active;
+      if (selection?.readingRemotes) await selection.readingRemotes;
+      if (!selection || active !== selection || scope !== state.scope?.scope || !wanted()) {
+        return { ok: false, error: "revoked" };
+      }
+      selection.readingRemotes = git.remotes(scope).catch(unavailable);
+      const result = await selection.readingRemotes;
+      selection.readingRemotes = undefined;
+      return result;
+    },
     applyConflict(snapshot: GitSnapshot, action: GitConflictAction, token: string | null, click: MouseEvent) {
       return runOperation(snapshot, action, token, click);
     },
-    startPlan(snapshot: GitSnapshot, plan: GitIntegrationPlan | GitBranchPlan, click: MouseEvent) {
+    startPlan(snapshot: GitSnapshot, plan: GitIntegrationPlan | GitBranchPlan | GitRemotePlan, click: MouseEvent) {
       if (plan.scope === snapshot.scope && plan.version === snapshot.version) {
         return runOperation(snapshot, plan, null, click);
       }
@@ -374,7 +391,7 @@ export function createSession(git: GitOperations, initial: VisibleView) {
           ((last?.action === "commit" || last?.action === "operation") && last.outcome === "unknown" && !state.committing)) start(state.facts, state.teamId);
       else if (state.scope) {
         active.retryChange = true;
-        if (state.requirements) publish({ requirements: undefined });
+        publish({ requirements: undefined, remoteRevision: (state.remoteRevision ?? 0) + 1 });
         if (active && state.scope) void read(active, state.scope);
       }
     },

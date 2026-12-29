@@ -1,5 +1,20 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
+export function ConfirmPlan<T extends { token: string }>({ plan, disabled, start, label }: {
+  plan: T;
+  disabled: boolean;
+  start(plan: T, click: MouseEvent): void;
+  label: string;
+}) {
+  const consumed = useRef(false);
+  return <button type="button" className="kd-btn kd-btn--sm kd-btn--primary" data-git-plan={plan.token}
+    disabled={disabled} onClick={event => {
+      if (disabled || consumed.current) return;
+      consumed.current = true;
+      start(plan, event.nativeEvent);
+    }}>{label}</button>;
+}
+
 /** One visible sheet and one replaceable destination. A selection made
  * during the exit wins without restarting it or mounting a second form. */
 export function NavigationForm<T extends object>({ target, children }: {

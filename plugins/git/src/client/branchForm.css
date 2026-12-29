@@ -25,27 +25,27 @@
   .kdg-form-sheet { animation: kdg-form-enter 130ms ease-out; }
 }
 @keyframes kdg-form-enter { from { transform: translateX(-100%); } }
-.kdg-branch-form {
+.kdg-plan-form {
   display: grid;
   gap: 12px;
   padding: 12px;
   overflow-wrap: anywhere;
 }
-.kdg-branch-form header {
+.kdg-plan-form header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 6px;
 }
-.kdg-branch-source, .kdg-branch-form label {
+.kdg-plan-source, .kdg-plan-form label {
   display: grid;
   gap: 5px;
   min-width: 0;
 }
-.kdg-branch-source span, .kdg-branch-source code { color: var(--kd-text-2); }
-.kdg-branch-source code { font-family: var(--kd-font-mono); }
-.kdg-branch-form input {
+.kdg-plan-source span, .kdg-plan-source code { color: var(--kd-text-2); }
+.kdg-plan-source code { font-family: var(--kd-font-mono); }
+.kdg-plan-form input {
   min-width: 0;
   padding: 6px 8px;
   font: inherit;
@@ -54,6 +54,12 @@
   border: 1px solid var(--kd-seam-strong);
   border-radius: var(--kd-radius-control);
 }
-.kdg-branch-form p { margin: 0; line-height: 1.5; }
-.kdg-branch-form [role="alert"] { color: var(--kd-warn-strong); }
-.kdg-branch-form > button { justify-self: start; max-width: 100%; white-space: normal; }
+.kdg-plan-form p { margin: 0; line-height: 1.5; }
+.kdg-plan-form [role="alert"] { color: var(--kd-warn-strong); }
+.kdg-plan-form > button { justify-self: start; max-width: 100%; white-space: normal; }
+.kdg-remote-list {
+  margin-block-start: 4px;
+  white-space: pre-wrap;
+  font-family: var(--kd-font-mono);
+  color: var(--kd-text-2);
+}

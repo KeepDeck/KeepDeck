@@ -4,6 +4,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { branchLabels } from "./activity";
 import { reasons } from "./GitActivity";
 import { gitName } from "./names";
+import { ConfirmPlan } from "./NavigationForm";
 import type { BranchTarget } from "./objectMenu";
 import "./branchForm.css";
 
@@ -43,7 +44,6 @@ export function BranchForm({ git, snapshot, target, busy, leaving, workspace, te
   const [result, setResult] = useState<GitResult<GitBranchPlan>>();
   const input = useRef<HTMLInputElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
-  const consumed = useRef(false);
   const label = branchLabels[kind];
   useLayoutEffect(() => {
     (input.current ?? cancel.current)?.focus({ preventScroll: true });
@@ -71,10 +71,10 @@ export function BranchForm({ git, snapshot, target, busy, leaving, workspace, te
   const head = plan?.branch ? gitName(plan.branch) : plan?.head ? "Detached HEAD" : "No commits";
   const canReview = !busy && !!name && (kind !== "rename" || name !== local);
   return (
-    <section className="kdg-branch-form" aria-label={label}>
+    <section className="kdg-plan-form kdg-branch-form" aria-label={label}>
       <header><strong>{label}</strong><Button size="sm" ref={cancel} onClick={close}>Cancel</Button></header>
       {!oid ? <p role="status">Make a first commit or choose a reference with a local commit.</p> : <>
-        <div className="kdg-branch-source">
+        <div className="kdg-plan-source">
           <span>{kind === "create" ? "Start from" : "Target"}</span>
           {reference && <bdi>{gitName(reference)}</bdi>}
           <code className="kd-selectable">{oid}</code>
@@ -94,19 +94,14 @@ export function BranchForm({ git, snapshot, target, busy, leaving, workspace, te
         {result && !result.ok && <p role="alert">{reasons[result.error]}</p>}
         {other && <Button size="sm" disabled={busy} onClick={() => visit(other.id)}>Open {other.name}</Button>}
         {plan && <>
-          <div className="kdg-branch-source">
+          <div className="kdg-plan-source">
             <span>Current checkout</span>
             <bdi>{head}</bdi>
             {plan.head && <code className="kd-selectable">{plan.head}</code>}
           </div>
           {"name" in plan.action && <strong><bdi>{gitName(plan.action.name)}</bdi></strong>}
           <p role="status">{consequence(plan)}</p>
-          <button type="button" className="kd-btn kd-btn--sm kd-btn--primary" data-git-plan={plan.token}
-            disabled={busy || leaving} onClick={event => {
-              if (consumed.current || leaving || busy) return;
-              consumed.current = true;
-              start(plan, event.nativeEvent);
-            }}>{label}</button>
+          <ConfirmPlan plan={plan} disabled={busy || leaving} label={label} start={start} />
         </>}
       </>}
     </section>

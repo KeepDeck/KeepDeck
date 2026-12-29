@@ -1,4 +1,20 @@
-import type { GitBranchAction, GitIntegrationKind, GitConflictAction, GitConflictOutcome, GitFailure, GitIndexAction, GitIndexRecovery, GitIndexResult, GitIndexSelection } from "@keepdeck/plugin-api";
+import type { GitBranchAction, GitRemoteAction, GitIntegrationKind, GitConflictAction, GitConflictOutcome, GitFailure, GitIndexAction, GitIndexRecovery, GitIndexResult, GitIndexSelection } from "@keepdeck/plugin-api";
+
+export const remoteRefusals = {
+  remoteInvalid: "Enter a valid remote name.",
+  remoteUrl: "Use a supported HTTPS or SSH address without credentials or URL parameters.",
+  remoteExists: "That remote name or tracking namespace is already in use.",
+  remoteUnsupported: "This remote configuration can’t be changed safely here.",
+};
+
+export const remoteLabels = {
+  add: "Add remote", setUrl: "Edit remote URLs", rename: "Rename remote", remove: "Remove remote",
+} satisfies Record<GitRemoteAction["kind"], string>;
+
+// Branch and remote renames have different consequences in the activity log.
+export function remoteOperation(kind: GitRemoteAction["kind"]) {
+  return kind === "rename" ? "renameRemote" : kind;
+}
 
 export const branchRefusals = {
   branchInvalid: "Enter a valid local branch name.",
@@ -48,7 +64,7 @@ interface IndexEntry {
   recovered?: Receipt["status"];
 }
 
-export type Operation = GitConflictAction["kind"] | GitIntegrationKind | GitBranchAction["kind"];
+export type Operation = GitConflictAction["kind"] | GitIntegrationKind | GitBranchAction["kind"] | ReturnType<typeof remoteOperation>;
 
 interface OperationEntry {
   id: number;
@@ -108,6 +124,9 @@ export function createActivity() {
       const receipt = { id: ++serial, receiptId: id, at, recovered: status };
       if (recovery.kind === "integration" || recovery.kind === "branch") {
         record(target, { ...receipt, action: "operation", command: recovery.operation, previousHead: recovery.head ?? undefined,
+          outcome: outcome === "applied" ? "completed" : outcome });
+      } else if (recovery.kind === "remote") {
+        record(target, { ...receipt, action: "operation", command: remoteOperation(recovery.operation),
           outcome: outcome === "applied" ? "completed" : outcome });
       } else if (recovery.kind === "conflict") {
         record(target, { ...receipt, action: "operation", command: recovery.action.kind,

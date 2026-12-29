@@ -1,7 +1,7 @@
-import type { GitName, GitReference, GitSnapshot, WorkspaceSnapshot } from "@keepdeck/plugin-api";
+import type { GitName, GitReference, GitRemote, GitSnapshot, WorkspaceSnapshot } from "@keepdeck/plugin-api";
 import { gitName } from "./names";
 
-export type NavigationItem = GitReference | { teamId?: string };
+export type NavigationItem = GitReference | { teamId?: string } | { remote: GitRemote };
 
 const sections = [
   ["directories", "Working directories"], ["branches", "Branches"], ["remotes", "Remotes"], ["tags", "Tags"],
@@ -82,14 +82,26 @@ export function directories(workspace: WorkspaceSnapshot, teamId?: string) {
   return entries;
 }
 
-export function navigationRows(entries: Record<Group, Entry[]>, filter: string, folded: ReadonlySet<Group>, addBranch = false) {
+export function remoteEntry(remote: GitRemote): Entry {
+  const { name, url, push } = remote;
+  const detail = url === null ? "Settings unavailable" : gitName(url);
+  return {
+    key: "remote/" + name, group: "remotes", label: gitName(name), detail,
+    title: url === null ? detail : "Fetch " + detail + "\nPush " + gitName(push ?? url),
+    current: false, item: { remote },
+  };
+}
+
+export function navigationRows(entries: Record<Group, Entry[]>, filter: string, folded: ReadonlySet<Group>,
+  addBranch = false, showRemotes = false) {
   const rows: NavigationRow[] = [];
   const query = filter.trim().toLowerCase();
   for (const [group, label] of sections) {
     const matches = query ? entries[group].filter(entry =>
       entry.label.toLowerCase().includes(query) || entry.detail?.toLowerCase().includes(query)
       || entry.title.toLowerCase().includes(query)) : entries[group];
-    if (!matches.length && (query || group !== "branches" || !addBranch)) continue;
+    const keep = (group === "branches" && addBranch) || (group === "remotes" && showRemotes);
+    if (!matches.length && (query || !keep)) continue;
     const expanded = !folded.has(group);
     rows.push({ key: group, group, label, expanded, count: matches.length });
     if (expanded) for (const entry of matches) rows.push(entry);

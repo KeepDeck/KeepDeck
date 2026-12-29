@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import type { GitBranchPlan, GitOperations, GitReference, GitResult, GitSnapshot, VisibleView, WorkspaceSnapshot } from "@keepdeck/plugin-api";
+import type { GitBranchPlan, GitOperations, GitReference, GitRemote, GitResult, GitSnapshot, VisibleView, WorkspaceSnapshot } from "@keepdeck/plugin-api";
 import { present } from "@keepdeck/plugin-api/testing";
 import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtualGeometry.test-support";
 import { act } from "react";
@@ -235,7 +235,7 @@ it("moves focus beyond the rendered window and finds refs inside a folded group"
   expect(document.activeElement).toBe(input);
 });
 
-async function client(refs: GitReference[] = []) {
+async function client(refs: GitReference[] = [], configured: GitRemote[] = []) {
   const panel: VisibleView = { place: "panel", interactive: true, selectedPaneId: null,
     workspace: { ...workspace, teams: [{ ...workspace.teams[0], branch: "feature" }, { id: "two", name: "Pending", branch: "other" }] } };
   const state = snapshot(refs);
@@ -246,7 +246,17 @@ async function client(refs: GitReference[] = []) {
   const discover = vi.fn<GitOperations["discover"]>().mockResolvedValue({
     ok: true, value: { scope: state.scope, head: state.head, linked: false, extent: "checkout" },
   });
+  const remotes = vi.fn<GitOperations["remotes"]>().mockResolvedValue({ ok: true, value: configured });
+  const planRemote = vi.fn<GitOperations["planRemote"]>().mockImplementation(async (scope, version, action) => {
+    const old = configured.find(remote => remote.name === action.name);
+    const clears = action.kind === "remove" || (action.kind === "setUrl" && action.url !== old?.url);
+    return { ok: true, value: {
+      kind: "remote", action, scope, version, token: "remote-plan", oldUrl: old?.url ?? null, oldPush: old?.push ?? null,
+      branches: old ? ["topic"] : [], refs: clears ? ["refs/remotes/origin/topic"] : [],
+    } };
+  });
   const git: GitOperations = {
+    remotes, planRemote,
     planBranch, startPlan, discover, snapshot: async () => ({ ok: true, value: state }),
     graph: async () => ({ ok: true, value: { scope: state.scope, version: "v", rows: [], next: null } }),
     waitForChange: () => new Promise(() => {}), close: vi.fn(), planIntegration: vi.fn(), commit: vi.fn(),
@@ -256,7 +266,7 @@ async function client(refs: GitReference[] = []) {
   const view = gitView(git, { writeText: vi.fn() }).create(panel);
   dispose = () => view.dispose();
   await act(async () => root.render(<view.Component />));
-  const add = () => present(host.querySelector<HTMLButtonElement>(".kdg-nav-add"), "add branch");
+  const add = () => present(host.querySelector<HTMLButtonElement>('[data-create="branch"]'), "add branch");
   const confirm = () => host.querySelector<HTMLButtonElement>("button[data-git-plan]");
   const open = async () => {
     const toggle = present(host.querySelector<HTMLButtonElement>('[aria-label="Git navigation"]'), "toggle");
@@ -279,7 +289,7 @@ async function client(refs: GitReference[] = []) {
     const button = present([...host.querySelectorAll("button")].find(b => b.textContent === "Review"), "review");
     await act(async () => button.click());
   }
-  return { add, confirm, menu, review, open, panel, view, planBranch, startPlan, discover };
+  return { add, confirm, menu, review, open, panel, view, planBranch, startPlan, discover, remotes, planRemote };
 }
 
 it("creates from HEAD with no listed branches, discards edited plans and consumes a real click once", async () => {
@@ -388,4 +398,108 @@ it("replaces a pending form during exit and lets cancellation win before the nex
   showForm();
   await act(async () => second.finish());
   expect(host.querySelector("button")).toBeNull();
+});
+
+const origin = { name: "origin", url: "https://example.test/team", push: "ssh://example.test/publish" };
+function remoteField(label: string, value: string) {
+  const field = present([...host.querySelectorAll(".kdg-remote-form label")]
+    .find(el => el.textContent?.startsWith(label))?.querySelector("input"), label);
+  const set = present(Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set, "input setter");
+  act(() => {
+    set.call(field, value);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+async function checkRemote() {
+  const review = present([...host.querySelectorAll(".kdg-remote-form button")].find(b => b.textContent === "Review"), "review");
+  await act(async () => { review.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+}
+
+it("switches between the two real forms and adds a first remote without fetching", async () => {
+  const { add, planRemote, startPlan, confirm, remotes } = await client();
+  const plus = present(host.querySelector<HTMLButtonElement>('[data-create="remote"]'), "add remote");
+  act(() => add().click());
+  act(() => plus.click());
+  expect(host.querySelectorAll(".kdg-form-sheet")).toHaveLength(1);
+  remoteField("Remote name", "origin");
+  remoteField("Fetch URL", origin.url);
+  planRemote.mockResolvedValueOnce({ ok: false, error: "remoteExists" });
+  await checkRemote();
+  expect(host.textContent).toContain("already in use");
+  expect(confirm()).toBeNull();
+  remoteField("Remote name", "upstream");
+  await checkRemote();
+  expect(planRemote).toHaveBeenLastCalledWith("scope", "status", {
+    kind: "add", name: "upstream", url: origin.url, push: null,
+  });
+  const button = present(confirm(), "confirmed remote");
+  const click = new MouseEvent("click", { bubbles: true });
+  await act(async () => { button.dispatchEvent(click); button.click(); });
+  expect(startPlan).toHaveBeenCalledExactlyOnceWith("scope", "remote-plan", click);
+  expect(remotes).toHaveBeenCalledTimes(2);
+});
+
+it("previews the effects of a push-only edit separately from changing the fetch URL", async () => {
+  const { menu, planRemote, confirm, startPlan } = await client([], [origin]);
+  const edit = menu("origin")("Edit remote URLs");
+  await act(async () => edit.click());
+  remoteField("Push URL", "ssh://example.test/push");
+  await checkRemote();
+  expect(host.textContent).toContain("Only the push URL changes");
+  expect(host.textContent).not.toContain("refs/remotes/origin/topic");
+  expect(confirm()).toBeTruthy();
+  remoteField("Push URL", origin.push);
+  remoteField("Fetch URL", "https://example.test/new");
+  expect(confirm()).toBeNull();
+  await checkRemote();
+  expect(planRemote).toHaveBeenLastCalledWith("scope", "status", {
+    kind: "setUrl", name: "origin", url: "https://example.test/new", push: null,
+  });
+  expect(host.textContent).toContain("Clear the old remote-tracking references");
+  expect(host.textContent).toContain("refs/remotes/origin/topic");
+  expect(host.textContent).toContain("Local branches (1)");
+  expect(startPlan).not.toHaveBeenCalled();
+});
+
+it("demands fresh settings only when expanded and ignores a late settings read", async () => {
+  const { remotes, menu, planRemote, startPlan } = await client([], [origin, { name: "hidden", url: null, push: null }]);
+  const group = present([...host.querySelectorAll<HTMLButtonElement>(".kdg-nav-group")]
+    .find(b => b.textContent?.includes("Remotes")), "remotes heading");
+  const hidden = menu("hidden");
+  expect(hidden("Edit remote URLs").getAttribute("aria-disabled")).toBe("true");
+  key(hidden("Remove remote"), "Escape");
+  act(() => group.click());
+  const focus = () => act(async () => { window.dispatchEvent(new Event("focus")); });
+  await focus();
+  expect(remotes).toHaveBeenCalledOnce();
+  let resolve!: (value: GitResult<GitRemote[]>) => void;
+  remotes.mockReturnValueOnce(new Promise(done => { resolve = done; }));
+  act(() => group.click());
+  await focus();
+  expect(remotes).toHaveBeenCalledTimes(2);
+  await act(async () => resolve({ ok: true, value: [{ ...origin, name: "obsolete" }] }));
+  expect(remotes).toHaveBeenCalledTimes(3);
+  expect(host.textContent).not.toContain("obsolete");
+  const remove = menu("origin")("Remove remote");
+  await act(async () => remove.click());
+  expect(planRemote).toHaveBeenCalledWith("scope", "status", { kind: "remove", name: "origin" });
+  expect(host.textContent).toContain("Remove only the local remote");
+  expect(host.textContent).toContain("refs/remotes/origin/topic");
+  expect(startPlan).not.toHaveBeenCalled();
+});
+
+it("rejects a plan if the named remote changed behind the open form", async () => {
+  const { menu, planRemote, confirm, startPlan } = await client([], [origin]);
+  const rename = menu("origin")("Rename remote");
+  await act(async () => rename.click());
+  remoteField("New remote name", "work");
+  planRemote.mockResolvedValueOnce({ ok: true, value: {
+    kind: "remote", action: { kind: "rename", name: "origin", newName: "work" },
+    scope: "scope", version: "status", oldUrl: "https://example.test/other", oldPush: null,
+    token: "wrong", refs: [], branches: [],
+  } });
+  await checkRemote();
+  expect(host.textContent).toContain("out of date");
+  expect(confirm()).toBeNull();
+  expect(startPlan).not.toHaveBeenCalled();
 });

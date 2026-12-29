@@ -1,11 +1,18 @@
-import { useMemo, useRef, useState, type KeyboardEvent } from "react";
-import type { GitReference, WorkspaceSnapshot } from "@keepdeck/plugin-api";
+import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import type { GitReference, GitRemote, GitResult, WorkspaceSnapshot } from "@keepdeck/plugin-api";
+import type { Session } from "./session";
 import { CheckIcon, DisclosureChevron, GitBranchIcon, noAutoCorrect, PlusIcon } from "@keepdeck/ui-kit";
 import { VirtualList } from "@keepdeck/ui-kit/VirtualList";
 import {
-  directories, navigationRows, type Entry, type Group, type NavigationItem, type NavigationRow, type ReferenceGroups,
+  directories, navigationRows, remoteEntry, type Entry, type Group, type NavigationItem, type NavigationRow, type ReferenceGroups,
 } from "./navigationModel";
 import "./navigation.css";
+
+interface AddControl {
+  expanded: boolean;
+  disabled: boolean;
+  toggle(): void;
+}
 
 interface Props {
   workspace: WorkspaceSnapshot;
@@ -16,7 +23,9 @@ interface Props {
   onTarget(teamId?: string): void;
   onReference(ref: GitReference): void;
   onMenu(point: { x: number; y: number }, item: NavigationItem): void;
-  addBranch?: { expanded: boolean; disabled: boolean; toggle(): void };
+  addBranch?: AddControl;
+  addRemote?: AddControl;
+  remotes?: { read: Session["remotes"]; scope: string; revision: number; edit(remote: GitRemote): void };
   covered?: boolean;
   dismissForm?(): void;
 }
@@ -25,8 +34,29 @@ const height = 26;
 const keyOf = (row: NavigationRow) => row.key;
 const byKey = { focusVisible: true, preventScroll: true };
 
+function useRemotes(source?: Props["remotes"]) {
+  const [list, setList] = useState<GitResult<GitRemote[]>>();
+  const read = source?.read;
+  const scope = source?.scope;
+  const revision = source?.revision;
+  useLayoutEffect(() => {
+    setList(undefined);
+    if (!read || !scope) return;
+    let active = true;
+    void read(scope, () => active).then(result => { if (active) setList(result); });
+    return () => { active = false; };
+  }, [read, scope, revision]);
+  return list;
+}
+
+function Add({ control, type }: { control: AddControl; type: "branch" | "remote" }) {
+  const label = type === "branch" ? "Create branch" : "Add remote";
+  return <button type="button" className="kdg-nav-add" data-create={type} aria-label={label} title={label}
+    aria-expanded={control.expanded} disabled={control.disabled} onClick={control.toggle}><PlusIcon /></button>;
+}
+
 export function Navigation({ workspace, teamId, referenceGroups, initialFolded, onFold, onTarget, onReference, onMenu,
-  addBranch, covered, dismissForm }: Props) {
+  addBranch, addRemote, remotes, covered, dismissForm }: Props) {
   const input = useRef<HTMLInputElement>(null);
   const [filter, setFilter] = useState("");
   const [folded, setFolded] = useState(() => new Set(initialFolded));
@@ -34,9 +64,13 @@ export function Navigation({ workspace, teamId, referenceGroups, initialFolded, 
   const [selected, setSelected] = useState<string>();
   const [focus, setFocus] = useState<{ key: string; how: typeof byKey } | null>(null);
   const canAdd = !!addBranch;
+  const showRemotes = !!remotes;
+  const expanded = remotes && !folded.has("remotes");
+  const list = useRemotes(expanded ? remotes : undefined);
   const rows = useMemo(() => navigationRows({
     directories: directories(workspace, teamId), ...referenceGroups,
-  }, filter, folded, canAdd), [workspace, teamId, referenceGroups, filter, folded, canAdd]);
+    remotes: list?.ok ? [...list.value.map(remoteEntry), ...referenceGroups.remotes] : referenceGroups.remotes,
+  }, filter, folded, canAdd, showRemotes), [workspace, teamId, referenceGroups, filter, folded, canAdd, showRemotes, list]);
 
   function search(text: string) {
     setFilter(text);
@@ -56,6 +90,8 @@ export function Navigation({ workspace, teamId, referenceGroups, initialFolded, 
     setSelected(key);
     if ("oid" in item) {
       if (item.commit) onReference(item);
+    } else if ("remote" in item) {
+      if (item.remote.url !== null) remotes?.edit(item.remote);
     } else onTarget(item.teamId);
   }
 
@@ -143,6 +179,9 @@ export function Navigation({ workspace, teamId, referenceGroups, initialFolded, 
             else if (!event.repeat) activate(first);
           }} />
       </div>
+      {expanded && (!list || !list.ok) && <p className="kdg-nav-empty" role="status">
+        {list ? "Couldn’t read remotes. Refresh to retry." : "Reading remotes…"}
+      </p>}
       {rows.length ? (
         // A filter mounts a fresh list. Within it only a manual toggle
         // replaces the folded set, so incoming refs never start a fold.
@@ -158,9 +197,8 @@ export function Navigation({ workspace, teamId, referenceGroups, initialFolded, 
                 <span>{row.label}</span>
                 <span className="kdg-nav-count">{row.count}</span>
               </button>
-              {row.group === "branches" && addBranch &&
-                <button type="button" className="kdg-nav-add" aria-label="Create branch" title="Create branch"
-                  aria-expanded={addBranch.expanded} disabled={addBranch.disabled} onClick={addBranch.toggle}><PlusIcon /></button>}
+              {row.group === "branches" && addBranch && <Add control={addBranch} type="branch" />}
+              {row.group === "remotes" && addRemote && <Add control={addRemote} type="remote" />}
             </div>
           ) : (
             <button type="button" className="kdg-nav-item" title={row.title} aria-label={row.label}
@@ -177,6 +215,7 @@ export function Navigation({ workspace, teamId, referenceGroups, initialFolded, 
               }}>
               {row.current && <CheckIcon />}
               {row.group === "branches" && !row.current && <GitBranchIcon />}
+              {"remote" in row.item && <small>Remote</small>}
               <span className="kdg-nav-label">{row.label}</span>
               {row.detail && <span className="kdg-nav-detail">{row.detail}</span>}
             </button>

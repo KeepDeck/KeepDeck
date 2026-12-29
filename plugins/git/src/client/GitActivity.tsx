@@ -1,11 +1,12 @@
 import { Button, ChevronDownIcon, ChevronUpIcon } from "@keepdeck/ui-kit";
 import { useId, useRef, useState } from "react";
-import { branchLabels, branchRefusals, commitRefusals, indexRefusals, resolutionRefusals, type Entry } from "./activity";
+import { branchLabels, branchRefusals, commitRefusals, indexRefusals, remoteLabels, remoteRefusals, resolutionRefusals, type Entry } from "./activity";
 import { headUnavailable } from "./names";
 import type { SessionState } from "./session";
 import "./activity.css";
 
 export const reasons = {
+  ...remoteRefusals,
   ...branchRefusals,
   ...indexRefusals,
   ...commitRefusals,
@@ -29,7 +30,8 @@ const recoveryText = {
 
 function describe(entry: Entry) {
   if (entry.action === "operation") {
-    const name = { ...branchLabels, resolve: "Resolve file", continue: "Continue", skip: "Skip", abort: "Abort",
+    const name = { ...remoteLabels, renameRemote: remoteLabels.rename, ...branchLabels,
+      resolve: "Resolve file", continue: "Continue", skip: "Skip", abort: "Abort",
       merge: "Merge", rebase: "Rebase" }[entry.command];
     if (entry.outcome === "completed") return name + (entry.recovered ? " · Previously applied" : " · Applied");
     if (entry.outcome === "conflict") return name + " · Git stopped at a conflict.";

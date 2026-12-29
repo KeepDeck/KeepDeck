@@ -1,11 +1,12 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import type { GitCommitRequirements, GitFailure, GitHead, GitOperations, PluginClipboard, ViewContribution } from "@keepdeck/plugin-api";
+import type { GitBranchPlan, GitCommitRequirements, GitFailure, GitHead, GitOperations, GitRemotePlan, PluginClipboard, ViewContribution } from "@keepdeck/plugin-api";
 import { BackIcon, Button, ContextMenu, GitBranchIcon, noAutoCorrect, RefreshIcon } from "@keepdeck/ui-kit";
 import type { StepChange } from "@keepdeck/ui-kit/DiffView";
 import { isEventNode } from "@keepdeck/ui-kit/useAwayClose";
 import { Navigation } from "./Navigation";
 import type { NavigationItem } from "./navigationModel";
-import { actionsFor, type BranchTarget, type GitItem, type OpenMenu } from "./objectMenu";
+import { actionsFor, type BranchTarget, type GitItem, type OpenMenu, type RemoteTarget } from "./objectMenu";
+import { RemoteForm } from "./RemoteForm";
 import { BranchForm } from "./BranchForm";
 import { NavigationForm } from "./NavigationForm";
 import { ConflictEditor } from "./ConflictEditor";
@@ -18,7 +19,7 @@ import { createGraphModel, type GraphModel } from "./graphModel";
 import type { FirstPages } from "./history";
 import { gitName, headUnavailable } from "./names";
 import { canCommit, createSession, targetOf, type Session } from "./session";
-import { branchRefusals, commitRefusals, indexRefusals, resolutionRefusals } from "./activity";
+import { branchRefusals, commitRefusals, indexRefusals, remoteRefusals, resolutionRefusals } from "./activity";
 import { hasMarkers } from "./resolutionOptions";
 import { FileResolution, type ActionControls } from "./ConflictActions";
 import { IntegrationPreview, useIntegration } from "./IntegrationPreview";
@@ -31,6 +32,7 @@ import "./view.css";
 const Changes = memo(WorkingTree);
 
 const problems: Record<GitFailure, string> = {
+  ...remoteRefusals,
   ...branchRefusals,
   ...indexRefusals,
   ...commitRefusals,
@@ -66,6 +68,7 @@ function commitNotice(requirements: GitCommitRequirements | "checking" | "unavai
 }
 
 type Clipboard = Pick<PluginClipboard, "writeText">;
+type FormTarget = { type: "branch"; action: BranchTarget } | { type: "remote"; action: RemoteTarget };
 
 function Panel({ session, graph, git, preview, clipboard }: {
   clipboard: Clipboard;
@@ -91,8 +94,8 @@ function Panel({ session, graph, git, preview, clipboard }: {
   const version = snapshot?.repository?.graphVersion;
   const interactive = facts.place !== "hidden" && facts.interactive;
   const integration = useIntegration(git, snapshot, interactive, facts.place);
-  const [request, setForm] = useState<{ target: BranchTarget; header: boolean; key: string }>();
-  const restoreFocus = useRef(false);
+  const [request, setForm] = useState<{ target: FormTarget; header: boolean; key: string }>();
+  const restoreFocus = useRef<FormTarget["type"] | undefined>(undefined);
   const [review, setReview] = useState<{ scope: string; version: string }>();
   const reviewing = !!review && review.scope === snapshot?.scope && review.version === snapshot.version &&
     file?.source.kind === "local" && file.source.view.kind === "staged" && !selected;
@@ -104,14 +107,14 @@ function Panel({ session, graph, git, preview, clipboard }: {
   const form = request?.key === formKey ? request : undefined;
   useLayoutEffect(() => {
     setForm(undefined);
-    restoreFocus.current = false;
+    restoreFocus.current = undefined;
   }, [formKey, interactive]);
   useLayoutEffect(() => {
     if (!visible) setForm(undefined);
     if (!form && restoreFocus.current) {
-      restoreFocus.current = false;
-      const control = panel.current?.querySelector<HTMLElement>(".kdg-nav-add")
+      const control = panel.current?.querySelector<HTMLElement>(`.kdg-nav-add[data-create="${restoreFocus.current}"]`)
         ?? panel.current?.querySelector<HTMLElement>(".kdg-nav-filter input");
+      restoreFocus.current = undefined;
       (control ?? toggle.current)?.focus({ preventScroll: true });
     }
   }, [visible, form]);
@@ -125,7 +128,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
     return () => observer.disconnect();
   }, []);
   useLayoutEffect(() => { setDrawer(false); }, [wide, interactive, facts.place]);
-  useLayoutEffect(() => { setMenu(undefined); }, [facts, version, snapshot?.scope, visible]);
+  useLayoutEffect(() => { setMenu(undefined); }, [facts, version, snapshot?.scope, visible, state.remoteRevision]);
   const openMenu: OpenMenu = useCallback((point, item) => {
     if (panel.current && interactive) setMenu({ point, item, owner: panel.current });
   }, [interactive]);
@@ -141,7 +144,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
     if ("oid" in item) {
       preview.close();
       if (item.commit) graph.openTip(item.commit);
-    } else session.select(item.teamId);
+    } else if (!("remote" in item)) session.select(item.teamId);
   }
   async function copy(value: string) {
     setCopyFailed(false);
@@ -203,18 +206,32 @@ function Panel({ session, graph, git, preview, clipboard }: {
       void preview.applyConflict(snapshot, action, token, click);
     },
   };
-  const canBranch = interactive && scope?.extent === "checkout" && repo?.operation.kind === "none"
+  const canPlan = interactive && scope?.extent === "checkout" && repo?.operation.kind === "none"
     && scope.recovery?.kind !== "unavailable" && !preview.hasDrafts();
-  function openBranch(target: BranchTarget, header = false) {
-    if (!canBranch || actions.busy) return;
+  function openForm(target: FormTarget, header = false) {
+    if (!canPlan || actions.busy) return;
     integration.close();
     if (wide && state.sidebarCollapsed) session.toggleSidebar();
     if (!wide) setDrawer(true);
     setForm({ target, header, key: formKey });
   }
   function closeForm() {
-    restoreFocus.current = true;
+    restoreFocus.current = form?.target.type;
     setForm(undefined);
+  }
+  function addControl(target: FormTarget) {
+    const expanded = !!form?.header && form.target.type === target.type;
+    return {
+      expanded, disabled: actions.busy && !expanded,
+      toggle: () => expanded ? closeForm() : openForm(target, true),
+    };
+  }
+  function startPlan(plan: GitBranchPlan | GitRemotePlan, click: MouseEvent) {
+    if (!snapshot) return;
+    void session.startPlan(snapshot, plan, click);
+    closeForm();
+    preview.close();
+    graph.workingTree();
   }
   function enterBody() {
     setForm(undefined);
@@ -308,23 +325,22 @@ function Panel({ session, graph, git, preview, clipboard }: {
           initialFolded={state.folded} onFold={session.fold}
           covered={!!form && width < 520}
           dismissForm={form ? () => setForm(undefined) : undefined}
-          addBranch={canBranch ? {
-            expanded: !!form?.header,
-            disabled: actions.busy && !form?.header,
-            toggle: () => form?.header ? closeForm() : openBranch({
-              kind: "create", oid: head && head.kind !== "unborn" ? head.oid : null, reference: current,
-            }, true),
+          addBranch={canPlan ? addControl({ type: "branch", action: {
+            kind: "create", oid: head && head.kind !== "unborn" ? head.oid : null, reference: current,
+          } }) : undefined}
+          addRemote={canPlan ? addControl({ type: "remote", action: { kind: "add" } }) : undefined}
+          remotes={interactive && snapshot && repo && scope?.extent === "checkout" ? {
+            read: session.remotes, scope: snapshot.scope, revision: state.remoteRevision ?? 0,
+            edit: remote => openForm({ type: "remote", action: { kind: "setUrl", remote } }),
           } : undefined}
           onTarget={teamId => activate({ teamId })} onReference={activate} onMenu={openMenu} />}
-        {visible && canBranch && snapshot && <NavigationForm key={formKey} target={form?.target}>
-          {(target, leaving) => <BranchForm git={git} snapshot={snapshot} target={target} busy={actions.busy}
-            workspace={workspace} teamId={teamId} leaving={leaving} close={closeForm} visit={id => activate({ teamId: id })}
-            start={(plan, click) => {
-              void session.startPlan(snapshot, plan, click);
-              closeForm();
-              preview.close();
-              graph.workingTree();
-            }} />}
+        {visible && canPlan && snapshot && <NavigationForm key={formKey} target={form?.target}>
+          {(target, leaving) => target.type === "remote"
+            ? <RemoteForm git={git} snapshot={snapshot} target={target.action} busy={actions.busy}
+                leaving={leaving} revision={state.remoteRevision ?? 0} close={closeForm} start={startPlan} />
+            : <BranchForm git={git} snapshot={snapshot} target={target.action} busy={actions.busy}
+                workspace={workspace} teamId={teamId} leaving={leaving} close={closeForm} visit={id => activate({ teamId: id })}
+                start={startPlan} />}
         </NavigationForm>}
         {snapshot ? (
           <div className="kdg-body" onPointerDownCapture={enterBody}
@@ -448,7 +464,8 @@ function Panel({ session, graph, git, preview, clipboard }: {
         actions={actionsFor(menu.item, workspace, graph, activate, copy,
           repo?.operation.kind === "none" && head?.kind === "branch" && !actions.busy && !preview.hasDrafts()
             ? target => { enterBody(); integration.open(target); } : undefined,
-          canBranch && !actions.busy ? { current, open: openBranch } : undefined)} onClose={() => setMenu(undefined)} />}
+          canPlan && !actions.busy ? { current, open: action => openForm({ type: "branch", action }) } : undefined,
+          canPlan && !actions.busy ? action => openForm({ type: "remote", action }) : undefined)} onClose={() => setMenu(undefined)} />}
     </section>
   );
 }

@@ -1,19 +1,21 @@
-import type { GitBranchAction, GitIntegrationKind, GitGraphRow, WorkspaceSnapshot } from "@keepdeck/plugin-api";
+import type { GitBranchAction, GitIntegrationKind, GitGraphRow, GitRemote, WorkspaceSnapshot } from "@keepdeck/plugin-api";
 import type { MenuAction } from "@keepdeck/ui-kit";
 import type { NavigationItem } from "./navigationModel";
 import type { GraphModel } from "./graphModel";
-import { branchLabels } from "./activity";
+import { branchLabels, remoteLabels, remoteRefusals } from "./activity";
 
 export type GitItem = NavigationItem | GitGraphRow;
 export type OpenMenu = (point: { x: number; y: number }, item: GitItem) => void;
 
 export type PlanTarget = { kind: GitIntegrationKind; oid: string; reference: string | null };
 export type BranchTarget = { kind: GitBranchAction["kind"]; oid: string | null; reference: string | null };
+export type RemoteTarget = { kind: "add" } | { kind: "rename" | "remove" | "setUrl"; remote: GitRemote };
 
 export function actionsFor(item: GitItem, workspace: WorkspaceSnapshot, graph: GraphModel,
   activate: (item: NavigationItem) => void, copy: (value: string) => void,
   plan?: (target: PlanTarget) => void,
-  branches?: { current: string | null; open(target: BranchTarget): void }): MenuAction[] {
+  branches?: { current: string | null; open(target: BranchTarget): void },
+  openRemote?: (target: RemoteTarget) => void): MenuAction[] {
   function branchActions(oid: string, reference: string | null): MenuAction[] {
     if (!branches) return [];
     const active = reference !== null && reference === branches.current;
@@ -56,6 +58,16 @@ export function actionsFor(item: GitItem, workspace: WorkspaceSnapshot, graph: G
     });
     actions.push({ id: "oid", label: "Copy object ID", onSelect: () => copy(item.oid) });
     return actions;
+  }
+  if ("remote" in item) {
+    const { remote } = item;
+    const commands: MenuAction[] = openRemote ? (["setUrl", "rename", "remove"] as const).map(kind => ({
+      id: kind, label: remoteLabels[kind] + "…", disabled: remote.url === null,
+      refusal: remote.url === null ? remoteRefusals.remoteUnsupported : undefined,
+      onSelect: () => openRemote({ kind, remote }),
+    })) : [];
+    commands.push({ id: "copy", label: "Copy remote name", onSelect: () => copy(remote.name) });
+    return commands;
   }
   const cwd = item.teamId === undefined ? workspace.cwd : workspace.teams.find(t => t.id === item.teamId)?.cwd;
   if (!cwd) return [];
