@@ -87,6 +87,11 @@ it("offers cancellation before publication and refresh after uncertainty without
   try {
     show();
     expect(host.querySelector("footer")).toBeNull();
+    recovery = { kind: "stash", id: "kept", operation: "applyStash", oid: "a".repeat(40), at: 1, status: "applied" };
+    activity.restore(target, recovery);
+    show();
+    expect(host.textContent).toContain("Stash previously applied and kept");
+    activity.clear();
     recovery = {
       kind: "integration", operation: "merge", id: "interrupted", at: 1, stopped: false, status: "diverged",
       head: "a".repeat(40), target: "b".repeat(40), observed: "target", index: "same",

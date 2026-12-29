@@ -21,8 +21,9 @@ function layers(file: GitStashFile) {
 
 function matches(action: GitStashAction, plan: GitStashPlan) {
   if (action.kind === "save") return plan.operation === "saveStash";
-  return plan.oid === action.key.oid &&
-    plan.operation === (action.kind === "drop" ? "dropStash" : action.pop ? "popStash" : "applyStash");
+  if (plan.oid !== action.key.oid) return false;
+  if (action.kind === "drop") return plan.operation === "dropStash";
+  return plan.operation === (action.pop && !plan.retains ? "popStash" : "applyStash");
 }
 
 export function StashForm({ git, snapshot, busy, leaving, close, start }: {

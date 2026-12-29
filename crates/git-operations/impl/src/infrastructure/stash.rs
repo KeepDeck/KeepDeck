@@ -127,7 +127,7 @@ pub(super) fn preview(
             scope,
             token: Uuid::new_v4().to_string(),
             version: request.version,
-            operation: request.action.operation(),
+            operation: request.action.planned_operation(plan.retains),
             action: request.action,
             evidence: plan.evidence,
             oid: plan.oid,

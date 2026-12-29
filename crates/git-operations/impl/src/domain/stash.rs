@@ -2,6 +2,15 @@ use super::wire::{GitChange, GitDetail, GitFailure, GitStashAction, GitStashKind
 use std::collections::BTreeMap;
 
 impl GitStashAction {
+    // The preview, live activity and recovery receipt must all describe
+    // what execution will do if the working image alone is restored.
+    pub(crate) fn planned_operation(&self, retains: bool) -> GitStashKind {
+        match self.operation() {
+            GitStashKind::PopStash if retains => GitStashKind::ApplyStash,
+            operation => operation,
+        }
+    }
+
     pub(crate) fn operation(&self) -> GitStashKind {
         match self {
             Self::Save { .. } => GitStashKind::SaveStash,
@@ -34,4 +43,19 @@ pub(crate) fn selected(
         }
     }
     Ok(paths)
+}
+
+#[test]
+fn a_retained_pop_is_recorded_as_apply() {
+    let pop = GitStashAction::Apply {
+        key: super::wire::GitStashKey {
+            position: 0,
+            oid: "a".repeat(40),
+            stamp: [0; 32],
+        },
+        index: false,
+        pop: true,
+    };
+    assert_eq!(pop.planned_operation(true), GitStashKind::ApplyStash);
+    assert_eq!(pop.planned_operation(false), GitStashKind::PopStash);
 }

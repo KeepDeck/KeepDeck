@@ -586,7 +586,7 @@ it("withdraws stash approval on a conflicting pop and shows a retained staged ve
     const stage = (oid: string) => ({ mode: 33188, oid: oid.repeat(40) });
     return { ok: true, value: {
       kind: "stash", scope, version, token: action.index ? "full" : "working", oid: key.oid,
-      operation: action.pop ? "popStash" : "applyStash", retains: !action.index,
+      operation: action.pop && action.index ? "popStash" : "applyStash", retains: !action.index,
       files: [{ path: { bytes: [255] }, base: stage("b"), index: stage("c"), working: stage("d"), untracked: false }],
       conflicts: action.pop && action.index ? [{ bytes: [255] }] : [],
     } };
@@ -603,6 +603,7 @@ it("withdraws stash approval on a conflicting pop and shows a retained staged ve
   expect(git.planStash).toHaveBeenLastCalledWith("scope", "status", { kind: "apply", key, pop: true, index: false });
   await act(async () => fetchButton("Apply and keep stash").click());
   expect(startPlan).toHaveBeenCalledExactlyOnceWith("scope", "working", expect.any(MouseEvent));
+  expect(host.textContent).toContain("Stash applied and kept");
 });
 
 it("opens the first tag from its section and binds annotated content to confirmation", async () => {

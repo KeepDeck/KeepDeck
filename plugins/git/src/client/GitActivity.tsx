@@ -53,6 +53,9 @@ function describe(entry: Entry) {
     if (entry.command === "clearRewrite" && entry.outcome === "completed") {
       return "Interruption cleared. The rebase outcome remains unknown.";
     }
+    if (entry.outcome === "completed" && entry.command === "applyStash") {
+      return entry.recovered ? "Stash previously applied and kept" : "Stash applied and kept";
+    }
     if (entry.outcome === "completed") return name + (entry.recovered ? " · Previously applied" : " · Applied");
     if (entry.outcome === "empty") return name + " · No changes to apply. No commit was created.";
     if (entry.outcome === "paused") return name + " · Interactive rebase paused.";
