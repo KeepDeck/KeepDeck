@@ -80,7 +80,9 @@ pub(crate) fn sides<'a>(
                 GitConflictSide::Theirs => blob(path, theirs),
                 GitConflictSide::Working => working(*worktree_mode),
             };
-            (stage(before), stage(after))
+            // In a modify/delete conflict the working file can also have
+            // been removed before staging. Both selected sides then lack it.
+            return Ok((stage(before), stage(after)));
         }
         _ => return Err(GitFailure::Stale),
     };
@@ -144,6 +146,37 @@ impl Comparison {
 mod tests {
     use super::*;
     use crate::domain::wire::GitMovement;
+
+    #[test]
+    fn deleting_the_working_copy_can_match_a_missing_conflict_stage() {
+        let missing = GitStage {
+            mode: 0,
+            oid: "0".repeat(40),
+        };
+        let change = GitChange {
+            path: GitName::Text("deleted".into()),
+            staged: 'U',
+            unstaged: 'D',
+            detail: GitDetail::Unmerged {
+                base: GitStage {
+                    mode: 0o100644,
+                    oid: "a".repeat(40),
+                },
+                ours: GitStage {
+                    mode: 0o100644,
+                    oid: "b".repeat(40),
+                },
+                theirs: missing,
+                sub: "N...".into(),
+                worktree_mode: 0,
+            },
+        };
+        let view = GitLocalView::Conflict {
+            before: GitConflictSide::Theirs,
+            after: GitConflictSide::Working,
+        };
+        assert_eq!(sides(&change, &view), Ok((None, None)));
+    }
 
     #[test]
     fn staged_deletion_keeps_the_index_source_exclusive_to_the_working_move() {
