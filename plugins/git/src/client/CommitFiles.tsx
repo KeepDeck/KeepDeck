@@ -19,7 +19,8 @@ interface Props {
   choice?: GitRangeChoice;
   invalidate: Session["invalidate"];
   open: OpenFile;
-  browse?(file?: RevisionFile): void;
+  initialParent?: string | null;
+  browse?(parent: string | null, file?: RevisionFile): void;
   navigation?: FileNavigation;
 }
 
@@ -133,7 +134,7 @@ function FileList({ git, scope, version, row: { oid }, choice, parent, invalidat
       {!navigation && files.selection && !!files.rows.length && !files.failure &&
         <ExportPatch git={git} scope={scope} version={version} selection={files.selection} />}
       {browse && file && <div className="kdg-toolbar">
-        <Button size="sm" onClick={() => browse(file)}>{file.before ? "Before deletion" : "Open file"}</Button>
+        <Button size="sm" onClick={() => browse(parent, file)}>{file.before ? "Before deletion" : "Open file"}</Button>
       </div>}
       {navigation && selected && (
         <FileSteps navigation={navigation}
@@ -167,7 +168,7 @@ function FileList({ git, scope, version, row: { oid }, choice, parent, invalidat
 // refresh keeps the chosen parent, while a new range starts at the top.
 export function CommitFiles(props: Props) {
   const { parents } = props.row;
-  const [parent, setParent] = useState<string | null>(parents[0] ?? null);
+  const [parent, setParent] = useState<string | null>(props.initialParent ?? parents[0] ?? null);
   const [attempt, setAttempt] = useState(0);
   return (
     <>
@@ -181,7 +182,7 @@ export function CommitFiles(props: Props) {
               setParent(value);
             }} />
         ) : parent ? <span title={parent}>Parent · {parent.slice(0, 10)}</span> : <span>No visible parent</span>}
-        {props.browse && <Button size="sm" onClick={() => props.browse?.()}>Browse files</Button>}
+        {props.browse && <Button size="sm" onClick={() => props.browse?.(parent)}>Browse files</Button>}
       </div>}
       <FileList {...props} key={parent + ":" + attempt} parent={parent} retry={() => {
         props.navigation?.close();

@@ -343,4 +343,6 @@ it("opens the deleted file at the chosen parent and includes the deletion in its
   expect(host.querySelector('[aria-label="File history"]')).toBe(list);
   await click("Blame");
   expect(git.fileTrace).toHaveBeenLastCalledWith("scope", "refs", parents[1], "gone", "blame", 0);
+  expect(git.changes).toHaveBeenLastCalledWith("scope", "refs", { commit, parent: parents[1] });
+  expect(pickerNamed("Compare with", host)?.textContent).toContain("Parent 2");
 });

@@ -145,7 +145,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
   // Keep the original file mounted while inspecting one of its commits.
   // A new checkout, graph version or unrelated selection retires the visit.
   const [revision, setRevision] = useState<{
-    scope: string; version: string; row: GitGraphRow; initial?: RevisionFile; visiting?: string;
+    scope: string; version: string; row: GitGraphRow; parent: string | null; initial?: RevisionFile; visiting?: string;
   }>();
   const browser = revision && revision.scope === snapshot?.scope && revision.version === version &&
     (revision.visiting ?? revision.row.oid) === selected?.oid ? revision : undefined;
@@ -623,12 +623,13 @@ function Panel({ session, graph, git, preview, clipboard }: {
                   </header>}
                   <CommitFiles key={JSON.stringify([snapshot.scope, repo.graphVersion, selected.oid, choice && comparison?.attempt])} choice={choice}
                     git={git} scope={snapshot.scope} version={repo.graphVersion} row={selected} invalidate={session.invalidate}
+                    initialParent={browser && !browser.visiting ? browser.parent : undefined}
                     open={source => {
                       if (!browser?.visiting) setRevision(undefined);
                       preview.open(source);
-                    }} navigation={navigation} browse={browser || choice ? undefined : initial => {
+                    }} navigation={navigation} browse={browser || choice ? undefined : (parent, initial) => {
                       preview.close();
-                      setRevision({ scope: snapshot.scope, version: repo.graphVersion, row: selected, initial });
+                      setRevision({ scope: snapshot.scope, version: repo.graphVersion, row: selected, parent, initial });
                     }} />
                 </section>
               ) : (
