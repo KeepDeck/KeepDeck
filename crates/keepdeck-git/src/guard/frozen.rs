@@ -275,9 +275,10 @@ fn project<'a>(
             | (b"user", None, b"useconfigonly")
             | (b"core", None, b"logallrefupdates")
                 if usage == Use::UpdateRef => {}
-            // Index commands publish loose objects in the same store as
-            // reference updates. Git applies its own mode and umask rules.
-            (b"core", None, b"sharedrepository") if usage != Use::Status => {}
+            // Keep the original order of repeated fsync components. Git
+            // applies its own durability, shared mode and umask rules.
+            (b"core", None, b"sharedrepository" | b"fsync" | b"fsyncmethod" | b"fsyncobjectfiles")
+                if usage != Use::Status => {}
             (
                 b"core",
                 None,

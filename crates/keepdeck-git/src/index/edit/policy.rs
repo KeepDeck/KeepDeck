@@ -7,6 +7,41 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Command;
 
+#[test]
+fn frozen_writers_keep_fsync_components_and_the_stash_flush() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path();
+    git(repo, &["init", "-qb", "main"], b"");
+    git(repo, &["config", "core.fsync", "index"], b"");
+    git(repo, &["config", "--add", "core.fsync", "loose-object,reference"], b"");
+    git(repo, &["config", "core.fsyncMethod", "fsync"], b"");
+    fs::write(repo.join("file"), b"stage").unwrap();
+    let checkout = Checkout::open(repo).unwrap();
+    index::prepare(&checkout, Action::Stage, &[b"file".to_vec()])
+        .unwrap()
+        .apply(&checkout)
+        .unwrap();
+    let base = Base::read(&checkout).unwrap();
+    let mut inputs = Inputs::index_only(&base.layout).unwrap();
+    let edit = Edit::new(&base, &mut inputs, true).unwrap();
+    let keys = ["config", "--get-all", "core.fsync"];
+    assert_eq!(edit.git(&keys, &[], 256).unwrap(), b"index\nloose-object,reference\n");
+    let method = ["config", "--get", "core.fsyncMethod"];
+    assert_eq!(edit.git(&method, &[], 256).unwrap(), b"fsync\n");
+    edit.tree().unwrap();
+    edit.store_working(b"file", b"working").unwrap();
+    drop(edit);
+
+    git(repo, &["config", "core.fsyncMethod", "writeout-only"], b"");
+    let config = super::Frozen::for_update(&base.layout).unwrap();
+    let edit = Edit::with_config(&base, &mut inputs, true, config.into()).unwrap();
+    assert_eq!(edit.git(&keys, &[], 256).unwrap(), b"index\nloose-object,reference\n");
+    assert_eq!(edit.git(&method, &[], 256).unwrap(), b"writeout-only\n");
+    let edit = edit.durable();
+    assert_eq!(edit.git(&method, &[], 256).unwrap(), b"fsync\n");
+    assert_eq!(edit.git(&["config", "--get", "core.fsync"], &[], 256).unwrap(), b"all\n");
+}
+
 fn modes(root: &Path, oid: &str) -> (u32, u32) {
     let dir = root.join(".git/objects").join(&oid[..2]);
     let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o7777;

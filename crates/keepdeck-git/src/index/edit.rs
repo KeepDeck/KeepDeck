@@ -178,9 +178,13 @@ impl<'a> Edit<'a> {
         self.config.configure(&mut git, &self.base.layout);
         git.env("GIT_INDEX_FILE", &self.index);
         if self.durable {
-            git.env("GIT_CONFIG_COUNT", "1")
+            // A configured writeout-only method cannot replace the flush
+            // required before stash publication may remove working bytes.
+            git.env("GIT_CONFIG_COUNT", "2")
                 .env("GIT_CONFIG_KEY_0", "core.fsync")
-                .env("GIT_CONFIG_VALUE_0", "all");
+                .env("GIT_CONFIG_VALUE_0", "all")
+                .env("GIT_CONFIG_KEY_1", "core.fsyncMethod")
+                .env("GIT_CONFIG_VALUE_1", "fsync");
         }
         // A conversion probe may write the entire working file. Keep its
         // objects private even while applying the selected result.
