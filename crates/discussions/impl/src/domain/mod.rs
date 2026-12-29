@@ -2,7 +2,8 @@
 //! grant, even one for that same subject, cannot substitute for the original.
 use keepdeck_discussions_api::anchor::{Anchor, Comparison};
 use keepdeck_discussions_api::{
-    Draft, Failure, Message, Operation, Presentation, Reply, Request, Source,
+    Draft, Failure, Message, Operation, Presentation, Publication, PublishedMessage, Reply,
+    Request, Revision, Source,
 };
 use keepdeck_fsm::{stay, to, Next};
 
@@ -47,7 +48,12 @@ pub(crate) enum Event<'a> {
     Deliver(Subject),
 }
 
-/// Each lookup has already selected only the caller's rows at the target.
+/// Private lookups select only the caller's rows at the target.
+pub(crate) struct Candidate {
+    pub revision: Revision,
+    pub published: bool,
+}
+
 pub(crate) enum Facts {
     Previous {
         draft: Draft,
@@ -59,6 +65,13 @@ pub(crate) enum Facts {
     },
     Message(Option<Draft>),
     List(Vec<Draft>),
+    Published(Vec<PublishedMessage>, Option<u32>),
+    Selection {
+        current: Option<u32>,
+        found: Vec<Candidate>,
+    },
+    Replay(Option<(Publication, Vec<Revision>)>),
+    AlreadyPublished,
     Cleanup,
 }
 
@@ -84,6 +97,7 @@ pub(crate) enum Effect {
         key: String,
         body: String,
     },
+    Publish,
     Delete,
     Answer(Result<Reply, Failure>),
     Commit,
@@ -180,6 +194,22 @@ fn valid(operation: &Operation) -> bool {
             Request::Edit { key, .. } => !key.is_empty(),
             Request::Read { version, .. } => version.is_none_or(|v| v > 0),
             Request::List => true,
+            Request::Published { review_uid } => !review_uid.is_empty(),
+            Request::Publish {
+                review_uid,
+                round,
+                selected,
+                key,
+            } => {
+                let mut ids = std::collections::BTreeSet::new();
+                !review_uid.is_empty()
+                    && *round > 0
+                    && !key.is_empty()
+                    && !selected.is_empty()
+                    && selected.iter().all(|v| {
+                        !v.message_id.is_empty() && v.version > 0 && ids.insert(&v.message_id)
+                    })
+            }
         }
 }
 
@@ -287,6 +317,44 @@ fn decide(request: &Request, facts: Facts) -> Effect {
         (Request::Read { .. }, Facts::Message(Some(draft))) => Answer(Ok(Reply::Draft(draft))),
         (_, Facts::Message(None)) => Answer(Err(Failure::Missing)),
         (Request::List, Facts::List(drafts)) => Answer(Ok(Reply::Drafts(drafts))),
+        (Request::Edit { .. }, Facts::AlreadyPublished) => Answer(Err(Failure::Conflict)),
+        (Request::Publish { selected, .. }, Facts::Replay(replay)) => {
+            let Some((receipt, saved)) = replay else {
+                return Answer(Err(Failure::Conflict));
+            };
+            let mut requested = selected.clone();
+            requested.sort_unstable();
+            if requested == saved {
+                Answer(Ok(Reply::Publication(receipt)))
+            } else {
+                Answer(Err(Failure::Conflict))
+            }
+        }
+        (
+            Request::Publish {
+                round, selected, ..
+            },
+            Facts::Selection { current, found },
+        ) => {
+            if found.len() != selected.len() {
+                return Answer(Err(Failure::Missing));
+            }
+            if current != Some(*round)
+                || found
+                    .iter()
+                    .zip(selected)
+                    .any(|(row, expected)| row.published || row.revision != *expected)
+            {
+                return Answer(Err(Failure::Conflict));
+            }
+            Effect::Publish
+        }
+        (Request::Published { .. }, Facts::Published(messages, Some(number)))
+            if !messages.is_empty() =>
+        {
+            Answer(Ok(Reply::Published { number, messages }))
+        }
+        (Request::Published { .. }, Facts::Published(..)) => Answer(Err(Failure::Missing)),
         _ => Answer(Err(Failure::Unavailable)),
     }
 }

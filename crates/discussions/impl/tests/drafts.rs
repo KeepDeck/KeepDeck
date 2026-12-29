@@ -8,6 +8,8 @@ use tempfile::tempdir;
 
 #[path = "drafts/anchors.rs"]
 mod anchors;
+#[path = "drafts/publication.rs"]
+mod publication;
 
 const FIRST: &str = "1b7ac324-a0a5-4bdd-8780-68dd358f8e3f";
 const SECOND: &str = "b58230e2-459b-4f4a-b8a0-c5e60738d451";

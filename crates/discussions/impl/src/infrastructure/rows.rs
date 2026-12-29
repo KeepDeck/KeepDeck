@@ -4,9 +4,12 @@ use keepdeck_discussions_api::anchor::{Anchor, Comparison};
 use keepdeck_discussions_api::{Draft, Failure, Message, Operation, Presentation, Reply, Request};
 use rusqlite::{params, OptionalExtension, Row, Transaction};
 
-// All paths into private content, including retry and review membership,
+mod publication;
+
+// All paths into private content, including retry and publication,
 // share the same four predicates. The workspace instance lives in the grant.
-const PRIVATE: &str = "SELECT review, message, thread, round, version, body, opened_review, git_source, payload
+const PRIVATE: &str = "SELECT review, message, thread, round, version, body, opened_review, git_source, payload,
+    EXISTS(SELECT 1 FROM published_versions pv WHERE pv.message=d.message)
     FROM anchored_drafts d WHERE workspace = ?1 AND source = ?2 AND presentation = ?3 AND author = ?4";
 const LATEST: &str =
     "version = (SELECT max(v.version) FROM revisions v WHERE v.message = d.message)";
@@ -19,9 +22,9 @@ fn damaged(column: usize) -> rusqlite::Error {
     )
 }
 
-fn git_source(row: &Row<'_>) -> rusqlite::Result<Option<Comparison>> {
-    row.get::<_, Option<String>>(7)?
-        .map(|value| serde_json::from_str(&value).map_err(|_| damaged(7)))
+fn git_source(row: &Row<'_>, index: usize) -> rusqlite::Result<Option<Comparison>> {
+    row.get::<_, Option<String>>(index)?
+        .map(|value| serde_json::from_str(&value).map_err(|_| damaged(index)))
         .transpose()
 }
 
@@ -34,7 +37,7 @@ fn draft(row: &Row<'_>, presentation: &Presentation) -> rusqlite::Result<Draft> 
                 return Err(damaged(8));
             }
             if let Anchor::GitV1(git) = &anchor {
-                if git_source(row)?.as_ref() != Some(&git.source) {
+                if git_source(row, 7)?.as_ref() != Some(&git.source) {
                     return Err(damaged(7));
                 }
             }
@@ -95,15 +98,20 @@ pub(super) fn inspect(
             review_uid: Some(uid),
             ..
         } => {
-            let sql = format!("{PRIVATE} AND review = ?5 LIMIT 1");
+            // Explicit admission by review UID. Until the first publication
+            // only the author sees that this review exists.
             let found = tx
                 .query_row(
-                    &sql,
+                    "SELECT p.number, p.git_source FROM rounds p JOIN reviews r ON r.uid=p.review
+                     WHERE r.workspace=?1 AND r.source=?2 AND p.presentation=?3 AND r.uid=?5
+                       AND p.number=(SELECT max(number) FROM rounds WHERE review=r.uid)
+                       AND (EXISTS(SELECT 1 FROM public_reviews WHERE review=r.uid)
+                         OR EXISTS(SELECT 1 FROM messages WHERE review=r.uid AND author=?4))",
                     params![resource.workspace, source, presentation, author, uid],
                     |row| {
                         Ok(Facts::Review {
-                            round: Some(row.get(3)?),
-                            git_source: git_source(row)?,
+                            round: Some(row.get(0)?),
+                            git_source: git_source(row, 1)?,
                         })
                     },
                 )
@@ -133,14 +141,40 @@ pub(super) fn inspect(
                         message.message_id,
                         version
                     ],
-                    |row| draft(row, &target.presentation),
+                    |row| {
+                        if matches!(request, Request::Edit { .. }) && row.get::<_, bool>(9)? {
+                            Ok(Facts::AlreadyPublished)
+                        } else {
+                            Ok(Facts::Message(Some(draft(row, &target.presentation)?)))
+                        }
+                    },
                 )
                 .optional()
                 .map_err(unavailable)?;
-            Ok(Facts::Message(found))
+            Ok(found.unwrap_or(Facts::Message(None)))
+        }
+        Request::Publish {
+            review_uid,
+            round,
+            selected,
+            key,
+        } => publication::Scope {
+            target,
+            source: &source,
+            presentation: &presentation,
+            author,
+        }
+        .selection(tx, review_uid, *round, selected, key)
+        .map_err(unavailable),
+        Request::Published { review_uid } => {
+            publication::read(tx, target, &source, &presentation, review_uid).map_err(unavailable)
         }
         Request::List => {
-            let sql = format!("{PRIVATE} AND {LATEST} ORDER BY review, message");
+            let sql = format!(
+                "{PRIVATE} AND {LATEST}
+                AND NOT EXISTS(SELECT 1 FROM published_versions pv WHERE pv.message=d.message)
+                ORDER BY review, message"
+            );
             let mut query = tx.prepare(&sql).map_err(unavailable)?;
             let found = query
                 .query_map(
@@ -163,6 +197,29 @@ pub(super) fn apply(
 ) -> Result<Reply, Failure> {
     match (operation, plan) {
         (_, Some(Effect::Answer(reply))) => reply,
+        (
+            Operation::Draft {
+                target,
+                request:
+                    Request::Publish {
+                        review_uid,
+                        round,
+                        selected,
+                        key,
+                    },
+            },
+            Some(Effect::Publish),
+        ) => publication::publish(
+            tx,
+            &target.resource.workspace,
+            author,
+            review_uid,
+            *round,
+            selected,
+            key,
+        )
+        .map(Reply::Publication)
+        .map_err(unavailable),
         (Operation::ForgetWorkspace { workspace }, Some(Effect::Delete)) => {
             tx.execute("DELETE FROM reviews WHERE workspace = ?1", [workspace])
                 .map_err(unavailable)?;

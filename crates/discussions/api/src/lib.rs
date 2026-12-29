@@ -63,8 +63,45 @@ pub enum Request {
         message: Message,
         version: Option<u32>,
     },
-    /// Latest revisions of this author's drafts on this presentation.
+    /// Latest revisions of this author's unpublished drafts on this presentation.
     List,
+    /// An unordered set of exact revisions from one presentation and round.
+    Publish {
+        review_uid: String,
+        round: u32,
+        selected: Vec<Revision>,
+        key: String,
+    },
+    /// Public messages on the authorized presentation only.
+    Published { review_uid: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Revision {
+    pub message_id: String,
+    pub version: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Publication {
+    pub id: String,
+    pub review_uid: String,
+    pub round: u32,
+    /// Permanent within the workspace.
+    pub number: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Author {
+    User,
+    Agent { assignment_uuid: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PublishedMessage {
+    pub publication_id: String,
+    pub author: Author,
+    pub revision: Draft,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -92,6 +129,11 @@ pub struct Draft {
 pub enum Reply {
     Draft(Draft),
     Drafts(Vec<Draft>),
+    Publication(Publication),
+    Published {
+        number: u32,
+        messages: Vec<PublishedMessage>,
+    },
     Forgotten,
 }
 

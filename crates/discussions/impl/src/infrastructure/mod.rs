@@ -52,11 +52,15 @@ impl<A: Authority> Store<A> {
                 tx.execute("INSERT INTO profile VALUES (1, ?1)", [uuid()])
                     .map_err(unavailable)?;
             }
-            1 | 2 => {}
+            1..=3 => {}
             _ => return Err(Failure::Unavailable),
         }
         if version < 2 {
             tx.execute_batch(include_str!("anchors.sql"))
+                .map_err(unavailable)?;
+        }
+        if version < 3 {
+            tx.execute_batch(include_str!("publications.sql"))
                 .map_err(unavailable)?;
         }
         let profile: String = tx
