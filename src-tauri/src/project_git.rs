@@ -1687,6 +1687,15 @@ mod tests {
         rx.recv_timeout(Duration::from_secs(10))
             .expect("an edit to a force-added file under an ignored tree delivers");
 
+        git(&repo, &["config", "core.excludesFile", "target/rules"]);
+        fs::write(repo.join("visible.txt"), "visible").unwrap();
+        rx.recv_timeout(Duration::from_secs(10)).expect("visible edit");
+        while rx.recv_timeout(Duration::from_millis(300)).is_ok() {}
+        fs::write(repo.join("target/rules"), "visible.txt\n").unwrap();
+        fs::write(repo.join("target/other"), "build").unwrap();
+        rx.recv_timeout(Duration::from_secs(10))
+            .expect("rules inside the ignored tree change status outside it");
+
         fs::remove_dir_all(&repo).ok();
     }
 

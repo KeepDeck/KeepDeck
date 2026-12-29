@@ -103,6 +103,8 @@ fn build_batches_keep_forced_files_and_recheck_ignores_for_each_worktree() {
     };
     let a = open(&main);
     let b = open(&side);
+    let layout = keepdeck_git::layout::discover(&side).unwrap();
+    assert!(Filter::open(&side.join("target"), &layout.private, &layout.common).is_none());
     let duplicate = open(&main);
     let (tx, rx) = mpsc::channel();
     let signal = |id| {
@@ -144,6 +146,17 @@ fn build_batches_keep_forced_files_and_recheck_ignores_for_each_worktree() {
     // The forced entry does not make its ignored siblings visible.
     batch(&a, &main, &primary, [noise, "target/sub/kept.o"]);
     assert!(rx.recv_timeout(Duration::from_secs(1)).is_err());
+    git(&main, &["config", "core.excludesFile", "target/rules"]);
+    fs::write(main.join("visible.txt"), "outside the ignored tree").unwrap();
+    let visible = || {
+        !support::git(&main, &["status", "--porcelain", "--", "visible.txt"], b"").is_empty()
+    };
+    assert!(visible());
+    fs::write(main.join("target/rules"), "visible.txt\n").unwrap();
+    assert!(!visible());
+    batch(&a, &main, &primary, [noise, "target/rules"]);
+    assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), (1, false));
+    git(&main, &["config", "--unset", "core.excludesFile"]);
     fs::write(side.join(".gitignore"), "").unwrap();
     batch(&b, &side, &linked, [kept, noise]);
     assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), (2, false));

@@ -93,6 +93,16 @@ impl Directories {
         if ignored.truncated || ignored.bytes != format!("{}\n", args[3..].join("\n")).as_bytes() {
             return Ok(false);
         }
+        // A custom excludes file can itself be inside the ignored tree.
+        // Even a path elsewhere can alias it. Don't resolve arbitrary
+        // configured paths or cache this decision across batches.
+        let excludes = read(
+            &["config", "--null", "--default", "", "--get", "core.excludesFile"],
+            1,
+        )?;
+        if excludes.truncated || excludes.bytes != b"\0" {
+            return Ok(false);
+        }
         // Directory rules do not exclude forced index entries. Include
         // case aliases and gitlinks and compare complete path components.
         let specs: Vec<_> = batch
@@ -222,6 +232,9 @@ pub struct Filter(Arc<Worker>);
 impl Filter {
     pub fn open(tree: &Path, private: &Path, common: &Path) -> Option<Self> {
         static LIVE: Mutex<Vec<Weak<Worker>>> = Mutex::new(Vec::new());
+        // A selection below the checkout has no .git entry. Its events
+        // must go straight to the subscriber, without a batch or a probe.
+        tree.join(".git").symlink_metadata().ok()?;
         let mut active = LIVE.lock().ok()?;
         active.retain(|w| w.strong_count() > 0);
         if let Some(worker) = active
