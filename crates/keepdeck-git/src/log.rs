@@ -1,7 +1,7 @@
 use std::path::Path;
 
-use crate::cmd::run_git;
 use crate::error::GitError;
+use crate::guard;
 
 /// One commit from `git log`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,12 +40,27 @@ pub fn log(repo: &Path, range: Option<&str>, limit: usize) -> Result<Vec<Commit>
     // `%x00` is git's spelling of the byte: an argument cannot carry a NUL.
     let format = "--format=%H%x00%an%x00%at%x00%s";
     let limit = format!("-n{limit}");
-    let mut args = vec!["--no-optional-locks", "log", "-z", format, limit.as_str()];
-    if let Some(range) = range {
-        args.push(range);
-    }
-    let out = run_git(repo, args)?;
+    let out = records(repo, &["-z", format, &limit], range.unwrap_or("HEAD"))?;
     Ok(parse_log(&out))
+}
+
+/// Reflogs used to find the fork point need the same restrictions as the
+/// visible history. In particular log.showSignature can start a verifier.
+pub(crate) fn records(repo: &Path, options: &[&str], range: &str) -> Result<String, GitError> {
+    let mut args = vec![
+        "log",
+        "--no-show-signature",
+        "--no-patch",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--no-notes",
+        "--no-decorate",
+        "--no-color",
+        "--encoding=UTF-8",
+    ];
+    args.extend_from_slice(options);
+    args.extend(["--end-of-options", range, "--"]);
+    guard::text(repo, &args)
 }
 
 /// How many commits a revision range spans — `git rev-list --count`. Cheap
@@ -53,7 +68,10 @@ pub fn log(repo: &Path, range: Option<&str>, limit: usize) -> Result<Vec<Commit>
 /// fork" even when the fork sits beyond whatever the log listing was capped
 /// at.
 pub fn count_range(repo: &Path, range: &str) -> Result<u32, GitError> {
-    let out = run_git(repo, ["--no-optional-locks", "rev-list", "--count", range])?;
+    let out = guard::text(
+        repo,
+        &["rev-list", "--count", "--end-of-options", range, "--"],
+    )?;
     out.trim().parse::<u32>().map_err(|_| GitError::Command {
         args: vec!["rev-list".into(), "--count".into(), range.into()],
         status: None,

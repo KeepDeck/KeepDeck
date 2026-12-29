@@ -46,9 +46,15 @@ pub fn resolve_commit(repo: &Path, rev: &str) -> Result<String, GitError> {
     // `--end-of-options`: the rev can be user-typed (the dialog's degraded
     // free-text base), so a leading-dash spelling must reach rev-parse as a
     // revision, not an option — the same guard the `--` siblings carry.
-    let out = run_git(
+    let out = guard::text(
         repo,
-        ["rev-parse", "--verify", "--quiet", "--end-of-options", &spec],
+        &[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            "--end-of-options",
+            &spec,
+        ],
     )?;
     Ok(out.trim().to_string())
 }
@@ -68,9 +74,9 @@ pub fn create_ref(repo: &Path, reference: &str, commit: &str) -> Result<(), GitE
 /// the identity of a selected local base branch separately from the exact
 /// commit SHA pinned at worktree creation time.
 pub fn local_branch_ref(repo: &Path, rev: &str) -> Result<Option<String>, GitError> {
-    match run_git(
+    match guard::text(
         repo,
-        [
+        &[
             "rev-parse",
             "--symbolic-full-name",
             "--verify",
@@ -95,7 +101,10 @@ pub fn local_branch_ref(repo: &Path, rev: &str) -> Result<Option<String>, GitErr
 /// no `origin` remote declares one (no remote, unfetched HEAD, or a remote under
 /// another name) — callers fall back to the current branch.
 pub fn default_branch(repo: &Path) -> Result<Option<String>, GitError> {
-    match run_git(repo, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]) {
+    match guard::text(
+        repo,
+        &["symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
+    ) {
         Ok(out) => Ok(out.trim().strip_prefix("origin/").map(str::to_string)),
         // Non-zero = the symbolic ref isn't set; that's an answer, not an error.
         Err(GitError::Command { .. }) => Ok(None),
@@ -112,7 +121,7 @@ pub fn default_branch(repo: &Path) -> Result<Option<String>, GitError> {
 /// than one measured from the next rung. A revision the CALLER named is
 /// [`merge_base_of_named`]'s business.
 pub fn merge_base(repo: &Path, a: &str, b: &str) -> Result<Option<String>, GitError> {
-    match run_git(repo, ["merge-base", "--", a, b]) {
+    match guard::text(repo, &["merge-base", "--", a, b]) {
         Ok(out) => Ok(Some(out.trim().to_string())),
         // Exit 1 = no common ancestor; unresolvable revs also land here.
         Err(GitError::Command { .. }) => Ok(None),
@@ -125,7 +134,7 @@ pub fn merge_base(repo: &Path, a: &str, b: &str) -> Result<Option<String>, GitEr
 /// a revision that does not resolve is the caller's mistake, and answering
 /// "no fork point" to it would hide the typo behind a plausible history.
 pub fn merge_base_of_named(repo: &Path, a: &str, b: &str) -> Result<Option<String>, GitError> {
-    match run_git(repo, ["merge-base", "--", a, b]) {
+    match guard::text(repo, &["merge-base", "--", a, b]) {
         Ok(out) => Ok(Some(out.trim().to_string())),
         Err(GitError::Command {
             status: Some(1), ..
@@ -141,17 +150,7 @@ pub fn merge_base_of_named(repo: &Path, a: &str, b: &str) -> Result<Option<Strin
 /// must validate ancestry and compare it with the current default-branch
 /// merge-base so a descendant rebase can supersede the stale creation point.
 pub fn branch_created_at(repo: &Path, branch: &str) -> Result<Option<String>, GitError> {
-    match run_git(
-        repo,
-        [
-            "--no-optional-locks",
-            "log",
-            "-g",
-            "--format=%H%x09%gs",
-            branch,
-            "--",
-        ],
-    ) {
+    match crate::log::records(repo, &["-g", "--format=%H%x09%gs"], branch) {
         Ok(out) => Ok(out
             .lines()
             .rfind(|line| !line.is_empty())

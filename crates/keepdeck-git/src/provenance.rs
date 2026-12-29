@@ -70,10 +70,8 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use crate::cmd::run_git;
 use crate::error::GitError;
-use crate::repo;
-use crate::{head, worktree};
+use crate::{guard, head, log, repo, worktree};
 
 /// One reflog entry: its unix timestamp, the commit its NEW side points to,
 /// and its message ("" for a worktree's birth entry, which git writes without
@@ -192,18 +190,7 @@ fn is_created_here(
 /// a reflog answers an EMPTY log rather than an error — everywhere in this
 /// module, "no reflog" is an answer ("no evidence"), never a failure.
 fn reflog(dir: &Path, reference: &str) -> Result<Vec<ReflogEntry>, GitError> {
-    match run_git(
-        dir,
-        [
-            "--no-optional-locks",
-            "log",
-            "-g",
-            "--date=unix",
-            REFLOG_FORMAT,
-            reference,
-            "--",
-        ],
-    ) {
+    match log::records(dir, &["-g", "--date=unix", REFLOG_FORMAT], reference) {
         Ok(out) => Ok(parse_reflog(&out)),
         Err(GitError::Command { .. }) => Ok(Vec::new()),
         Err(other) => Err(other),
@@ -288,7 +275,7 @@ fn admin_evidence(
     // reading the admin HEAD file: under the reftable backend that file is a
     // `refs/heads/.invalid` stub, while the ref answers correctly on every
     // backend. Non-zero (detached, corrupt) is an answer: no fallback branch.
-    let fallback = match run_git(repo_path, ["symbolic-ref", "--short", &head_ref]) {
+    let fallback = match guard::text(repo_path, &["symbolic-ref", "--short", &head_ref]) {
         Ok(out) => Some(out.trim().to_string()).filter(|s| !s.is_empty()),
         Err(GitError::Command { .. }) => None,
         Err(other) => return Err(other),

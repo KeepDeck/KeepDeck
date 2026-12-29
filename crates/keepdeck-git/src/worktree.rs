@@ -155,7 +155,7 @@ pub fn branch_checked_out(repo: &Path, branch: &str) -> Result<bool, GitError> {
 
 /// List the repository's worktrees.
 pub fn list(repo: &Path) -> Result<Vec<WorktreeInfo>, GitError> {
-    let out = run_git(repo, ["worktree", "list", "--porcelain"])?;
+    let out = crate::guard::text(repo, &["worktree", "list", "--porcelain"])?;
     Ok(parse_worktrees(&out))
 }
 

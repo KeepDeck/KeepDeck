@@ -49,6 +49,12 @@ pub(crate) fn read(dir: &Path, args: &[&str], cap: usize) -> Result<cmd::CappedB
     run(git, shown, cap)
 }
 
+/// Complete records for callers whose result has no truncation flag.
+pub(crate) fn text(dir: &Path, args: &[&str]) -> Result<String, GitError> {
+    let (git, shown) = command(dir, args);
+    cmd::run_text(git, shown)
+}
+
 // Writing an index can rehash a racily clean file outside the selected
 // paths. Status also hashes working files. Fail if Git needs a clean driver
 // rather than silently comparing unfiltered bytes. Only request key names.
@@ -57,9 +63,9 @@ pub(crate) fn guarded_command(
     args: &[&str],
 ) -> Result<(Command, Vec<String>), GitError> {
     let (mut git, shown) = command(dir, args);
-    // Status takes no optional locks. Its filter probe need not include
-    // hook configuration, however many hooks the repository has.
-    let hooks = args.first() != Some(&"status");
+    // Read-only status and diff take no optional locks. Their filter probes
+    // need not include hook configuration, however many hooks the repo has.
+    let hooks = !matches!(args, ["status", ..] | ["--literal-pathspecs", "diff", ..]);
     let pattern = if hooks {
         r"^(filter|hook)\."
     } else {

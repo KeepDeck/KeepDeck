@@ -9,6 +9,7 @@ use std::path::Path;
 
 use crate::cmd::run_git;
 use crate::error::GitError;
+use crate::guard;
 use crate::head;
 use crate::repo;
 use crate::worktree;
@@ -209,7 +210,7 @@ fn validate_local_branch_ref(
 }
 
 fn read_symbolic(worktree: &Path, reference: &str) -> Result<Option<String>, GitError> {
-    match run_git(worktree, ["symbolic-ref", "--quiet", reference]) {
+    match guard::text(worktree, &["symbolic-ref", "--quiet", reference]) {
         Ok(out) => Ok(non_empty(out)),
         Err(GitError::Command {
             status: Some(1), ..
@@ -219,17 +220,7 @@ fn read_symbolic(worktree: &Path, reference: &str) -> Result<Option<String>, Git
 }
 
 fn read_commit(worktree: &Path, reference: &str) -> Result<Option<String>, GitError> {
-    let spec = format!("{reference}^{{commit}}");
-    match run_git(
-        worktree,
-        [
-            "rev-parse",
-            "--verify",
-            "--quiet",
-            "--end-of-options",
-            &spec,
-        ],
-    ) {
+    match repo::resolve_commit(worktree, reference) {
         Ok(out) => Ok(non_empty(out)),
         Err(GitError::Command {
             status: Some(1), ..

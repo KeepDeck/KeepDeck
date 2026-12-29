@@ -90,7 +90,7 @@ pub struct CappedBytes {
 }
 
 impl CappedBytes {
-    fn lossy(self) -> Capped {
+    pub(crate) fn lossy(self) -> Capped {
         Capped {
             text: String::from_utf8_lossy(&self.bytes).into_owned(),
             truncated: self.truncated,
@@ -121,6 +121,10 @@ where
     S: AsRef<OsStr>,
 {
     let (command, shown) = git_command(dir, args);
+    run_text(command, shown)
+}
+
+pub(crate) fn run_text(command: Command, shown: Vec<String>) -> Result<String, GitError> {
     run(command, shown, None, Some(GIT_TIMEOUT)).map(|out| out.lossy().text)
 }
 
@@ -140,7 +144,7 @@ where
     run(command, shown, None, None).map(|out| out.lossy().text)
 }
 
-/// Run `git -C <dir> <args...>` and return its stdout up to `max_bytes`.
+/// Run `git -C <dir> <args...>` and return its raw stdout up to `max_bytes`.
 ///
 /// The counterpart of [`run_git`] for commands whose output has no natural
 /// bound — a diff of a generated file can run to hundreds of megabytes, and
@@ -149,19 +153,6 @@ where
 /// is passed. Below the cap this behaves exactly like [`run_git`]. Past the
 /// cap, only the exit WE caused is forgiven — a git that failed on its own
 /// after writing more than the cap is still a failure, not a long answer.
-pub(crate) fn run_git_capped<I, S>(
-    dir: &Path,
-    args: I,
-    max_bytes: usize,
-) -> Result<Capped, GitError>
-where
-    I: IntoIterator<Item = S>,
-    S: AsRef<OsStr>,
-{
-    run_git_capped_bytes(dir, args, max_bytes).map(CappedBytes::lossy)
-}
-
-/// [`run_git_capped`], answering the bytes undecoded.
 pub(crate) fn run_git_capped_bytes<I, S>(
     dir: &Path,
     args: I,

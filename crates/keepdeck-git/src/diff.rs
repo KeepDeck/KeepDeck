@@ -1,8 +1,8 @@
-use std::ffi::OsStr;
 use std::path::Path;
 
-use crate::cmd::{run_git, run_git_capped, Capped};
+use crate::cmd::{self, Capped};
 use crate::error::GitError;
+use crate::guard;
 use crate::repo::resolve_commit;
 
 /// How much of one file's diff crosses into the webview. A diff of a
@@ -16,7 +16,7 @@ pub const DIFF_MAX_BYTES: usize = 1024 * 1024;
 /// consumer's concern (it stays presentation logic, not git logic).
 ///
 /// Untracked files are NOT diffable here: `git diff --no-index` exits non-zero
-/// on any difference, which [`run_git`] rightly treats as failure — callers
+/// on any difference, which the runner treats as failure — callers
 /// render an untracked file from its plain content instead.
 ///
 /// `--no-optional-locks` keeps this a pure read (see [`crate::status::status`]);
@@ -33,29 +33,35 @@ pub fn diff_file(
     staged: bool,
     orig: Option<&str>,
 ) -> Result<Capped, GitError> {
-    let mut args = file_diff_args();
+    let mut args = diff_args();
     if staged {
-        args.push(OsStr::new("--cached"));
+        args.push("--cached");
     }
     if orig.is_some() {
-        args.push(OsStr::new("-M"));
+        args.push("-M");
     }
     pathspec(&mut args, file, orig);
-    run_git_capped(repo, args, DIFF_MAX_BYTES)
+    patch(repo, &args)
 }
 
-/// Keep both kinds of file diff in the selected directory's coordinates.
-/// A name from status or history is one literal path, even with glob characters.
-fn file_diff_args() -> Vec<&'static OsStr> {
+/// Use literal names in the selected directory. Report gitlink changes
+/// without running a nested status or a configured submodule diff.
+fn diff_args() -> Vec<&'static str> {
     vec![
-        OsStr::new("--no-optional-locks"),
-        OsStr::new("--literal-pathspecs"),
-        OsStr::new("diff"),
-        OsStr::new("--relative"),
-        OsStr::new("--no-color"),
-        OsStr::new("--no-ext-diff"),
-        OsStr::new("--no-textconv"),
+        "--literal-pathspecs",
+        "diff",
+        "--relative",
+        "--no-color",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--ignore-submodules=dirty",
+        "--submodule=short",
     ]
+}
+
+fn patch(repo: &Path, args: &[&str]) -> Result<Capped, GitError> {
+    let (git, shown) = guard::guarded_command(repo, args)?;
+    guard::run(git, shown, DIFF_MAX_BYTES).map(cmd::CappedBytes::lossy)
 }
 
 /// Append `--` and the pathspec: the file, preceded by its old path when the
@@ -69,12 +75,12 @@ fn file_diff_args() -> Vec<&'static OsStr> {
 /// between the status read that named it and this diff (the rename undone,
 /// the old path reborn as a file of its own), git answers with two files'
 /// diffs in one text; the next status refresh re-reads with current names.
-fn pathspec<'a>(args: &mut Vec<&'a OsStr>, file: &'a str, orig: Option<&'a str>) {
-    args.push(OsStr::new("--"));
+fn pathspec<'a>(args: &mut Vec<&'a str>, file: &'a str, orig: Option<&'a str>) {
+    args.push("--");
     if let Some(orig) = orig {
-        args.push(OsStr::new(orig));
+        args.push(orig);
     }
-    args.push(OsStr::new(file));
+    args.push(file);
 }
 
 /// A commit is compared with its first parent (`<rev>^`). Only a missing
@@ -92,7 +98,7 @@ fn range_base(repo: &Path, from: &str) -> Result<String, GitError> {
             ..
         }) if stderr.is_empty() => {
             resolve_commit(repo, commit)?;
-            let tree = run_git(repo, ["hash-object", "-t", "tree", "--stdin"])?;
+            let tree = guard::text(repo, &["hash-object", "-t", "tree", "--stdin"])?;
             Ok(tree.trim().to_owned())
         }
         result => result,
@@ -115,18 +121,15 @@ pub fn diff_file_range(
     orig: Option<&str>,
 ) -> Result<Capped, GitError> {
     let from = range_base(repo, from)?;
-    let mut args = file_diff_args();
+    let mut args = diff_args();
     // `-M` is an option, so it must precede `--end-of-options`.
     if orig.is_some() {
-        args.push(OsStr::new("-M"));
+        args.push("-M");
     }
-    args.push(OsStr::new("--end-of-options"));
-    args.push(OsStr::new(&from));
-    if let Some(to) = to {
-        args.push(OsStr::new(to));
-    }
+    args.extend(["--end-of-options", &from]);
+    args.extend(to);
     pathspec(&mut args, file, orig);
-    run_git_capped(repo, args, DIFF_MAX_BYTES)
+    patch(repo, &args)
 }
 
 /// One changed path from a revision-range diff (`--name-status`).
@@ -177,37 +180,19 @@ fn changed_tracked_files(
     from: &str,
     to: Option<&str>,
 ) -> Result<Vec<ChangedFile>, GitError> {
-    let mut args: Vec<&OsStr> = vec![
-        OsStr::new("--no-optional-locks"),
-        OsStr::new("diff"),
-        OsStr::new("--relative"),
-        OsStr::new("--name-status"),
-        OsStr::new("-M"),
-        OsStr::new("-z"),
-        OsStr::new("--end-of-options"),
-        OsStr::new(from),
-    ];
-    if let Some(to) = to {
-        args.push(OsStr::new(to));
-    }
-    args.push(OsStr::new("--"));
-    let out = run_git(repo, args)?;
+    let mut args = diff_args();
+    args.extend(["--name-status", "-M", "-z", "--end-of-options", from]);
+    args.extend(to);
+    args.push("--");
+    let (git, shown) = guard::guarded_command(repo, &args)?;
+    let out = cmd::run_text(git, shown)?;
     Ok(parse_name_status(&out))
 }
 
 /// Untracked, not ignored files of the working tree — each its own entry
 /// (`ls-files --others` lists files, never directories), as `?` entries.
 fn untracked_files(repo: &Path) -> Result<Vec<ChangedFile>, GitError> {
-    let out = run_git(
-        repo,
-        [
-            "--no-optional-locks",
-            "ls-files",
-            "--others",
-            "--exclude-standard",
-            "-z",
-        ],
-    )?;
+    let out = guard::text(repo, &["ls-files", "--others", "--exclude-standard", "-z"])?;
     Ok(out
         .split('\0')
         .filter(|path| !path.is_empty())

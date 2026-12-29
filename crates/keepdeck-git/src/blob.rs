@@ -9,7 +9,8 @@ use std::ffi::OsStr;
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
-use crate::cmd::{run_git, run_git_cancellable, run_git_capped_bytes};
+use crate::cmd::run_git_cancellable;
+use crate::guard;
 
 pub use crate::cmd::CappedBytes;
 use crate::error::GitError;
@@ -106,27 +107,16 @@ pub fn file_at(
     let Some(oid) = resolve_blob(repo, &spec)? else {
         return Ok(None);
     };
-    run_git_capped_bytes(
-        repo,
-        ["--no-optional-locks", "cat-file", "blob", oid.as_str()],
-        BLOB_MAX_BYTES,
-    )
-    .map(Some)
+    guard::read(repo, &["cat-file", "blob", &oid], BLOB_MAX_BYTES).map(Some)
 }
 
 /// The object id `spec` names, or `None` when it names nothing. `--quiet`
 /// makes a miss a silent exit 1, which is the one failure that means
 /// "absent"; anything git says on stderr is a real error.
 fn resolve_blob(repo: &Path, spec: &str) -> Result<Option<String>, GitError> {
-    match run_git(
+    match guard::text(
         repo,
-        [
-            "--no-optional-locks",
-            "rev-parse",
-            "--verify",
-            "--quiet",
-            spec,
-        ],
+        &["rev-parse", "--verify", "--quiet", "--end-of-options", spec],
     ) {
         Ok(out) => Ok(Some(out.trim().to_string())),
         Err(GitError::Command {
