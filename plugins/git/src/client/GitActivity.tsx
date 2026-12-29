@@ -70,6 +70,9 @@ function describe(entry: Entry) {
     if ((entry.command === "discard" || entry.command === "restoreDiscard") && entry.outcome === "unknown") {
       return name + " · Unconfirmed. Check working files and saved copies before trying again.";
     }
+    if ((entry.command === "dropStash" || entry.command === "popStash") && entry.outcome === "unknown") {
+      return name + " · Unconfirmed. Do not retry. Check refs/stash, its reflog and working files. Open Activity for recovery.";
+    }
     if (entry.command in stashLabels && entry.outcome === "unknown") {
       return name + " · Update unconfirmed. Check the stash list, index and working tree before trying again.";
     }
@@ -156,7 +159,12 @@ export function GitActivity({ index, recent = [], cancel, refresh, loading, show
             <li key={entry.id} data-result={entry.outcome}>
               <time dateTime={new Date(entry.at).toISOString()} title={new Date(entry.at).toLocaleString()}>{time.format(entry.at)}</time>
               <span>{describe(entry)}{entry.action === "operation" && entry.previousHead &&
-                <> · Previous HEAD <code className="kd-selectable">{entry.previousHead}</code></>}</span>
+                <> · Previous HEAD <code className="kd-selectable">{entry.previousHead}</code></>}
+                {entry.action === "operation" && entry.outcome === "unknown" && entry.stashOid &&
+                  (entry.command === "dropStash" || entry.command === "popStash") &&
+                  /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(entry.stashOid) &&
+                  <> Keep any existing lock. To preserve the saved commit, use a new branch name.
+                    {" "}<code className="kd-selectable">git branch rescue-stash {entry.stashOid}</code></>}</span>
             </li>
           ))}
         </ol>

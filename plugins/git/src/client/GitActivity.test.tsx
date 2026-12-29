@@ -92,6 +92,14 @@ it("offers cancellation before publication and refresh after uncertainty without
     show();
     expect(host.textContent).toContain("Stash previously applied and kept");
     activity.clear();
+    recovery = { ...recovery, operation: "dropStash", status: "unknown" };
+    activity.restore(target, recovery);
+    show();
+    expect(host.textContent).toContain("Do not retry");
+    act(() => button("Activity")?.click());
+    expect(host.querySelector("code")?.textContent).toBe("git branch rescue-stash " + recovery.oid);
+    act(() => button("Activity")?.click());
+    activity.clear();
     recovery = {
       kind: "integration", operation: "merge", id: "interrupted", at: 1, stopped: false, status: "diverged",
       head: "a".repeat(40), target: "b".repeat(40), observed: "target", index: "same",

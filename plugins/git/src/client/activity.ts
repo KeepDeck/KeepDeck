@@ -133,6 +133,7 @@ interface OperationEntry {
   action: "operation";
   command: Operation;
   previousHead?: string;
+  stashOid?: string;
   observation?: Pick<Extract<GitIndexRecovery, { kind: "integration" }>, "observed" | "index">;
   outcome: GitConflictOutcome | GitFailure | "failed";
   receiptId?: string;
@@ -176,8 +177,9 @@ export function createActivity() {
     if (recent.length > 50) recent.pop();
   }
   return {
-    operation(target: string, command: Operation, outcome: OperationEntry["outcome"], receiptId?: string, previousHead?: string) {
-      record(target, { id: ++serial, at: Date.now(), action: "operation", command, outcome, receiptId, previousHead });
+    operation(target: string, command: Operation, outcome: OperationEntry["outcome"], receiptId?: string,
+      previousHead?: string, stashOid?: string) {
+      record(target, { id: ++serial, at: Date.now(), action: "operation", command, outcome, receiptId, previousHead, stashOid });
     },
     commit(target: string, outcome: "applied" | "unknown" | GitFailure, oid?: string, receiptId?: string) {
       record(target, { id: ++serial, at: Date.now(), action: "commit", outcome, oid, receiptId });
@@ -199,6 +201,7 @@ export function createActivity() {
               ? recovery.rewrite ? "paused" : "conflict" : outcome === "applied" ? "completed" : outcome });
       } else if (recovery.kind === "push" || recovery.kind === "discard" || recovery.kind === "stash" || recovery.kind === "reset") {
         record(target, { ...receipt, action: "operation", command: recovery.operation,
+          stashOid: recovery.kind === "stash" ? recovery.oid : undefined,
           outcome: outcome === "applied" ? "completed" : outcome });
       } else if (recovery.kind === "submodule") {
         record(target, { ...receipt, action: "operation", command: recovery.init ? "initSubmodule" : "updateSubmodule",

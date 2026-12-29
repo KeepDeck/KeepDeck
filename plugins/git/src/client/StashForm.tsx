@@ -116,7 +116,8 @@ function StashContents({ git, snapshot, busy, leaving, close, start, message, se
         <Button size="sm" disabled={disabled || !stack} onClick={() => reload(revision + 1)}>Reload list</Button>
       </header>
       {!stack ? <p role="status">Reading stashes…</p>
-        : !stack.ok ? <p role="alert">{reasons[stack.error]}</p>
+        : !stack.ok ? <p role="alert">{reasons[stack.error]}
+          {stack.error === "stale" && " If Drop or Pop was interrupted, do not repeat it or remove a lock. Check refs/stash and its reflog. Open Activity for the saved commit."}</p>
         : !stack.value.length ? <p>No saved stashes.</p>
         : stack.value.map(item => <button key={item.key.position} type="button" className="kdg-stash-entry"
             disabled={disabled} onClick={() => {
