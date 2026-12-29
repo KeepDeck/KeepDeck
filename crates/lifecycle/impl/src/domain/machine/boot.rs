@@ -116,6 +116,7 @@ pub fn handshake(state: &mut State, ask: AskId, deck: DeckFacts, load: Load, sta
         if let Some(facts) = &state.starts.facts {
             let missing = state.assignments.restore(&state.world, facts, candidates);
             if !missing.is_empty() {
+                state.registration.issue(id, missing.values().cloned());
                 op.send(Cmd::IdentifyAssignments { assignments: missing });
             }
         }

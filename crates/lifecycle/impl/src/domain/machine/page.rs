@@ -17,7 +17,11 @@ pub enum PageEvent {
         ask: AskId, deck: DeckFacts, load: Load, starts: Option<start::StartFacts>,
         #[serde(default)]
         candidates: Vec<String>,
+        #[serde(default)]
+        roster: Option<super::Roster>,
     },
+    /// A physical save, distinct from a page acknowledging equal bytes.
+    MembershipsSaved { ask: AskId, revision: Revision, write: super::MembershipWrite },
     StartFacts { facts: start::StartFacts },
     Answered { id: CommandId, outcome: Outcome },
     DeckSaved { revision: Revision },
@@ -59,16 +63,34 @@ pub(super) fn activate(state: &mut State, ask: AskId, page: u64, fx: &mut Fx) {
     fx.answer(ask, Answer::PageActivated { page, revision });
 }
 
+impl State {
+    pub fn accepts_revision(&self, revision: Revision) -> bool {
+        revision.0 <= MAX_SAFE_INTEGER && Some(revision) > self.revision_floor
+    }
+
+    pub fn accepts_handshake(&self, page: u64, starts: Option<&start::StartFacts>) -> bool {
+        page == self.page && matches!(self.boot, boot::Boot::Waiting { .. })
+            && starts.is_none_or(|facts| self.accepts_revision(facts.deck_rev))
+    }
+}
+
 pub(super) fn receive(state: &mut State, page: u64, event: PageEvent, fx: &mut Fx) {
-    let accepts = |revision: Revision| {
-        revision.0 <= MAX_SAFE_INTEGER && Some(revision) > state.revision_floor
-    };
+    let accepts = |revision: Revision| state.accepts_revision(revision);
     match event {
-        PageEvent::Handshake { ask, deck, load, starts, candidates } => {
-            if page != state.page || starts.as_ref().is_some_and(|facts| !accepts(facts.deck_rev)) {
+        PageEvent::Handshake { ask, deck, load, starts, candidates, roster } => {
+            if !state.accepts_handshake(page, starts.as_ref()) {
                 return fx.answer(ask, Answer::refused(Refusal::Busy));
             }
+            state.registration.loaded(roster);
             boot::handshake(state, ask, deck, load, starts, candidates, fx);
+        }
+        PageEvent::MembershipsSaved { ask, revision, write } => {
+            if page != state.page || !accepts(revision) {
+                return fx.answer(ask, Answer::refused(Refusal::Busy));
+            }
+            state.registration.published(write);
+            state.saved = state.saved.max(Some(revision));
+            fx.answer(ask, Answer::MembershipsSaved);
         }
         _ if page != state.page => {}
         PageEvent::StartFacts { facts } => {

@@ -649,6 +649,10 @@ fn revocation_and_reassignment_invalidate_queued_writes_replays_and_delayed_deli
     assert_ne!(revoked.epoch, epoch);
     drop(store);
     let mut store = Store::open(&path, owner.clone()).unwrap();
+    // Even if an old deck could supply the same UUID after a restart,
+    // a fresh connection cannot use the revoked grant or replay its receipt.
+    assert!(!store.with_current_assignment(&git().resource, uid, SECOND, &epoch, || panic!("old recipient")));
+    assert_eq!(owner.run(&mut store, agent(SECOND), on(&git(), ready.clone())), Err(Failure::Denied));
     assert_eq!(
         owner.run(&mut store, Subject::User, on(&git(), assign(&root))),
         Err(Failure::Conflict)

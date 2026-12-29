@@ -103,6 +103,24 @@ describe("usePersistence", () => {
     expect(JSON.parse(ipc.saveDeckState.mock.calls[0][0]).activeId).toBe("ws-1");
   });
 
+  it("sends the seats of the same serialized revision, including unassigned panes", async () => {
+    const stored = JSON.parse(STORED);
+    const uuid = "1b7ac324-a0a5-4bdd-8780-68dd358f8e3f";
+    const panes = stored.workspaces[0].panes;
+    panes[0].team.assignmentUuid = uuid;
+    panes.push({ id: "pane-2", agentType: "codex", team: { teamId: "team-1", role: "member" } });
+    ipc.loadDeckState.mockResolvedValue(JSON.stringify(stored));
+    await mount();
+    await act(async () => vi.runOnlyPendingTimers());
+    expect(ipc.saveDeckState).toHaveBeenCalledWith(
+      expect.stringContaining(uuid), 1, expect.any(Number),
+      [
+        { pane: "pane-1", workspace: "ws-1", team: "team-1", uuid },
+        { pane: "pane-2", workspace: "ws-1", team: "team-1", uuid: null },
+      ],
+    );
+  });
+
   it("NEVER saves while the load is still pending — the store must not be wiped", async () => {
     let resolveLoad!: (json: string | null) => void;
     ipc.loadDeckState.mockReturnValue(

@@ -1,5 +1,7 @@
 //! A pane number can be reused after a restart. Only the identity loaded
 //! with its seat or issued by the host for a successful change can return.
+pub(super) mod registry;
+
 use super::{start::StartFacts, Sent, State};
 use crate::domain::command::{Cmd, Outcome, Revision};
 use crate::domain::ids::PaneId;
@@ -151,6 +153,7 @@ impl State {
         let expected = self.assignments.0.get(&pane)?;
         let uuid = fact.assignment_uuid.as_deref()?;
         if expected.uuid != uuid
+            || self.roster().is_some_and(|roster| !roster.contains(uuid, pane, &row.workspace, &row.team))
             || !valid(uuid)
             || row.workspace != fact.workspace
             || row.team != fact.team

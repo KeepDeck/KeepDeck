@@ -36,6 +36,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
+pub use assignments::registry::{MembershipWrite, Roster, SavedSeat};
 pub use boot::Load;
 pub use page::PageEvent;
 pub use create::{Create, CreateStage, Fork, ForkStage};
@@ -273,6 +274,8 @@ pub struct State {
     pub world: World,
     #[serde(default)]
     assignments: assignments::Assignments,
+    #[serde(default)]
+    registration: assignments::registry::Registration,
     pub ops: BTreeMap<OpId, Op>,
     pub forgotten: Forgotten,
     pub permits: BTreeMap<PermitId, Permit>,
@@ -487,6 +490,7 @@ impl State {
             sessions_down: false,
             world: World::default(),
             assignments: assignments::Assignments::default(),
+            registration: assignments::registry::Registration::default(),
             ops: BTreeMap::new(),
             forgotten,
             permits: BTreeMap::new(),
@@ -543,6 +547,7 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
     let mut fx = Fx(Vec::new());
     step(&mut next, event, &mut fx);
     settle(&mut next, &mut fx);
+    next.registration.retain(&next.ops);
     roots::refresh(&mut next);
     let mut out = if &next == state { stay() } else { to(next) };
     for effect in fx.0 {
@@ -558,11 +563,20 @@ fn step(state: &mut State, event: Event, fx: &mut Fx) {
         Event::ActivatePage { ask, page } => page::activate(state, ask, page, fx),
         Event::Page { page, event } => page::receive(state, page, event, fx),
         // Events recorded before pages were numbered belong to page zero.
-        Event::Handshake { ask, deck, load, starts } => page::receive(state, 0, PageEvent::Handshake { ask, deck, load, starts, candidates: Vec::new() }, fx),
+        Event::Handshake { ask, deck, load, starts } => page::receive(state, 0, PageEvent::Handshake { ask, deck, load, starts, candidates: Vec::new(), roster: None }, fx),
         Event::StartFacts { facts } => page::receive(state, 0, PageEvent::StartFacts { facts }, fx),
         Event::ExitObserved { ask, report } => start::exit_observed(state, ask, report, fx),
         Event::Intent { ask, intent } => capture::intent(state, ask, intent, Vec::new(), None, fx),
-        Event::Assigning { ask, intent, candidates, resolved } => capture::intent(state, ask, intent, candidates, resolved, fx),
+        Event::Assigning { ask, intent, candidates, resolved } => {
+            let first = OpId(state.next.op.upcoming());
+            let fresh = candidates.clone();
+            capture::intent(state, ask, intent, candidates, resolved, fx);
+            if !fresh.is_empty() {
+                if let Some((&op, _)) = state.ops.range(first..).find(|(_, op)| op.ask == Some(ask)) {
+                    state.registration.issue(op, fresh);
+                }
+            }
+        }
         Event::Lease { ask, lease } => launch::lease(state, ask, lease, fx),
         Event::Release { permit } => launch::release(state, permit),
         Event::BeginArm { ask, permit, command, workspace, dir } => launch::begin_arm(state, ask, permit, command, workspace, dir, fx),

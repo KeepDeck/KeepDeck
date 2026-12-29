@@ -79,9 +79,9 @@ export function createDeckPersistence(
     for (const listener of [...listeners]) listener();
   }
 
-  function serializeSnapshot(): string {
+  function serializeSnapshot() {
     const state = deck.getSnapshot();
-    return serializeDeck(
+    const json = serializeDeck(
       {
         workspaces: state.workspaces,
         activeId: state.activeId,
@@ -92,6 +92,7 @@ export function createDeckPersistence(
       docExtras,
       newer,
     );
+    return { json, workspaces: state.workspaces };
   }
 
   function clearTimer(): void {
@@ -113,11 +114,19 @@ export function createDeckPersistence(
     clearTimer();
     dirtySince = null;
     if (saving) return;
-    const serializedAtStart = serialized;
+    const { json: serializedAtStart, workspaces } = serialized;
+    const seats = workspaces.flatMap((workspace) =>
+      workspace.panes.map((pane) => ({
+        pane: pane.id,
+        team: pane.team.teamId,
+        workspace: workspace.id,
+        uuid: pane.team.assignmentUuid ?? null,
+      })),
+    );
     const immediateAtStart = immediate;
     const revisionAtStart = deck.revision();
     saving = true;
-    void saveDeckState(serializedAtStart, page, revisionAtStart).then(
+    void saveDeckState(serializedAtStart, page, revisionAtStart, seats).then(
       () => {
         if (disposed) return;
         lastSaved = serializedAtStart;
@@ -126,8 +135,8 @@ export function createDeckPersistence(
         // A revision that came while it was out, writing nothing past it, is
         // on disk with it — the save that follows a change of its own may
         // never come.
-        onSaved(serialized === serializedAtStart ? deck.revision() : revisionAtStart);
-        if (serialized !== serializedAtStart) flushNow();
+        onSaved(serialized.json === serializedAtStart ? deck.revision() : revisionAtStart);
+        if (serialized.json !== serializedAtStart) flushNow();
       },
       (error) => {
         if (disposed) return;
@@ -142,7 +151,7 @@ export function createDeckPersistence(
   }
 
   function reconcileSave(): void {
-    if (!connected || !loaded || serialized === lastSaved || frozen || disposed) return;
+    if (!connected || !loaded || serialized.json === lastSaved || frozen || disposed) return;
     if (immediate !== lastImmediate) {
       flushNow();
       return;
@@ -164,13 +173,13 @@ export function createDeckPersistence(
     // A revision that writes nothing new — the file already says this deck —
     // is on disk as it stands: nothing will ever be saved to say so, and a
     // deck command answered at it would wait for that save for good.
-    if (loaded && !saving && serialized === lastSaved && !frozen && !disposed) onSaved(deck.revision());
+    if (loaded && !saving && serialized.json === lastSaved && !frozen && !disposed) onSaved(deck.revision());
     reconcileSave();
   }
 
   const unsubscribeDeck = deck.subscribe(deckChanged);
   const beforeUnload = () => {
-    if (loaded && serialized !== lastSaved) flushNow();
+    if (loaded && serialized.json !== lastSaved) flushNow();
   };
   const browserWindow = typeof window === "undefined" ? null : window;
   browserWindow?.addEventListener("beforeunload", beforeUnload);

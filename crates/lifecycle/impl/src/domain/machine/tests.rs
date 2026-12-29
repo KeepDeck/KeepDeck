@@ -4874,6 +4874,7 @@ fn a_creation_git_refused_is_failed_with_retry_and_the_retry_makes_it() {
 mod planting;
 mod team_controls;
 mod reload;
+mod roster;
 mod restart;
 mod stop;
 
@@ -5387,7 +5388,7 @@ const ASSIGNMENT: &str = "1b7ac324-a0a5-4bdd-8780-68dd358f8e3f";
 fn with_assignments(facts: StartFacts, candidates: Vec<String>) -> Sim {
     let mut sim = Sim::new(Vec::new());
     let ask = sim.next_ask();
-    let event = PageEvent::Handshake { ask, deck: deck(), load: Load::Loaded, starts: Some(facts), candidates };
+    let event = PageEvent::Handshake { ask, deck: deck(), load: Load::Loaded, starts: Some(facts), candidates, roster: None };
     sim.send(Event::Page { page: 0, event });
     sim
 }

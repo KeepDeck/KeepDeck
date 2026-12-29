@@ -76,9 +76,9 @@ describe("the host harness — the page's IPC against the app itself", () => {
     const a = await connectDeck();
     const deck = { workspaces: [workspace(host().work)] };
     await bootHandshake(a.page, deck, "loaded", { ...STARTS, seq: 80, deckRev: 80 });
-    await saveDeckState("first", a.page, 80);
+    await saveDeckState("first", a.page, 80, []);
     const held = host().hold({ request: "deck_state_save" });
-    const stale = saveDeckState("late", a.page, 81);
+    const stale = saveDeckState("late", a.page, 81, []);
     await held.caught;
     const b = await connectDeck();
     expect(b.revision).toBe(80);
@@ -95,7 +95,7 @@ describe("the host harness — the page's IPC against the app itself", () => {
     await host().until("the new page owns the acknowledgement", () =>
       snapshots(seen).some(({ snapshot }) => snapshot.starts?.page === b.page && snapshot.starts.seq === 81));
     expect(snapshots(seen).some(({ snapshot }) => snapshot.starts?.page === a.page && snapshot.starts.seq === 81)).toBe(false);
-    await saveDeckState("second", b.page, 81);
+    await saveDeckState("second", b.page, 81, []);
     const c = await connectDeck();
     expect(c.revision).toBe(81);
     expect(await loadDeckState(c.page)).toBe("second");

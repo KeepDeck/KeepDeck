@@ -60,6 +60,7 @@ pub(super) async fn publish(mut states: watch::Receiver<At<State>>, carried: &[O
 pub async fn lifecycle_boot_handshake(
     lifecycle: tauri::State<'_, Lifecycle>,
     page: u64,
+    file: tauri::State<'_, crate::state::DeckFile>,
     mut deck: DeckFacts,
     load: Load,
     starts: Option<StartFacts>,
@@ -67,10 +68,18 @@ pub async fn lifecycle_boot_handshake(
     for workspace in &mut deck.workspaces {
         workspace.repo = repo_of(&workspace.cwd);
     }
+    let mut current = file.acquire(page).await?;
+    if !state_now(&lifecycle).accepts_handshake(page, starts.as_ref()) {
+        use keepdeck_lifecycle::domain::model::{Answer, Refusal};
+        return Ok(Reply::Answered { answer: Answer::refused(Refusal::Busy) });
+    }
+    let home = crate::paths::keepdeck_home().ok_or("no home directory for app state")?;
+    let document = current.document;
+    let roster = current.memberships.open(&home, &deck, starts.as_ref(), load, document);
     let candidates = starts.iter().flat_map(|facts| facts.panes.values())
         .filter(|pane| pane.assignment_uuid.is_none()).map(|_| uuid::Uuid::new_v4().to_string()).collect();
     Ok(reply(lifecycle.requester().request(|ask| Event::Page {
-        page, event: PageEvent::Handshake { ask, deck, load, starts, candidates },
+        page, event: PageEvent::Handshake { ask, deck, load, starts, candidates, roster: Some(roster) },
     }).await))
 }
 

@@ -17,7 +17,8 @@ use std::path::{Path, PathBuf};
 use crate::lifecycle::Lifecycle;
 use keepdeck_fs::{quarantine, snapshot};
 use keepdeck_lifecycle::domain::command::Revision;
-use keepdeck_lifecycle::domain::machine::{Event, PageEvent};
+use keepdeck_lifecycle::domain::machine::{Event, PageEvent, SavedSeat};
+use keepdeck_lifecycle::infrastructure::memberships::Memberships;
 use keepdeck_lifecycle::domain::model::{Answer, Reply};
 use keepdeck_lifecycle::infrastructure::requester::reply;
 use tauri::{Runtime, Webview};
@@ -32,13 +33,15 @@ const SETTINGS_FILE: &str = "settings.json";
 pub struct DeckFile(Mutex<Pages>);
 
 #[derive(Default)]
-struct Pages {
+pub(crate) struct Pages {
     issued: u64,
     active: Option<u64>,
+    pub(crate) document: bool,
+    pub(crate) memberships: Memberships,
 }
 
 impl DeckFile {
-    async fn acquire(&self, page: u64) -> Result<MutexGuard<'_, Pages>, String> {
+    pub(crate) async fn acquire(&self, page: u64) -> Result<MutexGuard<'_, Pages>, String> {
         let current = self.0.lock().await;
         if current.active != Some(page) {
             return Err("stalePage".into());
@@ -62,6 +65,7 @@ pub async fn deck_connect<R: Runtime>(
     let page = current.issued.checked_add(1).ok_or("pageLimit")?;
     current.issued = page;
     current.active = None;
+    current.document = false;
     let result = lifecycle.requester().request(|ask| Event::ActivatePage { ask, page }).await;
     match reply(result) {
         Reply::Answered { answer: answer @ Answer::PageActivated { .. } } => {
@@ -74,8 +78,10 @@ pub async fn deck_connect<R: Runtime>(
 
 #[tauri::command]
 pub async fn deck_state_load(file: tauri::State<'_, DeckFile>, page: u64) -> Result<Option<String>, String> {
-    let _guard = file.acquire(page).await?;
-    load(&state_path()?).map_err(|e| e.to_string())
+    let mut current = file.acquire(page).await?;
+    let json = load(&state_path()?).map_err(|e| e.to_string())?;
+    current.document = json.is_some();
+    Ok(json)
 }
 
 #[tauri::command]
@@ -85,12 +91,32 @@ pub async fn deck_state_save(
     page: u64,
     revision: Revision,
     json: String,
+    seats: Vec<SavedSeat>,
 ) -> Result<(), String> {
-    let _guard = file.acquire(page).await?;
-    save_atomic(&state_path()?, &json).map_err(|e| e.to_string())?;
-    // Queue this before the next page can join, even if the saving page
-    // disappears before it receives the IPC result.
-    lifecycle.requester().send(Event::Page { page, event: PageEvent::DeckSaved { revision } });
+    let mut current = file.acquire(page).await?;
+    let path = state_path()?;
+    let requester = lifecycle.requester();
+    let states = requester.machine().state();
+    let change = {
+        let state = states.borrow();
+        if !state.value.accepts_revision(revision) {
+            return Err("stalePage".into());
+        }
+        state.value.prepare_memberships(&seats)
+    };
+    let written = current.memberships.save(change, || save_atomic(&path, &json)).map_err(|e| e.to_string())?;
+    // A subsequent writer must see both the retired grants and the spent
+    // candidates. A notification of equal bytes alone cannot issue either.
+    if let Some(write) = written {
+        let answer = requester.request(|ask| Event::Page {
+            page, event: PageEvent::MembershipsSaved { ask, revision, write },
+        }).await;
+        if !matches!(reply(answer), Reply::Answered { answer: Answer::MembershipsSaved }) {
+            return Err("pageUnavailable".into());
+        }
+    } else {
+        requester.send(Event::Page { page, event: PageEvent::DeckSaved { revision } });
+    }
     Ok(())
 }
 

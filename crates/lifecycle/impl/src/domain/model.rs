@@ -499,6 +499,9 @@ pub struct MemberDecision {
 #[serde(tag = "kind", rename_all = "camelCase")]
 #[ts(export, export_to = "lifecycle/")]
 pub enum Answer {
+    /// Only the native writer can confirm that a new roster is durable.
+    #[ts(skip)]
+    MembershipsSaved,
     /// Only the private worktree door asks for this completion.
     #[ts(skip)]
     Worktree {
