@@ -1,0 +1,178 @@
+//! Only re-encoded static pixels cross the webview boundary. GIF and WebP
+//! expose the first frame, and PNG exposes its default image (including APNG).
+use crate::domain::{PreviewFailure as Failure, Raster, IMAGE_LIMIT};
+use base64::{engine::general_purpose::STANDARD, Engine};
+use image::{
+    codecs::png::PngEncoder, DynamicImage, ImageDecoder, ImageEncoder, ImageError, ImageFormat,
+    ImageReader, Limits,
+};
+use std::io::{self, Cursor, Write};
+
+const SIDE: u32 = 8192;
+const PIXELS: u64 = 8_000_000;
+const WORKING_BYTES: u64 = 64 * 1024 * 1024;
+
+fn failure(error: ImageError) -> Failure {
+    match error {
+        ImageError::Limits(_) => Failure::TooLarge,
+        ImageError::Unsupported(_) => Failure::Unsupported,
+        _ => Failure::Invalid,
+    }
+}
+
+// Codecs can have additional internal allocations. Budget the known concurrent
+// surfaces separately from the input, encoded data and codec-specific limits.
+fn pixels(bytes: &[u8]) -> Result<DynamicImage, Failure> {
+    if bytes.len() as u64 > IMAGE_LIMIT {
+        return Err(Failure::TooLarge);
+    }
+    let format = match image::guess_format(bytes) {
+        Ok(f @ (ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::Gif | ImageFormat::WebP)) => f,
+        _ => return Err(Failure::Unsupported),
+    };
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(SIDE);
+    limits.max_image_height = Some(SIDE);
+    limits.max_alloc = Some(WORKING_BYTES);
+    let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
+    reader.limits(limits.clone());
+    let mut decoder = reader.into_decoder().map_err(failure)?;
+    let (width, height) = decoder.dimensions();
+    let area = u64::from(width) * u64::from(height);
+    if area == 0 {
+        return Err(Failure::Invalid);
+    }
+    if area > PIXELS {
+        return Err(Failure::TooLarge);
+    }
+    let raw = decoder.total_bytes();
+    // Progressive JPEG may keep component coefficients. Animated WebP may
+    // hold both a temporary frame and a canvas in addition to the output.
+    let scratch = match format {
+        ImageFormat::Jpeg | ImageFormat::WebP => 8 * area,
+        _ => 4 * area,
+    };
+    if raw.saturating_add(scratch).max(raw.saturating_mul(2)) > WORKING_BYTES {
+        return Err(Failure::TooLarge);
+    }
+    limits.reserve(raw).map_err(failure)?;
+    decoder.set_limits(limits).map_err(failure)?;
+    let orientation = decoder.orientation().map_err(failure)?;
+    let mut image = DynamicImage::from_decoder(decoder).map_err(failure)?;
+    image.apply_orientation(orientation);
+    Ok(image)
+}
+
+#[derive(Default)]
+struct Output {
+    data: Vec<u8>,
+    full: bool,
+}
+
+impl Write for Output {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        if data.len() > IMAGE_LIMIT as usize - self.data.len() {
+            self.full = true;
+            return Err(io::Error::other("image_limit"));
+        }
+        self.data.extend_from_slice(data);
+        Ok(data.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+pub(super) fn decode(bytes: &[u8]) -> Result<Raster, Failure> {
+    let rgba = pixels(bytes)?.into_rgba8();
+    let (width, height) = rgba.dimensions();
+    let mut output = Output::default();
+    let result = PngEncoder::new(&mut output).write_image(
+        rgba.as_raw(),
+        width,
+        height,
+        image::ExtendedColorType::Rgba8,
+    );
+    drop(rgba);
+    if output.full {
+        return Err(Failure::TooLarge);
+    }
+    result.map_err(failure)?;
+    let mut src = String::with_capacity(22 + output.data.len().div_ceil(3) * 4);
+    src.push_str("data:image/png;base64,");
+    STANDARD.encode_string(output.data, &mut src);
+    Ok(Raster { src, width, height })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_static_png_leaves_the_decoder() {
+        for format in [
+            ImageFormat::Png,
+            ImageFormat::Jpeg,
+            ImageFormat::WebP,
+            ImageFormat::Gif,
+        ] {
+            let mut input = Cursor::new(Vec::new());
+            DynamicImage::new_rgb8(5, 3)
+                .write_to(&mut input, format)
+                .unwrap();
+            let raster = decode(input.get_ref()).unwrap();
+            assert_eq!((raster.width, raster.height), (5, 3));
+            let png = STANDARD
+                .decode(raster.src.strip_prefix("data:image/png;base64,").unwrap())
+                .unwrap();
+            assert_eq!(image::guess_format(&png).unwrap(), ImageFormat::Png);
+            let image = image::load_from_memory(&png).unwrap();
+            assert_eq!((image.width(), image.height()), (5, 3));
+        }
+    }
+
+    #[test]
+    fn gif_displays_only_the_first_frame() {
+        let mut bytes = vec![];
+        {
+            let mut gif = image::codecs::gif::GifEncoder::new(&mut bytes);
+            for red in [255, 0] {
+                let frame = image::RgbaImage::from_pixel(2, 1, image::Rgba([red, 0, 0, 255]));
+                gif.encode_frame(image::Frame::new(frame)).unwrap();
+            }
+        }
+        let raster = decode(&bytes).unwrap();
+        let data = STANDARD
+            .decode(raster.src.strip_prefix("data:image/png;base64,").unwrap())
+            .unwrap();
+        let image = image::load_from_memory(&data).unwrap().to_rgba8();
+        assert_eq!(image[(0, 0)].0, [255, 0, 0, 255]);
+    }
+
+    #[test]
+    fn jpeg_orientation_is_applied_before_reporting_dimensions() {
+        let mut bytes = vec![];
+        let mut jpg = image::codecs::jpeg::JpegEncoder::new(&mut bytes);
+        // Little-endian TIFF, IFD0, one SHORT Orientation tag (6 = 90° clockwise).
+        jpg.set_exif_metadata(vec![
+            73, 73, 42, 0, 8, 0, 0, 0, 1, 0, 18, 1, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0,
+        ])
+        .unwrap();
+        jpg.encode_image(&DynamicImage::new_rgb8(5, 3)).unwrap();
+        let raster = decode(&bytes).unwrap();
+        assert_eq!((raster.width, raster.height), (3, 5));
+    }
+
+    #[test]
+    fn refuses_oversized_canvas_even_with_a_tiny_frame() {
+        let mut gif = Cursor::new(Vec::new());
+        DynamicImage::new_rgb8(1, 1)
+            .write_to(&mut gif, ImageFormat::Gif)
+            .unwrap();
+        gif.get_mut()[6..10].copy_from_slice(&[0x00, 0x10, 0x00, 0x10]);
+        assert_eq!(decode(gif.get_ref()).err(), Some(Failure::TooLarge));
+        assert_eq!(decode(&gif.get_ref()[..10]).err(), Some(Failure::Invalid));
+        assert_eq!(decode(b"<svg/>").err(), Some(Failure::Unsupported));
+    }
+}
