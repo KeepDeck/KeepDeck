@@ -29,7 +29,7 @@ pub struct ProjectFsChange {
 /// The live project-file watchers — a shared [`fswatch::WatchRegistry`] keyed by
 /// registered directory path. Tauri managed state; dropping an entry stops it.
 #[derive(Default)]
-pub struct ProjectFsWatchers(fswatch::WatchRegistry);
+pub struct ProjectFsWatchers(fswatch::ProjectWatches);
 
 /// Whether an event changes a directory's LISTING — a child created, removed, or
 /// renamed — versus mere content or access. A file tree shows names, not bytes,
@@ -63,7 +63,7 @@ fn spawn_project_watch(
 /// Start watching one directory for entry changes, emitting
 /// [`PROJECT_FS_CHANGE_EVENT`] whenever its listing changes. Scoped exactly like
 /// a read: the path must sit inside the caller's fs roots ([`resolve_within`]).
-/// Idempotent per registered path — re-registering replaces the old watcher.
+/// A join checks the existing watch. A new start replaces it on success.
 #[tauri::command(async)]
 pub fn project_fs_watch<R: tauri::Runtime>(
     app: AppHandle<R>,
@@ -71,16 +71,22 @@ pub fn project_fs_watch<R: tauri::Runtime>(
     path: String,
     roots: Vec<String>,
     everywhere: bool,
+    join: Option<bool>,
 ) -> Result<(), String> {
+    if join.unwrap_or(false) {
+        return watchers.0.join(&path, &roots, everywhere);
+    }
     // The same reading of the path string as its read siblings and the git
     // backend — `resolve_within` expands `~/` for all of them.
     let dir = resolve_within(&path, &roots, everywhere)?;
     let emitter = app.clone();
-    let watcher = spawn_project_watch(&dir, path.clone(), move |registered| {
-        let _ = emitter.emit(
-            PROJECT_FS_CHANGE_EVENT,
-            &ProjectFsChange { path: registered },
-        );
+    let watcher = fswatch::ProjectWatch::start(dir, |dir| {
+        spawn_project_watch(dir, path.clone(), move |registered| {
+            let _ = emitter.emit(
+                PROJECT_FS_CHANGE_EVENT,
+                &ProjectFsChange { path: registered },
+            );
+        })
     })?;
     watchers.0.insert(path, watcher);
     Ok(())

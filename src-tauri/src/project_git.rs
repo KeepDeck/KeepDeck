@@ -412,7 +412,7 @@ pub fn project_git_changed_files(
 /// they are two feeds in the webview, and each change event carries its own
 /// key back, which is what makes the join work.
 #[derive(Default)]
-pub struct ProjectGitWatchers(fswatch::WatchRegistry<Vec<RecommendedWatcher>>);
+pub struct ProjectGitWatchers(fswatch::ProjectWatches<Vec<RecommendedWatcher>>);
 
 // A close after writing may be the last signal that a file has settled.
 fn mutation(event: &Event) -> bool {
@@ -706,8 +706,8 @@ fn spawn_git_watch(
 }
 
 /// Start watching one repo for status-relevant changes, emitting
-/// [`PROJECT_GIT_CHANGE_EVENT`]. Scoped exactly like a read. Idempotent per
-/// registered path — re-registering replaces the old watcher set.
+/// [`PROJECT_GIT_CHANGE_EVENT`]. A join checks the existing watch without
+/// replacing it. Each caller must be authorized as for a read.
 #[tauri::command(async)]
 pub fn project_git_watch<R: tauri::Runtime>(
     app: AppHandle<R>,
@@ -715,7 +715,11 @@ pub fn project_git_watch<R: tauri::Runtime>(
     path: String,
     roots: Vec<String>,
     everywhere: bool,
+    join: Option<bool>,
 ) -> Result<(), String> {
+    if join.unwrap_or(false) {
+        return watchers.0.join(&path, &roots, everywhere);
+    }
     let emitter = app.clone();
     arm_watch(&watchers.0, path, &roots, everywhere, move |registered| {
         let _ = emitter.emit(PROJECT_GIT_CHANGE_EVENT, &ProjectGitChange { path: registered });
@@ -730,17 +734,19 @@ pub fn project_git_watch<R: tauri::Runtime>(
 /// from the command so the registry's behaviour is testable without a
 /// Tauri app.
 fn arm_watch(
-    registry: &fswatch::WatchRegistry<Vec<RecommendedWatcher>>,
+    registry: &fswatch::ProjectWatches<Vec<RecommendedWatcher>>,
     path: String,
     roots: &[String],
     everywhere: bool,
     deliver: impl Fn(String) + Send + Sync + 'static,
 ) -> Result<(), String> {
-    let armed = resolve_repo(&path, roots, everywhere).and_then(|repo| {
-        let gitdir = head::git_dir(&repo).map_err(git_failure)?;
-        let common = head::git_common_dir(&repo).map_err(git_failure)?;
-        spawn_git_watch(&repo, &gitdir, &common, path.clone(), MIN_EVENT_GAP, deliver)
-    });
+    let start = |repo: &Path| {
+        let gitdir = head::git_dir(repo).map_err(git_failure)?;
+        let common = head::git_common_dir(repo).map_err(git_failure)?;
+        spawn_git_watch(repo, &gitdir, &common, path.clone(), MIN_EVENT_GAP, deliver)
+    };
+    let armed = resolve_repo(&path, roots, everywhere)
+        .and_then(|repo| fswatch::ProjectWatch::start(repo, start));
     match armed {
         Ok(set) => {
             registry.insert(path, set);
@@ -934,11 +940,11 @@ mod tests {
         assert_eq!(result.err().as_deref(), Some("git_watch_unavailable"));
 
         git(root, &["init", "-q", "-b", "main"]);
-        // Force a failure after the worktree watcher has already started.
-        fs::write(root.join(".git/rebase-merge"), b"not a directory").unwrap();
         let key = root.to_string_lossy().into_owned();
         let registry = fswatch::WatchRegistry::default();
-        registry.insert(key.clone(), Vec::new());
+        arm_watch(&registry, key.clone(), &roots(root), false, |_| {}).unwrap();
+        // Force a failure after the worktree watcher has already started.
+        fs::write(root.join(".git/rebase-merge"), b"not a directory").unwrap();
         let result = arm_watch(&registry, key.clone(), &roots(root), false, |_| {});
         assert_eq!(result.unwrap_err(), "git_watch_unavailable");
         assert!(registry.with(&key, |_| ()).is_none());
@@ -1965,6 +1971,10 @@ mod tests {
             }
         })
         .expect("watch");
+        // A join only checks permission. Neither answer may replace the
+        // delivering watcher, even when the new subscriber has no roots.
+        registry.join(&key, &roots(&repo), false).unwrap();
+        assert!(registry.join(&key, &[], false).is_err());
         fs::write(repo.join("README.md"), "edited\n").unwrap();
         rx.recv_timeout(Duration::from_secs(10)).expect("the first set delivers");
         while rx.recv_timeout(Duration::from_millis(300)).is_ok() {}

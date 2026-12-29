@@ -13,7 +13,8 @@
 //! on a still-open file — see that module's doc for the reproduced why.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
 use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
@@ -89,6 +90,69 @@ impl<W> WatchRegistry<W> {
     }
 }
 
+pub(crate) type ProjectWatches<W = RecommendedWatcher> = WatchRegistry<ProjectWatch<W>>;
+
+/// The webview shares one subscription per original path string. Retain the
+/// directory it actually observes, never the first subscriber's permissions.
+pub(crate) struct ProjectWatch<W> {
+    directory: PathBuf,
+    identity: (u64, u64),
+    _watcher: W,
+}
+
+fn unavailable() -> String {
+    "watch_unavailable".into()
+}
+
+fn directory_id(canonical: &Path) -> Result<(u64, u64), String> {
+    let metadata = canonical.symlink_metadata().map_err(|_| unavailable())?;
+    if !metadata.is_dir() {
+        return Err(unavailable());
+    }
+    Ok((metadata.dev(), metadata.ino()))
+}
+
+impl<W> ProjectWatch<W> {
+    pub(crate) fn start(
+        directory: PathBuf,
+        spawn: impl FnOnce(&Path) -> Result<W, String>,
+    ) -> Result<Self, String> {
+        let identity = directory_id(&directory)?;
+        let watcher = spawn(&directory)?;
+        // A replacement while arming must not inherit the new subscription.
+        if directory_id(&directory)? != identity {
+            return Err(unavailable());
+        }
+        Ok(Self {
+            directory,
+            identity,
+            _watcher: watcher,
+        })
+    }
+}
+
+impl<W> WatchRegistry<ProjectWatch<W>> {
+    /// Admission only. A refusal must leave the existing subscribers alone.
+    pub(crate) fn join(
+        &self,
+        path: &str,
+        roots: &[String],
+        everywhere: bool,
+    ) -> Result<(), String> {
+        let directory = crate::containment::resolve_within(path, roots, everywhere)
+            .map_err(|_| unavailable())?;
+        let identity = directory_id(&directory)?;
+        let matches = self.with(path, |active| {
+            active.directory == directory && active.identity == identity
+        });
+        if matches == Some(true) {
+            Ok(())
+        } else {
+            Err(unavailable())
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -151,6 +215,87 @@ mod tests {
                 .expect("the nested file's event");
         }
         fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn project_watch_join_checks_each_callers_scope_and_the_original_directory() {
+        use crate::test_app;
+        use serde_json::{json, Value};
+        use std::os::unix::fs::symlink;
+
+        test_app::meet(
+            |home| crate::tests::mock_app(home, test_app::screens),
+            |_, window| {
+                let call = |cmd: &str, body: Value| {
+                    let request = tauri::webview::InvokeRequest {
+                        cmd: cmd.into(),
+                        callback: tauri::ipc::CallbackFn(0),
+                        error: tauri::ipc::CallbackFn(1),
+                        url: "tauri://localhost".parse().unwrap(),
+                        body: tauri::ipc::InvokeBody::Json(body),
+                        headers: Default::default(),
+                        invoke_key: tauri::test::INVOKE_KEY.to_string(),
+                    };
+                    tauri::test::get_ipc_response(window, request).map(|_| ())
+                };
+                for service in ["fs", "git"] {
+                    let tmp = tempfile::tempdir().unwrap();
+                    let root = tmp.path();
+                    let dir = root.join("original");
+                    let link = root.join("private-link");
+                    let moved = root.join("moved");
+                    fs::create_dir(&dir).unwrap();
+                    symlink(&dir, &link).unwrap();
+                    assert!(std::process::Command::new("git")
+                        .current_dir(&dir)
+                        .env_clear()
+                        .env("PATH", std::env::var_os("PATH").unwrap())
+                        .env("HOME", root)
+                        .env("GIT_CONFIG_NOSYSTEM", "1")
+                        .env("GIT_TEMPLATE_DIR", "")
+                        .args(["init", "-q", "-b", "main"])
+                        .status()
+                        .unwrap()
+                        .success());
+
+                    let watch = format!("project_{service}_watch");
+                    let join = |path: &Path, roots: &[&Path]| {
+                        call(
+                            &watch,
+                            json!({
+                                "path": path, "roots": roots, "everywhere": false, "join": true
+                            }),
+                        )
+                    };
+                    let denied = Err(json!("watch_unavailable"));
+                    // Legacy callers omit join. A new subscriber needs its own grant.
+                    call(
+                        &watch,
+                        json!({"path": link, "roots": [], "everywhere": true}),
+                    )
+                    .unwrap();
+                    assert_eq!(join(&link, &[]), denied);
+                    assert_eq!(join(&dir, &[root]), denied);
+                    join(&link, &[root]).unwrap();
+
+                    // Same inode under a different name, then a different inode at
+                    // the original name. Both are still inside the caller's roots.
+                    fs::rename(&dir, &moved).unwrap();
+                    fs::remove_file(&link).unwrap();
+                    symlink(&moved, &link).unwrap();
+                    assert_eq!(join(&link, &[root]), denied);
+                    fs::create_dir(&dir).unwrap();
+                    fs::remove_file(&link).unwrap();
+                    symlink(&dir, &link).unwrap();
+                    assert_eq!(join(&link, &[root]), denied);
+                    fs::remove_dir(&dir).unwrap();
+                    fs::rename(&moved, &dir).unwrap();
+                    join(&link, &[root]).unwrap();
+                    call(&format!("project_{service}_unwatch"), json!({"path": link})).unwrap();
+                    assert_eq!(join(&link, &[root]), denied);
+                }
+            },
+        );
     }
 
     #[test]
