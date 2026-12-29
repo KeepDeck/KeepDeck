@@ -14,7 +14,7 @@ import { commitDate, Graph } from "./Graph";
 import { createGraphModel, type GraphModel } from "./graphModel";
 import type { FirstPages } from "./history";
 import { gitName } from "./names";
-import { createSession, type Session } from "./session";
+import { createSession, targetOf, type Session } from "./session";
 import { indexRefusals } from "./activity";
 import { GitActivity } from "./GitActivity";
 import { WorkingTree } from "./WorkingTree";
@@ -258,8 +258,9 @@ function Panel({ session, graph, git, preview, clipboard }: {
           </div>
         ) : loading && <p className="kdg-clean" role="status">Reading working tree…</p>}
       </div>
-      {repo && <GitActivity key={snapshot.scope} index={state.index} recent={state.recent} loading={loading}
-        cancel={session.cancelIndex} refresh={session.refresh} />}
+      {/* The result still matters if reading the new index fails. */}
+      <GitActivity key={targetOf(facts, teamId)} index={state.index} recent={state.recent} loading={loading}
+        cancel={session.cancelIndex} refresh={session.refresh} />
       {interactive && menu && <ContextMenu owner={menu.owner} at={menu.point} ariaLabel="Git actions"
         actions={actionsFor(menu.item, workspace, graph, activate, copy)} onClose={() => setMenu(undefined)} />}
     </section>
