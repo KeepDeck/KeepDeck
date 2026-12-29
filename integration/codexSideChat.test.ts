@@ -21,6 +21,8 @@ type Step =
   | "working" | "idle" | "done" | "error" | "clear" | "approval"
   /** What the shared server says of the main chat. */
   | "active" | "inactive" | "unknown"
+  /** The same with a goal under way: in a turn, and between two. */
+  | "goal" | "goal between"
   /** The main chat's hooks and rollout. */
   | "prompt" | "sampling" | "Stop" | "Interrupt" | "ask" | "aborted" | "failed" | "next sampling" | "mail";
 
@@ -37,23 +39,26 @@ function shown(steps: readonly Step[], conversation: string | null | undefined =
   });
   let at = Date.parse("2026-12-29T10:00:00Z");
   const send = (payload: unknown, reply?: string) => tracker.prepare("pane", payload, at, conversation).finish(reply);
+  let turn = "t1";
   const hook = (hook_event_name: string, fields: object = {}, reply?: string) =>
-    send({ agent: "codex", event: { hook_event_name, session_id: "main", turn_id: "t1", ...fields } }, reply);
+    send({ agent: "codex", event: { hook_event_name, session_id: "main", turn_id: turn, ...fields } }, reply);
   const record = (fields: object) => send({
     agent: "codex", kind: "store.record",
-    record: { timestamp: new Date(at).toISOString(), type: "event_msg", "payload.turn_id": "t1", ...fields },
+    record: { timestamp: new Date(at).toISOString(), type: "event_msg", "payload.turn_id": turn, ...fields },
   });
-  const server = (active: boolean | null) =>
-    send({ agent: "codex", kind: "service.status", session: "main", active, attention: null });
+  const server = (active: boolean | null, goalActive = false) =>
+    send({ agent: "codex", kind: "service.status", session: "main", active, attention: null, goalActive });
   for (const step of steps) {
     at += 10;
     switch (step) {
       case "active": server(true); break;
       case "inactive": server(false); break;
       case "unknown": server(null); break;
+      case "goal": server(true, true); break;
+      case "goal between": server(false, true); break;
       case "prompt": hook("UserPromptSubmit", { prompt: "build it" }); break;
       case "sampling": hook("PreModelRequest", { kind: "sampling" }); break;
-      case "next sampling": hook("PreModelRequest", { kind: "sampling", turn_id: "t2" }); break;
+      case "next sampling": turn = "t2"; hook("PreModelRequest", { kind: "sampling" }); break;
       case "ask": hook("PostToolUse", ASK); break;
       case "Stop": case "Interrupt": hook(step); break;
       case "mail": hook("Stop", {}, JSON.stringify({ decision: "block", reason: "mail" })); break;
@@ -85,15 +90,21 @@ it.each<[string, Step[], string[]]>([
   // The main chat on screen: the server usually speaks before the terminal.
   ["done, the server late", ["working", "prompt", "active", "Stop", "done", "inactive"], ["working", "done"]],
   ["done and seen at once", ["working", "prompt", "active", "Stop", "idle", "inactive"], ["working", "done"]],
+  // Codex runs no Stop for a prompt that a hook of the user's refused.
+  ["refused, the server late, after a turn left for a side chat",
+    ["working", "prompt", "active", "idle", "Stop", "inactive", "prompt", "working", "active", "done", "idle", "inactive"],
+    ["working", "done", "working", "done"]],
   ["Esc whose hook never comes", ["working", "prompt", "active", "inactive", "idle"], ["working", "interrupted"]],
   ["Esc, the hook last", ["working", "prompt", "active", "idle", "inactive", "Interrupt"], ["working", "interrupted"]],
   ["Esc known only from the rollout", ["working", "prompt", "idle", "aborted"], ["working", "interrupted"]],
-  ["failed, the server late", ["working", "prompt", "active", "error", "inactive", "failed"], ["working", "failed"]],
+  ["failed, the server late", ["working", "prompt", "active", "error", "inactive", "failed"], ["working", "failed", "failed"]],
   // Behind a side chat.
   ["done behind an idle side chat", ["working", "prompt", "active", "idle", "Stop", "inactive", "done"], ["working", "done"]],
   ["done behind a working one", ["working", "prompt", "active", "idle", "working", "Stop", "inactive", "done"], ["working", "done"]],
   ["done behind one the user cuts", ["working", "prompt", "active", "idle", "working", "Stop", "inactive", "idle"], ["working", "done"]],
   ["failed behind one", ["working", "prompt", "active", "idle", "inactive", "failed"], ["working", "failed"]],
+  ["failed behind one that answered", ["working", "prompt", "active", "idle", "sampling", "working", "done", "inactive", "failed"],
+    ["working", "failed"]],
   // A turn no hook speaks of, such as the user's own shell command.
   ["done behind one, with no hook to say so", ["working", "active", "idle", "inactive"], ["working", "done"]],
   ["Esc, with neither hooks nor a server", ["working", "idle"], ["working", "interrupted"]],
@@ -109,6 +120,23 @@ it("keeps a goal working between its turns, and a turn that mail continues", () 
     // Neither Stop was the end, so Esc is not taken for one that was.
     expect(shown([...steps, "inactive", "idle"])).toEqual(["working", "interrupted"]);
   }
+});
+
+it.each<[string, Step[], string[]]>([
+  ["complete", ["active", "Stop", "inactive"], ["working", "done"]],
+  ["stopped by its budget after the turn", ["Stop", "goal between", "inactive"], ["working", "done"]],
+  ["cut by Esc", ["active", "Interrupt", "inactive"], ["working", "interrupted"]],
+  ["failed", ["working", "done", "inactive", "failed"], ["working", "failed"]],
+])("keeps a goal working behind a side chat until it is %s", (_, ending, states) => {
+  const behind: Step[] = ["working", "prompt", "goal", "idle", "Stop", "goal between", "goal", "next sampling"];
+  expect(shown(behind)).toEqual(["working"]);
+  // A side chat opened between two of its turns.
+  expect(shown(["working", "prompt", "goal", "Stop", "goal between", "idle", "working", "done"])).toEqual(["working"]);
+  expect(shown([...behind, ...ending])).toEqual(states);
+});
+
+it("is ready for its user when a chat with a goal opens at rest", () => {
+  expect(shown(["goal between", "idle"])).toEqual(["ready"]);
 });
 
 it("forgets what the server said once it no longer knows", () => {

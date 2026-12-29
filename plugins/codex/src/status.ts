@@ -169,13 +169,16 @@ export const attributeCodexEvent = (payload: unknown): EventAttribution | null =
   return { event, actor, status: actor !== "child" };
 };
 
-/** What the shared server says of one thread. `active` is null once it can
- * no longer tell: the connection is gone or the pane has another thread. */
+/** What the shared server says of one thread, whole in every report.
+ * `active` is null once it can no longer tell: the connection is gone or the
+ * pane has another thread. A goal keeps the thread at work between its turns,
+ * where the server has it idle for a moment. */
 function decodeServiceStatus(payload: unknown): { session: string; active: boolean | null } | null {
   if (!isJsonRecord(payload) || payload.kind !== "service.status" || payload.event !== undefined) return null;
   const session = asNonEmptyString(payload.session);
   const { active } = payload;
-  return session && (active === null || typeof active === "boolean") ? { session, active } : null;
+  return session && (active === null || typeof active === "boolean") 
+    ? { session, active: active === false ? payload.goalActive === true : active } : null;
 }
 
 /** Where codex's hook payloads name who raised them — the fields its hooks
@@ -280,8 +283,9 @@ const readCodexStatus = (
       return { kind: "turn-observed", at };
     case "Stop":
       // Codex asks for mail at every Stop, even between two /goal turns.
-      // While the terminal reports work it alone knows the final boundary.
-      if (state?.program) return null;
+      // While the terminal reports work it alone knows the final boundary,
+      // and behind a side chat the server does.
+      if (state?.program || state?.serverActive) return null;
       if (continuesFromReply(context?.reply)) return { kind: "turn-observed", at };
       return { kind: "turn-end", at };
     case "PostCompact":
@@ -312,11 +316,17 @@ const readCodexStatus = (
 function foldServerStatus(previous: DecoderState | undefined, active: boolean | null, at: number) {
   const state: DecoderState = { ...previous, serverActive: active ?? undefined };
   const left = !active && !state.program && state.questions?.ended === false;
-  // A turn the hooks know ends by Stop, Interrupt or the rollout's failure,
-  // and those tell the three apart.
-  const edge: AgentStatusEvent | null = !left || (state.confirmedTurn && !state.stopped) ? null
-    : { kind: state.stopped || active === false ? "turn-end" : "interrupted", at };
-  return codexQuestionStatus(state, { edge, receivedAt: at });
+  return codexQuestionStatus(state, { edge: left ? endingLeftBehind(state, active, at) : null, receivedAt: at });
+}
+
+function endingLeftBehind(state: DecoderState, active: boolean | null, at: number): AgentStatusEvent | null {
+  if (state.leftOn === "error") return turnFailedEvent(at, "unknown", undefined);
+  // Not every turn that completes runs Stop: a refused prompt does not.
+  if (state.stopped || state.leftOn === "done") return { kind: "turn-end", at };
+  // Otherwise Interrupt or the rollout's failure is still to come, and those
+  // tell the two apart.
+  if (state.confirmedTurn) return null;
+  return { kind: active === false ? "turn-end" : "interrupted", at };
 }
 
 export const normalizeCodexStatus: StatusNormalizer = (payload, at, context) => {
@@ -339,7 +349,7 @@ export const normalizeCodexStatus: StatusNormalizer = (payload, at, context) => 
     (!id || !state?.confirmedTurn || id !== current || context?.conversation === null)) return unmatchedFailure(state);
   if ((type === "turn_aborted" || hook?.hook_event_name === "Interrupt" || hook?.hook_event_name === "Stop") &&
     id && current && id !== current) return null;
-  const stopped = !!state?.program && hook?.hook_event_name === "Stop" && !continuesFromReply(context?.reply);
+  const stopped = !!(state?.program || state?.serverActive) && hook?.hook_event_name === "Stop" && !continuesFromReply(context?.reply);
   const reduction = codexQuestionStatus(stopped ? { ...state, stopped } : state, {
     record,
     hook,
@@ -358,8 +368,8 @@ export const normalizeCodexStatus: StatusNormalizer = (payload, at, context) => 
  * ids and can clear themselves while the chat is still running.
  *
  * The displayed chat can be a side chat (`/side`), and the record does not say
- * so. While the server has the main turn running, an ending here is not that
- * turn's: the terminal only stops speaking for it. */
+ * so. While the server has the main chat at work, an ending here is not its
+ * own: the terminal only stops speaking for it. */
 export const normalizeCodexProgram: NonNullable<AgentStatus["program"]>["normalize"] = (report, at, previous) => {
   if (report.id !== null) return null;
   const state = decoderState(previous);
@@ -372,7 +382,8 @@ export const normalizeCodexProgram: NonNullable<AgentStatus["program"]>["normali
   // runs on beside is said again by the fold.
   const promptGone: AgentStatusEvent = state?.questions?.calls.size
     ? { kind: "resumed", reason: "permission", at } : { kind: "resumed", at };
-  const leaveTurn = () => (program ? fold(program === "blocked" ? promptGone : null) : null);
+  const leaveTurn = (word: "done" | "error" | "side") => program
+    ? fold(program === "blocked" ? promptGone : null, undefined, { ...state, leftOn: state?.leftOn ? "side" : word }) : null;
   switch (report.state) {
     case "working":
       if (program === "working") return null;
@@ -390,18 +401,19 @@ export const normalizeCodexProgram: NonNullable<AgentStatus["program"]>["normali
       return { ...waiting, events: [...opened.events, ...waiting.events] };
     }
     case "done":
-      return state?.serverActive ? leaveTurn() : fold({ kind: "turn-end", at });
+      return state?.serverActive ? leaveTurn("done") : fold({ kind: "turn-end", at });
     case "error":
-      if (state?.serverActive) return leaveTurn();
+      if (state?.serverActive) return leaveTurn("error");
       return fold(turnFailedEvent(at, "unknown", undefined));
     case "idle":
-      if (state?.serverActive) return leaveTurn();
+      // A chat resumed with a goal can be at rest: no turn was seen to run.
+      if (state?.serverActive && running) return leaveTurn("side");
       // Esc returns directly to idle, and so does opening an empty side chat.
       // Without a server, a turn the hooks know waits for them to say which.
       // Acknowledging a result also emits idle, but must leave the result and
       // its notification intact.
       if (program && state?.stopped) return fold({ kind: "turn-end", at });
-      if (program && namesRunningTurn(state?.asyncQuestions) && state?.serverActive === undefined) return leaveTurn();
+      if (program && namesRunningTurn(state?.asyncQuestions) && state?.serverActive === undefined) return leaveTurn("side");
       if (program) return fold({ kind: "interrupted", at });
       return state?.questions ? null : { kind: "ready", at };
     case "clear":
