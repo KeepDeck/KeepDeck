@@ -173,6 +173,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
   const formKey = JSON.stringify([facts.place, snapshot?.scope, snapshot?.version, version]);
   const checkoutKey = JSON.stringify([facts.place, snapshot?.scope]);
   function keyFor(type?: FormTarget["type"]) {
+    if (type === "stash") return JSON.stringify([checkoutKey, snapshot?.head]);
     return type === "pull" || type === "fetch" || type === "publish" ? checkoutKey : formKey;
   }
   const activeKey = keyFor(request?.target.type);

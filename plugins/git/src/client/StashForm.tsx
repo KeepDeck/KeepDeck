@@ -26,13 +26,25 @@ function matches(action: GitStashAction, plan: GitStashPlan) {
   return plan.operation === (action.pop && !plan.retains ? "popStash" : "applyStash");
 }
 
-export function StashForm({ git, snapshot, busy, leaving, close, start }: {
+type StashProps = {
   git: Pick<GitOperations, "stashes" | "planStash">;
   snapshot: GitSnapshot;
   busy: boolean;
   leaving: boolean;
   close(): void;
   start(plan: GitStashPlan, event: MouseEvent): void;
+};
+
+export function StashForm(props: StashProps) {
+  // Only free text follows a refresh. Indices, entry keys and approval
+  // tokens all belong to the snapshot in which they were selected.
+  const [message, setMessage] = useState("");
+  return <StashContents key={props.snapshot.version} {...props} message={message} setMessage={setMessage} />;
+}
+
+function StashContents({ git, snapshot, busy, leaving, close, start, message, setMessage }: StashProps & {
+  message: string;
+  setMessage(value: string): void;
 }) {
   const { scope, version, changes } = snapshot;
   const [stack, setStack] = useState<GitResult<GitStashEntry[]>>();
@@ -41,7 +53,7 @@ export function StashForm({ git, snapshot, busy, leaving, close, start }: {
   useLayoutEffect(() => { cancel.current?.focus({ preventScroll: true }); }, []);
   const [entry, select] = useState<GitStashEntry>();
   const [indices, choose] = useState(() => new Set<number>());
-  const [message, setMessage] = useState("");
+  const restoreIndex = useRef(true);
   const [limit, setLimit] = useState(50);
   const [request, review] = useState<GitStashAction>();
   const [result, setResult] = useState<GitResult<GitStashPlan>>();
@@ -108,6 +120,7 @@ export function StashForm({ git, snapshot, busy, leaving, close, start }: {
         : !stack.value.length ? <p>No saved stashes.</p>
         : stack.value.map(item => <button key={item.key.position} type="button" className="kdg-stash-entry"
             disabled={disabled} onClick={() => {
+              restoreIndex.current = true;
               select(item);
               review({ kind: "apply", key: item.key, index: true, pop: false });
             }}>
@@ -128,10 +141,12 @@ export function StashForm({ git, snapshot, busy, leaving, close, start }: {
           value={request.kind === "drop" ? "drop" : restore?.pop ? "pop" : "apply"}
           options={[{ value: "apply", label: "Apply" }, { value: "pop", label: "Pop" }, { value: "drop", label: "Drop" }]}
           onChange={value => review(value === "drop" ? { kind: "drop", key: entry.key }
-            : { kind: "apply", key: entry.key, pop: value === "pop", index: restore?.index ?? true })} />
+            : { kind: "apply", key: entry.key, pop: value === "pop", index: restoreIndex.current })} />
         {restore && <label>
-          <input type="checkbox" checked={restore.index} disabled={disabled} onChange={event =>
-            review({ ...restore, index: event.currentTarget.checked })} />
+          <input type="checkbox" checked={restore.index} disabled={disabled} onChange={event => {
+            restoreIndex.current = event.currentTarget.checked;
+            review({ ...restore, index: restoreIndex.current });
+          }} />
           Restore staged changes to the index
         </label>}
       </>}

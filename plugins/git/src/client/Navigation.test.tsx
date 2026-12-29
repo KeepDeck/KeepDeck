@@ -573,6 +573,8 @@ it("keeps an untracked stash selection tied to its snapshot when rows move", asy
   vi.mocked(git.snapshot).mockResolvedValueOnce({ ok: true, value: files("after", ["new", "keep", "selected"]) });
   await act(async () => { window.dispatchEvent(new Event("focus")); });
   expect(confirm()).toBeNull();
+  expect(host.querySelector<HTMLInputElement>(".kdg-stash input")?.value).toBe("draft");
+  expect(host.querySelector(".kdg-stash input:checked")).toBeNull();
   expect(git.planStash).toHaveBeenCalledOnce();
   expect(startPlan).not.toHaveBeenCalled();
 });
@@ -582,6 +584,10 @@ it("withdraws stash approval on a conflicting pop and shows a retained staged ve
   const key = { position: 0, oid: "a".repeat(40), stamp: new Array<number>(32).fill(0) };
   vi.mocked(git.stashes).mockResolvedValue({ ok: true, value: [{ key, message: "partial", timestamp: 0 }] });
   vi.mocked(git.planStash).mockImplementation(async (scope, version, action) => {
+    if (action.kind === "drop") return { ok: true, value: {
+      kind: "stash", scope, version, token: "drop", oid: key.oid, operation: "dropStash",
+      retains: false, files: [], conflicts: [],
+    } };
     if (action.kind !== "apply") throw Error("expected apply or pop");
     const stage = (oid: string) => ({ mode: 33188, oid: oid.repeat(40) });
     return { ok: true, value: {
@@ -601,6 +607,12 @@ it("withdraws stash approval on a conflicting pop and shows a retained staged ve
   expect(startPlan).not.toHaveBeenCalled();
   await act(async () => present(host.querySelector<HTMLInputElement>(".kdg-stash input"), "index").click());
   expect(git.planStash).toHaveBeenLastCalledWith("scope", "status", { kind: "apply", key, pop: true, index: false });
+  await act(async () => fetchButton("Drop").click());
+  expect(confirm()?.dataset.gitPlan).toBe("drop");
+  await act(async () => fetchButton("Apply").click());
+  expect(git.planStash).toHaveBeenLastCalledWith("scope", "status", { kind: "apply", key, pop: false, index: false });
+  await act(async () => fetchButton("Pop").click());
+  expect(host.querySelector<HTMLInputElement>(".kdg-stash input")?.checked).toBe(false);
   await act(async () => fetchButton("Apply and keep stash").click());
   expect(startPlan).toHaveBeenCalledExactlyOnceWith("scope", "working", expect.any(MouseEvent));
   expect(host.textContent).toContain("Stash applied and kept");
