@@ -1,3 +1,5 @@
+mod stash;
+pub use stash::*;
 mod tag;
 pub use tag::*;
 mod branch;
@@ -122,6 +124,15 @@ pub enum GitHead {
 pub enum GitName {
     Text(String),
     Raw { bytes: Vec<u8> },
+}
+
+impl GitName {
+    pub(crate) fn bytes(&self) -> &[u8] {
+        match self {
+            Self::Text(text) => text.as_bytes(),
+            Self::Raw { bytes } => bytes,
+        }
+    }
 }
 
 impl From<Vec<u8>> for GitName {

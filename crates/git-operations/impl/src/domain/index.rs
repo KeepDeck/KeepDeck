@@ -43,10 +43,6 @@ pub(crate) fn paths(
     request: &GitIndexRequest,
 ) -> Result<Vec<Vec<u8>>, GitFailure> {
     let view = request.action.view();
-    let bytes = |name: &GitName| match name {
-        GitName::Text(text) => text.as_bytes().to_vec(),
-        GitName::Raw { bytes } => bytes.clone(),
-    };
     let mut paths = BTreeSet::new();
     let mut selected = BTreeSet::new();
     for &index in request.selection.indices() {
@@ -70,9 +66,9 @@ pub(crate) fn paths(
             else {
                 return Err(GitFailure::Stale);
             };
-            paths.insert(bytes(&movement.from));
+            paths.insert(movement.from.bytes().to_vec());
         }
-        paths.insert(bytes(&row.path));
+        paths.insert(row.path.bytes().to_vec());
     }
     Ok(paths.into_iter().collect())
 }

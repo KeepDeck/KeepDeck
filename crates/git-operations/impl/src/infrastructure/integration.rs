@@ -48,12 +48,14 @@ pub(super) fn preview(
     request: Preview,
     cancelled: &AtomicBool,
     journal: &super::journal::Journal,
+    local: Option<&super::comparison::Local>,
 ) -> Reply {
     let request = match request {
         Preview::Contact(r) => return super::contact::preview(pin, scope, r, journal, cancelled),
         Preview::Commit(r) => return super::commit::preview(pin, scope, r, cancelled),
         Preview::Worktree(r) => return super::worktree::preview(pin, scope, r, cancelled),
         Preview::Remote(r) => return super::remote::preview(pin, scope, r, cancelled),
+        Preview::Stash(r) => return super::stash::preview(pin, scope, r, cancelled, local),
         Preview::Tag(r) => return super::tag::preview(pin, scope, r, cancelled),
         Preview::Branch(r) => return super::branch::preview(pin, scope, r, cancelled),
         Preview::Integration(r) => r,

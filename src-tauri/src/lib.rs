@@ -511,6 +511,8 @@ fn compose<R: tauri::Runtime>(
             git_operations::git_operations_plan_integration,
             git_operations::git_operations_worktrees,
             git_operations::git_operations_plan_worktree,
+            git_operations::git_operations_stashes,
+            git_operations::git_operations_plan_stash,
             git_operations::git_operations_tag,
             git_operations::git_operations_plan_tag,
             git_operations::git_operations_reflog,

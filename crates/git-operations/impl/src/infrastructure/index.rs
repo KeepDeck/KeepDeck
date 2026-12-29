@@ -116,7 +116,7 @@ fn outcome(
     }
 }
 
-fn failure(error: Error) -> GitFailure {
+pub(super) fn failure(error: Error) -> GitFailure {
     match error {
         Error::Busy => GitFailure::Busy,
         Error::Changed | Error::Invalid => GitFailure::Stale,

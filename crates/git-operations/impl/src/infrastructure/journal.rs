@@ -261,6 +261,20 @@ impl Journal {
         )
     }
 
+    pub(super) fn begin_stash(
+        &self,
+        checkout: &Checkout,
+        id: String,
+        plan: &crate::domain::wire::GitStashPlan,
+    ) -> io::Result<Pending<'_>> {
+        let evidence = index::evidence(checkout).map_err(|_| invalid())?;
+        let operation = Operation::Stash {
+            stash: plan.operation,
+            oid: plan.oid.clone(),
+        };
+        self.start(checkout, evidence, id, operation)
+    }
+
     pub(super) fn begin_tag(
         &self,
         checkout: &Checkout,

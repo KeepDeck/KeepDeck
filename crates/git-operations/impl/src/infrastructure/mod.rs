@@ -18,6 +18,7 @@ pub mod review;
 pub mod review_access;
 mod revision;
 mod snapshot;
+mod stash;
 mod tag;
 mod tree;
 mod worktree;
@@ -590,6 +591,7 @@ impl Effects<Effect, Event> for Handler {
             }
             Effect::StopConflict => self.conflict = None,
             Effect::ReadPlan { ask, key, request } => {
+                let local = self.local.clone();
                 let journal = self.journal.clone();
                 self.plan = None;
                 if let Some(pin) = self.checkout_pin(&key) {
@@ -599,7 +601,14 @@ impl Effects<Effect, Event> for Handler {
                 self.plan =
                     Some(
                         self.read_selected(events, ask, key, move |pin, scope, cancelled| {
-                            integration::preview(pin, scope, request, cancelled, &journal)
+                            integration::preview(
+                                pin,
+                                scope,
+                                request,
+                                cancelled,
+                                &journal,
+                                local.as_deref(),
+                            )
                         }),
                     );
             }
@@ -686,6 +695,7 @@ impl Effects<Effect, Event> for Handler {
                         ask,
                         key,
                         move |pin, scope, cancelled| match catalog {
+                            Catalog::Stashes { version } => stash::read(pin, &version, cancelled),
                             Catalog::Tag { version, name } => {
                                 tag::read(pin, &version, &name, cancelled)
                             }

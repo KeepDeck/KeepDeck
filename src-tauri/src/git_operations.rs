@@ -4,6 +4,7 @@
 use crate::window_frame::MAIN;
 use keepdeck_fsm_runtime::At;
 use keepdeck_git_operations::domain::wire::{
+    GitStashEntry, GitStashPlan, GitStashRequest,
     GitTag, GitTagPlan, GitTagRequest,
     GitBranchPlan, GitBranchRequest, GitRemote, GitRemotePlan, GitRemoteRequest,
     GitCommitPlan, GitCommitPlanRequest,
@@ -311,6 +312,30 @@ pub async fn git_operations_plan_worktree<R: Runtime>(
 ) -> Result<std::sync::Arc<GitWorktreePlan>, GitFailure> {
     main_page(&webview)?;
     git.plan_worktree(owner, scope, request).await
+}
+
+#[tauri::command]
+pub async fn git_operations_stashes<R: Runtime>(
+    webview: Webview<R>,
+    git: tauri::State<'_, GitOperations>,
+    owner: String,
+    scope: String,
+    version: String,
+) -> Result<Vec<GitStashEntry>, GitFailure> {
+    main_page(&webview)?;
+    git.stashes(owner, scope, version).await
+}
+
+#[tauri::command]
+pub async fn git_operations_plan_stash<R: Runtime>(
+    webview: Webview<R>,
+    git: tauri::State<'_, GitOperations>,
+    owner: String,
+    scope: String,
+    request: GitStashRequest,
+) -> Result<std::sync::Arc<GitStashPlan>, GitFailure> {
+    main_page(&webview)?;
+    git.plan_stash(owner, scope, request).await
 }
 
 #[tauri::command]
@@ -777,6 +802,21 @@ mod tests {
                 assert_eq!(call("git_operations_commit", commit), Err(json!("stale")));
                 let fresh = call("git_operations_snapshot", check.clone()).unwrap();
                 assert_eq!(written["oid"], fresh["head"]["oid"]);
+                assert_eq!(
+                    call("git_operations_stashes", json!({
+                        "owner":owner, "scope":opened["scope"], "version":fresh["version"]
+                    })),
+                    Ok(json!([]))
+                );
+                // The old row no longer exists after commit.
+                assert_eq!(
+                    call("git_operations_plan_stash", json!({
+                        "owner":owner, "scope":opened["scope"],
+                        "request":{"version":fresh["version"], "attempt":1,
+                            "action":{"kind":"save","indices":[0],"message":"stale row"}}
+                    })),
+                    Err(json!("stale"))
+                );
                 local["request"]["attempt"] = json!(2);
                 assert_eq!(
                     call("git_operations_compare_local", local),
@@ -870,15 +910,15 @@ mod tests {
                     assert_eq!(call("git_operations_start_plan", start.clone()), Ok(json!("completed")));
                     assert_eq!(call("git_operations_start_plan", start), Err(json!("stale")));
                 };
-                manage(1, json!({"kind":"create", "path":child, "branch":"linked", "newBranch":true, "commit":written["oid"]}));
+                manage(2, json!({"kind":"create", "path":child, "branch":"linked", "newBranch":true, "commit":written["oid"]}));
                 assert_eq!(std::fs::read(child.join("test.txt")).unwrap(), b"first");
                 let linked = || worktrees()[1].clone();
                 assert_eq!(linked()["branch"], "linked");
-                manage(2, json!({"kind":"lock", "id":linked()["id"]}));
+                manage(3, json!({"kind":"lock", "id":linked()["id"]}));
                 assert_eq!(linked()["locked"], true);
-                manage(3, json!({"kind":"unlock", "id":linked()["id"]}));
+                manage(4, json!({"kind":"unlock", "id":linked()["id"]}));
                 assert_eq!(linked()["locked"], false);
-                manage(4, json!({"kind":"move", "id":linked()["id"], "path":moved}));
+                manage(5, json!({"kind":"move", "id":linked()["id"], "path":moved}));
                 assert_eq!(linked()["path"], json!(moved));
                 assert!(!child.exists());
                 assert_eq!(std::fs::read(moved.join("test.txt")).unwrap(), b"first");

@@ -144,6 +144,14 @@ pub enum GitIndexRecovery {
         at: u64,
         status: GitIndexStatus,
     },
+    Stash {
+        id: String,
+        #[ts(type = "number")]
+        at: u64,
+        operation: super::GitStashKind,
+        oid: String,
+        status: GitIndexStatus,
+    },
     Tag {
         id: String,
         #[ts(type = "number")]

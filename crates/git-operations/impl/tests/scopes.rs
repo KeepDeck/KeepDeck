@@ -1610,6 +1610,103 @@ async fn local_remote_settings_do_not_require_refs_or_leave_addresses_in_the_jou
 }
 
 #[tokio::test]
+async fn stash_conflict_has_no_grant_and_does_not_replace_the_save_receipt() {
+    use keepdeck_git_operations::domain::wire::{
+        GitConflictOutcome, GitIndexRecovery, GitIndexStatus, GitStartRequest, GitStashAction,
+        GitStashKind, GitStashRequest,
+    };
+    use keepdeck_git_operations::infrastructure::Write;
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    git(dir, &["init", "-q", "-b", "main"]);
+    git(dir, &["config", "user.name", "Test"]);
+    git(dir, &["config", "user.email", "test@example.invalid"]);
+    git(dir, &["commit", "--allow-empty", "-m", "root"]);
+    std::fs::write(dir.join("keep"), "outside").unwrap();
+    let path = dir.join("private-file");
+    std::fs::write(&path, "saved").unwrap();
+    let state = roots(dir);
+    let home = tempfile::tempdir().unwrap();
+    let journal = home.path().join("git-index.json");
+    let ops = GitOperations::start(
+        |_, _, _| unreachable!(),
+        journal.clone(),
+        move |_, _, write, publish| {
+            assert!(matches!(write, Write::Shared(_, _)));
+            publish()
+        },
+        move || state.clone(),
+        |_, _| None,
+    );
+    let owner = ops.bind().unwrap();
+    let scope = ops
+        .discover(owner.clone(), target(), 1)
+        .await
+        .unwrap()
+        .scope;
+    let snapshot = || ops.snapshot(owner.clone(), scope.clone());
+    let plan = |version, action, attempt| {
+        ops.plan_stash(
+            owner.clone(),
+            scope.clone(),
+            GitStashRequest {
+                version,
+                action,
+                attempt,
+            },
+        )
+    };
+    let start = |token| {
+        ops.start_plan(
+            owner.clone(),
+            scope.clone(),
+            GitStartRequest {
+                id: uuid::Uuid::new_v4().to_string(),
+                token,
+            },
+        )
+    };
+    let save = GitStashAction::Save {
+        indices: vec![1],
+        message: "private-message".into(),
+    };
+    let preview = plan(snapshot().await.unwrap().version, save, 1)
+        .await
+        .unwrap();
+    assert!(preview.files[0].untracked);
+    assert!(!format!("{preview:?}").contains("private-"));
+    assert_eq!(
+        start(preview.token.clone()).await,
+        Ok(GitConflictOutcome::Completed)
+    );
+    assert!(!path.exists());
+    assert_eq!(std::fs::read(dir.join("keep")).unwrap(), b"outside");
+    std::fs::write(&path, "new").unwrap();
+    let version = snapshot().await.unwrap().version;
+    let entries = ops
+        .stashes(owner.clone(), scope.clone(), version.clone())
+        .await
+        .unwrap();
+    let pop = GitStashAction::Apply {
+        key: entries[0].key.clone(),
+        index: true,
+        pop: true,
+    };
+    let blocked = plan(version, pop, 2).await.unwrap();
+    assert_eq!(blocked.conflicts, [GitName::Text("private-file".into())]);
+    assert_eq!(start(blocked.token.clone()).await, Err(GitFailure::Stale));
+    assert_eq!(std::fs::read(&path).unwrap(), b"new");
+    assert!(!std::fs::read_to_string(journal)
+        .unwrap()
+        .contains("private-"));
+    let reopened = ops.discover(owner, target(), 2).await.unwrap();
+    assert!(matches!(reopened.recovery, Some(GitIndexRecovery::Stash {
+        operation: GitStashKind::SaveStash,
+        status: GitIndexStatus::Applied, oid, ..
+    }) if oid == preview.oid));
+}
+
+#[tokio::test]
 async fn annotated_tag_details_and_removal_use_the_tag_object_not_the_peeled_commit() {
     use keepdeck_git_operations::domain::wire::{
         GitConflictOutcome, GitIndexRecovery, GitIndexStatus, GitTagAction, GitTagRequest, GitStartRequest,

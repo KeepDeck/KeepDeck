@@ -181,6 +181,7 @@ fn recorded(
             Approval::Remote(plan) => {
                 journal.begin_remote(checkout, id.clone(), plan.action.operation())
             }
+            Approval::Stash(plan) => journal.begin_stash(checkout, id.clone(), plan),
             Approval::Tag(plan) => journal.begin_tag(checkout, id.clone(), plan.deleting),
             Approval::Branch(plan) => journal.begin_branch(checkout, id.clone(), plan),
         },
@@ -205,6 +206,10 @@ fn recorded(
             .publish(checkout)
             .map(to_outcome)
             .map_err(super::contact::failure),
+        OperationWrite::Start {
+            plan: Approval::Stash(plan),
+            ..
+        } => super::stash::run(checkout, &plan).map(to_outcome),
         OperationWrite::Start {
             plan: Approval::Tag(plan),
             ..

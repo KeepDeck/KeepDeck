@@ -7,7 +7,7 @@ use super::wire::{
     GitContact, GitContactPurpose, GitContactRequest, GitFetchPlan, GitPushMode, GitPushPlan,
 };
 use super::wire::{GitRemotePlan, GitRemoteRequest, GitWorktreePlan, GitWorktreeRequest};
-use super::wire::{GitTagPlan, GitTagRequest};
+use super::wire::{GitStashPlan, GitStashRequest, GitTagPlan, GitTagRequest};
 use super::{Effect, Observed, Reply, Selection};
 use std::sync::Arc;
 
@@ -15,6 +15,7 @@ use std::sync::Arc;
 pub(crate) enum Preview {
     Integration(GitPlanRequest),
     Branch(GitBranchRequest),
+    Stash(GitStashRequest),
     Tag(GitTagRequest),
     Remote(GitRemoteRequest),
     Worktree(GitWorktreeRequest),
@@ -28,6 +29,7 @@ pub(crate) enum Approval {
     Push(Arc<GitPushPlan>),
     Integration(Arc<GitIntegrationPlan>),
     Branch(Arc<GitBranchPlan>),
+    Stash(Arc<GitStashPlan>),
     Tag(Arc<GitTagPlan>),
     Remote(Arc<GitRemotePlan>),
     Worktree(Arc<GitWorktreePlan>),
@@ -36,6 +38,7 @@ pub(crate) enum Approval {
 impl Approval {
     fn matches(&self, token: &str, selection: &super::comparison::Comparison) -> bool {
         let (expected, version) = match self {
+            Self::Stash(plan) => (&plan.token, &plan.version),
             Self::Tag(plan) => (&plan.token, &plan.version),
             Self::Push(plan) => (&plan.token, &plan.version),
             Self::Fetch(plan) => (&plan.token, &plan.version),
@@ -145,6 +148,7 @@ impl Planner {
             {
                 Some(Grant::Diverged(p.clone()))
             }
+            Ok(Observed::Approved(Approval::Stash(p))) if !p.conflicts.is_empty() => None,
             Ok(Observed::Approved(plan)) => Some(Grant::Operation(plan.clone())),
             _ => None,
         };
@@ -160,6 +164,7 @@ impl Selection {
             Preview::Commit(r) => (r.attempt, &r.version),
             Preview::Worktree(r) => (r.attempt, &r.version),
             Preview::Remote(r) => (r.attempt, &r.version),
+            Preview::Stash(r) => (r.attempt, &r.version),
             Preview::Tag(r) => (r.attempt, &r.version),
             Preview::Branch(r) => (r.attempt, &r.version),
         };

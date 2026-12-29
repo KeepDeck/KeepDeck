@@ -46,6 +46,10 @@ pub(crate) enum Operation {
         destination: String,
         after: Digest,
     },
+    Stash {
+        stash: super::wire::GitStashKind,
+        oid: String,
+    },
     Tag {
         delete_tag: bool,
     },
@@ -78,6 +82,7 @@ impl Operation {
             (
                 Self::Push { .. }
                 | Self::Fetch { .. }
+                | Self::Stash { .. }
                 | Self::Tag { .. }
                 | Self::Remote { .. }
                 | Self::Integration { .. }
@@ -139,6 +144,9 @@ impl Operation {
             } => [fetch, destination]
                 .iter()
                 .all(|hash| hash.len() == 64 && hash.bytes().all(|c| c.is_ascii_hexdigit())),
+            Self::Stash { oid, .. } => {
+                matches!(oid.len(), 40 | 64) && oid.bytes().all(|b| b.is_ascii_hexdigit())
+            }
             Self::Tag { .. } | Self::Remote { .. } | Self::Conflict { .. } => true,
             Self::Index { count, .. } => *count > 0,
             Self::Commit { oid, tree, .. }
@@ -241,6 +249,7 @@ impl Record {
                     self.operation,
                     Operation::Branch { .. }
                         | Operation::Remote { .. }
+                        | Operation::Stash { .. }
                         | Operation::Tag { .. }
                         | Operation::Push { .. }
                 ) =>
@@ -276,6 +285,13 @@ impl Record {
             Operation::Fetch { .. } => GitIndexRecovery::Fetch {
                 id: self.id,
                 at: self.at,
+                status,
+            },
+            Operation::Stash { stash, oid } => GitIndexRecovery::Stash {
+                id: self.id,
+                at: self.at,
+                operation: stash,
+                oid,
                 status,
             },
             Operation::Tag { delete_tag } => GitIndexRecovery::Tag {
