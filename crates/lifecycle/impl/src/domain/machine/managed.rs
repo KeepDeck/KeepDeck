@@ -159,7 +159,7 @@ pub(super) fn capture(state: &mut State, ask: AskId, request: Box<Request>, fx: 
         .ticket
         .branch
         .as_ref()
-        .is_some_and(|name| held.branches.contains(name))
+        .is_some_and(|name| held.holds_branch(name))
     {
         return fx.answer(ask, Answer::refused(Refusal::LocationHeld));
     }

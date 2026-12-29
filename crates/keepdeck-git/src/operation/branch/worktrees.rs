@@ -169,7 +169,7 @@ pub(crate) fn check(checkout: &Checkout, names: &[&str]) -> Result<Vec<u8>, Erro
                 return Err(Changed);
             }
             selected = true;
-        } else if branch.is_some_and(|b| names.iter().any(|n| n.as_bytes() == b)) {
+        } else if branch.is_some_and(|b| names.iter().any(|n| super::conflicts(b, n.as_bytes()))) {
             return Err(if gone {
                 Busy
             } else {

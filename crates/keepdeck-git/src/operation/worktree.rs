@@ -338,7 +338,9 @@ fn creation(checkout: &Checkout, commit: &str, branch: Option<(&str, bool)>) -> 
         {
             return Err(Changed);
         }
-        if repo::current_branch_bytes(root)?.as_deref() == Some(name.as_bytes()) {
+        if repo::current_branch_bytes(root)?
+            .is_some_and(|current| branch::conflicts(&current, name.as_bytes()))
+        {
             return Err(Occupied);
         }
         worktrees::check(checkout, &[&full])?;

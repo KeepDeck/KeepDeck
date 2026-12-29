@@ -271,6 +271,34 @@ fn invalid_names_hidden_objects_moved_refs_and_replaced_checkouts_are_rejected()
 }
 
 #[test]
+fn an_unborn_branch_in_another_checkout_holds_both_sides_of_a_ref_prefix() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let tip = init(root);
+    git(root, &["branch", "topic"], b"");
+    let other = tempfile::tempdir().unwrap();
+    let linked = other.path().canonicalize().unwrap().join("linked");
+    git(
+        root,
+        &["worktree", "add", "--detach", linked.to_str().unwrap()],
+        b"",
+    );
+    git(&linked, &["switch", "--orphan", "release/v1"], b"");
+    let checkout = Checkout::open(root).unwrap();
+    let v = version(&checkout);
+    for name in ["release", "release/v1/fix"] {
+        let rename = Action::Rename { name: name.into() };
+        for action in [create(name), rename] {
+            assert_eq!(
+                preview(&checkout, &v, &action, &tip, Some(TOPIC)),
+                Err(Error::Occupied(linked.clone()))
+            );
+        }
+    }
+    preview(&checkout, &v, &create("release/v10"), &tip, Some(TOPIC)).unwrap();
+}
+
+#[test]
 fn a_linked_checkout_holds_its_branch_even_after_preview() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();

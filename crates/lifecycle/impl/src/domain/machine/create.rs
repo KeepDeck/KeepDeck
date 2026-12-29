@@ -487,7 +487,7 @@ fn place(state: &mut State, id: OpId) -> Option<Refusal> {
         }
         Site::New { place: None, .. } => {
             let Some(base) = &ws.base else { return Some(Refusal::LocationHeld) };
-            let n = places::first_free(&held, base, &ws.name, create.from);
+            let Some(n) = places::first_free(&held, base, &ws.name, create.from) else { return Some(Refusal::LocationHeld) };
             (places::path(base, &ws.name, n), places::branch(&ws.name, n))
         }
         Site::Root | Site::Existing { .. } => return None,

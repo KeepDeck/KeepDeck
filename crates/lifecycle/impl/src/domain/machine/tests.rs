@@ -9543,9 +9543,12 @@ fn root_write_reserves_branch_names_until_release_without_rebinding_a_team() {
     };
     let denied = Answer::refused(Refusal::LocationHeld);
     assert_eq!(begin(&mut sim, None, &["kd/app/1", "other"], false), denied);
+    assert_eq!(begin(&mut sim, None, &["kd/app"], false), denied);
+    assert_eq!(begin(&mut sim, None, &["kd/app/1/sub"], false), denied);
     assert_eq!(begin(&mut sim, Some(team("1")), &[], true), denied);
     let Answer::Leased { permit } = begin(&mut sim, None, &["old", "new"], false) else { panic!("free names") };
     assert_eq!(begin(&mut sim, None, &["new"], true), denied);
+    assert_eq!(begin(&mut sim, None, &["NEW/detail"], false), denied);
     assert!(super::create::held(&sim.state, &ws()).branches.contains("old"));
     assert!(!super::create::held(&sim.state, &elsewhere()).branches.contains("old"));
     sim.send(Event::WriteEnded { permit });
