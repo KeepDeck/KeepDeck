@@ -969,6 +969,48 @@ async fn open_history(dir: &Path) -> (GitOperations, String, GitGraphPage) {
 }
 
 #[tokio::test]
+async fn a_working_deletion_expires_when_the_file_returns_without_a_graph_change() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    git(dir, &["init", "-q", "-b", "main"]);
+    let path = dir.join("gone");
+    std::fs::write(&path, "original").unwrap();
+    git(dir, &["add", "gone"]);
+    git(dir, &["commit", "-qm", "root"]);
+    std::fs::remove_file(&path).unwrap();
+    let (ops, owner, graph) = open_history(dir).await;
+    let snapshot = ops.snapshot(owner.clone(), graph.scope.clone()).await.unwrap();
+    let page = ops
+        .range(
+            owner.clone(),
+            graph.scope.clone(),
+            request(&graph.version, 1, None),
+            GitRangeChoice::Working {
+                left: graph.rows[0].oid.clone(),
+                version: snapshot.version,
+                untracked: false,
+            },
+        )
+        .await
+        .unwrap();
+    let compare = |attempt| {
+        ops.compare_commit(
+            owner.clone(),
+            graph.scope.clone(),
+            GitCommitRequest {
+                version: graph.version.clone(),
+                selection: page.selection.clone(),
+                index: 0,
+                attempt,
+            },
+        )
+    };
+    assert!(compare(1).await.unwrap().after.is_none());
+    std::fs::write(&path, "original").unwrap();
+    assert_eq!(compare(2).await, Err(GitFailure::Stale));
+}
+
+#[tokio::test]
 async fn range_export_rechecks_working_tree_and_rejects_replaced_selections() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();

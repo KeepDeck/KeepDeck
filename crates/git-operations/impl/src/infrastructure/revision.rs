@@ -206,10 +206,16 @@ impl Table {
                         .entries()
                         .get(r.index as usize)
                         .ok_or(GitFailure::Stale)?;
+                    let before = change.before.as_ref().map(side).map(load).transpose()?;
+                    if change.after.is_none() {
+                        data.prepared
+                            .verify_deletion(checkout, cancelled)
+                            .map_err(failure)?;
+                    }
                     Ok(Observed::Comparison(Box::new(GitComparison::new(
                         scope,
                         r.version,
-                        change.before.as_ref().map(side).map(load).transpose()?,
+                        before,
                         change
                             .after
                             .as_ref()

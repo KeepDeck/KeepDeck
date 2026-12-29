@@ -265,6 +265,16 @@ impl Prepared {
         &self.entries
     }
 
+    /// A deleted path has no after blob to read. Its absence still belongs
+    /// to the exact working tree that supplied the comparison.
+    pub fn verify_deletion(&self, checkout: &Checkout, cancel: &AtomicBool) -> Result<(), Error> {
+        if let Some(wip) = &self.working {
+            let snapshot = current(checkout, &self.graph, cancel)?;
+            wip.with_tree(checkout, &snapshot, Some(&self.target), cancel, |_, _| Ok(()))?;
+        }
+        Ok(())
+    }
+
     pub fn after(
         &self,
         checkout: &Checkout,
