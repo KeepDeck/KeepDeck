@@ -68,7 +68,9 @@ async fn review_access_expires_with_the_original_worktree_and_activation() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
     git(dir, &["init", "-q"]);
-    let mut state = roots(dir);
+    let alias = dir.join("alias");
+    std::os::unix::fs::symlink(dir, &alias).unwrap();
+    let mut state = roots(&alias);
     let mut selected = target();
     let team = TeamId("team-a".into());
     selected.team = Some(GitTeam { id: team.clone(), assigned_at: 4 });
@@ -87,7 +89,12 @@ async fn review_access_expires_with_the_original_worktree_and_activation() {
     assert!(service.review_access("foreign".into(), key.clone()).await.is_err());
     let permit = service.review_access(owner.clone(), key).await.unwrap();
     assert!(permit.hold(&state.live).is_some());
-    assert!(permit.checkout().is_some());
+    let borrowed = permit.checkout().unwrap();
+    std::fs::remove_file(&alias).unwrap();
+    std::os::unix::fs::symlink(dir.join(".git"), &alias).unwrap();
+    assert!(borrowed.verify().is_err());
+    std::fs::remove_file(&alias).unwrap();
+    std::os::unix::fs::symlink(dir, &alias).unwrap();
     let mut moved = state.live.clone();
     let row = Arc::make_mut(Arc::make_mut(&mut moved.0).get_mut(&selected.workspace).unwrap());
     row.teams.get_mut(&team).unwrap().generation += 1;

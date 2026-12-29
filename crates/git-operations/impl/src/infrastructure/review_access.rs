@@ -44,6 +44,7 @@ pub struct ReviewAccess {
     owner: String,
     key: String,
     target: GitTarget,
+    requested: String,
     generation: u64,
 }
 
@@ -70,7 +71,8 @@ impl ReviewAccess {
             version: 0,
             live: live.clone(),
         };
-        if roots.resolve(&self.target)?.generation != self.generation {
+        let live = roots.resolve(&self.target)?;
+        if live.generation != self.generation || live.cwd != self.requested {
             return None;
         }
         Some(Held {
@@ -84,7 +86,11 @@ impl ReviewAccess {
         let pin = self.current()?.selected.as_ref()?.1.upgrade()?;
         let original = pin.checkout.get()?;
         original.verify().ok()?;
-        let checkout = Checkout::open(original.selected()).ok()?;
+        // Keep checking the user's path even after the initial pin check.
+        let checkout = Checkout::open(self.requested.as_ref()).ok()?;
+        if checkout.selected() != original.selected() {
+            return None;
+        }
         original.verify().ok()?;
         drop(self.current()?);
         Some(checkout)
@@ -108,7 +114,9 @@ impl GitOperations {
         let Observed::Review(target, generation) = reply else {
             return Err(GitFailure::Unavailable);
         };
+        let roots = (self.latest)();
         let access = ReviewAccess {
+            requested: roots.resolve(&target).ok_or(GitFailure::Revoked)?.cwd.clone(),
             registry: self.reviews.clone(),
             owner,
             key,
@@ -116,7 +124,7 @@ impl GitOperations {
             generation,
         };
         access
-            .hold(&(self.latest)().live)
+            .hold(&roots.live)
             .ok_or(GitFailure::Revoked)?;
         Ok(access)
     }
