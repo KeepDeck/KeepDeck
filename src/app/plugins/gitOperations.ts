@@ -60,7 +60,7 @@ type Selection = {
   waiting?: boolean;
   failure?: GitFailure;
   graphVersion?: string | null;
-  snapshot?: { version: string; count: number };
+  snapshot?: { version: string; count: number; rewrite?: string };
   history?: Attempt;
   search?: Attempt;
   tree?: Attempt;
@@ -318,7 +318,15 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
               selection.conflict = undefined;
               selection.plan = undefined;
             }
-            selection.snapshot = { version: value.version, count: value.changes.length };
+            // Index evidence may change without a new status or graph version.
+            // Retire both a pending request and a previously issued token.
+            const operation = value.repository?.operation;
+            const stop = operation?.kind === "rewrite" ? operation.status : undefined;
+            const rewrite = stop?.kind === "paused"
+              ? JSON.stringify([stop.id, stop.branch, stop.target, stop.group, stop.oid, stop.conflict, stop.canAbort, stop.canContinue])
+              : stop?.kind;
+            if (rewrite !== selection.snapshot?.rewrite) selection.plan = undefined;
+            selection.snapshot = { version: value.version, count: value.changes.length, rewrite };
             const version = value.repository?.graphVersion ?? null;
             if (version !== selection.graphVersion) {
               selection.plan = undefined;

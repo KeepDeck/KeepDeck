@@ -471,6 +471,31 @@ describe("Git activation and scope", () => {
     expect(ipc.startPlan).toHaveBeenCalledExactlyOnceWith("owner", "first", { id: expect.any(String), token: "continue" });
   });
 
+  it.each([true, false])("retires a rewrite token when the pause changes at the same version (abort %s)", async abort => {
+    const { ipc, service } = fixture();
+    const current = checkout("first");
+    const repository = current.repository;
+    if (!repository) throw new Error("Missing test repository");
+    const paused = { kind: "paused", id: "paused", branch: "main", target: "base", group: 1, total: 2,
+      oid: "original", message: "Edit", conflict: false, canAbort: true, canContinue: true } as const;
+    const refresh = async (changed: boolean) => {
+      const status = !changed ? paused : abort ? { ...paused, canAbort: false } : { kind: "unknown" as const };
+      ipc.snapshot.mockResolvedValue({ ...current, head: { kind: "detached", oid: "base" },
+        repository: { ...repository, operation: { kind: "rewrite", status } } });
+      await service.snapshot("first");
+    };
+    await service.discover(workspace);
+    await refresh(false);
+    ipc.planIntegration.mockResolvedValue({ scope: "first", version: "v", kind: "rebase", relation: "current",
+      head: "original", branch: "main", target: "base", reference: null, commits: [], published: false, token: "old",
+      rewrite: { steps: [], groups: [], resume: { id: paused.id, group: 1, stamp: "previous", abort } } });
+    const request = { kind: "resume" as const, id: paused.id, message: null, abort };
+    expect((await service.planIntegration("first", "v", "rebase", "base", null, request)).ok).toBe(true);
+    await refresh(true);
+    expect(await activate("gitPlan", "old", click => service.startPlan("first", "old", click))).toEqual(stale);
+    expect(ipc.startPlan).not.toHaveBeenCalled();
+  });
+
   it("forwards the exact mainline but refuses to start a merge cherry-pick through v2", async () => {
     const { ipc, service } = fixture();
     ipc.snapshot.mockResolvedValue(checkout("first"));
