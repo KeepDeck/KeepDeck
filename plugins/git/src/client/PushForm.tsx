@@ -1,33 +1,29 @@
-import type { GitContactPurpose, GitOperations, GitPushPlan, GitRemote, GitResult, GitSnapshot } from "@keepdeck/plugin-api";
+import type { GitContactPurpose, GitOperations, GitPushPlan, GitSnapshot } from "@keepdeck/plugin-api";
 import { Button, Dropdown } from "@keepdeck/ui-kit";
-import { useLayoutEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { ContactForm } from "./ContactForm";
 import { reasons } from "./GitActivity";
 import { gitName } from "./names";
 import type { PushTarget } from "./objectMenu";
 import { resolveTracking } from "./tracking";
 import type { Session } from "./session";
+import { useSettings } from "./useSettings";
 
 export type PushPurpose = Exclude<GitContactPurpose, string | { reconcilePush: unknown } | { pull: unknown }>;
 
-export function PushForm({ session, git, snapshot, target, busy, leaving, close }: {
+export function PushForm({ session, git, snapshot, target, busy, leaving, revision, close }: {
   session: Session;
   git: GitOperations;
   snapshot: GitSnapshot;
   target: PushTarget;
   busy: boolean;
   leaving: boolean;
+  revision: number;
   close(): void;
 }) {
   const { scope } = snapshot;
-  const [list, setList] = useState<GitResult<GitRemote[]>>();
+  const list = useSettings(leaving ? undefined : { read: session.remotes, scope, revision });
   const [selected, select] = useState<string>();
-  useLayoutEffect(() => {
-    if (leaving) return;
-    let active = true;
-    void session.remotes(scope, () => active).then(result => { if (active) setList(result); });
-    return () => { active = false; };
-  }, [scope, session, leaving]);
   const tracking = target.kind === "deleteBranch" && list?.ok ? resolveTracking(target.tracking, list.value) : undefined;
   const merge = tracking?.merge;
   const purpose = useMemo<PushPurpose | undefined>(() => {

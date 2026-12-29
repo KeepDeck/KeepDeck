@@ -1,13 +1,14 @@
-import type { GitFetchPlan, GitOperations, GitPushPlan, GitRemote, GitResult, GitSnapshot } from "@keepdeck/plugin-api";
+import type { GitFetchPlan, GitOperations, GitPushPlan, GitSnapshot } from "@keepdeck/plugin-api";
 import { Button, Dropdown, noAutoCorrect } from "@keepdeck/ui-kit";
-import { useLayoutEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { ContactForm } from "./ContactForm";
 import { reasons } from "./GitActivity";
 import { gitName } from "./names";
 import { prefix, resolveTracking } from "./tracking";
 import type { Session } from "./session";
+import { useSettings } from "./useSettings";
 
-export function BranchPushForm({ git, snapshot, session, branch, oid, busy, leaving, close, track }: {
+export function BranchPushForm({ git, snapshot, session, branch, oid, busy, leaving, revision, close, track }: {
   git: GitOperations;
   snapshot: GitSnapshot;
   session: Session;
@@ -15,29 +16,25 @@ export function BranchPushForm({ git, snapshot, session, branch, oid, busy, leav
   oid: string;
   busy: boolean;
   leaving: boolean;
+  revision: number;
   close(): void;
   track(reference: string, upstream: string | null): void;
 }) {
   const { scope } = snapshot;
-  const [list, setList] = useState<GitResult<GitRemote[]>>();
+  const list = useSettings(leaving ? undefined : { read: session.remotes, scope, revision });
   const [selected, select] = useState<string>();
   const [name, rename] = useState<string>();
   const [published, setPublished] = useState<GitPushPlan>();
   const [refresh, setRefresh] = useState(false);
   const [writing, setWriting] = useState(false);
   const [failure, setFailure] = useState<string>();
-  useLayoutEffect(() => {
-    if (leaving) return;
-    let active = true;
-    void session.remotes(scope, () => active).then(result => { if (active) setList(result); });
-    return () => { active = false; };
-  }, [scope, session, leaving]);
 
   const choices = list?.ok ? list.value : [];
   const refs = snapshot.repository?.refs ?? [];
   const current = refs.find(r => r.name === "refs/heads/" + branch)?.upstream ?? null;
   const upstream = typeof current === "string" ? resolveTracking(current, choices) : undefined;
-  const remote = choices.find(r => r.name === (published?.name ?? selected ?? upstream?.remote ?? "origin")) ?? choices[0];
+  const remote = choices.find(r => r.name === (published?.name ?? selected ?? upstream?.remote ?? "origin"))
+    ?? (published ? undefined : choices[0]);
   const destination = name ?? (upstream && remote?.name === upstream.remote
     ? upstream.merge.slice("refs/heads/".length) : branch);
   const reference = "refs/heads/" + destination;
@@ -69,7 +66,7 @@ export function BranchPushForm({ git, snapshot, session, branch, oid, busy, leav
     {published && <p>Push completed.</p>}
     {failure ? <p role="alert">{failure}</p> : writing ? <p role="status">{published ? "Updating tracking references…" : "Pushing…"}</p> :
       !list ? <p role="status">Reading remotes…</p> : !list.ok ? <p role="alert">{reasons[list.error]}</p> :
-        <p>Add a remote in the navigation panel first.</p>}
+        <p>{published ? "The original push destination is unavailable." : "Add a remote in the navigation panel first."}</p>}
   </section>;
 
   if (published) {

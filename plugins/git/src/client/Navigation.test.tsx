@@ -864,6 +864,25 @@ it("stops after Fetch if the tracking ref no longer matches the observation", as
   expect(startPlan).toHaveBeenCalledOnce();
 });
 
+it("refreshes the push transport in place before inspecting a changed origin", async () => {
+  const { remotes, planContact, cancelContact, inspectContact } = await client([], [origin]);
+  await act(async () => fetchButton("Push").click());
+  expect(planContact.mock.calls.at(-1)?.[4]).toBe("sshAgent");
+  const address = "https://new.test/project";
+  remotes.mockResolvedValue({ ok: true, value: [{ ...origin, push: address }] });
+  planContact.mockImplementation(async (scope, version, name, direction, access, purpose) => ({
+    ok: true, value: { scope, version, name, direction, access, purpose, token: "changed", address },
+  }));
+  const refresh = present(host.querySelector<HTMLButtonElement>('[title="Refresh Git"]'), "refresh");
+  await act(async () => refresh.click());
+  expect(cancelContact).toHaveBeenCalledWith("scope", "check-1");
+  expect(planContact).toHaveBeenLastCalledWith("scope", "status", "origin", "push", "anonymous",
+    { publishBranch: { branch: "topic", oid: "c".repeat(40), reference: "refs/heads/topic" } });
+  expect(contactButton("Anonymous").getAttribute("aria-checked")).toBe("true");
+  expect(host.querySelector(".kdg-contact-form")?.textContent).toContain(address);
+  expect(inspectContact).not.toHaveBeenCalled();
+});
+
 async function choosePushDestination(name: string) {
   const dropdown = present(host.querySelector<HTMLButtonElement>('.kdg-contact-form [aria-haspopup="listbox"]'), "remote");
   await act(async () => dropdown.click());

@@ -510,7 +510,7 @@ export function createSession(git: GitOperations, initial: VisibleView) {
   function settings<T>(slot: "readingRemotes" | "readingWorktrees", read: (scope: string) => Promise<GitResult<T>>) {
     return async (scope: string, wanted: () => boolean): Promise<GitResult<T>> => {
       const selection = active;
-      if (selection?.[slot]) await selection[slot];
+      while (selection?.[slot] && wanted()) await selection[slot];
       if (!selection || active !== selection || scope !== state.scope?.scope || !wanted()) {
         return { ok: false, error: "revoked" };
       }

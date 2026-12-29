@@ -492,6 +492,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
             ? snapshot.head.kind === "branch" && typeof snapshot.head.branch === "string"
               ? <BranchPushForm key={JSON.stringify([snapshot.head.branch, snapshot.head.oid])}
                   branch={snapshot.head.branch} oid={snapshot.head.oid} git={git} session={session} snapshot={snapshot}
+                  revision={state.settingsRevision ?? 0}
                   busy={actions.busy} leaving={leaving} close={closeForm} track={(suggested, upstream) => {
                     if (snapshot.head.kind === "branch" && typeof snapshot.head.branch === "string") {
                       openForm({ type: "tracking", action: { kind: "setUpstream", branch: snapshot.head.branch, upstream, suggested } });
@@ -514,7 +515,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
             ? <WorktreeForm git={git} trees={trees} snapshot={snapshot} target={target.action} busy={actions.busy}
                 leaving={leaving} revision={worktreeRevision} close={closeForm} start={startPlan} />
             : target.type === "push"
-            ? <PushForm git={git} snapshot={snapshot} session={session} target={target.action}
+            ? <PushForm git={git} snapshot={snapshot} session={session} target={target.action} revision={state.settingsRevision ?? 0}
                 busy={actions.busy} leaving={leaving} close={closeForm} />
             : target.type === "submodule"
             ? <SubmoduleForm key={worktreeRevision} git={git} snapshot={snapshot} writable={canPlan} busy={actions.busy}
