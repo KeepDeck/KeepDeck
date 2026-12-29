@@ -12,8 +12,9 @@ keepdeck-env = { path = "../keepdeck-env" }
 keepdeck-fs = { path = "../keepdeck-fs" }
 # Each git runs as a helper: its own process group, stopped at the app's exit.
 keepdeck-proc = { path = "../keepdeck-proc" }
+# Private scratch space for index transactions and their unpublished objects.
+tempfile = "3"
 
 [dev-dependencies]
 # Integration tests pin the augmented PATH before mutating the process PATH.
 keepdeck-env = { path = "../keepdeck-env" }
-tempfile = "3"

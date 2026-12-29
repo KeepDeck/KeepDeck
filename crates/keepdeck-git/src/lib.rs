@@ -32,6 +32,8 @@ pub mod exclude;
 pub mod fork;
 pub mod graph;
 pub mod head;
+#[cfg(unix)]
+pub mod index;
 pub mod layout;
 pub mod log;
 #[cfg(unix)]

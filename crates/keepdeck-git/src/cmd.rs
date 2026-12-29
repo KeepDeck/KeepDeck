@@ -198,6 +198,7 @@ where
         .env("GIT_ALLOW_PROTOCOL", "");
     run_interruptible(
         command,
+        Stdio::null(),
         shown,
         Some(max_bytes),
         Some(GIT_TIMEOUT),
@@ -269,7 +270,7 @@ fn run(
     cap: Option<usize>,
     timeout: Option<Duration>,
 ) -> Result<CappedBytes, GitError> {
-    run_interruptible(command, shown, cap, timeout, None)
+    run_interruptible(command, Stdio::null(), shown, cap, timeout, None)
 }
 
 fn check(cancelled: Option<&AtomicBool>) -> Result<(), GitError> {
@@ -312,15 +313,16 @@ fn until<T>(
 /// diff driver, a filter, a hook — which a kill of git alone left running,
 /// holding the pipes open; and the app's exit stops it, as it stops a
 /// provisioning run on no clock.
-fn run_interruptible(
+pub(crate) fn run_interruptible(
     command: Command,
+    stdin: Stdio,
     shown: Vec<String>,
     cap: Option<usize>,
     timeout: Option<Duration>,
     cancelled: Option<&AtomicBool>,
 ) -> Result<CappedBytes, GitError> {
     check(cancelled)?;
-    let (mut child, stderr) = spawn(command, Stdio::null())?;
+    let (mut child, stderr) = spawn(command, stdin)?;
     let started = Instant::now();
 
     let mut stdout = child.stdout.take().expect("stdout was piped");
@@ -522,7 +524,14 @@ mod tests {
             let start = Instant::now();
             std::thread::scope(|scope| {
                 let reader = scope.spawn(|| {
-                    run_interruptible(command, vec![], Some(8), Some(timeout), Some(&cancelled))
+                    run_interruptible(
+                        command,
+                        Stdio::null(),
+                        vec![],
+                        Some(8),
+                        Some(timeout),
+                        Some(&cancelled),
+                    )
                 });
                 while !ready.exists() && start.elapsed() < timeout {
                     std::thread::yield_now();

@@ -1,0 +1,231 @@
+#![cfg(unix)]
+mod support;
+
+use keepdeck_git::checkout::Checkout;
+use keepdeck_git::index::{prepare, Action::*, Error, MAX_PATHS};
+use std::fs;
+use std::os::unix::fs::{symlink, PermissionsExt};
+use std::path::Path;
+use support::git;
+
+fn committed() -> (tempfile::TempDir, Checkout) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "-b", "main"], b"");
+    fs::create_dir_all(root.join(".git/info")).unwrap();
+    for name in ["file", "other"] {
+        fs::write(root.join(name), name).unwrap();
+    }
+    git(root, &["add", "."], b"");
+    git(root, &["commit", "-qm", "base"], b"");
+    fs::write(root.join("file"), b"new\r\n").unwrap();
+    let checkout = Checkout::open(root).unwrap();
+    (dir, checkout)
+}
+
+fn index(root: &Path) -> Vec<u8> {
+    fs::read(root.join(".git/index")).unwrap()
+}
+
+#[test]
+fn preview_is_private_and_unborn_unstage_removes_exact_byte_paths() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    git(
+        root,
+        &["init", "-q", "-b", "main", "--object-format=sha256"],
+        b"",
+    );
+    let checkout = Checkout::open(root).unwrap();
+    let paths = [b":(glob)*".to_vec(), b"-new\nfile".to_vec()];
+    for name in [":(glob)*", "-new\nfile", "leave"] {
+        fs::write(root.join(name), name).unwrap();
+    }
+    let stage = prepare(&checkout, Stage, &paths).unwrap();
+    let oid = stage.changes()[0].after.as_ref().unwrap().oid.clone();
+    assert_eq!(oid.len(), 64);
+    assert!(!root.join(".git/index").exists());
+    assert!(!root
+        .join(format!(".git/objects/{}/{}", &oid[..2], &oid[2..]))
+        .exists());
+    stage.apply(&checkout).unwrap();
+    assert_eq!(git(root, &["show", "::(glob)*"], b""), ":(glob)*");
+    let undo = prepare(&checkout, Unstage, &paths).unwrap();
+    assert!(undo
+        .changes()
+        .iter()
+        .all(|c| c.before.is_some() && c.after.is_none()));
+    undo.apply(&checkout).unwrap();
+    assert_eq!(git(root, &["ls-files"], b""), "");
+    assert!(root.join("-new\nfile").exists());
+}
+
+#[test]
+fn rename_in_a_linked_checkout_restores_both_names_without_touching_working_files() {
+    let (main, _) = committed();
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    git(
+        main.path(),
+        &["worktree", "add", "-q", "--detach", root.to_str().unwrap()],
+        b"",
+    );
+    let checkout = Checkout::open(root).unwrap();
+    let shared = index(main.path());
+    git(root, &["mv", "file", "new"], b"");
+    fs::write(root.join("new"), "keep").unwrap();
+    let undo = prepare(&checkout, Unstage, &[b"new".to_vec(), b"file".to_vec()]).unwrap();
+    let changes = undo.changes();
+    assert_eq!(changes[0].before, changes[1].after);
+    assert!(changes[0].after.is_none() && changes[1].before.is_none());
+    undo.apply(&checkout).unwrap();
+    assert_eq!(git(root, &["diff", "--cached", "--name-only"], b""), "");
+    assert_eq!(fs::read(root.join("new")).unwrap(), b"keep");
+    assert!(!root.join("file").exists());
+    assert_eq!(index(main.path()), shared);
+}
+
+#[test]
+fn restore_a_deleted_non_utf8_entry_without_opening_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q"], b"");
+    let blob = git(root, &["hash-object", "-w", "--stdin"], b"contents");
+    let tree = support::tree(root, &[("100644 blob", &blob, b"\xff")]);
+    let commit = git(root, &["commit-tree", &tree], b"root");
+    git(root, &["update-ref", "HEAD", &commit], b"");
+    let checkout = Checkout::open(root).unwrap();
+    let restore = prepare(&checkout, Unstage, &[vec![0xff]]).unwrap();
+    assert_eq!(
+        restore.changes()[0].after.as_ref().unwrap().oid.as_ref(),
+        blob
+    );
+    restore.apply(&checkout).unwrap();
+    assert_eq!(git(root, &["write-tree"], b""), tree);
+}
+
+#[test]
+fn stage_uses_git_conversion_and_mode_and_preserves_unselected_flags() {
+    let (dir, checkout) = committed();
+    let root = dir.path();
+    git(root, &["update-index", "--skip-worktree", "other"], b"");
+    fs::set_permissions(root.join("file"), fs::Permissions::from_mode(0o755)).unwrap();
+    fs::write(root.join(".git/info/attributes"), "file text eol=lf\n").unwrap();
+    symlink("missing", root.join("link")).unwrap();
+    let old = index(root);
+    let add = prepare(&checkout, Stage, &[b"file".to_vec(), b"link".to_vec()]).unwrap();
+    assert_eq!(index(root), old);
+    assert_eq!(add.changes()[0].after.as_ref().unwrap().mode, 0o100755);
+    assert_eq!(add.changes()[1].after.as_ref().unwrap().mode, 0o120000);
+    add.apply(&checkout).unwrap();
+    assert_eq!(
+        git(root, &["rev-parse", ":file"], b""),
+        git(root, &["hash-object", "--stdin"], b"new\n")
+    );
+    assert_eq!(git(root, &["ls-files", "-v", "other"], b""), "S other");
+}
+
+#[test]
+fn stale_input_or_a_foreign_lock_never_publishes_any_of_the_batch() {
+    let (dir, checkout) = committed();
+    let root = dir.path();
+    fs::write(root.join("extra"), "new").unwrap();
+    let prepare_both =
+        || prepare(&checkout, Stage, &[b"file".to_vec(), b"extra".to_vec()]).unwrap();
+    let stale = |plan: keepdeck_git::index::Candidate| {
+        let current = index(root);
+        assert_eq!(plan.apply(&checkout), Err(Error::Changed));
+        assert_eq!(index(root), current);
+        assert!(!root.join(".git/index.lock").exists());
+        assert!(!root.join(".git/HEAD.lock").exists());
+    };
+    let plan = prepare_both();
+    git(root, &["update-index", "--assume-unchanged", "other"], b"");
+    stale(plan);
+    let plan = prepare_both();
+    git(root, &["branch", "same"], b"");
+    git(root, &["symbolic-ref", "HEAD", "refs/heads/same"], b"");
+    stale(plan);
+    let plan = prepare_both();
+    fs::write(root.join(".git/info/attributes"), "file text eol=lf\n").unwrap();
+    stale(plan);
+    let plan = prepare_both();
+    fs::write(root.join("file"), "NEW\r\n").unwrap();
+    stale(plan);
+    let plan = prepare_both();
+    fs::remove_file(root.join("extra")).unwrap();
+    fs::create_dir(root.join("extra")).unwrap();
+    fs::write(root.join("extra/child"), "secret").unwrap();
+    stale(plan);
+    let plan = prepare(&checkout, Stage, &[b"file".to_vec()]).unwrap();
+    let head_lock = root.join(".git/HEAD.lock");
+    fs::write(&head_lock, "held").unwrap();
+    assert_eq!(plan.apply(&checkout), Err(Error::Busy));
+    assert_eq!(fs::read(&head_lock).unwrap(), b"held");
+    assert!(!root.join(".git/index.lock").exists());
+    fs::remove_file(head_lock).unwrap();
+    let plan = prepare(&checkout, Stage, &[b"file".to_vec()]).unwrap();
+    fs::write(root.join(".git/index.lock"), "busy").unwrap();
+    assert_eq!(plan.apply(&checkout), Err(Error::Busy));
+    assert_eq!(fs::read(root.join(".git/index.lock")).unwrap(), b"busy");
+}
+
+#[test]
+fn reject_paths_outside_the_selection_and_unsupported_or_excessive_batches() {
+    let (dir, checkout) = committed();
+    let root = dir.path();
+    fs::create_dir(root.join("sub")).unwrap();
+    symlink(root, root.join("escape")).unwrap();
+    let folder = Checkout::open(&root.join("sub")).unwrap();
+    let old = index(root);
+    assert!(prepare(&folder, Stage, &[b"file".to_vec()]).is_err());
+    for name in [
+        ".",
+        "/file",
+        "sub/../file",
+        "escape/file",
+        "sub",
+        ".git/config",
+    ] {
+        assert!(prepare(&checkout, Stage, &[name.as_bytes().to_vec()]).is_err());
+    }
+    assert_eq!(
+        prepare(&checkout, Stage, &vec![vec![1]; MAX_PATHS + 1]).unwrap_err(),
+        Error::TooLarge
+    );
+    fs::write(root.join(".git/info/attributes"), "file filter=external\n").unwrap();
+    assert_eq!(
+        prepare(&checkout, Stage, &[b"file".to_vec()]).unwrap_err(),
+        Error::Unsupported
+    );
+    assert_eq!(index(root), old);
+    git(root, &["update-index", "--split-index"], b"");
+    let shared = root.join(git(root, &["rev-parse", "--shared-index-path"], b""));
+    let file = fs::File::open(shared).unwrap();
+    file.set_modified(std::time::SystemTime::UNIX_EPOCH)
+        .unwrap();
+    let before = file.metadata().unwrap().modified().unwrap();
+    assert_eq!(
+        prepare(&checkout, Unstage, &[b"file".to_vec()]).unwrap_err(),
+        Error::Unsupported
+    );
+    assert_eq!(file.metadata().unwrap().modified().unwrap(), before);
+}
+
+#[test]
+fn two_previews_cannot_overwrite_each_other_even_for_disjoint_paths() {
+    let (dir, checkout) = committed();
+    let root = dir.path();
+    fs::remove_file(root.join("other")).unwrap();
+    let delete = prepare(&checkout, Stage, &[b"other".to_vec()]).unwrap();
+    let edit = prepare(&checkout, Stage, &[b"file".to_vec()]).unwrap();
+    assert!(delete.changes()[0].after.is_none());
+    delete.apply(&checkout).unwrap();
+    let current = index(root);
+    assert_eq!(edit.apply(&checkout), Err(Error::Changed));
+    assert_eq!(index(root), current);
+    assert_eq!(
+        git(root, &["diff", "--cached", "--name-status"], b""),
+        "D\tother"
+    );
+}
