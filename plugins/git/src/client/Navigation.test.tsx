@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import type { GitReference, GitSnapshot, WorkspaceSnapshot } from "@keepdeck/plugin-api";
+import type { GitBranchPlan, GitOperations, GitReference, GitResult, GitSnapshot, VisibleView, WorkspaceSnapshot } from "@keepdeck/plugin-api";
 import { present } from "@keepdeck/plugin-api/testing";
 import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtualGeometry.test-support";
 import { act } from "react";
@@ -7,6 +7,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Navigation } from "./Navigation";
 import { referenceIndex } from "./navigationModel";
+import { gitView } from "./view";
+import { NavigationForm } from "./NavigationForm";
 
 const workspace: WorkspaceSnapshot = {
   id: "ws", instance: "one", name: "Project", cwd: "/root",
@@ -25,6 +27,7 @@ const snapshot = (refs: GitReference[]): GitSnapshot => ({
 let host: HTMLDivElement;
 let root: Root;
 let restore: () => void;
+let dispose: (() => void) | undefined;
 
 beforeEach(() => {
   installResizeObserver();
@@ -36,6 +39,8 @@ beforeEach(() => {
 
 afterEach(() => {
   act(() => root.unmount());
+  dispose?.();
+  dispose = undefined;
   host.remove();
   restore();
 });
@@ -228,4 +233,159 @@ it("moves focus beyond the rendered window and finds refs inside a folded group"
   key(item("feature-1976"), "Escape");
   expect(input.value).toBe("");
   expect(document.activeElement).toBe(input);
+});
+
+async function client(refs: GitReference[] = []) {
+  const panel: VisibleView = { place: "panel", interactive: true, selectedPaneId: null,
+    workspace: { ...workspace, teams: [{ ...workspace.teams[0], branch: "feature" }, { id: "two", name: "Pending", branch: "other" }] } };
+  const state = snapshot(refs);
+  const planBranch = vi.fn<GitOperations["planBranch"]>().mockImplementation(async (scope, version, action, target, reference) => ({
+    ok: true, value: { kind: "branch", token: "fresh", scope, version, action, reference, target, branch: "topic", head: "c".repeat(40) },
+  }));
+  const startPlan = vi.fn<GitOperations["startPlan"]>().mockResolvedValue({ ok: true, value: "completed" });
+  const discover = vi.fn<GitOperations["discover"]>().mockResolvedValue({
+    ok: true, value: { scope: state.scope, head: state.head, linked: false, extent: "checkout" },
+  });
+  const git: GitOperations = {
+    planBranch, startPlan, discover, snapshot: async () => ({ ok: true, value: state }),
+    graph: async () => ({ ok: true, value: { scope: state.scope, version: "v", rows: [], next: null } }),
+    waitForChange: () => new Promise(() => {}), close: vi.fn(), planIntegration: vi.fn(), commit: vi.fn(),
+    commitRequirements: vi.fn(), applyConflict: vi.fn(), conflict: vi.fn(), saveResolution: vi.fn(),
+    changeIndex: vi.fn(), search: vi.fn(), tree: vi.fn(), changes: vi.fn(), file: vi.fn(), compareCommit: vi.fn(), compareLocal: vi.fn(),
+  };
+  const view = gitView(git, { writeText: vi.fn() }).create(panel);
+  dispose = () => view.dispose();
+  await act(async () => root.render(<view.Component />));
+  const add = () => present(host.querySelector<HTMLButtonElement>(".kdg-nav-add"), "add branch");
+  const confirm = () => host.querySelector<HTMLButtonElement>("button[data-git-plan]");
+  const open = async () => {
+    const toggle = present(host.querySelector<HTMLButtonElement>('[aria-label="Git navigation"]'), "toggle");
+    if (toggle.getAttribute("aria-expanded") !== "true") await act(async () => toggle.click());
+  };
+  await open();
+  function menu(label: string) {
+    act(() => { item(label).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
+    return (command: string) => present([...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
+      .find(button => button.textContent?.startsWith(command)), command);
+  }
+  async function review(name: string) {
+    const input = present(host.querySelector<HTMLInputElement>(".kdg-branch-form input"), "branch name");
+    const set = present(Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set, "input setter");
+    act(() => {
+      set.call(input, name);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(confirm()).toBeNull();
+    const button = present([...host.querySelectorAll("button")].find(b => b.textContent === "Review"), "review");
+    await act(async () => button.click());
+  }
+  return { add, confirm, menu, review, open, panel, view, planBranch, startPlan, discover };
+}
+
+it("creates from HEAD with no listed branches, discards edited plans and consumes a real click once", async () => {
+  const { add, review, planBranch, confirm, startPlan } = await client();
+  expect(add().closest(".kdg-nav-group")).toBeNull();
+  act(() => add().click());
+  expect(host.querySelector("nav")?.hasAttribute("inert")).toBe(true);
+  let finish!: (result: GitResult<GitBranchPlan>) => void;
+  planBranch.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  await review("one");
+  expect(planBranch).toHaveBeenCalledWith("scope", "status", { kind: "create", name: "one" }, "c".repeat(40), "refs/heads/topic");
+  await review("two");
+  expect(confirm()?.dataset.gitPlan).toBe("fresh");
+  await review("three");
+  await act(async () => finish({ ok: true, value: {
+    kind: "branch", token: "late", scope: "scope", version: "status", action: { kind: "create", name: "one" },
+    target: "c".repeat(40), reference: "refs/heads/topic", branch: "topic", head: "c".repeat(40),
+  } }));
+  const button = present(confirm(), "confirmed plan");
+  const click = new MouseEvent("click", { bubbles: true });
+  await act(async () => { button.dispatchEvent(click); button.click(); });
+  expect(startPlan).toHaveBeenCalledExactlyOnceWith("scope", "fresh", click);
+  expect(confirm()).toBeNull();
+});
+
+it("protects the current branch and opens only a matching assigned worktree on refusal", async () => {
+  const { menu, discover, planBranch, startPlan } = await client([
+    ref("refs/heads/topic"), ref("refs/heads/other"), ref("refs/heads/feature"),
+  ]);
+  const active = menu("topic");
+  expect(active("Delete branch").getAttribute("aria-disabled")).toBe("true");
+  expect(active("Switch branch").getAttribute("aria-disabled")).toBe("true");
+  key(active("Delete branch"), "Escape");
+  planBranch.mockResolvedValue({ ok: false, error: "branchOccupied" });
+  const other = menu("other")("Switch branch");
+  await act(async () => other.click());
+  expect(host.textContent).toContain("another working directory");
+  expect(host.querySelector(".kdg-branch-form")?.textContent).not.toContain("Open First");
+  key(present(host.querySelector(".kdg-branch-form"), "switch"), "Escape");
+  const feature = menu("feature")("Switch branch");
+  await act(async () => feature.click());
+  const visit = present([...host.querySelectorAll("button")].find(button => button.textContent === "Open First"), "worktree");
+  await act(async () => visit.click());
+  expect(startPlan).not.toHaveBeenCalled();
+  expect(discover.mock.calls[1][1]).toBe("one");
+});
+
+it("keeps conflicting names and dirty switches out of the write path", async () => {
+  const { menu, planBranch, review, confirm, startPlan } = await client([ref("refs/heads/feature")]);
+  const rename = menu("feature")("Rename branch");
+  await act(async () => rename.click());
+  expect(host.querySelector<HTMLInputElement>(".kdg-branch-form input")?.value).toBe("feature");
+  planBranch.mockResolvedValueOnce({ ok: false, error: "branchExists" });
+  await review("topic");
+  expect(host.textContent).toContain("already exists");
+  expect(confirm()).toBeNull();
+  key(present(host.querySelector(".kdg-branch-form input"), "rename"), "Escape");
+  planBranch.mockResolvedValueOnce({ ok: false, error: "operationDirty" });
+  const change = menu("feature")("Switch branch");
+  await act(async () => change.click());
+  expect(host.textContent).toContain("Local edits");
+  expect(confirm()).toBeNull();
+  expect(startPlan).not.toHaveBeenCalled();
+});
+
+it("plans a detached checkout from the peeled tag and drops its late reply when moved to a window", async () => {
+  const tag = { ...ref("refs/tags/release"), oid: "a".repeat(40) };
+  const { menu, planBranch, confirm, view, panel, startPlan } = await client([tag]);
+  let finish!: (result: GitResult<GitBranchPlan>) => void;
+  planBranch.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  const detach = menu("release")("Detach HEAD");
+  await act(async () => detach.click());
+  expect(planBranch).toHaveBeenCalledWith("scope", "status", { kind: "detach" }, tag.commit, tag.name);
+  await act(async () => view.update({ ...panel, place: "window" }));
+  await act(async () => finish({ ok: true, value: {
+    kind: "branch", token: "late", scope: "scope", version: "status", action: { kind: "detach" },
+    target: "c".repeat(40), reference: "refs/tags/release", branch: "topic", head: "c".repeat(40),
+  } }));
+  expect(confirm()).toBeNull();
+  expect(host.querySelector(".kdg-form-sheet")).toBeNull();
+  expect(startPlan).not.toHaveBeenCalled();
+});
+
+it("replaces a pending form during exit and lets cancellation win before the next mount", async () => {
+  const showForm = (target?: { label: string }) => act(() => root.render(
+    <NavigationForm target={target}>{item => <button>{item.label}</button>}</NavigationForm>,
+  ));
+  function holdExit() {
+    const sheet = present(host.querySelector(".kdg-form-sheet"), "sheet");
+    let finish!: () => void;
+    const finished = new Promise<void>(resolve => { finish = resolve; });
+    const animate = vi.fn(() => ({ finished, cancel: vi.fn() }));
+    Object.defineProperty(sheet, "animate", { value: animate });
+    return { finish, animate };
+  }
+  showForm({ label: "A" });
+  const first = holdExit();
+  showForm({ label: "B" });
+  showForm({ label: "C" });
+  expect(host.querySelector("[inert] button")?.textContent).toBe("A");
+  expect(first.animate).toHaveBeenCalledOnce();
+  await act(async () => first.finish());
+  expect(host.textContent).toBe("C");
+  const second = holdExit();
+  showForm({ label: "D" });
+  showForm();
+  await act(async () => second.finish());
+  expect(host.querySelector("button")).toBeNull();
 });

@@ -295,6 +295,7 @@
 }
 
 .kdg-workspace {
+  --kdg-nav-width: clamp(220px, 22%, 260px);
   display: flex;
   position: relative;
   min-height: 0;
@@ -304,10 +305,11 @@
 .kdg-toolbar > button { flex: none; }
 .kdg-workspace > .kdg-navigation { z-index: 2; }
 @container git-panel (width < 1080px) {
+  .kdg-workspace { --kdg-nav-width: min(280px, 85%); }
   .kdg-workspace > .kdg-navigation {
     position: absolute;
     inset: 0 auto 0 0;
-    width: min(280px, 85%);
+    width: var(--kdg-nav-width);
     box-shadow: 6px 0 18px rgb(0 0 0 / 18%);
   }
 }

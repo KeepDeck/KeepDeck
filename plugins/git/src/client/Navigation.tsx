@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { GitReference, WorkspaceSnapshot } from "@keepdeck/plugin-api";
-import { CheckIcon, DisclosureChevron, GitBranchIcon, noAutoCorrect } from "@keepdeck/ui-kit";
+import { CheckIcon, DisclosureChevron, GitBranchIcon, noAutoCorrect, PlusIcon } from "@keepdeck/ui-kit";
 import { VirtualList } from "@keepdeck/ui-kit/VirtualList";
 import {
   directories, navigationRows, type Entry, type Group, type NavigationItem, type NavigationRow, type ReferenceGroups,
@@ -16,22 +16,27 @@ interface Props {
   onTarget(teamId?: string): void;
   onReference(ref: GitReference): void;
   onMenu(point: { x: number; y: number }, item: NavigationItem): void;
+  addBranch?: { expanded: boolean; disabled: boolean; toggle(): void };
+  covered?: boolean;
+  dismissForm?(): void;
 }
 
 const height = 26;
 const keyOf = (row: NavigationRow) => row.key;
 const byKey = { focusVisible: true, preventScroll: true };
 
-export function Navigation({ workspace, teamId, referenceGroups, initialFolded, onFold, onTarget, onReference, onMenu }: Props) {
+export function Navigation({ workspace, teamId, referenceGroups, initialFolded, onFold, onTarget, onReference, onMenu,
+  addBranch, covered, dismissForm }: Props) {
   const input = useRef<HTMLInputElement>(null);
   const [filter, setFilter] = useState("");
   const [folded, setFolded] = useState(() => new Set(initialFolded));
   const [top, setTop] = useState<string | null>(null);
   const [selected, setSelected] = useState<string>();
   const [focus, setFocus] = useState<{ key: string; how: typeof byKey } | null>(null);
+  const canAdd = !!addBranch;
   const rows = useMemo(() => navigationRows({
     directories: directories(workspace, teamId), ...referenceGroups,
-  }, filter, folded), [workspace, teamId, referenceGroups, filter, folded]);
+  }, filter, folded, canAdd), [workspace, teamId, referenceGroups, filter, folded, canAdd]);
 
   function search(text: string) {
     setFilter(text);
@@ -55,12 +60,14 @@ export function Navigation({ workspace, teamId, referenceGroups, initialFolded, 
   }
 
   function select(button: HTMLButtonElement, row: Entry) {
+    dismissForm?.();
     // WebKit can leave the keyboard in the filter after a button click.
     button.focus({ preventScroll: true });
     setSelected(row.key);
   }
 
   function move(row: NavigationRow) {
+    dismissForm?.();
     if ("item" in row) setSelected(row.key);
     setFocus({ key: row.key, how: byKey });
   }
@@ -114,8 +121,8 @@ export function Navigation({ workspace, teamId, referenceGroups, initialFolded, 
   }
 
   return (
-    <nav className="kdg-navigation" aria-label="Git navigation" onKeyDown={event => {
-      if (event.key !== "Escape" || !filter || event.nativeEvent.isComposing) return;
+    <nav className="kdg-navigation" inert={covered} aria-label="Git navigation" onKeyDown={event => {
+      if (event.key !== "Escape" || !filter || dismissForm || event.nativeEvent.isComposing) return;
       event.stopPropagation();
       event.preventDefault();
       search("");
@@ -144,12 +151,17 @@ export function Navigation({ workspace, teamId, referenceGroups, initialFolded, 
           spacer={{ as: "ul", className: "kdg-nav-rows" }} item={{ as: "li" }}
           onPlace={({ key }) => setTop(key)} focusItem={focus} onItemFocused={() => setFocus(null)}
           render={(row, index) => "expanded" in row ? (
-            <button type="button" className="kdg-nav-group" aria-expanded={row.expanded} tabIndex={row.key === top ? 0 : -1}
-              onClick={() => toggle(row.group)} onKeyDown={event => keyDown(event, row, index)}>
-              <DisclosureChevron open={row.expanded} />
-              <span>{row.label}</span>
-              <span className="kdg-nav-count">{row.count}</span>
-            </button>
+            <div className="kdg-nav-heading">
+              <button type="button" className="kdg-nav-group" aria-expanded={row.expanded} tabIndex={row.key === top ? 0 : -1}
+                onClick={() => toggle(row.group)} onKeyDown={event => keyDown(event, row, index)}>
+                <DisclosureChevron open={row.expanded} />
+                <span>{row.label}</span>
+                <span className="kdg-nav-count">{row.count}</span>
+              </button>
+              {row.group === "branches" && addBranch &&
+                <button type="button" className="kdg-nav-add" aria-label="Create branch" title="Create branch"
+                  aria-expanded={addBranch.expanded} disabled={addBranch.disabled} onClick={addBranch.toggle}><PlusIcon /></button>}
+            </div>
           ) : (
             <button type="button" className="kdg-nav-item" title={row.title} aria-label={row.label}
               aria-description={"oid" in row.item && !row.item.commit ? row.detail : undefined}

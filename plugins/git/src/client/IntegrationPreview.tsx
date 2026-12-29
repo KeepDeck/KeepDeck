@@ -11,10 +11,10 @@ interface Preview {
   result?: GitResult<GitIntegrationPlan>;
 }
 
-export function useIntegration(git: GitOperations, snapshot: GitSnapshot | undefined, interactive: boolean) {
+export function useIntegration(git: GitOperations, snapshot: GitSnapshot | undefined, interactive: boolean, place: string) {
   const [preview, setPreview] = useState<Preview>();
   const graph = snapshot?.repository?.graphVersion;
-  useLayoutEffect(() => setPreview(undefined), [interactive, snapshot?.scope, snapshot?.version, graph]);
+  useLayoutEffect(() => setPreview(undefined), [interactive, place, snapshot?.scope, snapshot?.version, graph]);
   return {
     preview,
     close: () => setPreview(undefined),

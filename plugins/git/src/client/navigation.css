@@ -1,6 +1,6 @@
 .kdg-navigation {
   display: flex;
-  flex: 0 0 clamp(220px, 22%, 260px);
+  flex: 0 0 var(--kdg-nav-width);
   flex-direction: column;
   min-width: 0;
   min-height: 0;
@@ -37,7 +37,21 @@
   background: transparent;
 }
 
+.kdg-nav-heading { display: flex; height: 26px; }
+.kdg-nav-add {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  flex: none;
+  border: none;
+  color: var(--kd-text-2);
+  background: transparent;
+  border-top: 1px solid var(--kd-seam);
+}
+.kdg-nav-add:is(:hover, [aria-expanded="true"]) { color: var(--kd-text); background: var(--kd-working-tint); }
+.kdg-nav-add:focus-visible { outline: 1px solid var(--kd-focus); outline-offset: -1px; }
 .kdg-nav-group {
+  min-width: 0;
   border-top: 1px solid var(--kd-seam);
   color: var(--kd-text-2);
   font-weight: 600;

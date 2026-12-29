@@ -1,0 +1,59 @@
+.kdg-form-slot {
+  position: absolute;
+  z-index: 3;
+  inset: 0 0 0 var(--kdg-nav-width);
+  overflow: clip;
+  pointer-events: none;
+}
+.kdg-form-sheet {
+  width: min(100%, 340px);
+  height: 100%;
+  box-sizing: border-box;
+  overflow: auto;
+  overscroll-behavior: contain;
+  pointer-events: auto;
+  color: var(--kd-text);
+  background: var(--kd-strip);
+  border-inline-end: 1px solid var(--kd-seam-strong);
+  box-shadow: 6px 0 18px rgb(0 0 0 / 18%);
+}
+@container git-panel (width < 520px) {
+  .kdg-form-slot { inset-inline-start: 0; }
+  .kdg-form-sheet { width: 100%; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .kdg-form-sheet { animation: kdg-form-enter 130ms ease-out; }
+}
+@keyframes kdg-form-enter { from { transform: translateX(-100%); } }
+.kdg-branch-form {
+  display: grid;
+  gap: 12px;
+  padding: 12px;
+  overflow-wrap: anywhere;
+}
+.kdg-branch-form header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.kdg-branch-source, .kdg-branch-form label {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+.kdg-branch-source span, .kdg-branch-source code { color: var(--kd-text-2); }
+.kdg-branch-source code { font-family: var(--kd-font-mono); }
+.kdg-branch-form input {
+  min-width: 0;
+  padding: 6px 8px;
+  font: inherit;
+  color: var(--kd-text);
+  background: var(--kd-canvas);
+  border: 1px solid var(--kd-seam-strong);
+  border-radius: var(--kd-radius-control);
+}
+.kdg-branch-form p { margin: 0; line-height: 1.5; }
+.kdg-branch-form [role="alert"] { color: var(--kd-warn-strong); }
+.kdg-branch-form > button { justify-self: start; max-width: 100%; white-space: normal; }

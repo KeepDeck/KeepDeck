@@ -82,14 +82,14 @@ export function directories(workspace: WorkspaceSnapshot, teamId?: string) {
   return entries;
 }
 
-export function navigationRows(entries: Record<Group, Entry[]>, filter: string, folded: ReadonlySet<Group>) {
+export function navigationRows(entries: Record<Group, Entry[]>, filter: string, folded: ReadonlySet<Group>, addBranch = false) {
   const rows: NavigationRow[] = [];
   const query = filter.trim().toLowerCase();
   for (const [group, label] of sections) {
     const matches = query ? entries[group].filter(entry =>
       entry.label.toLowerCase().includes(query) || entry.detail?.toLowerCase().includes(query)
       || entry.title.toLowerCase().includes(query)) : entries[group];
-    if (!matches.length) continue;
+    if (!matches.length && (query || group !== "branches" || !addBranch)) continue;
     const expanded = !folded.has(group);
     rows.push({ key: group, group, label, expanded, count: matches.length });
     if (expanded) for (const entry of matches) rows.push(entry);

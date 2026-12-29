@@ -5,7 +5,9 @@ import type { StepChange } from "@keepdeck/ui-kit/DiffView";
 import { isEventNode } from "@keepdeck/ui-kit/useAwayClose";
 import { Navigation } from "./Navigation";
 import type { NavigationItem } from "./navigationModel";
-import { actionsFor, type GitItem, type OpenMenu } from "./objectMenu";
+import { actionsFor, type BranchTarget, type GitItem, type OpenMenu } from "./objectMenu";
+import { BranchForm } from "./BranchForm";
+import { NavigationForm } from "./NavigationForm";
 import { ConflictEditor } from "./ConflictEditor";
 import { Comparison } from "./Comparison";
 import { createFilePreview, type FilePreview, type FileSource } from "./filePreview";
@@ -79,7 +81,8 @@ function Panel({ session, graph, git, preview, clipboard }: {
   // in the document that owns this renderer, including a detached window.
   const panel = useRef<HTMLElement>(null);
   const toggle = useRef<HTMLButtonElement>(null);
-  const [wide, setWide] = useState(false);
+  const [width, setWidth] = useState(0);
+  const wide = width >= 1080;
   const [drawer, setDrawer] = useState(false);
   const [menu, setMenu] = useState<{
     point: { x: number; y: number }; item: GitItem; owner: HTMLElement;
@@ -87,7 +90,9 @@ function Panel({ session, graph, git, preview, clipboard }: {
   const [copyFailed, setCopyFailed] = useState(false);
   const version = snapshot?.repository?.graphVersion;
   const interactive = facts.place !== "hidden" && facts.interactive;
-  const integration = useIntegration(git, snapshot, interactive);
+  const integration = useIntegration(git, snapshot, interactive, facts.place);
+  const [request, setForm] = useState<{ target: BranchTarget; header: boolean; key: string }>();
+  const restoreFocus = useRef(false);
   const [review, setReview] = useState<{ scope: string; version: string }>();
   const reviewing = !!review && review.scope === snapshot?.scope && review.version === snapshot.version &&
     file?.source.kind === "local" && file.source.view.kind === "staged" && !selected;
@@ -95,10 +100,25 @@ function Panel({ session, graph, git, preview, clipboard }: {
     if (review && !reviewing) setReview(undefined);
   }, [review, reviewing]);
   const visible = !reviewing && (wide ? !state.sidebarCollapsed : drawer && interactive);
+  const formKey = JSON.stringify([facts.place, snapshot?.scope, snapshot?.version, version]);
+  const form = request?.key === formKey ? request : undefined;
+  useLayoutEffect(() => {
+    setForm(undefined);
+    restoreFocus.current = false;
+  }, [formKey, interactive]);
+  useLayoutEffect(() => {
+    if (!visible) setForm(undefined);
+    if (!form && restoreFocus.current) {
+      restoreFocus.current = false;
+      const control = panel.current?.querySelector<HTMLElement>(".kdg-nav-add")
+        ?? panel.current?.querySelector<HTMLElement>(".kdg-nav-filter input");
+      (control ?? toggle.current)?.focus({ preventScroll: true });
+    }
+  }, [visible, form]);
   useLayoutEffect(() => {
     const node = panel.current;
     if (!node) return;
-    const measure = () => setWide(node.clientWidth >= 1080);
+    const measure = () => setWidth(node.clientWidth);
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(node);
@@ -115,6 +135,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
   }
   function activate(item: NavigationItem) {
     integration.close();
+    setForm(undefined);
     if (!interactive) return;
     if (!wide) dismissDrawer();
     if ("oid" in item) {
@@ -168,6 +189,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
   const { workspace } = facts;
   const repo = snapshot?.repository;
   const head = snapshot?.head ?? scope?.head;
+  const current = head?.kind === "branch" && typeof head.branch === "string" ? "refs/heads/" + head.branch : null;
   const name = head && branchLabel(head);
   const directory = teamId === undefined ? workspace : workspace.teams.find(team => team.id === teamId);
   const first = repo && snapshot && workingRows(snapshot.changes)[0];
@@ -181,6 +203,23 @@ function Panel({ session, graph, git, preview, clipboard }: {
       void preview.applyConflict(snapshot, action, token, click);
     },
   };
+  const canBranch = interactive && scope?.extent === "checkout" && repo?.operation.kind === "none"
+    && scope.recovery?.kind !== "unavailable" && !preview.hasDrafts();
+  function openBranch(target: BranchTarget, header = false) {
+    if (!canBranch || actions.busy) return;
+    integration.close();
+    if (wide && state.sidebarCollapsed) session.toggleSidebar();
+    if (!wide) setDrawer(true);
+    setForm({ target, header, key: formKey });
+  }
+  function closeForm() {
+    restoreFocus.current = true;
+    setForm(undefined);
+  }
+  function enterBody() {
+    setForm(undefined);
+    setDrawer(false);
+  }
   const conflict = snapshot && repo && source?.kind === "local" && source.view.kind === "conflict" &&
     source.scope === snapshot.scope && source.version === snapshot.version && !file?.loading && !file?.merge?.stale
     ? snapshot.changes[source.index] : undefined;
@@ -202,6 +241,11 @@ function Panel({ session, graph, git, preview, clipboard }: {
     <section ref={panel} className="kdg-panel" aria-label="Git" inert={!interactive}
       onKeyDown={event => {
         if (event.key === "Escape" && !event.defaultPrevented && !event.nativeEvent.isComposing) {
+          if (form && !menu) {
+            event.stopPropagation();
+            closeForm();
+            return;
+          }
           if (integration.preview && !menu) {
             event.stopPropagation();
             integration.close();
@@ -262,10 +306,29 @@ function Panel({ session, graph, git, preview, clipboard }: {
       <div className="kdg-workspace">
         {visible && <Navigation workspace={workspace} teamId={teamId} referenceGroups={graph.referenceGroups()}
           initialFolded={state.folded} onFold={session.fold}
+          covered={!!form && width < 520}
+          dismissForm={form ? () => setForm(undefined) : undefined}
+          addBranch={canBranch ? {
+            expanded: !!form?.header,
+            disabled: actions.busy && !form?.header,
+            toggle: () => form?.header ? closeForm() : openBranch({
+              kind: "create", oid: head && head.kind !== "unborn" ? head.oid : null, reference: current,
+            }, true),
+          } : undefined}
           onTarget={teamId => activate({ teamId })} onReference={activate} onMenu={openMenu} />}
+        {visible && canBranch && snapshot && <NavigationForm key={formKey} target={form?.target}>
+          {(target, leaving) => <BranchForm git={git} snapshot={snapshot} target={target} busy={actions.busy}
+            workspace={workspace} teamId={teamId} leaving={leaving} close={closeForm} visit={id => activate({ teamId: id })}
+            start={(plan, click) => {
+              void session.startPlan(snapshot, plan, click);
+              closeForm();
+              preview.close();
+              graph.workingTree();
+            }} />}
+        </NavigationForm>}
         {snapshot ? (
-          <div className="kdg-body" onPointerDownCapture={() => setDrawer(false)}
-            onFocusCapture={() => setDrawer(false)} onKeyDownCapture={event => {
+          <div className="kdg-body" onPointerDownCapture={enterBody}
+            onFocusCapture={enterBody} onKeyDownCapture={event => {
               if (!source || !interactive || menu || event.defaultPrevented || event.nativeEvent.isComposing ||
                   event.ctrlKey || event.metaKey || event.shiftKey) return;
               // Moving the open diff keeps elements from the original window.
@@ -384,7 +447,8 @@ function Panel({ session, graph, git, preview, clipboard }: {
       {interactive && menu && <ContextMenu owner={menu.owner} at={menu.point} ariaLabel="Git actions"
         actions={actionsFor(menu.item, workspace, graph, activate, copy,
           repo?.operation.kind === "none" && head?.kind === "branch" && !actions.busy && !preview.hasDrafts()
-            ? target => { setDrawer(false); integration.open(target); } : undefined)} onClose={() => setMenu(undefined)} />}
+            ? target => { enterBody(); integration.open(target); } : undefined,
+          canBranch && !actions.busy ? { current, open: openBranch } : undefined)} onClose={() => setMenu(undefined)} />}
     </section>
   );
 }
