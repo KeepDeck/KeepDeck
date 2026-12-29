@@ -77,6 +77,32 @@ describe("CodeView", () => {
     expect(panel.querySelector("mark")?.textContent).toBe("more");
   });
 
+  it("distinguishes both edges of one soft break when clicking and moving down", async () => {
+    await show("abcdefghijkl", true);
+    const cell = panel.querySelector<HTMLElement>('[data-line="0"]');
+    if (!cell) throw new Error("Missing first line");
+    const rects = glyphRects((_, col) => new DOMRect(col % 4 * 10, Math.floor(col / 4) * 20, 10, 20));
+    const click = (clientX: number, clientY: number) => act(() => {
+      cell.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, clientX, clientY }));
+      window.dispatchEvent(new MouseEvent("mouseup"));
+    });
+    const point = () => ["x", "y"].map(axis => cell.style.getPropertyValue("--kd-caret-" + axis));
+    try {
+      click(39, 9);
+      expect(point()).toEqual(["40px", "0px"]);
+      key("ArrowDown", { shiftKey: true });
+      expect(point()).toEqual(["40px", "20px"]);
+      expect(copy()).toBe("efgh");
+      click(1, 29);
+      expect(point()).toEqual(["0px", "20px"]);
+      key("ArrowDown", { shiftKey: true });
+      expect(point()).toEqual(["0px", "40px"]);
+      expect(copy()).toBe("efgh");
+    } finally {
+      rects.mockRestore();
+    }
+  });
+
   it("measures a retired long origin before taking a visual page step", async () => {
     const line = "abcd".repeat(4096);
     await show(line + "\n" + "next\n".repeat(500), true);

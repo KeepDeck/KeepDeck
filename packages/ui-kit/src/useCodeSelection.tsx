@@ -3,7 +3,7 @@ import type { SourceFile } from "@keepdeck/code-kit";
 import { clusterStart, findText, moveCaret, rowFor, selectedText, selectWord, type SourceSelection } from "./sourceSelection";
 import { noAutoCorrect } from "./inputProps";
 import { LINE_HEIGHT } from "./useCodeLayout";
-import { codeCell, firstVisible, paintCaret, vertical, type Caret } from "./visualCaret";
+import { codeCell, firstVisible, hitCaret, paintCaret, vertical, type Caret } from "./visualCaret";
 
 type Side = SourceSelection["side"];
 type ViewSelection = SourceSelection & Caret & { extend?: boolean };
@@ -18,20 +18,22 @@ interface Options {
   onSide?: (side: Side) => void;
 }
 
-function position(cell: HTMLElement, x: number, y: number, source: SourceFile) {
+function position(cell: HTMLElement, x: number, y: number, source: SourceFile): Caret {
   const index = Number(cell.dataset.line);
+  const measured = hitCaret(cell, source, index, x, y);
+  if (measured) return measured;
   const start = source.starts[index];
   const rect = cell.getBoundingClientRect();
-  if (x <= rect.left) return start;
-  if (x >= rect.right) return source.end(index);
+  if (x <= rect.left) return { focus: start };
+  if (x >= rect.right) return { focus: source.end(index) };
   const range = document.caretRangeFromPoint?.(x, y);
   const caret = range ? null : document.caretPositionFromPoint?.(x, y);
   const node = range?.startContainer ?? caret?.offsetNode;
-  if (!node || !cell.contains(node)) return source.end(index);
+  if (!node || !cell.contains(node)) return { focus: source.end(index) };
   const prefix = document.createRange();
   prefix.selectNodeContents(cell);
   prefix.setEnd(node, range?.startOffset ?? caret?.offset ?? 0);
-  return start + clusterStart(source.line(index), prefix.toString().length);
+  return { focus: start + clusterStart(source.line(index), prefix.toString().length) };
 }
 
 /** Keep offsets in one immutable side. Use the mounted text only for geometry. */
@@ -229,7 +231,8 @@ export function useCodeSelection({ scrollRef, controlsRef, after, before, reveal
       setMissed(false);
     }
     onSide?.(side);
-    const at = position(cell, event.clientX, event.clientY, source);
+    const point = position(cell, event.clientX, event.clientY, source);
+    const at = point.focus;
     if (event.detail >= 3) {
       const row = rowFor(source, at);
       setRange({ source, side, anchor: source.starts[row], focus: source.starts[row + 1] ?? source.text.length });
@@ -240,7 +243,7 @@ export function useCodeSelection({ scrollRef, controlsRef, after, before, reveal
       return;
     }
     const anchor = event.shiftKey && selection?.side === side ? selection.anchor : at;
-    setRange({ source, side, anchor, focus: at });
+    setRange({ source, side, anchor, ...point });
     let frame = 0;
     const extend = (event: globalThis.MouseEvent) => {
       cancelAnimationFrame(frame);
@@ -251,10 +254,10 @@ export function useCodeSelection({ scrollRef, controlsRef, after, before, reveal
       const target = hit?.closest<HTMLElement>("[data-line][data-side]") ??
         hit?.closest(".kd-code__number")?.parentElement?.querySelector<HTMLElement>(`[data-line][data-side="${side}"]`);
       if (target && panel.contains(target) && target.dataset.side === side) {
-        const focus = hit?.closest(".kd-code__number")
-          ? source.starts[Number(target.dataset.line)]
+        const point = hit?.closest(".kd-code__number")
+          ? { focus: source.starts[Number(target.dataset.line)] }
           : position(target, x, y, source);
-        setRange({ source, side, anchor, focus });
+        setRange({ source, side, anchor, ...point });
       }
       if (event.clientY !== y || event.clientX !== x) {
         panel.scrollTop += Math.max(-60, Math.min(60, event.clientY - y));

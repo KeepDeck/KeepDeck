@@ -84,6 +84,17 @@ function layout(cell: HTMLElement, source: SourceFile, line: number) {
   return { point, nearest, last: last.row, box };
 }
 
+/** The last insertion point of a wrapped fragment shares an offset with
+ * the start of the next. Keep the clicked edge, but start a new vertical
+ * goal at the snapped glyph rather than at the raw pointer coordinate. */
+export function hitCaret(cell: HTMLElement, source: SourceFile, line: number, x: number, y: number): Caret | null {
+  const view = layout(cell, source, line);
+  if (!view) return null;
+  const row = Math.max(0, Math.min(view.last, Math.floor((y - view.box.top) / LINE_HEIGHT)));
+  const { focus, trailing } = view.nearest(row, x - view.box.left);
+  return { focus, trailing };
+}
+
 export function firstVisible(panel: HTMLElement, side: Side, source: SourceFile, line: number) {
   const cell = codeCell(panel, side, line);
   const top = panel.getBoundingClientRect().top;
