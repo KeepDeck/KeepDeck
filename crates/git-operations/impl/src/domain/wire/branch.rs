@@ -6,6 +6,7 @@ use ts_rs::TS;
 #[ts(export, export_to = "gitOperations/")]
 pub enum GitBranchAction {
     Create { name: String },
+    Restore { name: String },
     Rename { name: String },
     Delete,
     Switch,
@@ -18,6 +19,7 @@ pub enum GitBranchAction {
 #[ts(export, export_to = "gitOperations/")]
 pub enum GitBranchKind {
     Create,
+    Restore,
     Rename,
     Delete,
     Switch,

@@ -12,6 +12,7 @@ mod graph;
 mod index;
 mod integration;
 mod journal;
+mod reflog;
 mod remote;
 mod revision;
 mod snapshot;
@@ -517,7 +518,7 @@ struct Handler {
     plan: Option<comparison::Pending>,
     publishing: Option<(String, comparison::Pending)>,
     requirements: Option<comparison::Pending>,
-    catalogs: BTreeMap<Catalog, comparison::Pending>,
+    catalogs: BTreeMap<crate::domain::CatalogSlot, comparison::Pending>,
     table: Arc<revision::Table>,
     changes: Option<comparison::Pending>,
     revision: Option<comparison::Pending>,
@@ -648,12 +649,21 @@ impl Effects<Effect, Event> for Handler {
                 self.catalogs.remove(&catalog);
             }
             Effect::ReadCatalog { catalog, ask, key } => {
-                let read = match catalog {
-                    Catalog::Remotes => remote::list,
-                    Catalog::Worktrees => worktree::list,
-                };
-                let pending = self.read_selected(events, ask, key, read);
-                self.catalogs.insert(catalog, pending);
+                let slot = catalog.slot();
+                let pending =
+                    self.read_selected(
+                        events,
+                        ask,
+                        key,
+                        move |pin, scope, cancelled| match catalog {
+                            Catalog::Remotes => remote::list(pin, scope, cancelled),
+                            Catalog::Worktrees => worktree::list(pin, scope, cancelled),
+                            Catalog::Reflog(reference) => {
+                                reflog::list(pin, reference.as_deref(), cancelled)
+                            }
+                        },
+                    );
+                self.catalogs.insert(slot, pending);
             }
             Effect::StopRequirements => self.requirements = None,
             Effect::ReadCommitRequirements { ask, key } => {

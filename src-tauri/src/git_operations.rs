@@ -10,7 +10,7 @@ use keepdeck_git_operations::domain::wire::{
     GitCommitPage, GitCommitRange, GitCommitRequest, GitCommitRequirements, GitCommitResult,
     GitConflictActionRequest, GitConflictOutcome, GitIntegrationPlan, GitPlanRequest, GitStartRequest,
     GitComparison, GitConflictFile, GitConflictRequest, GitFailure, GitFile, GitFileRequest,
-    GitRangeChoice, GitRangeExport,
+    GitRangeChoice, GitRangeExport, GitReflog,
     GitGraphPage, GitGraphRequest, GitIndexDecision, GitIndexOutcome, GitIndexPlan,
     GitIndexRequest, GitLocalCommitRequest, GitLocalRequest, GitNotice, GitResolutionOutcome,
     GitResolutionRequest, GitScope, GitSearch, GitSnapshot, GitTarget, GitTreeDirectory,
@@ -298,6 +298,18 @@ pub async fn git_operations_plan_worktree<R: Runtime>(
 ) -> Result<std::sync::Arc<GitWorktreePlan>, GitFailure> {
     main_page(&webview)?;
     git.plan_worktree(owner, scope, request).await
+}
+
+#[tauri::command]
+pub async fn git_operations_reflog<R: Runtime>(
+    webview: Webview<R>,
+    git: tauri::State<'_, GitOperations>,
+    owner: String,
+    scope: String,
+    reference: Option<String>,
+) -> Result<GitReflog, GitFailure> {
+    main_page(&webview)?;
+    git.reflog(owner, scope, reference).await
 }
 
 #[tauri::command]

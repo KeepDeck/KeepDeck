@@ -5,6 +5,7 @@ impl GitBranchPlan {
     pub(crate) fn operation(&self) -> GitBranchKind {
         match self.action {
             Action::Create { .. } => GitBranchKind::Create,
+            Action::Restore { .. } => GitBranchKind::Restore,
             Action::Rename { .. } => GitBranchKind::Rename,
             Action::Delete => GitBranchKind::Delete,
             Action::Switch => GitBranchKind::Switch,
@@ -20,7 +21,9 @@ impl GitBranchPlan {
             .as_deref()
             .and_then(|r| r.strip_prefix("refs/heads/"));
         let mut claim = BranchClaim::default();
-        if let Action::Create { name } | Action::Rename { name } = &self.action {
+        if let Action::Create { name } | Action::Restore { name } | Action::Rename { name } =
+            &self.action
+        {
             claim.names.push(name.clone());
         }
         if matches!(

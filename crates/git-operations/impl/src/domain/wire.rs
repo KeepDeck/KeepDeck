@@ -11,6 +11,8 @@ mod worktree;
 pub use worktree::*;
 mod contact;
 pub use contact::*;
+mod reflog;
+pub use reflog::*;
 mod remote;
 pub use remote::*;
 mod revision;

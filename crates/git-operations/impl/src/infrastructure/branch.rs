@@ -34,6 +34,7 @@ impl From<&GitBranchAction> for branch::Action {
     fn from(value: &GitBranchAction) -> Self {
         match value {
             GitBranchAction::Create { name } => Self::Create { name: name.clone() },
+            GitBranchAction::Restore { name } => Self::Restore { name: name.clone() },
             GitBranchAction::Rename { name } => Self::Rename { name: name.clone() },
             GitBranchAction::Delete => Self::Delete,
             GitBranchAction::Switch => Self::Switch,

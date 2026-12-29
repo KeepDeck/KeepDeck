@@ -1673,6 +1673,91 @@ async fn a_branch_claim_requires_the_latest_preview_and_reopens_as_a_receipt() {
 }
 
 #[tokio::test]
+async fn saving_a_reflog_position_reserves_only_the_new_branch_and_records_its_target() {
+    use keepdeck_git_operations::domain::wire::{
+        GitBranchAction, GitBranchKind, GitBranchRequest, GitConflictOutcome, GitIndexRecovery,
+        GitIndexStatus, GitStartRequest,
+    };
+    use keepdeck_git_operations::infrastructure::Write;
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    git(dir, &["init", "-q", "-b", "main"]);
+    for subject in ["first", "lost"] {
+        git(dir, &["commit", "-q", "--allow-empty", "-m", subject]);
+    }
+    git(dir, &["reflog", "expire", "--expire=all", "--all"]);
+    git(dir, &["reset", "--soft", "HEAD^"]);
+    let state = roots(dir);
+    let home = tempfile::tempdir().unwrap();
+    let ops = GitOperations::start(
+        |_, _, _| unreachable!(),
+        home.path().join("git-index.json"),
+        move |_, _, write, publish| {
+            let Write::Shared(_, claim) = write else {
+                panic!("no repository lock")
+            };
+            assert_eq!(claim.names, ["rescued"]);
+            assert!(!claim.changes_attachment);
+            publish()
+        },
+        move || state.clone(),
+        |_, _| None,
+    );
+    let owner = ops.bind().unwrap();
+    let scope = ops
+        .discover(owner.clone(), target(), 1)
+        .await
+        .unwrap()
+        .scope;
+    let version = ops
+        .snapshot(owner.clone(), scope.clone())
+        .await
+        .unwrap()
+        .version;
+    let reference = Some("refs/heads/main".to_owned());
+    let log = ops
+        .reflog(owner.clone(), scope.clone(), reference.clone())
+        .await
+        .unwrap();
+    let [row] = &log.entries[..] else {
+        panic!("expected one reset")
+    };
+    let old = row.previous.clone().unwrap();
+    assert!(row.previous_available);
+    let plan = ops
+        .plan_branch(
+            owner.clone(),
+            scope.clone(),
+            GitBranchRequest {
+                version,
+                reference,
+                target: old.clone(),
+                attempt: 1,
+                action: GitBranchAction::Restore {
+                    name: "rescued".into(),
+                },
+            },
+        )
+        .await
+        .unwrap();
+    let result = ops
+        .start_plan(
+            owner.clone(),
+            scope,
+            GitStartRequest {
+                id: uuid::Uuid::new_v4().to_string(),
+                token: plan.token.clone(),
+            },
+        )
+        .await;
+    assert_eq!(result, Ok(GitConflictOutcome::Completed));
+    let opened = ops.discover(owner, target(), 2).await.unwrap();
+    assert!(matches!(opened.recovery, Some(GitIndexRecovery::Branch {
+        operation: GitBranchKind::Restore, target, status: GitIndexStatus::Applied, ..
+    }) if target == old));
+}
+
+#[tokio::test]
 async fn resolving_a_file_and_finishing_its_merge_are_separate_one_shot_writes() {
     use keepdeck_git_operations::domain::wire::{
         GitConflictAction as Action, GitConflictActionRequest, GitConflictChoice,

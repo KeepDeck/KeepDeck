@@ -45,10 +45,29 @@ impl Roots {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Catalog {
     Remotes,
     Worktrees,
+    Reflog(Option<String>),
+}
+
+// Different branches replace each other in one bounded reflog slot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum CatalogSlot {
+    Remotes,
+    Worktrees,
+    Reflog,
+}
+
+impl Catalog {
+    pub(crate) fn slot(&self) -> CatalogSlot {
+        match self {
+            Self::Remotes => CatalogSlot::Remotes,
+            Self::Worktrees => CatalogSlot::Worktrees,
+            Self::Reflog(_) => CatalogSlot::Reflog,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -58,7 +77,7 @@ struct Selection {
     generation: u64,
     pending: Option<u64>,
     requirements: Option<u64>,
-    catalogs: BTreeMap<Catalog, u64>,
+    catalogs: BTreeMap<CatalogSlot, u64>,
     extent: Option<GitExtent>,
     waiting: Option<u64>,
     notice: Notice,
@@ -133,6 +152,7 @@ pub(crate) enum Observed {
     Snapshot(Box<GitSnapshot>),
     CommitRequirements(wire::GitCommitRequirements),
     Remotes(Vec<wire::GitRemote>),
+    Reflog(wire::GitReflog),
     Worktrees(Vec<wire::GitWorktree>),
     CommitResult(wire::GitCommitResult),
     Page(GitGraphPage),
@@ -434,7 +454,7 @@ pub(crate) enum Effect {
         ask: u64,
         key: String,
     },
-    StopCatalog(Catalog),
+    StopCatalog(CatalogSlot),
     StopRequirements,
     ReadCommitRequirements {
         ask: u64,
@@ -852,8 +872,8 @@ impl State {
                 roots,
             } => {
                 if let Some(current) = self.reader(roots, &owner, &key, ask, true, effects) {
-                    if let Some(old) = current.catalogs.insert(catalog, ask) {
-                        effects.push(Effect::StopCatalog(catalog));
+                    if let Some(old) = current.catalogs.insert(catalog.slot(), ask) {
+                        effects.push(Effect::StopCatalog(catalog.slot()));
                         effects.push(Effect::Answer(old, Err(GitFailure::Stale)));
                     }
                     effects.push(Effect::ReadCatalog { catalog, ask, key });

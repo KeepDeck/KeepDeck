@@ -3,4 +3,4 @@
 /**
  * Receipts record the operation without retaining local ref names.
  */
-export type GitBranchKind = "create" | "rename" | "delete" | "switch" | "detach";
+export type GitBranchKind = "create" | "restore" | "rename" | "delete" | "switch" | "detach";

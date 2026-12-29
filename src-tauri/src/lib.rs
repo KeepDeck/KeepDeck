@@ -499,6 +499,7 @@ fn compose<R: tauri::Runtime>(
             git_operations::git_operations_plan_integration,
             git_operations::git_operations_worktrees,
             git_operations::git_operations_plan_worktree,
+            git_operations::git_operations_reflog,
             git_operations::git_operations_remotes,
             git_operations::git_operations_plan_remote,
             git_operations::git_operations_plan_branch,
