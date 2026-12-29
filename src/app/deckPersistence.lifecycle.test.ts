@@ -86,7 +86,9 @@ describe("the deck's boot snapshot and saved revisions", () => {
     expect(ipc.saveDeckState).not.toHaveBeenCalled();
     persistence.connected();
     await vi.runAllTimersAsync();
-    expect(ipc.saveDeckState).toHaveBeenCalledExactlyOnceWith(expect.any(String), 2, store.revision());
+    expect(ipc.saveDeckState).toHaveBeenCalledExactlyOnceWith(expect.any(String), 2, store.revision(), [
+      { workspace: "ws-1", team: "team-1", pane: "pane-1", uuid: null },
+    ]);
   });
 
   it("names the revision of every snapshot it got on disk, and none it did not", async () => {
