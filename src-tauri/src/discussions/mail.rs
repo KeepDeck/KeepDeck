@@ -3,10 +3,13 @@
 //! a fresh decision from that owner and a live, unchanged grant.
 use super::bridge::{answer, Answer, Item};
 use super::*;
-use keepdeck_discussions_api::Resource;
+use keepdeck_discussions_api::{DeliveryStatus, Resource};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::time::Duration;
+
+// The receiving mailbox retains at most 50 entries, including ordinary mail.
+const RECENT_LINK_LIMIT: usize = 50;
 
 #[derive(Clone, Default)]
 pub(super) struct Registry(Arc<Mutex<HashMap<String, Arc<Route>>>>);
@@ -124,6 +127,7 @@ pub(crate) enum Response {
         instance: String,
         team: String,
         items: Vec<Item>,
+        recent: Vec<Item>,
     },
     Receipt,
 }
@@ -215,15 +219,26 @@ pub(super) fn collect(
                 if let Ok(Reply::Deliveries(rows)) = reply {
                     result = Ok(Response::Delivered(
                         rows.into_iter()
-                            .filter(|row| {
-                                row.status == keepdeck_discussions_api::DeliveryStatus::Delivered
-                            })
+                            .filter(|row| row.status == DeliveryStatus::Delivered)
                             .map(|row| row.notice.id)
                             .collect(),
                     ));
                 }
                 return;
             }
+            // A new grant may have no pending deliveries. Rebuild only the
+            // bounded link history for that recipient, newest first. Check
+            // still verifies each link before it can leave the inbox.
+            let recent = match &reply {
+                Ok(Reply::Deliveries(rows)) => rows
+                    .iter()
+                    .rev()
+                    .filter(|row| row.status == DeliveryStatus::Delivered)
+                    .take(RECENT_LINK_LIMIT)
+                    .map(|row| Item::from(row.notice.clone()))
+                    .collect(),
+                _ => Vec::new(),
+            };
             result = match reply.map_err(|_| ()).and_then(answer) {
                 Ok(Answer::Inbox(items)) => Ok(Response::Inbox {
                     pane: grant.pane.clone(),
@@ -233,6 +248,7 @@ pub(super) fn collect(
                     instance: grant.instance.clone(),
                     team: grant.team.clone(),
                     items,
+                    recent,
                 }),
                 Ok(Answer::Receipt) => Ok(Response::Receipt),
                 _ => Err(()),

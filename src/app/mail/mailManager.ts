@@ -237,7 +237,7 @@ export interface MailManagerDeps {
 
 export interface MailManager {
   /** Keep a link for the admitted recipient's explicit read only. */
-  acceptReview(paneId: string, route: ReviewRoute, id: string, link: ReviewAddress, body: string): boolean;
+  acceptReview(paneId: string, route: ReviewRoute, id: string, link: ReviewAddress, body: string, mode: "history" | "unread"): boolean;
   checkedReviews(paneId: string, all: boolean, session?: number): Promise<ReviewCheck> | null;
   /** Accept a message, then try to place it immediately. */
   send(request: MailSendRequest): MailSendResult;
@@ -1027,7 +1027,7 @@ export function createMailManager(deps: MailManagerDeps): MailManager {
       return { ok: true, id: mail.id };
     },
 
-    acceptReview(paneId, route, id, link, body) {
+    acceptReview(paneId, route, id, link, body, mode) {
       if (disposed || closed(paneId) || !route.current()) return false;
       const held = inboxes.get(paneId) ?? [];
       const prior = held.find(entry => entry.review?.id === id && entry.review.route.current());
@@ -1035,10 +1035,15 @@ export function createMailManager(deps: MailManagerDeps): MailManager {
         prior.review = { id, route };
         return true;
       }
-      if (held.length >= INBOX_LIMIT && !held.some(isHistory)) return false;
+      if (held.length >= INBOX_LIMIT && (mode === "history" || !held.some(isHistory))) return false;
       const mail: InboxMail = {
         id: mintId(), kind: "note", body, reviewLink: link, from: { kind: "host" }, toPaneId: paneId, at: now(),
       };
+      if (mode === "history") {
+        held.unshift({ mail, state: "read", review: { id, route } });
+        inboxes.set(paneId, held);
+        return true;
+      }
       remember(paneId, mail, "unread", { id, route });
       return inboxes.get(paneId)?.some(entry => entry.mail === mail) === true;
     },

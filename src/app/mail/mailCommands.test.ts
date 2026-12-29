@@ -421,12 +421,13 @@ describe("mail.inbox", () => {
     let live = 7;
     const item = { id: "notice", publication: "batch", review: "thread", number: 12 };
     const port = {
-      routes: async () => ["grant"],
-      inbox: async () => ({
-        pane: pane.id, team: pane.team.teamId, session: 7, assignmentUuid: "first",
+      routes: async () => ["grant-" + live],
+      inbox: vi.fn(async () => ({
+        pane: pane.id, team: pane.team.teamId, session: live, assignmentUuid: "first",
         workspace: ws.id, instance: ws.instance,
-        items: second ? [item, { ...item, id: "second", publication: "other" }] : [item],
-      }),
+        items: live !== 7 ? [] : second ? [item, { ...item, id: "second", publication: "other" }] : [item],
+        recent: live === 7 ? [] : [item],
+      })),
       received: vi.fn(async () => {}),
       delivered: vi.fn(async () => [item.id]),
       changed: async () => () => {},
@@ -449,6 +450,31 @@ describe("mail.inbox", () => {
     port.delivered.mockResolvedValueOnce(["second"]);
     await vi.waitFor(() => expect(port.received).toHaveBeenCalledTimes(2));
     expect(await read(7)).toMatchObject([{ reviewLink: { publication: "other" } }]);
+    carrier.dispose();
+  });
+
+  it.each([true, false])("restores accepted links as history on a fresh route (read before restart=%s)", async alreadyRead => {
+    const { port, carrier, mail, pane, read, replace } = reviewFixture();
+    await vi.waitFor(() => expect(port.received).toHaveBeenCalledTimes(1));
+    if (alreadyRead) expect(await read(7)).toHaveLength(1);
+    mail.clear(pane.id);
+    replace();
+    carrier.refresh();
+    await vi.waitFor(() => expect(port.inbox).toHaveBeenCalledTimes(2));
+    expect(await read(7, true)).toEqual([]);
+    expect(mail.waiting(pane.id)).toBe(0);
+    expect(await read(8)).toEqual([]);
+    expect(await read(8, true)).toMatchObject([{
+      reviewLink: { workspace: "ws-1", review: "thread", publication: "batch" },
+    }]);
+    carrier.refresh();
+    await vi.waitFor(() => expect(port.inbox).toHaveBeenCalledTimes(3));
+    expect(await read(8, true)).toHaveLength(1);
+    expect(port.received).toHaveBeenCalledTimes(1);
+    port.delivered.mockResolvedValueOnce([]);
+    expect(await read(8, true)).toEqual([]);
+    pane.team.assignmentUuid = "second";
+    expect(await read(8, true)).toEqual([]);
     carrier.dispose();
   });
 

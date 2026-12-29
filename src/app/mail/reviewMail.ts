@@ -4,7 +4,7 @@ import { reviewMail, type ReviewInbox } from "../../ipc/reviewMail";
 import { reviewMailBody } from "../../presentation/reviewNoticeWords";
 import type { MailManager, ReviewRoute } from "./mailManager";
 
-type Address = Omit<ReviewInbox, "items">;
+type Address = Omit<ReviewInbox, "items" | "recent">;
 
 export function createReviewMail(
   manager: () => MailManager | null,
@@ -46,12 +46,20 @@ export function createReviewMail(
       const packet = await port.inbox(key).catch(() => null);
       if (!feed.active()) return;
       if (!packet) continue;
-      const { items, ...address } = packet;
+      const { items, recent = [], ...address } = packet;
       const route = routes.get(key) ?? bind(key, address);
-      for (const item of items) {
-        if (!route.current()) break;
+      function accept(item: ReviewInbox["items"][number], mode: "history" | "unread") {
+        if (!route.current()) return;
         const link = { workspace: address.workspace, review: item.review, publication: item.publication };
-        const accepted = manager()?.acceptReview(address.pane, route, item.id, link, reviewMailBody(item.number));
+        return manager()?.acceptReview(address.pane, route, item.id, link, reviewMailBody(item.number), mode);
+      }
+      // Restore newest first, only into free slots. Pending mail can evict
+      // history. A restored link never triggers another receipt.
+      for (const item of recent) {
+        if (!accept(item, "history")) break;
+      }
+      for (const item of items) {
+        const accepted = accept(item, "unread");
         if (accepted === undefined || !route.current()) break;
         await port.received(key, item, accepted).catch(() => {});
       }

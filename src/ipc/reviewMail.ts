@@ -9,6 +9,7 @@ export interface ReviewInbox {
   instance: string;
   team: string;
   items: ReviewNotice[];
+  recent: ReviewNotice[];
 }
 
 export const reviewMail = {

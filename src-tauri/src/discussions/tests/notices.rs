@@ -300,6 +300,47 @@ fn a_restarted_agent_collects_the_original_link_without_a_diff_and_only_a_receiv
         run(&host, &repo, (ticket, held), None),
         Err(Failure::Denied)
     );
+    drop(host);
+
+    // Re-register after the session is gone. Delivered is historical, not
+    // pending. The same seat with a new assignment gets none of its links.
+    for uuid in [OTHER, FIRST] {
+        let fresh = Host::with_session(dir.path(), uuid, Forget::default().gate(), 43);
+        let grant = ResourceGrant {
+            session: 43,
+            ..grant()
+        };
+        let expected = work.clone();
+        let _registration = fresh
+            .db
+            .register_mail(
+                grant.clone(),
+                Arc::new(Mutex::new(Some(grant))),
+                Checkout::open(&repo).unwrap(),
+                move |_, target, request| target == &expected && matches!(request, Request::Inbox),
+            )
+            .unwrap();
+        let read = |action| mail::collect(&fresh.db, action, deadline());
+        let Response::Routes(keys) = read(Action::Routes).unwrap() else {
+            panic!()
+        };
+        assert!(read(Action::Inbox { route: key.clone() }).is_err());
+        let action = || Action::Inbox {
+            route: keys[0].clone(),
+        };
+        let packet = serde_json::to_value(read(action()).unwrap()).unwrap();
+        assert_eq!(packet["session"], 43);
+        assert!(packet["items"].as_array().unwrap().is_empty());
+        if uuid == FIRST {
+            assert_eq!(packet["recent"][0]["id"], notice.id);
+            assert_eq!(packet["recent"][0]["publication"], batch.id);
+            assert!(packet["recent"][0].get("body").is_none());
+        } else {
+            assert!(packet["recent"].as_array().unwrap().is_empty());
+        }
+        fresh.sessions.send_modify(|rows| rows.value.rows.clear());
+        assert!(read(action()).is_err());
+    }
 }
 
 #[test]

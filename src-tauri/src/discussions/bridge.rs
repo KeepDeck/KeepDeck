@@ -3,7 +3,7 @@
 use super::*;
 use crate::tasks::TasksState;
 use keepdeck_discussions_api::{
-    anchor::Side, DeliveryStatus, PublishedMessage, Resource, ReviewLink,
+    anchor::Side, DeliveryStatus, Notice, PublishedMessage, Resource, ReviewLink,
 };
 use keepdeck_git_operations::domain::wire::GitName;
 use keepdeck_git_operations::infrastructure::GitOperations;
@@ -50,6 +50,17 @@ pub(crate) struct Item {
     publication: String,
     review: String,
     number: u32,
+}
+
+impl From<Notice> for Item {
+    fn from(notice: Notice) -> Self {
+        Self {
+            id: notice.id,
+            publication: notice.link.publication_id,
+            review: notice.link.review_uid,
+            number: notice.number,
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -108,12 +119,7 @@ pub(crate) fn answer(reply: Reply) -> Result<Answer, ()> {
         Reply::Deliveries(rows) => Ok(Answer::Inbox(
             rows.into_iter()
                 .filter(|row| row.status != DeliveryStatus::Delivered)
-                .map(|row| Item {
-                    id: row.notice.id,
-                    publication: row.notice.link.publication_id,
-                    review: row.notice.link.review_uid,
-                    number: row.notice.number,
-                })
+                .map(|row| Item::from(row.notice))
                 .collect(),
         )),
         Reply::Delivery(_) => Ok(Answer::Receipt),
