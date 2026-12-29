@@ -232,17 +232,34 @@ async function inspect(change: GitCommitChange, local: GitChange[] = []) {
   return git;
 }
 
+async function commitAction(label: string) {
+  act(() => { present(host.querySelector(".kdg-commit"), "commit")
+    .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
+  const command = present([...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
+    .find(node => node.textContent === label), label);
+  await act(async () => command.click());
+}
+
+it("replaces the entire file list when comparing the same working tree twice", async () => {
+  const git = await inspect(added(0));
+  const range = { commit: "d".repeat(40), parent: commit };
+  vi.mocked(git.range).mockResolvedValueOnce(page(range, [added(0)], null, "first"))
+    .mockResolvedValueOnce(page(range, [added(0)], null, "second"));
+  vi.mocked(git.exportPatch).mockResolvedValue({ ok: true, value: "cancelled" });
+  await commitAction("Compare with working tree");
+  await commitAction("Compare with working tree");
+  expect(host.querySelectorAll(".kdg-detail .kdg-change")).toHaveLength(1);
+  await click("Export patch…");
+  expect(git.exportPatch).toHaveBeenCalledExactlyOnceWith("scope", "refs", "second", expect.any(MouseEvent));
+});
+
 it("compares tracked WIP first and exports only the newly selected list after opting in", async () => {
   const git = await inspect(added(0), [{ path: "extra.txt", staged: "?", unstaged: "?", detail: { kind: "untracked" } }]);
   const range = { commit: "d".repeat(40), parent: commit };
   vi.mocked(git.range).mockResolvedValueOnce(page(range, [added(0)], null, "tracked"))
     .mockResolvedValueOnce(page(range, [added(0), added(1)], null, "all"));
   vi.mocked(git.exportPatch).mockResolvedValue({ ok: true, value: "cancelled" });
-  act(() => { present(host.querySelector(".kdg-commit"), "commit")
-    .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
-  const command = present([...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
-    .find(node => node.textContent === "Compare with working tree"), "working tree");
-  await act(async () => command.click());
+  await commitAction("Compare with working tree");
   const choice = { kind: "working", left: commit, version: "dirty", untracked: false };
   expect(git.range).toHaveBeenCalledWith("scope", "refs", choice, undefined);
   expect(host.querySelector(".kdg-range")?.textContent).toContain("extra.txt");

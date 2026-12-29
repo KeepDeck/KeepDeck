@@ -125,7 +125,11 @@ function Panel({ session, graph, git, preview, clipboard }: {
   const version = snapshot?.repository?.graphVersion;
   const graphKey = JSON.stringify([snapshot?.scope, version]);
   const [pinned, setPinned] = useState<{ key: string; oid: string }>();
-  const [comparison, setComparison] = useState<{ key: string; choice: GitRangeChoice }>();
+  const [comparison, setComparison] = useState<{ key: string; choice: GitRangeChoice; attempt: number }>();
+  function compare(choice?: GitRangeChoice) {
+    // Even identical inputs start a new selection with its own file IDs.
+    setComparison(current => choice && { key: graphKey, choice, attempt: (current?.attempt ?? 0) + 1 });
+  }
   const left = pinned?.key === graphKey ? pinned.oid : undefined;
   const target = comparison?.choice.kind === "working" ? comparison.choice.left : comparison?.choice.right;
   const choice = comparison?.key === graphKey && target === selected?.oid &&
@@ -602,13 +606,13 @@ function Panel({ session, graph, git, preview, clipboard }: {
                     }}><BackIcon />Back to file</Button>
                   </div>}
                   {choice ? !file && <RangeHeader choice={choice} snapshot={snapshot}
-                    change={next => setComparison(next && { key: graphKey, choice: next })} /> :
+                    change={compare} /> :
                   <header className="kdg-meta kd-selectable">
                     <strong>{selected.subject || "(no subject)"}{selected.subjectTruncated && "…"}</strong>
                     <span>{selected.author}{selected.authorTruncated && "…"} · {commitDate(selected.timestamp)}</span>
                     <code>{selected.oid}</code>
                   </header>}
-                  <CommitFiles key={JSON.stringify([snapshot.scope, repo.graphVersion, selected.oid, choice])} choice={choice}
+                  <CommitFiles key={JSON.stringify([snapshot.scope, repo.graphVersion, selected.oid, choice && comparison?.attempt])} choice={choice}
                     git={git} scope={snapshot.scope} version={repo.graphVersion} row={selected} invalidate={session.invalidate}
                     open={source => {
                       if (!browser?.visiting) setRevision(undefined);
@@ -696,7 +700,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
               integration.close();
               preview.close();
               setRevision(undefined);
-              setComparison({ key: graphKey, choice });
+              compare(choice);
               if ("parents" in menu.item) graph.history.select(menu.item);
               else graph.openTip(choice.kind === "working" ? choice.left : choice.right);
             },
