@@ -2,7 +2,7 @@
 
 use keepdeck_git::checkout::Checkout;
 use keepdeck_git::operation::Operation;
-use keepdeck_git::snapshot::{read, SnapshotError};
+use keepdeck_git::snapshot::{read, read_with_history, SnapshotError};
 use keepdeck_git::status::StatusKind;
 use std::fs;
 use std::os::unix::fs::symlink;
@@ -258,7 +258,15 @@ fn deepening_a_shallow_clone_changes_the_graph_without_moving_a_ref() {
     );
     let checkout = Checkout::open(repo).unwrap();
     let first = read(&checkout, true).unwrap();
-    git(repo, &["fetch", "-q", "--deepen=1"]);
+    let mut started = false;
+    let changed = read_with_history(&checkout, true, |candidate| {
+        started = true;
+        assert_eq!(candidate.graph_version, first.graph_version);
+        git(repo, &["fetch", "-q", "--deepen=1"]);
+    });
+    assert!(started);
+    assert_eq!(changed, Err(SnapshotError::Changed));
+    read_with_history(&checkout, false, |_| panic!("restricted observation")).unwrap();
     let next = read(&checkout, true).unwrap();
     assert_eq!(git(repo, &["rev-list", "--count", "HEAD"]), "2");
     assert_eq!(first.status, next.status);

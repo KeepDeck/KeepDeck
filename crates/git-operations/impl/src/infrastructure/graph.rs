@@ -1,11 +1,18 @@
 use super::{content, Pin};
-use crate::domain::wire::{
-    GitFailure, GitGraphPage, GitGraphRow, GitHead, GitName, GitRepository, GitSearch,
-};
+use crate::domain::wire::{GitFailure, GitGraphPage, GitGraphRow, GitName, GitSearch};
 use crate::domain::GRAPH_PAGE_SIZE;
 use keepdeck_git::checkout::Checkout;
 use keepdeck_git::graph::{Cancel, Cursor, Error, Filter, Row};
-use keepdeck_git::snapshot::Shallow;
+use keepdeck_git::snapshot::{Shallow, Snapshot};
+
+fn starts(snapshot: &Snapshot) -> impl Iterator<Item = &str> {
+    snapshot
+        .refs
+        .iter()
+        .flatten()
+        .filter_map(|r| r.commit.as_deref())
+        .chain(snapshot.status.oid.as_deref())
+}
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use uuid::Uuid;
@@ -18,26 +25,24 @@ pub(super) struct Tips {
 
 // There is only one snapshot probe per pin. Stage its inputs on that worker.
 // Only AcceptGraph publishes them, before answering the snapshot request.
-pub(super) fn prepare(pin: &Pin, repo: &GitRepository, head: &GitHead, boundary: Shallow) {
+pub(super) fn prepare(pin: &Pin, snapshot: &Snapshot) -> Result<(), GitFailure> {
+    let version = snapshot.graph_version.as_ref().ok_or(GitFailure::Changed)?;
     if pin
         .prepared
         .lock()
         .unwrap()
         .as_ref()
-        .is_some_and(|t| t.version == repo.graph_version)
+        .is_some_and(|t| t.version == *version)
     {
-        return;
-    }
-    let mut starts: Vec<_> = repo.refs.iter().filter_map(|r| r.commit.clone()).collect();
-    if let GitHead::Branch { oid, .. } | GitHead::Detached { oid } = head {
-        starts.push(oid.clone());
+        return Ok(());
     }
     let tips = Tips {
-        version: repo.graph_version.clone(),
-        starts,
-        boundary,
+        version: version.clone(),
+        starts: starts(snapshot).map(str::to_owned).collect(),
+        boundary: snapshot.shallow.ok_or(GitFailure::Changed)?,
     };
     *pin.prepared.lock().unwrap() = Some(Arc::new(tips));
+    Ok(())
 }
 
 // The handler alone owns Walk. A worker can outlive it, but only has
@@ -51,6 +56,26 @@ pub(super) struct Walk {
 pub(super) struct Shared {
     cancelled: AtomicBool,
     slot: Mutex<Slot>,
+}
+
+impl Shared {
+    /// Start filling the bounded queue only. The handler retains the Walk
+    /// until the snapshot is accepted and a history page is requested.
+    pub(super) fn preload(&self, checkout: &Checkout, first: &Snapshot) {
+        if self.cancelled.load(Ordering::Acquire) {
+            return;
+        }
+        // Failure to speculate must not prevent the normal on-demand read.
+        if let Ok(cursor) = Cursor::open(checkout.selected(), starts(first), None) {
+            let mut slot = self.slot.lock().unwrap();
+            if matches!(*slot, Slot::Opening) {
+                *slot = Slot::Live {
+                    cancel: cursor.cancel_handle(),
+                    idle: Some(cursor),
+                };
+            }
+        }
+    }
 }
 
 #[derive(Default)]
@@ -219,7 +244,7 @@ mod tests {
 
         let pin = Pin::default();
         pin.checkout.set(Checkout::open(dir).unwrap()).unwrap();
-        let state = snapshot::read(&pin, "scope".into(), true).unwrap();
+        let state = snapshot::read(&pin, "scope".into(), true, None).unwrap();
         let repo = state.repository.unwrap();
         let reference = |name: &str| {
             let name = GitName::Text(format!("refs/tags/{name}"));
@@ -248,6 +273,37 @@ mod tests {
         for oid in [tree, missing, outer] {
             assert_eq!(tip(oid), Err(GitFailure::Unavailable));
         }
+    }
+
+    #[test]
+    fn only_a_shallow_snapshot_primes_the_same_history_as_a_cold_walk() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        git(dir, &["init", "-q", "-b", "main"], b"");
+        let tree = git(dir, &["mktree"], b"");
+        let parent = git(dir, &["commit-tree", &tree], b"old");
+        let tip = git(dir, &["commit-tree", &tree, "-p", &parent], b"tip");
+        git(dir, &["update-ref", "HEAD", &tip], b"");
+        git(dir, &["tag", "-am", "base", "base", &parent], b"");
+
+        let pin = Pin::default();
+        pin.checkout.set(Checkout::open(dir).unwrap()).unwrap();
+        let walk = Walk::default();
+        let load = || snapshot::read(&pin, "scope".into(), true, Some(&walk.shared)).unwrap();
+        load();
+        assert!(matches!(*walk.shared.slot.lock().unwrap(), Slot::Opening));
+        std::fs::write(dir.join(".git/shallow"), format!("{tip}\n")).unwrap();
+        load();
+        let tips = pin.prepared.lock().unwrap().clone().unwrap();
+        assert!(matches!(
+            *walk.shared.slot.lock().unwrap(),
+            Slot::Live { idle: Some(_), .. }
+        ));
+        let page = |shared| read(&pin, &tips, shared, "scope".into(), None).unwrap();
+        let early = page(&walk.shared);
+        assert_eq!(early, page(&Shared::default()));
+        assert_eq!(early.rows.len(), 2);
+        assert!(early.rows.iter().all(|row| row.parents.is_empty()));
     }
 
     #[test]

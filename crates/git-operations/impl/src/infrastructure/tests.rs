@@ -81,7 +81,7 @@ fn dropping_a_walk_interrupts_checkout_verification() {
             git(&dir, &["update-ref", "HEAD", &commit], b"");
             let pin = Pin::default();
             pin.checkout.set(Checkout::open(&dir).unwrap()).unwrap();
-            snapshot::read(&pin, "scope".into(), true).unwrap();
+            snapshot::read(&pin, "scope".into(), true, None).unwrap();
             let tips = pin.prepared.lock().unwrap().clone().unwrap();
             let read = |reader: Reader| reader.read(&pin, &tips, "scope".into());
 

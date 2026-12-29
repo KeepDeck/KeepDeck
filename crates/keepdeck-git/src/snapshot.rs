@@ -84,6 +84,18 @@ pub fn read_for_index(checkout: &Checkout) -> Result<Snapshot, SnapshotError> {
 /// Only a full checkout can include refs and operation markers. A selection
 /// below it always keeps the original status pathspec, whatever the caller asks.
 pub fn read(checkout: &Checkout, include_shared: bool) -> Result<Snapshot, SnapshotError> {
+    read_with_history(checkout, include_shared, |_| {})
+}
+
+/// Let a reader start a shallow walk after the first observation. These
+/// ordered commit IDs are provisional until both passes and the final
+/// checkout verification agree. Never publish that walk on error.
+pub fn read_with_history(
+    checkout: &Checkout,
+    include_shared: bool,
+    start: impl FnOnce(&Snapshot),
+) -> Result<Snapshot, SnapshotError> {
+    let mut start = Some(start);
     checkout.verify().map_err(|_| Changed)?;
     let private = open_dir(&checkout.layout().private).map_err(|_| Unavailable)?;
     let mut modes: Option<(Stat, bool)> = None;
@@ -103,6 +115,11 @@ pub fn read(checkout: &Checkout, include_shared: bool) -> Result<Snapshot, Snaps
                 let item = observe(checkout, &dir, references.as_ref(), cached, files)?;
                 if before != stamp()? {
                     return Err(Changed);
+                }
+                if let Some(start) = start.take() {
+                    if matches!(item.shallow, Some(Shallow(Some(_)))) {
+                        start(&item);
+                    }
                 }
                 modes = before.map(|stat| (stat, item.status.submodules_unchecked));
                 Ok(item)

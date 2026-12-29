@@ -136,7 +136,7 @@ pub(crate) enum Observed {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Read {
     Open(String),
-    Snapshot { include_shared: bool },
+    Snapshot { include_shared: bool, preload: bool },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -296,6 +296,7 @@ pub(crate) enum Event {
         result: Reply,
         roots: Roots,
     },
+    ExpirePreload(String),
     Expire {
         stream: Stream,
         key: String,
@@ -377,6 +378,7 @@ pub(crate) enum Effect {
         generation: u64,
     },
     AcceptGraph(String),
+    DropPreload,
     AcceptLocal(String),
     StopComparison,
     ReadRemotes {
@@ -862,6 +864,11 @@ impl State {
                     current.graph.finish(stream, ask, result, effects);
                 }
             }
+            Event::ExpirePreload(key) => {
+                if let Some(current) = self.selected.as_mut().filter(|s| s.key == key) {
+                    current.graph.stop_preload(effects);
+                }
+            }
             Event::Expire {
                 key,
                 attempt,
@@ -886,11 +893,13 @@ impl State {
                     return;
                 }
                 current.pending = Some(ask);
+                let include_shared = current.extent == Some(GitExtent::Checkout);
                 effects.push(Effect::Probe {
                     ask,
                     key,
                     read: Read::Snapshot {
-                        include_shared: current.extent == Some(GitExtent::Checkout),
+                        include_shared,
+                        preload: include_shared && current.graph.begin_snapshot(),
                     },
                 });
             }

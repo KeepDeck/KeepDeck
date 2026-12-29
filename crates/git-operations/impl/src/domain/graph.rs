@@ -32,6 +32,7 @@ pub(crate) enum Revision {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Graph {
     version: Option<String>,
+    warming: bool,
     history: Walk,
     search: Walk,
     query: Option<GitSearch>,
@@ -62,6 +63,22 @@ struct OpenFile {
 }
 
 impl Graph {
+    /// Budget starts with the first full snapshot, even if the second
+    /// status read stalls or the client never asks for a history page.
+    pub(super) fn begin_snapshot(&mut self) -> bool {
+        if self.version.is_some() {
+            return false;
+        }
+        self.warming = true;
+        true
+    }
+
+    pub(super) fn stop_preload(&mut self, effects: &mut Vec<Effect>) {
+        if std::mem::take(&mut self.warming) {
+            effects.push(Effect::DropPreload);
+        }
+    }
+
     fn stop_file(&mut self, reason: GitFailure, effects: &mut Vec<Effect>) {
         if let Some(file) = self.revision.take() {
             effects.push(Effect::StopRevision);
@@ -125,6 +142,9 @@ impl Graph {
 
     pub(super) fn accept(&mut self, key: &str, version: &str, effects: &mut Vec<Effect>) {
         if self.version.as_deref() != Some(version) {
+            if self.version.is_some() {
+                self.stop_preload(effects);
+            }
             self.stop(GitFailure::Stale, effects);
             self.version = Some(version.to_owned());
             effects.push(Effect::AcceptGraph(key.to_owned()));
@@ -180,6 +200,9 @@ impl Graph {
             }
         }
         walk.page = Some(Page::Reading(ask));
+        if stream == Stream::History {
+            self.warming = false;
+        }
         if let Listing::Search(query) = &listing {
             if open {
                 self.query = Some(query.clone());
@@ -246,6 +269,12 @@ impl Graph {
     }
 
     pub(super) fn work(&self, key: &str, mut owed: Owed<Effect, Event>) -> Owed<Effect, Event> {
+        if self.warming {
+            owed = owed.after(
+                Duration::from_secs(10),
+                Event::ExpirePreload(key.to_owned()),
+            );
+        }
         for (stream, walk) in [
             (Stream::History, &self.history),
             (Stream::Search, &self.search),
@@ -280,5 +309,58 @@ impl Walk {
 
     fn expects(&self, attempt: u64, next: &str) -> bool {
         self.attempt == attempt && matches!(&self.page, Some(Page::Waiting(token)) if token == next)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_current_history_request_takes_the_preload_before_expiry() {
+        let mut graph = Graph::default();
+        let mut effects = Vec::new();
+        assert!(graph.begin_snapshot());
+        let expiry =
+            Owed::nothing().after(Duration::from_secs(10), Event::ExpirePreload("key".into()));
+        assert_eq!(graph.work("key", Owed::nothing()), expiry);
+        graph.accept("key", "v1", &mut effects);
+        assert!(!graph.begin_snapshot());
+        assert_eq!(graph.work("key", Owed::nothing()), expiry);
+        let mut replaced = graph.clone();
+        effects.clear();
+        replaced.accept("key", "v2", &mut effects);
+        assert!(matches!(
+            effects.as_slice(),
+            [Effect::DropPreload, Effect::AcceptGraph(_)]
+        ));
+        let mut expired = graph.clone();
+        effects.clear();
+        expired.stop_preload(&mut effects);
+        expired.stop_preload(&mut effects);
+        assert_eq!(effects, [Effect::DropPreload]);
+        assert_eq!(expired.work("key", Owed::nothing()), Owed::nothing());
+
+        let request = |version: &str| GitGraphRequest {
+            version: version.into(),
+            attempt: 1,
+            next: None,
+        };
+        graph.request(
+            "key".into(),
+            1,
+            request("old"),
+            Listing::History,
+            &mut effects,
+        );
+        assert_eq!(graph.work("key", Owed::nothing()), expiry);
+        graph.request(
+            "key".into(),
+            2,
+            request("v1"),
+            Listing::History,
+            &mut effects,
+        );
+        assert_eq!(graph.work("key", Owed::nothing()), Owed::nothing());
     }
 }

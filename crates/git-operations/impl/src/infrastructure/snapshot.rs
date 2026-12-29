@@ -14,12 +14,21 @@ pub(super) fn read(
     pin: &super::Pin,
     scope: String,
     include_shared: bool,
+    preload: Option<&super::graph::Shared>,
 ) -> Result<GitSnapshot, GitFailure> {
     let checkout = pin.checkout.get().ok_or(GitFailure::Revoked)?;
-    let observation = snapshot::read(checkout, include_shared).map_err(|error| match error {
+    let observation = snapshot::read_with_history(checkout, include_shared, |first| {
+        if let Some(shared) = preload {
+            shared.preload(checkout, first);
+        }
+    })
+    .map_err(|error| match error {
         SnapshotError::Changed => GitFailure::Changed,
         SnapshotError::Unavailable => GitFailure::Unavailable,
     })?;
+    if observation.refs.is_some() {
+        super::graph::prepare(pin, &observation)?;
+    }
     let status = observation.status;
     let repository = match (
         include_shared,
@@ -62,10 +71,6 @@ pub(super) fn read(
         ),
         repository,
     };
-    if let Some(repo) = &result.repository {
-        let boundary = observation.shallow.ok_or(GitFailure::Changed)?;
-        super::graph::prepare(pin, repo, &result.head, boundary);
-    }
     *pin.local.lock().unwrap() = Some(Arc::new(super::comparison::Local {
         version: result.version.clone(),
         changes: result.changes.clone(),

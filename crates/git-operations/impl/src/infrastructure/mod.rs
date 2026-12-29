@@ -19,8 +19,8 @@ mod tree;
 use crate::domain::wire::{
     GitCommitPage, GitCommitRange, GitCommitRequest, GitCommitRequirements, GitComparison,
     GitExtent, GitFailure, GitFile, GitFileRequest, GitGraphPage, GitGraphRequest, GitHead,
-    GitLocalRequest, GitName, GitNotice, GitScope, GitSearch, GitSnapshot, GitTarget,
-    GitTracePage, GitTraceRequest, GitTreeDirectory, GitTreePage,
+    GitLocalRequest, GitName, GitNotice, GitScope, GitSearch, GitSnapshot, GitTarget, GitTracePage,
+    GitTraceRequest, GitTreeDirectory, GitTreePage,
 };
 use crate::domain::{
     update, work, Effect, Event, Listing, Observed, Read, Reply, Revision, Roots, State, Stream,
@@ -127,6 +127,7 @@ impl GitOperations {
             journal: Arc::new(journal::Journal::new(journal_path)),
             with_write: Arc::new(with_write),
             tips: None,
+            preload: None,
             walk: None,
             search: None,
             tree: None,
@@ -450,6 +451,7 @@ struct Handler {
     journal: Arc<journal::Journal>,
     pin: Option<(String, Arc<Pin>)>,
     tips: Option<Arc<graph::Tips>>,
+    preload: Option<graph::Walk>,
     walk: Option<graph::Walk>,
     search: Option<graph::Walk>,
     tree: Option<tree::Walk>,
@@ -606,6 +608,7 @@ impl Effects<Effect, Event> for Handler {
                     move |pin, scope, cancelled| table.read(pin, scope, request, cancelled),
                 ));
             }
+            Effect::DropPreload => self.preload = None,
             Effect::AcceptGraph(key) => {
                 self.table = Default::default();
                 self.tips = self
@@ -633,7 +636,11 @@ impl Effects<Effect, Event> for Handler {
                             (Stream::History, &mut self.walk, None)
                         };
                         if open {
-                            *walk = Some(graph::Walk::default());
+                            *walk = Some(if stream == Stream::History {
+                                self.preload.take().unwrap_or_default()
+                            } else {
+                                graph::Walk::default()
+                            });
                         }
                         let reader = walk
                             .as_ref()
@@ -707,6 +714,7 @@ impl Effects<Effect, Event> for Handler {
             }
             Effect::Release(key) => {
                 if self.pin.as_ref().is_some_and(|(active, _)| *active == key) {
+                    self.preload = None;
                     self.walk = None;
                     self.tree = None;
                     self.tips = None;
@@ -736,6 +744,8 @@ impl Effects<Effect, Event> for Handler {
                     .as_ref()
                     .filter(|(active, _)| *active == key)
                     .map(|(_, pin)| Arc::downgrade(pin));
+                let preload = matches!(read, Read::Snapshot { preload: true, .. })
+                    .then(|| self.preload.insert(graph::Walk::default()).shared.clone());
                 let watch = self.watch.clone();
                 let journal = self.journal.clone();
                 let notify = events.clone();
@@ -744,7 +754,15 @@ impl Effects<Effect, Event> for Handler {
                     let scope = key.clone();
                     let result = supervised(move || {
                         Ok(match pin.and_then(|pin| pin.upgrade()) {
-                            Some(pin) => probe(&pin, scope, read, watch, notify, &journal),
+                            Some(pin) => probe(
+                                &pin,
+                                scope,
+                                read,
+                                watch,
+                                notify,
+                                &journal,
+                                preload.as_deref(),
+                            ),
                             None => Err(GitFailure::Revoked),
                         })
                     })
@@ -769,11 +787,12 @@ fn probe(
     watch: Watch,
     events: Events<Event>,
     journal: &journal::Journal,
+    preload: Option<&graph::Shared>,
 ) -> Reply {
     let path = match read {
         Read::Open(path) => path,
-        Read::Snapshot { include_shared } => {
-            return snapshot::read(pin, scope, include_shared)
+        Read::Snapshot { include_shared, .. } => {
+            return snapshot::read(pin, scope, include_shared, preload)
                 .map(|value| Observed::Snapshot(Box::new(value)));
         }
     };
