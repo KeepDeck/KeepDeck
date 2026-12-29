@@ -1,5 +1,6 @@
 //! Exact worktree images for a selection of unstaged paths. Neither
 //! direction writes the index, including when a file is partially staged.
+mod apply;
 mod archive;
 
 use super::{

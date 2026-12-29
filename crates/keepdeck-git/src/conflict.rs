@@ -15,6 +15,8 @@ use sha2::{Digest, Sha256};
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) use resolve::delete;
 pub use resolve::{resolve, Choice};
 pub use save::save;
 pub const MAX_BYTES: usize = blob::BLOB_MAX_BYTES;

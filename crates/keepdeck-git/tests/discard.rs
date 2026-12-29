@@ -139,11 +139,111 @@ fn an_unborn_checkout_has_no_index_to_replace_or_invent() {
     fs::write(repo.join("new"), b"local").unwrap();
     let c = Checkout::open(repo).unwrap();
     let plan = prepare(&c, &version(&c), &[b"new".to_vec()]).unwrap();
-    let digest = plan.backup(&c, &file).unwrap();
+    let mut digest = [0; 32];
+    plan.apply_recorded(&c, &file, |id| {
+        digest = id;
+        Ok(())
+    })
+    .unwrap();
+    assert!(!repo.join("new").exists());
+    restore(&c, &version(&c), &file, digest)
+        .unwrap()
+        .apply_recorded(&c, &file, |_| Ok(()))
+        .unwrap();
+    assert_eq!(fs::read(repo.join("new")).unwrap(), b"local");
     assert!(inspect(&c, &file, digest).unwrap().index_matches);
     assert!(!repo.join(".git/index").exists());
     let other = private();
     git(other.path(), &["init", "-qb", "main"], b"");
     let other = Checkout::open(other.path()).unwrap();
     assert!(inspect(&other, &file, digest).is_err());
+}
+
+#[test]
+fn discard_then_restore_after_restart_preserves_the_partial_index_and_unselected_bytes() {
+    let dir = private();
+    let storage = private();
+    let archive = storage.path().join("backup");
+    let repo = dir.path();
+    let c = setup(repo);
+    let path = repo.join("file");
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o750)).unwrap();
+    fs::write(repo.join("neighbour"), b"unsaved").unwrap();
+    let index = fs::read(repo.join(".git/index")).unwrap();
+    let mut digest = [0; 32];
+    let plan = prepare(&c, &version(&c), &paths()).unwrap();
+    plan.apply_recorded(&c, &archive, |hash| {
+        digest = hash;
+        assert!(repo.join(".git/index.lock").is_file());
+        assert_eq!(fs::read(&path)?, b"C\0\xff");
+        assert!(inspect(&c, &archive, hash)
+            .unwrap()
+            .files
+            .iter()
+            .all(|(_, s)| *s == State::Original));
+        Ok(())
+    })
+    .unwrap();
+    drop(c);
+    assert_eq!(fs::read(&path).unwrap(), b"B");
+    assert_eq!(fs::read(repo.join("missing")).unwrap(), b"A");
+    assert!(!repo.join("new").exists());
+    assert_eq!(fs::read(repo.join("neighbour")).unwrap(), b"unsaved");
+    assert_eq!(fs::read(repo.join(".git/index")).unwrap(), index);
+    assert!(!repo.join(".git/index.lock").exists());
+
+    let c = Checkout::open(repo).unwrap();
+    let back = restore(&c, &version(&c), &archive, digest).unwrap();
+    back.apply_recorded(&c, &archive, |hash| {
+        assert_eq!(hash, digest);
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(fs::read(&path).unwrap(), b"C\0\xff");
+    assert_eq!(
+        fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+        0o750
+    );
+    assert!(!repo.join("missing").exists());
+    assert_eq!(fs::read(repo.join("new")).unwrap(), b"untracked");
+    assert_eq!(fs::read(repo.join("neighbour")).unwrap(), b"unsaved");
+    assert_eq!(fs::read(repo.join(".git/index")).unwrap(), index);
+    assert_eq!(git(repo, &["show", ":file"], b""), "B");
+    assert_eq!(git(repo, &["show", "HEAD:file"], b""), "A");
+}
+
+#[test]
+fn failed_backup_recording_and_changes_at_the_write_boundary_veto_the_whole_selection() {
+    let dir = private();
+    let storage = private();
+    let repo = dir.path();
+    let c = setup(repo);
+    let index = fs::read(repo.join(".git/index")).unwrap();
+    let plan = || prepare(&c, &version(&c), &paths()).unwrap();
+    let occupied = storage.path().join("occupied");
+    fs::write(&occupied, b"prior").unwrap();
+    assert_eq!(
+        plan().apply_recorded(&c, &occupied, |_| panic!("no verified copy")),
+        Err(Error::Recording)
+    );
+    assert_eq!(fs::read(&occupied).unwrap(), b"prior");
+    let log = storage.path().join("log");
+    assert_eq!(
+        plan().apply_recorded(&c, &log, |_| Err(std::io::Error::other("journal"))),
+        Err(Error::Recording)
+    );
+    let lost = storage.path().join("lost");
+    assert!(plan()
+        .apply_recorded(&c, &lost, |_| fs::remove_file(&lost))
+        .is_err());
+
+    let race = storage.path().join("race");
+    assert!(plan()
+        .apply_recorded(&c, &race, |_| fs::write(repo.join("new"), b"editor"))
+        .is_err());
+    assert_eq!(fs::read(repo.join("new")).unwrap(), b"editor");
+    assert_eq!(fs::read(repo.join("file")).unwrap(), b"C\0\xff");
+    assert!(!repo.join("missing").exists());
+    assert_eq!(fs::read(repo.join(".git/index")).unwrap(), index);
+    assert!(!repo.join(".git/index.lock").exists());
 }

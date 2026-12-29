@@ -20,7 +20,7 @@ fn same(a: Stat, b: Stat) -> bool {
     (a.dev, a.ino) == (b.dev, b.ino)
 }
 
-pub(super) fn matches(file: &File, stamp: Stat, bytes: &[u8]) -> Result<(), Error> {
+pub(crate) fn matches(file: &File, stamp: Stat, bytes: &[u8]) -> Result<(), Error> {
     let mut f = file;
     if stat_of(file)? != stamp {
         return Err(Changed);
@@ -128,14 +128,14 @@ pub(super) fn scratch_name() -> String {
     )
 }
 
-pub(super) struct Pending<'a> {
+pub(crate) struct Pending<'a> {
     dir: &'a File,
     name: String,
     file: File,
 }
 
 impl<'a> Pending<'a> {
-    pub(super) fn write(dir: &'a File, mode: u32, bytes: &[u8]) -> Result<Self, Error> {
+    pub(crate) fn write(dir: &'a File, mode: u32, bytes: &[u8]) -> Result<Self, Error> {
         let name = scratch_name();
         let file = openat(
             dir,
@@ -183,7 +183,39 @@ impl<'a> Pending<'a> {
         Err(Unsupported)
     }
 
-    pub(super) fn publish(
+    pub(crate) fn check(
+        &self,
+        original: Option<&File>,
+        mode: u32,
+        bytes: &[u8],
+    ) -> Result<(), Error> {
+        if let Some(original) = original {
+            compatible(original, &self.file)?;
+        }
+        if replaceable(&self.file)? != mode {
+            return Err(Changed);
+        }
+        matches(&self.file, self.at()?, bytes)
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pub(crate) fn create(&self, name: &OsStr, mode: u32, bytes: &[u8]) -> Result<(), Error> {
+        use rustix::fs::{renameat_with, RenameFlags};
+        self.check(None, mode, bytes)?;
+        renameat_with(
+            self.dir,
+            self.name.as_str(),
+            self.dir,
+            name,
+            RenameFlags::NOREPLACE,
+        )
+        .map_err(|_| Changed)?;
+        let installed = stat_at(self.dir, name).map_err(|_| Uncertain)?;
+        matches(&self.file, installed, bytes).map_err(|_| Uncertain)?;
+        self.dir.sync_all().map_err(|_| Uncertain)
+    }
+
+    pub(crate) fn publish(
         &self,
         name: &OsStr,
         original: &File,

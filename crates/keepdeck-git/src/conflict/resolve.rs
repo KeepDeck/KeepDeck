@@ -111,7 +111,7 @@ fn update(edit: &index::Edit<'_>, path: &[u8], result: Option<&Stage>) -> Result
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-fn delete(
+pub(crate) fn delete(
     parent: &File,
     name: &OsStr,
     file: &File,
