@@ -65,6 +65,11 @@ fn observe(checkout: &Checkout, version: &str) -> Result<Snapshot, Error> {
     if !snap.status.entries.is_empty() {
         return Err(Dirty);
     }
+    check_history(checkout)?;
+    Ok(snap)
+}
+
+pub(super) fn check_history(checkout: &Checkout) -> Result<(), Error> {
     // A boundary or graft can change ancestry without moving either tip.
     let common = open_dir(&checkout.layout().common).map_err(|_| Unavailable)?;
     for file in ["shallow", "info/grafts"] {
@@ -85,7 +90,7 @@ fn observe(checkout: &Checkout, version: &str) -> Result<Snapshot, Error> {
     {
         return Err(Unsupported);
     }
-    Ok(snap)
+    Ok(())
 }
 
 fn direct(refs: &[Reference], name: &str, expected: &str) -> Result<(), Error> {
@@ -108,7 +113,7 @@ fn direct(refs: &[Reference], name: &str, expected: &str) -> Result<(), Error> {
 // Subtract the pinned graph tips from one commit. No output means at
 // least one of those tips reaches it. Never use --all (includes private
 // namespaces) or pass a user-provided ref as a revision expression.
-fn reachable<'a>(
+pub(super) fn reachable<'a>(
     root: &Path,
     id: &str,
     tips: impl Iterator<Item = &'a str>,

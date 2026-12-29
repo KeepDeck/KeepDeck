@@ -1,6 +1,7 @@
 //! Worktree-local evidence of an operation. Neither conflicts in the index
 //! nor their absence identify an operation or say whether it can continue.
 
+pub mod branch;
 pub mod control;
 pub mod plan;
 pub mod start;

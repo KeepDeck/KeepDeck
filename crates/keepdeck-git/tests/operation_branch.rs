@@ -1,0 +1,358 @@
+#![cfg(unix)]
+mod support;
+
+use keepdeck_git::checkout::Checkout;
+use keepdeck_git::operation::{
+    branch::{preview, run, Action, Error, Plan},
+    control::Outcome,
+};
+use keepdeck_git::snapshot;
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
+use support::git;
+
+const MAIN: &str = "refs/heads/main";
+const TOPIC: &str = "refs/heads/topic";
+
+fn init(root: &Path) -> String {
+    git(root, &["init", "-qb", "main"], b"");
+    commit(root, "first");
+    git(root, &["rev-parse", "HEAD"], b"")
+}
+
+fn commit(root: &Path, text: &str) {
+    fs::write(root.join("file"), text).unwrap();
+    git(root, &["add", "file"], b"");
+    git(root, &["commit", "-qm", text], b"");
+}
+
+fn version(checkout: &Checkout) -> String {
+    snapshot::read_for_index(checkout).unwrap().version
+}
+
+fn apply(checkout: &Checkout, action: Action, target: &str, reference: Option<&str>) {
+    let v = version(checkout);
+    let plan = preview(checkout, &v, &action, target, reference).unwrap();
+    assert_eq!(
+        run(checkout, &v, &action, target, reference, &plan.evidence()),
+        Ok(Outcome::Completed),
+        "{action:?}"
+    );
+}
+
+fn create(name: &str) -> Action {
+    Action::Create { name: name.into() }
+}
+
+#[test]
+fn an_unborn_head_stays_unborn_until_switch_and_uses_the_repository_object_width() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    git(
+        root,
+        &["init", "-qb", "main", "--object-format=sha256"],
+        b"",
+    );
+    commit(root, "first");
+    let tip = git(root, &["rev-parse", "HEAD"], b"");
+    git(root, &["switch", "--orphan", "empty"], b"");
+    let checkout = Checkout::open(root).unwrap();
+    assert_eq!(
+        preview(&checkout, &version(&checkout), &create("empty"), &tip, None),
+        Err(Error::Exists)
+    );
+    apply(&checkout, create("topic"), &tip, Some(MAIN));
+    assert_eq!(
+        git(root, &["symbolic-ref", "HEAD"], b""),
+        "refs/heads/empty"
+    );
+    apply(&checkout, Action::Switch, &tip, Some(TOPIC));
+    assert_eq!(git(root, &["rev-parse", "HEAD"], b""), tip);
+}
+
+#[test]
+fn create_from_a_tag_or_ancestor_then_switch_rename_detach_and_delete() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let first = init(root);
+    git(root, &["tag", "-am", "base", "base"], b"");
+    commit(root, "second");
+    let second = git(root, &["rev-parse", "HEAD"], b"");
+    let checkout = Checkout::open(root).unwrap();
+    apply(&checkout, create("topic"), &first, Some("refs/tags/base"));
+    assert_eq!(git(root, &["rev-parse", TOPIC], b""), first);
+    assert_eq!(git(root, &["symbolic-ref", "HEAD"], b""), MAIN);
+    apply(&checkout, create("old"), &first, None);
+    git(
+        root,
+        &["config", "branch.topic.description", "keep me"],
+        b"",
+    );
+    apply(&checkout, Action::Switch, &first, Some(TOPIC));
+    assert_eq!(fs::read_to_string(root.join("file")).unwrap(), "first");
+    apply(
+        &checkout,
+        Action::Rename {
+            name: "nested/renamed".into(),
+        },
+        &first,
+        Some(TOPIC),
+    );
+    let renamed = "refs/heads/nested/renamed";
+    assert_eq!(git(root, &["symbolic-ref", "HEAD"], b""), renamed);
+    assert_eq!(
+        git(root, &["config", "branch.nested/renamed.description"], b""),
+        "keep me"
+    );
+    assert!(!git(root, &["reflog", "show", renamed], b"").is_empty());
+    assert_eq!(
+        preview(
+            &checkout,
+            &version(&checkout),
+            &Action::Delete,
+            &first,
+            Some(renamed)
+        ),
+        Err(Error::Active)
+    );
+    assert_eq!(
+        preview(
+            &checkout,
+            &version(&checkout),
+            &Action::Delete,
+            &second,
+            Some(MAIN)
+        ),
+        Err(Error::Unmerged)
+    );
+    apply(&checkout, Action::Detach, &second, Some(MAIN));
+    assert!(snapshot::read_for_index(&checkout).unwrap().status.detached);
+    apply(&checkout, Action::Delete, &first, Some(renamed));
+    assert_eq!(git(root, &["branch", "--list", "nested/*"], b""), "");
+    apply(&checkout, Action::Switch, &second, Some(MAIN));
+    assert_eq!(git(root, &["symbolic-ref", "HEAD"], b""), MAIN);
+}
+
+#[test]
+fn invalid_names_hidden_objects_moved_refs_and_replaced_checkouts_are_rejected() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("repo");
+    fs::create_dir(&root).unwrap();
+    let first = init(&root);
+    let hidden = git(
+        &root,
+        &["commit-tree", "HEAD^{tree}", "-m", "unreachable"],
+        b"",
+    );
+    git(&root, &["branch", "topic"], b"");
+    commit(&root, "second");
+    let checkout = Checkout::open(&root).unwrap();
+    let v = version(&checkout);
+    let check = |action: Action, target: &str, reference: Option<&str>| -> Result<Plan, Error> {
+        preview(&checkout, &v, &action, target, reference)
+    };
+    for name in ["-D", "a..b", "HEAD", "@{-1}", "a\nb", "path/.x", "bad.lock"] {
+        assert_eq!(
+            check(create(name), &first, None),
+            Err(Error::InvalidName),
+            "{name}"
+        );
+    }
+    git(
+        &root,
+        &["symbolic-ref", "refs/heads/ghost", "refs/heads/missing"],
+        b"",
+    );
+    for name in ["topic", "topic/sub", "MAIN", "ghost"] {
+        assert_eq!(
+            check(create(name), &first, None),
+            Err(Error::Exists),
+            "{name}"
+        );
+    }
+    assert_eq!(check(create("new"), &hidden, None), Err(Error::Unsupported));
+    assert_eq!(
+        check(create("new"), &first, Some(MAIN)),
+        Err(Error::Changed)
+    );
+    let action = Action::Rename { name: "new".into() };
+    let plan = check(action.clone(), &first, Some(TOPIC)).unwrap();
+    let run_rename = || {
+        run(
+            &checkout,
+            &v,
+            &action,
+            &first,
+            Some(TOPIC),
+            &plan.evidence(),
+        )
+    };
+    git(
+        &root,
+        &["config", "branch.topic.description", "changed"],
+        b"",
+    );
+    assert_eq!(run_rename(), Err(Error::Changed));
+    git(&root, &["update-ref", TOPIC, "HEAD"], b"");
+    assert_eq!(run_rename(), Err(Error::Changed));
+    assert_eq!(git(&root, &["branch", "--list", "new"], b""), "");
+    fs::rename(&root, tmp.path().join("old")).unwrap();
+    fs::create_dir(&root).unwrap();
+    init(&root);
+    assert_eq!(run_rename(), Err(Error::Changed));
+}
+
+#[test]
+fn a_linked_checkout_holds_its_branch_even_after_preview() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let first = init(root);
+    git(root, &["branch", "topic"], b"");
+    let checkout = Checkout::open(root).unwrap();
+    let v = version(&checkout);
+    let plan = preview(&checkout, &v, &Action::Switch, &first, Some(TOPIC)).unwrap();
+    let other = tempfile::tempdir().unwrap();
+    let linked = other.path().canonicalize().unwrap().join("line\nbreak");
+    git(
+        root,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--lock",
+            linked.to_str().unwrap(),
+            "topic",
+        ],
+        b"",
+    );
+    assert_eq!(
+        run(
+            &checkout,
+            &v,
+            &Action::Switch,
+            &first,
+            Some(TOPIC),
+            &plan.evidence()
+        ),
+        Err(Error::Occupied(linked.clone()))
+    );
+    for action in [Action::Rename { name: "new".into() }, Action::Delete] {
+        assert_eq!(
+            preview(&checkout, &v, &action, &first, Some(TOPIC)),
+            Err(Error::Occupied(linked.clone()))
+        );
+    }
+    assert_eq!(git(&linked, &["symbolic-ref", "HEAD"], b""), TOPIC);
+    git(&linked, &["switch", "-q", "--detach"], b"");
+    let admin = Checkout::open(&linked).unwrap().layout().private.clone();
+    fs::write(admin.join("BISECT_START"), "topic\n").unwrap();
+    assert_eq!(
+        preview(&checkout, &v, &Action::Switch, &first, Some(TOPIC)),
+        Err(Error::Occupied(linked))
+    );
+}
+
+#[test]
+fn detach_cannot_bring_in_a_gitlink_or_interrupt_an_operation() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let first = init(root);
+    let tree = support::tree(root, &[("160000 commit", &first, b"nested")]);
+    let tip = git(
+        root,
+        &["commit-tree", &tree, "-p", &first, "-m", "nested"],
+        b"",
+    );
+    git(root, &["update-ref", TOPIC, &tip], b"");
+    let checkout = Checkout::open(root).unwrap();
+    assert_eq!(
+        preview(&checkout, &version(&checkout), &Action::Detach, &tip, None),
+        Err(Error::Unsupported)
+    );
+    fs::write(root.join(".git/MERGE_HEAD"), format!("{tip}\n")).unwrap();
+    assert_eq!(
+        preview(
+            &checkout,
+            &version(&checkout),
+            &Action::Detach,
+            &first,
+            None
+        ),
+        Err(Error::Busy)
+    );
+    assert_eq!(git(root, &["symbolic-ref", "HEAD"], b""), MAIN);
+}
+
+#[test]
+fn switch_refuses_dirty_hidden_and_ignored_edits_and_never_invokes_drivers() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    init(root);
+    git(root, &["switch", "-qc", "topic"], b"");
+    fs::write(root.join("secret"), "tracked").unwrap();
+    git(root, &["add", "-f", "secret"], b"");
+    commit(root, "second");
+    let target = git(root, &["rev-parse", "HEAD"], b"");
+    git(root, &["switch", "-q", "main"], b"");
+    let checkout = Checkout::open(root).unwrap();
+    let check = || {
+        preview(
+            &checkout,
+            &version(&checkout),
+            &Action::Switch,
+            &target,
+            Some(TOPIC),
+        )
+    };
+    let clean = version(&checkout);
+    let plan = check().unwrap();
+    fs::create_dir_all(root.join(".git/info")).unwrap();
+    fs::write(root.join(".git/info/exclude"), "secret\n").unwrap();
+    fs::write(root.join("secret"), "ignored").unwrap();
+    assert_eq!(
+        run(
+            &checkout,
+            &clean,
+            &Action::Switch,
+            &target,
+            Some(TOPIC),
+            &plan.evidence()
+        ),
+        Err(Error::Dirty)
+    );
+    assert_eq!(fs::read_to_string(root.join("secret")).unwrap(), "ignored");
+    fs::remove_file(root.join("secret")).unwrap();
+    fs::write(root.join("file"), "local change").unwrap();
+    assert_eq!(check(), Err(Error::Dirty));
+    git(root, &["update-index", "--assume-unchanged", "file"], b"");
+    assert_eq!(check(), Err(Error::Unsupported));
+    git(
+        root,
+        &["update-index", "--no-assume-unchanged", "file"],
+        b"",
+    );
+    git(root, &["add", "file"], b"");
+    assert_eq!(check(), Err(Error::Dirty));
+    git(
+        root,
+        &["restore", "--source=HEAD", "--staged", "--worktree", "file"],
+        b"",
+    );
+    let hook = root.join(".git/hooks/post-checkout");
+    fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    fs::write(&hook, "#!/bin/sh\necho ran > .git/ran\n").unwrap();
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    git(
+        root,
+        &["config", "filter.probe.smudge", "echo ran > .git/ran; cat"],
+        b"",
+    );
+    fs::write(root.join(".git/info/attributes"), "file filter=probe\n").unwrap();
+    assert_eq!(check(), Err(Error::Unsupported));
+    git(root, &["config", "--unset", "filter.probe.smudge"], b"");
+    apply(&checkout, Action::Switch, &target, Some(TOPIC));
+    assert!(!root.join(".git/ran").exists());
+    git(root, &["switch", "-q", "main"], b"");
+    assert!(root.join(".git/ran").exists());
+}

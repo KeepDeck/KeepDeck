@@ -1,0 +1,494 @@
+//! Local branch changes under the caller's repository lock. A preview is
+//! process-local evidence, never authority to run an arbitrary Git command.
+mod worktrees;
+
+use super::control::{self, Outcome};
+use super::{exists, git, oid, plan, Operation};
+use crate::checkout::Checkout;
+use crate::refs::Reference;
+use crate::{cmd, compare, guard, head, snapshot, status, GitError};
+use keepdeck_fs::beneath::{open_dir, stat_beneath, Kind};
+use std::collections::hash_map::RandomState;
+use std::hash::{BuildHasher, Hash};
+use std::io::{Seek, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::sync::OnceLock;
+
+#[derive(Clone, Debug, Eq, PartialEq, Hash)]
+pub enum Action {
+    Create { name: String },
+    Rename { name: String },
+    Delete,
+    Switch,
+    Detach,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Error {
+    Changed,
+    Busy,
+    Unsupported,
+    Unavailable,
+    Dirty,
+    InvalidName,
+    Exists,
+    Active,
+    Unmerged,
+    /// The caller must check access before offering to open this checkout.
+    Occupied(PathBuf),
+}
+
+use Error::*;
+
+impl From<GitError> for Error {
+    fn from(_: GitError) -> Self {
+        Unavailable
+    }
+}
+
+impl From<control::Error> for Error {
+    fn from(value: control::Error) -> Self {
+        match value {
+            control::Error::Changed => Changed,
+            control::Error::Unavailable => Unavailable,
+            control::Error::Busy | control::Error::Unresolved => Busy,
+            control::Error::Unsupported => Unsupported,
+            control::Error::Dirty => Dirty,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Plan {
+    pub head: Option<String>,
+    pub branch: Option<String>,
+    pub target: String,
+    source: Option<String>,
+    settings: Option<u64>,
+    evidence: u64,
+}
+
+impl Plan {
+    pub fn evidence(&self) -> String {
+        format!("{:016x}", self.evidence)
+    }
+}
+
+fn local(reference: Option<&str>) -> Result<&str, Error> {
+    reference
+        .and_then(|r| r.strip_prefix("refs/heads/"))
+        .ok_or(InvalidName)
+}
+
+fn check_name(root: &Path, name: &str) -> Result<(), Error> {
+    if name.is_empty()
+        || name.len() > 4096
+        || name.contains('\0')
+        || name.starts_with('-')
+        || name == "@"
+        || name.eq_ignore_ascii_case("HEAD")
+        || head::is_commit_sha(name)
+    {
+        return Err(InvalidName);
+    }
+    // --branch can expand the previous checkout shorthand. Validate only
+    // the exact fully qualified name that the command will address.
+    match git(root, &["check-ref-format", &format!("refs/heads/{name}")]) {
+        Ok(_) => Ok(()),
+        Err(_) => Err(InvalidName),
+    }
+}
+
+fn conflicts(existing: &[u8], name: &[u8]) -> bool {
+    let n = existing.len().min(name.len());
+    existing[..n].eq_ignore_ascii_case(&name[..n])
+        && (existing.len() == name.len()
+            || existing.get(n) == Some(&b'/')
+            || name.get(n) == Some(&b'/'))
+}
+
+// Include values in comparisons without exposing credentials, paths or
+// descriptions in a Plan or its Debug output.
+fn fingerprint(value: impl Hash) -> u64 {
+    static SEED: OnceLock<RandomState> = OnceLock::new();
+    SEED.get_or_init(RandomState::new).hash_one(value)
+}
+
+fn config(root: &Path) -> Result<Vec<u8>, Error> {
+    let (cmd, shown) = guard::command(
+        root,
+        &["config", "--includes", "-z", "--get-regexp", r"^branch\."],
+    );
+    let Some(list) = cmd::lookup(cmd, shown, 256 * 1024, &AtomicBool::new(false), "")? else {
+        return Ok(Vec::new());
+    };
+    if list.truncated || !list.bytes.ends_with(&[0]) {
+        return Err(Unsupported);
+    }
+    Ok(list.bytes)
+}
+
+// Compare the values and keys relative to the branch section. A rename
+// changes the section name, while the upstream and description must survive.
+fn section(settings: &[u8], name: &str) -> Option<u64> {
+    let prefix = format!("branch.{name}.");
+    let rows: Vec<_> = settings
+        .split(|b| *b == 0)
+        .filter_map(|row| row.strip_prefix(prefix.as_bytes()))
+        .filter(|row| {
+            !row.split(|b| *b == b'\n')
+                .next()
+                .unwrap_or_default()
+                .contains(&b'.')
+        })
+        .collect();
+    (!rows.is_empty()).then(|| fingerprint(rows))
+}
+
+fn source<'a>(
+    refs: &'a [Reference],
+    reference: Option<&str>,
+    target: &str,
+) -> Result<Option<&'a Reference>, Error> {
+    let Some(name) = reference else {
+        return Ok(None);
+    };
+    let entry = refs
+        .iter()
+        .find(|r| r.name == name.as_bytes())
+        .ok_or(Changed)?;
+    if entry.symbolic.is_some() {
+        return Err(Unsupported);
+    }
+    if entry.commit.as_deref() != Some(target) {
+        return Err(Changed);
+    }
+    Ok(Some(entry))
+}
+
+fn clean_switch(root: &Path, snapshot: &snapshot::Snapshot, target: &str) -> Result<(), Error> {
+    if !snapshot.status.entries.is_empty() {
+        return Err(Dirty);
+    }
+    if snapshot.status.submodules_unchecked {
+        return Err(Unsupported);
+    }
+    control::protect_untracked(root, Some(target), &[])?;
+    let listing = guard::read(
+        root,
+        &["ls-tree", "-r", "-z", target, "--"],
+        compare::MAX_BYTES,
+    )?;
+    if listing.truncated
+        || listing.bytes.split_inclusive(|b| *b == 0).any(|line| {
+            !line.ends_with(&[0])
+                || !matches!(line.get(..7), Some(b"100644 " | b"100755 " | b"120000 "))
+        })
+    {
+        return Err(Unsupported);
+    }
+    Ok(())
+}
+
+/// The reference, when present, is fully qualified. The target is always
+/// the exact commit, including for annotated tags. A name in Action is short.
+pub fn preview(
+    checkout: &Checkout,
+    version: &str,
+    action: &Action,
+    target: &str,
+    reference: Option<&str>,
+) -> Result<Plan, Error> {
+    let root = checkout.selected();
+    if root != checkout.layout().root {
+        return Err(Unsupported);
+    }
+    checkout.verify().map_err(|_| Changed)?;
+    let private = open_dir(&checkout.layout().private).map_err(|_| Changed)?;
+    for lock in ["index.lock", "HEAD.lock", "BISECT_START"] {
+        if exists(&private, lock, Kind::File)? {
+            return Err(Busy);
+        }
+    }
+    let snapshot = control::current(checkout, version)?;
+    if snapshot.operation != Some(Operation::None) {
+        return Err(Busy);
+    }
+    let refs = snapshot.refs.as_deref().ok_or(Unsupported)?;
+    let head = snapshot.status.oid.as_deref();
+    let branch = snapshot
+        .status
+        .branch
+        .as_deref()
+        .map(std::str::from_utf8)
+        .transpose()
+        .map_err(|_| Unsupported)?;
+    if let Some(branch) = branch {
+        if git(root, &["symbolic-ref", "--no-recurse", "HEAD"])?
+            != format!("refs/heads/{branch}\n").as_bytes()
+        {
+            return Err(Unsupported);
+        }
+    } else if !snapshot.status.detached || head.is_none() {
+        return Err(Unsupported);
+    }
+
+    let (table, width) = super::format(&git(
+        root,
+        &[
+            "rev-parse",
+            "--show-ref-format",
+            "--show-object-format=storage",
+        ],
+    )?)?;
+    if table
+        || oid(target.as_bytes(), width).is_none()
+        || target.bytes().any(|b| b.is_ascii_uppercase())
+    {
+        return Err(Unsupported);
+    }
+    let new = match action {
+        Action::Create { name } | Action::Rename { name } => Some(name.as_str()),
+        _ => None,
+    };
+    if let Some(name) = new {
+        check_name(root, name)?;
+        if refs
+            .iter()
+            .filter_map(|r| r.name.strip_prefix(b"refs/heads/"))
+            .any(|r| conflicts(r, name.as_bytes()))
+            || branch.is_some_and(|b| conflicts(b.as_bytes(), name.as_bytes()))
+        {
+            return Err(Exists);
+        }
+    }
+    let mut held = Vec::new();
+    if matches!(
+        action,
+        Action::Switch | Action::Rename { .. } | Action::Delete
+    ) {
+        let name = local(reference)?;
+        check_name(root, name)?;
+        if Some(name) == branch && !matches!(action, Action::Rename { .. }) {
+            return Err(Active);
+        }
+        held.push(reference.ok_or(InvalidName)?);
+    }
+    let destination = new.map(|n| format!("refs/heads/{n}"));
+    // for-each-ref omits dangling symbolic refs. Older Git will replace
+    // such a ref even in a no-deref create transaction.
+    if let Some(full) = &destination {
+        let common = open_dir(&checkout.layout().common).map_err(|_| Changed)?;
+        match stat_beneath(&common, Path::new(full)) {
+            Ok(_) => return Err(Exists),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return Err(Unavailable),
+        }
+    }
+    held.extend(destination.as_deref());
+    let source = source(refs, reference, target)?;
+    let worktrees = worktrees::check(checkout, &held)?;
+    let settings = config(root)?;
+    if new.is_some_and(|name| section(&settings, name).is_some()) {
+        return Err(Exists);
+    }
+    let prior = local(reference)
+        .ok()
+        .and_then(|name| section(&settings, name));
+    plan::check_history(checkout)?;
+    if git(root, &["cat-file", "-t", target])? != b"commit\n" {
+        return Err(Unsupported);
+    }
+    if source.is_none()
+        && !plan::reachable(
+            root,
+            target,
+            refs.iter().filter_map(|r| r.commit.as_deref()).chain(head),
+        )?
+    {
+        return Err(Unsupported);
+    }
+    if *action == Action::Delete {
+        if head.is_none() || !plan::reachable(root, target, head.into_iter())? {
+            return Err(Unmerged);
+        }
+        if let Some(upstream) = source.and_then(|entry| entry.upstream.as_ref()) {
+            let tip = refs
+                .iter()
+                .find(|r| &r.name == upstream)
+                .and_then(|r| r.commit.as_deref())
+                .ok_or(Unmerged)?;
+            if !plan::reachable(root, target, std::iter::once(tip))? {
+                return Err(Unmerged);
+            }
+        }
+    }
+    control::check_config(checkout)?;
+    if matches!(action, Action::Switch | Action::Detach) {
+        clean_switch(root, &snapshot, target)?;
+    }
+    checkout.verify().map_err(|_| Changed)?;
+    let evidence = fingerprint((
+        version, action, target, reference, source, settings, worktrees,
+    ));
+    Ok(Plan {
+        head: head.map(str::to_owned),
+        branch: branch.map(str::to_owned),
+        target: target.to_owned(),
+        source: source.map(|r| r.oid.clone()),
+        settings: prior,
+        evidence,
+    })
+}
+
+fn confirmed(checkout: &Checkout, plan: &Plan, action: &Action, reference: Option<&str>) -> bool {
+    let Ok(after) = snapshot::read_for_index(checkout) else {
+        return false;
+    };
+    let Some(refs) = after.refs else { return false };
+    let attached = |name: &str| {
+        after.status.branch.as_deref() == Some(name.as_bytes())
+            && git(
+                checkout.selected(),
+                &["symbolic-ref", "--no-recurse", "HEAD"],
+            )
+            .is_ok_and(|value| value == format!("refs/heads/{name}\n").as_bytes())
+    };
+    let same = after.status.oid == plan.head
+        && plan
+            .branch
+            .as_deref()
+            .map_or(after.status.detached, attached);
+    let at_target = after.status.oid.as_ref() == Some(&plan.target);
+    let created = |name: &str| {
+        let full = format!("refs/heads/{name}");
+        refs.iter()
+            .any(|r| r.name == full.as_bytes() && r.symbolic.is_none() && r.oid == plan.target)
+    };
+    let removed = |new: Option<&str>| {
+        let Ok(old) = local(reference) else {
+            return false;
+        };
+        let Ok(settings) = config(checkout.selected()) else {
+            return false;
+        };
+        reference.is_some_and(|name| !refs.iter().any(|r| r.name == name.as_bytes()))
+            && section(&settings, old).is_none()
+            && new.is_none_or(|name| section(&settings, name) == plan.settings)
+    };
+    if after.operation != Some(Operation::None) {
+        return false;
+    }
+    match action {
+        Action::Create { name } => same && created(name),
+        Action::Rename { name } => {
+            let active = local(reference).ok() == plan.branch.as_deref();
+            removed(Some(name))
+                && created(name)
+                && if active {
+                    attached(name) && at_target
+                } else {
+                    same
+                }
+        }
+        Action::Delete => same && removed(None),
+        Action::Switch => {
+            at_target && local(reference).is_ok_and(attached) && after.status.entries.is_empty()
+        }
+        Action::Detach => at_target && after.status.detached && after.status.entries.is_empty(),
+    }
+}
+
+fn create(root: &Path, name: &str, plan: &Plan, reference: Option<&str>) -> Result<bool, Error> {
+    // All names are existing full ref names or checked by check-ref-format.
+    // The ref transaction compares a tag object's own id, then creates the
+    // branch at the peeled commit. Neither ref may be silently dereferenced.
+    let mut input = tempfile::tempfile().map_err(|_| Unavailable)?;
+    writeln!(input, "start").map_err(|_| Unavailable)?;
+    if let (Some(reference), Some(oid)) = (reference, &plan.source) {
+        writeln!(input, "verify {reference} {oid}").map_err(|_| Unavailable)?;
+    }
+    writeln!(
+        input,
+        "create refs/heads/{name} {}\nprepare\ncommit",
+        plan.target
+    )
+    .map_err(|_| Unavailable)?;
+    input.rewind().map_err(|_| Unavailable)?;
+    let (cmd, shown) = control::command(root, &["update-ref", "--no-deref", "--stdin"])?;
+    Ok(cmd::run_interruptible(
+        cmd,
+        input.into(),
+        shown,
+        Some(128),
+        Some(cmd::GIT_TIMEOUT),
+        None,
+    )
+    .is_ok_and(|out| !out.truncated && out.bytes == b"start: ok\nprepare: ok\ncommit: ok\n"))
+}
+
+/// Repeat the complete preview under the caller's common and private locks.
+/// Native rename/delete preserve Git's reflog, config and worktree rules.
+/// External Git does not share those locks or take an expected OID for
+/// these commands. An uncertain result always requires a fresh observation.
+pub fn run(
+    checkout: &Checkout,
+    version: &str,
+    action: &Action,
+    target: &str,
+    reference: Option<&str>,
+    expected: &str,
+) -> Result<Outcome, Error> {
+    let root = checkout.selected();
+    checkout.verify().map_err(|_| Changed)?;
+    let private = open_dir(&checkout.layout().private).map_err(|_| Changed)?;
+    let before = status::index_stamp(&private).map_err(|_| Unavailable)?;
+    let plan = preview(checkout, version, action, target, reference)?;
+    if plan.evidence() != expected {
+        return Err(Changed);
+    }
+    let switch = [
+        "switch",
+        "--no-guess",
+        "--no-overwrite-ignore",
+        "--no-recurse-submodules",
+    ];
+    let command = match action {
+        Action::Create { .. } => None,
+        Action::Rename { name } => Some(control::command(
+            root,
+            &["branch", "-m", "--", local(reference)?, name],
+        )?),
+        Action::Delete => Some(control::command(
+            root,
+            &["branch", "-d", "--", local(reference)?],
+        )?),
+        Action::Switch => {
+            let mut args = switch.to_vec();
+            args.extend(["--", local(reference)?]);
+            Some(control::command(root, &args)?)
+        }
+        Action::Detach => {
+            let mut args = switch.to_vec();
+            args.extend(["--detach", "--", target]);
+            Some(control::command(root, &args)?)
+        }
+    };
+    control::current(checkout, version)?;
+    if status::index_stamp(&private).map_err(|_| Unavailable)? != before {
+        return Err(Changed);
+    }
+    let verify = |success| {
+        if success && confirmed(checkout, &plan, action, reference) {
+            Outcome::Completed
+        } else {
+            Outcome::Unknown
+        }
+    };
+    match (action, command) {
+        (Action::Create { name }, None) => Ok(verify(create(root, name, &plan, reference)?)),
+        (_, Some(cmd)) => Ok(control::dispatch(cmd, verify)),
+        _ => Err(Unsupported),
+    }
+}

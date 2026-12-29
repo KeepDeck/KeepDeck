@@ -161,7 +161,7 @@ pub fn list(repo: &Path) -> Result<Vec<WorktreeInfo>, GitError> {
 
 /// How much of a NUL-separated listing [`roots`] reads: far past any real
 /// repo's worktrees. A longer answer is an error, never a partial list.
-const ROOTS_LISTING_MAX_BYTES: usize = 1024 * 1024;
+pub(crate) const ROOTS_LISTING_MAX_BYTES: usize = 1024 * 1024;
 
 /// Every root holding a working tree of the repository whose COMMON git dir
 /// is `common_dir`: the main one (none for a bare repo) and each linked one
