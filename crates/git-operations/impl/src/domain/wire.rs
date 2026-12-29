@@ -51,7 +51,7 @@ pub enum GitHead {
 }
 
 /// Ref names and paths are bytes in Git. Text is the common compact case.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(untagged)]
 #[ts(export, export_to = "gitOperations/")]
 pub enum GitName {
@@ -90,6 +90,49 @@ pub struct GitGraphRequest {
     #[ts(type = "number")]
     pub attempt: u64,
     pub next: Option<String>,
+}
+
+/// A complete object ID and a literal, root-relative directory name.
+/// The empty name selects the commit's root tree.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export, export_to = "gitOperations/")]
+pub struct GitTreeDirectory {
+    pub commit: String,
+    pub path: GitName,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "gitOperations/")]
+pub struct GitTreePage {
+    pub scope: String,
+    pub version: String,
+    pub commit: String,
+    pub tree: String,
+    pub entries: Vec<GitTreeEntry>,
+    pub next: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "gitOperations/")]
+pub struct GitTreeEntry {
+    pub path: GitName,
+    pub mode: u32,
+    pub kind: GitTreeKind,
+    pub oid: String,
+    #[ts(type = "number | null")]
+    pub size: Option<u64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "gitOperations/")]
+pub enum GitTreeKind {
+    Blob,
+    Tree,
+    Commit,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
@@ -243,4 +286,24 @@ pub enum GitRebaseBackend {
 pub enum GitNotice {
     Changed,
     Lost,
+}
+
+/// Only bounded regular text enters the code viewer.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = "gitOperations/")]
+pub enum GitContent {
+    Text {
+        text: String,
+    },
+    Binary {
+        #[ts(type = "number")]
+        size: u64,
+    },
+    TooLarge {
+        #[ts(type = "number")]
+        size: u64,
+    },
+    Symlink,
+    Gitlink,
 }
