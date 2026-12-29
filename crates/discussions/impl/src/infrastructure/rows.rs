@@ -103,6 +103,7 @@ pub(super) fn inspect(
         }
     }
     match request {
+        Request::Reviews{before}=>history::catalog(tx,&resource.workspace,&source,*before).map_err(unavailable),
         Request::Review{review_uid,page}=> history::read(tx,&publication::Scope {
             target, source:&source, presentation:&presentation, author
         },review_uid,page,can_present).map_err(unavailable),

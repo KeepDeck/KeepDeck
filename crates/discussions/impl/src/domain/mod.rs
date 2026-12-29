@@ -121,6 +121,7 @@ pub(crate) struct Candidate {
 
 pub(crate) enum Facts {
     Storage(storage::Usage),
+    Catalog(Vec<keepdeck_discussions_api::ReviewSummary>, Option<u32>),
     History(keepdeck_discussions_api::Review),
     Thread(thread::Current),
     Recorded(Option<keepdeck_discussions_api::Decision>),
@@ -360,6 +361,7 @@ fn valid(operation: &Operation) -> bool {
                     && !link.review_uid.is_empty()
                     && !link.publication_id.is_empty()
             }
+            Request::Reviews { before } => before.is_none_or(|n| n > 0),
             Request::Review { review_uid, page } => {
                 !review_uid.is_empty() && thread::valid_page(page)
             }
@@ -401,6 +403,9 @@ fn decide(request: &Request, facts: Facts) -> Effect {
             },
             facts,
         ) => thread::decide(current, thread_id, *expected_version, action, facts),
+        (Request::Reviews { .. }, Facts::Catalog(items, before)) => {
+            Answer(Ok(Reply::Reviews { items, before }))
+        }
         (Request::Review { .. }, Facts::History(review)) => Answer(Ok(Reply::Review(review))),
         (_, Facts::Missing) => Answer(Err(Failure::Missing)),
         (Request::Present { current, .. }, Facts::Presented(receipt)) => {

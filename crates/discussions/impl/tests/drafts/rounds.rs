@@ -5,6 +5,49 @@ use keepdeck_discussions_api::{
     Review, ReviewItems, ReviewPage, ReviewRound, ThreadAction, ThreadStatus,
 };
 
+#[test]
+fn parallel_reviews_have_distinct_numbers_and_discovery_stops_at_the_work_boundary() {
+    let dir = tempdir().unwrap();
+    let owner = Owner::default();
+    let mut store = Store::open(&dir.path().join("db"), owner.clone()).unwrap();
+    let mut run = |who, t: &Target, r| owner.run(&mut store, who, on(t, r));
+    let mut other = git();
+    other.resource.source = Source::Git {
+        repository: "repo".into(),
+        worktree: "other".into(),
+    };
+    for i in 1..=18 {
+        let t = if i == 8 { &other } else { &git() };
+        let key = i.to_string();
+        let root = draft(run(agent(FIRST), t, create(None, &key, "review")));
+        let uid = &root.message.review_uid;
+        receipt(run(agent(FIRST), t, publish(uid, &key, &[&root])));
+        if i == 18 {
+            run(agent(SECOND), &revised(), present(&root, 1, "r2")).unwrap();
+        }
+    }
+    draft(run(agent(FIRST), &git(), create(None, "private", "other")));
+    let Ok(Reply::Reviews { items, before }) =
+        run(Subject::User, &git(), Request::Reviews { before: None })
+    else {
+        panic!()
+    };
+    assert_eq!(items.len(), 16);
+    assert_eq!(items[0].number, 18);
+    assert_eq!(items[0].current.number, 2);
+    assert_eq!(items[0].presentation, revised().presentation);
+    assert!(items.iter().all(|i| i.number != 8));
+    let Ok(Reply::Reviews {
+        items,
+        before: None,
+    }) = run(Subject::User, &git(), Request::Reviews { before })
+    else {
+        panic!()
+    };
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].number, 1);
+}
+
 fn history(root: &Draft, page: ReviewPage) -> Request {
     Request::Review {
         review_uid: root.message.review_uid.clone(),

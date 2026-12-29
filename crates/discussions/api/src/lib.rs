@@ -114,7 +114,18 @@ pub struct Review {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReviewSummary {
+    pub number: u32,
+    pub current: ReviewRound,
+    pub presentation: Presentation,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Request {
+    /// Public reviews for this work, newest number first.
+    Reviews {
+        before: Option<u32>,
+    },
     /// Public history across snapshots of this authorized work.
     Review {
         review_uid: String,
@@ -274,6 +285,10 @@ pub struct Draft {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Reply {
+    Reviews {
+        items: Vec<ReviewSummary>,
+        before: Option<u32>,
+    },
     Review(Review),
     Storage(StorageReport),
     Decision(Decision),

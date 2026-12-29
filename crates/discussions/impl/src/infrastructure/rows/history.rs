@@ -13,6 +13,41 @@ fn presentation(row: &rusqlite::Row<'_>) -> Result<Presentation> {
     serde_json::from_str(&row.get::<_, String>("presentation")?).map_err(|_| damaged(1))
 }
 
+pub(super) fn catalog(
+    tx: &Transaction<'_>,
+    workspace: &str,
+    source: &str,
+    before: Option<u32>,
+) -> Result<Facts> {
+    use keepdeck_discussions_api::ReviewSummary;
+    let mut query=tx.prepare(
+        "SELECT n.number,p.presentation,p.number,n.review
+           FROM public_reviews n JOIN reviews r ON r.uid=n.review
+           JOIN rounds p ON p.review=r.uid AND p.number=(SELECT max(number) FROM rounds WHERE review=r.uid)
+          WHERE n.workspace=?1 AND r.workspace=n.workspace AND r.source=?2 AND n.number<?3
+          ORDER BY n.number DESC LIMIT ?4"
+    )?;
+    let ceiling = before.map_or(i64::MAX, i64::from);
+    let mut rows = query.query(params![workspace, source, ceiling, PAGE + 1])?;
+    let mut items: Vec<ReviewSummary> = Vec::new();
+    let mut next = None;
+    while let Some(row) = rows.next()? {
+        if items.len() == PAGE as usize {
+            next = items.last().map(|item| item.number);
+            break;
+        }
+        items.push(ReviewSummary {
+            number: row.get(0)?,
+            current: ReviewRound {
+                review_uid: row.get(3)?,
+                number: row.get(2)?,
+            },
+            presentation: presentation(row)?,
+        });
+    }
+    Ok(Facts::Catalog(items, next))
+}
+
 pub(super) fn read(
     tx: &Transaction<'_>,
     scope: &Scope<'_>,
