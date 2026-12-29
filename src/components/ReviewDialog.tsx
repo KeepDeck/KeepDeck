@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { NoticeThread, ReviewChoice, ReviewDestination } from "../app/reviewNotices";
 import { useReviewTasks, type TaskDoors } from "../app/useReviewTasks";
 import type { Workspace } from "../domain/deck";
-import { reviewLocation, reviewTitle, reviewUnavailable } from "../presentation/reviewNoticeWords";
+import { reviewLocation, reviewTaskIssue, reviewTitle, reviewUnavailable } from "../presentation/reviewNoticeWords";
 import { Button } from "../ui/Button";
 import { CloseButton } from "../ui/CloseButton";
 import { ModalOverlay } from "../ui/ModalOverlay";
@@ -19,7 +19,7 @@ interface Props extends Omit<TaskDoors, "workspace"> {
   onClose(): void;
 }
 
-export function ReviewDialog({ review, workspace, tasks, onOpenTask, canClose, onClose }: Props) {
+export function ReviewDialog({ review, workspace, tasks, onOpenTask, pushAlert, canClose, onClose }: Props) {
   const surface = useRef<HTMLDivElement>(null);
   useEscape(onClose, canClose, surface);
   const live = useSyncExternalStore(review.subscribe, review.current);
@@ -44,7 +44,7 @@ export function ReviewDialog({ review, workspace, tasks, onOpenTask, canClose, o
             </select>
           )}
           <Discussion key={choice.thread} review={review} choice={choice} deny={setUnavailable}
-            doors={{ workspace, tasks, onOpenTask }} />
+            doors={{ workspace, tasks, onOpenTask, pushAlert }} />
         </> : <p role="status">{reviewUnavailable}</p>}
       </div>
     </ModalOverlay>
@@ -127,11 +127,7 @@ function TaskLinks({ review, choice, doors, linked, deny }: {
         </div>
         {creating && <small>Only the title is sent to Tasks. The new task starts unassigned.</small>}
         {!creating && view.key.trim() && <small>{view.candidate?.title ?? "No matching task on this board"}</small>}
-        {view.issue && <p role="status">{{
-          create: "Could not create the task. Check the title and try again.",
-          link: "Could not confirm the link. Retry with the existing task key.",
-          uncertain: "Check the board before creating another task. The save was not confirmed.",
-        }[view.issue]}</p>}
+        {view.issue && <p role="status">{reviewTaskIssue[view.issue]}</p>}
       </> : <small>Task board unavailable</small>}
     </footer>
   );

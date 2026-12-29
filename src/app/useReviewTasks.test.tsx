@@ -10,14 +10,15 @@ import { useReviewTasks, type TaskDoors } from "./useReviewTasks";
 async function mountTasks(workspace: TaskDoors["workspace"], review: ReviewDestination, tasks: TaskDoors["tasks"]) {
   const denied = vi.fn();
   const onOpenTask = vi.fn();
+  const pushAlert = vi.fn();
   let view: ReturnType<typeof useReviewTasks>;
   function Probe() {
-    view = useReviewTasks({ workspace, tasks, onOpenTask }, review, "thread", [], denied);
+    view = useReviewTasks({ workspace, tasks, onOpenTask, pushAlert }, review, "thread", [], denied);
     return null;
   }
   const root = createRoot(document.createElement("div"));
   await act(async () => root.render(<Probe />));
-  return { read: () => view, denied, onOpenTask, close: () => act(() => root.unmount()) };
+  return { read: () => view, denied, onOpenTask, pushAlert, close: () => act(() => root.unmount()) };
 }
 
 it("confirms a lost receipt only when the thread contains the selected UID", async () => {
@@ -99,6 +100,67 @@ it("only links the selected UID, creates from a typed title once and keeps the k
     act(() => read().setTitle("No longer allowed"));
     await act(async () => read().create());
     expect(denied).toHaveBeenCalledWith(true);
+    expect(intents).toHaveLength(1);
+  } finally {
+    close();
+  }
+});
+
+it.each(["linked", "missing", "revoked"] as const)("reports %s after closing during task creation", async outcome => {
+  const workspace = teamedWorkspaces()[0];
+  const sample = heldAt(1, 3).snapshot.tasks[0];
+  let finish!: () => void;
+  let live = true;
+  const { access, intents, publish } = boardRig({
+    intent: async (_source, _asker, _roster, op) => {
+      if (op.kind !== "create") throw new Error();
+      await new Promise<void>(resolve => { finish = resolve; });
+      return appliedAs("task-42", { ...sample, head: { ...sample.head, uid: op.uid } });
+    },
+  });
+  publish(shownAt(1, 3));
+  const link = vi.fn<ReviewDestination["link"]>().mockResolvedValue(false);
+  const thread = vi.fn<ReviewDestination["thread"]>(async () => ({
+    root: { id: "original", body: "private comment", round: 1 }, quote: null,
+    tasks: outcome === "linked" ? link.mock.calls.map(([, task]) => task.uid) : [],
+    replies: [], next: null,
+  }));
+  const { read, close, pushAlert } = await mountTasks(workspace, {
+    workspace, number: 7, choices: [], current: () => live, subscribe: () => () => {}, link, thread,
+  }, access);
+  let pending!: Promise<void>;
+  act(() => read().setTitle("Private title"));
+  await act(async () => { pending = read().create(); });
+  close();
+  live = outcome !== "revoked";
+  finish();
+  await pending;
+  expect(intents).toHaveLength(1);
+  expect(link).toHaveBeenCalledTimes(live ? 1 : 0);
+  expect(thread).toHaveBeenCalledTimes(live ? 2 : 1);
+  expect(pushAlert).toHaveBeenCalledTimes(1);
+  const text = { linked: "Linked task-42", missing: "Could not confirm the link to task-42", revoked: "Review access changed" };
+  expect(pushAlert).toHaveBeenCalledWith("Review 7", expect.stringContaining(text[outcome]));
+  expect(JSON.stringify(pushAlert.mock.calls)).not.toMatch(/private/i);
+  if (!live) expect(JSON.stringify(pushAlert.mock.calls)).not.toContain("task-42");
+});
+
+it("clears the submitted title on an unanswered create so another click cannot create twice", async () => {
+  const workspace = teamedWorkspaces()[0];
+  const { access, intents, publish } = boardRig({ intent: async () => ({ kind: "unanswered" }) });
+  publish(shownAt(1, 3));
+  const { read, close } = await mountTasks(workspace, {
+    workspace, number: 7, choices: [], current: () => true, subscribe: () => () => {}, link: vi.fn(),
+    thread: async () => ({
+      root: { id: "original", body: "comment", round: 1 }, quote: null, tasks: [], replies: [], next: null,
+    }),
+  }, access);
+  try {
+    act(() => read().setTitle("Check rendering"));
+    await act(async () => read().create());
+    expect(read().issue).toBe("uncertain");
+    expect(read().title).toBe("");
+    await act(async () => read().create());
     expect(intents).toHaveLength(1);
   } finally {
     close();

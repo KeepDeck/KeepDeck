@@ -31,7 +31,7 @@ it("selects the original lines, pages replies and hides the entire discussion on
     })),
   };
   try {
-    await act(async () => root.render(<ReviewDialog review={review} workspace={workspace} tasks={boardsShut()} onOpenTask={vi.fn()} onClose={vi.fn()} canClose />));
+    await act(async () => root.render(<ReviewDialog review={review} workspace={workspace} tasks={boardsShut()} onOpenTask={vi.fn()} pushAlert={vi.fn()} onClose={vi.fn()} canClose />));
     expect(document.body.textContent).toContain("first comment");
     const select = present(document.querySelector("select"), "discussion selector");
     await act(async () => {
@@ -72,7 +72,7 @@ it("keeps a removed task unavailable even before the board replaces its number",
   const onOpenTask = vi.fn();
   try {
     await act(async () => root.render(<ReviewDialog review={review} workspace={workspace} tasks={access}
-      onOpenTask={onOpenTask} onClose={vi.fn()} canClose />));
+      onOpenTask={onOpenTask} pushAlert={vi.fn()} onClose={vi.fn()} canClose />));
     const input = present(document.querySelector<HTMLInputElement>('input[aria-label="Existing task"]'), "task key");
     act(() => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, sample.head.id);

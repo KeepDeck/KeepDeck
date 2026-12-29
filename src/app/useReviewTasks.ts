@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { Workspace } from "../domain/deck";
 import type { TaskFocus } from "../presentation/tasks/dialogState";
 import { heldBoard, taskByKey } from "../presentation/tasks/boardView";
+import { reviewTaskOutcome, reviewTitle } from "../presentation/reviewNoticeWords";
 import { mintTaskUid } from "./ids";
 import type { ReviewDestination } from "./reviewNotices";
 import { personIntent } from "./tasks/personIntent";
@@ -13,10 +14,11 @@ export interface TaskDoors {
   workspace: Workspace;
   tasks: BoardAccess;
   onOpenTask(focus: TaskFocus): void;
+  pushAlert(title: string, message: string): void;
 }
 
 export function useReviewTasks(
-  { workspace, tasks, onOpenTask }: TaskDoors, review: ReviewDestination,
+  { workspace, tasks, onOpenTask, pushAlert }: TaskDoors, review: ReviewDestination,
   thread: string, linked: readonly string[], deny: (value: true) => void,
 ) {
   const board = useHeldBoard(tasks.feed, workspace.id);
@@ -28,7 +30,7 @@ export function useReviewTasks(
   const [issue, setIssue] = useState<"create" | "link" | "uncertain" | null>(null);
   const { sending, send } = useOneSend();
   const here = useRef(true);
-  useEffect(() => {
+  useLayoutEffect(() => {
     here.current = true;
     void tasks.open();
     return () => { here.current = false; };
@@ -41,20 +43,36 @@ export function useReviewTasks(
   const candidate = retry && (retry.uid !== found?.uid || retry.life !== life) ? null : found;
   const canLink = candidate && !uids.includes(candidate.uid);
 
+  // Once Tasks has received the intent, closing the dialog cannot cancel it.
+  // Keep the result visible without disclosing task data after revocation.
+  function notify(result: Parameters<typeof reviewTaskOutcome>[0], task?: string) {
+    pushAlert(reviewTitle(review.number), reviewTaskOutcome(review.current() ? result : "revoked", task));
+  }
+
+  function createIssue(reason: "uncertain" | "create") {
+    if (!current()) return notify(reason);
+    if (reason === "uncertain") setTitle("");
+    setIssue(reason);
+  }
+
   async function link(task: string, uid: string) {
-    if (!review.current() || life === undefined) return;
+    if (!review.current() || life === undefined) return notify("revoked");
     const result = await review.link(thread, { task, uid, life });
-    if (!current()) return;
+    if (!review.current()) return notify("revoked");
     if (!result) {
       const page = await review.thread(thread, 0);
-      if (!current()) return;
-      if (!page) return deny(true);
+      if (!page || !review.current()) {
+        if (here.current) deny(true);
+        return notify("revoked");
+      }
       // A lost receipt may hide a committed link. Only this UID confirms it.
       if (!page.tasks.includes(uid)) {
+        if (!here.current) return notify("link", task);
         setRetry({ uid, life });
         return setIssue("link");
       }
     }
+    if (!here.current) return notify(result === "unavailable" ? "unavailable" : "linked", task);
     if (result === "unavailable") setUnavailable(previous => [...previous, uid]);
     setAdded(previous => [...previous, uid]);
     setIssue(null);
@@ -89,19 +107,16 @@ export function useReviewTasks(
       const answer = await personIntent(tasks, workspace,
         { kind: "create", task: { title: name }, uid }, { life, uid: null });
       if (answer.kind !== "applied") {
-        setIssue(answer.kind === "unanswered" ? "uncertain" : "create");
-        return;
+        return createIssue(answer.kind === "unanswered" ? "uncertain" : "create");
       }
       const made = answer.tasks.find(item => item.task.uid === uid);
-      if (!made) return setIssue("uncertain");
-      // A failure here can be retried by key without creating another task.
-      setTitle("");
-      setRetry({ uid, life });
-      setKey(made.task.id);
-      if (answer.unsaved) {
-        setIssue("uncertain");
-        return;
+      if (!made) return createIssue("uncertain");
+      if (current()) {
+        setTitle("");
+        setRetry({ uid, life });
+        setKey(made.task.id);
       }
+      if (answer.unsaved) return createIssue("uncertain");
       await link(made.task.id, uid);
     }),
   };

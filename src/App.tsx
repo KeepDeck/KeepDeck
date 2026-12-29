@@ -499,7 +499,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
           )}
           {review && (
             <ReviewDialog review={review} workspace={active} onClose={closeReview} canClose={canCloseDialog}
-              tasks={tasks} onOpenTask={openTasksFromReview} />
+              tasks={tasks} onOpenTask={openTasksFromReview} pushAlert={pushAlert} />
           )}
           {tasksOpen && (
             <TasksDialog
