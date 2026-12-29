@@ -1506,13 +1506,19 @@ it("previews the selected commit and requires fresh consent after switching away
 
 it("checks a saved point against the current checkout before offering to restore it", async () => {
   const { openCommit, confirm, git, startPlan } = await commitAction("Restore a reset point", []);
-  const point = { id: "saved", mode: "hard" as const, before: "a".repeat(40), after: "c".repeat(40),
+  const point = { id: "12345678-0000-4000-8000-000000000001", mode: "hard" as const, before: "a".repeat(40), after: "c".repeat(40),
     timestamp: 100, branch: "topic" };
-  vi.mocked(git.resetPoints).mockResolvedValue({ ok: true, value: [point] });
+  const other = { ...point, id: "12345678-0000-4000-8000-000000000002" };
+  vi.mocked(git.resetPoints).mockResolvedValue({ ok: true, value: [other, point] });
   vi.mocked(git.planReset).mockResolvedValue({ ok: false, error: "stale" });
   await openCommit();
   expect(git.planReset).not.toHaveBeenCalled();
-  await act(async () => present(host.querySelector<HTMLButtonElement>(".kdg-stash-entry"), "point").click());
+  const entries = host.querySelectorAll<HTMLButtonElement>(".kdg-stash-entry");
+  expect(entries).toHaveLength(2);
+  expect(entries[0]?.textContent).toContain(other.id);
+  expect(entries[1]?.textContent).toContain(point.id);
+  await act(async () => present(entries[1], "point").click());
+  expect(host.querySelector(".kdg-plan-form")?.textContent).toContain(point.id);
   expect(git.planReset).toHaveBeenCalledExactlyOnceWith("scope", "status", { kind: "restore", id: point.id });
   expect(host.querySelector('.kdg-plan-form [role="alert"]')).not.toBeNull();
   expect(confirm()).toBeNull();
