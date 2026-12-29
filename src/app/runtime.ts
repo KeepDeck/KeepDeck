@@ -772,7 +772,7 @@ export function createAppRuntime(
     warn: (message) => log.warn("web:lifecycle", message),
   });
   const stopSeats = [
-    deckStore.subscribe(seats.refresh), lifecycleSnapshot.subscribe(seats.refresh),
+    deckStore.subscribe(seats.refresh), lifecycleSnapshot.subscribe(seats.refresh), subscribeSessions(seats.refresh),
     plugins.pluginHost.subscribe(seats.refresh), plugins.pluginHost.onBuiltinRevoked(seats.refresh),
   ];
   seats.refresh();

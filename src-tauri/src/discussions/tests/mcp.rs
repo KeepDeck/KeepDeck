@@ -55,6 +55,72 @@ fn diff(bridge: &McpBridge) -> Value {
 }
 
 #[test]
+fn mail_registration_retries_after_assignment_confirmation_without_a_dock_or_tool_call() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = working_repo(dir.path());
+    let host = Host::with_root(
+        dir.path(),
+        FIRST,
+        Forget::default().gate(),
+        7,
+        repo.to_str().unwrap(),
+    );
+    let pane = PaneId::parse("pane-1").unwrap();
+    let roots = host.lifecycle.borrow().value.live_roots().clone();
+    host.lifecycle.send_modify(|at| {
+        let facts = at.value.starts.facts.as_mut().unwrap();
+        facts.panes.get_mut(&pane).unwrap().assignment_uuid = None;
+    });
+    let bridge = McpBridge::default();
+    let owner = &bridge.native.owner;
+    let (wake, ready) = std::sync::mpsc::sync_channel(1);
+    owner.connect(host.db.clone().with_wake(move || {
+        let _ = wake.try_send(());
+    }));
+    assert!(owner.replace(host.page(), 1, vec![seat(FIRST, "live")]));
+    owner.refresh();
+    let routes = || {
+        let mail::Response::Routes(keys) =
+            mail::collect(&host.db, mail::Action::Routes, deadline()).unwrap()
+        else {
+            panic!()
+        };
+        keys
+    };
+    assert!(routes().is_empty());
+    host.lifecycle.send_modify(|at| {
+        let facts = at.value.starts.facts.as_mut().unwrap();
+        facts.seq += 1;
+        facts.deck_rev = Revision(2);
+        facts.panes.get_mut(&pane).unwrap().assignment_uuid = Some(FIRST.into());
+        at.value.saved = Some(Revision(2));
+    });
+    ready
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .unwrap();
+    assert!(Arc::ptr_eq(
+        &roots.0,
+        &host.lifecycle.borrow().value.live_roots().0
+    ));
+    let keys = routes();
+    assert_eq!(keys.len(), 1);
+    let read = || {
+        mail::collect(
+            &host.db,
+            mail::Action::Inbox {
+                route: keys[0].clone(),
+            },
+            deadline(),
+        )
+    };
+    assert!(
+        matches!(read(), Ok(mail::Response::Inbox { assignment_uuid, .. }) if assignment_uuid == FIRST)
+    );
+    assert!(owner.replace(host.page(), 2, vec![]));
+    assert!(read().is_err());
+}
+
+#[test]
 fn closed_dock_uses_the_live_assignment_for_private_drafts_and_public_authors() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();

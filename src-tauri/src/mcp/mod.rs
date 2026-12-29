@@ -81,13 +81,16 @@ pub(crate) fn mcp_review_seats<R: tauri::Runtime>(
     page: u64,
     sequence: u64,
     seats: Vec<crate::discussions::mcp::Seat>,
-) {
-    if webview.label() == crate::window_frame::MAIN {
-        let owner = bridge.native.owner.clone();
-        if owner.replace(page, sequence, seats) {
-            tauri::async_runtime::spawn_blocking(move || owner.refresh());
-        }
+) -> Result<(), ()> {
+    if webview.label() != crate::window_frame::MAIN {
+        return Err(());
     }
+    let owner = bridge.native.owner.clone();
+    if !owner.replace(page, sequence, seats) {
+        return Err(());
+    }
+    tauri::async_runtime::spawn_blocking(move || owner.refresh());
+    Ok(())
 }
 
 #[tauri::command]

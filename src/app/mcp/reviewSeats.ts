@@ -10,11 +10,35 @@ type Row = { seat: ReviewSeat; activation: symbol; member: object; conversation:
 export function reviewSeats(page: number, access: BuiltinAccess, publish = publishReviewSeats) {
   let sequence = 0;
   let rows = new Map<string, Row>();
+  let disposed = false;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  let failures = 0;
+  let sending = false;
+  // Retry only the latest publication. Re-read all grants on each attempt:
+  // a delayed transport failure must never revive a departed assignment.
+  const delays = [500, 2000, 8000];
   function send() {
-    void publish(page, ++sequence, Array.from(rows.values(), row => row.seat))
-      .catch(() => log.warn("web:mcp", "review access update failed"));
+    clearTimeout(retry);
+    retry = undefined;
+    const attempt = ++sequence;
+    sending = true;
+    void publish(page, attempt, Array.from(rows.values(), row => row.seat)).then(() => {
+      if (sequence !== attempt) return;
+      sending = false;
+      failures = 0;
+    }).catch(() => {
+      if (sequence !== attempt || disposed) return;
+      sending = false;
+      log.warn("web:mcp", "review access update failed");
+      const delay = delays[failures++];
+      if (delay !== undefined) retry = setTimeout(() => {
+        retry = undefined;
+        refresh();
+      }, delay);
+    });
   }
   function refresh() {
+    if (disposed) return;
     const next = new Map<string, Row>();
     const activation = access.activation("keepdeck.git");
     if (activation) for (const workspace of access.workspaces()) {
@@ -39,8 +63,15 @@ export function reviewSeats(page: number, access: BuiltinAccess, publish = publi
         }
       }
     }
-    if (sequence && next.size === rows.size && [...next].every(([id, row]) => rows.get(id) === row)) return;
-    rows = next;
+    const unchanged = sequence && next.size === rows.size && [...next].every(([id, row]) => rows.get(id) === row);
+    if (unchanged) {
+      // After the bounded retries, a fresh signal can restart delivery.
+      if (sending || !failures || retry !== undefined) return;
+      if (failures > delays.length) failures = 0;
+    } else {
+      failures = 0;
+      rows = next;
+    }
     send();
   }
   return {
@@ -54,6 +85,8 @@ export function reviewSeats(page: number, access: BuiltinAccess, publish = publi
         seat.roleId === caller.roleId && row.conversation === caller.conversation ? seat.epoch : undefined;
     },
     dispose() {
+      if (disposed) return;
+      disposed = true;
       rows.clear();
       send();
     },

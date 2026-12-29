@@ -38,7 +38,7 @@ export const gitTools = [
   tool("diff", "Read one local diff and get a file key and snapshot. Lines start at zero.",
     text("version", "Version from keepdeck_git_changes."), number("index", "Change index."),
     text("view", "working or staged.")),
-  tool("drafts", "List your private drafts on this file.", file),
+  tool("drafts", "List your private drafts across the selected snapshot. The file key identifies the snapshot.", file),
   tool("reviews", "List published reviews in this checkout.", file, number("before", "Earlier than this review number.", false)),
   tool("review", "Read threads, replies, decisions or rounds of a review.", ...change, review,
     text("page", "threads, replies, decisions or rounds."), text("thread", "Required for replies or decisions.", false),

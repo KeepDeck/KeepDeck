@@ -241,22 +241,58 @@ pub(crate) struct Owner {
 impl Owner {
     pub(crate) fn connect(self: &Arc<Self>, service: Discussions) {
         let mut lifecycle = service.access.lifecycle.clone();
+        let mut sessions = service.access.sessions.clone();
         if self.service.set(service).is_err() {
             return;
         }
+        // The page can publish a seat before lifecycle has confirmed its
+        // assignment or the PTY has appeared. Neither changes the root. Take
+        // the initial value here so a save racing task startup is observed.
+        let placement = |state: &State| {
+            (
+                state.live_roots().0.clone(),
+                (
+                    state.page,
+                    state.saved,
+                    state.starts.facts.as_ref().map(|f| (f.seq, f.deck_rev)),
+                ),
+            )
+        };
+        let mut last = placement(&lifecycle.borrow_and_update().value);
         let weak = Arc::downgrade(self);
         tauri::async_runtime::spawn(async move {
-            let mut last = lifecycle.borrow().value.live_roots().clone();
-            while lifecycle.changed().await.is_ok() {
-                let roots = lifecycle.borrow_and_update().value.live_roots().clone();
-                if Arc::ptr_eq(&last.0, &roots.0) {
+            loop {
+                let roots_changed = tokio::select! {
+                    update = lifecycle.changed() => {
+                        if update.is_err() { break; }
+                        let next = placement(&lifecycle.borrow_and_update().value);
+                        let changed = !Arc::ptr_eq(&last.0, &next.0);
+                        if !changed && last.1 == next.1 { continue; }
+                        last = next;
+                        changed
+                    }
+                    update = sessions.changed() => {
+                        if update.is_err() { break; }
+                        false
+                    }
+                };
+                let Some(owner) = weak.upgrade() else { break };
+                if !roots_changed && owner.fully_bound() {
                     continue;
                 }
-                last = roots;
-                let Some(owner) = weak.upgrade() else { break };
                 let _ = tauri::async_runtime::spawn_blocking(move || owner.refresh()).await;
             }
         });
+    }
+
+    fn fully_bound(&self) -> bool {
+        // Never block the async watcher behind a grant check. A worker can
+        // safely recheck the newest seats when registration is in flight.
+        self.registry.try_lock().is_ok_and(|registry| {
+            // A lease without a Git mount can be a valid non-Git checkout.
+            // Do not probe its disk again for every terminal update.
+            registry.leases.len() == registry.seats.len()
+        })
     }
 
     /// Withdraw every obsolete cell before background mail registration.
