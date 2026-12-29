@@ -151,6 +151,68 @@ fn only_the_latest_conflict_can_authorize_a_write_on_the_live_checkout() {
 }
 
 #[test]
+fn cancellation_before_publication_retires_only_the_matching_commit_grant() {
+    let pending = update(
+        &selected(),
+        Event::Preview {
+            ask: 2,
+            owner: "owner".into(),
+            key: "1".into(),
+            roots: roots(1),
+            request: Preview::Commit(wire::GitCommitPlanRequest {
+                version: "v".into(),
+                message: "subject".into(),
+                amend: false,
+                public_key: Some("key".into()),
+                attempt: 1,
+            }),
+        },
+    ).state.unwrap();
+    let approved = update(&pending, Event::Observed {
+        ask: 2,
+        key: "1".into(),
+        roots: roots(1),
+        result: Ok(Observed::CommitApproved(Arc::new(wire::GitCommitPlan {
+            scope: "1".into(),
+            version: "v".into(),
+            token: "approved".into(),
+            tree: "a".repeat(40),
+            amend: None,
+            fingerprint: Some("key".into()),
+        }))),
+    }).state.unwrap();
+    let publish = || Event::PublishCommit {
+        ask: 3,
+        owner: "owner".into(),
+        key: "1".into(),
+        roots: roots(1),
+        request: wire::GitStartRequest {
+            id: "request".into(),
+            token: "approved".into(),
+        },
+    };
+    for (owner, key, token) in [
+        ("other", "1", "approved"),
+        ("owner", "2", "approved"),
+        ("owner", "1", "other"),
+        ("owner", "1", "approved"),
+    ] {
+        let cancelled = update(&approved, Event::CancelCommit {
+            owner: owner.into(),
+            key: key.into(),
+            token: token.into(),
+        });
+        let result = update(cancelled.state.as_ref().unwrap_or(&approved), publish());
+        if (owner, key, token) == ("owner", "1", "approved") {
+            assert_eq!(cancelled.effects, [Effect::CancelCommit("approved".into())]);
+            assert_eq!(result.effects, [Effect::Answer(3, Err(GitFailure::Stale))]);
+        } else {
+            assert!(matches!(result.effects.as_slice(), [Effect::Commit { .. }]));
+        }
+    }
+}
+
+#[test]
 fn commit_requires_the_live_checkout_and_its_accepted_snapshot() {
     let active = selected();
     let mut folder = active.clone();

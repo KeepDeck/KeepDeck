@@ -208,6 +208,13 @@ fn publish(
 }
 
 impl Handler {
+    pub(super) fn cancel_commit(&mut self, token: &str) {
+        self.publishing.take_if(|(active, _)| active.as_str() == token);
+        if let Some((_, pin)) = &self.pin {
+            pin.commit.lock().unwrap().take_if(|p| p.token == token);
+        }
+    }
+
     pub(super) fn commit(
         &mut self,
         events: &Events<Event>,

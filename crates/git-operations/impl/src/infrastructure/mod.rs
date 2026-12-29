@@ -865,9 +865,7 @@ impl Effects<Effect, Event> for Handler {
                     pin.gate.queued.store(false, Ordering::Release);
                 }
             }
-            Effect::CancelCommit(token) => {
-                self.publishing.take_if(|(active, _)| *active == token);
-            }
+            Effect::CancelCommit(token) => self.cancel_commit(&token),
             Effect::Release(key) => {
                 if self.pin.as_ref().is_some_and(|(active, _)| *active == key) {
                     self.publishing = None;

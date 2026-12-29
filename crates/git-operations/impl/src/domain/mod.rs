@@ -876,9 +876,12 @@ impl State {
                 self.last_selection = 0;
             }
             Event::CancelCommit { owner, key, token } => {
-                if self.owner.as_ref() == Some(&owner)
-                    && self.selected.as_ref().is_some_and(|s| s.key == key)
+                if let Some(selected) = self
+                    .selected
+                    .as_mut()
+                    .filter(|s| s.key == key && self.owner.as_ref() == Some(&owner))
                 {
+                    selected.cancel_commit(&token);
                     effects.push(Effect::CancelCommit(token));
                 }
             }

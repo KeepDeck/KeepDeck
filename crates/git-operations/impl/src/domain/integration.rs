@@ -229,6 +229,14 @@ impl Selection {
         }
     }
 
+    pub(super) fn cancel_commit(&mut self, token: &str) {
+        // A synchronous cancellation can overtake the asynchronous
+        // publication request. Retire that grant before it reaches a writer.
+        self.planner
+            .grant
+            .take_if(|grant| matches!(grant, Grant::Commit(plan) if plan.token == token));
+    }
+
     pub(super) fn publish_commit(
         &mut self,
         ask: u64,
