@@ -134,3 +134,66 @@ fn an_absorbed_checkout_must_belong_to_this_parent() {
     std::os::unix::fs::symlink(other.path(), &lib).unwrap();
     assert_eq!(list(&parent)[0].state, State::Unknown);
 }
+
+#[test]
+fn local_update_pins_the_nested_head_and_never_switches_a_dirty_module() {
+    use keepdeck_git::operation::{
+        control::Outcome,
+        remote::submodule::{preview, Error, Selection},
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    init(root);
+    let lib = root.join("lib");
+    let original = init(&lib);
+    let target = git(
+        &lib,
+        &[
+            "commit-tree",
+            &support::tree(&lib, &[]),
+            "-m",
+            "unreferenced",
+        ],
+        b"",
+    );
+    link(root, "lib", &target);
+    fs::write(
+        root.join(".gitmodules"),
+        "[submodule \"lib\"]\n path = lib\n url = https://example.invalid/lib.git\n",
+    )
+    .unwrap();
+    git(root, &["add", ".gitmodules"], b"");
+    git(root, &["commit", "-qm", "module"], b"");
+    let c = Checkout::open(root).unwrap();
+    let plan = |current: &str| {
+        preview(
+            &c,
+            &version(&c),
+            Selection {
+                path: b"lib".to_vec(),
+                index: target.clone(),
+                current: Some(current.to_owned()),
+            },
+        )
+    };
+    let old = plan(&original).unwrap();
+    git(&lib, &["commit", "--allow-empty", "-qm", "advance"], b"");
+    let second = git(&lib, &["rev-parse", "HEAD"], b"");
+    assert_eq!(old.publish(&c), Err(Error::Changed));
+    let before = plan(&second).unwrap();
+    fs::write(lib.join("tracked"), "new").unwrap();
+    assert_eq!(before.publish(&c), Err(Error::Dirty));
+    assert!(matches!(plan(&second), Err(Error::Dirty)));
+    assert_eq!(fs::read(lib.join("tracked")).unwrap(), b"new");
+    fs::write(lib.join("tracked"), "base").unwrap();
+    let old = plan(&second).unwrap();
+    git(root, &["config", "submodule.lib.update", "!false"], b"");
+    assert!(old.publish(&c).is_err());
+    git(root, &["config", "--unset", "submodule.lib.update"], b"");
+    let index = fs::read(root.join(".git/index")).unwrap();
+    assert_eq!(plan(&second).unwrap().publish(&c), Ok(Outcome::Completed));
+    assert_eq!(git(&lib, &["rev-parse", "HEAD"], b""), target);
+    assert_eq!(git(&lib, &["rev-parse", "main"], b""), second);
+    assert_eq!(fs::read(root.join(".git/index")).unwrap(), index);
+    assert!(!lib.join("tracked").exists());
+}

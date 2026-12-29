@@ -3,6 +3,7 @@
 mod config;
 pub mod connection;
 mod publish;
+pub mod submodule;
 pub mod upstream;
 
 use super::control::{self, Outcome};

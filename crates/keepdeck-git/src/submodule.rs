@@ -55,7 +55,7 @@ pub enum State {
 
 type Links = BTreeMap<Vec<u8>, String>;
 
-fn links(c: &Checkout, head: Option<&str>) -> Result<Links, Error> {
+pub(crate) fn links(c: &Checkout, head: Option<&str>) -> Result<Links, Error> {
     let args = match head {
         Some(oid) => ["ls-tree", "-r", "-z", oid, "--", "."],
         None => ["ls-files", "--stage", "--cached", "-z", "--", "."],
@@ -95,7 +95,7 @@ fn links(c: &Checkout, head: Option<&str>) -> Result<Links, Error> {
     Ok(result)
 }
 
-fn current(c: &Checkout, version: &str) -> Result<snapshot::Snapshot, Error> {
+pub(crate) fn current(c: &Checkout, version: &str) -> Result<snapshot::Snapshot, Error> {
     let snap = snapshot::read(c, c.selected() == c.layout().root).map_err(|error| match error {
         snapshot::SnapshotError::Changed => Changed,
         snapshot::SnapshotError::Unavailable => Unavailable,
@@ -140,7 +140,7 @@ fn absorbed(c: &Checkout, root: &Path, file: std::fs::File) -> Result<PathBuf, E
     Ok(target)
 }
 
-fn child(c: &Checkout, name: &[u8]) -> Result<Option<Checkout>, Error> {
+pub(crate) fn child(c: &Checkout, name: &[u8]) -> Result<Option<Checkout>, Error> {
     let path = Path::new(OsStr::from_bytes(name));
     let parent = open_dir(c.selected())?;
     let root = c.selected().join(path);

@@ -218,6 +218,17 @@ pub fn preview(
     target: &str,
     reference: Option<&str>,
 ) -> Result<Plan, Error> {
+    inspect(checkout, version, action, target, reference, false)
+}
+
+fn inspect(
+    checkout: &Checkout,
+    version: &str,
+    action: &Action,
+    target: &str,
+    reference: Option<&str>,
+    pinned_gitlink: bool,
+) -> Result<Plan, Error> {
     let root = checkout.selected();
     if root != checkout.layout().root {
         return Err(Unsupported);
@@ -328,7 +339,8 @@ pub fn preview(
     if git(root, &["cat-file", "-t", target])? != b"commit\n" {
         return Err(Unsupported);
     }
-    if source.is_none()
+    if !pinned_gitlink
+        && source.is_none()
         && recovery.is_none()
         && !plan::reachable(
             root,
@@ -482,12 +494,59 @@ pub fn run(
     reference: Option<&str>,
     expected: &str,
 ) -> Result<Outcome, Error> {
+    execute(
+        checkout,
+        version,
+        action,
+        target,
+        reference,
+        Authority::Plan(expected),
+    )
+}
+
+enum Authority<'a> {
+    Plan(&'a str),
+    Gitlink,
+}
+
+// The parent index authorizes this exact commit even when no child
+// branch reaches it. Only the gitlink owner can construct this request.
+pub(super) fn detach_gitlink(
+    checkout: &Checkout,
+    version: &str,
+    target: &str,
+) -> Result<Outcome, Error> {
+    execute(
+        checkout,
+        version,
+        &Action::Detach,
+        target,
+        None,
+        Authority::Gitlink,
+    )
+}
+
+fn execute(
+    checkout: &Checkout,
+    version: &str,
+    action: &Action,
+    target: &str,
+    reference: Option<&str>,
+    authority: Authority<'_>,
+) -> Result<Outcome, Error> {
     let root = checkout.selected();
     checkout.verify().map_err(|_| Changed)?;
     let private = open_dir(&checkout.layout().private).map_err(|_| Changed)?;
     let before = status::index_stamp(&private).map_err(|_| Unavailable)?;
-    let plan = preview(checkout, version, action, target, reference)?;
-    if plan.evidence() != expected {
+    let plan = inspect(
+        checkout,
+        version,
+        action,
+        target,
+        reference,
+        matches!(authority, Authority::Gitlink),
+    )?;
+    if matches!(authority, Authority::Plan(e) if plan.evidence() != e) {
         return Err(Changed);
     }
     let switch = [
