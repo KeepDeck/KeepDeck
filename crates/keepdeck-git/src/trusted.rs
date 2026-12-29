@@ -6,6 +6,7 @@ use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Instant;
 use tempfile::TempDir;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -24,12 +25,31 @@ pub(crate) fn run(
     cap: usize,
     cancelled: &AtomicBool,
 ) -> Result<Vec<u8>, Error> {
+    run_until(
+        command,
+        input,
+        cap,
+        cancelled,
+        Instant::now() + cmd::GIT_TIMEOUT,
+    )
+}
+
+pub(crate) fn run_until(
+    command: Command,
+    input: Stdio,
+    cap: usize,
+    cancelled: &AtomicBool,
+    deadline: Instant,
+) -> Result<Vec<u8>, Error> {
+    let remaining = deadline
+        .checked_duration_since(Instant::now())
+        .ok_or(Error::Timeout)?;
     let output = cmd::run_interruptible(
         command,
         input,
         Vec::new(),
         Some(cap),
-        Some(cmd::GIT_TIMEOUT),
+        Some(remaining),
         Some(cancelled),
     );
     if cancelled.load(Ordering::Acquire) {
@@ -41,6 +61,33 @@ pub(crate) fn run(
         Err(GitError::Timeout { .. }) => Err(Error::Timeout),
         Err(GitError::Spawn(_)) => Err(Error::Unavailable),
         Err(_) => Err(Error::Failed),
+    }
+}
+
+/// Bound files written by this Git and its descendants. A stdout cap
+/// cannot stop index-pack writing to disk. Never lift an inherited limit.
+pub(crate) fn limit_file(command: &mut Command, bytes: u64) {
+    use rustix::process::{getrlimit, setrlimit, Resource, Rlimit};
+    use std::os::unix::process::CommandExt;
+    let limit = Some(
+        getrlimit(Resource::Fsize)
+            .current
+            .unwrap_or(bytes)
+            .min(bytes),
+    );
+    // SAFETY: only setrlimit and errno conversion run between fork and exec.
+    // A failed syscall prevents exec, without changing the parent's limits.
+    unsafe {
+        command.pre_exec(move || {
+            setrlimit(
+                Resource::Fsize,
+                Rlimit {
+                    current: limit,
+                    maximum: limit,
+                },
+            )?;
+            Ok(())
+        });
     }
 }
 

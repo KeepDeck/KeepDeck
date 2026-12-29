@@ -1,5 +1,6 @@
-//! A contact is a local preview. Only inspect() may contact the named
-//! endpoint and it never runs Git in the user's repository.
+//! A contact is a local preview. Inspection and fetch use the approved
+//! endpoint only from an isolated bare repository.
+pub mod fetch;
 use super::{config, root, Settings};
 use crate::{
     checkout::Checkout,
@@ -30,6 +31,7 @@ pub enum Access {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Error {
     Changed,
+    PruneHead,
     Unsupported,
     Credentials,
     Cancelled,
