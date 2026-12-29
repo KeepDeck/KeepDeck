@@ -176,8 +176,11 @@ export function createSession(git: GitOperations, initial: VisibleView) {
       result = publishing ? { ok: true, value: "unknown" } : unavailable();
     }
     if (disposed) return;
+    // Closing a scope can return revoked before preparation sees the abort.
+    if (!publishing && controller.signal.aborted) result = { ok: true, value: "cancelled" };
     activity.add(selection.target, action, indices.length, result.ok ? result.value : result.error);
-    if (active?.target !== selection.target) return;
+    // A failed watch can release the scope while its directory is still visible.
+    if (state.facts.place === "hidden" || targetOf(state.facts, state.teamId) !== selection.target) return;
     const recent = activity.forTarget(selection.target);
     if (active !== selection) {
       // Reopening the same directory gets its receipt, never the old

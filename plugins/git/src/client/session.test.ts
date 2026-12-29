@@ -53,6 +53,8 @@ async function writing() {
     repository: { graphVersion: "v", ahead: null, behind: null, refs: [], upstream: null, operation: { kind: "none" } },
   };
   git.snapshot.mockResolvedValueOnce(ok(initial));
+  const notice = deferred<GitResult<"changed">>();
+  git.waitForChange.mockReturnValueOnce(notice.promise);
   const result = deferred<GitResult<GitIndexResult>>();
   git.changeIndex.mockReturnValueOnce(result.promise);
   const session = createSession(git, panel);
@@ -62,7 +64,7 @@ async function writing() {
   const [scope, version, action, indices, native, signal, publishing] = git.changeIndex.mock.calls[0];
   expect([scope, version, action, indices]).toEqual(["root", "first", "stage", [0]]);
   expect(native).toBe(click);
-  return { git, session, initial, signal, publishing, result, done };
+  return { git, session, initial, signal, publishing, result, done, notice };
 }
 
 it.each(["cancel", "inactive", "hide", "retarget", "dispose"])("aborts preparation on %s and isolates late replies", async how => {
@@ -76,7 +78,7 @@ it.each(["cancel", "inactive", "hide", "retarget", "dispose"])("aborts preparati
   if (how === "retarget") session.select("review");
   if (how === "dispose") session.dispose();
   expect(signal.aborted).toBe(true);
-  result.resolve(ok("cancelled"));
+  result.resolve(how === "hide" ? { ok: false, error: "revoked" } : ok("cancelled"));
   await done;
   expect(session.getSnapshot().index).toBeUndefined();
   if (how === "inactive" || how === "cancel") {
@@ -84,6 +86,26 @@ it.each(["cancel", "inactive", "hide", "retarget", "dispose"])("aborts preparati
   } else {
     expect(session.getSnapshot().recent?.length ?? 0).toBe(0);
   }
+  if (how === "hide") {
+    session.update(panel);
+    expect(session.getSnapshot().recent?.[0].outcome).toBe("cancelled");
+  }
+  session.dispose();
+});
+
+it("reports a late publication without reopening a scope revoked by the watcher", async () => {
+  const { session, git, publishing, notice, signal, result, done } = await writing();
+  publishing();
+  notice.resolve({ ok: false, error: "revoked" });
+  await until(session, s => s.failure === "revoked");
+  expect(signal.aborted).toBe(false);
+  result.resolve(ok("applied"));
+  await done;
+  expect(session.getSnapshot().recent?.[0]?.outcome).toBe("applied");
+  expect(session.getSnapshot().scope).toBeUndefined();
+  expect(session.getSnapshot().failure).toBe("revoked");
+  expect(git.discover).toHaveBeenCalledOnce();
+  expect(git.snapshot).toHaveBeenCalledOnce();
   session.dispose();
 });
 
