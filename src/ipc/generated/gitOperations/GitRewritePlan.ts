@@ -3,4 +3,8 @@ import type { GitRewriteGroup } from "./GitRewriteGroup";
 import type { GitRewriteResume } from "./GitRewriteResume";
 import type { GitRewriteStep } from "./GitRewriteStep";
 
-export type GitRewritePlan = { steps: Array<GitRewriteStep>, groups: Array<GitRewriteGroup>, resume?: GitRewriteResume, };
+export type GitRewritePlan = { steps: Array<GitRewriteStep>, groups: Array<GitRewriteGroup>, resume?: GitRewriteResume, acknowledge?: string, 
+/**
+ * A read-only initial draft or legacy stop needs a replacement message.
+ */
+needsMessage?: boolean, };
