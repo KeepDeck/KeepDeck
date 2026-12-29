@@ -32,6 +32,15 @@ fn path(dir: &Dir) -> &Path {
 }
 
 impl Doors for AppDoors {
+    fn manage_worktree(
+        &self,
+        ticket: &keepdeck_lifecycle_api::worktree::Ticket,
+        recovering: bool,
+        protected: &[Dir],
+    ) -> keepdeck_lifecycle_api::worktree::StepResult {
+        worktree::execute_worktree(&self.locks, ticket, recovering, protected)
+    }
+
     fn probe(&self, repo: &Dir, at: &Dir, branch: &str) -> bool {
         worktree::place_taken(path(repo), path(at), branch)
     }

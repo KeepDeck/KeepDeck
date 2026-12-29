@@ -9,6 +9,9 @@
 //! Every write takes the repository's lock ([`RepoLocks`], Tauri managed
 //! state), since concurrent git writes race on the shared `.git` locks.
 
+mod managed;
+pub(crate) use managed::{execute_worktree, manage_worktree};
+
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::sync::{Arc, RwLock, TryLockError};
@@ -808,6 +811,53 @@ mod tests {
         let _ = std::fs::remove_dir_all(&wt);
         git(&repo, &["worktree", "add", "-q", "-b", &branch, wt.to_str().unwrap()]);
         (repo, wt, branch)
+    }
+
+    #[test]
+    fn standalone_worktree_observes_on_recovery_and_respects_common_locks_and_aliases() {
+        use keepdeck_git::{checkout::Checkout, operation::worktree::{list, preview, Action}};
+        use keepdeck_lifecycle::domain::dir::Dir;
+        use keepdeck_lifecycle_api::worktree::{Failure, Status};
+        use std::os::unix::fs::symlink;
+
+        let home = tempfile::tempdir().unwrap();
+        let root = home.path().canonicalize().unwrap();
+        let repo = root.join("repo");
+        std::fs::create_dir(&repo).unwrap();
+        git(&repo, &["init", "-q"]);
+        configure_repo(&repo);
+        let checkout = Checkout::open(&repo).unwrap();
+        let linked = root.join("linked");
+        let commit = git_out(&repo, &["rev-parse", "HEAD"]).trim().to_owned();
+        let create = preview(&checkout, &Action::Detach { path: linked.clone(), commit }).unwrap();
+        let ticket = managed::ticket(&create).unwrap();
+        let locks = RepoLocks::default();
+        let common = locks.for_repo(&repo).unwrap();
+        let read = common.read().unwrap();
+        assert_eq!(execute_worktree(&locks, &ticket, false, &[]), Err(Failure::Busy));
+        drop(read);
+        assert_eq!(execute_worktree(&locks, &ticket, true, &[]), Ok(Status::Unknown));
+        assert!(!linked.exists());
+        let alias = root.join("alias");
+        symlink(&linked, &alias).unwrap();
+        let protected = [Dir::new(alias.join("pending").to_str().unwrap())];
+        assert_eq!(execute_worktree(&locks, &ticket, false, &protected), Err(Failure::Busy));
+        assert_eq!(execute_worktree(&locks, &ticket, false, &[]), Ok(Status::Completed));
+        assert_eq!(execute_worktree(&locks, &ticket, true, &[]), Ok(Status::Completed));
+        let id = list(&checkout).unwrap().into_iter().find(|r| r.path == linked).unwrap().id;
+        let dest = root.join("moved");
+        let moving = preview(&checkout, &Action::Move { id, path: dest.clone() }).unwrap();
+        let ticket = managed::ticket(&moving).unwrap();
+        assert_eq!(execute_worktree(&locks, &ticket, false, &protected), Err(Failure::Busy));
+        let parent = root.join("parent");
+        symlink(&root, &parent).unwrap();
+        let pending = [Dir::new(parent.join("moved").to_str().unwrap())];
+        assert_eq!(execute_worktree(&locks, &ticket, false, &pending), Err(Failure::Busy));
+        assert_eq!(execute_worktree(&locks, &ticket, true, &[]), Ok(Status::Unknown));
+        assert!(linked.exists() && !dest.exists());
+        std::fs::write(linked.join("untracked"), "keep").unwrap();
+        assert_eq!(execute_worktree(&locks, &ticket, false, &[]), Err(Failure::Dirty));
+        assert_eq!(std::fs::read(linked.join("untracked")).unwrap(), b"keep");
     }
 
     #[tokio::test]
