@@ -62,7 +62,7 @@ pub fn mcp_disable(server: State<McpServer>) {
 #[tauri::command]
 pub fn mcp_respond(bridge: State<McpBridge>, id: u64, reply: String) {
     if !bridge.resolve(id, reply) {
-        log::debug!("mcp: reply {id} arrived after its request was abandoned");
+        log::debug!("mcp: reply {id} could not be delivered to an active, authorized request");
     }
 }
 

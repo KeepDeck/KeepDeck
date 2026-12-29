@@ -9,6 +9,7 @@ pub(crate) mod account;
 pub(crate) mod consent;
 pub(crate) mod joined;
 pub(crate) mod oauth;
+pub(crate) mod request;
 
 #[derive(Clone, Deserialize, Eq, PartialEq)]
 #[serde(tag = "transport", rename_all = "camelCase")]

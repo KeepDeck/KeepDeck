@@ -14,7 +14,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, Runtime};
@@ -23,6 +23,7 @@ use crate::mcp::connections::Library;
 use crate::mcp::server::{LineHandler, Reply};
 use crate::session_machine::SessionMachine;
 use keepdeck_lifecycle_api::SessionId;
+use keepdeck_mcp_connections::{BridgeRequest, ProtectedTools};
 use keepdeck_pty_sessions::domain::sessions::{CallerRefusal, Door, Named, Secret};
 
 /// Mirrored by `MCP_REQUEST_EVENT` in src/ipc/mcpBridge.ts.
@@ -110,11 +111,17 @@ fn log_refusal(peer: Option<u32>, refusal: CallerRefusal) {
     }
 }
 
+struct Pending {
+    request: BridgeRequest,
+    sender: SyncSender<String>,
+}
+
 /// Managed state: replies in flight, keyed by correlation id.
 pub struct McpBridge {
     pub(crate) connections: super::connections::Connections,
     next: AtomicU64,
-    pending: Mutex<HashMap<u64, SyncSender<String>>>,
+    protected: ProtectedTools,
+    pending: Mutex<HashMap<u64, Pending>>,
 }
 
 impl Default for McpBridge {
@@ -122,6 +129,8 @@ impl Default for McpBridge {
         Self {
             connections: super::connections::Connections::new(env!("CARGO_PKG_VERSION")),
             next: AtomicU64::default(),
+            // No built-in tool serves protected resources yet.
+            protected: ProtectedTools::default(),
             pending: Mutex::default(),
         }
     }
@@ -136,27 +145,34 @@ impl McpBridge {
 
     /// Park a fresh request slot; the returned receiver rendezvouses with
     /// [`resolve`](Self::resolve).
-    fn begin(&self) -> (u64, Receiver<String>) {
+    fn begin(&self, frame: &McpRequest, deadline: Instant) -> Option<(u64, Receiver<String>)> {
+        let request = BridgeRequest::begin(
+            &self.protected,
+            &frame.line,
+            &frame.pane,
+            frame.session.map(|session| session.0),
+            frame.via_service,
+            deadline,
+        )?;
         let id = self.next.fetch_add(1, Ordering::Relaxed) + 1;
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
         self.pending
             .lock()
             .expect("mcp bridge poisoned")
-            .insert(id, tx);
-        (id, rx)
+            .insert(id, Pending { request, sender: tx });
+        Some((id, rx))
     }
 
-    /// Deliver the webview's reply. False when the slot is gone — the
-    /// request already timed out and answered its client, so a late reply
-    /// is dropped rather than delivered twice.
+    /// Consume the slot before checking access. A refusal, like a timeout,
+    /// leaves no slot for a subsequent reply to reuse.
     pub(crate) fn resolve(&self, id: u64, reply: String) -> bool {
-        let sender = self
+        let pending = self
             .pending
             .lock()
             .expect("mcp bridge poisoned")
             .remove(&id);
-        match sender {
-            Some(tx) => tx.send(reply).is_ok(),
+        match pending {
+            Some(Pending { request, sender }) => request.finish(|| sender.try_send(reply).is_ok()),
             None => false,
         }
     }
@@ -315,21 +331,26 @@ pub(crate) fn webview_handler<R: Runtime>(app: AppHandle<R>) -> LineHandler {
             }));
         }
         let bridge = app.state::<McpBridge>();
-        let request = |id| McpRequest {
-            id,
+        let mut request = McpRequest {
+            id: NOTIFICATION_ID,
             line: line.to_string(),
             pane,
             session,
             via_service: service.is_some(),
         };
         if is_notification(line) {
-            if let Err(e) = app.emit(MCP_REQUEST_EVENT, &request(NOTIFICATION_ID)) {
+            if let Err(e) = app.emit(MCP_REQUEST_EVENT, &request) {
                 log::warn!("mcp: emitting notification failed: {e}");
             }
             return Reply::Nothing;
         }
-        let (id, reply) = bridge.begin();
-        if let Err(e) = app.emit(MCP_REQUEST_EVENT, &request(id)) {
+        let deadline = Instant::now() + REPLY_TIMEOUT;
+        let denied = || Reply::Line(error_reply(line, CALLER_REFUSED, "resource access denied"));
+        let Some((id, reply)) = bridge.begin(&request, deadline) else {
+            return denied();
+        };
+        request.id = id;
+        if let Err(e) = app.emit(MCP_REQUEST_EVENT, &request) {
             bridge.abandon(id);
             log::warn!("mcp: emitting request {id} failed: {e}");
             return Reply::Line(error_reply(
@@ -338,8 +359,9 @@ pub(crate) fn webview_handler<R: Runtime>(app: AppHandle<R>) -> LineHandler {
                 "the deck could not receive the request",
             ));
         }
-        match reply.recv_timeout(REPLY_TIMEOUT) {
+        match reply.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
             Ok(reply) => Reply::Line(reply),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) if Instant::now() < deadline => denied(),
             Err(_) => {
                 bridge.abandon(id);
                 Reply::Line(error_reply(
@@ -493,10 +515,61 @@ mod tests {
         );
     }
 
+    fn frame(line: &str) -> McpRequest {
+        McpRequest {
+            id: NOTIFICATION_ID,
+            line: line.into(),
+            pane: "caller".into(),
+            session: Some(SessionId(4)),
+            via_service: false,
+        }
+    }
+
+    fn parked(bridge: &McpBridge) -> (u64, Receiver<String>) {
+        let request = frame(r#"{"id":1,"method":"tools/list"}"#);
+        bridge.begin(&request, Instant::now() + REPLY_TIMEOUT).unwrap()
+    }
+
+    #[test]
+    fn regranting_the_same_role_does_not_restore_an_earlier_request() {
+        let mut bridge = McpBridge::default();
+        let mut grant = keepdeck_mcp_connections::ResourceGrant {
+            pane: "caller".into(),
+            session: 4,
+            workspace: "workspace".into(),
+            instance: "instance".into(),
+            team: "team".into(),
+            role: "member".into(),
+            role_id: None,
+            resource: "file".into(),
+            generation: 1,
+        };
+        let owner = Arc::new(Mutex::new(Some(grant.clone())));
+        let access = owner.clone();
+        bridge.protected.insert("read".into(), Box::new(move |pane, service, args| {
+            (pane == "caller" && !service && args["target"] == "file").then(|| access.clone())
+        }));
+        let request = frame(r#"{"id":2,"method":"tools/call","params":{"name":"read","arguments":{"target":"file"}}}"#);
+        let begin = || bridge.begin(&request, Instant::now() + REPLY_TIMEOUT);
+        let (old, pending) = begin().unwrap();
+        *owner.lock().unwrap() = None;
+        assert!(begin().is_none());
+        grant.generation += 1;
+        *owner.lock().unwrap() = Some(grant);
+        assert!(!bridge.resolve(old, "protected".into()));
+        assert!(matches!(pending.try_recv(), Err(std::sync::mpsc::TryRecvError::Disconnected)));
+        assert!(!bridge.resolve(old, "retry".into()));
+
+        let (new, reply) = begin().unwrap();
+        assert!(bridge.resolve(new, "fresh".into()));
+        assert_eq!(reply.try_recv().unwrap(), "fresh");
+        assert!(!bridge.resolve(new, "duplicate".into()));
+    }
+
     #[test]
     fn resolve_delivers_to_the_parked_receiver() {
         let bridge = McpBridge::default();
-        let (id, rx) = bridge.begin();
+        let (id, rx) = parked(&bridge);
         assert!(bridge.resolve(id, "reply".into()));
         assert_eq!(rx.recv_timeout(Duration::from_secs(1)).unwrap(), "reply");
     }
@@ -504,8 +577,8 @@ mod tests {
     #[test]
     fn ids_are_distinct_and_never_the_notification_sentinel() {
         let bridge = McpBridge::default();
-        let (a, _rx_a) = bridge.begin();
-        let (b, _rx_b) = bridge.begin();
+        let (a, _rx_a) = parked(&bridge);
+        let (b, _rx_b) = parked(&bridge);
         assert_ne!(a, b);
         // The webview pump keys "no reply expected" on this exact value; a
         // parked request must never receive it.
@@ -516,7 +589,7 @@ mod tests {
     #[test]
     fn resolve_after_abandon_reports_the_drop() {
         let bridge = McpBridge::default();
-        let (id, rx) = bridge.begin();
+        let (id, rx) = parked(&bridge);
         bridge.abandon(id);
         assert!(!bridge.resolve(id, "late".into()));
         assert!(rx.recv_timeout(Duration::from_millis(10)).is_err());
