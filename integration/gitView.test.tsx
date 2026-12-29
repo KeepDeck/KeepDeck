@@ -104,10 +104,15 @@ it("keeps the Git draft through a document move but drops it when the workspace 
     });
     const change = () => present(host.querySelector<HTMLButtonElement>(".kdg-change"), "changed file");
     const closeDiff = () => present(host.querySelector<HTMLButtonElement>('[aria-label="Close diff"]'), "close diff");
+    const modes = () => [...host.querySelectorAll<HTMLButtonElement>('.kdg-modes [role="radio"]')];
+    const wrap = () => present(host.querySelector<HTMLButtonElement>(".kdg-options .kdg-wrap"), "wrap");
     const checkHeader = (name: string, label: string) => {
       const header = present(host.querySelector(".kdg-preview > header"), "diff header");
-      expect([...header.children].map(child => child.getAttribute("title") ?? child.textContent))
-        .toEqual([name, label, "Close diff"]);
+      expect(header.firstElementChild?.getAttribute("title")).toBe(name);
+      expect(header.querySelector("bdi.kdg-target + .kdg-modes + .kdg-options + .kdg-close")).toBe(closeDiff());
+      expect(modes().map(option => option.textContent)).toEqual(["Hunks", "Inline", "Split", "File"]);
+      expect(wrap().nextElementSibling?.textContent).toBe(label);
+      expect(closeDiff().title).toBe("Close diff");
       expect(header.lastElementChild).toBe(closeDiff());
       expect(document.activeElement).toBe(closeDiff());
     };
@@ -189,7 +194,7 @@ it("keeps the Git draft through a document move but drops it when the workspace 
     await show("panel");
     expect(host.textContent).toContain("second.txt");
     await act(async () => change().click());
-    const wrap = () => present(host.querySelector<HTMLButtonElement>(".kdg-comparison-controls [aria-pressed]"), "wrap");
+    await act(async () => modes()[2].click());
     await act(async () => wrap().click());
     present(host.querySelector<HTMLElement>(".kdg-comparison-scroll"), "diff").focus();
     ipc.compareLocal.mockRejectedValueOnce("stale");
@@ -201,6 +206,7 @@ it("keeps the Git draft through a document move but drops it when the workspace 
     const retry = present(host.querySelector<HTMLButtonElement>(".kdg-preview .kdg-note button"), "retry");
     await act(async () => retry.click());
     expect(host.querySelector(".kdg-preview")?.textContent).toContain("contents of second.txt");
+    expect(modes()[2].getAttribute("aria-checked")).toBe("true");
     expect(wrap().getAttribute("aria-pressed")).toBe("false");
     expect(document.activeElement).toBe(closeDiff());
     await act(async () => { closeDiff().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });

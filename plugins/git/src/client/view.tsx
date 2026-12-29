@@ -1,6 +1,6 @@
 import { memo, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import type { GitFailure, GitHead, GitOperations, ViewContribution, WorkspaceSnapshot } from "@keepdeck/plugin-api";
-import { Button, CloseIcon, Dropdown, GitBranchIcon, noAutoCorrect, RefreshIcon } from "@keepdeck/ui-kit";
+import { Button, Dropdown, GitBranchIcon, noAutoCorrect, RefreshIcon } from "@keepdeck/ui-kit";
 import { Comparison } from "./Comparison";
 import { createFilePreview, type FilePreview, type FileSource } from "./filePreview";
 import { CommitFiles } from "./CommitFiles";
@@ -145,14 +145,8 @@ function Panel({ session, graph, git, preview }: {
           </div>
           {file && (
             <section className="kdg-preview" aria-label="Changes in file">
-              <header className="kdg-toolbar">
-                <bdi dir="ltr" className="kdg-target" title={file.source.path}>{file.source.path}</bdi>
-                <span>{fileLabel(file.source)}</span>
-                <Button ref={closeDiff} size="sm" variant="ghost" title="Close diff" onClick={preview.close}>
-                  <CloseIcon />
-                </Button>
-              </header>
-              <Comparison comparison={file.comparison} />
+              <Comparison comparison={file.comparison} path={file.source.path} versionLabel={fileLabel(file.source)}
+                closeRef={closeDiff} onClose={preview.close} />
               {file.failure ? (
                 <div className="kdg-note" role="status">
                   {file.failure === "stale" ? "The comparison is out of date." : problems[file.failure]}{" "}

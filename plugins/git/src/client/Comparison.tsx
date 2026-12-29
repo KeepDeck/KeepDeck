@@ -1,8 +1,9 @@
-import { useRef, useState } from "react";
+import { useRef, useState, type Ref } from "react";
 import { langFor } from "@keepdeck/code-kit";
 import type { GitComparison, GitFileVersion } from "@keepdeck/plugin-api";
-import { Button, Dropdown } from "@keepdeck/ui-kit";
+import { Button, CloseIcon } from "@keepdeck/ui-kit";
 import { DiffView, type DiffMode } from "@keepdeck/ui-kit/DiffView";
+import { Segmented } from "@keepdeck/ui-kit/Segmented";
 import { gitName } from "./names";
 import "./comparison.css";
 
@@ -29,7 +30,7 @@ function describe(file: GitFileVersion | null) {
   }
 }
 
-function details({ before, after }: GitComparison) {
+function details({ before, after, edits }: GitComparison) {
   const notes: string[] = [];
   if (!before && after) notes.push("Added");
   if (before && !after) notes.push("Deleted");
@@ -40,6 +41,9 @@ function details({ before, after }: GitComparison) {
     if (before.mode !== null && after.mode !== null && before.mode !== after.mode) {
       notes.push("Mode " + before.mode.toString(8) + " → " + after.mode.toString(8));
     }
+    if (edits?.length === 0) notes.push("No line changes");
+    else if (edits && textOf(before) === "") notes.push("Empty before");
+    else if (edits && textOf(after) === "") notes.push("Empty after");
   }
   return notes.join(" · ");
 }
@@ -49,15 +53,46 @@ function textOf(file: GitFileVersion | null) {
   return file.content.kind === "text" ? file.content.text : undefined;
 }
 
-export function Comparison({ comparison }: { comparison: GitComparison | undefined }) {
+interface ComparisonProps {
+  comparison: GitComparison | undefined;
+  path: string;
+  versionLabel: string;
+  closeRef: Ref<HTMLButtonElement>;
+  onClose(): void;
+}
+
+export function Comparison({ comparison, path, versionLabel, closeRef, onClose }: ComparisonProps) {
   const [mode, setMode] = useState<DiffMode>("hunks");
   const [wrap, setWrap] = useState(true);
+  const left = textOf(comparison?.before ?? null);
+  const right = textOf(comparison?.after ?? null);
+  const available = !!comparison?.edits && left !== undefined && right !== undefined && !!(left || right);
+
+  return (
+    <>
+      <header className="kdg-toolbar">
+        <bdi dir="ltr" className="kdg-target" title={path}>{path}</bdi>
+        {available && <Segmented className="kdg-modes" ariaLabel="Diff view" size="sm"
+          options={modes} value={mode} onChange={setMode} />}
+        <div className="kdg-options">
+          {available && <Button className="kdg-wrap" size="sm" pressed={wrap}
+            onClick={() => setWrap(value => !value)}>Wrap</Button>}
+          <span className="kdg-version">{versionLabel}</span>
+        </div>
+        <Button className="kdg-close" ref={closeRef} size="sm" variant="ghost" title="Close diff" onClick={onClose}>
+          <CloseIcon />
+        </Button>
+      </header>
+      {comparison && <Content comparison={comparison} left={left} right={right} mode={mode} wrap={wrap} />}
+    </>
+  );
+}
+
+function Content({ comparison, left, right, mode, wrap }: {
+  comparison: GitComparison; left?: string; right?: string; mode: DiffMode; wrap: boolean;
+}) {
   const scroll = useRef<HTMLDivElement>(null);
-  // Keep view preferences while the new snapshot is being read.
-  if (!comparison) return null;
   const { before, after, edits } = comparison;
-  const left = textOf(before);
-  const right = textOf(after);
   const summary = details(comparison);
 
   if (!edits || left === undefined || right === undefined || (!before && !after)) {
@@ -82,16 +117,6 @@ export function Comparison({ comparison }: { comparison: GitComparison | undefin
   return (
     <div className="kdg-comparison">
       {summary && <bdi className="kdg-comparison-summary" title={summary} dir="ltr">{summary}</bdi>}
-      <div className="kdg-comparison-controls">
-        <Dropdown ariaLabel="Diff view" size="sm" options={modes} value={mode} onChange={value => {
-          const option = modes.find(item => item.value === value);
-          if (option) setMode(option.value);
-        }} />
-        <Button size="sm" pressed={wrap} onClick={() => setWrap(value => !value)}>Wrap</Button>
-        {!edits.length && <span>No line changes</span>}
-        {before && !left && <span>Empty before</span>}
-        {after && !right && <span>Empty after</span>}
-      </div>
       <div className="kdg-comparison-scroll" role="region" aria-label="File comparison" tabIndex={0} ref={scroll}>
         <DiffView before={left} after={right} changes={edits} mode={mode} wrap={wrap} lang={lang} scrollRef={scroll} />
       </div>

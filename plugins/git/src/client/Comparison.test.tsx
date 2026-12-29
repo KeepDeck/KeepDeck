@@ -5,7 +5,6 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as codeKit from "@keepdeck/code-kit";
 import type { GitComparison, GitContent, GitFileVersion, GitName } from "@keepdeck/plugin-api";
 import { present } from "@keepdeck/plugin-api/testing";
-import { pickerNamed } from "@keepdeck/ui-kit/dropdown.test-support";
 import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtualGeometry.test-support";
 import { Comparison } from "./Comparison";
 
@@ -33,13 +32,13 @@ function file(content: GitContent, path: GitName = "notes", mode = 0o100644): Gi
 
 function show(before: GitFileVersion | null, after: GitFileVersion | null, edits: GitComparison["edits"]) {
   return act(async () => {
-    root.render(<Comparison comparison={{ scope: "scope", version: "v", before, after, edits }} />);
+    root.render(<Comparison comparison={{ scope: "scope", version: "v", before, after, edits }}
+      path="notes" versionLabel="Unstaged" closeRef={null} onClose={() => {}} />);
   });
 }
 
 async function choose(mode: string) {
-  act(() => present(pickerNamed("Diff view", host), "diff mode").click());
-  const options = document.querySelectorAll<HTMLButtonElement>('[role="option"]');
+  const options = host.querySelectorAll<HTMLButtonElement>('header [role="radio"]');
   await act(async () => {
     present([...options].find(option => option.textContent === mode), mode).click();
   });
@@ -74,6 +73,7 @@ it("distinguishes an empty addition from a metadata-only change to a byte-named 
   await show(null, empty, []);
   expect(host.textContent).toContain("Added");
   expect(host.textContent).toContain("Empty file");
+  expect(host.querySelector('[role="radiogroup"], .kdg-wrap')).toBeNull();
   await show(empty, file(empty.content, { bytes: [255] }, 0o100755), []);
   expect(host.textContent).toContain("\\xfe → \\xff");
   expect(host.textContent).toContain("100644 → 100755");
@@ -89,5 +89,6 @@ it("reports both sizes when a comparison has no edits available and never invent
   await show(file({ kind: "binary", size: 128 }), file({ kind: "tooLarge", size: 2097152 }), null);
   expect(host.textContent).toContain("128 bytes");
   expect(host.textContent).toContain("2097152 bytes");
+  expect(host.querySelector('[role="radiogroup"], .kdg-wrap')).toBeNull();
   expect(host.querySelector(".kd-diff")).toBeNull();
 });
