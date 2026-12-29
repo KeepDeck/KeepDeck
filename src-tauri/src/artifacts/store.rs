@@ -27,7 +27,7 @@
 //! manual `rm -rf` is a supported operation and every partial state it can
 //! leave behind is normal operation here.
 //!
-//! Enforcement (§6 of the design) lives in [`enforce_publish_path`] —
+//! Enforcement (§6 of the design) lives in [`enforce_and_read`] —
 //! per-call STATELESS, a pure function of the invoke payload; no cwd or
 //! boundary is ever cached on the enabled state.
 //!
@@ -961,22 +961,49 @@ fn enforce_and_read(
             "path publish needs a pane cwd — publish `content` instead, or run inside a KeepDeck pane",
         ));
     };
-    // RELATIVE paths join the boundary FIRST: canonicalizing a relative
-    // path resolves against the RUST PROCESS's cwd, which is neither the
-    // pane's nor predictable — "./page.html" would resolve outside the
-    // boundary and be refused with a confusing 'outside'. The boundary
-    // is guaranteed Some here, so joining is total.
-    let resolved = if declared.is_absolute() {
-        declared.to_path_buf()
+    use keepdeck_fs::beneath::{open_beneath, open_dir, stat_beneath, Kind};
+    use std::io::Read;
+
+    let outside = || StoreError::refused(ArtifactFailure::SourceOutside);
+    let cwd = fs::canonicalize(boundary).map_err(|_| outside())?;
+    let relative = if declared.is_absolute() {
+        declared.strip_prefix(boundary)
+            .or_else(|_| declared.strip_prefix(&cwd))
+            .map_err(|_| outside())?
     } else {
-        boundary.join(declared)
+        declared
     };
-    let canonical = fs::canonicalize(&resolved)
-        .map_err(|e| StoreError::file(e, ArtifactFailure::SourceMissing))?;
-    let boundary_canonical = fs::canonicalize(boundary)
-        .map_err(|e| StoreError::new(format!("resolving the pane cwd failed: {e}")))?;
-    if !canonical.starts_with(&boundary_canonical) {
-        return Err(StoreError::refused(ArtifactFailure::SourceOutside));
+    // Authorize each component before resolving the next one. A missing
+    // suffix is meaningful only beneath an authorized directory. A dangling
+    // link cannot establish that proof, just like a link pointing outside.
+    let dir = open_dir(&cwd).map_err(|_| outside())?;
+    let mut canonical = cwd.clone();
+    let mut parts = relative.components();
+    while let Some(component) = parts.next() {
+        match component {
+            std::path::Component::CurDir => continue,
+            std::path::Component::ParentDir if canonical != cwd && canonical.is_dir() => {
+                canonical.pop();
+            }
+            std::path::Component::Normal(name) => {
+                canonical.push(name);
+                canonical = fs::canonicalize(&canonical).map_err(|_| {
+                    if !parts.clone().any(|c| c == std::path::Component::ParentDir)
+                        && canonical.strip_prefix(&cwd).is_ok_and(|rel| {
+                            stat_beneath(&dir, rel).is_err_and(|e| e.kind() == ErrorKind::NotFound)
+                        })
+                    {
+                        StoreError::refused(ArtifactFailure::SourceMissing)
+                    } else {
+                        outside()
+                    }
+                })?;
+                if !canonical.starts_with(&cwd) {
+                    return Err(outside());
+                }
+            }
+            _ => return Err(outside()),
+        }
     }
     let root_canonical = fs::canonicalize(root)
         .map_err(|e| StoreError::new(format!("resolving the store root failed: {e}")))?;
@@ -985,12 +1012,22 @@ fn enforce_and_read(
             "the artifact store's own directory is not a publishable source",
         ));
     }
-    let metadata = fs::metadata(&canonical)
-        .map_err(|e| StoreError::file(e, ArtifactFailure::SourceMissing))?;
-    if !metadata.is_file() {
+    let source_error = |e| StoreError::file(e, ArtifactFailure::SourceMissing);
+    let name = canonical.strip_prefix(&cwd).map_err(|_| outside())?;
+    if name.as_os_str().is_empty()
+        || stat_beneath(&dir, name).map_err(source_error)?.kind != Kind::File
+    {
         return Err(StoreError::refused(ArtifactFailure::SourceNotFile));
     }
-    fs::read(&canonical).map_err(|e| StoreError::file(e, ArtifactFailure::SourceMissing))
+    let file = open_beneath(&dir, name).map_err(source_error)?;
+    if !file.metadata().map_err(source_error)?.is_file() {
+        return Err(StoreError::refused(ArtifactFailure::SourceNotFile));
+    }
+    let mut bytes = Vec::new();
+    file.take(FILE_CAP_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(source_error)?;
+    Ok(bytes)
 }
 
 #[cfg(test)]
@@ -1399,7 +1436,7 @@ mod tests {
     fn path_publish_enforced_containment_extension_and_caps() {
         let (store, dir, root) = store_with_root("enforce");
         let boundary = dir.path();
-        let path_error = |path| enforce_and_read(
+        let path_error = |path: &str| enforce_and_read(
             &root, Some(boundary), path, ArtifactFormat::Html,
         ).unwrap_err().code;
         assert_eq!(path_error("missing.html"), ArtifactFailure::SourceMissing);
@@ -1419,13 +1456,25 @@ mod tests {
         };
         store.publish(WS, ok_request, 1000).unwrap();
 
-        // A symlink INSIDE the boundary pointing OUT: the concrete §6
-        // defeat — canonicalize resolves through it, the prefix check is
-        // the only wall that sees the truth.
-        let secret = std::env::temp_dir().join(format!("keepdeck-secret-{}.html", std::process::id()));
-        std::fs::write(&secret, b"<p>outside</p>").unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let secret = other.path().join("secret.html");
         let link = dir.path().join("note.html");
         std::os::unix::fs::symlink(&secret, &link).unwrap();
+        std::os::unix::fs::symlink(other.path(), boundary.join("other")).unwrap();
+        let check_outside = || {
+            for path in [secret.to_str().unwrap(), "note.html", "other/secret.html", "../secret.html"] {
+                assert_eq!(path_error(path), ArtifactFailure::SourceOutside);
+            }
+        };
+        check_outside();
+        std::fs::write(&secret, b"<p>outside</p>").unwrap();
+        check_outside();
+        assert_eq!(path_error("missing/note.html"), ArtifactFailure::SourceMissing);
+        std::os::unix::fs::symlink("page.html", boundary.join("inside.html")).unwrap();
+        assert_eq!(
+            enforce_and_read(&root, Some(boundary), "./inside.html", ArtifactFormat::Html).unwrap(),
+            b"<p>ok</p>"
+        );
         let escape_request = PublishRequest {
             slug: Some("escape"),
             title: "T",
