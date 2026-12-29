@@ -1,6 +1,8 @@
 //! Worktree-local evidence of an operation. Neither conflicts in the index
 //! nor their absence identify an operation or say whether it can continue.
 
+pub mod control;
+
 use crate::checkout::Checkout;
 use crate::guard;
 use crate::head::is_commit_sha;
@@ -229,6 +231,27 @@ fn sequence(raw: &[u8], width: usize) -> Result<Verb, Operation> {
     verb.ok_or(Operation::Incomplete)
 }
 
+// Apple Git 2.39.5 can leave REBASE_HEAD after successfully returning to
+// the branch. Neither it nor a later ordinary commit implies a pending
+// rebase. Never clear Git's ref or infer completion for detached HEAD.
+fn residual_rebase(dir: &File, path: &Path, commit: &str) -> Result<bool, GitError> {
+    for name in [
+        "MERGE_MSG",
+        "MERGE_MODE",
+        "AUTO_MERGE",
+        "MERGE_AUTOSTASH",
+        "SQUASH_MSG",
+    ] {
+        if exists(dir, name, Kind::File)? {
+            return Ok(false);
+        }
+    }
+    Ok(crate::repo::current_branch_bytes(path)?.is_some()
+        && crate::repo::head_commit(path)?.is_some()
+        && git(path, &["cat-file", "-t", commit]).as_deref().ok() == Some(b"commit\n")
+        && git(path, &["ls-files", "-u", "-z"]).is_ok_and(|bytes| bytes.is_empty()))
+}
+
 fn inspect(dir: &File, path: &Path) -> Result<Operation, GitError> {
     use Operation::{Ambiguous, Incomplete};
 
@@ -250,12 +273,17 @@ fn inspect(dir: &File, path: &Path) -> Result<Operation, GitError> {
     if active.iter().filter(|v| **v).count() > 1 || heads.pick.is_some() && heads.revert.is_some() {
         return Ok(Ambiguous);
     }
-    if heads.rebase.is_some() && !rebasing && !applying {
-        return Ok(if picking || merge.is_some() {
-            Ambiguous
-        } else {
-            Incomplete
-        });
+    let single = |raw: &[u8]| oid(raw.strip_suffix(b"\n").unwrap_or(raw), width);
+    if !rebasing && !applying && heads.rebase.is_some() {
+        if picking || merge.is_some() {
+            return Ok(Ambiguous);
+        }
+        if let Some(id) = heads.rebase.as_deref().and_then(single) {
+            if residual_rebase(dir, path, &id)? {
+                return Ok(Operation::None);
+            }
+        }
+        return Ok(Incomplete);
     }
     if let Some(raw) = merge {
         let lines = raw.strip_suffix(b"\n").unwrap_or(&raw);
@@ -265,7 +293,6 @@ fn inspect(dir: &File, path: &Path) -> Result<Operation, GitError> {
             .collect::<Option<_>>();
         return Ok(heads.map_or(Incomplete, |heads| Operation::Merge { heads }));
     }
-    let single = |raw: &[u8]| oid(raw.strip_suffix(b"\n").unwrap_or(raw), width);
     if rebasing || applying {
         let (backend, progress) = if rebasing {
             (
