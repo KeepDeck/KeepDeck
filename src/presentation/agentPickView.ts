@@ -1,4 +1,11 @@
-import type { AgentType } from "../domain/agents";
+import {
+  agentSessionCapabilities,
+  agentSupportsNew,
+  selectableAgents,
+  type AgentInfo,
+  type AgentType,
+  type SessionStartMode,
+} from "../domain/agents";
 import { NO_AGENT_MESSAGE } from "../domain/deck";
 
 /** What the dialog's Agent field shows: words in place of a list it cannot
@@ -7,18 +14,55 @@ import { NO_AGENT_MESSAGE } from "../domain/deck";
  * empty status line. */
 export type AgentPickView =
   | { kind: "notice"; text: string }
-  | { kind: "pick"; value: AgentType }
+  | { kind: "pick"; value: AgentType; options: AgentOption[] }
   | { kind: "settling" };
 
+/** One line of the Agent list. */
+export type AgentOption = Pick<AgentInfo, "id" | "label" | "icon">;
+
+const LOOKING = "Looking for installed agents…";
+
 /** A wait while the catalog is still loading, the way out once it has loaded
- * empty, and the list once there are agents and one is picked. */
+ * empty, and the list once there are agents and one is picked. `source` is
+ * the agent of a session the dialog opened on: it is listed whatever the
+ * catalog says of it, since only the person changes whose session that is. */
 export function agentPickView(
-  optionCount: number,
+  agents: AgentInfo[],
   loading: boolean,
   selected: AgentType | null,
+  source: AgentType | null,
 ): AgentPickView {
-  if (optionCount === 0) {
-    return { kind: "notice", text: loading ? "Looking for installed agents…" : NO_AGENT_MESSAGE };
+  const offered = selectableAgents(agents);
+  if (offered.length === 0 && (source === null || selected !== source)) {
+    return { kind: "notice", text: loading ? LOOKING : NO_AGENT_MESSAGE };
   }
-  return selected === null ? { kind: "settling" } : { kind: "pick", value: selected };
+  if (selected === null) return { kind: "settling" };
+  const listed = source === null || offered.some((agent) => agent.id === source);
+  const options = listed ? offered : [...offered, agents.find((agent) => agent.id === source) ?? { id: source, label: source }];
+  return { kind: "pick", value: selected, options };
+}
+
+/** Whether `agent`'s plugin declares what starting it this way takes. */
+export function agentStartsBy(agents: AgentInfo[], agent: AgentType | null, mode: SessionStartMode): boolean {
+  return mode === "new" ? agentSupportsNew(agents, agent) : agentSessionCapabilities(agents, agent)[mode];
+}
+
+/** Why the agent of the session the dialog opened on cannot start this way,
+ * said under the Agent field — null when it can. With no CLI found at all
+ * the catalog offers every agent ([`selectableAgents`]), and so does this. */
+export function sourceAgentBlock(
+  agents: AgentInfo[],
+  loading: boolean,
+  source: AgentType,
+  mode: SessionStartMode,
+): string | null {
+  const agent = agents.find((candidate) => candidate.id === source);
+  if (!agent) {
+    return loading ? LOOKING : `“${source}” is not available — install its CLI and enable its plugin, or pick another agent`;
+  }
+  if (!agent.installed && agents.some((other) => other.installed)) {
+    return `${agent.label} is not installed — install its CLI, or pick another agent`;
+  }
+  if (agentStartsBy(agents, source, mode)) return null;
+  return mode === "new" ? `${agent.label} cannot start a new session` : `${agent.label} cannot ${mode} a session`;
 }

@@ -289,6 +289,50 @@ describe("AgentDialog targets", () => {
     expect(confirmed).toMatchObject([{ role: "peer", yolo: false, session: { mode: "fork", handle } }]);
   });
 
+  it("keeps a session's own agent, pick and role while its CLI is gone or cannot fork — it says so, starts nothing, and forks once it can", async () => {
+    const codex = { ...CLAUDE, id: "codex", label: "Codex" };
+    const handle = { agent: "codex" as const, sessionId: "s-9", cwd: "/elsewhere", title: "auth bug" };
+    const open = () => mount(member(), null, shipped.openToNew, { mode: "fork", handle, ranYolo: true }, "peer");
+    const agentField = () => present(document.querySelector(".form__agent-pick .dropdown__button"), "the Agent field").textContent;
+    defaultAgentType = "codex";
+    catalog.agents = [CLAUDE, codex];
+    await open();
+    expect(createBtn().disabled).toBe(false);
+
+    catalog.agents = [CLAUDE];
+    await open();
+    expect(agentField()).toContain("codex");
+    expect(document.querySelector(".form__error")?.textContent).toContain("“codex” is not available");
+    expect(createBtn().textContent).toBe("Fork session");
+    expect(createBtn().disabled).toBe(true);
+    submit();
+    expect(confirmed).toEqual([]);
+
+    // There, but its plugin no longer forks: no fresh start in its place.
+    catalog.agents = [CLAUDE, { ...codex, features: codex.features.filter(({ id }) => id !== "session.fork") }];
+    await open();
+    expect(document.querySelector(".form__error")?.textContent).toBe("Codex cannot fork a session");
+    expect(createBtn().textContent).toBe("Fork session");
+    submit();
+    expect(confirmed).toEqual([]);
+
+    catalog.agents = [CLAUDE, codex];
+    await open();
+    expect(document.querySelector(".form__error")).toBeNull();
+    submit();
+    expect(confirmed).toMatchObject([{ agentType: "codex", role: "peer", session: { mode: "fork", handle } }]);
+  });
+
+  it("forks a session of an agent that can only fork, beside one that starts fresh", async () => {
+    const forker = { ...CLAUDE, id: "forker", label: "Forker", features: [{ id: "session.fork", label: "Fork" }] };
+    const handle = { agent: "forker" as const, sessionId: "s-9", cwd: "/elsewhere", title: "auth bug" };
+    defaultAgentType = "forker";
+    catalog.agents = [CLAUDE, forker];
+    await mount(member(), null, shipped.openToNew, { mode: "fork", handle, ranYolo: undefined }, "peer");
+    submit();
+    expect(confirmed).toMatchObject([{ agentType: "forker", session: { mode: "fork", handle } }]);
+  });
+
   it("offers no continuation while the team's directory is still being created", async () => {
     // Nothing to resume in, nothing to fork into — fresh only, until the
     // create lands.

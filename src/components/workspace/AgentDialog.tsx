@@ -33,7 +33,7 @@ import { Dropdown } from "../../ui/Dropdown";
 import { AgentGlyph } from "../../ui/AgentGlyph";
 import { YoloField } from "../../ui/YoloField";
 import { forkPickLine, resumeBlockReason } from "../../presentation/sessionResumeView";
-import { agentPickView } from "../../presentation/agentPickView";
+import { agentPickView, agentStartsBy, sourceAgentBlock } from "../../presentation/agentPickView";
 import {
   SESSION_PICK_ESTIMATE_PX,
   SESSION_PICK_LIST_LABEL,
@@ -221,13 +221,20 @@ export function AgentDialog({
   // an edit detaches it — SuggestedInput's state machine, hand-rolled.
   const prefillRef = useRef("");
   const { agents, loading } = useAgents();
-  const agentOptions = selectableAgents(agents);
-  const agentPick = agentPickView(agentOptions.length, loading, agentType);
+  // The agent of the session the dialog opened on. It stays picked whatever
+  // the catalog says of it, now or later: another agent cannot continue that
+  // session, so the dialog says why it cannot start and waits.
+  const source = preset?.handle.agent ?? null;
+  const onSource = source !== null && agentType === source;
+  const agentPick = agentPickView(agents, loading, agentType, source);
+  const agentBlock = onSource ? sourceAgentBlock(agents, loading, source, startMode) : null;
   const supportsNew = agentSupportsNew(agents, agentType);
   const {
     resume: supportsResume,
     fork: supportsFork,
   } = agentSessionCapabilities(agents, agentType);
+  // The way it starts stands with the agent, declared at the moment or not.
+  const stands = (mode: SessionStartMode) => onSource && startMode === mode;
   // The two things this dialog is for. A NEW TEAM is a name and a directory
   // and no agent yet — none of the agent fields below exist for it. A
   // MEMBER joins the team's directory: no location to choose, and a
@@ -240,9 +247,9 @@ export function AgentDialog({
     mode: SessionStartMode,
     label: string,
   ])[] = [
-    ...(supportsNew ? ([["new", "New session"]] as const) : []),
-    ...(continuations && supportsResume ? ([["resume", "Resume"]] as const) : []),
-    ...(continuations && supportsFork ? ([["fork", "Fork"]] as const) : []),
+    ...(supportsNew || stands("new") ? ([["new", "New session"]] as const) : []),
+    ...(continuations && (supportsResume || stands("resume")) ? ([["resume", "Resume"]] as const) : []),
+    ...(continuations && (supportsFork || stands("fork")) ? ([["fork", "Fork"]] as const) : []),
   ];
   // A notice can come up over the dialog, of work started before it: the press
   // is the notice's then.
@@ -251,15 +258,17 @@ export function AgentDialog({
 
   // A continuation mode belongs to the selected agent's live adapter. Agent
   // switches (or a contribution disappearing) must not leave an unsupported
-  // mode selected behind a hidden button.
+  // mode selected behind a hidden button. The opening session's agent keeps
+  // its mode instead, and the dialog says why it cannot start.
   useEffect(() => {
+    if (onSource) return;
     if (
       (startMode === "resume" && !supportsResume) ||
       (startMode === "fork" && !supportsFork)
     ) {
       setStartMode("new");
     }
-  }, [startMode, supportsResume, supportsFork]);
+  }, [onSource, startMode, supportsResume, supportsFork]);
 
   // Prefill the Name from a session title while the field is UNTOUCHED (name
   // still equals the last prefill); a hand-edited name stays the user's. The
@@ -296,13 +305,15 @@ export function AgentDialog({
   // Snap the pre-selected type onto the installed set once detection resolves
   // (the default may have been a not-installed one, or none while the
   // catalog was loading) ([F1]). The trigger
-  // is the detected AGENTS; the current options/type are read through a ref so
-  // a type change this effect causes does not re-run it.
-  const snapRef = useRef({ agentOptions, agentType });
-  snapRef.current = { agentOptions, agentType };
+  // is the detected AGENTS; the current type is read through a ref so a type
+  // change this effect causes does not re-run it.
+  const snapRef = useRef({ onSource, agentType });
+  snapRef.current = { onSource, agentType };
   useEffect(() => {
-    const { agentOptions, agentType } = snapRef.current;
-    if (agentOptions.length && !agentOptions.some((a) => a.id === agentType)) {
+    const { onSource, agentType } = snapRef.current;
+    if (onSource) return;
+    const offered = selectableAgents(agents);
+    if (offered.length && !offered.some((a) => a.id === agentType)) {
       setAgentType(pickDefaultAgentType(agents));
     }
   }, [agents]);
@@ -359,7 +370,8 @@ export function AgentDialog({
   // forked, it is on the team under an address teammates can write to.
   const valid = forTeam
     ? canCreateAgent(kind, location.branch, baseOk)
-    : supportsNew &&
+    : agentBlock === null &&
+      agentStartsBy(agents, agentType, startMode) &&
       roleAddress !== null &&
       (remote
         ? endpointOk
@@ -436,7 +448,7 @@ export function AgentDialog({
               <Dropdown
                 className="form__agent-pick"
                 ariaLabel="Agent"
-                options={agentOptions.map((a) => ({
+                options={agentPick.options.map((a) => ({
                   value: a.id,
                   label: (
                     <span className="form__agent-option">
@@ -448,6 +460,11 @@ export function AgentDialog({
                 value={agentPick.value}
                 onChange={setAgentType}
               />
+            )}
+            {agentBlock !== null && (
+              <span className="form__error" role="status">
+                {agentBlock}
+              </span>
             )}
           </>
         )}
@@ -599,7 +616,7 @@ export function AgentDialog({
                 </span>
               )
             )}
-            {startMode === "fork" && validPick && (
+            {startMode === "fork" && validPick && agentBlock === null && (
               <span className="form__git">{forkPickLine(validPick.handle)}</span>
             )}
           </>
