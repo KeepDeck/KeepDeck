@@ -159,7 +159,8 @@
 }
 .kdg-meta strong { color: var(--kd-text); }
 .kdg-range { padding: 3px 8px; max-height: 35%; overflow: auto; overflow-wrap: anywhere; }
-.kdg-range ul { margin: 4px 0; padding-inline-start: 16px; white-space: pre-wrap; }
+.kdg-untracked { max-height: 120px; overflow: auto; margin-block: 4px; }
+.kdg-untracked bdi { display: block; white-space: pre; overflow: hidden; text-overflow: ellipsis; line-height: 24px; }
 .kdg-range summary { cursor: pointer; }
 .kdg-matches, .kdg-loading { margin: 0; padding: 5px 9px; color: var(--kd-text-2); }
 .kdg-commits { flex: 1; min-height: 0; overflow: auto; }

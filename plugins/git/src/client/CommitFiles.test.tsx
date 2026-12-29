@@ -265,6 +265,36 @@ it("leaves a comparison when showing details for the already selected target", a
   expect(git.changes).toHaveBeenCalledTimes(2);
 });
 
+it("mounts just the visible untracked paths while the list is expanded", async () => {
+  const local: GitChange[] = Array.from({ length: 4097 }, (_, index) => ({
+    path: "extra-" + index, staged: "?", unstaged: "?", detail: { kind: "untracked" as const },
+  }));
+  const git = await inspect(added(0), local);
+  vi.mocked(git.range).mockResolvedValue(page({ commit: "d".repeat(40), parent: commit }, [added(0)]));
+  const unpin = pinListViewport("kdg-untracked", 120, 360, 24);
+  try {
+    await commitAction("Compare with working tree");
+    const details = present(host.querySelector(".kdg-range details"), "paths");
+    expect(details.textContent).toContain("4097");
+    expect(details.querySelectorAll("li")).toHaveLength(0);
+    const summary = present(details.querySelector("summary"), "untracked files");
+    await act(async () => summary.click());
+    const list = present(details.querySelector<HTMLElement>(".kdg-untracked"), "list");
+    expect(list.textContent).toContain("extra-0");
+    expect(list.querySelectorAll("li").length).toBeLessThan(100);
+    await act(async () => {
+      list.scrollTop = (local.length - 5) * 24;
+      list.dispatchEvent(new Event("scroll"));
+    });
+    expect(list.textContent).toContain("extra-4096");
+    await act(async () => summary.click());
+    expect(details.querySelectorAll("li")).toHaveLength(0);
+    expect(git.range).toHaveBeenCalledOnce();
+  } finally {
+    unpin();
+  }
+});
+
 it("compares tracked WIP first and exports only the newly selected list after opting in", async () => {
   const git = await inspect(added(0), [{ path: "extra.txt", staged: "?", unstaged: "?", detail: { kind: "untracked" } }]);
   const range = { commit: "d".repeat(40), parent: commit };
@@ -274,7 +304,8 @@ it("compares tracked WIP first and exports only the newly selected list after op
   await commitAction("Compare with working tree");
   const choice = { kind: "working", left: commit, version: "dirty", untracked: false };
   expect(git.range).toHaveBeenCalledWith("scope", "refs", choice, undefined);
-  expect(host.querySelector(".kdg-range")?.textContent).toContain("extra.txt");
+  expect(host.querySelector(".kdg-range")?.textContent).toContain("Untracked files (1)");
+  await act(async () => present(host.querySelector("summary"), "untracked files").click());
   await act(async () => present(host.querySelector<HTMLInputElement>(".kdg-range input"), "untracked").click());
   expect(git.range).toHaveBeenLastCalledWith("scope", "refs", { ...choice, untracked: true }, undefined);
   await click("Export patch…");

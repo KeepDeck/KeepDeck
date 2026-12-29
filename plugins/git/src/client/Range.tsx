@@ -1,6 +1,7 @@
 import type { GitFailure, GitOperations, GitRangeChoice, GitSnapshot } from "@keepdeck/plugin-api";
 import { Button } from "@keepdeck/ui-kit";
-import { useState } from "react";
+import { FixedList } from "@keepdeck/ui-kit/VirtualList";
+import { useMemo, useState } from "react";
 import { gitName } from "./names";
 
 import { rangeProblems } from "./activity";
@@ -19,7 +20,9 @@ export function direction(choice: GitRangeChoice) {
 export function RangeHeader({ choice, snapshot, change }: {
   choice: GitRangeChoice; snapshot: GitSnapshot; change(choice?: GitRangeChoice): void;
 }) {
-  const others = choice.kind === "working" ? snapshot.changes.filter(c => c.detail.kind === "untracked") : [];
+  const [expanded, setExpanded] = useState(choice.kind === "working" && choice.untracked);
+  const others = useMemo(() => choice.kind === "working"
+    ? snapshot.changes.filter(c => c.detail.kind === "untracked") : [], [choice.kind, snapshot.changes]);
   return <>
     <div className="kdg-toolbar">
       <strong className="kdg-target" title={choice.left + " → " + (choice.kind === "working" ? "Working tree" : choice.right)}>
@@ -29,11 +32,17 @@ export function RangeHeader({ choice, snapshot, change }: {
     </div>
     {choice.kind === "working" && <div className="kdg-range">
       <span>Tracked files · staged and unstaged combined</span>
-      {!!others.length && <details open={choice.untracked || undefined}>
+      {!!others.length && <details open={expanded} onToggle={event => setExpanded(event.currentTarget.open)}>
         <summary>Untracked files ({others.length})</summary>
         <label><input type="checkbox" checked={choice.untracked}
           onChange={event => change({ ...choice, untracked: event.currentTarget.checked })} /> Include these untracked files</label>
-        <ul>{others.map(({ path }, i) => <li key={i}>{gitName(path)}</li>)}</ul>
+        {expanded && <FixedList className="kdg-untracked" ariaLabel="Untracked files"
+          items={{ length: others.length, at: index => others[index] }}
+          rowHeight={24} itemKey={entry => JSON.stringify(entry.path)}
+          render={({ path }, _index, tabIndex) => {
+            const name = gitName(path);
+            return <bdi title={name} tabIndex={tabIndex}>{name}</bdi>;
+          }} />}
       </details>}
     </div>}
   </>;
