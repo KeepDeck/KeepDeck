@@ -485,7 +485,11 @@ pub(super) fn pending_pushes(
 
 /// Observe only when opening a full checkout. A broken journal must not
 /// take away the user's read-only view, and discovery never replays a write.
-pub(super) fn recover(checkout: &Checkout, journal: &Journal) -> Option<GitIndexRecovery> {
+pub(super) fn recover(
+    checkout: &Checkout,
+    journal: &Journal,
+    current: Option<&str>,
+) -> Option<GitIndexRecovery> {
     let record = match journal.latest(checkout) {
         Ok(record) => record?,
         Err(_) => return Some(GitIndexRecovery::Unavailable),
@@ -493,7 +497,7 @@ pub(super) fn recover(checkout: &Checkout, journal: &Journal) -> Option<GitIndex
     // Opening the dock cannot authorize a remote inspection. Local state
     // provides no evidence of whether a server accepted the update.
     if matches!(record.operation, Operation::Push { .. }) {
-        return Some(record.recovery(None));
+        return Some(record.recovery(None, None));
     }
     let observed = if record.outcome().is_none() {
         if let Operation::Fetch {
@@ -513,7 +517,7 @@ pub(super) fn recover(checkout: &Checkout, journal: &Journal) -> Option<GitIndex
     } else {
         None
     };
-    Some(record.recovery(observed))
+    Some(record.recovery(observed, current))
 }
 
 pub(super) struct Pending<'a> {
@@ -558,6 +562,13 @@ mod tests {
     use crate::infrastructure::tests::git;
     use keepdeck_git::index::{self, Action};
     use std::os::unix::fs::{symlink, PermissionsExt};
+
+    fn recover(checkout: &Checkout, journal: &Journal) -> Option<GitIndexRecovery> {
+        let current = keepdeck_git::repo::head_commit(checkout.selected())
+            .ok()
+            .flatten();
+        super::recover(checkout, journal, current.as_deref())
+    }
 
     fn fixture() -> (tempfile::TempDir, Checkout, PathBuf) {
         let home = tempfile::tempdir().unwrap();
@@ -711,6 +722,125 @@ mod tests {
         assert!(reminders[0].remote.is_none());
         reopened.acknowledge_push(&checkout, &id).unwrap();
         assert!(pending_pushes(&checkout, &reopened).unwrap().is_none());
+    }
+
+    #[test]
+    fn reopening_reports_only_the_latest_recorded_conflict_step() {
+        use crate::domain::wire::{GitConflictAction, GitStopMatch};
+        let (_home, checkout, path) = fixture();
+        git(
+            checkout.selected(),
+            &["commit", "-qm", "root", "--allow-empty"],
+            b"",
+        );
+        Journal::new(path.clone())
+            .start(
+                &checkout,
+                index::evidence(&checkout).unwrap(),
+                Uuid::new_v4().to_string(),
+                Operation::Integration {
+                    integration: crate::domain::wire::GitIntegrationKind::Rebase,
+                    head: git(checkout.selected(), &["rev-parse", "HEAD"], b""),
+                    target: "c".repeat(40),
+                },
+            )
+            .unwrap()
+            .stopped(Some([0; 32]))
+            .unwrap();
+        assert_eq!(
+            Journal::new(path.clone()).matching_stop(&checkout, [0; 32]),
+            Some(GitStopMatch::Start)
+        );
+        for (action, marker) in [
+            (GitConflictAction::Continue, [1; 32]),
+            (GitConflictAction::Skip, [2; 32]),
+        ] {
+            Journal::new(path.clone())
+                .begin_conflict(&checkout, Uuid::new_v4().to_string(), action)
+                .unwrap()
+                .stopped(Some(marker))
+                .unwrap();
+            let reopened = Journal::new(path.clone());
+            assert_eq!(
+                reopened.matching_stop(&checkout, marker),
+                Some(GitStopMatch::Step)
+            );
+            assert!(matches!(
+                recover(&checkout, &reopened),
+                Some(GitIndexRecovery::Conflict { stopped: true, .. })
+            ));
+        }
+        assert_eq!(Journal::new(path).matching_stop(&checkout, [1; 32]), None);
+    }
+
+    #[test]
+    fn interrupted_integration_reports_head_and_index_separately_without_repairing_either() {
+        use crate::domain::wire::{
+            GitCommitIndexStatus::{Changed, Same, Unknown},
+            GitIntegrationHead::{Original, Target},
+            GitIntegrationKind,
+        };
+        let (_home, checkout, path) = fixture();
+        let dir = checkout.selected();
+        let file = dir.join("tracked");
+        fs::write(&file, "before").unwrap();
+        git(dir, &["add", "tracked"], b"");
+        git(dir, &["commit", "-qm", "root"], b"");
+        let head = git(dir, &["rev-parse", "HEAD"], b"");
+        fs::write(&file, "after").unwrap();
+        git(dir, &["commit", "-qam", "next"], b"");
+        let target = git(dir, &["rev-parse", "HEAD"], b"");
+        git(dir, &["reset", "--hard", &head], b"");
+        let journal = Journal::new(path.clone());
+        drop(
+            journal
+                .start(
+                    &checkout,
+                    index::evidence(&checkout).unwrap(),
+                    Uuid::new_v4().to_string(),
+                    Operation::Integration {
+                        integration: GitIntegrationKind::Merge,
+                        head: head.clone(),
+                        target: target.clone(),
+                    },
+                )
+                .unwrap(),
+        );
+        drop(journal);
+        let index = checkout.layout().private.join("index");
+        let check = |expected_head, expected_index| {
+            let reopened = Checkout::open(dir).unwrap();
+            let bytes = fs::read(&index).ok();
+            let reference = git(dir, &["rev-parse", "HEAD"], b"");
+            let result = recover(&reopened, &Journal::new(path.clone())).unwrap();
+            let GitIndexRecovery::Integration {
+                observed,
+                index: actual,
+                status,
+                ..
+            } = result
+            else {
+                panic!("unexpected receipt {result:?}");
+            };
+            assert_eq!((observed, actual), (expected_head, expected_index));
+            assert!(!matches!(
+                status,
+                GitIndexStatus::Applied | GitIndexStatus::Failed
+            ));
+            assert_eq!(git(dir, &["rev-parse", "HEAD"], b""), reference);
+            assert_eq!(fs::read(&index).ok(), bytes);
+            assert_eq!(fs::read(&file).unwrap(), b"before");
+        };
+        check(Original, Same);
+        git(dir, &["update-ref", "HEAD", &target], b"");
+        check(Target, Same);
+        git(dir, &["read-tree", &target], b"");
+        check(Target, Changed);
+        git(dir, &["update-ref", "HEAD", &head], b"");
+        check(Original, Changed);
+        fs::remove_file(&index).unwrap();
+        fs::create_dir(&index).unwrap();
+        check(Original, Unknown);
     }
 
     #[test]

@@ -32,6 +32,10 @@ const recoveryText = {
   unknown: "Couldn’t verify the index on open.",
 };
 
+function indexObservation(status: "same" | "changed" | "unknown" | undefined) {
+  return status === "same" ? "index unchanged" : status === "changed" ? "index changed" : "index unverified";
+}
+
 function describe(entry: Entry) {
   if (entry.action === "operation") {
     const name = { ...remoteLabels, renameRemote: remoteLabels.rename, ...branchLabels,
@@ -54,6 +58,14 @@ function describe(entry: Entry) {
       if (entry.recovered === "diverged") return "Fetch · Tracking refs changed again. Check the graph.";
       return "Fetch · Update not confirmed. Check the tracking refs.";
     }
+    if (entry.observation) {
+      const head = {
+        original: "HEAD matched the previous commit", target: "HEAD matched the target",
+        other: "HEAD pointed elsewhere", unknown: "HEAD unverified",
+      }[entry.observation.observed];
+      return name + " unconfirmed. On open, " + head + ", " + indexObservation(entry.observation.index)
+        + ". Check the working tree before retrying.";
+    }
     if (entry.outcome === "unknown") return name + " · Not confirmed. Check the files and operation before retrying.";
     if (entry.outcome === "failed") return name + " · Previous attempt failed.";
     if (entry.outcome === "resolutionUnsupported") return "This choice can’t be applied safely. Resolve the file in a terminal.";
@@ -69,8 +81,7 @@ function describe(entry: Entry) {
         : entry.recovered === "before" ? "HEAD matched its previous state"
         : entry.recovered === "diverged" ? "checkout differed from both states"
         : "HEAD unverified";
-      const index = entry.index === "same" ? "index unchanged"
-        : entry.index === "changed" ? "index changed" : "index unverified";
+      const index = indexObservation(entry.index);
       return "Commit unconfirmed. On open, " + head + ", " + index + ". Check history before retrying.";
     }
     if (entry.outcome === "indexJournal") return "Couldn’t save the recovery record. No commit was published.";

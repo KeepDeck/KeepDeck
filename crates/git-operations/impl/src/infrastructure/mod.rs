@@ -962,7 +962,21 @@ fn probe(
     let oid = repo::head_commit(dir);
     let (recovery, pending_pushes) = if dir == checkout.layout().root && oid.is_ok() {
         match journal::pending_pushes(checkout, journal) {
-            Ok(pending) => (journal::recover(checkout, journal), pending),
+            Ok(pending) => {
+                let current = oid.as_ref().ok().and_then(|oid| oid.as_deref());
+                let recovery = journal::recover(checkout, journal, current);
+                if matches!(
+                    recovery,
+                    Some(crate::domain::wire::GitIndexRecovery::Integration { .. })
+                ) && repo::head_commit(dir)
+                    .map_err(|_| GitFailure::Changed)?
+                    .as_deref()
+                    != current
+                {
+                    return Err(GitFailure::Changed);
+                }
+                (recovery, pending)
+            }
             Err(_) => (
                 Some(crate::domain::wire::GitIndexRecovery::Unavailable),
                 None,

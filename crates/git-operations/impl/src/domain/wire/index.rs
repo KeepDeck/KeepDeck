@@ -116,6 +116,16 @@ pub enum GitCommitIndexStatus {
     Unknown,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "gitOperations/")]
+pub enum GitIntegrationHead {
+    Original,
+    Target,
+    Other,
+    Unknown,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 #[ts(export, export_to = "gitOperations/")]
@@ -159,6 +169,8 @@ pub enum GitIndexRecovery {
     },
     Integration {
         stopped: bool,
+        observed: GitIntegrationHead,
+        index: GitCommitIndexStatus,
         id: String,
         #[ts(type = "number")]
         at: u64,

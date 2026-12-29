@@ -213,7 +213,17 @@ impl Record {
         }
     }
 
-    pub(crate) fn recovery(self, observed: Option<(Digest, Option<Digest>)>) -> GitIndexRecovery {
+    pub(crate) fn recovery(
+        self,
+        observed: Option<(Digest, Option<Digest>)>,
+        current: Option<&str>,
+    ) -> GitIndexRecovery {
+        use super::wire::GitIntegrationHead;
+        let index_status = match observed {
+            None => GitCommitIndexStatus::Unknown,
+            Some((_, index)) if index == self.original => GitCommitIndexStatus::Same,
+            Some(_) => GitCommitIndexStatus::Changed,
+        };
         use GitIndexStatus::*;
         let status = match (self.outcome(), observed) {
             (Some(true), _) => Applied,
@@ -286,6 +296,13 @@ impl Record {
                 head,
                 target,
             } => GitIndexRecovery::Integration {
+                observed: match current {
+                    Some(oid) if oid == head => GitIntegrationHead::Original,
+                    Some(oid) if oid == target => GitIntegrationHead::Target,
+                    Some(_) => GitIntegrationHead::Other,
+                    None => GitIntegrationHead::Unknown,
+                },
+                index: index_status,
                 stopped: matches!(self.phase, Phase::Stopped(_)),
                 id: self.id,
                 at: self.at,
@@ -318,11 +335,7 @@ impl Record {
                 at: self.at,
                 oid,
                 status,
-                index: match observed {
-                    None => GitCommitIndexStatus::Unknown,
-                    Some((_, index)) if index == self.original => GitCommitIndexStatus::Same,
-                    Some(_) => GitCommitIndexStatus::Changed,
-                },
+                index: index_status,
             },
         }
     }
@@ -600,7 +613,7 @@ mod tests {
         let commit = ledger.latest([1; 32]).unwrap();
         assert_eq!(commit.id, "1");
         assert!(matches!(
-            commit.clone().recovery(None),
+            commit.clone().recovery(None, None),
             GitIndexRecovery::Commit {
                 status: GitIndexStatus::Unknown,
                 index: GitCommitIndexStatus::Unknown,
@@ -629,7 +642,9 @@ mod tests {
             (Some(4), GitIndexStatus::Diverged),
             (None, GitIndexStatus::Unknown),
         ] {
-            let item = record.clone().recovery(now.map(|byte| ([byte; 32], None)));
+            let item = record
+                .clone()
+                .recovery(now.map(|byte| ([byte; 32], None)), None);
             assert!(matches!(item,GitIndexRecovery::Fetch {status,..} if status == expected));
         }
     }

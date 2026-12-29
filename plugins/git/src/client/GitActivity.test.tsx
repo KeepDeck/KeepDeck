@@ -25,7 +25,7 @@ it("restores a stop as a conflict even when the previous command succeeded", () 
   const activity = createActivity();
   const receipt = {
     kind: "integration", id: "paused", at: 1, operation: "merge", head: "a".repeat(40),
-    target: "b".repeat(40), stopped: true, status: "applied",
+    target: "b".repeat(40), stopped: true, status: "applied", observed: "original", index: "changed",
   } as const;
   activity.restore("checkout", receipt);
   expect(activity.forTarget("checkout", receipt)).toMatchObject([{ outcome: "conflict" }]);
@@ -56,6 +56,16 @@ it("offers cancellation before publication and refresh after uncertainty without
   try {
     show();
     expect(host.querySelector("footer")).toBeNull();
+    recovery = {
+      kind: "integration", operation: "merge", id: "interrupted", at: 1, stopped: false, status: "diverged",
+      head: "a".repeat(40), target: "b".repeat(40), observed: "target", index: "same",
+    };
+    activity.restore(target, recovery);
+    show();
+    expect(host.querySelector('[role="status"]')?.textContent)
+      .toContain("Merge unconfirmed. On open, HEAD matched the target, index unchanged");
+    activity.clear();
+    recovery = undefined;
     show({ kind: "preparing", action: "stage" });
     act(() => button("Cancel")?.click());
     expect(cancel).toHaveBeenCalledOnce();

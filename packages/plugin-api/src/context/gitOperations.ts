@@ -177,7 +177,8 @@ export type GitIndexRecovery =
   | { kind: "branch"; id: string; at: number; operation: GitBranchAction["kind"]; head: string | null;
     target: string; status: PublicationStatus }
   | { kind: "integration"; id: string; at: number; stopped: boolean; operation: GitIntegrationKind; head: string;
-    target: string; status: PublicationStatus }
+    target: string; status: PublicationStatus; observed: "original" | "target" | "other" | "unknown";
+    index: "same" | "changed" | "unknown" }
   | { kind: "conflict"; id: string; at: number; stopped: boolean; action: GitConflictAction; status: PublicationStatus }
   | { kind: "unavailable" }
   | {

@@ -123,6 +123,7 @@ interface OperationEntry {
   action: "operation";
   command: Operation;
   previousHead?: string;
+  observation?: Pick<Extract<GitIndexRecovery, { kind: "integration" }>, "observed" | "index">;
   outcome: GitConflictOutcome | GitFailure | "failed";
   receiptId?: string;
   recovered?: Receipt["status"];
@@ -175,6 +176,8 @@ export function createActivity() {
       const receipt = { id: ++serial, receiptId: id, at, recovered: status };
       if (recovery.kind === "integration" || recovery.kind === "branch") {
         record(target, { ...receipt, action: "operation", command: recovery.operation, previousHead: recovery.head ?? undefined,
+          observation: recovery.kind === "integration" && outcome === "unknown"
+            ? { observed: recovery.observed, index: recovery.index } : undefined,
           outcome: recovery.kind === "integration" && recovery.stopped ? "conflict" : outcome === "applied" ? "completed" : outcome });
       } else if (recovery.kind === "push") {
         record(target, { ...receipt, action: "operation", command: recovery.operation,
