@@ -51,6 +51,7 @@ impl Amend {
         {
             return Err(Error::Unsupported);
         }
+        check_parents(root, &parents)?;
         let published = contains(root, oid)?;
         Ok((
             Self {
@@ -63,11 +64,23 @@ impl Amend {
     }
 
     pub(super) fn verify(&self, root: &Path) -> Result<(), Error> {
+        check_parents(root, &self.parents)?;
         if contains(root, &self.replaced)? != self.published {
             return Err(Error::Changed);
         }
         Ok(())
     }
+}
+
+// An object header can name parents outside a shallow checkout. Check
+// all of them locally in one batch before offering or consuming approval.
+fn check_parents(root: &Path, parents: &[String]) -> Result<(), Error> {
+    let commits = crate::refs::peel(root, parents.iter().map(String::as_str), None)
+        .ok_or(Error::Unavailable)?;
+    if parents.iter().any(|oid| commits.get(oid) != Some(oid)) {
+        return Err(Error::Unsupported);
+    }
+    Ok(())
 }
 
 fn contains(root: &Path, oid: &str) -> Result<bool, Error> {

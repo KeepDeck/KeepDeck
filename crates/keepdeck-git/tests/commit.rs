@@ -264,6 +264,29 @@ fn publication_creates_real_head_and_branch_logs_or_refuses_a_collision() {
 }
 
 #[test]
+fn amend_refuses_an_unavailable_parent_at_a_shallow_boundary_before_approval() {
+    let (dir, checkout) = staged();
+    let root = dir.path();
+    let tree = git(root, &["write-tree"], b"");
+    let parent = git(root, &["commit-tree", &tree, "-m", "parent"], b"");
+    let tip = git(root, &["commit-tree", &tree, "-p", &parent, "-m", "tip"], b"");
+    git(root, &["update-ref", "HEAD", &tip], b"");
+    fs::write(root.join(".git/shallow"), format!("{tip}\n")).unwrap();
+    // Being shallow is not itself a reason to reject a locally available parent.
+    let plan = prepare_amend(&checkout, &version(&checkout), "new subject").unwrap();
+    assert_eq!(plan.amend().unwrap().parents, [parent.clone()]);
+    drop(plan);
+    let loose = root.join(".git/objects").join(&parent[..2]).join(&parent[2..]);
+    fs::rename(loose, root.join(".git/hidden-parent")).unwrap();
+    assert!(matches!(
+        prepare_amend(&checkout, &version(&checkout), "new subject"),
+        Err(Error::Unsupported)
+    ));
+    assert_eq!(git(root, &["rev-parse", "HEAD"], b""), tip);
+    assert_eq!(fs::read(root.join("file")).unwrap(), b"working");
+}
+
+#[test]
 fn amend_only_the_message_of_a_published_root_keeps_authorship_and_unstaged_bytes() {
     let (dir, checkout) = staged();
     let root = dir.path();
