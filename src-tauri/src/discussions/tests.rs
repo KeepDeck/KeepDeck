@@ -19,6 +19,7 @@ use keepdeck_lifecycle::domain::{
         update, Attempt, Event, Load,
     },
     model::StartIdle,
+    world::TeamAtFacts,
 };
 use keepdeck_pty_sessions::domain::{
     mode::SessionMode,
@@ -33,6 +34,7 @@ use std::{
 };
 
 mod notices;
+mod pinned;
 
 const FIRST: &str = "11111111-1111-4111-8111-111111111111";
 const OTHER: &str = "22222222-2222-4222-8222-222222222222";
@@ -49,6 +51,10 @@ impl Host {
     }
 
     fn with_session(path: &Path, uuid: &str, gate: Gate, id: u64) -> Self {
+        Self::with_root(path, uuid, gate, id, "/repo")
+    }
+
+    fn with_root(path: &Path, uuid: &str, gate: Gate, id: u64, root: &str) -> Self {
         let pane = PaneId(1);
         let team = TeamId("team-r".into());
         let instance = "ws-a#1".to_string();
@@ -63,12 +69,12 @@ impl Host {
                 ws(),
                 StartWorkspace {
                     instance: instance.clone(),
-                    cwd: "/repo".into(),
+                    cwd: root.into(),
                     assigned_at: Revision(1),
                     teams: [(
                         team.clone(),
                         StartDirectory {
-                            cwd: "/repo".into(),
+                            cwd: root.into(),
                             assigned_at: Revision(1),
                         },
                     )]
@@ -87,7 +93,7 @@ impl Host {
                     available: true,
                     supports_resume: true,
                     remote: false,
-                    cwd: Some(Dir::new("/repo")),
+                    cwd: Some(Dir::new(root)),
                     idle: StartIdle::Ready,
                     conversation: None,
                     bound: false,
@@ -105,12 +111,18 @@ impl Host {
             )]
             .into(),
         };
+        let mut workspace = deck();
+        workspace.workspaces[0].cwd = Dir::new(root);
+        workspace.workspaces[0].teams[0].at = TeamAtFacts::Attached {
+            cwd: Dir::new(root),
+            branch: None,
+        };
         let mut state = State::start(Vec::new());
         let _boot_effects = step(
             &mut state,
             Event::Handshake {
                 ask: AskId(1),
-                deck: deck(),
+                deck: workspace,
                 load: Load::Loaded,
                 starts: Some(starts),
             },
