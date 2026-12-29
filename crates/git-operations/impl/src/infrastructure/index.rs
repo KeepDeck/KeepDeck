@@ -1,4 +1,4 @@
-use super::{comparison::Local, GitOperations, Handler, Pin, Source};
+use super::{comparison::Local, GitOperations, Handler, Pin, Reply, Response, Source};
 use crate::domain::{index::paths, wire::*, Event, Observed};
 use keepdeck_fsm_runtime::{supervised, Events};
 use keepdeck_git::{
@@ -44,7 +44,8 @@ impl GitOperations {
         id: String,
         decision: GitIndexDecision,
     ) -> Result<GitIndexOutcome, GitFailure> {
-        match self
+        let response = self
+            .requests
             .request(|ask| Event::DecideIndex {
                 owner,
                 key,
@@ -53,10 +54,22 @@ impl GitOperations {
                 decision,
                 roots: (self.latest)(),
             })
-            .await?
-        {
-            Observed::Outcome(outcome) => Ok(outcome),
-            _ => Err(GitFailure::Unavailable),
+            .await;
+        outcome(decision, response)
+    }
+}
+
+fn outcome(
+    decision: GitIndexDecision,
+    response: Response<Reply>,
+) -> Result<GitIndexOutcome, GitFailure> {
+    match response {
+        Response::Replied(Ok(Observed::Outcome(outcome))) => Ok(outcome),
+        Response::Replied(Err(error)) => Err(error),
+        // The worker can outlive the machine that admitted publication.
+        Response::Unanswered if decision == GitIndexDecision::Apply => Ok(GitIndexOutcome::Unknown),
+        Response::NotSent | Response::Unanswered | Response::Replied(Ok(_)) => {
+            Err(GitFailure::Unavailable)
         }
     }
 }
@@ -184,4 +197,16 @@ impl Handler {
             Some(Event::Applied { key, ask, result })
         });
     }
+}
+
+#[test]
+fn losing_the_machine_after_dispatch_cannot_be_reported_as_a_failed_write() {
+    assert_eq!(
+        outcome(GitIndexDecision::Apply, Response::NotSent),
+        Err(GitFailure::Unavailable)
+    );
+    assert_eq!(
+        outcome(GitIndexDecision::Apply, Response::Unanswered),
+        Ok(GitIndexOutcome::Unknown)
+    );
 }
