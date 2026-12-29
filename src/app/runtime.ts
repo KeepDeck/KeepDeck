@@ -248,12 +248,9 @@ export function createAppRuntime(
     }, {
       onReviewScope: reviews.select,
       pickParent: () => pickFolder("Choose a parent folder for the working directory"),
-      async open(cwd): Promise<boolean> {
-        const existing = deckStore.getSnapshot().workspaces.find(ws => ws.cwd === cwd);
-        if (existing) {
-          application.selectWorkspace(existing.id);
-          return true;
-        }
+      workspaces: () => deckStore.getSnapshot().workspaces,
+      selectWorkspace: id => application.selectWorkspace(id),
+      async createWorkspace(cwd): Promise<boolean> {
         const result = await orchestrator.createWorkspace({ name: "", cwd, worktreeBaseDir: null });
         return result.kind === "accepted";
       },

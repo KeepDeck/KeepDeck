@@ -375,7 +375,7 @@ describe("Git activation and scope", () => {
 
   it("confines worktree plans to one child of the freshly picked parent and retires old grants", async () => {
     const pickParent = vi.fn().mockResolvedValueOnce("/tmp").mockResolvedValueOnce(null);
-    const { ipc, service } = fixture({ pickParent, open: vi.fn() });
+    const { ipc, service } = fixture({ pickParent, workspaces: () => [], selectWorkspace: vi.fn(), createWorkspace: vi.fn() });
     ipc.snapshot.mockResolvedValue(checkout("first"));
     await service.discover(workspace);
     await service.snapshot("first");
@@ -401,7 +401,9 @@ describe("Git activation and scope", () => {
 
   it("rechecks the worktree registration and assignment before opening the advertised path", async () => {
     const open = vi.fn().mockResolvedValue(true);
-    const { root, service, ipc } = fixture({ pickParent: vi.fn(), open });
+    const { root, service, ipc } = fixture({
+      pickParent: vi.fn(), workspaces: () => [], selectWorkspace: vi.fn(), createWorkspace: open,
+    });
     await service.discover(workspace);
     const row = { path: "/external", id: "one", branch: null, head: range.commit,
       main: false, bare: false, prunable: false, locked: false };
@@ -422,6 +424,26 @@ describe("Git activation and scope", () => {
     root.assignedAt++;
     expect(await pending).toEqual(revoked);
     expect(open).toHaveBeenCalledExactlyOnceWith("/external");
+  });
+
+  it("requires restoration of an archived worktree unless a live workspace owns the same path", async () => {
+    const cwd = "/linked";
+    const archived = { id: "archive", cwd, archived: { phase: "archived" as const, at: "2026-12-29T00:00:00Z" } };
+    const selectWorkspace = vi.fn();
+    const createWorkspace = vi.fn();
+    const workspaces = vi.fn(() => [archived, { id: "live", cwd }]);
+    const { service, ipc } = fixture({ pickParent: vi.fn(), workspaces, selectWorkspace, createWorkspace });
+    await service.discover(workspace);
+    ipc.worktrees.mockResolvedValue([{ path: cwd, id: "linked", branch: null, head: range.commit,
+      main: false, bare: false, prunable: false, locked: true }]);
+    await service.worktrees("first");
+    const open = () => activate("gitOpen", "linked", event => service.openWorktree("first", "linked", event));
+    workspaces.mockReturnValueOnce([archived]);
+    expect(await open()).toEqual({ ok: false, error: "worktreeArchived" });
+    expect(selectWorkspace).not.toHaveBeenCalled();
+    expect(await open()).toEqual({ ok: true, value: undefined });
+    expect(selectWorkspace).toHaveBeenCalledExactlyOnceWith("live");
+    expect(createWorkspace).not.toHaveBeenCalled();
   });
 
   it("discards remote settings and plans when the checkout assignment changes", async () => {

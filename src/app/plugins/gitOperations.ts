@@ -10,6 +10,7 @@ import type { GitTarget } from "../../ipc/generated/gitOperations/GitTarget";
 import type { ReviewSelection, ReviewSource } from "../../ipc/gitReview";
 import { gitOperations } from "../../ipc/gitOperations";
 import type { DeckStore } from "../deckStore";
+import type { Workspace } from "../../domain/deck";
 
 type Roots = DeckStore["workspaceRoots"];
 export interface GitRootPublication {
@@ -142,6 +143,7 @@ function failure(error: unknown): { ok: false; error: GitFailure } {
     case "worktreeExists":
     case "worktreeUnsupported":
     case "worktreePathUnresolved":
+    case "worktreeArchived":
     case "tagInvalid":
     case "tagMessage":
     case "tagExists":
@@ -200,7 +202,9 @@ interface WorktreeDoors {
   // Host only. Never hand a plugin the activation key.
   onReviewScope?(scope: { owner: string; key: string; target: GitTarget; current(): boolean }): () => void;
   pickParent(): Promise<string | null>;
-  open(path: string): Promise<boolean>;
+  workspaces(): readonly Pick<Workspace, "id" | "cwd" | "archived">[];
+  selectWorkspace(id: string): void;
+  createWorkspace(path: string): Promise<boolean>;
 }
 
 function directChild(parent: string | undefined, path: string) {
@@ -640,7 +644,14 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
             || !fresh.value.some(row => row.id === id && row.path === path && !row.bare && !row.prunable)) {
             return failure("stale");
           }
-          return await doors.open(path) ? { ok: true, value: undefined } : failure("unavailable");
+          const matches = doors.workspaces().filter(ws => ws.cwd === path);
+          const live = matches.find(ws => !ws.archived);
+          if (live) {
+            doors.selectWorkspace(live.id);
+            return { ok: true, value: undefined };
+          }
+          if (matches.length) return failure("worktreeArchived");
+          return await doors.createWorkspace(path) ? { ok: true, value: undefined } : failure("unavailable");
         } catch {
           return failure("unavailable");
         } finally {

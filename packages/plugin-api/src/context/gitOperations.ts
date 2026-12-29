@@ -691,7 +691,7 @@ export type GitCommitResult = { kind: "committed"; oid: string } | { kind: "unkn
 export type GitNotice = "changed" | "lost";
 export type GitFailure = "unavailable" | "revoked" | "changed" | "notCheckout" | "headUnavailable"
   | "worktreeMain" | "worktreeLocked" | "worktreeDestination" | "worktreeExists" | "worktreeUnsupported"
-  | "worktreePathUnresolved"
+  | "worktreePathUnresolved" | "worktreeArchived"
   | "remoteInvalid" | "remoteUrl" | "remoteExists" | "remoteUnsupported" | "remotePruneHead"
   | "remoteAlreadyCurrent" | "remoteMissing" | "remoteMismatch" | "pushHooks" | "pushSigning" | "pushRejected" | "pushNeedsFetch"
   | "remoteCredentials" | "remoteCancelled" | "remoteTooLarge" | "remoteTimeout" | "remoteFailed"
