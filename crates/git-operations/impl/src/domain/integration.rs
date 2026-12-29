@@ -3,7 +3,9 @@ use super::wire::{
     GitBranchPlan, GitBranchRequest, GitCommitPlan, GitCommitPlanRequest, GitFailure,
     GitIntegrationPlan, GitPlanRequest, GitRelation, GitStartRequest,
 };
-use super::wire::{GitContact, GitContactRequest, GitFetchPlan, GitPushPlan};
+use super::wire::{
+    GitContact, GitContactPurpose, GitContactRequest, GitFetchPlan, GitPushMode, GitPushPlan,
+};
 use super::wire::{GitRemotePlan, GitRemoteRequest, GitWorktreePlan, GitWorktreeRequest};
 use super::wire::{GitTagPlan, GitTagRequest};
 use super::{Effect, Observed, Reply, Selection};
@@ -48,6 +50,7 @@ impl Approval {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Grant {
+    Diverged(Arc<GitPushPlan>),
     Operation(Approval),
     Commit(Arc<GitCommitPlan>),
     Contact(Arc<GitContact>),
@@ -62,10 +65,48 @@ pub(super) struct Planner {
 }
 
 impl Planner {
+    // A non-fast-forward comparison can authorize another inspection only.
+    // Bind that request to the exact source, destination and reviewed remote tip.
+    fn bind_force(&self, request: &mut Preview) -> bool {
+        let Preview::Contact(contact) = request else {
+            return true;
+        };
+        let GitContactPurpose::PublishBranch {
+            branch,
+            oid,
+            reference,
+            force: Some(lease),
+        } = &mut contact.purpose
+        else {
+            return true;
+        };
+        let Some(Grant::Diverged(plan)) = &self.grant else {
+            return false;
+        };
+        let Some(history) = &plan.history else {
+            return false;
+        };
+        if plan.token != lease.token
+            || plan.version != contact.version
+            || plan.name != contact.name
+            || plan.after.as_ref() != Some(oid)
+            || plan.before.as_ref() != Some(&lease.expected)
+            || &plan.reference != reference
+            || &history.branch != branch
+            || history.lost_total != history.lost.len() as u64
+        {
+            return false;
+        }
+        lease.destination.clone_from(&history.destination);
+        true
+    }
+
     pub(super) fn transfer(&self) -> Option<(&str, &str)> {
         match &self.grant {
             Some(Grant::Operation(Approval::Fetch(plan))) => Some((&plan.contact, &plan.token)),
-            Some(Grant::Operation(Approval::Push(plan))) => Some((&plan.contact, &plan.token)),
+            Some(Grant::Diverged(plan) | Grant::Operation(Approval::Push(plan))) => {
+                Some((&plan.contact, &plan.token))
+            }
             _ => None,
         }
     }
@@ -97,6 +138,13 @@ impl Planner {
                 None
             }
             Ok(Observed::Approved(Approval::Fetch(p))) if p.changes.is_empty() => None,
+            Ok(Observed::Approved(Approval::Push(p)))
+                if p.history
+                    .as_ref()
+                    .is_some_and(|h| h.mode == GitPushMode::Diverged) =>
+            {
+                Some(Grant::Diverged(p.clone()))
+            }
             Ok(Observed::Approved(plan)) => Some(Grant::Operation(plan.clone())),
             _ => None,
         };
@@ -105,7 +153,7 @@ impl Planner {
 }
 
 impl Selection {
-    pub(super) fn plan(&mut self, ask: u64, request: Preview, effects: &mut Vec<Effect>) {
+    pub(super) fn plan(&mut self, ask: u64, mut request: Preview, effects: &mut Vec<Effect>) {
         let (attempt, version) = match &request {
             Preview::Integration(r) => (r.attempt, &r.version),
             Preview::Contact(r) => (r.attempt, &r.version),
@@ -115,7 +163,10 @@ impl Selection {
             Preview::Tag(r) => (r.attempt, &r.version),
             Preview::Branch(r) => (r.attempt, &r.version),
         };
-        if attempt <= self.planner.attempt || !self.comparison.matches(version) {
+        if attempt <= self.planner.attempt
+            || !self.comparison.matches(version)
+            || !self.planner.bind_force(&mut request)
+        {
             effects.push(Effect::Answer(ask, Err(GitFailure::Stale)));
             return;
         }

@@ -69,6 +69,7 @@ pub struct GitAdvertisement {
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "gitOperations/")]
 pub enum GitPushKind {
+    PublishBranch,
     PublishTag,
     DeleteRemoteTag,
     DeleteRemoteBranch,
@@ -82,6 +83,14 @@ pub enum GitContactPurpose {
     Check,
     Fetch,
     Prune,
+    PublishBranch {
+        branch: String,
+        oid: String,
+        reference: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        force: Option<GitForceLease>,
+    },
     PublishTag {
         name: String,
         oid: String,
@@ -105,6 +114,7 @@ impl std::fmt::Debug for GitContactPurpose {
             Self::Check => "Check",
             Self::Fetch => "Fetch",
             Self::Prune => "Prune",
+            Self::PublishBranch { .. } => "PublishBranch",
             Self::PublishTag { .. } => "PublishTag",
             Self::DeleteTag { .. } => "DeleteTag",
             Self::ReconcilePush { .. } => "ReconcilePush",
@@ -119,17 +129,57 @@ impl GitContactPurpose {
             Self::Check => true,
             Self::ReconcilePush { .. } => direction == GitDirection::Push,
             Self::Fetch | Self::Prune => direction == GitDirection::Fetch,
-            Self::PublishTag { .. } | Self::DeleteTag { .. } | Self::DeleteBranch { .. } => {
-                direction == GitDirection::Push
-            }
+            Self::PublishBranch { .. }
+            | Self::PublishTag { .. }
+            | Self::DeleteTag { .. }
+            | Self::DeleteBranch { .. } => direction == GitDirection::Push,
         }
     }
+}
+
+#[derive(Clone, Eq, PartialEq, Deserialize, Serialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export, export_to = "gitOperations/")]
+pub struct GitForceLease {
+    pub token: String,
+    pub expected: String,
+    // Captured by the planner. Never accept this binding from the webview.
+    #[serde(skip)]
+    pub(crate) destination: String,
+}
+
+#[derive(Clone, Copy, Eq, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "gitOperations/")]
+pub enum GitPushMode {
+    Normal,
+    Diverged,
+    Force,
+}
+
+#[derive(Clone, Eq, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "gitOperations/")]
+pub struct GitPushHistory {
+    pub branch: String,
+    pub mode: GitPushMode,
+    pub outgoing: Vec<super::GitPlanEntry>,
+    pub lost: Vec<super::GitPlanEntry>,
+    #[ts(type = "number")]
+    pub outgoing_total: u64,
+    #[ts(type = "number")]
+    pub lost_total: u64,
+    #[serde(skip)]
+    pub(crate) destination: String,
 }
 
 #[derive(Clone, Eq, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "gitOperations/")]
 pub struct GitPushPlan {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub history: Option<GitPushHistory>,
     pub scope: String,
     pub version: String,
     pub token: String,

@@ -191,6 +191,7 @@ pub enum GitFailure {
     PushHooks,
     PushSigning,
     PushRejected,
+    PushNeedsFetch,
     RemoteCredentials,
     RemoteCancelled,
     RemoteTooLarge,

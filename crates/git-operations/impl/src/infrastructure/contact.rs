@@ -3,7 +3,8 @@ use super::{content, GitOperations, Pin, Reply};
 use crate::domain::{
     wire::{
         GitAccess, GitAdvertisement, GitContact, GitContactPurpose, GitContactRequest,
-        GitDirection, GitFailure, GitFetchPlan, GitInspection, GitPushPlan, GitTrackingChange,
+        GitDirection, GitFailure, GitFetchPlan, GitInspection, GitPlanEntry, GitPushHistory,
+        GitPushMode, GitPushPlan, GitTrackingChange,
     },
     Approval, Event, Observed, Preview,
 };
@@ -107,6 +108,14 @@ pub(super) fn preview(
     let contact = content::checked(checkout, cancelled, || {
         Contact::plan(checkout, &request.name, direction, access).map_err(failure)
     })?;
+    if let GitContactPurpose::PublishBranch {
+        force: Some(lease), ..
+    } = &request.purpose
+    {
+        if lease.destination != contact.evidence() {
+            return Err(GitFailure::Stale);
+        }
+    }
     if let GitContactPurpose::ReconcilePush { id } = &request.purpose {
         journal
             .push_for(checkout, id, &request.name, &contact.evidence())
@@ -195,6 +204,76 @@ pub(super) fn inspect(
             observed,
         }));
     }
+    if let GitContactPurpose::PublishBranch {
+        branch,
+        oid,
+        reference,
+        force,
+    } = &plan.purpose
+    {
+        let destination = prepared.contact.evidence();
+        let intent = match force {
+            Some(lease) if lease.destination == destination => push::Intent::Force {
+                expected: &lease.expected,
+            },
+            Some(_) => return Err(GitFailure::Stale),
+            None => push::Intent::Normal,
+        };
+        let request = push::Branch {
+            version: &plan.version,
+            branch,
+            oid,
+            merge: reference,
+            intent,
+        };
+        let comparison = content::checked(checkout, cancelled, || {
+            prepared
+                .contact
+                .prepare_branch(checkout, request, cancelled)
+                .map_err(|error| match error {
+                    push::BranchError::NeedFetch(_) => GitFailure::PushNeedsFetch,
+                    push::BranchError::Push(err) => push_failure(err),
+                })
+        })?;
+        let mode = match (&comparison.prepared, force) {
+            (None, _) => GitPushMode::Diverged,
+            (Some(_), Some(_)) => GitPushMode::Force,
+            (Some(_), None) => GitPushMode::Normal,
+        };
+        let token = uuid::Uuid::new_v4().to_string();
+        let history = comparison.history;
+        let entries = |rows: Vec<keepdeck_git::operation::plan::Entry>| {
+            rows.into_iter()
+                .map(|e| GitPlanEntry {
+                    oid: e.oid,
+                    subject: e.subject,
+                })
+                .collect()
+        };
+        let approval = GitPushPlan {
+            scope: plan.scope.clone(),
+            version: plan.version.clone(),
+            name: plan.name.clone(),
+            reference: reference.clone(),
+            before: history.before,
+            after: Some(oid.clone()),
+            contact: plan.token.clone(),
+            history: Some(GitPushHistory {
+                branch: branch.clone(),
+                mode,
+                outgoing: entries(history.outgoing),
+                lost: entries(history.lost),
+                outgoing_total: history.outgoing_total,
+                lost_total: history.lost_total,
+                destination,
+            }),
+            token: token.clone(),
+        };
+        *slot.lock().unwrap() = comparison
+            .prepared
+            .map(|send| (token, Transfer::Push(send)));
+        return Ok(Observed::Approved(Approval::Push(Arc::new(approval))));
+    }
     if plan.direction == GitDirection::Push && plan.purpose != GitContactPurpose::Check {
         let send = content::checked(checkout, cancelled, || {
             let contact = prepared.contact;
@@ -228,6 +307,7 @@ pub(super) fn inspect(
             token: uuid::Uuid::new_v4().to_string(),
             name: plan.name.clone(),
             reference: receipt.reference,
+            history: None,
             before: receipt.before,
             after: receipt.after,
             contact: plan.token.clone(),

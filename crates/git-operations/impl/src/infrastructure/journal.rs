@@ -725,6 +725,43 @@ mod tests {
     }
 
     #[test]
+    fn a_branch_update_preserves_both_tips_for_explicit_inspection_after_restart() {
+        use crate::domain::wire::{GitPushKind, GitPushObservation};
+        let (_home, checkout, path) = fixture();
+        let id = Uuid::new_v4().to_string();
+        let receipt = push::Receipt {
+            destination: "d".repeat(64),
+            reference: "refs/heads/main".into(),
+            before: Some("a".repeat(40)),
+            after: Some("b".repeat(40)),
+        };
+        drop(
+            Journal::new(path.clone())
+                .begin_push(&checkout, id.clone(), "origin", receipt)
+                .unwrap(),
+        );
+        let reopened = Journal::new(path);
+        assert!(matches!(
+            recover(&checkout, &reopened),
+            Some(GitIndexRecovery::Push {
+                operation: GitPushKind::PublishBranch,
+                status: GitIndexStatus::Unknown,
+                ..
+            })
+        ));
+        let record = reopened
+            .push_for(&checkout, &id, "origin", &"d".repeat(64))
+            .unwrap();
+        for (oid, expected) in [
+            ("a", GitPushObservation::Before),
+            ("b", GitPushObservation::After),
+            ("c", GitPushObservation::Diverged),
+        ] {
+            assert_eq!(record.observe_push(Some(&oid.repeat(40))), Some(expected));
+        }
+    }
+
+    #[test]
     fn reopening_reports_only_the_latest_recorded_conflict_step() {
         use crate::domain::wire::{GitConflictAction, GitStopMatch};
         let (_home, checkout, path) = fixture();

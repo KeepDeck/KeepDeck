@@ -1353,6 +1353,94 @@ mod tests {
     }
 
     #[test]
+    fn divergence_only_grants_an_inspection_of_the_same_lease() {
+        let mut state = update(&reading(1), finish(1, 1)).state.unwrap();
+        let selection = state.selected.as_mut().unwrap();
+        selection.comparison.accept("1", "v", &mut vec![]);
+        let request = |name: &str, expected: &str| {
+            Preview::Contact(wire::GitContactRequest {
+                purpose: wire::GitContactPurpose::PublishBranch {
+                    branch: "topic".into(),
+                    oid: "c".repeat(40),
+                    reference: "refs/heads/main".into(),
+                    force: Some(wire::GitForceLease {
+                        expected: expected.repeat(40),
+                        token: "comparison".into(),
+                        destination: String::new(),
+                    }),
+                },
+                version: "v".into(),
+                attempt: 2,
+                name: name.into(),
+                direction: wire::GitDirection::Push,
+                access: wire::GitAccess::Anonymous,
+            })
+        };
+        let mut initial = request("origin", "b");
+        if let Preview::Contact(ref mut r) = initial {
+            r.attempt = 1;
+            if let wire::GitContactPurpose::PublishBranch { force, .. } = &mut r.purpose {
+                *force = None;
+            }
+        }
+        let mut effects = vec![];
+        selection.plan(2, request("origin", "b"), &mut effects);
+        assert_eq!(effects, [Effect::Answer(2, Err(GitFailure::Stale))]);
+        selection.plan(3, initial, &mut vec![]);
+        let history = wire::GitPushHistory {
+            branch: "topic".into(),
+            mode: wire::GitPushMode::Diverged,
+            outgoing: vec![],
+            outgoing_total: 0,
+            lost: vec![wire::GitPlanEntry {
+                oid: "b".repeat(40),
+                subject: "remote".into(),
+            }],
+            lost_total: 1,
+            destination: "private-binding".into(),
+        };
+        let plan = Arc::new(wire::GitPushPlan {
+            scope: "1".into(),
+            version: "v".into(),
+            name: "origin".into(),
+            reference: "refs/heads/main".into(),
+            before: Some("b".repeat(40)),
+            after: Some("c".repeat(40)),
+            token: "comparison".into(),
+            contact: "inspect".into(),
+            history: Some(history),
+        });
+        assert!(selection
+            .planner
+            .finish(3, &Ok(Observed::Approved(Approval::Push(plan)))));
+        let mut effects = vec![];
+        selection.start_plan(
+            4,
+            wire::GitStartRequest {
+                id: "id".into(),
+                token: "comparison".into(),
+            },
+            &mut effects,
+        );
+        assert_eq!(effects, [Effect::Answer(4, Err(GitFailure::Stale))]);
+        for invalid in [request("other", "b"), request("origin", "a")] {
+            let mut effects = vec![];
+            selection.plan(5, invalid, &mut effects);
+            assert_eq!(effects, [Effect::Answer(5, Err(GitFailure::Stale))]);
+        }
+        let mut effects = vec![];
+        selection.plan(6, request("origin", "b"), &mut effects);
+        assert!(matches!(effects.last(), Some(Effect::ReadPlan {
+            request: Preview::Contact(wire::GitContactRequest {
+                purpose: wire::GitContactPurpose::PublishBranch { force: Some(lease), .. }, ..
+            }), ..
+        }) if lease.destination == "private-binding"));
+        let mut effects = vec![];
+        selection.plan(7, request("origin", "b"), &mut effects);
+        assert_eq!(effects, [Effect::Answer(7, Err(GitFailure::Stale))]);
+    }
+
+    #[test]
     fn cancelling_inspection_retires_the_click_in_either_ipc_order() {
         let mut state = update(&reading(1), finish(1, 1)).state.unwrap();
         let selection = state.selected.as_mut().unwrap();
