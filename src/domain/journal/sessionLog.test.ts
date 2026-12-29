@@ -9,8 +9,6 @@ import {
   withJournalEvent,
   type JournalEvent,
   type JournalRecords,
-  type SessionRecord,
-  type SessionRecordBase,
 } from "./sessionLog";
 
 const T0 = "2026-07-19T10:00:00.000Z";
