@@ -133,12 +133,46 @@ describe("clearing the history in Storage", () => {
     await editLimit(1, "600");
     const updated = { ...report, version: 4, limits: { workspaceMib: 256, profileMib: 600 }, workspaces: [] };
     reviews.set.mockResolvedValue(updated);
-    reviews.read.mockResolvedValue(updated);
+    expect(reviews.read).toHaveBeenCalledTimes(1);
     await press("Save limits");
     expect(reviews.set).toHaveBeenCalledWith(3, updated.limits);
+    expect(reviews.read).toHaveBeenCalledTimes(1);
     expect(host.textContent).toContain("Limits saved");
     expect(host.textContent).not.toContain("Website has reached the reserve");
     expect(terminal.cleanTerminalHistory).not.toHaveBeenCalled();
+  });
+
+  it("replaces a saved confirmation and limits with the current report on return", async () => {
+    const { StorageSection } = await import("./StorageSection");
+    await editLimit(0, "256");
+    reviews.set.mockResolvedValue({ ...report, version: 4, limits: { workspaceMib: 256, profileMib: 512 } });
+    await press("Save limits");
+    expect(host.textContent).toContain("Limits saved");
+    await act(async () => root.render(createElement(StorageSection, { active: false })));
+    let finish!: (value: DiscussionStorage) => void;
+    reviews.read.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    await act(async () => root.render(createElement(StorageSection, { active: true })));
+    expect(host.textContent).not.toContain("Limits saved");
+    expect(host.textContent).not.toContain("Profile usage");
+    await act(async () => finish({ ...report, version: 5, limits: { workspaceMib: 444, profileMib: 900 } }));
+    expect(host.textContent).not.toContain("Limits saved");
+    expect([...host.querySelectorAll<HTMLInputElement>('input[type="number"]')].map(input => input.value))
+      .toEqual(["444", "900"]);
+  });
+
+  it("locks a draft after a failed read until the current report is available", async () => {
+    const { StorageSection } = await import("./StorageSection");
+    await editLimit(0, "256");
+    await act(async () => root.render(createElement(StorageSection, { active: false })));
+    reviews.read.mockRejectedValueOnce("unavailable");
+    await act(async () => root.render(createElement(StorageSection, { active: true })));
+    expect(host.textContent).toContain("Could not read discussion storage");
+    expect(host.textContent).not.toContain("Profile usage");
+    expect(host.querySelector<HTMLInputElement>('input[type="number"]')?.disabled).toBe(true);
+    expect(findButton("Save limits")).toBeUndefined();
+    await press("Discard edits and reload");
+    expect(host.querySelector<HTMLInputElement>('input[type="number"]')?.disabled).toBe(false);
+    expect(reviews.set).not.toHaveBeenCalled();
   });
 
   it("does not rebase edits on a new settings version across a tab switch", async () => {

@@ -56,7 +56,7 @@ export function DiscussionStorageSection({ active }: SettingsSectionProps) {
             id={id + field}
             className="form__input settings__number"
             type="number" min={1} step={1}
-            value={values[field]} disabled={busy}
+            value={values[field]} disabled={!model.editable}
             onChange={event => model.change(field, event.target.value)}
           />
         </Fragment>
