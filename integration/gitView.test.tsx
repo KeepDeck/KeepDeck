@@ -37,6 +37,7 @@ it("keeps the Git draft through a document move but drops it when the workspace 
   let inserted = false;
   let refreshed = false;
   let conflict = false;
+  let replaying = false;
   let recordedStop = false;
   const stage = { mode: 33188, oid: "c".repeat(40) };
   const refName = vi.fn((name: string) => name);
@@ -58,13 +59,17 @@ it("keeps the Git draft through a document move but drops it when the workspace 
     revoke: vi.fn(async () => {}),
     discover: vi.fn(async () => ({ scope: "scope-" + number, extent: "checkout" as const, head, linked: false })),
     snapshot: vi.fn(async (_owner: string, scope: string): Promise<GitSnapshot> => ({
-      scope, version: conflict ? "conflict" : inserted ? "new-version" : refreshed ? "refreshed" : scope, head,
+      scope, version: replaying ? "rewrite" : conflict ? "conflict" : inserted ? "new-version" : refreshed ? "refreshed" : scope,
+      head: replaying ? { kind: "detached", oid: head.oid } : head,
       submodulesUnchecked: true,
       repository: { graphVersion: "v", refs: [
         ...["refs/heads/topic", "refs/remotes/origin/topic"].map(name =>
           ({ get name() { return refName(name); }, oid: head.oid, commit: head.oid, symbolic: null, upstream: null })),
         { name: "refs/tags/release", oid: "d".repeat(40), commit: match.oid, symbolic: null, upstream: null },
-      ], upstream: "origin/topic", ahead: 1, behind: 0, resolved: [], stopMatch: recordedStop ? "step" : undefined, operation: conflict
+      ], upstream: "origin/topic", ahead: 1, behind: 0, resolved: [], stopMatch: recordedStop ? "step" : undefined, operation: replaying
+        ? { kind: "rewrite", status: { kind: "paused", id: "paused", branch: "topic", target: "d".repeat(40),
+          group: 2, total: 3, oid: "e".repeat(40), message: "Replay", conflict: true, canAbort: true, canContinue: false } }
+        : conflict
         ? { kind: "rebase", backend: "merge", onto: "d".repeat(40), head: "e".repeat(40), step: 2, total: 3 }
         : { kind: "none" } },
       changes: conflict ? [{ path, staged: "U", unstaged: "U",
@@ -414,6 +419,22 @@ it("keeps the Git draft through a document move but drops it when the workspace 
     expect(host.querySelector(".kdg-preview")?.textContent).toContain("Ours → Theirs");
     await key(closeDiff(), "Escape");
     expect(host.querySelector(".kdg-preview")).toBeNull();
+    replaying = true;
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    ipc.conflict.mockImplementationOnce(async (_owner: string, scope: string) => ({
+      scope, version: "rewrite", index: 0, token: "resolution",
+      working: "<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> topic\n",
+      blocks: [{ kind: "conflict", base: "base\n", ours: "ours\n", theirs: "theirs\n" }],
+    }));
+    await act(async () => change().click());
+    const resolution = present(host.querySelector(".kdg-resolution"), "interactive rebase resolution");
+    expect(resolution.textContent).toContain("Ours (rebased)");
+    expect(resolution.textContent).toContain("Theirs (replayed)");
+    expect(host.querySelector('[data-side="ours"]')?.getAttribute("aria-label")).toBe("Ours · rebased");
+    expect(host.querySelector('[data-side="theirs"]')?.getAttribute("aria-label")).toBe("Theirs · replayed");
+    await key(closeDiff(), "Escape");
+    replaying = false;
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
     // A restored commit can be opened before Git finishes the new walk.
     // Losing the restored selection must not leave its diff beside WIP.
     await act(async () => first().click());

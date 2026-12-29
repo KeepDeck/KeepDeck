@@ -312,6 +312,8 @@ function Panel({ session, graph, git, preview, clipboard }: {
   const conflict = snapshot && repo && source?.kind === "local" && source.view.kind === "conflict" &&
     source.scope === snapshot.scope && source.version === snapshot.version && !file?.loading && !file?.merge?.stale
     ? snapshot.changes[source.index] : undefined;
+  const replaying = repo?.operation.kind === "rebase" ||
+    (repo?.operation.kind === "rewrite" && repo.operation.status.kind === "paused" && repo.operation.status.conflict);
   const last = state.recent?.[0];
   const tip = last?.action === "commit" && last.oid;
   const showCommit = tip && graph.labels(tip) && selected?.oid !== tip && !reviewing
@@ -552,12 +554,12 @@ function Panel({ session, graph, git, preview, clipboard }: {
                   <section className="kdg-preview" aria-label="Changes in file">
                     {conflict && <FileResolution key={JSON.stringify([file.source.scope, file.source.version,
                       file.source.index, file.merge?.file.token])} change={conflict} index={file.source.index}
-                      rebase={repo?.operation.kind === "rebase"} controls={actions}
+                      rebase={replaying} controls={actions}
                       dirty={!!file.merge && file.merge.draft.text !== file.merge.file.working}
                       markers={!!file.failure || !!file.merge && hasMarkers(file.merge.file.working)} />}
                     {file.merge && merge ? (
                       <ConflictEditor merge={file.merge} controls={merge} path={file.source.path}
-                        rebase={repo?.operation.kind === "rebase"} closeRef={closeDiff} stepRef={stepChange}
+                        rebase={replaying} closeRef={closeDiff} stepRef={stepChange}
                         canSave={!actions.busy} applying={!!state.applying} onClose={preview.close}
                         error={status && status !== "saving" && status !== "saved" && status !== "unknown" ? problems[status] : undefined} />
                     ) : <>
