@@ -51,14 +51,11 @@ import {
  * so no version gate is needed; such a pane just stays unbound and revives
  * via its recorded binding.
  *
- * PermissionRequest supplies approval waits; the rollout supplies blocking
- * questions, terminal API failures and the cross-version abort fallback.
- * PostToolUse is the approval-resolution BACKSTOP — codex has no reply
- * hook either, and its completion lands only when the approved command
- * does; the host reads the user's own answer instead, so the amber no
- * longer waits out the command. See `status.ts` for the measured
- * sequence, and for why arming PreToolUse would not help (it fires
- * BEFORE the ask).
+ * The rollout supplies blocking questions, terminal API failures and the
+ * cross-version abort fallback. Approval waits come from the terminal's own
+ * status, not from a hook: codex runs PermissionRequest before it chooses
+ * who answers, so arming it would report its own reviewer's work as a
+ * prompt to the user (see `status.ts`).
  *
  * SessionStart's `source` was live-verified on 0.146 and speaks claude's
  * vocabulary — `startup` on a boot, `resume` on `codex exec resume --last`.
@@ -116,9 +113,8 @@ async function hookArgs(resources: PluginResources): Promise<string[]> {
             // which is the only way to reach a working agent without typing
             // into its terminal. It costs a round trip per TOOL CALL, and
             // that is the price of the mid-turn channel — the deck answers
-            // in milliseconds when nothing is waiting. PermissionRequest
-            // genuinely reads nothing back. Interrupt is the user's Esc,
-            // pushed the moment it happens (the rollout's turn_aborted stays
+            // in milliseconds when nothing is waiting. Interrupt is the
+            // user's Esc, pushed the moment it happens (the rollout's turn_aborted stays
             // the fallback for older codex and other abort reasons); codex
             // gives it one second, which is why trust.ts hashes it so.
             // PostCompact is the context rebuilt: a manual compaction after

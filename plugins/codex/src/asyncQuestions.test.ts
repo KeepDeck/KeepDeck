@@ -18,7 +18,7 @@ it("an ended turn opens nothing more, though its hook comes late", () => {
 it("keeps its identity while nothing moves, so an unrelated hook commits nothing", () => {
   const asked = foldAsyncQuestions(undefined, ask("t1", "one"));
   expect(foldAsyncQuestions(asked, ask("t1", "one"))).toBe(asked);
-  for (const hook_event_name of ["PreModelRequest", "PostToolUse", "PermissionRequest"]) {
+  for (const hook_event_name of ["PreModelRequest", "PostToolUse"]) {
     expect(foldAsyncQuestions(asked, { hook_event_name, turn_id: "t1" }), hook_event_name).toBe(asked);
   }
 });

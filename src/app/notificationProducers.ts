@@ -193,13 +193,27 @@ export function initActivityNotifications(
   tracker: AgentStatusTracker,
   read: () => { workspaces: Workspace[]; agents: AgentInfo[] },
 ): () => void {
-  let prev: ReadonlyMap<string, PaneActivity> = tracker.getSnapshot().panes;
+  let prev = tracker.getSnapshot();
   return tracker.subscribe(() => {
-    const next = tracker.getSnapshot().panes;
+    const next = tracker.getSnapshot();
     const { workspaces, agents } = read();
-    for (const [paneId, activity] of next) {
-      const before = prev.get(paneId);
+    // The service and the terminal can report the same approval in
+    // either order. The first announces it. Returning to the main chat
+    // can repeat the terminal prompt while the service still holds it.
+    for (const paneId of next.serviceApprovals ?? []) {
+      if (prev.serviceApprovals?.has(paneId)) continue;
+      const before = prev.panes.get(paneId);
+      // A server can group a form under approvals while the terminal
+      // calls it a question. An asynchronous question is independent.
+      if (prev.programPrompts?.has(paneId)) continue;
+      announceActivity(workspaces, paneId, before, {
+        state: "waiting", reason: "permission", since: Date.now(),
+      }, agents);
+    }
+    for (const [paneId, activity] of next.panes) {
+      const before = prev.panes.get(paneId);
       if (before === activity) continue;
+      if (next.programPrompts?.has(paneId) && next.serviceApprovals?.has(paneId)) continue;
       announceActivity(workspaces, paneId, before, activity, agents);
     }
     // A pane LEAVING the store is not an announcement either: its entries

@@ -17,7 +17,7 @@ import {
 } from "@keepdeck/plugin-api";
 import { codexRecords } from "./tail";
 import { codexQuestionStatus, decoderState, type DecoderState } from "./questions";
-import { answersRunningTurn } from "./asyncQuestions";
+import { answersRunningTurn, namesRunningTurn } from "./asyncQuestions";
 import { codexModeEdge } from "./mode";
 import { releasedSince } from "@keepdeck/plugin-api";
 
@@ -153,12 +153,13 @@ export const CODEX_MAIL_CHANNELS: readonly MailChannel[] = protocol.mailChannels
  * root's session id and process group).
  *
  * A subagent's report never moves the pane: its prompt is not the pane's
- * turn, its tool use resolves no wait of the pane's, and it ends with
- * `SubagentStop`, which is not armed. A report nobody can attribute — one the
- * reporter cut down to its name — keeps moving the pane as before: a
- * stranded Stop is the failure the reduction exists to prevent.
+ * turn, and it ends with `SubagentStop`, which is not armed. A report nobody
+ * can attribute — one the reporter cut down to its name — keeps moving the
+ * pane as before: a stranded Stop is the failure the reduction exists to
+ * prevent.
  */
 export const attributeCodexEvent = (payload: unknown): EventAttribution | null => {
+  if (decodeServiceStatus(payload)) return { event: null, actor: "main", status: true };
   const decoded = decodeStatusPayload(payload);
   if (!decoded) return null;
   if (decoded.source === "record") return { event: null, actor: "main", status: true };
@@ -167,6 +168,21 @@ export const attributeCodexEvent = (payload: unknown): EventAttribution | null =
   const actor = actorFromFields(decoded.event, decoded.reduced, CODEX_HOOK_ACTOR_FIELDS);
   return { event, actor, status: actor !== "child" };
 };
+
+/** What the shared server says of one thread, whole in every report.
+ * `active` is null once it can no longer tell: the connection is gone or the
+ * pane has another thread. So it is after an error: codex calls the thread
+ * failed for one the turn gets over too, and does not say when that turn ends.
+ * A goal keeps the thread at work between its turns, where the server has it
+ * idle for a moment. */
+function decodeServiceStatus(payload: unknown): { session: string; active: boolean | null } | null {
+  if (!isJsonRecord(payload) || payload.kind !== "service.status" || payload.event !== undefined) return null;
+  const session = asNonEmptyString(payload.session);
+  const { active } = payload;
+  if (!session || (active !== null && typeof active !== "boolean")) return null;
+  if (active !== false) return { session, active };
+  return { session, active: payload.goalActive === true || (payload.systemError === true ? null : false) };
+}
 
 /** Where codex's hook payloads name who raised them — the fields its hooks
  * share with claude's: `agent_id` for a subagent, `session_id` for all. */
@@ -194,11 +210,23 @@ export const renderCodexMail: MailReplyRenderer = (input) => {
       // is in front of the model before it works on.
       return additionalContextReply(event, text);
     default:
-      // PermissionRequest reports a fact and reads nothing back; printing
-      // there would leave a history cell for no effect.
+      // The other events read nothing back; printing there would leave a
+      // history cell for no effect.
       return null;
   }
 };
+
+function continuesFromReply(reply?: string): boolean {
+  if (!reply) return false;
+  try {
+    const output: unknown = JSON.parse(reply);
+    if (!isJsonRecord(output) || output.continue === false) return false;
+    return (output.decision === "block" && typeof output.reason === "string" && output.reason.trim() !== "") ||
+      (output.should_block === true && typeof output.block_reason === "string" && output.block_reason.trim() !== "");
+  } catch {
+    return false;
+  }
+}
 
 /**
  * codex's turn-lifecycle payloads → status edges. The reporter wraps each
@@ -222,32 +250,14 @@ export const renderCodexMail: MailReplyRenderer = (input) => {
  * in questions.ts; the ones a turn runs on beside come through these hooks
  * (asyncQuestions.ts). The transient RequestUserInput event is not persisted.
  *
- * The real gap is that codex never reports an approval ANSWER. Measured
- * sequence for one escalated command:
- *
- *   UserPromptSubmit · PreToolUse · PostToolUse (the sandbox refused)
- *   PreToolUse · PermissionRequest        ← the ask
- *      [the user answers — nothing is emitted, and the rollout is silent too]
- *   PostToolUse                           ← the approved command FINISHED
- *   Stop
- *
- * `PreToolUse` fires BEFORE the ask, so arming it would buy no resolution.
- * The host closes this itself, from the user's own keystroke. The
- * `PostToolUse` case below therefore remains the backstop for an answer
- * given some other way, not the primary resolution.
+ * No hook says that the user is asked for an approval. PermissionRequest
+ * runs BEFORE codex chooses who answers — a hook, its automatic reviewer or
+ * the user — and its payload is the same for all of them (read in 0.180.0).
+ * PostToolUse does not end a wait either: the tool may have run beside the
+ * one still asked about, and a refused one reports nothing. The terminal
+ * reports the displayed chat's prompt. A shared service can separately
+ * announce an approval for the bound conversation.
  */
-function continuesFromReply(reply?: string): boolean {
-  if (!reply) return false;
-  try {
-    const output: unknown = JSON.parse(reply);
-    if (!isJsonRecord(output) || output.continue === false) return false;
-    return (output.decision === "block" && typeof output.reason === "string" && output.reason.trim() !== "") ||
-      (output.should_block === true && typeof output.block_reason === "string" && output.block_reason.trim() !== "");
-  } catch {
-    return false;
-  }
-}
-
 const readCodexStatus = (
   payload: unknown,
   at: number,
@@ -264,8 +274,10 @@ const readCodexStatus = (
   }
   switch (decoded.event.hook_event_name) {
     case "UserPromptSubmit":
-      // An answer to a question the turn runs on beside starts nothing.
-      return state?.program === "working" || answersRunningTurn(state?.asyncQuestions, decoded.event)
+      // An answer to a question the turn runs on beside starts nothing. Nor
+      // does a prompt while the terminal speaks for the chat: started over
+      // its open prompt, the turn would hide it, and codex says "blocked" once.
+      return state?.program || answersRunningTurn(state?.asyncQuestions, decoded.event)
         ? null : { kind: "turn-start", at };
     case "PreModelRequest":
       // Automatic turns can start without a prompt. Sampling repeats for
@@ -274,12 +286,11 @@ const readCodexStatus = (
       return { kind: "turn-observed", at };
     case "Stop":
       // Codex asks for mail at every Stop, even between two /goal turns.
-      // While the terminal reports work it alone knows the final boundary.
-      if (state?.program) return null;
+      // While the terminal reports work it alone knows the final boundary,
+      // and behind a side chat the server does.
+      if (state?.program || state?.serverActive) return null;
       if (continuesFromReply(context?.reply)) return { kind: "turn-observed", at };
       return { kind: "turn-end", at };
-    case "PermissionRequest":
-      return { kind: "waiting", at, reason: "permission" };
     case "PostCompact":
       // The context was rebuilt — what retires a recorded failure, as it
       // does for claude's compaction. A manual `/compact` reports it at once.
@@ -298,20 +309,38 @@ const readCodexStatus = (
       // The user's Esc on the main thread (codex runs it for no subagent),
       // the same edge the rollout's turn_aborted reports later.
       return { kind: "interrupted", at };
-    case "PostToolUse":
-      // The backstop, not the resolution: an approved tool's completion is
-      // the first post-approval hook codex sends, which is as late as the
-      // command is long. The host's own read of the user's answer clears
-      // the wait when it is given; this still settles a pane whose answer
-      // never came through us. Mid-turn repeats are absorbed by the reducer
-      // without an emit.
-      return { kind: "resumed", at, reason: "permission" };
     default:
       return null;
   }
 };
 
+/** The server's word moves the pane only where nobody else will: the terminal
+ * has left the main turn for a side chat, and no hook knows that turn. */
+function foldServerStatus(previous: DecoderState | undefined, active: boolean | null, at: number) {
+  const state: DecoderState = { ...previous, serverActive: active ?? undefined };
+  const left = !active && !state.program && state.questions?.ended === false;
+  return codexQuestionStatus(state, { edge: left ? endingLeftBehind(state, active, at) : null, receivedAt: at });
+}
+
+function endingLeftBehind(state: DecoderState, active: boolean | null, at: number): AgentStatusEvent | null {
+  // Stop is the turn's own word, the terminal's may be a side chat's.
+  if (state.stopped) return { kind: "turn-end", at };
+  const over = active === false;
+  if (state.leftOn === "error" && (over || !state.confirmedTurn)) return turnFailedEvent(at, "unknown", undefined);
+  // Not every turn that completes runs Stop: a refused prompt does not.
+  if (state.leftOn === "done" && over) return { kind: "turn-end", at };
+  // Otherwise Interrupt or the rollout's failure is still to come, and those
+  // tell the two apart.
+  if (state.confirmedTurn) return null;
+  return { kind: over ? "turn-end" : "interrupted", at };
+}
+
 export const normalizeCodexStatus: StatusNormalizer = (payload, at, context) => {
+  const server = decodeServiceStatus(payload);
+  if (server) {
+    return context?.conversation && server.session !== context.conversation
+      ? null : foldServerStatus(decoderState(context?.state), server.active, at);
+  }
   const decoded = decodeStatusPayload(payload);
   const record = decoded?.source === "record" ? decoded.record : null;
   const state = decoderState(context?.state);
@@ -326,7 +355,8 @@ export const normalizeCodexStatus: StatusNormalizer = (payload, at, context) => 
     (!id || !state?.confirmedTurn || id !== current || context?.conversation === null)) return unmatchedFailure(state);
   if ((type === "turn_aborted" || hook?.hook_event_name === "Interrupt" || hook?.hook_event_name === "Stop") &&
     id && current && id !== current) return null;
-  const reduction = codexQuestionStatus(state, {
+  const stopped = !!(state?.program || state?.serverActive) && hook?.hook_event_name === "Stop" && !continuesFromReply(context?.reply);
+  const reduction = codexQuestionStatus(stopped ? { ...state, stopped } : state, {
     record,
     hook,
     confirmed: !!id && (context?.conversation === undefined || session === context.conversation) &&
@@ -341,27 +371,55 @@ export const normalizeCodexStatus: StatusNormalizer = (payload, at, context) => 
 };
 
 /** The displayed chat has the root record. Startup dialogs have independent
- * ids and can clear themselves while the chat is still running. */
+ * ids and can clear themselves while the chat is still running.
+ *
+ * The displayed chat can be a side chat (`/side`), and the record does not say
+ * so. While the server has the main chat at work, an ending here is not its
+ * own: the terminal only stops speaking for it. */
 export const normalizeCodexProgram: NonNullable<AgentStatus["program"]>["normalize"] = (report, at, previous) => {
   if (report.id !== null) return null;
   const state = decoderState(previous);
   const program = state?.program;
-  const fold = (edge: AgentStatusEvent | null, next?: DecoderState["program"]) =>
-    codexQuestionStatus({ ...state, program: next }, { edge, receivedAt: at });
+  const fold = (edge: AgentStatusEvent | null, next?: DecoderState["program"], from = state) =>
+    codexQuestionStatus({ ...from, program: next }, { edge, receivedAt: at });
+  const running = state?.questions?.ended === false;
+  // The terminal's own prompt is gone from the screen. A Plan question the
+  // rollout still has open is not the terminal's to answer, and one the turn
+  // runs on beside is said again by the fold.
+  const promptGone: AgentStatusEvent = state?.questions?.calls.size
+    ? { kind: "resumed", reason: "permission", at } : { kind: "resumed", at };
+  const leaveTurn = (word: "done" | "error" | "side") => program
+    ? fold(program === "blocked" ? promptGone : null, undefined, { ...state, leftOn: state?.leftOn ? "side" : word }) : null;
   switch (report.state) {
     case "working":
       if (program === "working") return null;
       if (program === "blocked") return fold({ kind: "resumed", at }, "working");
-      return fold(state?.questions?.ended === false ? null : { kind: "turn-observed", at }, "working");
-    case "blocked":
-      return fold({ kind: "waiting", at, reason: report.reason === "question" ? "question" : "permission" }, "blocked");
+      // The prompt may have closed while an editor held the screen.
+      if (running) return fold(promptGone, "working");
+      return fold({ kind: "turn-observed", at }, "working");
+    case "blocked": {
+      const wait: AgentStatusEvent = { kind: "waiting", at, reason: report.reason === "question" ? "question" : "permission" };
+      if (program || running) return fold(wait, "blocked");
+      // Leaving a side chat goes from its "done" straight to the parent's
+      // prompt. A wait only parks a running turn, so the turn is opened first.
+      const opened = fold({ kind: "turn-observed", at }, "blocked");
+      const waiting = fold(wait, "blocked", decoderState(opened.state));
+      return { ...waiting, events: [...opened.events, ...waiting.events] };
+    }
     case "done":
-      return fold({ kind: "turn-end", at });
+      return state?.serverActive ? leaveTurn("done") : fold({ kind: "turn-end", at });
     case "error":
+      if (state?.serverActive) return leaveTurn("error");
       return fold(turnFailedEvent(at, "unknown", undefined));
     case "idle":
-      // Esc returns directly to idle. Acknowledging a result also emits
-      // idle, but must leave the result and its notification intact.
+      // A chat resumed with a goal can be at rest: no turn was seen to run.
+      if (state?.serverActive && running) return leaveTurn("side");
+      // Esc returns directly to idle, and so does opening an empty side chat.
+      // Without a server, a turn the hooks know waits for them to say which.
+      // Acknowledging a result also emits idle, but must leave the result and
+      // its notification intact.
+      if (program && state?.stopped) return fold({ kind: "turn-end", at });
+      if (program && namesRunningTurn(state?.asyncQuestions) && state?.serverActive === undefined) return leaveTurn("side");
       if (program) return fold({ kind: "interrupted", at });
       return state?.questions ? null : { kind: "ready", at };
     case "clear":

@@ -85,6 +85,11 @@ export function answersRunningTurn(current: AsyncQuestions | undefined, event: H
     answeredQuestions(event.prompt) !== null;
 }
 
+/** Whether a hook has named the turn that runs, so one will tell its end. */
+export function namesRunningTurn(current: AsyncQuestions | undefined): boolean {
+  return current?.turn !== undefined && !current.ended;
+}
+
 function runs(current: AsyncQuestions, turn: string | undefined): boolean {
   return !current.ended && turn !== undefined && current.turn === turn;
 }
