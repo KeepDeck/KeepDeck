@@ -2,20 +2,45 @@
 //! app. Clean-architecture boundary — this adapter depends on `keepdeck-git`,
 //! never the reverse.
 //!
-//! Two kinds of callers. The webview reads through the `worktree_*` query
+//! The webview reads through the `worktree_*` query
 //! commands (probe, inspect, list, branches). The lifecycle machine's git
 //! doors create and remove worktrees and branches, each one step of an
 //! operation it journaled. WHEN to create or remove is the machine's alone.
 //! Every write takes the repository's lock ([`RepoLocks`], Tauri managed
 //! state), since concurrent git writes race on the shared `.git` locks.
 
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::os::unix::fs::MetadataExt;
+use std::path::Path;
+use std::sync::{Arc, RwLock, TryLockError};
 
-use keepdeck_git::{branch, provenance, repo, worktree, worktree_base};
+use crate::keyed_locks::{KeyedLocks, PoisonPolicy};
+use keepdeck_fsm_runtime::request::Response;
+use keepdeck_git::{branch, head, layout::Layout, provenance, repo, worktree, worktree_base};
+use keepdeck_git_operations::domain::wire::{GitFailure, GitTarget};
+use keepdeck_lifecycle::domain::machine::Event;
+use keepdeck_lifecycle::domain::model::{Answer, Refusal};
+use keepdeck_lifecycle::infrastructure::requester::{Requester, Writing};
 use serde::Serialize;
 
-/// Per-repository locks that serialize `git worktree add`. Tauri managed state.
+/// A symlink or another spelling of the same Git directory must take the
+/// same lock. Git reports a common directory even inside a linked checkout.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct DirectoryId {
+    device: u64,
+    inode: u64,
+}
+
+fn identity(path: &Path) -> std::io::Result<DirectoryId> {
+    let meta = path.metadata()?;
+    if !meta.is_dir() {
+        return Err(std::io::ErrorKind::NotADirectory.into());
+    }
+    Ok(DirectoryId { device: meta.dev(), inode: meta.ino() })
+}
+
+/// Shared refs and worktree changes take the common directory exclusively.
+/// An index write shares that lock and excludes only its own private directory.
+/// The main checkout uses the same directory in both roles, hence two maps.
 ///
 /// Two agents spawning at once would otherwise race on the repo's `.git`
 /// config/ref locks; we hold the repo's lock across the add so they queue.
@@ -29,30 +54,61 @@ use serde::Serialize;
 /// [`crate::keyed_locks`].)
 #[derive(Clone)]
 pub struct RepoLocks {
-    inner: crate::keyed_locks::KeyedLocks<PathBuf>,
+    common: KeyedLocks<DirectoryId, RwLock<()>>,
+    private: KeyedLocks<DirectoryId>,
 }
 
 impl Default for RepoLocks {
     fn default() -> Self {
         Self {
-            inner: crate::keyed_locks::KeyedLocks::new(
-                crate::keyed_locks::PoisonPolicy::Hard,
-            ),
+            common: KeyedLocks::new(PoisonPolicy::Hard),
+            private: KeyedLocks::new(PoisonPolicy::Hard),
         }
     }
 }
 
 impl RepoLocks {
-    /// The lock for `repo`, created on first use. Keyed by the canonical path so
-    /// different spellings of the same repo share one lock.
-    fn for_repo(&self, repo: &Path) -> Arc<Mutex<()>> {
-        let key = std::fs::canonicalize(repo).unwrap_or_else(|_| repo.to_path_buf());
-        self.inner.for_key(key)
+    fn for_repo(&self, repo: &Path) -> Result<Arc<RwLock<()>>, String> {
+        let common = head::git_common_dir(repo).map_err(|e| e.to_string())?;
+        Ok(self.common.for_key(identity(&common).map_err(|e| e.to_string())?))
     }
 
-    /// Take a repo's lock under this map's poison policy.
-    fn acquire<'a>(&self, lock: &'a Mutex<()>) -> MutexGuard<'a, ()> {
-        self.inner.acquire(lock)
+    /// Called inside the blocking worker after confirmation. The closure
+    /// rechecks the checkout and expected index against external Git writers
+    /// and finishes its cleanup before the lifecycle hold is released.
+    pub(crate) fn with_index<T>(
+        &self,
+        machine: &Requester,
+        target: &GitTarget,
+        generation: u64,
+        layout: &Layout,
+        write: impl FnOnce() -> Result<T, GitFailure>,
+    ) -> Result<T, GitFailure> {
+        let common = self.common.for_key(identity(&layout.common).map_err(|_| GitFailure::Unavailable)?);
+        let private = self.private.for_key(identity(&layout.private).map_err(|_| GitFailure::Unavailable)?);
+        let _shared = common.try_read().map_err(lock_failure)?;
+        let _index = private.try_lock().map_err(lock_failure)?;
+        let reply = tokio::runtime::Handle::current().block_on(machine.request(|ask| Event::BeginRootWrite {
+            ask,
+            workspace: target.workspace.clone(),
+            team: target.team.as_ref().map(|team| team.id.clone()),
+            generation,
+        }));
+        let permit = match reply {
+            Response::Replied(Answer::Leased { permit }) => permit,
+            Response::Replied(Answer::Refused { refusal: Refusal::Busy }) => return Err(GitFailure::Busy),
+            Response::Replied(Answer::Refused { .. }) => return Err(GitFailure::Revoked),
+            _ => return Err(GitFailure::Unavailable),
+        };
+        let _writing = Writing { machine, permit };
+        write()
+    }
+}
+
+fn lock_failure<T>(error: TryLockError<T>) -> GitFailure {
+    match error {
+        TryLockError::WouldBlock => GitFailure::Busy,
+        TryLockError::Poisoned(_) => GitFailure::Unavailable,
     }
 }
 
@@ -293,8 +349,8 @@ pub(crate) fn create_by_ticket(locks: &RepoLocks, repo_path: &Path, path: &Path,
         return Err(format!("not a git repository: {}", repo_path.display()));
     }
     let (base, base_branch_ref) = resolve_base(repo_path, base, None)?;
-    let lock = locks.for_repo(repo_path);
-    let _guard = locks.acquire(&lock);
+    let lock = locks.for_repo(repo_path)?;
+    let _guard = lock.write().expect("repository lock poisoned");
     match at_ticket(repo_path, path, branch)? {
         AtTicket::Its => return Ok(()),
         AtTicket::Another(other) => return Err(format!("{} is a checkout of {other} already, not of {branch}", path.display())),
@@ -312,8 +368,8 @@ pub(crate) fn create_by_ticket(locks: &RepoLocks, repo_path: &Path, path: &Path,
 /// branch's checkout, is `false`. A repository git cannot read says
 /// nothing: an error, never `false`.
 pub(crate) fn find_by_ticket(locks: &RepoLocks, repo_path: &Path, path: &Path, branch: &str) -> Result<bool, String> {
-    let lock = locks.for_repo(repo_path);
-    let _guard = locks.acquire(&lock);
+    let lock = locks.for_repo(repo_path)?;
+    let _guard = lock.write().expect("repository lock poisoned");
     Ok(matches!(at_ticket(repo_path, path, branch)?, AtTicket::Its))
 }
 
@@ -344,8 +400,8 @@ fn at_ticket(repo_path: &Path, path: &Path, branch: &str) -> Result<AtTicket, St
 /// removed, which erases that evidence. A checkout that is not there is an
 /// error: the plan then records it absent.
 pub(crate) fn born_branches(locks: &RepoLocks, repo_path: &Path, path: &Path) -> Result<Vec<String>, String> {
-    let lock = locks.for_repo(repo_path);
-    let _guard = locks.acquire(&lock);
+    let lock = locks.for_repo(repo_path)?;
+    let _guard = lock.write().expect("repository lock poisoned");
     if !path.exists() && is_registered_worktree(repo_path, path) != Some(true) {
         return Err(format!("{} is not a checkout of {}", path.display(), repo_path.display()));
     }
@@ -359,8 +415,8 @@ pub(crate) fn born_branches(locks: &RepoLocks, repo_path: &Path, path: &Path) ->
 /// already gone is removed; a leftover git could not finish is a step not
 /// done.
 pub(crate) fn remove_planned_checkout(locks: &RepoLocks, repo_path: &Path, path: &Path, discard: bool) -> Result<(), String> {
-    let lock = locks.for_repo(repo_path);
-    let _guard = locks.acquire(&lock);
+    let lock = locks.for_repo(repo_path)?;
+    let _guard = lock.write().expect("repository lock poisoned");
     if !discard && path.exists() && worktree::is_dirty(path).map_err(|e| e.to_string())? {
         return Err(format!("'{}' holds uncommitted changes: it was not removed", path.display()));
     }
@@ -373,8 +429,8 @@ pub(crate) fn remove_planned_checkout(locks: &RepoLocks, repo_path: &Path, path:
 /// Delete a branch the consent covers, under git's own ref lock. A branch
 /// checked out elsewhere is somebody's and is kept; one already gone is done.
 pub(crate) fn remove_planned_branch(locks: &RepoLocks, repo_path: &Path, name: &str) -> Result<(), String> {
-    let lock = locks.for_repo(repo_path);
-    let _guard = locks.acquire(&lock);
+    let lock = locks.for_repo(repo_path)?;
+    let _guard = lock.write().expect("repository lock poisoned");
     if worktree::branch_checked_out(repo_path, name).map_err(|e| e.to_string())? {
         log::warn!("worktree: branch '{name}' is checked out in another worktree of {}; keeping it", repo_path.display());
         return Ok(());
@@ -383,7 +439,9 @@ pub(crate) fn remove_planned_branch(locks: &RepoLocks, repo_path: &Path, name: &
 }
 
 /// Keep a checkout's HEAD as a tag before it goes; a name in use is refused.
-pub(crate) fn tag_head(repo_path: &Path, path: &Path, name: &str) -> Result<(), String> {
+pub(crate) fn tag_head(locks: &RepoLocks, repo_path: &Path, path: &Path, name: &str) -> Result<(), String> {
+    let lock = locks.for_repo(repo_path)?;
+    let _guard = lock.write().expect("repository lock poisoned");
     save_head(repo_path, path, name).map(drop)
 }
 
@@ -585,6 +643,7 @@ fn delete_branch_if_present(repo_path: &Path, branch: &str) -> Result<(), String
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
 
     #[test]
     fn probe_flags_a_missing_path_as_new() {
@@ -729,6 +788,86 @@ mod tests {
         let _ = std::fs::remove_dir_all(&wt);
         git(&repo, &["worktree", "add", "-q", "-b", &branch, wt.to_str().unwrap()]);
         (repo, wt, branch)
+    }
+
+    #[tokio::test]
+    async fn index_writes_exclude_aliases_and_shared_refs_but_not_a_linked_index() {
+        use crate::lifecycle::{testing::{claimed, deck, FakeDoors}, Lifecycle};
+        use keepdeck_git::layout::discover;
+        use keepdeck_lifecycle::domain::{
+            command::Revision, dir::Dir, machine::{start::{StartFacts, StartWorkspace}, Load},
+        };
+
+        let home = tempfile::tempdir().unwrap();
+        let (repo, linked, _) = repo_with_worktree("index-locks");
+        let alias = home.path().join("alias");
+        std::os::unix::fs::symlink(&repo, &alias).unwrap();
+        let lifecycle = Lifecycle::start(Arc::new(FakeDoors), claimed(home.path()));
+        let machine = lifecycle.requester();
+        let mut deck = deck();
+        let mut roots = std::collections::BTreeMap::new();
+        let template = deck.workspaces.pop().unwrap();
+        for path in [&repo, &linked] {
+            let mut row = template.clone();
+            row.id.0 = path.file_name().unwrap().to_string_lossy().into_owned();
+            row.cwd = Dir::new(path.to_str().unwrap());
+            row.teams.clear();
+            row.panes.clear();
+            roots.insert(row.id.clone(), StartWorkspace {
+                instance: "test".into(), cwd: row.cwd.as_str().into(), assigned_at: Revision(0), teams: Default::default(),
+            });
+            deck.workspaces.push(row);
+        }
+        let starts = StartFacts {
+            seq: 1, deck_rev: Revision(0), active: None, catalog_ready: true, context_ready: true,
+            workspaces: roots, panes: Default::default(),
+        };
+        let target = |index: usize| GitTarget {
+            workspace: deck.workspaces[index].id.clone(), instance: "test".into(), assigned_at: 0, team: None,
+        };
+        let (main, other) = (target(0), target(1));
+        let reply = machine.request(|ask| Event::Handshake { ask, deck, load: Load::Loaded, starts: Some(starts) }).await;
+        assert!(matches!(reply, Response::Replied(Answer::Booted { .. })));
+        let states = machine.machine().state();
+        let generation = |target: &GitTarget| states.borrow().value.live_roots().0[&target.workspace].directory.generation;
+        let (first, second) = (generation(&main), generation(&other));
+        let locks = RepoLocks::default();
+        let (started, ready) = tokio::sync::oneshot::channel();
+        let (finish, wait) = std::sync::mpsc::channel();
+        let worker = {
+            let (locks, machine, target) = (locks.clone(), machine.clone(), main.clone());
+            let layout = discover(&repo).unwrap();
+            let index = layout.private.join("index");
+            let approved = std::fs::read(&index).unwrap();
+            tokio::task::spawn_blocking(move || locks.with_index(&machine, &target, first, &layout, || {
+                started.send(()).unwrap();
+                wait.recv().unwrap();
+                // Only the publisher can validate its inputs against other processes.
+                if std::fs::read(index).unwrap() == approved { Ok(()) } else { Err(GitFailure::Stale) }
+            }))
+        };
+        ready.await.unwrap();
+        let common = locks.for_repo(&linked).unwrap();
+        assert!(matches!(common.try_write(), Err(TryLockError::WouldBlock)));
+        let duplicate = discover(&alias).unwrap();
+        let sibling = discover(&linked).unwrap();
+        let check = {
+            let (locks, machine) = (locks.clone(), machine.clone());
+            tokio::task::spawn_blocking(move || {
+                assert_eq!(locks.with_index(&machine, &main, first, &duplicate, || Ok(())), Err(GitFailure::Busy));
+                assert_eq!(locks.with_index(&machine, &other, second, &sibling, || Ok(())), Ok(()));
+            })
+        };
+        check.await.unwrap();
+        std::fs::write(repo.join("README.md"), "external edit").unwrap();
+        git(&alias, &["add", "README.md"]);
+        finish.send(()).unwrap();
+        assert_eq!(worker.await.unwrap(), Err(GitFailure::Stale));
+        assert!(common.try_write().is_ok());
+        let mut states = states;
+        states.wait_for(|at| at.value.writers.is_empty()).await.unwrap();
+        std::fs::remove_dir_all(linked).unwrap();
+        std::fs::remove_dir_all(repo).unwrap();
     }
 
     /// Like [`git`], but with the committer date — and so every reflog entry
