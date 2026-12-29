@@ -133,6 +133,13 @@ fn parent_gitlink_conflict_keeps_one_row_without_an_update_target() {
     assert!(matches!(&modules[0].state, State::Checkout { oid, conflicted: false, .. } if oid == &ours));
 }
 
+fn stage_link(root: &Path, path: &[u8], oid: &str) {
+    let mut row = format!("160000 {oid}\t").into_bytes();
+    row.extend_from_slice(path);
+    row.push(0);
+    git(root, &["update-index", "-z", "--index-info"], &row);
+}
+
 #[test]
 fn parent_status_and_catalog_ignore_external_gitfiles_but_keep_the_staged_gitlink() {
     use keepdeck_git::status::{status, StatusKind};
@@ -145,7 +152,7 @@ fn parent_status_and_catalog_ignore_external_gitfiles_but_keep_the_staged_gitlin
     let before = init(other.path());
     git(other.path(), &["commit", "--allow-empty", "-qm", "next"], b"");
     let after = git(other.path(), &["rev-parse", "HEAD"], b"");
-    let name = b"lib[*]\xff";
+    let name = b"lib[*]\t\n";
     let folder = root.join("vendor");
     let lib = folder.join(OsStr::from_bytes(name));
     fs::create_dir_all(&lib).unwrap();
@@ -154,16 +161,11 @@ fn parent_status_and_catalog_ignore_external_gitfiles_but_keep_the_staged_gitlin
         format!("gitdir: {}/.git\n", other.path().display()),
     )
     .unwrap();
-    let stage = |oid: &str| {
-        let mut row = format!("160000 {oid}\tvendor/").into_bytes();
-        row.extend_from_slice(name);
-        row.push(0);
-        git(root, &["update-index", "-z", "--index-info"], &row);
-    };
-    stage(&before);
+    let path = lib.strip_prefix(root).unwrap().as_os_str().as_bytes();
+    stage_link(root, path, &before);
     git(root, &["commit", "-qm", "pin"], b"");
     assert!(status(root).unwrap().entries.is_empty());
-    stage(&after);
+    stage_link(root, path, &after);
     let checkout = Checkout::open(&folder).unwrap();
     let first = status(&folder).unwrap();
     assert_eq!(first.entries.len(), 1);
@@ -178,6 +180,28 @@ fn parent_status_and_catalog_ignore_external_gitfiles_but_keep_the_staged_gitlin
     git(other.path(), &["update-ref", "HEAD", &before], b"");
     assert_eq!(status(&folder).unwrap(), first);
     assert_eq!(list(&checkout), rows);
+}
+
+#[test]
+fn staged_gitlink_names_keep_non_utf8_bytes_without_creating_them_on_disk() {
+    // APFS rejects these names, but Git can receive them in a tree or index.
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let before = init(root);
+    let name = b"lib[*]\xff";
+    stage_link(root, name, &before);
+    let tree = git(root, &["write-tree"], b"");
+    let after = git(root, &["commit-tree", &tree, "-p", &before], b"pin");
+    git(root, &["update-ref", "HEAD", &after], b"");
+    stage_link(root, name, &after);
+    let status = keepdeck_git::status::status(root).unwrap();
+    assert_eq!(status.entries.len(), 1);
+    assert_eq!(status.entries[0].path.as_ref(), name);
+    assert_eq!(status.entries[0].staged, 'M');
+    let rows = list(&Checkout::open(root).unwrap());
+    assert_eq!(rows[0].path, name);
+    assert_eq!(rows[0].head.as_ref(), Some(&before));
+    assert_eq!(rows[0].index.as_ref(), Some(&after));
 }
 
 #[test]
