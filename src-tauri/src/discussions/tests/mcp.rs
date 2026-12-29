@@ -460,7 +460,14 @@ fn a_conversation_switch_during_commit_rejects_the_queued_panel_draft() {
 #[test]
 fn the_private_peer_needs_its_own_bound_conversation_and_current_activation() {
     let dir = tempfile::tempdir().unwrap();
-    let host = Host::open(dir.path(), FIRST, Forget::default().gate());
+    let repo = working_repo(dir.path());
+    let host = Host::with_root(
+        dir.path(),
+        FIRST,
+        Forget::default().gate(),
+        7,
+        repo.to_str().unwrap(),
+    );
     let owner = Arc::new(crate::discussions::mcp::Owner::default());
     owner.connect(host.db.clone());
     let bind = |name: &str| bind_conversation(&host.lifecycle, name);
@@ -483,6 +490,12 @@ fn the_private_peer_needs_its_own_bound_conversation_and_current_activation() {
             .begin("pane-1", Some(7), true, Intent::Changes, deadline())
             .unwrap()
     };
+    assert!(start().in_panel(&route).unwrap().run(
+        "live",
+        &Default::default(),
+        |answer| answer.unwrap().to_string(),
+        |_| true
+    ));
     let queued = start().in_panel(&route).unwrap();
     bind("beta");
     assert!(!queued.run("live", &Default::default(), |_| panic!(), |_| panic!()));
