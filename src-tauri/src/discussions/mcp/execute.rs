@@ -222,15 +222,50 @@ impl Call {
             cancel,
             deadline,
         };
-        let bytes = encode(work.run(intent));
+        use keepdeck_discussions_api::ThreadAction;
+        use keepdeck_git_operations::infrastructure::review::Action;
+        let assignment = match &intent {
+            Intent::Review {
+                action:
+                    Action::Present {
+                        current,
+                        assignment_epoch: Some(epoch),
+                        ..
+                    }
+                    | Action::Transition {
+                        current,
+                        assignment_epoch: Some(epoch),
+                        action: ThreadAction::Ready,
+                        ..
+                    },
+                ..
+            } => Some((current.review_uid.clone(), epoch.clone())),
+            _ => None,
+        };
+        let answer = work.run(intent);
+        let protect = answer.is_ok();
+        let bytes = encode(answer);
         if mount.verify().is_err() {
             lease.revoke();
             return false;
         }
-        lease
-            .held(&service, |held| {
-                !cancel.cancelled.load(Ordering::Acquire) && request.finish(held, || send(bytes))
-            })
-            .unwrap_or(false)
+        let finish = || {
+            lease
+                .held(&service, |held| {
+                    !cancel.cancelled.load(Ordering::Acquire)
+                        && request.finish(held, || send(bytes))
+                })
+                .unwrap_or(false)
+        };
+        if let Some((review, epoch)) = assignment.filter(|_| protect) {
+            return service.with_current_assignment(
+                &mount.resource,
+                &review,
+                &lease.seat.assignment,
+                &epoch,
+                finish,
+            );
+        }
+        finish()
     }
 }

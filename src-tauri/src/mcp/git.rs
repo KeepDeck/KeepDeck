@@ -145,10 +145,16 @@ impl Args {
             },
             "present" => Action::Present {
                 current: self.round()?,
+                assignment_epoch: Some(self.take("assignmentEpoch")?),
                 key: self.take("key")?,
             },
             "transition" => Action::Transition {
                 current: self.round()?,
+                assignment_epoch: if self.0.get("action")?.as_str()? == "ready" {
+                    Some(self.take("assignmentEpoch")?)
+                } else {
+                    None
+                },
                 thread_id: self.take("thread")?,
                 expected_version: self.take("version")?,
                 action: match self.take::<String>("action")?.as_str() {
@@ -204,6 +210,30 @@ impl Args {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn only_present_and_ready_require_the_published_assignment_epoch() {
+        let routes = routes();
+        let decode = |tool: &str, args: &Value| routes[tool]("pane-1", false, args);
+        let mut args = json!({"file":"f","snapshot":"s","review":"r","round":1,"key":"k"});
+        assert!(decode("keepdeck_git_present", &args).is_none());
+        args["assignmentEpoch"] = json!("one");
+        assert!(
+            matches!(decode("keepdeck_git_present",&args),Some(Intent::Review{
+            action:Action::Present {assignment_epoch:Some(epoch),..},..
+        }) if epoch=="one")
+        );
+        args["thread"] = json!("t");
+        args["version"] = json!(1);
+        args["action"] = json!("ready");
+        assert!(decode("keepdeck_git_transition", &args).is_some());
+        args["action"] = json!("accept");
+        assert!(decode("keepdeck_git_transition", &args).is_none());
+        args.as_object_mut().unwrap().remove("assignmentEpoch");
+        assert!(decode("keepdeck_git_transition", &args).is_some());
+        args["action"] = json!("ready");
+        assert!(decode("keepdeck_git_transition", &args).is_none());
+    }
 
     #[test]
     fn native_routes_match_static_tools_and_never_accept_actor_or_scope() {
