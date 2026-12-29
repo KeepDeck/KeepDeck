@@ -635,12 +635,20 @@ impl Effects<Effect, Event> for Handler {
                         }),
                     );
             }
-            Effect::InspectContact { ask, key, plan } => {
+            Effect::InspectContact { ask, key, target, generation, plan } => {
+                let latest = self.latest.clone();
                 let journal = self.journal.clone();
                 let slot = contact::Slot::default();
                 self.transfer = Some(slot.clone());
                 self.plan = Some(
                     self.read_selected(events, ask, key, move |pin, _, cancelled| {
+                        // The worker can have waited in the queue since admission.
+                        if !latest().matches_generation(&target, generation) {
+                            return Err(GitFailure::Revoked);
+                        }
+                        if cancelled.load(Ordering::Acquire) {
+                            return Err(GitFailure::RemoteCancelled);
+                        }
                         contact::inspect(pin, &plan, cancelled, slot, &journal)
                     }),
                 );

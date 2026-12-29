@@ -779,6 +779,9 @@ export interface GitOperations {
   inspectContact(scope: string, token: string, click: MouseEvent): Promise<GitResult<GitAdvertisement | GitFetchPlan | GitPushPlan | GitPushCheck | GitSubmodulePlan>>;
   /** Dismiss one unresolved local reminder without contacting the remote. */
   acknowledgePush(scope: string, id: string, click: MouseEvent): Promise<GitResult<void>>;
+  /** Withdraw consent and request a stop. The worker may still be cleaning up
+   * after this resolves or inspection returns remoteCancelled. If delivery fails,
+   * retry cancellation with the same token while the checkout is still open. */
   cancelContact(scope: string, token: string): Promise<void>;
   /** Prepare an amend or SSH-signed commit. The agent is contacted only on confirmation. */
   planCommit(scope: string, version: string, message: string, amend: boolean, publicKey: string | null):

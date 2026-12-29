@@ -222,6 +222,8 @@ impl Selection {
         effects.push(Effect::InspectContact {
             ask,
             key: self.key.clone(),
+            target: self.target.clone(),
+            generation: self.generation,
             plan,
         });
     }
@@ -235,6 +237,7 @@ impl Selection {
             || self.planner.inspecting.as_deref() == Some(token)
             || matches!(&self.planner.grant, Some(Grant::Contact(p)) if p.token == token)
         {
+            // Revoke the grant immediately. The worker can still be unwinding.
             self.planner.stop(GitFailure::RemoteCancelled, effects);
         }
     }
