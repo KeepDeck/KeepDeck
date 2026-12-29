@@ -207,6 +207,24 @@ it("leaves preview when the staged snapshot changes without submitting its repla
   expect(commit).not.toHaveBeenCalled();
 });
 
+it("requires a fresh preview for a replaced staged blob with the same MM status", async () => {
+  const { host, button, click, typeDraft, commit, commitRequirements, update, refresh, pairs } = await mount();
+  commitRequirements.mockResolvedValue({ ok: true, value: { hooks: false, signing: false } });
+  commit.mockResolvedValue({ ok: false, error: "commitIdentity" });
+  await typeDraft("Keep my message");
+  expect(button("Commit").disabled).toBe(false);
+  update("replacement", [{ ...row, detail: { ...tracked, index: { ...stage, oid: "b".repeat(40) } } }], "replacement");
+  await refresh();
+  expect(host.querySelector("textarea")?.value).toBe("Keep my message");
+  expect(host.textContent).toContain("Open Preview");
+  expect(button("Commit").disabled).toBe(true);
+  await click("Preview");
+  expect(pairs.at(-1)?.version).toBe("replacement");
+  expect(commit).not.toHaveBeenCalled();
+  const event = await click("Commit");
+  expect(commit).toHaveBeenCalledExactlyOnceWith("scope", "replacement", "Keep my message", event);
+});
+
 it("previews only staged sides and commits the same snapshot from the header", async () => {
   const { host, click, typeDraft, commit, commitRequirements, update, refresh, pairs } = await mount();
   update("ready", [{ ...row, staged: ".", path: "excluded" }, row, { ...row, path: "other" }]);

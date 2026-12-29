@@ -1,8 +1,9 @@
 import type {
-  GitBranchPlan, GitIntegrationPlan, GitConflictAction, GitCommitRequirements, GitFailure, GitHead, GitIndexAction, GitIndexResult, GitIndexSelection, GitOperations, GitSetupAccess, GitResult, GitScope, GitSnapshot,
+  GitBranchPlan, GitIntegrationPlan, GitConflictAction, GitCommitRequirements, GitFailure, GitHead, GitIndexAction, GitIndexChange, GitIndexResult, GitIndexSelection, GitOperations, GitSetupAccess, GitResult, GitScope, GitSnapshot,
   GitCommitPlan, GitPushPlan, GitSubmodulePlan, GitResetPlan, GitStashPlan, GitTagPlan, GitFetchPlan, GitRemotePlan, GitWorktreePlan, ViewFacts, VisibleView,
 } from "@keepdeck/plugin-api";
 import { createActivity, remoteOperation, worktreeOperation, type Entry, type Operation } from "./activity";
+import { afterIndexChange, sameStaged, stagedEntries } from "./staged";
 import { hasStaged, workingRows } from "./workingRows";
 import type { Group } from "./navigationModel";
 
@@ -18,6 +19,7 @@ export interface SessionState {
   setupStatus?: "init" | "clone" | "cancelling" | "partial" | "unknown" | GitFailure;
   snapshot?: GitSnapshot;
   draft: string;
+  stagedChanged?: boolean;
   committing?: boolean;
   options?: CommitOptions;
   commitReview?: { kind: "preparing" } | { kind: "failed"; error: GitFailure } | { kind: "ready"; plan: GitCommitPlan };
@@ -80,13 +82,17 @@ export function canPrepareCommit(state: SessionState) {
     && workingRows(snapshot.changes)[0]?.group !== "conflict";
 }
 
-export function canCommit(state: SessionState) {
+export function canPreviewCommit(state: SessionState) {
   return !state.options && canPrepareCommit(state);
+}
+
+export function canCommit(state: SessionState) {
+  return !state.stagedChanged && canPreviewCommit(state);
 }
 
 export function createSession(git: GitOperations, initial: VisibleView) {
   const listeners = new Set<() => void>();
-  const drafts = new Map<string, string>();
+  const drafts = new Map<string, { message: string; staged?: ReturnType<typeof stagedEntries> }>();
   // Keep the user's intent with the draft, never a key or a grant. A move
   // must not silently turn a signed commit or amendment into a plain commit.
   const options = new Map<string, CommitOptions>();
@@ -122,7 +128,7 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     active = selection;
     publish({
       facts, teamId, setup: undefined, setupStatus: undefined, scope: undefined, snapshot: undefined, index: undefined, draft: "", requirements: undefined, loading: !!selection,
-      options: undefined, cancellation: undefined,
+      options: undefined, cancellation: undefined, stagedChanged: false,
       applying: target ? pendingActions.get(target) : undefined,
       committing: !!target && pendingCommits.has(target),
       recent: target ? activity.forTarget(target) : undefined,
@@ -142,7 +148,7 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     }
     release();
     publish({
-      scope: undefined, snapshot: undefined, index: undefined, draft: "", requirements: undefined, loading: false, failure,
+      scope: undefined, snapshot: undefined, index: undefined, draft: "", stagedChanged: false, requirements: undefined, loading: false, failure,
       watchLost: false,
       recent: failure === "changed" || failure === "revoked" ? activity.forTarget(selection.target) : state.recent,
     });
@@ -173,7 +179,7 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     const scope = result.value;
     activity.restore(selection.target, scope.recovery);
     selection.draftKey = draftKey(selection.target, scope.head);
-    publish({ scope, recent: activity.forTarget(selection.target, scope.recovery), draft: drafts.get(selection.draftKey) ?? "" });
+    publish({ scope, recent: activity.forTarget(selection.target, scope.recovery), draft: drafts.get(selection.draftKey)?.message ?? "" });
     void read(selection, scope);
   }
 
@@ -232,8 +238,15 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     }
     const keepCheck = state.requirements && state.snapshot && key === draftKey(selection.target, state.snapshot.head)
       && (hasStaged(snapshot.changes) || options.get(key)?.amend);
+    const draft = drafts.get(key);
+    let stagedChanged = false;
+    if (draft?.message.trim()) {
+      const current = stagedEntries(snapshot.changes);
+      draft.staged ??= current;
+      stagedChanged = !sameStaged(draft.staged, current);
+    }
     publish({
-      snapshot, loading: again, draft: drafts.get(key) ?? "", options: options.get(key), commitReview: undefined,
+      snapshot, loading: again, draft: draft?.message ?? "", stagedChanged, options: options.get(key), commitReview: undefined,
       requirements: keepCheck ? state.requirements : undefined,
     });
     if (again) void read(selection, scope);
@@ -304,11 +317,13 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     if (!disposed) publish({ cancellation: "requested" });
   }
 
-  async function commit(snapshot: GitSnapshot, click: MouseEvent, plan?: GitCommitPlan) {
+  async function commit(snapshot: GitSnapshot, click: MouseEvent, approval?: GitCommitPlan | "preview") {
     const selection = active;
     if (!selection || selection.write || state.snapshot !== snapshot) return;
-    if (plan ? !canPrepareCommit(state) || state.commitReview?.kind !== "ready" || state.commitReview.plan !== plan
-      : !canCommit(state)) return;
+    const plan = approval === "preview" ? undefined : approval;
+    if (plan) {
+      if (!canPrepareCommit(state) || state.commitReview?.kind !== "ready" || state.commitReview.plan !== plan) return;
+    } else if (approval === "preview" ? !canPreviewCommit(state) : !canCommit(state)) return;
     const message = state.draft;
     const key = draftKey(selection.target, snapshot.head);
     pendingCommits.add(selection.target);
@@ -334,7 +349,7 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     pendingCommits.delete(selection.target);
     const oid = result.ok && result.value.kind === "committed" ? result.value.oid : undefined;
     activity.commit(selection.target, result.ok ? oid ? "applied" : "unknown" : result.error, oid, result.receiptId);
-    if (oid && drafts.get(key) === message) {
+    if (oid && drafts.get(key)?.message === message) {
       drafts.delete(key);
       options.delete(key);
     }
@@ -349,7 +364,7 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     }
     const currentKey = draftKey(current.target, state.snapshot?.head ?? scope.head);
     publish({
-      committing: false, cancellation: undefined, draft: drafts.get(currentKey) ?? "", loading: true, options: options.get(currentKey),
+      committing: false, cancellation: undefined, draft: drafts.get(currentKey)?.message ?? "", loading: true, options: options.get(currentKey),
       requirements: undefined, recent,
     });
     void read(current, scope);
@@ -363,9 +378,9 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     const to = draftKey(target, { ...head, branch: plan.action.name });
     // A reopened panel may already have edits on the destination branch.
     if (drafts.has(to) || options.has(to)) return;
-    const message = drafts.get(from);
+    const draft = drafts.get(from);
     const choice = options.get(from);
-    if (message) drafts.set(to, message);
+    if (draft) drafts.set(to, draft);
     if (choice) options.set(to, choice);
     drafts.delete(from);
     options.delete(from);
@@ -443,13 +458,15 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     const controller = new AbortController();
     selection.write = controller;
     let receiptId: string | undefined;
+    let proposed: readonly GitIndexChange[] | undefined;
     let result: GitResult<GitIndexResult>;
     try {
       // The host consumes the click during dispatch, before a render can
       // disable the button. Only preparation is cancellable.
-      const pending = git.changeIndex(scope.scope, snapshot.version, action, change, click, controller.signal, id => {
+      const pending = git.changeIndex(scope.scope, snapshot.version, action, change, click, controller.signal, (id, changes) => {
         if (selection !== active || controller.signal.aborted) return;
         receiptId = id;
+        proposed = changes;
         publish({ index: { kind: "publishing", action } });
       });
       if (!receiptId && selection === active) publish({ index: { kind: "preparing", action } });
@@ -461,6 +478,14 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     // Closing a scope can return revoked before preparation sees the abort.
     if (!receiptId && controller.signal.aborted) result = { ok: true, value: "cancelled" };
     const outcome = result.ok ? result.value : result.error;
+    // Advance only a matching baseline, never adopt the next snapshot
+    // wholesale. Another writer can replace even the very same path.
+    if (outcome === "applied" && proposed) {
+      const draft = drafts.get(draftKey(selection.target, snapshot.head));
+      if (draft?.staged && sameStaged(draft.staged, stagedEntries(snapshot.changes))) {
+        draft.staged = afterIndexChange(draft.staged, proposed);
+      }
+    }
     activity.add(selection.target, action, count, outcome, change.kind, receiptId);
     // A failed watch can release the scope while its directory is still visible.
     if (state.facts.place === "hidden" || targetOf(state.facts, state.teamId) !== selection.target) return;
@@ -602,11 +627,13 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     setDraft(text: string) {
       if (!active?.draftKey || state.committing || !state.scope || text === state.draft) return;
       const key = active.draftKey;
-      if (text) drafts.set(key, text);
-      else drafts.delete(key);
       const writing = !!text.trim();
       const starting = writing && !state.draft.trim();
-      publish({ draft: text, requirements: writing ? state.requirements : undefined, commitReview: undefined });
+      const staged = starting && state.snapshot ? stagedEntries(state.snapshot.changes) : drafts.get(key)?.staged;
+      if (text) drafts.set(key, { message: text, staged: writing ? staged : undefined });
+      else drafts.delete(key);
+      publish({ draft: text, stagedChanged: writing && state.stagedChanged,
+        requirements: writing ? state.requirements : undefined, commitReview: undefined });
       if (active && starting) void checkDraft(active);
     },
     dispose() {

@@ -411,6 +411,57 @@ function staged() {
   return git;
 }
 
+it.each([false, true])("tracks only the applied index plan across Stage and Unstage (same-path replacement %s)", async replaced => {
+  const git = staged();
+  git.commitRequirements.mockResolvedValue(ok({ hooks: false, signing: false }));
+  const base = await git.snapshot("root");
+  if (!base.ok) throw new Error("Missing snapshot");
+  const file = (hex: string) => ({ mode: 0o100644, oid: hex.repeat(40) });
+  const head = file("a");
+  const before = file("b");
+  const after = file("d");
+  const row = (index: typeof head, worktreeMode = head.mode) => ({
+    path: "notes", staged: index === head ? "." : "M", unstaged: "M",
+    detail: { kind: "tracked" as const, sub: "N...", head, index, worktreeMode, movement: null },
+  });
+  const next = (version: string, index: typeof head, mode?: number): GitSnapshot => ({
+    ...base.value, version, changes: [row(index, mode), { ...row(before), path: "other" }],
+  });
+  const initial = next("start", before);
+  const working = next("working", before, 0o100755);
+  const unstaged = next("unstaged", head);
+  const latest = next("staged", replaced ? file("e") : after);
+  git.snapshot.mockResolvedValueOnce(ok(initial)).mockResolvedValueOnce(ok(working))
+    .mockResolvedValueOnce(ok(unstaged)).mockResolvedValueOnce(ok(latest));
+  git.changeIndex.mockImplementation(async (_scope, _version, action, _selection, _click, _signal, publishing) => {
+    publishing("receipt", [action === "unstage" ? { path: "notes", before, after: head } : { path: "notes", before: head, after }]);
+    return ok("applied" as const);
+  });
+  const session = createSession(git, panel);
+  await until(session, state => state.snapshot === initial);
+  session.setDraft("Keep my draft");
+  await until(session, state => canCommit(state));
+  session.refresh();
+  await until(session, state => state.snapshot === working && typeof state.requirements === "object");
+  expect(canCommit(session.getSnapshot())).toBe(true);
+  const selection = { kind: "files" as const, indices: [0] };
+  const click = new MouseEvent("click");
+  await session.changeIndex(working, "unstage", selection, click);
+  await until(session, state => state.snapshot === unstaged);
+  expect(canCommit(session.getSnapshot())).toBe(true);
+  await session.changeIndex(unstaged, "stage", selection, click);
+  await until(session, state => state.snapshot === latest);
+  session.setDraft("Keep my edited draft");
+  expect(canCommit(session.getSnapshot())).toBe(!replaced);
+  if (replaced) {
+    await session.commit(latest, click);
+    await session.commit(working, click, "preview");
+    expect(git.commit).not.toHaveBeenCalled();
+    expect(session.getSnapshot().draft).toBe("Keep my edited draft");
+  }
+  session.dispose();
+});
+
 it("keeps an uncertain commit visible even if the watch fails before the reply", async () => {
   const git = staged();
   const result = deferred<GitResult<{ kind: "unknown" }>>();

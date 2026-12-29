@@ -37,13 +37,13 @@ import { commitDate, Graph } from "./Graph";
 import { createGraphModel, type GraphModel } from "./graphModel";
 import type { FirstPages } from "./history";
 import { gitName, headUnavailable } from "./names";
-import { canCommit, createSession, targetOf, type Session } from "./session";
+import { canCommit, canPreviewCommit, createSession, targetOf, type Session } from "./session";
 import { tagRefusals, rangeProblems, branchRefusals, commitRefusals, indexRefusals, remoteRefusals, resolutionRefusals, worktreeRefusals } from "./activity";
 import { hasMarkers } from "./resolutionOptions";
 import { FileResolution, type ActionControls } from "./ConflictActions";
 import { IntegrationPreview, useIntegration } from "./IntegrationPreview";
 import { OperationStatus } from "./OperationStatus";
-import { workingRows } from "./workingRows";
+import { hasStaged, workingRows } from "./workingRows";
 import { GitActivity } from "./GitActivity";
 import { firstStaged, WorkingTree } from "./WorkingTree";
 import "./view.css";
@@ -326,9 +326,10 @@ function Panel({ session, graph, git, preview, clipboard }: {
     ? () => { preview.close(); graph.openTip(tip); } : undefined;
   const commitButton = snapshot && (
     <button type="button" className="kd-btn kd-btn--sm kd-btn--primary" data-git-commit=""
-      disabled={!canCommit(state) || (reviewing && (!file.comparison || !!file.failure))}
+      disabled={reviewing ? !canPreviewCommit(state) || file.loading || !file.comparison || !!file.failure ||
+        file.comparison.scope !== snapshot.scope || file.comparison.version !== snapshot.version : !canCommit(state)}
       onClick={event => {
-        void session.commit(snapshot, event.nativeEvent);
+        void session.commit(snapshot, event.nativeEvent, reviewing ? "preview" : undefined);
         if (reviewing) preview.close();
       }}>
       {state.committing ? "Committing…" : "Commit"}
@@ -642,8 +643,13 @@ function Panel({ session, graph, git, preview, clipboard }: {
                       </label>
                       <CommitOptions key={JSON.stringify([snapshot.scope, facts.place, snapshot.version])}
                         state={state} snapshot={snapshot} session={session} disabled={actions.busy} />
+                      {!state.options && state.stagedChanged && hasStaged(snapshot.changes) && (
+                        <div role="status" className="kdg-requirements">
+                          Staged files changed. Open Preview to review them before committing.
+                        </div>
+                      )}
                       {!state.options && <div className="kdg-actions">
-                        <Button size="sm" disabled={!canCommit(state)} onClick={() => {
+                        <Button size="sm" disabled={!canPreviewCommit(state)} onClick={() => {
                           const first = firstStaged(snapshot);
                           if (!first) return;
                           preview.close();

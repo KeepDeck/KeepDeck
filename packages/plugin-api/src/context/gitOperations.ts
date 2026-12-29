@@ -578,6 +578,11 @@ export type GitOperation =
   | { kind: "ambiguous" };
 
 export type GitIndexAction = "stage" | "unstage";
+export interface GitIndexChange {
+  path: GitName;
+  before: GitStage | null;
+  after: GitStage | null;
+}
 /** Offsets within one side of an edit, zero-based and end-exclusive. */
 export interface GitLineRange {
   edit: number;
@@ -824,9 +829,11 @@ export interface GitOperations {
   /** Call synchronously from the named button's native click. The host
    * consumes the gesture once. Abort only before publishing starts.
    * Indices belong to snapshot.changes, including rows outside the viewport.
-   * For lines pass the original result of the latest compareLocal call. */
+   * For lines pass the original result of the latest compareLocal call.
+   * publishing reports the proposed index entries, including partial edits.
+   * Use them only after an "applied" result. Older hosts omit the entries. */
   changeIndex(scope: string, version: string, action: GitIndexAction, selection: GitIndexSelection,
-    click: MouseEvent, signal: AbortSignal, publishing: (receiptId: string) => void): Promise<GitResult<GitIndexResult>>;
+    click: MouseEvent, signal: AbortSignal, publishing: (receiptId: string, changes?: readonly GitIndexChange[]) => void): Promise<GitResult<GitIndexResult>>;
   /** A single pending wait per selection. On "lost", rediscover or refresh manually. */
   waitForChange(scope: string): Promise<GitResult<GitNotice>>;
   /** End observation and discard pending replies for this selection. */
