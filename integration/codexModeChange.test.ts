@@ -26,7 +26,7 @@ const turn = (second: number, approval_policy: string, type: string) => ({
 function setup() {
   const tracker = createAgentStatusTracker();
   tracker.registerNormalizer("codex", normalizeCodexStatus);
-  const tail = (line: object, conversation: string | null = "own", batch: object = {}) => {
+  const tail = (line: Readonly<Record<string, unknown>>, conversation: string | null = "own", batch: object = {}) => {
     const watch = present(codexRecords.watches.find((candidate) => watchMatches(candidate, line)), "a Codex watch");
     tracker.prepare("pane", {
       agent: "codex", kind: "store.batch", records: [watchProject(watch, line)],

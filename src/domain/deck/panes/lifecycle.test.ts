@@ -127,6 +127,7 @@ describe("paneSessionHandle", () => {
       paneSessionHandle(ws, {
         id: "p",
         agentType: "codex",
+        yolo: true,
         session: { id: "s-1", boundAt: "t" },
         team: { roleId: null, teamId: "team-1", role: "lead" },
       }),
