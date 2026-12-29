@@ -27,7 +27,8 @@ function fixture() {
   return {
     discover: vi.fn<GitOperations["discover"]>().mockResolvedValue(ok(scope("root"))),
     snapshot: vi.fn<GitOperations["snapshot"]>().mockImplementation(async (id) => ok(snapshot(id, "v1"))),
-    conflict: vi.fn(), applyConflict: vi.fn(), planIntegration: vi.fn(), planBranch: vi.fn(), remotes: vi.fn(), planRemote: vi.fn(), startPlan: vi.fn<GitOperations["startPlan"]>(),
+    conflict: vi.fn(), applyConflict: vi.fn(), planIntegration: vi.fn(), planBranch: vi.fn(), worktrees: vi.fn(), pickWorktreeParent: vi.fn(), openWorktree: vi.fn(), planWorktree: vi.fn(),
+    remotes: vi.fn(), planRemote: vi.fn(), startPlan: vi.fn<GitOperations["startPlan"]>(),
     saveResolution: vi.fn(), commit: vi.fn<GitOperations["commit"]>(), commitRequirements: vi.fn<GitOperations["commitRequirements"]>(),
     waitForChange: vi.fn<GitOperations["waitForChange"]>().mockImplementation(() => new Promise(() => {})),
     close: vi.fn<GitOperations["close"]>(),

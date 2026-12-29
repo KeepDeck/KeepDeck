@@ -1,4 +1,22 @@
-import type { GitBranchAction, GitRemoteAction, GitIntegrationKind, GitConflictAction, GitConflictOutcome, GitFailure, GitIndexAction, GitIndexRecovery, GitIndexResult, GitIndexSelection } from "@keepdeck/plugin-api";
+import type { GitBranchAction, GitRemoteAction, GitIntegrationKind, GitConflictAction, GitConflictOutcome,
+  GitFailure, GitIndexAction, GitIndexRecovery, GitIndexResult, GitIndexSelection, GitWorktreeAction } from "@keepdeck/plugin-api";
+
+export const worktreeRefusals = {
+  worktreeMain: "The main worktree can’t be moved, locked or removed.",
+  worktreeLocked: "Unlock this worktree before moving or removing it.",
+  worktreeDestination: "Choose an available parent and enter one new directory name.",
+  worktreeExists: "A file or worktree already occupies this path.",
+  worktreeUnsupported: "This worktree is unavailable or in use. Check its files and running agents.",
+};
+
+export const worktreeLabels = {
+  create: "Create worktree", detach: "Create detached worktree", move: "Move worktree",
+  lock: "Lock worktree", unlock: "Unlock worktree", remove: "Remove worktree",
+} satisfies Record<GitWorktreeAction["kind"], string>;
+
+export function worktreeOperation(kind: GitWorktreeAction["kind"]) {
+  return `worktree.${kind}` as const;
+}
 
 export const remoteRefusals = {
   remoteInvalid: "Enter a valid remote name.",
@@ -64,7 +82,8 @@ interface IndexEntry {
   recovered?: Receipt["status"];
 }
 
-export type Operation = GitConflictAction["kind"] | GitIntegrationKind | GitBranchAction["kind"] | ReturnType<typeof remoteOperation>;
+export type Operation = GitConflictAction["kind"] | GitIntegrationKind | GitBranchAction["kind"]
+  | ReturnType<typeof remoteOperation | typeof worktreeOperation>;
 
 interface OperationEntry {
   id: number;

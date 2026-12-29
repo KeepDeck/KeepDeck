@@ -1,11 +1,12 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import type { GitBranchPlan, GitCommitRequirements, GitFailure, GitGraphRow, GitHead, GitOperations, GitRemotePlan, PluginClipboard, ViewContribution } from "@keepdeck/plugin-api";
+import type { GitBranchPlan, GitCommitRequirements, GitFailure, GitGraphRow, GitHead, GitOperations, GitRemotePlan, GitWorktreePlan, PluginClipboard, ViewContribution } from "@keepdeck/plugin-api";
 import { BackIcon, Button, ContextMenu, GitBranchIcon, noAutoCorrect, RefreshIcon } from "@keepdeck/ui-kit";
 import type { StepChange } from "@keepdeck/ui-kit/DiffView";
 import { isEventNode } from "@keepdeck/ui-kit/useAwayClose";
 import { Navigation } from "./Navigation";
 import type { NavigationItem } from "./navigationModel";
-import { actionsFor, type BranchTarget, type GitItem, type OpenMenu, type RemoteTarget } from "./objectMenu";
+import { actionsFor, type BranchTarget, type GitItem, type OpenMenu, type RemoteTarget, type WorktreeTarget } from "./objectMenu";
+import { WorktreeForm } from "./WorktreeForm";
 import { RemoteForm } from "./RemoteForm";
 import { BranchForm } from "./BranchForm";
 import { NavigationForm } from "./NavigationForm";
@@ -20,7 +21,7 @@ import { createGraphModel, type GraphModel } from "./graphModel";
 import type { FirstPages } from "./history";
 import { gitName, headUnavailable } from "./names";
 import { canCommit, createSession, targetOf, type Session } from "./session";
-import { branchRefusals, commitRefusals, indexRefusals, remoteRefusals, resolutionRefusals } from "./activity";
+import { branchRefusals, commitRefusals, indexRefusals, remoteRefusals, resolutionRefusals, worktreeRefusals } from "./activity";
 import { hasMarkers } from "./resolutionOptions";
 import { FileResolution, type ActionControls } from "./ConflictActions";
 import { IntegrationPreview, useIntegration } from "./IntegrationPreview";
@@ -33,6 +34,7 @@ import "./view.css";
 const Changes = memo(WorkingTree);
 
 const problems: Record<GitFailure, string> = {
+  ...worktreeRefusals,
   ...remoteRefusals,
   ...branchRefusals,
   ...indexRefusals,
@@ -69,7 +71,8 @@ function commitNotice(requirements: GitCommitRequirements | "checking" | "unavai
 }
 
 type Clipboard = Pick<PluginClipboard, "writeText">;
-type FormTarget = { type: "branch"; action: BranchTarget } | { type: "remote"; action: RemoteTarget };
+type FormTarget = { type: "branch"; action: BranchTarget } | { type: "remote"; action: RemoteTarget }
+  | { type: "worktree"; action: WorktreeTarget };
 
 function Panel({ session, graph, git, preview, clipboard }: {
   clipboard: Clipboard;
@@ -141,7 +144,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
     return () => observer.disconnect();
   }, []);
   useLayoutEffect(() => { setDrawer(false); }, [wide, interactive, facts.place]);
-  useLayoutEffect(() => { setMenu(undefined); }, [facts, version, snapshot?.scope, visible, state.remoteRevision]);
+  useLayoutEffect(() => { setMenu(undefined); }, [facts, version, snapshot?.scope, visible, state.settingsRevision]);
   const openMenu: OpenMenu = useCallback((point, item) => {
     if (panel.current && interactive) setMenu({ point, item, owner: panel.current });
   }, [interactive]);
@@ -157,7 +160,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
     if ("oid" in item) {
       preview.close();
       if (item.commit) graph.openTip(item.commit);
-    } else if (!("remote" in item)) session.select(item.teamId);
+    } else if (!("remote" in item) && !item.standalone) session.select(item.teamId);
   }
   async function copy(value: string) {
     setCopyFailed(false);
@@ -221,8 +224,12 @@ function Panel({ session, graph, git, preview, clipboard }: {
   };
   const canPlan = interactive && scope?.extent === "checkout" && repo?.operation.kind === "none"
     && scope.recovery?.kind !== "unavailable" && !preview.hasDrafts();
+  const canBrowse = interactive && !!snapshot && !!repo && scope?.extent === "checkout";
+  function canShow(target: FormTarget) {
+    return target.type === "worktree" && target.action.kind === "open" ? canBrowse : canPlan;
+  }
   function openForm(target: FormTarget, header = false) {
-    if (!canPlan || actions.busy) return;
+    if (!canShow(target) || actions.busy) return;
     integration.close();
     if (wide && state.sidebarCollapsed) session.toggleSidebar();
     if (!wide) setDrawer(true);
@@ -239,7 +246,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
       toggle: () => expanded ? closeForm() : openForm(target, true),
     };
   }
-  function startPlan(plan: GitBranchPlan | GitRemotePlan, click: MouseEvent) {
+  function startPlan(plan: GitBranchPlan | GitRemotePlan | GitWorktreePlan, click: MouseEvent) {
     if (!snapshot) return;
     void session.startPlan(snapshot, plan, click);
     closeForm();
@@ -342,15 +349,25 @@ function Panel({ session, graph, git, preview, clipboard }: {
             kind: "create", oid: head && head.kind !== "unborn" ? head.oid : null, reference: current,
           } }) : undefined}
           addRemote={canPlan ? addControl({ type: "remote", action: { kind: "add" } }) : undefined}
-          remotes={interactive && snapshot && repo && scope?.extent === "checkout" ? {
-            read: session.remotes, scope: snapshot.scope, revision: state.remoteRevision ?? 0,
+          addWorktree={canPlan && head && head.kind !== "unborn" ? addControl({ type: "worktree", action: {
+            kind: "create", commit: head.oid, branch: head.kind === "branch" && typeof head.branch === "string" ? head.branch : null,
+          } }) : undefined}
+          worktrees={canBrowse && snapshot ? {
+            read: session.worktrees, scope: snapshot.scope, revision: state.settingsRevision ?? 0,
+            cwd: directory?.cwd, open: tree => openForm({ type: "worktree", action: { kind: "open", tree } }),
+          } : undefined}
+          remotes={canBrowse && snapshot ? {
+            read: session.remotes, scope: snapshot.scope, revision: state.settingsRevision ?? 0,
             edit: remote => openForm({ type: "remote", action: { kind: "setUrl", remote } }),
           } : undefined}
           onTarget={teamId => activate({ teamId })} onReference={activate} onMenu={openMenu} />}
-        {visible && canPlan && snapshot && <NavigationForm key={formKey} target={form?.target}>
-          {(target, leaving) => target.type === "remote"
+        {visible && snapshot && (!form || canShow(form.target)) && <NavigationForm key={formKey} target={form?.target}>
+          {(target, leaving) => target.type === "worktree"
+            ? <WorktreeForm git={git} snapshot={snapshot} target={target.action} busy={actions.busy}
+                leaving={leaving} revision={state.settingsRevision ?? 0} close={closeForm} start={startPlan} />
+            : target.type === "remote"
             ? <RemoteForm git={git} snapshot={snapshot} target={target.action} busy={actions.busy}
-                leaving={leaving} revision={state.remoteRevision ?? 0} close={closeForm} start={startPlan} />
+                leaving={leaving} revision={state.settingsRevision ?? 0} close={closeForm} start={startPlan} />
             : <BranchForm git={git} snapshot={snapshot} target={target.action} busy={actions.busy}
                 workspace={workspace} teamId={teamId} leaving={leaving} close={closeForm} visit={id => activate({ teamId: id })}
                 start={startPlan} />}
@@ -499,7 +516,9 @@ function Panel({ session, graph, git, preview, clipboard }: {
           repo?.operation.kind === "none" && head?.kind === "branch" && !actions.busy && !preview.hasDrafts()
             ? target => { enterBody(); integration.open(target); } : undefined,
           canPlan && !actions.busy ? { current, open: action => openForm({ type: "branch", action }) } : undefined,
-          canPlan && !actions.busy ? action => openForm({ type: "remote", action }) : undefined)} onClose={() => setMenu(undefined)} />}
+          canPlan && !actions.busy ? action => openForm({ type: "remote", action }) : undefined,
+          canBrowse && !actions.busy ? { cwd: directory?.cwd, writable: canPlan,
+            open: action => openForm({ type: "worktree", action }) } : undefined)} onClose={() => setMenu(undefined)} />}
     </section>
   );
 }

@@ -1,7 +1,9 @@
-import type { GitName, GitReference, GitRemote, GitSnapshot, WorkspaceSnapshot } from "@keepdeck/plugin-api";
+import type { GitName, GitReference, GitRemote, GitSnapshot, GitWorktree, WorkspaceSnapshot } from "@keepdeck/plugin-api";
 import { gitName } from "./names";
 
-export type NavigationItem = GitReference | { teamId?: string } | { remote: GitRemote };
+export type NavigationItem = GitReference | { remote: GitRemote }
+  | { teamId?: string; worktree?: GitWorktree; standalone?: false }
+  | { worktree: GitWorktree; standalone: true };
 
 const sections = [
   ["directories", "Working directories"], ["branches", "Branches"], ["remotes", "Remotes"], ["tags", "Tags"],
@@ -67,17 +69,39 @@ export function referenceIndex(snapshot?: GitSnapshot) {
   return { labels, groups };
 }
 
-export function directories(workspace: WorkspaceSnapshot, teamId?: string) {
+export function canOpenWorktree(tree: GitWorktree, cwd?: string) {
+  return !tree.bare && !tree.prunable && tree.path !== cwd;
+}
+
+export function directories(workspace: WorkspaceSnapshot, teamId?: string, trees: GitWorktree[] = []) {
   const entries: Entry[] = [];
+  const byPath = new Map(trees.map(tree => [tree.path, tree]));
+  const assigned = new Set<string>();
+  function detail(tree: GitWorktree) {
+    const state = tree.bare ? "Bare" : tree.prunable ? "Missing" : tree.main ? "Main" : tree.locked ? "Locked" : "";
+    const branch = tree.branch ? gitName(tree.branch) : tree.head ? "Detached · " + tree.head.slice(0, 9) : "";
+    return [state, branch].filter(Boolean).join(" · ");
+  }
   function add(name: string, cwd: string, id?: string, branch?: string) {
+    const worktree = byPath.get(cwd);
+    assigned.add(cwd);
     entries.push({
-      key: id === undefined ? "workspace" : "team/" + id, group: "directories", label: name, detail: branch,
-      title: cwd, current: teamId === id, item: { teamId: id },
+      key: id === undefined ? "workspace" : "team/" + id, group: "directories", label: name,
+      detail: worktree ? detail(worktree) : branch, title: cwd, current: teamId === id,
+      item: worktree ? { teamId: id, worktree } : { teamId: id },
     });
   }
   if (workspace.cwd) add(workspace.name, workspace.cwd);
   for (const team of workspace.teams) {
     if (team.cwd) add(team.name, team.cwd, team.id, team.branch);
+  }
+  for (const tree of trees) {
+    if (assigned.has(tree.path)) continue;
+    entries.push({
+      key: "worktree/" + tree.id, group: "directories", current: false,
+      label: gitName(tree.path.slice(tree.path.lastIndexOf("/") + 1) || tree.path),
+      title: gitName(tree.path), detail: detail(tree), item: { standalone: true, worktree: tree },
+    });
   }
   return entries;
 }

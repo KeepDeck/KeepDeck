@@ -1,0 +1,190 @@
+import type {
+  GitFailure, GitOperations, GitResult, GitSnapshot, GitWorktreeAction, GitWorktreePlan,
+} from "@keepdeck/plugin-api";
+import { Button, noAutoCorrect } from "@keepdeck/ui-kit";
+import { Segmented } from "@keepdeck/ui-kit/Segmented";
+import { useLayoutEffect, useRef, useState } from "react";
+import { worktreeLabels } from "./activity";
+import { reasons } from "./GitActivity";
+import { gitName } from "./names";
+import { ConfirmPlan } from "./NavigationForm";
+import type { WorktreeTarget } from "./objectMenu";
+
+type Mode = "new" | "existing" | "detached";
+
+function matches(plan: GitWorktreePlan, target: WorktreeTarget, request: GitWorktreeAction) {
+  const { action } = plan;
+  if (action.kind !== request.kind) return false;
+  if ("path" in request && (!("path" in action) || action.path !== request.path)) return false;
+  if ("commit" in request) {
+    return "commit" in action && action.commit === request.commit && plan.path === request.path
+      && plan.head === request.commit && plan.branch === (request.kind === "detach" ? null : request.branch)
+      && (request.kind === "detach" || (action.kind === "create" && action.branch === request.branch
+        && action.newBranch === request.newBranch));
+  }
+  return "id" in action && action.id === request.id && target.kind !== "create"
+    && plan.path === target.tree.path && plan.head === target.tree.head && plan.branch === target.tree.branch;
+}
+
+function consequence(action: GitWorktreeAction) {
+  switch (action.kind) {
+    case "create": return action.newBranch ? "Create this branch and check it out in a new directory."
+      : "Check out this local branch in a new directory.";
+    case "detach": return "Check out this commit without a branch. Create a branch to keep new commits.";
+    case "move": return "Move this worktree and its files to the new directory.";
+    case "lock": return "Protect this worktree from moving, removal and pruning.";
+    case "unlock": return "Allow Git to move, remove or prune this worktree again.";
+    case "remove": return "Delete this worktree directory and its files. The branch will be kept. This cannot be undone.";
+  }
+}
+
+export function WorktreeForm({ git, snapshot, target, busy, leaving, close, start, revision }: {
+  git: Pick<GitOperations, "pickWorktreeParent" | "openWorktree" | "planWorktree">;
+  snapshot: GitSnapshot;
+  target: WorktreeTarget;
+  busy: boolean;
+  leaving: boolean;
+  close(): void;
+  start(plan: GitWorktreePlan, click: MouseEvent): void;
+  revision: number;
+}) {
+  const { scope, version } = snapshot;
+  const { kind } = target;
+  const tree = kind === "create" ? undefined : target.tree;
+  const sourceBranch = kind === "create" ? target.branch : target.tree.branch;
+  const label = kind === "open" ? "Open as workspace" : worktreeLabels[kind];
+  const destination = kind === "create" || kind === "move";
+  const [parent, setParent] = useState<string>();
+  const [name, setName] = useState(kind === "move" ? target.tree.path.split("/").pop() ?? "" : "");
+  const [branch, setBranch] = useState("");
+  const [mode, setMode] = useState<Mode>("new");
+  const [review, setReview] = useState<GitWorktreeAction | undefined>(
+    kind === "lock" || kind === "unlock" || kind === "remove" ? { kind, id: target.tree.id } : undefined,
+  );
+  const [result, setResult] = useState<GitResult<GitWorktreePlan>>();
+  const [failure, setFailure] = useState<GitFailure>();
+  const [waiting, setWaiting] = useState(false);
+  const request = useRef<symbol | undefined>(undefined);
+  const form = useRef<HTMLElement>(null);
+
+  useLayoutEffect(() => {
+    if (leaving) return;
+    const field = form.current?.querySelector("input");
+    (field ?? form.current?.querySelector("button"))?.focus({ preventScroll: true });
+    field?.select();
+    return () => { request.current = undefined; };
+  }, [leaving]);
+  useLayoutEffect(() => {
+    setResult(undefined);
+    if (!review || leaving) return;
+    let active = true;
+    const action = review;
+    function accept(value: GitResult<GitWorktreePlan>) {
+      if (!active) return;
+      setResult(value.ok && (scope !== value.value.scope || version !== value.value.version
+        || !matches(value.value, target, action)) ? { ok: false, error: "stale" } : value);
+    }
+    void git.planWorktree(scope, version, action).then(accept, () => accept({ ok: false, error: "unavailable" }));
+    return () => { active = false; };
+  }, [git, scope, version, target, leaving, review, revision]);
+
+  function reset() {
+    setResult(undefined);
+    setReview(undefined);
+    setFailure(undefined);
+  }
+  async function choose(click: MouseEvent) {
+    if (busy || leaving || request.current) return;
+    const current = request.current = Symbol();
+    setWaiting(true);
+    reset();
+    setParent(undefined);
+    try {
+      if (kind === "open") {
+        const opened = await git.openWorktree(scope, target.tree.id, click);
+        if (request.current !== current) return;
+        if (opened.ok) close();
+        else setFailure(opened.error);
+      } else {
+        const picked = await git.pickWorktreeParent(scope, click);
+        if (request.current !== current) return;
+        if (picked.ok) setParent(picked.value ?? undefined);
+        else setFailure(picked.error);
+      }
+    } catch {
+      if (request.current === current) setFailure("unavailable");
+    } finally {
+      if (request.current === current) {
+        request.current = undefined;
+        setWaiting(false);
+      }
+    }
+  }
+
+  const disabled = busy || leaving || waiting;
+  const valid = name && name.trim() === name && !name.includes("/") && !name.includes("\0") && name !== "." && name !== "..";
+  const path = parent && valid ? (parent.endsWith("/") ? parent : parent + "/") + name : undefined;
+  const canReview = !disabled && path && path !== tree?.path && (kind !== "create" || mode !== "new" || !!branch.trim());
+  function check() {
+    if (!canReview || !path || review) return;
+    if (kind === "move") setReview({ kind, path, id: target.tree.id });
+    if (kind !== "create") return;
+    const { commit } = target;
+    if (mode === "detached") setReview({ kind: "detach", path, commit });
+    else if (mode === "new") setReview({ kind, path, commit, branch, newBranch: true });
+    else if (target.branch) setReview({ kind, path, commit, branch: target.branch, newBranch: false });
+  }
+  return (
+    <section ref={form} className="kdg-plan-form kdg-worktree-form" aria-label={label}
+      onChange={reset} onKeyDown={event => {
+        if (event.key === "Enter" && !event.nativeEvent.isComposing &&
+            event.currentTarget.ownerDocument.activeElement?.tagName === "INPUT") check();
+      }}>
+      <header><strong>{label}</strong><Button size="sm" onClick={close}>Cancel</Button></header>
+      <div className="kdg-plan-source kd-selectable">
+        {tree && <><span>Current directory</span><bdi>{gitName(tree.path)}</bdi></>}
+        {sourceBranch && <><span>Source branch</span><bdi>{gitName(sourceBranch)}</bdi></>}
+        <code>{kind === "create" ? target.commit : target.tree.head}</code>
+      </div>
+      {kind === "open" && <>
+        <p>Open this directory in its workspace or create a workspace for it.</p>
+        <button type="button" className="kd-btn kd-btn--sm kd-btn--primary" data-git-open={target.tree.id}
+          disabled={disabled} onClick={event => void choose(event.nativeEvent)}>{label}</button>
+      </>}
+      {kind === "create" && <>
+        <Segmented<Mode> size="sm" ariaLabel="Worktree checkout" value={mode} onChange={value => {
+          reset();
+          setMode(value);
+        }} options={[
+          { value: "new", label: "New branch" },
+          { value: "existing", label: "Existing", disabled: !target.branch },
+          { value: "detached", label: "Detached" },
+        ]} />
+        {mode === "new" && <label>New branch
+          <input {...noAutoCorrect} value={branch} onChange={event => setBranch(event.currentTarget.value)} />
+        </label>}
+      </>}
+      {destination && <>
+        <button type="button" className="kd-btn kd-btn--sm kd-btn--secondary" data-git-parent=""
+          disabled={disabled} onClick={event => void choose(event.nativeEvent)}>Choose parent</button>
+        {parent && <bdi>{gitName(parent)}</bdi>}
+        <label>Directory name
+          <input {...noAutoCorrect} value={name} onChange={event => setName(event.currentTarget.value)} />
+        </label>
+        {name && !valid && <p role="alert">Enter a single directory name without slashes.</p>}
+        {path && <div className="kdg-plan-source kd-selectable">
+          <span>New directory</span><bdi>{gitName(path)}</bdi>
+        </div>}
+        {!review && <Button size="sm" disabled={!canReview} onClick={check}>Review</Button>}
+      </>}
+      {failure && <p role="alert">{reasons[failure]}</p>}
+      {review && !result && <p role="status">Checking worktree…</p>}
+      {result && !result.ok && <p role="alert">{reasons[result.error]}</p>}
+      {result?.ok && <>
+        {result.value.action.kind === "create" && <strong><bdi>{gitName(result.value.action.branch)}</bdi></strong>}
+        <p role="status">{consequence(result.value.action)}</p>
+        <ConfirmPlan plan={result.value} disabled={disabled} label={worktreeLabels[result.value.action.kind]} start={start} />
+      </>}
+    </section>
+  );
+}

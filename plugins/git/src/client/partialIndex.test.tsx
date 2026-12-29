@@ -41,7 +41,8 @@ async function mount() {
   const git: GitOperations = {
     discover: async () => ({ ok: true, value: { scope: "scope", head, linked: false, extent: "checkout" } }),
     snapshot: async () => ({ ok: true, value: snapshot }),
-    planIntegration: vi.fn(), planBranch: vi.fn(), remotes: vi.fn(), planRemote: vi.fn(), startPlan: vi.fn(),
+    planIntegration: vi.fn(), planBranch: vi.fn(), worktrees: vi.fn(), pickWorktreeParent: vi.fn(), openWorktree: vi.fn(), planWorktree: vi.fn(),
+    remotes: vi.fn(), planRemote: vi.fn(), startPlan: vi.fn(),
     conflict, applyConflict, saveResolution, commit, commitRequirements, waitForChange: () => new Promise(() => {}),
     graph: async () => ({ ok: true, value: { scope: "scope", version: "v", rows: [], next: null } }),
     compareLocal: async (scope, version, _index, view) => {

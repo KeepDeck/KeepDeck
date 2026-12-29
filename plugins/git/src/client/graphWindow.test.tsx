@@ -45,7 +45,8 @@ async function fixture() {
     graph: vi.fn<GitOperations["graph"]>().mockImplementation(async (_, __, next) => ok(page(next))),
     search: vi.fn<GitOperations["search"]>().mockImplementation(async (_, __, query, next) =>
       ok(query.kind === "clear" ? { scope: "repo", version: "g", rows: [], next: null } : page(next))),
-    conflict: vi.fn(), applyConflict: vi.fn(), planIntegration: vi.fn(), planBranch: vi.fn(), remotes: vi.fn(), planRemote: vi.fn(), startPlan: vi.fn(),
+    conflict: vi.fn(), applyConflict: vi.fn(), planIntegration: vi.fn(), planBranch: vi.fn(), worktrees: vi.fn(), pickWorktreeParent: vi.fn(), openWorktree: vi.fn(), planWorktree: vi.fn(),
+    remotes: vi.fn(), planRemote: vi.fn(), startPlan: vi.fn(),
     saveResolution: vi.fn(), commit: vi.fn(), commitRequirements: vi.fn(), close: vi.fn(), tree: vi.fn(),
     changes: vi.fn(), file: vi.fn(), fileTrace: vi.fn(), compareCommit: vi.fn(), compareLocal: vi.fn(), changeIndex: vi.fn(),
   } satisfies GitOperations;

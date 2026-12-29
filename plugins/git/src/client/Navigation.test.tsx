@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import type { GitBranchPlan, GitOperations, GitReference, GitRemote, GitResult, GitSnapshot, VisibleView, WorkspaceSnapshot } from "@keepdeck/plugin-api";
+import type { GitBranchPlan, GitOperations, GitReference, GitRemote, GitResult, GitSnapshot, GitWorktree, VisibleView, WorkspaceSnapshot } from "@keepdeck/plugin-api";
 import { present } from "@keepdeck/plugin-api/testing";
 import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtualGeometry.test-support";
 import { act } from "react";
@@ -9,6 +9,7 @@ import { Navigation } from "./Navigation";
 import { referenceIndex } from "./navigationModel";
 import { gitView } from "./view";
 import { NavigationForm } from "./NavigationForm";
+import { WorktreeForm } from "./WorktreeForm";
 
 const workspace: WorkspaceSnapshot = {
   id: "ws", instance: "one", name: "Project", cwd: "/root",
@@ -235,7 +236,7 @@ it("moves focus beyond the rendered window and finds refs inside a folded group"
   expect(document.activeElement).toBe(input);
 });
 
-async function client(refs: GitReference[] = [], configured: GitRemote[] = []) {
+async function client(refs: GitReference[] = [], configured: GitRemote[] = [], registered: GitWorktree[] = []) {
   const panel: VisibleView = { place: "panel", interactive: true, selectedPaneId: null,
     workspace: { ...workspace, teams: [{ ...workspace.teams[0], branch: "feature" }, { id: "two", name: "Pending", branch: "other" }] } };
   const state = snapshot(refs);
@@ -255,7 +256,20 @@ async function client(refs: GitReference[] = [], configured: GitRemote[] = []) {
       branches: old ? ["topic"] : [], refs: clears ? ["refs/remotes/origin/topic"] : [],
     } };
   });
+  const worktrees = vi.fn<GitOperations["worktrees"]>().mockResolvedValue({ ok: true, value: registered });
+  const openWorktree = vi.fn<GitOperations["openWorktree"]>().mockResolvedValue({ ok: true, value: undefined });
+  const pickWorktreeParent = vi.fn<GitOperations["pickWorktreeParent"]>().mockResolvedValue({ ok: true, value: "/parent" });
+  const planWorktree = vi.fn<GitOperations["planWorktree"]>().mockImplementation(async (scope, version, action) => {
+    const tree = "id" in action ? registered.find(t => t.id === action.id) : undefined;
+    return { ok: true, value: {
+      kind: "worktree", scope, version, action, token: "worktree-plan",
+      path: "commit" in action ? action.path : tree?.path ?? "",
+      branch: action.kind === "create" ? action.branch : tree?.branch ?? null,
+      head: "commit" in action ? action.commit : tree?.head ?? "",
+    } };
+  });
   const git: GitOperations = {
+    worktrees, openWorktree, pickWorktreeParent, planWorktree,
     remotes, planRemote,
     planBranch, startPlan, discover, snapshot: async () => ({ ok: true, value: state }),
     graph: async () => ({ ok: true, value: { scope: state.scope, version: "v", rows: [], next: null } }),
@@ -289,7 +303,8 @@ async function client(refs: GitReference[] = [], configured: GitRemote[] = []) {
     const button = present([...host.querySelectorAll("button")].find(b => b.textContent === "Review"), "review");
     await act(async () => button.click());
   }
-  return { add, confirm, menu, review, open, panel, view, planBranch, startPlan, discover, remotes, planRemote };
+  return { add, confirm, menu, review, open, panel, view, planBranch, startPlan, discover, remotes, planRemote,
+    worktrees, openWorktree, pickWorktreeParent, planWorktree };
 }
 
 it("creates from HEAD with no listed branches, discards edited plans and consumes a real click once", async () => {
@@ -501,5 +516,161 @@ it("rejects a plan if the named remote changed behind the open form", async () =
   await checkRemote();
   expect(host.textContent).toContain("out of date");
   expect(confirm()).toBeNull();
+  expect(startPlan).not.toHaveBeenCalled();
+});
+
+const linked: GitWorktree = {
+  id: "linked", path: "/other/team", head: "d".repeat(40), branch: "topic",
+  main: false, bare: false, prunable: false, locked: false,
+};
+
+it("joins directories by exact path and opens a separate worktree only through its native button", async () => {
+  const { worktrees, openWorktree, discover } = await client([], [], [
+    { ...linked, id: "main", path: "/root", main: true },
+    { ...linked, id: "assigned", path: "/team" }, linked,
+  ]);
+  expect(worktrees).toHaveBeenCalledExactlyOnceWith("scope");
+  expect(host.querySelectorAll(".kdg-nav-item")).toHaveLength(3);
+  act(() => item("team").click());
+  expect(host.querySelector("[data-git-open]")).toBeNull();
+  key(item("team"), "Enter");
+  expect(openWorktree).not.toHaveBeenCalled();
+  expect(discover).toHaveBeenCalledOnce();
+  const open = present(host.querySelector<HTMLButtonElement>('[data-git-open="linked"]'), "open workspace");
+  const click = new MouseEvent("click", { bubbles: true });
+  await act(async () => { open.dispatchEvent(click); open.click(); });
+  expect(openWorktree).toHaveBeenCalledExactlyOnceWith("scope", "linked", click);
+  await act(async () => { item("First").dispatchEvent(new MouseEvent("dblclick", { bubbles: true })); });
+  expect(discover.mock.calls[1][1]).toBe("one");
+});
+
+it("keeps unavailable worktrees distinct without opening or selecting a fallback workspace", async () => {
+  const { openWorktree, discover } = await client([], [], [{ ...linked, prunable: true }]);
+  key(item("team"), "Enter");
+  expect(host.querySelector("[data-git-open]")).toBeNull();
+  expect(openWorktree).not.toHaveBeenCalled();
+  expect(discover).toHaveBeenCalledOnce();
+});
+
+function worktreeButton(label: string) {
+  return present([...host.querySelectorAll<HTMLButtonElement>(".kdg-worktree-form button")]
+    .find(button => button.textContent === label), label);
+}
+
+function worktreeField(label: string, value: string) {
+  const input = present([...host.querySelectorAll(".kdg-worktree-form label")]
+    .find(el => el.textContent?.startsWith(label))?.querySelector("input"), label);
+  const set = present(Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set, "input setter");
+  act(() => {
+    set.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+it("switches from a branch form to a worktree and binds a single child to the reviewed commit", async () => {
+  const { add, pickWorktreeParent, planWorktree, confirm, startPlan, worktrees } = await client();
+  act(() => add().click());
+  act(() => present(host.querySelector<HTMLButtonElement>('[data-create="worktree"]'), "create worktree").click());
+  expect(host.querySelectorAll(".kdg-form-sheet")).toHaveLength(1);
+  const choose = present(host.querySelector<HTMLButtonElement>("[data-git-parent]"), "choose parent");
+  const click = new MouseEvent("click", { bubbles: true });
+  await act(async () => { choose.dispatchEvent(click); });
+  expect(pickWorktreeParent).toHaveBeenCalledExactlyOnceWith("scope", click);
+  worktreeField("New branch", "review");
+  for (const name of ["..", ".", "a/b", "/absolute"]) {
+    worktreeField("Directory name", name);
+    expect(worktreeButton("Review").disabled).toBe(true);
+  }
+  worktreeField("Directory name", "copy");
+  await act(async () => worktreeButton("Review").click());
+  expect(planWorktree).toHaveBeenCalledWith("scope", "status", {
+    kind: "create", path: "/parent/copy", commit: "c".repeat(40), branch: "review", newBranch: true,
+  });
+  expect(confirm()).not.toBeNull();
+  act(() => worktreeButton("Detached").click());
+  expect(confirm()).toBeNull();
+  await act(async () => worktreeButton("Review").click());
+  expect(planWorktree).toHaveBeenLastCalledWith("scope", "status",
+    { kind: "detach", path: "/parent/copy", commit: "c".repeat(40) });
+  const button = present(confirm(), "detached plan");
+  const publish = new MouseEvent("click", { bubbles: true });
+  startPlan.mockResolvedValueOnce({ ok: true, value: "partial" });
+  await act(async () => { button.dispatchEvent(publish); button.click(); });
+  expect(startPlan).toHaveBeenCalledExactlyOnceWith("scope", "worktree-plan", publish);
+  expect(host.textContent).toContain("Partially applied");
+  expect(worktrees).toHaveBeenCalledTimes(2);
+});
+
+it("reviews a local branch without creating it and shows the occupied branch refusal", async () => {
+  const { menu, planWorktree, confirm } = await client([ref("refs/heads/topic/nested")]);
+  const create = menu("topic/nested")("Create worktree");
+  act(() => create.click());
+  act(() => worktreeButton("Existing").click());
+  await act(async () => worktreeButton("Choose parent").click());
+  worktreeField("Directory name", "review");
+  planWorktree.mockResolvedValueOnce({ ok: false, error: "branchOccupied" });
+  await act(async () => worktreeButton("Review").click());
+  expect(planWorktree).toHaveBeenCalledWith("scope", "status", {
+    kind: "create", branch: "topic/nested", newBranch: false, commit: "c".repeat(40), path: "/parent/review",
+  });
+  expect(host.textContent).toContain("checked out in another working directory");
+  expect(confirm()).toBeNull();
+});
+
+it("protects main and locked worktrees and checks both lock transitions without exposing removal", async () => {
+  const { planWorktree, menu, startPlan, confirm } = await client([], [], [
+    { ...linked, id: "main", path: "/root", main: true },
+    { ...linked, id: "locked", path: "/locked", locked: true }, linked,
+  ]);
+  const main = menu("Project")("Move worktree");
+  expect([...document.querySelectorAll('[role="menuitem"]')].some(row => row.textContent?.includes("Remove worktree"))).toBe(false);
+  expect(main.getAttribute("aria-disabled")).toBe("true");
+  key(main, "Escape");
+  const locked = menu("locked");
+  expect(locked("Move worktree").getAttribute("aria-disabled")).toBe("true");
+  await act(async () => locked("Unlock worktree").click());
+  expect(planWorktree).toHaveBeenCalledWith("scope", "status", { kind: "unlock", id: "locked" });
+  const lock = menu("team")("Lock worktree");
+  expect([...document.querySelectorAll('[role="menuitem"]')].some(row => row.textContent?.includes("Remove worktree"))).toBe(false);
+  await act(async () => lock.click());
+  expect(planWorktree).toHaveBeenLastCalledWith("scope", "status", { kind: "lock", id: "linked" });
+  expect(startPlan).not.toHaveBeenCalled();
+  expect(present(confirm(), "lock").textContent).toBe("Lock worktree");
+});
+
+it("shows the reviewed removal warning only in an isolated form and keeps the branch", async () => {
+  const planWorktree = vi.fn<GitOperations["planWorktree"]>().mockImplementation(async (scope, version, action) => ({
+    ok: true, value: { scope, version, kind: "worktree", token: "remove", action, path: linked.path,
+      head: "d".repeat(40), branch: linked.branch },
+  }));
+  const start = vi.fn();
+  await act(async () => root.render(<WorktreeForm git={{ planWorktree, pickWorktreeParent: vi.fn(), openWorktree: vi.fn() }}
+    snapshot={snapshot([])} target={{ kind: "remove", tree: linked }} busy={false} leaving={false}
+    revision={0} close={vi.fn()} start={start} />));
+  expect(planWorktree).toHaveBeenCalledWith("scope", "status", { kind: "remove", id: "linked" });
+  expect(host.textContent).toContain("/other/team");
+  expect(host.textContent).toContain("The branch will be kept");
+  expect(start).not.toHaveBeenCalled();
+  const remove = worktreeButton("Remove worktree");
+  act(() => { remove.click(); remove.click(); });
+  expect(start).toHaveBeenCalledTimes(1);
+});
+
+it("rejects a changed move source, and explains a dirty worktree without starting a write", async () => {
+  const { menu, planWorktree, confirm, startPlan } = await client([], [], [linked]);
+  const move = menu("team")("Move worktree");
+  act(() => move.click());
+  await act(async () => worktreeButton("Choose parent").click());
+  planWorktree.mockResolvedValueOnce({ ok: true, value: {
+    scope: "scope", version: "status", kind: "worktree", token: "stale", path: "/changed", head: "d".repeat(40),
+    branch: linked.branch, action: { kind: "move", id: linked.id, path: "/parent/team" },
+  } });
+  await act(async () => worktreeButton("Review").click());
+  expect(planWorktree).toHaveBeenCalledWith("scope", "status", { kind: "move", id: linked.id, path: "/parent/team" });
+  expect(confirm()).toBeNull();
+  worktreeField("Directory name", "copy");
+  planWorktree.mockResolvedValueOnce({ ok: false, error: "operationDirty" });
+  await act(async () => worktreeButton("Review").click());
+  expect(host.textContent).toContain("Local edits");
   expect(startPlan).not.toHaveBeenCalled();
 });

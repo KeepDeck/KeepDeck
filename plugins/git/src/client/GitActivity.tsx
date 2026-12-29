@@ -1,11 +1,13 @@
 import { Button, ChevronDownIcon, ChevronUpIcon } from "@keepdeck/ui-kit";
 import { useId, useRef, useState } from "react";
-import { branchLabels, branchRefusals, commitRefusals, indexRefusals, remoteLabels, remoteRefusals, resolutionRefusals, type Entry } from "./activity";
+import { branchLabels, branchRefusals, commitRefusals, indexRefusals, remoteLabels, remoteRefusals, resolutionRefusals,
+  worktreeLabels, worktreeRefusals, type Entry } from "./activity";
 import { headUnavailable } from "./names";
 import type { SessionState } from "./session";
 import "./activity.css";
 
 export const reasons = {
+  ...worktreeRefusals,
   ...remoteRefusals,
   ...branchRefusals,
   ...indexRefusals,
@@ -31,10 +33,14 @@ const recoveryText = {
 function describe(entry: Entry) {
   if (entry.action === "operation") {
     const name = { ...remoteLabels, renameRemote: remoteLabels.rename, ...branchLabels,
+      "worktree.create": worktreeLabels.create, "worktree.detach": worktreeLabels.detach,
+      "worktree.move": worktreeLabels.move, "worktree.remove": worktreeLabels.remove,
+      "worktree.lock": worktreeLabels.lock, "worktree.unlock": worktreeLabels.unlock,
       resolve: "Resolve file", continue: "Continue", skip: "Skip", abort: "Abort",
       merge: "Merge", rebase: "Rebase" }[entry.command];
     if (entry.outcome === "completed") return name + (entry.recovered ? " · Previously applied" : " · Applied");
     if (entry.outcome === "conflict") return name + " · Git stopped at a conflict.";
+    if (entry.outcome === "partial") return name + " · Partially applied. Check the directory and branch before retrying.";
     if (entry.outcome === "unknown") return name + " · Not confirmed. Check the files and operation before retrying.";
     if (entry.outcome === "failed") return name + " · Previous attempt failed.";
     if (entry.outcome === "resolutionUnsupported") return "This choice can’t be applied safely. Resolve the file in a terminal.";
@@ -118,7 +124,7 @@ export function GitActivity({ index, recent = [], cancel, refresh, loading, show
         <span role="status" title={text} data-result={index ? undefined : last.outcome}>{text}</span>
         {index?.kind === "preparing" && <Button size="sm" onClick={cancel}>Cancel</Button>}
         {!index && showCommit && <Button size="sm" onClick={showCommit}>Show commit</Button>}
-        {!index && last.outcome in reasons && !(last.outcome in indexRefusals) && (
+        {!index && (last.outcome === "partial" || last.outcome in reasons && !(last.outcome in indexRefusals)) && (
           <Button size="sm" disabled={loading} onClick={refresh}>Refresh</Button>
         )}
       </div>

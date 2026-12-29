@@ -1,8 +1,8 @@
-import type { GitBranchAction, GitIntegrationKind, GitGraphRow, GitRemote, WorkspaceSnapshot } from "@keepdeck/plugin-api";
+import type { GitBranchAction, GitIntegrationKind, GitGraphRow, GitRemote, GitWorktree, WorkspaceSnapshot } from "@keepdeck/plugin-api";
 import type { MenuAction } from "@keepdeck/ui-kit";
-import type { NavigationItem } from "./navigationModel";
+import { canOpenWorktree, type NavigationItem } from "./navigationModel";
 import type { GraphModel } from "./graphModel";
-import { branchLabels, remoteLabels, remoteRefusals } from "./activity";
+import { branchLabels, remoteLabels, remoteRefusals, worktreeLabels, worktreeRefusals } from "./activity";
 
 export type GitItem = NavigationItem | GitGraphRow;
 export type OpenMenu = (point: { x: number; y: number }, item: GitItem) => void;
@@ -10,12 +10,21 @@ export type OpenMenu = (point: { x: number; y: number }, item: GitItem) => void;
 export type PlanTarget = { kind: GitIntegrationKind; oid: string; reference: string | null };
 export type BranchTarget = { kind: GitBranchAction["kind"]; oid: string | null; reference: string | null };
 export type RemoteTarget = { kind: "add" } | { kind: "rename" | "remove" | "setUrl"; remote: GitRemote };
+export type WorktreeTarget = { kind: "create"; commit: string; branch: string | null }
+  | { kind: "open" | "move" | "lock" | "unlock" | "remove"; tree: GitWorktree };
 
 export function actionsFor(item: GitItem, workspace: WorkspaceSnapshot, graph: GraphModel,
   activate: (item: NavigationItem) => void, copy: (value: string) => void,
   plan?: (target: PlanTarget) => void,
   branches?: { current: string | null; open(target: BranchTarget): void },
-  openRemote?: (target: RemoteTarget) => void): MenuAction[] {
+  openRemote?: (target: RemoteTarget) => void,
+  worktrees?: { cwd?: string; writable: boolean; open(target: WorktreeTarget): void }): MenuAction[] {
+  function createWorktree(commit: string, branch: string | null): MenuAction[] {
+    return worktrees?.writable ? [{
+      id: "createWorktree", label: "Create worktree…",
+      onSelect: () => worktrees.open({ kind: "create", commit, branch }),
+    }] : [];
+  }
   function branchActions(oid: string, reference: string | null): MenuAction[] {
     if (!branches) return [];
     const active = reference !== null && reference === branches.current;
@@ -36,6 +45,7 @@ export function actionsFor(item: GitItem, workspace: WorkspaceSnapshot, graph: G
   if ("parents" in item) return [
     { id: "inspect", label: "Show commit details", onSelect: () => graph.history.select(item) },
     ...branchActions(item.oid, null),
+    ...createWorktree(item.oid, null),
     ...integrate(item.oid),
     { id: "sha", label: "Copy commit SHA", onSelect: () => copy(item.oid) },
     { id: "subject", label: "Copy commit subject", disabled: !item.subject || item.subjectTruncated,
@@ -49,6 +59,7 @@ export function actionsFor(item: GitItem, workspace: WorkspaceSnapshot, graph: G
     ];
     if (name && item.commit && !item.symbolic) {
       actions.push(...branchActions(item.commit, name));
+      if (name.startsWith("refs/heads/")) actions.push(...createWorktree(item.commit, name.slice("refs/heads/".length)));
       if (!tag) actions.push(...integrate(item.commit, name));
     }
     // Escaped display names cannot round-trip through the text clipboard.
@@ -69,10 +80,28 @@ export function actionsFor(item: GitItem, workspace: WorkspaceSnapshot, graph: G
     commands.push({ id: "copy", label: "Copy remote name", onSelect: () => copy(remote.name) });
     return commands;
   }
-  const cwd = item.teamId === undefined ? workspace.cwd : workspace.teams.find(t => t.id === item.teamId)?.cwd;
+  const tree = item.worktree;
+  const cwd = item.standalone ? item.worktree.path
+    : item.teamId === undefined ? workspace.cwd : workspace.teams.find(t => t.id === item.teamId)?.cwd;
   if (!cwd) return [];
-  return [
-    { id: "open", label: "Open working directory", onSelect: () => activate(item) },
-    { id: "path", label: "Copy directory path", onSelect: () => copy(cwd) },
-  ];
+  const actions: MenuAction[] = [];
+  if (!item.standalone) actions.push({ id: "open", label: "Open working directory", onSelect: () => activate(item) });
+  if (worktrees && tree) {
+    if (item.standalone && canOpenWorktree(tree, worktrees.cwd)) actions.push({
+      id: "workspace", label: "Open as workspace…", onSelect: () => worktrees.open({ kind: "open", tree }),
+    });
+    if (worktrees.writable) {
+      const manage = (kind: "move" | "lock" | "unlock"): MenuAction => {
+        const refusal = tree.main ? worktreeRefusals.worktreeMain
+          : tree.path === worktrees.cwd ? "Switch to a different working directory first."
+          : tree.bare || tree.prunable ? worktreeRefusals.worktreeUnsupported
+          : tree.locked && kind !== "unlock" ? worktreeRefusals.worktreeLocked : undefined;
+        return { id: kind, label: worktreeLabels[kind] + "…", disabled: !!refusal, refusal,
+          onSelect: () => worktrees.open({ kind, tree }) };
+      };
+      actions.push(manage("move"), manage(tree.locked ? "unlock" : "lock"));
+    }
+  }
+  actions.push({ id: "path", label: "Copy directory path", onSelect: () => copy(cwd) });
+  return actions;
 }

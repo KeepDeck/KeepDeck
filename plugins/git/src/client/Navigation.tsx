@@ -1,10 +1,9 @@
 import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import type { GitReference, GitRemote, GitResult, WorkspaceSnapshot } from "@keepdeck/plugin-api";
-import type { Session } from "./session";
+import type { GitReference, GitRemote, GitResult, GitWorktree, WorkspaceSnapshot } from "@keepdeck/plugin-api";
 import { CheckIcon, DisclosureChevron, GitBranchIcon, noAutoCorrect, PlusIcon } from "@keepdeck/ui-kit";
 import { VirtualList } from "@keepdeck/ui-kit/VirtualList";
 import {
-  directories, navigationRows, remoteEntry, type Entry, type Group, type NavigationItem, type NavigationRow, type ReferenceGroups,
+  canOpenWorktree, directories, navigationRows, remoteEntry, type Entry, type Group, type NavigationItem, type NavigationRow, type ReferenceGroups,
 } from "./navigationModel";
 import "./navigation.css";
 
@@ -12,6 +11,12 @@ interface AddControl {
   expanded: boolean;
   disabled: boolean;
   toggle(): void;
+}
+
+interface Source<T> {
+  read(scope: string, wanted: () => boolean): Promise<GitResult<T[]>>;
+  scope: string;
+  revision: number;
 }
 
 interface Props {
@@ -25,7 +30,9 @@ interface Props {
   onMenu(point: { x: number; y: number }, item: NavigationItem): void;
   addBranch?: AddControl;
   addRemote?: AddControl;
-  remotes?: { read: Session["remotes"]; scope: string; revision: number; edit(remote: GitRemote): void };
+  addWorktree?: AddControl;
+  remotes?: Source<GitRemote> & { edit(remote: GitRemote): void };
+  worktrees?: Source<GitWorktree> & { cwd?: string; open(tree: GitWorktree): void };
   covered?: boolean;
   dismissForm?(): void;
 }
@@ -34,8 +41,8 @@ const height = 26;
 const keyOf = (row: NavigationRow) => row.key;
 const byKey = { focusVisible: true, preventScroll: true };
 
-function useRemotes(source?: Props["remotes"]) {
-  const [list, setList] = useState<GitResult<GitRemote[]>>();
+function useSettings<T>(source?: Source<T>) {
+  const [list, setList] = useState<GitResult<T[]>>();
   const read = source?.read;
   const scope = source?.scope;
   const revision = source?.revision;
@@ -49,14 +56,14 @@ function useRemotes(source?: Props["remotes"]) {
   return list;
 }
 
-function Add({ control, type }: { control: AddControl; type: "branch" | "remote" }) {
-  const label = type === "branch" ? "Create branch" : "Add remote";
+function Add({ control, type }: { control: AddControl; type: "branch" | "remote" | "worktree" }) {
+  const label = { branch: "Create branch", remote: "Add remote", worktree: "Create worktree" }[type];
   return <button type="button" className="kdg-nav-add" data-create={type} aria-label={label} title={label}
     aria-expanded={control.expanded} disabled={control.disabled} onClick={control.toggle}><PlusIcon /></button>;
 }
 
 export function Navigation({ workspace, teamId, referenceGroups, initialFolded, onFold, onTarget, onReference, onMenu,
-  addBranch, addRemote, remotes, covered, dismissForm }: Props) {
+  addBranch, addRemote, addWorktree, remotes, worktrees, covered, dismissForm }: Props) {
   const input = useRef<HTMLInputElement>(null);
   const [filter, setFilter] = useState("");
   const [folded, setFolded] = useState(() => new Set(initialFolded));
@@ -66,11 +73,13 @@ export function Navigation({ workspace, teamId, referenceGroups, initialFolded, 
   const canAdd = !!addBranch;
   const showRemotes = !!remotes;
   const expanded = remotes && !folded.has("remotes");
-  const list = useRemotes(expanded ? remotes : undefined);
+  const list = useSettings(expanded ? remotes : undefined);
+  const showTrees = worktrees && !folded.has("directories");
+  const trees = useSettings(showTrees ? worktrees : undefined);
   const rows = useMemo(() => navigationRows({
-    directories: directories(workspace, teamId), ...referenceGroups,
+    directories: directories(workspace, teamId, trees?.ok ? trees.value : undefined), ...referenceGroups,
     remotes: list?.ok ? [...list.value.map(remoteEntry), ...referenceGroups.remotes] : referenceGroups.remotes,
-  }, filter, folded, canAdd, showRemotes), [workspace, teamId, referenceGroups, filter, folded, canAdd, showRemotes, list]);
+  }, filter, folded, canAdd, showRemotes), [workspace, teamId, referenceGroups, filter, folded, canAdd, showRemotes, list, trees]);
 
   function search(text: string) {
     setFilter(text);
@@ -92,6 +101,8 @@ export function Navigation({ workspace, teamId, referenceGroups, initialFolded, 
       if (item.commit) onReference(item);
     } else if ("remote" in item) {
       if (item.remote.url !== null) remotes?.edit(item.remote);
+    } else if (item.standalone) {
+      if (canOpenWorktree(item.worktree, worktrees?.cwd)) worktrees?.open(item.worktree);
     } else onTarget(item.teamId);
   }
 
@@ -179,6 +190,9 @@ export function Navigation({ workspace, teamId, referenceGroups, initialFolded, 
             else if (!event.repeat) activate(first);
           }} />
       </div>
+      {showTrees && trees && !trees.ok && <p className="kdg-nav-empty" role="status">
+        Couldn’t read worktrees. Refresh to retry.
+      </p>}
       {expanded && (!list || !list.ok) && <p className="kdg-nav-empty" role="status">
         {list ? "Couldn’t read remotes. Refresh to retry." : "Reading remotes…"}
       </p>}
@@ -197,6 +211,7 @@ export function Navigation({ workspace, teamId, referenceGroups, initialFolded, 
                 <span>{row.label}</span>
                 <span className="kdg-nav-count">{row.count}</span>
               </button>
+              {row.group === "directories" && addWorktree && <Add control={addWorktree} type="worktree" />}
               {row.group === "branches" && addBranch && <Add control={addBranch} type="branch" />}
               {row.group === "remotes" && addRemote && <Add control={addRemote} type="remote" />}
             </div>
@@ -216,6 +231,7 @@ export function Navigation({ workspace, teamId, referenceGroups, initialFolded, 
               {row.current && <CheckIcon />}
               {row.group === "branches" && !row.current && <GitBranchIcon />}
               {"remote" in row.item && <small>Remote</small>}
+              {"standalone" in row.item && row.item.standalone && <small>Worktree</small>}
               <span className="kdg-nav-label">{row.label}</span>
               {row.detail && <span className="kdg-nav-detail">{row.detail}</span>}
             </button>
