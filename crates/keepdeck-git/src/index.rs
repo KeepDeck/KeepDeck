@@ -14,7 +14,7 @@ pub use partial::Partial;
 use crate::{
     checkout::Checkout,
     cmd,
-    guard::{command, guarded_command},
+    guard::{command, Frozen},
     layout::Layout,
     operation, repo,
     status::Stage,
@@ -106,6 +106,7 @@ impl Base {
 #[derive(Debug)]
 pub struct Candidate {
     base: Base,
+    config: [u8; 32],
     action: Action,
     inputs: Inputs,
     changes: Vec<Change>,
@@ -172,10 +173,12 @@ fn prepare_edit(
     let mut inputs = Inputs::capture(&base.layout, action, paths)?;
     let mut edit = edit::Edit::new(&base, &mut inputs, false)?;
     let changes = edit.build(action, paths, partial.as_ref())?;
+    let config = edit.fingerprint();
     base.verify(checkout)?;
     inputs.verify(&base.layout, paths)?;
     Ok(Candidate {
         base,
+        config,
         action,
         inputs,
         changes,
@@ -211,7 +214,10 @@ impl Candidate {
         self.base.verify(checkout)?;
         let paths: Vec<_> = self.changes.iter().map(|c| c.path.clone()).collect();
         self.inputs.verify(&self.base.layout, &paths)?;
-        let mut edit = edit::Edit::new(&self.base, &mut self.inputs, true)?;
+        let mut edit = edit::Edit::publishing(&self.base, &mut self.inputs, &head)?;
+        if edit.fingerprint() != self.config {
+            return Err(Changed);
+        }
         if edit.build(self.action, &paths, self.partial.as_ref())? != self.changes {
             return Err(Changed);
         }

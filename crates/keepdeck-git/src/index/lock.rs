@@ -1,6 +1,6 @@
 //! Use Git's file and ref locks. Never unlink another writer's lock.
 use super::{
-    cmd, evidence::stable_digest, guarded_command, Base, Changed, Error, TooLarge, Unavailable,
+    cmd, command, evidence::stable_digest, Base, Changed, Error, Frozen, TooLarge, Unavailable,
     INDEX_BYTES,
 };
 use keepdeck_fs::beneath::{stat_beneath, stat_of, Kind, Stat};
@@ -11,6 +11,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Stdio;
 use std::sync::mpsc;
+use std::sync::Arc;
 use std::time::Instant;
 
 pub(crate) struct FileLock {
@@ -133,6 +134,7 @@ impl Drop for FileLock {
 }
 
 pub(crate) struct Head {
+    pub(super) config: Arc<Frozen>,
     child: keepdeck_proc::Helper,
     replies: mpsc::Receiver<bool>,
     // Keep draining through the abort handshake, even after prepare.
@@ -150,10 +152,17 @@ impl Head {
 
     fn prepare(base: &Base, new: Option<&str>) -> Result<Self, Error> {
         // Even a verify-only transaction fires reference-transaction hooks.
-        let (git, _) = guarded_command(&base.layout.root, &["update-ref", "--stdin"])?;
+        let config = Arc::new(if new.is_some() {
+            Frozen::for_update(&base.layout)?
+        } else {
+            Frozen::for_index(&base.layout)?
+        });
+        let (mut git, _) = command(&base.layout.root, &["update-ref", "--stdin"]);
+        config.configure(&mut git, &base.layout);
         let (child, _stderr) = cmd::spawn(git, Stdio::piped())?;
         let (tx, replies) = mpsc::channel();
         let mut lock = Self {
+            config,
             child,
             replies,
             _stderr,
@@ -193,6 +202,7 @@ impl Head {
             }
             return Err(Error::Busy);
         }
+        lock.verify()?;
         Ok(lock)
     }
 
@@ -214,6 +224,7 @@ impl Head {
     }
 
     pub fn verify(&mut self) -> Result<(), Error> {
+        self.config.verify().map_err(|_| Changed)?;
         if self.child.try_wait()?.is_some() {
             return Err(Changed);
         }

@@ -492,6 +492,153 @@ fn preview_never_runs_the_filter_of_an_unselected_racy_entry() {
 }
 
 #[test]
+fn index_refuses_a_late_include_at_preview_replay_and_ref_preparation() {
+    use std::{
+        env,
+        process::Command,
+        time::{Duration, SystemTime},
+    };
+    const CHILD: &str = "KEEPDECK_TEST_INDEX_CONTEXT";
+    if let Some(repo) = env::var_os(CHILD) {
+        let checkout = Checkout::open(Path::new(&repo)).unwrap();
+        let candidate = prepare(&checkout, Stage, &[b"file".to_vec()]);
+        let result = if env::var("POINT").unwrap() == "preview" {
+            candidate.map(|_| ())
+        } else {
+            candidate.unwrap().apply(&checkout)
+        };
+        assert_eq!(result, Err(Error::Changed));
+        return;
+    }
+
+    let (dir, _) = committed();
+    let root = dir.path();
+    let included = root.join(".git/late");
+    git(root, &["config", "include.path", "late"], b"");
+    fs::write(root.join(".git/info/attributes"), "other filter=late\n").unwrap();
+    // A scratch write can rehash this unselected entry.
+    fs::File::open(root.join(".git/index"))
+        .unwrap()
+        .set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(60))
+        .unwrap();
+    let before = index(root);
+    let tmp = tempfile::tempdir().unwrap();
+    let script = tmp.path().join("git");
+    fs::write(
+        &script,
+        r#"#!/bin/sh
+set -e
+for arg do
+    case "$POINT/$arg" in
+        preview/update-index) [ -n "$GIT_ALTERNATE_OBJECT_DIRECTORIES" ] || continue ;;
+        replay/update-index) [ -z "$GIT_ALTERNATE_OBJECT_DIRECTORIES" ] || continue ;;
+        ref/update-ref) ;;
+        *) continue ;;
+    esac
+    cat "$HOME/change" > "$SOURCE"
+    touch "$HOME/swapped"
+done
+exec "$REAL_GIT" "$@"
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    let path = keepdeck_env::augmented_path();
+    for (point, required) in [("preview", false), ("replay", true), ("ref", false)] {
+        fs::write(&included, "").unwrap();
+        fs::write(
+            tmp.path().join("change"),
+            format!(
+                r#"[filter "late"]
+clean = echo ran >> $HOME/ran && exit 1
+required = {required}
+[hook "index-late"]
+command = echo ran >> $HOME/ran
+event = post-index-change
+[hook "transaction-late"]
+command = echo ran >> $HOME/ran
+event = reference-transaction
+"#
+            ),
+        )
+        .unwrap();
+        let result = Command::new(env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "index_refuses_a_late_include_at_preview_replay_and_ref_preparation",
+            ])
+            .env_clear()
+            .env("HOME", tmp.path())
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("REAL_GIT", keepdeck_env::find_program("git", path).unwrap())
+            .env(
+                "PATH",
+                env::join_paths(
+                    std::iter::once(tmp.path().to_owned()).chain(env::split_paths(path)),
+                )
+                .unwrap(),
+            )
+            .env(CHILD, root)
+            .env("SOURCE", &included)
+            .env("POINT", point)
+            .status()
+            .unwrap();
+        assert!(result.success(), "{point}");
+        assert!(!tmp.path().join("ran").exists(), "{point}");
+        fs::remove_file(tmp.path().join("swapped")).unwrap();
+        assert_eq!(index(root), before);
+        assert!(!root.join(".git/index.lock").exists());
+        assert!(!root.join(".git/HEAD.lock").exists());
+    }
+}
+
+#[test]
+fn index_publication_holds_real_packed_branch_and_head_until_its_last_policy_check() {
+    let (dir, _) = committed();
+    let root = dir.path();
+    let linked = root.join("linked");
+    git(root, &["worktree", "add", "-qb", "topic", "linked"], b"");
+    git(root, &["pack-refs", "--all"], b"");
+    fs::write(linked.join("file"), b"new").unwrap();
+    for (tree, branch) in [(root, "main"), (linked.as_path(), "topic")] {
+        let checkout = Checkout::open(tree).unwrap();
+        let layout = checkout.layout();
+        let reference = format!("refs/heads/{branch}");
+        let head_lock = layout.private.join("HEAD.lock");
+        let branch_lock = layout.common.join(format!("{reference}.lock"));
+        let old = fs::read(layout.private.join("index")).unwrap();
+        let oid = git(tree, &["rev-parse", "HEAD"], b"");
+        let pending = prepare(&checkout, Stage, &[b"file".to_vec()]).unwrap();
+        let result = pending.apply_recorded(&checkout, |_| {
+            assert!(head_lock.is_file() && branch_lock.is_file());
+            let attempt = std::process::Command::new("git")
+                .current_dir(root)
+                .env_clear()
+                .env("PATH", keepdeck_env::augmented_path())
+                .env("HOME", root)
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .args([
+                    "-c",
+                    "core.filesRefLockTimeout=0",
+                    "update-ref",
+                    &reference,
+                    &oid,
+                ])
+                .output()?;
+            assert_eq!(attempt.status.code(), Some(128));
+            let value = if branch == "main" { "true" } else { "false" };
+            git(tree, &["config", "core.autocrlf", value], b"");
+            Ok(())
+        });
+        assert_eq!(result, Err(Error::Changed));
+        assert_eq!(fs::read(layout.private.join("index")).unwrap(), old);
+        assert!(!head_lock.exists() && !branch_lock.exists());
+        assert_eq!(git(tree, &["rev-parse", "HEAD"], b""), oid);
+    }
+}
+
+#[test]
 fn stage_empty_intent_only_when_it_becomes_a_real_entry() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
@@ -663,7 +810,12 @@ fn partial_stage_obeys_encoding_and_safecrlf_write_errors_even_when_hashes_match
     let edit = partial(root, Some(working), result);
     let pending = prepare_partial(&checkout, Stage, b"file", edit).unwrap();
     git(root, &["config", "core.safecrlf", "true"], b"");
-    assert_eq!(pending.apply(&checkout), Err(Error::Unsupported));
+    assert_eq!(pending.apply(&checkout), Err(Error::Changed));
+    let edit = partial(root, Some(working), result);
+    assert_eq!(
+        prepare_partial(&checkout, Stage, b"file", edit).unwrap_err(),
+        Error::Unsupported
+    );
     assert_eq!(fs::read(file).unwrap(), working);
     assert_eq!(index(root), original);
     assert_not_stored(root, working);
@@ -691,7 +843,8 @@ fn partial_stage_refuses_stale_sides_and_conversion_of_either_byte_stream() {
     // This changes conversion without changing check-attr's output.
     let pending = stage(edit()).unwrap();
     git(root, &["config", "core.autocrlf", "true"], b"");
-    assert_eq!(pending.apply(&checkout), Err(Error::Unsupported));
+    assert_eq!(pending.apply(&checkout), Err(Error::Changed));
+    assert_eq!(stage(edit()).unwrap_err(), Error::Unsupported);
     git(root, &["config", "--unset", "core.autocrlf"], b"");
     let pending = stage(edit()).unwrap();
     fs::write(root.join(".git/info/attributes"), "file text eol=lf\n").unwrap();

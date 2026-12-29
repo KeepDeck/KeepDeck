@@ -220,6 +220,50 @@ fn plan(checkout: &Checkout) -> Candidate {
 }
 
 #[test]
+fn publication_creates_real_head_and_branch_logs_or_refuses_a_collision() {
+    let (dir, main) = staged();
+    let root = dir.path();
+    let check_logs = |checkout: &Checkout, branch: &str, oid: &str| {
+        let layout = checkout.layout();
+        for path in [
+            layout.private.join("logs/HEAD"),
+            layout.common.join("logs/refs/heads").join(branch),
+        ] {
+            let log = fs::read_to_string(path).unwrap();
+            assert!(log.contains(&format!(" {oid} Test Author <test@example.invalid> ")));
+        }
+    };
+    assert!(!main.layout().common.join("logs").exists());
+    let first = plan(&main).apply(&main, |_| Ok(())).unwrap();
+    check_logs(&main, "main", &first);
+
+    git(
+        root,
+        &["worktree", "add", "-q", "-b", "topic", "linked"],
+        b"",
+    );
+    let linked = root.join("linked");
+    let other = Checkout::open(&linked).unwrap();
+    fs::write(linked.join("file"), "linked").unwrap();
+    git(&linked, &["add", "file"], b"");
+    let common = other.layout().common.join("logs");
+    let private = other.layout().private.join("logs");
+    fs::rename(&common, root.join("old-common")).unwrap();
+    fs::rename(private, root.join("old-private")).unwrap();
+    let pending = plan(&other);
+    fs::write(&common, "occupied").unwrap();
+    assert_eq!(
+        pending.apply(&other, |_| panic!("unexpected recording")),
+        Err(Error::Unavailable)
+    );
+    assert_eq!(fs::read(&common).unwrap(), b"occupied");
+    assert_eq!(git(&linked, &["rev-parse", "HEAD"], b""), first);
+    fs::remove_file(common).unwrap();
+    let next = plan(&other).apply(&other, |_| Ok(())).unwrap();
+    check_logs(&other, "topic", &next);
+}
+
+#[test]
 fn amend_only_the_message_of_a_published_root_keeps_authorship_and_unstaged_bytes() {
     let (dir, checkout) = staged();
     let root = dir.path();

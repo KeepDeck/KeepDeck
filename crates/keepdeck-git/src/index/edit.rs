@@ -1,8 +1,8 @@
 //! Git owns the index format, byte paths, mode handling and conversions.
 //! Compare the whole entry list, including flags, before trusting its delta.
 use super::{
-    cmd, command, Action, Base, Change, Changed, Error, Inputs, Invalid, Partial, Stage, TooLarge,
-    Unavailable, Unsupported, INDEX_BYTES,
+    cmd, command, Action, Base, Change, Changed, Error, Frozen, Head, Inputs, Invalid, Partial,
+    Stage, TooLarge, Unavailable, Unsupported, INDEX_BYTES,
 };
 use crate::{head::is_commit_sha, GitError};
 use std::collections::HashMap;
@@ -12,6 +12,7 @@ use std::io::{Seek, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 use std::process::Stdio;
+use std::sync::Arc;
 
 pub(crate) struct Edit<'a> {
     base: &'a Base,
@@ -19,21 +20,51 @@ pub(crate) struct Edit<'a> {
     scratch: tempfile::TempDir,
     pub index: PathBuf,
     publish: bool,
+    config: Arc<Frozen>,
 }
 
+#[derive(Clone, Copy)]
 enum Blob<'a> {
     Raw,
     CheckConversion(&'a [u8]),
+    StoreWorking(&'a [u8]),
     StoreResult,
 }
 
 impl<'a> Edit<'a> {
     pub fn new(base: &'a Base, inputs: &'a mut Inputs, publish: bool) -> Result<Self, Error> {
+        Self::with_config(
+            base,
+            inputs,
+            publish,
+            Arc::new(Frozen::for_index(&base.layout)?),
+        )
+    }
+
+    pub(crate) fn publishing(
+        base: &'a Base,
+        inputs: &'a mut Inputs,
+        head: &Head,
+    ) -> Result<Self, Error> {
+        Self::with_config(base, inputs, true, head.config.clone())
+    }
+
+    pub(super) fn fingerprint(&self) -> [u8; 32] {
+        self.config.fingerprint
+    }
+
+    fn with_config(
+        base: &'a Base,
+        inputs: &'a mut Inputs,
+        publish: bool,
+        config: Arc<Frozen>,
+    ) -> Result<Self, Error> {
         let scratch = tempfile::tempdir()?;
         let index = scratch.path().join("index");
         inputs.seed(&index)?;
         fs::create_dir(scratch.path().join("objects"))?;
         Ok(Self {
+            config,
             base,
             inputs,
             scratch,
@@ -89,23 +120,16 @@ impl<'a> Edit<'a> {
         &self,
         args: &[&str],
         stdin: Stdio,
-        convert: Option<&[u8]>,
+        blob: Option<Blob<'_>>,
         cap: usize,
     ) -> Result<Vec<u8>, Error> {
         let root = &self.base.layout.root;
-        let (mut git, shown) = if convert.is_some()
-            || args.contains(&"update-index")
-            || args.contains(&"restore")
-            || args.contains(&"write-tree")
-        {
-            super::guarded_command(root, args)?
-        } else {
-            command(root, args)
-        };
+        let (mut git, shown) = command(root, args);
+        self.config.configure(&mut git, &self.base.layout);
         git.env("GIT_INDEX_FILE", &self.index);
         // A conversion probe may write the entire working file. Keep its
         // objects private even while applying the selected result.
-        if !self.publish || convert.is_some() {
+        if !self.publish || matches!(blob, Some(Blob::CheckConversion(_))) {
             let objects = self.base.layout.common.join("objects");
             // A colon would introduce a second object directory.
             if objects.as_os_str().as_bytes().contains(&b':') {
@@ -114,17 +138,22 @@ impl<'a> Edit<'a> {
             git.env("GIT_OBJECT_DIRECTORY", self.scratch.path().join("objects"))
                 .env("GIT_ALTERNATE_OBJECT_DIRECTORIES", objects);
         }
-        if let Some(path) = convert {
+        if let Some(Blob::CheckConversion(path) | Blob::StoreWorking(path)) = blob {
             git.arg("--path").arg(OsStr::from_bytes(path));
         }
         let ignore = args.first() == Some(&"check-ignore");
         let result =
             cmd::run_interruptible(git, stdin, shown, Some(cap), Some(cmd::GIT_TIMEOUT), None);
+        self.config.verify().map_err(|_| Changed)?;
         match result {
             Err(GitError::Command {
                 status: Some(1), ..
             }) if ignore => Ok(Vec::new()),
-            Err(GitError::Command { .. }) if convert.is_some() => Err(Unsupported),
+            Err(GitError::Command { .. })
+                if matches!(blob, Some(Blob::CheckConversion(_) | Blob::StoreWorking(_))) =>
+            {
+                Err(Unsupported)
+            }
             Err(_) => Err(Unavailable),
             Ok(_) if ignore => Err(Invalid),
             Ok(out) if out.truncated => Err(TooLarge),
@@ -168,10 +197,9 @@ impl<'a> Edit<'a> {
             b"ref: refs/heads/preview\n",
         )?;
         let (mut git, shown) = command(&layout.root, &["rev-parse", "--shared-index-path"]);
+        self.config.configure(&mut git, layout);
         git.env("GIT_DIR", self.scratch.path())
-            .env("GIT_INDEX_FILE", &self.index)
-            .env("GIT_WORK_TREE", &layout.root)
-            .env("GIT_COMMON_DIR", &layout.common);
+            .env("GIT_INDEX_FILE", &self.index);
         let output = cmd::run_interruptible(
             git,
             Stdio::null(),
@@ -226,13 +254,18 @@ impl<'a> Edit<'a> {
         let mut input = tempfile::tempfile()?;
         input.write_all(bytes)?;
         input.rewind()?;
-        let (args, path): (&[&str], _) = match blob {
-            Blob::Raw => (&["hash-object", "--stdin", "--no-filters"], None),
+        let args: &[&str] = match blob {
+            Blob::Raw => &["hash-object", "--stdin", "--no-filters"],
             // Git only enforces encoding and safecrlf errors when writing.
-            Blob::CheckConversion(path) => (&["hash-object", "--stdin", "-w"], Some(path)),
-            Blob::StoreResult => (&["hash-object", "--stdin", "--no-filters", "-w"], None),
+            Blob::CheckConversion(_) | Blob::StoreWorking(_) => &["hash-object", "--stdin", "-w"],
+            Blob::StoreResult => &["hash-object", "--stdin", "--no-filters", "-w"],
         };
-        parse_oid(self.run(args, input.into(), path, 65)?)
+        parse_oid(self.run(args, input.into(), Some(blob), 65)?)
+    }
+
+    // Hash only the bytes read through the resolution's pinned directory.
+    pub(crate) fn store_working(&self, path: &[u8], bytes: &[u8]) -> Result<String, Error> {
+        self.hash(bytes, Blob::StoreWorking(path))
     }
 
     fn partial_edit(&mut self, paths: &[Vec<u8>], partial: &Partial) -> Result<Stage, Error> {

@@ -9,7 +9,7 @@ use std::fs;
 use std::io::ErrorKind;
 use std::os::unix::{
     ffi::OsStrExt,
-    fs::{symlink, MetadataExt},
+    fs::{symlink, MetadataExt, PermissionsExt},
 };
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -82,8 +82,27 @@ pub(crate) struct Frozen {
     pub fingerprint: [u8; 32],
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Use {
+    Status,
+    Index,
+    UpdateRef,
+}
+
 impl Frozen {
     pub fn capture(dir: &Path, layout: &Layout) -> Result<Self, GitError> {
+        Self::read(dir, layout, Use::Status)
+    }
+
+    pub fn for_index(layout: &Layout) -> Result<Self, GitError> {
+        Self::read(&layout.root, layout, Use::Index)
+    }
+
+    pub fn for_update(layout: &Layout) -> Result<Self, GitError> {
+        Self::read(&layout.root, layout, Use::UpdateRef)
+    }
+
+    fn read(dir: &Path, layout: &Layout, usage: Use) -> Result<Self, GitError> {
         let mut sources = Sources::default();
         for path in [
             layout.common.join("config"),
@@ -112,7 +131,7 @@ impl Frozen {
         if dump.truncated {
             return Err(invalid());
         }
-        let config = project(&layout.root, &dump.bytes, &mut sources)?;
+        let config = project(&layout.root, &dump.bytes, &mut sources, usage)?;
         // An include may have changed before its origin became known.
         if sources
             .0
@@ -122,7 +141,10 @@ impl Frozen {
         {
             return Err(invalid());
         }
-        let common = tempfile::tempdir().map_err(|_| invalid())?;
+        let common = tempfile::Builder::new()
+            .permissions(fs::Permissions::from_mode(0o700))
+            .tempdir()
+            .map_err(|_| invalid())?;
         if common
             .path()
             .canonicalize()
@@ -135,6 +157,19 @@ impl Frozen {
         // refs stay live and packed refs can be replaced atomically by Git.
         for name in ["refs", "objects", "packed-refs", "shallow", "info"] {
             symlink(layout.common.join(name), common.path().join(name)).map_err(|_| invalid())?;
+        }
+        if usage == Use::UpdateRef {
+            // HEAD's log lives in private, the branch log in common. A
+            // collision must fail before preparing a ref transaction.
+            for dir in [&layout.private, &layout.common] {
+                match dir.join("logs").symlink_metadata() {
+                    Ok(meta) if meta.is_dir() => {}
+                    Err(e) if e.kind() == ErrorKind::NotFound => {}
+                    _ => return Err(invalid()),
+                }
+            }
+            symlink(layout.common.join("logs"), common.path().join("logs"))
+                .map_err(|_| invalid())?;
         }
         fs::write(common.path().join("config"), &config).map_err(|_| invalid())?;
         sources.verify()?;
@@ -162,13 +197,20 @@ impl Frozen {
 
 // Git's -z listing separates scope, origin and record with NUL. Only
 // the first LF of a record separates the key from a possibly empty value.
-fn project(root: &Path, bytes: &[u8], sources: &mut Sources) -> Result<Vec<u8>, GitError> {
+fn project(
+    root: &Path,
+    bytes: &[u8],
+    sources: &mut Sources,
+    usage: Use,
+) -> Result<Vec<u8>, GitError> {
     let mut fields = bytes
         .strip_suffix(&[0])
         .ok_or_else(invalid)?
         .split(|b| *b == 0);
     let mut out = Vec::new();
     let mut drivers = BTreeSet::new();
+    let mut hooks = BTreeSet::new();
+    let mut key_bytes = 0;
     while let Some(scope) = fields.next() {
         let origin = fields.next().ok_or_else(invalid)?;
         let record = fields.next().ok_or_else(invalid)?;
@@ -191,6 +233,17 @@ fn project(root: &Path, bytes: &[u8], sources: &mut Sources) -> Result<Vec<u8>, 
         let section = &key[..first];
         let var = &key[last + 1..];
         let sub = (last > first).then(|| &key[first + 1..last]);
+        // Retain the existing index admission limits even though the
+        // private config will never contain any executable commands.
+        if usage != Use::Status && matches!(section, b"hook" | b"filter") {
+            key_bytes += key.len() + scope.len() + 2;
+            if key_bytes > 16 * 1024 {
+                return Err(invalid());
+            }
+            if section == b"hook" && var == b"command" {
+                hooks.insert(key);
+            }
+        }
         match (section, sub, var) {
             (b"include" | b"includeif", _, b"path") => {
                 sources.include(&file, value.ok_or_else(invalid)?)?;
@@ -210,6 +263,10 @@ fn project(root: &Path, bytes: &[u8], sources: &mut Sources) -> Result<Vec<u8>, 
                 continue;
             }
             (b"filter", Some(_), b"required") => {}
+            (b"user" | b"committer", None, b"name" | b"email")
+            | (b"user", None, b"useconfigonly")
+            | (b"core", None, b"logallrefupdates" | b"sharedrepository")
+                if usage == Use::UpdateRef => {}
             (
                 b"core",
                 None,
@@ -240,6 +297,9 @@ fn project(root: &Path, bytes: &[u8], sources: &mut Sources) -> Result<Vec<u8>, 
             _ => continue,
         }
         write_entry(&mut out, section, sub, var, value)?;
+    }
+    if hooks.len() + drivers.len() > 128 {
+        return Err(invalid());
     }
     // Dropping an optional filter alone would silently stage raw bytes.
     // A required driver with no command fails on conversion, even if the

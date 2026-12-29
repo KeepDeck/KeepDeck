@@ -3,13 +3,12 @@
 use super::{observe, regular, save, Checkout, Error, Stage};
 use crate::{
     blob::{self, Body},
-    cmd, guard, index, snapshot,
+    index, snapshot,
     status::StatusKind,
 };
 use keepdeck_fs::beneath::{open_beneath, open_dir, stat_at, stat_beneath, stat_of, Kind, Stat};
 use std::ffi::OsStr;
 use std::fs::File;
-use std::io::{Seek, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
@@ -35,32 +34,6 @@ impl From<index::Error> for Error {
             _ => Unavailable,
         }
     }
-}
-
-// Hash the bytes already read through the pinned directory, never ask Git
-// to reopen a path which might now name something outside the checkout.
-fn store(root: &Path, edit: &index::Edit<'_>, path: &Path, bytes: &[u8]) -> Result<String, Error> {
-    let (mut git, shown) =
-        guard::guarded_command(root, &["hash-object", "-w", "--stdin"]).map_err(|_| Unsupported)?;
-    git.env("GIT_INDEX_FILE", &edit.index)
-        .arg("--path")
-        .arg(path);
-    let mut input = tempfile::tempfile()?;
-    input.write_all(bytes)?;
-    input.rewind()?;
-    let out = cmd::run_interruptible(
-        git,
-        input.into(),
-        shown,
-        Some(65),
-        Some(cmd::GIT_TIMEOUT),
-        None,
-    )
-    .map_err(|_| Unsupported)?;
-    if out.truncated {
-        return Err(Unavailable);
-    }
-    Ok(index::parse_oid(out.bytes)?)
 }
 
 // A manual edit can leave just one boundary, including the diff3 base.
@@ -299,7 +272,7 @@ pub fn resolve(
         }
     }
 
-    let mut edit = index::Edit::new(&base, &mut inputs, true)?;
+    let mut edit = index::Edit::publishing(&base, &mut inputs, &head)?;
     edit.standalone()?;
     let mut replacement = None;
     let mut working = Vec::new();
@@ -326,7 +299,7 @@ pub fn resolve(
             };
             result = Some(Stage {
                 mode,
-                oid: store(&layout.root, &edit, path, &working)?.into(),
+                oid: edit.store_working(raw, &working)?.into(),
             });
         } else {
             let mode = save::replaceable(&original)?;
@@ -338,7 +311,7 @@ pub fn resolve(
                     Body::TooLarge { .. } => return Err(TooLarge),
                     _ => return Err(Unsupported),
                 };
-                if store(&layout.root, &edit, path, &bytes)? != stage.oid.as_ref() {
+                if edit.store_working(raw, &bytes)? != stage.oid.as_ref() {
                     return Err(Unsupported);
                 }
                 let mode = if stage.mode == 0o100755 {
