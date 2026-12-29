@@ -154,17 +154,37 @@ pub(in crate::operation) fn parse(bytes: &[u8]) -> Result<Vec<Entry<'_>>, Error>
 }
 
 pub(crate) fn check(checkout: &Checkout, names: &[&str]) -> Result<Vec<u8>, Error> {
+    check_selection(checkout, names, None)
+}
+
+// submodule::child has verified the gitfile under the parent's modules/
+// and rejected commondir. Git can print the private directory rather than
+// core.worktree for this main entry. Never accept it for a branch plan.
+pub(in crate::operation) fn check_gitlink(checkout: &Checkout) -> Result<Vec<u8>, Error> {
+    let layout = checkout.layout();
+    if layout.root != checkout.selected() || layout.common != layout.private {
+        return Err(Changed);
+    }
+    let absorbed = layout.private != layout.root.join(".git");
+    check_selection(checkout, &[], absorbed.then_some(layout.private.as_path()))
+}
+
+fn check_selection(
+    checkout: &Checkout,
+    names: &[&str],
+    absorbed: Option<&Path>,
+) -> Result<Vec<u8>, Error> {
     let bytes = listing(checkout)?;
     let entries = parse(&bytes)?;
     let mut selected = false;
-    for entry in &entries {
+    for (i, entry) in entries.iter().enumerate() {
         let Entry {
             path, branch, gone, ..
         } = *entry;
         if entry.head.is_none() {
             continue;
         }
-        if path == checkout.selected() {
+        if path == checkout.selected() || (i == 0 && absorbed == Some(path)) {
             if selected || gone {
                 return Err(Changed);
             }

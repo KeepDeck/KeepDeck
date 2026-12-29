@@ -13,7 +13,7 @@ function status(row: GitSubmodule) {
   if (state.kind === "uninitialized") return "Not initialized";
   return [state.oid === row.index ? "At indexed commit" : "Different commit", state.staged && "Staged",
     state.unstaged && "Unstaged", state.untracked && "Untracked", state.conflicted && "Conflicts",
-    state.nested && "Nested modules unchecked"].filter(Boolean).join(" · ");
+    state.absorbed && "Git directory in parent", state.nested && "Nested modules unchecked"].filter(Boolean).join(" · ");
 }
 
 function matches(plan: GitSubmodulePlan, request: GitSubmoduleSelection) {
@@ -111,7 +111,7 @@ export function SubmoduleForm({ git, snapshot, writable, busy, leaving, close, s
         : list.value.map(row => {
           const { path, state, index } = row;
           const child = state.kind === "checkout" ? state : undefined;
-          const update = child && !child.absorbed && !child.staged && !child.unstaged && !child.untracked &&
+          const update = child && !child.staged && !child.unstaged && !child.untracked &&
             !child.conflicted && !child.nested && child.oid !== index;
           return <div key={JSON.stringify(path)} className="kdg-plan-source kd-selectable">
             <strong><bdi>{gitName(path)}</bdi></strong>
@@ -119,8 +119,7 @@ export function SubmoduleForm({ git, snapshot, writable, busy, leaving, close, s
             <code>Parent HEAD {row.head ?? "—"}</code>
             <code>Index {index}</code>
             <code>Checkout {child?.oid ?? "—"}</code>
-            {child?.absorbed && child.oid !== index &&
-              <p>Update is unavailable for submodules whose Git directory is stored in the parent repository.</p>}
+            {child && child.oid === index && <small>No update needed. HEAD stays as it is.</small>}
             {writable && typeof path === "string" && (state.kind === "uninitialized" || update) &&
               <Button size="sm" disabled={disabled} onClick={() => select({ path, index, current: child?.oid ?? null, access: null })}>
                 {child ? "Review update" : "Review initialization"}
@@ -129,7 +128,8 @@ export function SubmoduleForm({ git, snapshot, writable, busy, leaving, close, s
         })}
     </> : <>
       <strong><bdi>{gitName(selected.path)}</bdi></strong>
-      {selected.current ? <code>Current {selected.current}</code>
+      {selected.current ? <><code>Current {selected.current}</code>
+        <p>After the update, HEAD will be detached. Branches keep their current commits.</p></>
         : <p>Initialization downloads the module, registers its URL in the parent config and stores its history under the parent Git directory.</p>}
       <div className="kdg-plan-source kd-selectable"><span>Detached checkout at the indexed commit</span><code>{selected.index}</code></div>
       {plan?.address && <div className="kdg-plan-source kd-selectable"><span>Server address</span><bdi>{gitName(plan.address)}</bdi></div>}

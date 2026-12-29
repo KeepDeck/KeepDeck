@@ -516,6 +516,8 @@ it("reviews a clean index gitlink, requests contact once and confirms its checko
   await act(async () => { window.dispatchEvent(new Event("focus")); });
   vi.mocked(git.submodules).mockResolvedValue({ ok: true, value: [
     { path: "lib", index, head: index, state: { kind: "uninitialized" } },
+    { path: "ready", index, head: index, state: { kind: "checkout", staged: false, unstaged: false,
+      untracked: false, conflicted: false, nested: false, absorbed: true, oid: index } },
     { path: "other", index, head: index, state: { kind: "checkout", staged: false, unstaged: false,
       untracked: false, conflicted: false, nested: false, absorbed: true, oid: "c".repeat(40) } },
   ] });
@@ -526,7 +528,10 @@ it("reviews a clean index gitlink, requests contact once and confirms its checko
     kind: "submodule", scope, version, path: "lib", current: null, address, index, token: "apply",
   } });
   await act(async () => fetchButton("Submodules").click());
-  expect(host.querySelector(".kdg-submodules")?.textContent).toContain("Update is unavailable");
+  const modules = host.querySelectorAll(".kdg-submodules .kdg-plan-source");
+  expect(modules[1].textContent).toContain("No update needed");
+  expect(modules[1].querySelector("button")).toBeNull();
+  expect(modules[2].querySelector("button")?.textContent).toBe("Review update");
   await act(async () => fetchButton("Review initialization").click());
   expect(git.planSubmodule).toHaveBeenCalledExactlyOnceWith(scope, version, { path: "lib", index, current: null, access: null });
   expect(host.querySelector(".kdg-submodules")?.textContent).toContain(address);

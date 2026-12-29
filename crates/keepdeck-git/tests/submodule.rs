@@ -140,6 +140,54 @@ fn an_absorbed_checkout_must_belong_to_this_parent() {
 }
 
 #[test]
+fn absorbed_update_pins_attached_and_detached_heads_and_keeps_matching_branches() {
+    use keepdeck_git::operation::{
+        control::Outcome,
+        remote::submodule::{preview, Error, Selection},
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    init(root);
+    let lib = root.join("lib");
+    let original = init(&lib);
+    git(&lib, &["commit", "--allow-empty", "-qm", "next"], b"");
+    let tip = git(&lib, &["rev-parse", "HEAD"], b"");
+    link(root, "lib", &tip);
+    fs::write(
+        root.join(".gitmodules"),
+        "[submodule \"lib\"]\n path = lib\n url = https://example.invalid/lib.git\n",
+    )
+    .unwrap();
+    git(root, &["add", ".gitmodules"], b"");
+    git(root, &["commit", "-qm", "module"], b"");
+    git(root, &["submodule", "absorbgitdirs", "--", "lib"], b"");
+    assert!(lib.join(".git").is_file());
+    let c = Checkout::open(root).unwrap();
+    let plan = |current: &str, target: &str| {
+        preview(
+            &c,
+            &version(&c),
+            Selection {
+                path: b"lib".to_vec(),
+                index: target.to_owned(),
+                current: Some(current.to_owned()),
+            },
+        )
+    };
+    assert!(matches!(plan(&tip, &tip), Err(Error::Unsupported)));
+    assert_eq!(git(&lib, &["symbolic-ref", "HEAD"], b""), "refs/heads/main");
+    for (from, to) in [(&tip, &original), (&original, &tip)] {
+        link(root, "lib", to);
+        let index = fs::read(root.join(".git/index")).unwrap();
+        assert_eq!(plan(from, to).unwrap().publish(&c), Ok(Outcome::Completed));
+        assert_eq!(git(&lib, &["rev-parse", "HEAD"], b""), *to);
+        assert_eq!(git(&lib, &["branch", "--show-current"], b""), "");
+        assert_eq!(git(&lib, &["rev-parse", "main"], b""), tip);
+        assert_eq!(fs::read(root.join(".git/index")).unwrap(), index);
+    }
+}
+
+#[test]
 fn local_update_pins_the_nested_head_and_never_switches_a_dirty_module() {
     use keepdeck_git::operation::{
         control::Outcome,

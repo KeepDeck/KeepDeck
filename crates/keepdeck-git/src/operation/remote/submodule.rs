@@ -212,6 +212,10 @@ fn pin(c: &Checkout, version: &str, selection: Selection) -> Result<Plan, Error>
     let registration = parent(c, version, &selection)?;
     let child = submodule::child(c, &selection.path)?.ok_or(Changed)?;
     let child_version = clean(&child, selection.current.as_deref())?;
+    // Matching the indexed commit does not authorize detaching its branch.
+    if selection.current.as_ref() == Some(&selection.index) {
+        return Err(Unsupported);
+    }
     if selection
         .current
         .as_ref()
@@ -357,7 +361,7 @@ pub fn contact(
             return Err(Changed);
         }
         // A checkout the detach guard cannot identify must not trigger a download.
-        branch::worktrees::check(plan.checkout(), &[])?;
+        branch::worktrees::check_gitlink(plan.checkout())?;
         network_config(plan.checkout(), url, true)?;
         Target::Update(Box::new(plan))
     };

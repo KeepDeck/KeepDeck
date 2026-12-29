@@ -337,7 +337,11 @@ fn inspect(
     } else {
         (source(refs, reference, Some(target))?, None)
     };
-    let worktrees = worktrees::check(checkout, &held)?;
+    let worktrees = if pinned_gitlink {
+        worktrees::check_gitlink(checkout)?
+    } else {
+        worktrees::check(checkout, &held)?
+    };
     let settings = config(root)?;
     if new.is_some_and(|name| section(&settings, name).is_some()) {
         return Err(Exists);
