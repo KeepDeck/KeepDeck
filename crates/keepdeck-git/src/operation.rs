@@ -20,6 +20,7 @@ use std::fs::File;
 use std::io::{ErrorKind, Read};
 use std::path::Path;
 use std::str;
+use std::sync::atomic::AtomicBool;
 
 // Process-local change detector for plans. Configuration values never
 // need to leave this adapter to compare two observations.
@@ -120,7 +121,15 @@ fn marker(dir: &File, name: &str, limit: u64) -> Result<Option<Vec<u8>>, GitErro
 }
 
 pub(crate) fn git(path: &Path, args: &[&str]) -> Result<Vec<u8>, GitError> {
-    let output = guard::read(path, args, 4096).map_err(|_| unavailable())?;
+    git_with_cancel(path, args, None)
+}
+
+fn git_with_cancel(
+    path: &Path,
+    args: &[&str],
+    cancelled: Option<&AtomicBool>,
+) -> Result<Vec<u8>, GitError> {
+    let output = guard::read_with_cancel(path, args, 4096, cancelled).map_err(|_| unavailable())?;
     if output.truncated {
         return Err(unavailable());
     }
@@ -271,13 +280,21 @@ fn residual_rebase(dir: &File, path: &Path, commit: &str) -> Result<bool, GitErr
 }
 
 pub(crate) fn storage(path: &Path) -> Result<(bool, usize), GitError> {
-    format(&git(
+    storage_with_cancel(path, None)
+}
+
+fn storage_with_cancel(
+    path: &Path,
+    cancelled: Option<&AtomicBool>,
+) -> Result<(bool, usize), GitError> {
+    format(&git_with_cancel(
         path,
         &[
             "rev-parse",
             "--show-ref-format",
             "--show-object-format=storage",
         ],
+        cancelled,
     )?)
 }
 

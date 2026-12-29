@@ -107,7 +107,8 @@ pub(super) fn preview(
         GitAccess::SshAgent => Access::SshAgent,
     };
     let contact = content::checked(checkout, cancelled, || {
-        Contact::plan(checkout, &request.name, direction, access).map_err(failure)
+        Contact::plan_with_cancel(checkout, &request.name, direction, access, cancelled)
+            .map_err(failure)
     })?;
     if let GitContactPurpose::PublishBranch {
         force: Some(lease), ..

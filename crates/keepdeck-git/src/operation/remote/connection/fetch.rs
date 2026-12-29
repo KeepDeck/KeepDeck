@@ -151,14 +151,14 @@ impl Contact {
         }
         let deadline = Instant::now() + crate::cmd::GIT_TIMEOUT;
         check(cancelled, deadline)?;
-        let before = self.local(checkout)?;
+        let before = self.local(checkout, cancelled)?;
         let scratch = Scratch::new(self.width, cancelled)?;
         check(cancelled, deadline)?;
-        self.verify(checkout)?;
+        self.verify(checkout, cancelled)?;
         let git = command(&self, &scratch)?;
         let incoming = receive::heads(&scratch, git, self.width, cancelled, deadline)?;
         check(cancelled, deadline)?;
-        if self.local(checkout)? != before {
+        if self.local(checkout, cancelled)? != before {
             return Err(Changed);
         }
         let changes = before.changes(&self.name, &incoming, prune)?;
@@ -178,9 +178,10 @@ impl Contact {
         })
     }
 
-    fn local(&self, checkout: &Checkout) -> Result<Local, Error> {
-        self.verify(checkout)?;
-        Local::read(checkout, &self.name, &Settings::read(checkout)?)
+    fn local(&self, checkout: &Checkout, cancelled: &AtomicBool) -> Result<Local, Error> {
+        self.verify(checkout, cancelled)?;
+        let settings = Settings::read_with_cancel(checkout, cancelled)?;
+        Local::read(checkout, &self.name, &settings)
     }
 }
 

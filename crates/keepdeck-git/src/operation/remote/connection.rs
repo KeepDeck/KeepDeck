@@ -3,7 +3,7 @@
 pub mod fetch;
 pub(crate) mod objects;
 pub mod push;
-use super::{config, root, Settings};
+use super::{config, root_with_cancel, Settings};
 use crate::{
     checkout::Checkout,
     operation,
@@ -113,19 +113,44 @@ impl Contact {
         direction: Direction,
         access: Access,
     ) -> Result<Self, Error> {
-        root(checkout)?;
-        let mut settings = Settings::read(checkout)?;
+        Self::plan_with_cancel(checkout, name, direction, access, &AtomicBool::new(false))
+    }
+
+    pub fn plan_with_cancel(
+        checkout: &Checkout,
+        name: &str,
+        direction: Direction,
+        access: Access,
+        cancelled: &AtomicBool,
+    ) -> Result<Self, Error> {
+        let result = Self::resolve(checkout, name, direction, access, cancelled);
+        // Local probes translate interrupted commands to their usual read errors.
+        if cancelled.load(Ordering::Acquire) {
+            return Err(Error::Cancelled);
+        }
+        result
+    }
+
+    fn resolve(
+        checkout: &Checkout,
+        name: &str,
+        direction: Direction,
+        access: Access,
+        cancelled: &AtomicBool,
+    ) -> Result<Self, Error> {
+        root_with_cancel(checkout, Some(cancelled))?;
+        let mut settings = Settings::read_with_cancel(checkout, cancelled)?;
         if direction == Direction::Fetch && !settings.fetched.contains(name) {
             return Err(Error::Unsupported);
         }
         let info = settings.remotes.remove(name).ok_or(Error::Changed)?;
-        config::effective(checkout.selected(), &info)?;
+        config::effective_with_cancel(checkout.selected(), &info, Some(cancelled))?;
         let address = match direction {
             Direction::Fetch => info.url,
             Direction::Push => info.push.or(info.url),
         }
         .ok_or(Error::Unsupported)?;
-        Self::endpoint(checkout, info.name, address, direction, access)
+        Self::endpoint(checkout, info.name, address, direction, access, cancelled)
     }
 
     pub(super) fn endpoint(
@@ -134,6 +159,7 @@ impl Contact {
         address: String,
         direction: Direction,
         access: Access,
+        cancelled: &AtomicBool,
     ) -> Result<Self, Error> {
         if !config::valid_url(&address) {
             return Err(Error::Unsupported);
@@ -152,12 +178,12 @@ impl Contact {
             }
             _ => return Err(Error::Unsupported),
         };
-        let (table, width) =
-            operation::storage(checkout.selected()).map_err(|_| Error::Unavailable)?;
+        let (table, width) = operation::storage_with_cancel(checkout.selected(), Some(cancelled))
+            .map_err(|_| Error::Unavailable)?;
         if table {
             return Err(Error::Unsupported);
         }
-        root(checkout)?;
+        root_with_cancel(checkout, Some(cancelled))?;
         Ok(Self {
             name,
             address,
@@ -187,8 +213,10 @@ impl Contact {
         format!("{:x}", hash.finalize())
     }
 
-    fn verify(&self, checkout: &Checkout) -> Result<(), Error> {
-        if &Self::plan(checkout, &self.name, self.direction, self.access)? != self {
+    fn verify(&self, checkout: &Checkout, cancelled: &AtomicBool) -> Result<(), Error> {
+        let current =
+            Self::plan_with_cancel(checkout, &self.name, self.direction, self.access, cancelled)?;
+        if &current != self {
             return Err(Error::Changed);
         }
         Ok(())
@@ -249,13 +277,10 @@ impl Contact {
         if cancelled.load(Ordering::Acquire) {
             return Err(Error::Cancelled);
         }
-        self.verify(checkout)?;
+        self.verify(checkout, cancelled)?;
         let scratch = Scratch::new(self.width, cancelled)?;
         let result = advertise(command(self, &scratch)?, self.width, cancelled, branch)?;
-        self.verify(checkout)?;
-        if cancelled.load(Ordering::Acquire) {
-            return Err(Error::Cancelled);
-        }
+        self.verify(checkout, cancelled)?;
         Ok(result)
     }
 }
@@ -388,6 +413,18 @@ pub(super) mod tests {
         std::fs::remove_file(&socket).unwrap();
         let _second = UnixListener::bind(&socket).unwrap();
         assert!(matches!(ssh.command(&scratch), Err(Error::Changed)));
+    }
+
+    #[test]
+    fn cancellation_during_address_verification_takes_priority_over_local_failures() {
+        let dir = tempfile::tempdir().unwrap();
+        crate::support::git(dir.path(), &["init", "-q"], b"");
+        let checkout = Checkout::open(dir.path()).unwrap();
+        let contact = contact(Access::Anonymous, None);
+        let cancelled = AtomicBool::new(false);
+        assert_eq!(contact.verify(&checkout, &cancelled), Err(Error::Unsupported));
+        cancelled.store(true, Ordering::Release);
+        assert_eq!(contact.verify(&checkout, &cancelled), Err(Error::Cancelled));
     }
 
     #[test]

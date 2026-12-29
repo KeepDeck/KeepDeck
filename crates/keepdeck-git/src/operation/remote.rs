@@ -12,6 +12,7 @@ use crate::{checkout::Checkout, index, refs::Reference, GitError};
 use config::Settings;
 use keepdeck_fs::beneath::{open_dir, Kind};
 use std::fmt;
+use std::sync::atomic::AtomicBool;
 use Error::*;
 
 #[derive(Clone, Eq, PartialEq, Hash)]
@@ -160,10 +161,14 @@ impl Action {
 }
 
 fn root(checkout: &Checkout) -> Result<(), Error> {
+    root_with_cancel(checkout, None)
+}
+
+fn root_with_cancel(checkout: &Checkout, cancelled: Option<&AtomicBool>) -> Result<(), Error> {
     if checkout.selected() != checkout.layout().root {
         return Err(Unsupported);
     }
-    checkout.verify().map_err(|_| Changed)
+    checkout.verify_with_cancel(cancelled).map_err(|_| Changed)
 }
 
 /// An unfetched remote need not have a single ref. An orphan tracking
@@ -172,7 +177,7 @@ pub fn list(checkout: &Checkout) -> Result<Vec<Remote>, Error> {
     root(checkout)?;
     let result = match Settings::read(checkout) {
         Ok(settings) => settings.remotes.into_values().collect(),
-        Err(Unsupported) => config::names(checkout.selected())?
+        Err(Unsupported) => config::names(checkout.selected(), None)?
             .into_iter()
             .map(|name| Remote {
                 name,

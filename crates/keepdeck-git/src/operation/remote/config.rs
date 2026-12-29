@@ -105,8 +105,8 @@ fn set(slot: &mut Option<String>, value: &str) -> Result<(), Error> {
     Ok(())
 }
 
-pub(super) fn names(root: &Path) -> Result<BTreeSet<String>, Error> {
-    let output = guard::read(root, &["remote"], LIMIT)?;
+pub(super) fn names(root: &Path, cancelled: Option<&AtomicBool>) -> Result<BTreeSet<String>, Error> {
+    let output = guard::read_with_cancel(root, &["remote"], LIMIT, cancelled)?;
     if output.truncated {
         return Err(Unsupported);
     }
@@ -156,6 +156,10 @@ impl Settings {
     }
 
     pub fn read(checkout: &Checkout) -> Result<Self, Error> {
+        Self::read_with_cancel(checkout, &AtomicBool::new(false))
+    }
+
+    pub(super) fn read_with_cancel(checkout: &Checkout, cancelled: &AtomicBool) -> Result<Self, Error> {
         let root = checkout.selected();
         let mut settings = Self::default();
         // Conditional includes can resolve differently in another worktree
@@ -172,7 +176,7 @@ impl Settings {
                 r"^(remote\.|remotes\.|branch\..*\.(remote|merge|pushremote)$|url\.|include(if)?\.|extensions\.worktreeconfig$)",
             ],
         );
-        if let Some(keys) = cmd::lookup(cmd, shown, LIMIT, &AtomicBool::new(false), "")? {
+        if let Some(keys) = cmd::lookup(cmd, shown, LIMIT, cancelled, "")? {
             if keys.truncated {
                 return Err(Unsupported);
             }
@@ -197,7 +201,7 @@ impl Settings {
             }
         }
         if settings.remotes.values().any(|r| r.url.is_none())
-            || !settings.remotes.keys().eq(names(root)?.iter())
+            || !settings.remotes.keys().eq(names(root, Some(cancelled))?.iter())
         {
             return Err(Unsupported);
         }
@@ -230,6 +234,14 @@ impl Settings {
 
 // Require one effective fetch URL and exactly the expected push destination.
 pub(super) fn effective(root: &Path, info: &Remote) -> Result<(), Error> {
+    effective_with_cancel(root, info, None)
+}
+
+pub(super) fn effective_with_cancel(
+    root: &Path,
+    info: &Remote,
+    cancelled: Option<&AtomicBool>,
+) -> Result<(), Error> {
     let url = info.url.as_deref().ok_or(Unsupported)?;
     for (push, expected) in [(false, url), (true, info.push.as_deref().unwrap_or(url))] {
         let mut args = vec!["remote", "get-url", "--all"];
@@ -237,7 +249,7 @@ pub(super) fn effective(root: &Path, info: &Remote) -> Result<(), Error> {
             args.push("--push");
         }
         args.extend(["--", &info.name]);
-        let out = guard::read(root, &args, 2049)?;
+        let out = guard::read_with_cancel(root, &args, 2049, cancelled)?;
         if out.truncated || out.bytes.strip_suffix(b"\n") != Some(expected.as_bytes()) {
             return Err(Unsupported);
         }

@@ -228,7 +228,7 @@ impl Contact {
             receipt,
             local_branch: None,
         };
-        plan.verify(checkout)?;
+        plan.verify_with(checkout, cancelled)?;
         check_cancelled(cancelled)?;
         Ok(plan)
     }
@@ -263,7 +263,7 @@ impl Prepared {
             self.contact
                 .check_source(checkout, &self.version, &r.reference, oid)?;
         }
-        self.contact.verify(checkout)?;
+        self.contact.verify(checkout, cancelled)?;
         Ok(())
     }
 

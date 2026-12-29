@@ -409,6 +409,7 @@ pub fn contact(
         url.clone(),
         Direction::Fetch,
         access,
+        &AtomicBool::new(false),
     )?;
     let target = if selection.current.is_none() {
         Target::Init(init::Destination::inspect(c, &selection, &registration)?)

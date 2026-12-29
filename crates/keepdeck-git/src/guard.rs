@@ -10,6 +10,7 @@ use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::sync::atomic::AtomicBool;
 
 pub(crate) fn command(dir: &Path, args: &[&str]) -> (Command, Vec<String>) {
     command_os(dir, args.iter().map(OsStr::new))
@@ -53,8 +54,17 @@ pub(crate) fn local_only(git: &mut Command) {
 }
 
 pub(crate) fn read(dir: &Path, args: &[&str], cap: usize) -> Result<cmd::CappedBytes, GitError> {
+    read_with_cancel(dir, args, cap, None)
+}
+
+pub(crate) fn read_with_cancel(
+    dir: &Path,
+    args: &[&str],
+    cap: usize,
+    cancelled: Option<&AtomicBool>,
+) -> Result<cmd::CappedBytes, GitError> {
     let (git, shown) = command(dir, args);
-    run(git, shown, cap)
+    run_with_cancel(git, shown, cap, cancelled)
 }
 
 /// One complete text response, including all commands used to list paths.
@@ -189,12 +199,21 @@ pub(crate) fn run(
     shown: Vec<String>,
     cap: usize,
 ) -> Result<cmd::CappedBytes, GitError> {
+    run_with_cancel(git, shown, cap, None)
+}
+
+fn run_with_cancel(
+    git: Command,
+    shown: Vec<String>,
+    cap: usize,
+    cancelled: Option<&AtomicBool>,
+) -> Result<cmd::CappedBytes, GitError> {
     cmd::run_interruptible(
         git,
         Stdio::null(),
         shown,
         Some(cap),
         Some(cmd::GIT_TIMEOUT),
-        None,
+        cancelled,
     )
 }
