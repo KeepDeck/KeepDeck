@@ -3247,6 +3247,7 @@ name = "keepdeck-git-operations"
 version = "0.1.0"
 dependencies = [
  "imara-diff",
+ "keepdeck-discussions-api",
  "keepdeck-fs",
  "keepdeck-fsm",
  "keepdeck-fsm-runtime",

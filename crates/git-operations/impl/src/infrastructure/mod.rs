@@ -14,6 +14,7 @@ mod integration;
 mod journal;
 mod reflog;
 mod remote;
+pub mod review;
 mod revision;
 mod snapshot;
 mod tree;

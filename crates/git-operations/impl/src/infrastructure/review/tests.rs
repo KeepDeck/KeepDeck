@@ -1,0 +1,220 @@
+use super::*;
+use crate::infrastructure::tests::git;
+use std::{fs, path::Path};
+
+const BODY: &str = "🦀\r\nitem\r\nend";
+fn repo() -> tempfile::TempDir {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    git(dir, &["init", "-q"], b"");
+    fs::write(dir.join("a"), "before\n").unwrap();
+    git(dir, &["add", "a"], b"");
+    git(dir, &["commit", "-qm", "original"], b"");
+    fs::write(dir.join("a"), BODY).unwrap();
+    temp
+}
+
+fn state(dir: &Path) -> keepdeck_git::snapshot::Snapshot {
+    keepdeck_git::snapshot::read_for_index(&Checkout::open(dir).unwrap()).unwrap()
+}
+fn read(dir: &Path, selection: Selection) -> ReviewFile {
+    ReviewFile::open(
+        Checkout::open(dir).unwrap(),
+        selection,
+        &AtomicBool::new(false),
+    )
+    .unwrap()
+}
+fn local(dir: &Path, index: u32, view: GitLocalView) -> ReviewFile {
+    read(
+        dir,
+        Selection::Local(GitLocalRequest {
+            version: state(dir).version,
+            attempt: 1,
+            index,
+            view,
+        }),
+    )
+}
+fn commit(dir: &Path) -> ReviewFile {
+    read(
+        dir,
+        Selection::Commit {
+            graph: state(dir).graph_version.unwrap(),
+            range: GitCommitRange {
+                commit: git(dir, &["rev-parse", "HEAD"], b""),
+                parent: Some(git(dir, &["rev-parse", "HEAD^"], b"")),
+            },
+            index: 0,
+        },
+    )
+}
+
+#[test]
+fn the_whole_working_comparison_is_pinned_but_unstaged_edits_do_not_change_the_index_review() {
+    let repo = repo();
+    let dir = repo.path();
+    fs::write(dir.join("b"), "another").unwrap();
+    let a = local(dir, 0, GitLocalView::Working);
+    let b = local(dir, 1, GitLocalView::Working);
+    assert_eq!(a.presentation(), b.presentation());
+    let saved = a.capture(&a.presentation(), Side::After, 1..2).unwrap();
+    let Anchor::GitV1(anchor) = &saved else {
+        panic!()
+    };
+    assert_eq!(anchor.excerpt.quote, "item\r\n");
+    assert_eq!(anchor.excerpt.start, 4);
+    assert_eq!(
+        anchor
+            .before
+            .as_ref()
+            .unwrap()
+            .context
+            .as_ref()
+            .unwrap()
+            .text,
+        "before\n"
+    );
+    assert_eq!(
+        a.locate(a.source(), &saved, Side::After),
+        Position::Exact(1..2)
+    );
+    assert_eq!(
+        a.capture(&a.presentation(), Side::After, 2..4),
+        Err(GitFailure::Stale)
+    );
+    fs::write(dir.join("b"), "changed").unwrap();
+    let later = local(dir, 0, GitLocalView::Working);
+    assert_eq!(
+        later.capture(&a.presentation(), Side::After, 1..2),
+        Err(GitFailure::Stale)
+    );
+    git(dir, &["add", "a"], b"");
+    let staged = local(dir, 0, GitLocalView::Staged);
+    fs::write(dir.join("a"), "not staged").unwrap();
+    assert_eq!(
+        staged.presentation(),
+        local(dir, 0, GitLocalView::Staged).presentation()
+    );
+    assert_ne!(
+        staged.presentation(),
+        local(dir, 0, GitLocalView::Working).presentation()
+    );
+}
+
+#[test]
+fn a_committed_rename_can_move_a_thread_but_a_copy_or_another_checkout_cannot() {
+    let temp = repo();
+    let dir = temp.path();
+    let a = local(dir, 0, GitLocalView::Working);
+    let saved = a.capture(&a.presentation(), Side::After, 2..3).unwrap();
+    git(dir, &["commit", "-qam", "reviewed"], b"");
+    let before = commit(dir);
+    assert_eq!(
+        before.locate(a.source(), &saved, Side::After),
+        Position::Exact(2..3)
+    );
+    fs::write(dir.join("copy"), BODY).unwrap();
+    assert_eq!(
+        local(dir, 0, GitLocalView::Working).locate(a.source(), &saved, Side::After),
+        Position::Unavailable
+    );
+    git(dir, &["mv", "a", "b"], b"");
+    git(dir, &["commit", "-qm", "rename"], b"");
+    let after = commit(dir);
+    assert_eq!(
+        after.locate(a.source(), &saved, Side::After),
+        Position::Moved(2..3)
+    );
+    let other = repo();
+    assert_eq!(
+        local(other.path(), 0, GitLocalView::Working).locate(a.source(), &saved, Side::After),
+        Position::Unavailable
+    );
+    let Anchor::GitV1(anchor) = saved else {
+        panic!()
+    };
+    assert_eq!(anchor.after.unwrap().path, b"a");
+    assert_eq!(anchor.excerpt.quote, "end");
+}
+
+#[test]
+fn a_deleted_line_remains_readable_and_a_second_context_match_is_ambiguous() {
+    let temp = repo();
+    let dir = temp.path();
+    let a = local(dir, 0, GitLocalView::Working);
+    let deleted = a.capture(&a.presentation(), Side::Before, 0..1).unwrap();
+    assert_eq!(
+        a.locate(a.source(), &deleted, Side::After),
+        Position::Missing
+    );
+    let saved = a.capture(&a.presentation(), Side::After, 1..2).unwrap();
+    fs::write(dir.join("a"), format!("top\n{BODY}")).unwrap();
+    assert_eq!(
+        local(dir, 0, GitLocalView::Working).locate(a.source(), &saved, Side::After),
+        Position::Moved(2..3)
+    );
+    fs::write(dir.join("a"), format!("{BODY}\n{BODY}")).unwrap();
+    assert_eq!(
+        local(dir, 0, GitLocalView::Working).locate(a.source(), &saved, Side::After),
+        Position::Ambiguous
+    );
+    fs::remove_file(dir.join("a")).unwrap();
+    let gone = local(dir, 0, GitLocalView::Working);
+    assert_eq!(
+        gone.locate(a.source(), &saved, Side::After),
+        Position::Unavailable
+    );
+    assert_eq!(
+        gone.locate(a.source(), &deleted, Side::Before),
+        Position::Exact(0..1)
+    );
+}
+
+#[test]
+fn range_identity_uses_the_actual_worktree_and_the_selected_base() {
+    let temp = repo();
+    let dir = temp.path();
+    let left = git(dir, &["rev-parse", "HEAD"], b"");
+    let working = || {
+        let snap = state(dir);
+        read(
+            dir,
+            Selection::Range {
+                graph: snap.graph_version.unwrap(),
+                choice: GitRangeChoice::Working {
+                    left: left.clone(),
+                    version: snap.version,
+                    untracked: false,
+                },
+                index: 0,
+            },
+        )
+    };
+    let wip = working();
+    let saved = wip.capture(&wip.presentation(), Side::After, 0..2).unwrap();
+    fs::write(dir.join("a"), "changed\n").unwrap();
+    assert_ne!(wip.presentation(), working().presentation());
+    git(dir, &["commit", "-qam", "next"], b"");
+    let right = git(dir, &["rev-parse", "HEAD"], b"");
+    let range = |choice| {
+        read(
+            dir,
+            Selection::Range {
+                graph: state(dir).graph_version.unwrap(),
+                choice,
+                index: 0,
+            },
+        )
+    };
+    let direct = range(GitRangeChoice::Direct {
+        left: left.clone(),
+        right: right.clone(),
+    });
+    let base = range(GitRangeChoice::MergeBase { left, right });
+    assert_ne!(direct.presentation(), base.presentation());
+    assert_eq!(
+        direct.locate(wip.source(), &saved, Side::After),
+        Position::Missing
+    );
+}

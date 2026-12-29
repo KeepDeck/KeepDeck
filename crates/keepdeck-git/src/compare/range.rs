@@ -85,7 +85,8 @@ fn current(
     Ok(snapshot)
 }
 
-fn reachable(checkout: &Checkout, id: &str, cancel: &AtomicBool) -> Result<(), Error> {
+/// Check a caller-supplied commit before exposing its contents outside a graph walk.
+pub fn reachable(checkout: &Checkout, id: &str, cancel: &AtomicBool) -> Result<(), Error> {
     let dir = checkout.selected();
     if !is_commit_sha(id)
         || output(

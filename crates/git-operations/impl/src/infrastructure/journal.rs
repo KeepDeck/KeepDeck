@@ -48,13 +48,17 @@ fn checksum(records: &Ledger) -> io::Result<Digest> {
 
 // The caller has verified the checkout under the lifecycle permit or as
 // part of an authorized snapshot. Include both names and directory identity.
-fn identity(checkout: &Checkout) -> io::Result<Digest> {
+pub(super) fn identity(checkout: &Checkout) -> io::Result<Digest> {
     let layout = checkout.layout();
     if checkout.selected() != layout.root {
         return Err(ErrorKind::PermissionDenied.into());
     }
+    fingerprint(&[&layout.root, &layout.private, &layout.common])
+}
+
+pub(super) fn fingerprint(dirs: &[&Path]) -> io::Result<Digest> {
     let mut hash = Sha256::new();
-    for dir in [&layout.root, &layout.private, &layout.common] {
+    for dir in dirs {
         let metadata = fs::symlink_metadata(dir)?;
         if !metadata.is_dir() {
             return Err(invalid());

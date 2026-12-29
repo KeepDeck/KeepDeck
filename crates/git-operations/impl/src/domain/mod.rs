@@ -1,6 +1,7 @@
 //! One selected checkout per activation. The lifecycle link supplies whole
 //! snapshots, including at the two ends of every disk request.
 
+pub(crate) mod anchor;
 mod branch;
 pub(crate) mod comparison;
 pub(crate) use integration::{Approval, Preview};

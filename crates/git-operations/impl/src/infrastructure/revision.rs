@@ -76,6 +76,13 @@ fn checked<T>(
 }
 
 impl Table {
+    pub(super) fn renamed(&self, index: u32) -> bool {
+        self.data
+            .get()
+            .and_then(|d| d.prepared.entries().get(index as usize))
+            .is_some_and(|entry| entry.kind == compare::Kind::Renamed)
+    }
+
     pub(super) fn page(
         &self,
         pin: &Pin,

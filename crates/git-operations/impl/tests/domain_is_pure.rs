@@ -7,6 +7,8 @@ fn the_domain_only_names_pure_dependencies() {
         // imara_diff compares borrowed lines in memory, with no file access.
         &[
             "imara_diff",
+            // Only the value types and pure quotation matching live in this API.
+            "keepdeck_discussions_api",
             "keepdeck_fsm",
             "keepdeck_lifecycle_api",
             "serde",
