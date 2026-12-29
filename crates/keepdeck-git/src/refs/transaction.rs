@@ -1,6 +1,10 @@
 //! Git owns the locks between prepare and commit. Dropping a prepared
 //! transaction requests abort. A missing commit reply is inconclusive.
-use crate::cmd;
+use crate::{
+    checkout::Checkout,
+    cmd,
+    guard::{self, Frozen},
+};
 use std::io::{self, Read, Write};
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
@@ -18,6 +22,38 @@ pub(crate) enum Error {
     Refused,
     Unavailable,
     Timeout,
+    Unsupported,
+}
+
+/// Run a no-deref transaction against the approved direct refs. Git may
+/// accept a symref resolving to the expected OID at prepare, so the caller
+/// rechecks the exact ref types under the real locks before commit.
+pub(crate) fn write_checked<E: From<Error>>(
+    checkout: &Checkout,
+    edits: String,
+    deadline: Instant,
+    verify: impl FnOnce() -> Result<(), E>,
+) -> Result<bool, E> {
+    use Error::*;
+    let config = Frozen::for_update(checkout.layout()).map_err(|_| Unsupported)?;
+    let (mut git, _) = guard::command(
+        checkout.selected(),
+        &["update-ref", "--no-deref", "--stdin"],
+    );
+    config.configure(&mut git, checkout.layout());
+    if Instant::now() >= deadline {
+        return Err(Timeout.into());
+    }
+    let mut tx = Transaction::prepare(git, edits, deadline)?;
+    verify()?;
+    config.verify().map_err(|_| Refused)?;
+    if !tx.held().map_err(|_| Unavailable)? {
+        return Err(Refused.into());
+    }
+    if Instant::now() >= deadline {
+        return Err(Timeout.into());
+    }
+    Ok(tx.commit(deadline))
 }
 
 impl Transaction {

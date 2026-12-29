@@ -438,6 +438,26 @@ fn outcome(checkout: &Checkout, plan: &Plan, action: Action, exit: bool) -> Outc
     Outcome::Unknown
 }
 
+// Refuse a non-local worktree HEAD and symbolic users outside the
+// namespaces in the snapshot, including another remote's HEAD.
+pub(super) fn check_symbolic_users(checkout: &Checkout, reference: &str) -> Result<(), Error> {
+    super::branch::worktrees::check(checkout, &[]).map_err(|_| Unsupported)?;
+    let links = guard::read(
+        checkout.selected(),
+        &["for-each-ref", "--format=%(symref)"],
+        1024 * 1024,
+    )?;
+    if links.truncated
+        || links
+            .bytes
+            .split(|b| *b == b'\n')
+            .any(|name| name.eq_ignore_ascii_case(reference.as_bytes()))
+    {
+        return Err(Unsupported);
+    }
+    Ok(())
+}
+
 pub(super) fn current(checkout: &Checkout, version: &str) -> Result<Snapshot, Error> {
     let snapshot = snapshot::read_for_index(checkout).map_err(|e| match e {
         SnapshotError::Changed => Changed,

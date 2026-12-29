@@ -1,8 +1,9 @@
 //! Drop one local tracking ref. Never change branch config or talk to the
 //! server. An ordinary fetch may bring this ref back.
-use super::{branch, current, refs, Checkout, Error, Outcome, State, Target};
+use super::{current, refs, Checkout, Error, Outcome, State, Target};
 use crate::{
-    cmd, guard,
+    cmd,
+    operation::control,
     operation::remote::connection::{self, fetch},
 };
 use std::time::Instant;
@@ -41,22 +42,7 @@ pub fn preview(
     let oid = target.oid.as_deref().ok_or(Changed)?;
     fetch::check_removal(checkout, &state.settings, remote, &target.reference, oid)
         .map_err(local_error)?;
-    // Refuse a non-local worktree HEAD and symbolic users outside the
-    // namespaces in the snapshot, including another remote's HEAD.
-    branch::worktrees::check(checkout, &[]).map_err(|_| Unsupported)?;
-    let links = guard::read(
-        checkout.selected(),
-        &["for-each-ref", "--format=%(symref)"],
-        1024 * 1024,
-    )?;
-    if links.truncated
-        || links
-            .bytes
-            .split(|b| *b == b'\n')
-            .any(|name| name.eq_ignore_ascii_case(target.reference.as_bytes()))
-    {
-        return Err(Unsupported);
-    }
+    control::check_symbolic_users(checkout, &target.reference)?;
     let mut branches = Vec::new();
     for row in &state.refs {
         if row.upstream.as_deref() != Some(target.reference.as_bytes()) {

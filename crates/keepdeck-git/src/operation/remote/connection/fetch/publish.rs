@@ -4,9 +4,8 @@ use super::{observe, Change, Error, Local, Prepared, Settings};
 use crate::{
     checkout::Checkout,
     cmd,
-    guard::{self, Frozen},
     operation::{control::Outcome, exists},
-    refs::transaction::{self, Transaction},
+    refs::transaction,
 };
 use keepdeck_fs::beneath::{open_dir, Kind};
 use std::fmt::Write;
@@ -38,18 +37,23 @@ pub(in crate::operation::remote) fn check_removal(
     check_logs(checkout, [reference])
 }
 
+impl From<transaction::Error> for Error {
+    fn from(error: transaction::Error) -> Self {
+        match error {
+            transaction::Error::Timeout => Timeout,
+            transaction::Error::Refused => Changed,
+            transaction::Error::Unavailable => Unavailable,
+            transaction::Error::Unsupported => Unsupported,
+        }
+    }
+}
+
 pub(in crate::operation::remote) fn write_refs(
     checkout: &Checkout,
     changes: &[Change],
     deadline: Instant,
     verify: impl FnOnce() -> Result<(), Error>,
 ) -> Result<bool, Error> {
-    let config = Frozen::for_update(checkout.layout()).map_err(|_| Unsupported)?;
-    let (mut git, _) = guard::command(
-        checkout.selected(),
-        &["update-ref", "--no-deref", "--stdin"],
-    );
-    config.configure(&mut git, checkout.layout());
     let mut edits = String::new();
     for change in changes {
         let name = &change.reference;
@@ -61,25 +65,7 @@ pub(in crate::operation::remote) fn write_refs(
         }
         .map_err(|_| Unavailable)?;
     }
-    if Instant::now() >= deadline {
-        return Err(Timeout);
-    }
-    let mut tx = Transaction::prepare(git, edits, deadline).map_err(|error| match error {
-        transaction::Error::Timeout => Timeout,
-        transaction::Error::Refused => Changed,
-        transaction::Error::Unavailable => Unavailable,
-    })?;
-    // Git can prepare a no-deref update against a symref that resolves
-    // to the expected OID. Recheck types while holding the actual locks.
-    verify()?;
-    config.verify().map_err(|_| Changed)?;
-    if !tx.held().map_err(|_| Unavailable)? {
-        return Err(Changed);
-    }
-    if Instant::now() >= deadline {
-        return Err(Timeout);
-    }
-    Ok(tx.commit(deadline))
+    transaction::write_checked(checkout, edits, deadline, verify)
 }
 
 impl Prepared {
