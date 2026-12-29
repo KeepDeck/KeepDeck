@@ -1,5 +1,5 @@
-//! Use the same two independent locks as other Git writers. Never move a
-//! ref, and never unlink an index.lock left by somebody else.
+//! Use the same two independent locks as other Git writers. Only a commit
+//! moves a ref. Never unlink an index.lock left by somebody else.
 use super::{
     cmd, evidence::stable_digest, guarded_command, Base, Changed, Error, TooLarge, Unavailable,
     INDEX_BYTES,
@@ -14,7 +14,7 @@ use std::process::Stdio;
 use std::sync::mpsc;
 use std::time::Instant;
 
-pub(super) struct Index {
+pub(crate) struct Index {
     private: File,
     file: File,
 }
@@ -41,7 +41,7 @@ impl Index {
         })
     }
 
-    fn owned(&self) -> Result<Stat, Error> {
+    pub(crate) fn owned(&self) -> Result<Stat, Error> {
         let held = stat_of(&self.file)?;
         let at = stat_beneath(&self.private, Path::new(LOCK)).map_err(|_| Changed)?;
         if at.kind != Kind::File || (held.dev, held.ino) != (at.dev, at.ino) {
@@ -118,42 +118,85 @@ impl Drop for Index {
     }
 }
 
-pub(super) struct Head {
+pub(crate) struct Head {
     child: keepdeck_proc::Helper,
+    replies: mpsc::Receiver<bool>,
     // Keep draining through the abort handshake, even after prepare.
     _stderr: cmd::StderrDrain,
 }
 
 impl Head {
     pub fn acquire(base: &Base) -> Result<Self, Error> {
+        Self::prepare(base, None)
+    }
+
+    pub(crate) fn update(base: &Base, new: &str) -> Result<Self, Error> {
+        Self::prepare(base, Some(new))
+    }
+
+    fn prepare(base: &Base, new: Option<&str>) -> Result<Self, Error> {
         // Even a verify-only transaction fires reference-transaction hooks.
         let (git, _) = guarded_command(&base.layout.root, &["update-ref", "--stdin"])?;
         let (child, _stderr) = cmd::spawn(git, Stdio::piped())?;
-        let mut lock = Self { child, _stderr };
+        let (tx, replies) = mpsc::channel();
+        let mut lock = Self {
+            child,
+            replies,
+            _stderr,
+        };
         let mut stdout = lock.child.stdout.take().ok_or(Unavailable)?;
         let stdin = lock.child.stdin.as_mut().ok_or(Unavailable)?;
         // An omitted old value verifies nonexistence, including SHA-256
         // unborn branches. Git locks HEAD and its referent at prepare.
         writeln!(stdin, "start")?;
-        match &base.oid {
-            Some(oid) => writeln!(stdin, "verify HEAD {oid}")?,
-            None => writeln!(stdin, "verify HEAD")?,
+        match (new, &base.oid) {
+            (None, Some(oid)) => writeln!(stdin, "verify HEAD {oid}")?,
+            (None, None) => writeln!(stdin, "verify HEAD")?,
+            (Some(oid), Some(old)) => writeln!(stdin, "update HEAD {oid} {old}")?,
+            (Some(oid), None) => writeln!(stdin, "create HEAD {oid}")?,
         }
         writeln!(stdin, "prepare")?;
-        let (tx, rx) = mpsc::channel();
+        let updating = new.is_some();
         std::thread::spawn(move || {
             const OK: &[u8] = b"start: ok\nprepare: ok\n";
             let mut answer = [0; OK.len()];
-            let _ = tx.send(stdout.read_exact(&mut answer).is_ok() && answer == OK);
+            let prepared = stdout.read_exact(&mut answer).is_ok() && answer == OK;
+            let _ = tx.send(prepared);
+            if prepared && updating {
+                const COMMITTED: &[u8] = b"commit: ok\n";
+                let mut reply = [0; COMMITTED.len()];
+                let _ = tx.send(stdout.read_exact(&mut reply).is_ok() && reply == COMMITTED);
+            }
             let _ = io::copy(&mut stdout, &mut io::sink());
         });
-        if !rx.recv_timeout(cmd::GIT_TIMEOUT).map_err(|_| Unavailable)? {
+        if !lock
+            .replies
+            .recv_timeout(cmd::GIT_TIMEOUT)
+            .map_err(|_| Unavailable)?
+        {
             if crate::repo::head_commit(&base.layout.root)? != base.oid {
                 return Err(Changed);
             }
             return Err(Error::Busy);
         }
         Ok(lock)
+    }
+
+    pub(crate) fn commit(mut self) -> Result<(), Error> {
+        self.verify()?;
+        // After sending commit, loss of a reply is not proof of failure.
+        let mut input = self.child.stdin.take().ok_or(Unavailable)?;
+        input.write_all(b"commit\n").map_err(|_| Error::Uncertain)?;
+        drop(input);
+        if self.replies.recv_timeout(cmd::GIT_TIMEOUT) != Ok(true)
+            || !self
+                .child
+                .wait_until(Instant::now() + cmd::GIT_TIMEOUT)
+                .is_some_and(|status| status.success())
+        {
+            return Err(Error::Uncertain);
+        }
+        Ok(())
     }
 
     pub fn verify(&mut self) -> Result<(), Error> {

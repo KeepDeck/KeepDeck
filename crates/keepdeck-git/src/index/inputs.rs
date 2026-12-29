@@ -11,8 +11,8 @@ use std::path::Path;
 use std::time::SystemTime;
 
 #[derive(Debug)]
-pub(super) struct Inputs {
-    pub(super) private: File,
+pub(crate) struct Inputs {
+    pub(crate) private: File,
     root: File,
     copy: File,
     index: Option<Stat>,
@@ -81,6 +81,14 @@ impl Inputs {
     }
 
     pub fn capture(layout: &Layout, action: Action, paths: &[Vec<u8>]) -> Result<Self, Error> {
+        let mut result = Self::index_only(layout)?;
+        if action == Action::Stage {
+            result.worktree(layout, paths, false)?;
+        }
+        Ok(result)
+    }
+
+    pub(crate) fn index_only(layout: &Layout) -> Result<Self, Error> {
         let private = open_dir(&layout.private)?;
         let root = open_dir(&layout.root)?;
         let index = index_stat(&private)?;
@@ -94,7 +102,7 @@ impl Inputs {
             mode = Some(meta.mode() & 0o777);
             transfer(file, stat, &mut copy, false)?;
         }
-        let mut result = Self {
+        Ok(Self {
             private,
             root,
             index,
@@ -103,11 +111,7 @@ impl Inputs {
             copy,
             files: Vec::new(),
             attrs: None,
-        };
-        if action == Action::Stage {
-            result.worktree(layout, paths, false)?;
-        }
-        Ok(result)
+        })
     }
 
     pub fn seed(&mut self, path: &Path) -> Result<(), Error> {

@@ -23,7 +23,9 @@ use crate::{
 use std::collections::HashSet;
 use std::io;
 
-use inputs::Inputs;
+pub(crate) use edit::{parse_oid, write_tree};
+pub(crate) use inputs::Inputs;
+pub(crate) use lock::{Head, Index};
 use Error::{Changed, Invalid, TooLarge, Unavailable, Unsupported};
 
 /// One bounded stdin batch. Never offer a successful prefix of a selection.
@@ -74,15 +76,15 @@ pub struct Change {
 }
 
 #[derive(Debug, Eq, PartialEq)]
-struct Base {
-    layout: Layout,
-    branch: Option<Box<[u8]>>,
-    oid: Option<String>,
-    operation: operation::Operation,
+pub(crate) struct Base {
+    pub(crate) layout: Layout,
+    pub(crate) branch: Option<Box<[u8]>>,
+    pub(crate) oid: Option<String>,
+    pub(crate) operation: operation::Operation,
 }
 
 impl Base {
-    fn read(checkout: &Checkout) -> Result<Self, Error> {
+    pub(crate) fn read(checkout: &Checkout) -> Result<Self, Error> {
         checkout.verify().map_err(|_| Changed)?;
         let root = checkout.selected();
         Ok(Self {
@@ -93,7 +95,7 @@ impl Base {
         })
     }
 
-    fn verify(&self, checkout: &Checkout) -> Result<(), Error> {
+    pub(crate) fn verify(&self, checkout: &Checkout) -> Result<(), Error> {
         if Self::read(checkout)? != *self {
             return Err(Changed);
         }

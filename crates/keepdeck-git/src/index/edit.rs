@@ -71,12 +71,15 @@ impl<'a> Edit<'a> {
         cap: usize,
     ) -> Result<Vec<u8>, Error> {
         let root = &self.base.layout.root;
-        let (mut git, shown) =
-            if convert.is_some() || args.contains(&"update-index") || args.contains(&"restore") {
-                super::guarded_command(root, args)?
-            } else {
-                command(root, args)
-            };
+        let (mut git, shown) = if convert.is_some()
+            || args.contains(&"update-index")
+            || args.contains(&"restore")
+            || args.contains(&"write-tree")
+        {
+            super::guarded_command(root, args)?
+        } else {
+            command(root, args)
+        };
         git.env("GIT_INDEX_FILE", &self.index);
         // A conversion probe may write the entire working file. Keep its
         // objects private even while applying the selected result.
@@ -354,7 +357,29 @@ impl<'a> Edit<'a> {
     }
 }
 
-fn parse_oid(bytes: Vec<u8>) -> Result<String, Error> {
+// write-tree may refresh the cache-tree and run post-index-change. Use
+// the same guarded scratch index even when writing real tree objects.
+pub(crate) fn write_tree(base: &Base, inputs: &mut Inputs, publish: bool) -> Result<String, Error> {
+    let edit = Edit::new(base, inputs, publish)?;
+    edit.standalone()?;
+    let tree = parse_oid(edit.git(&["write-tree"], &[], 65)?)?;
+    if !publish {
+        let parent_tree = match base.oid.as_deref() {
+            Some(parent) => parse_oid(edit.git(
+                &["rev-parse", "--verify", &format!("{parent}^{{tree}}")],
+                &[],
+                65,
+            )?)?,
+            None => edit.empty_tree()?,
+        };
+        if tree == parent_tree {
+            return Err(Unsupported);
+        }
+    }
+    Ok(tree)
+}
+
+pub(crate) fn parse_oid(bytes: Vec<u8>) -> Result<String, Error> {
     let oid = std::str::from_utf8(&bytes)
         .ok()
         .and_then(|s| s.strip_suffix('\n'))

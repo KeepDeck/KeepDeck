@@ -1,6 +1,8 @@
-//! Observe an ordinary staged commit's requirements without running it.
-//! These facts belong to a draft. They do not freeze configuration or grant
-//! permission to execute a later commit.
+//! Local staged commits. A draft's requirements do not freeze configuration
+//! or grant permission to execute a later commit.
+
+mod publish;
+pub use publish::{prepare, Candidate, Error, MAX_MESSAGE_BYTES};
 
 use crate::{checkout::Checkout, cmd, guard, GitError};
 use rustix::fs::{access, Access};
