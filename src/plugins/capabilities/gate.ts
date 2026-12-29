@@ -235,6 +235,17 @@ export function createCapabilityGate(
     throw new Error(message);
   }
 
+  // Only service and operation names belong in refusals. The message can
+  // reach both the plugin's RPC reply and the host's diagnostic log.
+  function projectScope(kind: "fs" | "git", operation: string): FsScope {
+    const grant = manifest.capabilities.find(
+      (capability): capability is Extract<Capability, { kind: "fs" | "git" }> =>
+        capability.kind === kind,
+    );
+    admit(grant !== undefined, `${kind}.${operation} requires a "${kind}" capability`);
+    return grant.scope === "everywhere" ? "everywhere" : "workspace";
+  }
+
   function finishDownload(id: string): void {
     activeDownloadIds.delete(id);
   }
@@ -244,30 +255,18 @@ export function createCapabilityGate(
    * and routing the reader through this object is what makes that true by
    * construction instead of by a second check kept in step by hand. */
   const fs: PluginFs = {
-    ...(opts.builtin && hasFsCapability(manifest.capabilities) && {
+    ...(opts.builtin && manifest.capabilities.some((capability) => capability.kind === "fs") && {
       readImage: (documentPath: string, source: string) =>
         backend.fs.readImage(documentPath, source),
     }),
     readDir(path) {
-      admit(
-        hasFsCapability(manifest.capabilities),
-        `fs.readDir: "${path}" requires an "fs" capability, which the manifest does not declare`,
-      );
-      return backend.fs.readDir(path, fsScope(manifest.capabilities));
+      return backend.fs.readDir(path, projectScope("fs", "readDir"));
     },
     readFile(path, opts) {
-      admit(
-        hasFsCapability(manifest.capabilities),
-        `fs.readFile: "${path}" requires an "fs" capability, which the manifest does not declare`,
-      );
-      return backend.fs.readFile(path, fsScope(manifest.capabilities), opts);
+      return backend.fs.readFile(path, projectScope("fs", "readFile"), opts);
     },
     watch(path, onChange) {
-      admit(
-        hasFsCapability(manifest.capabilities),
-        `fs.watch: "${path}" requires an "fs" capability, which the manifest does not declare`,
-      );
-      return backend.fs.watch(path, fsScope(manifest.capabilities), onChange);
+      return backend.fs.watch(path, projectScope("fs", "watch"), onChange);
     },
   };
 
@@ -394,68 +393,40 @@ export function createCapabilityGate(
     },
     git: {
       status(repo) {
-        admit(
-          hasGitCapability(manifest.capabilities),
-          `git.status: "${repo}" requires a "git" capability, which the manifest does not declare`,
-        );
-        return backend.git.status(repo, gitScope(manifest.capabilities));
+        return backend.git.status(repo, projectScope("git", "status"));
       },
       diffFile(repo, file, opts) {
-        admit(
-          hasGitCapability(manifest.capabilities),
-          `git.diffFile: "${repo}" requires a "git" capability, which the manifest does not declare`,
-        );
         // Always the GitDiff: the bare text an external plugin from before
         // the cap flag expects is handed out by its RPC bridge
         // (hostServices), the one place an older contract can be spoken.
         return backend.git.diffFile(
           repo,
           file,
-          gitScope(manifest.capabilities),
+          projectScope("git", "diffFile"),
           opts,
         );
       },
       fileAt(repo, file, rev) {
-        admit(
-          hasGitCapability(manifest.capabilities),
-          `git.fileAt: "${repo}" requires a "git" capability, which the manifest does not declare`,
-        );
-        return backend.git.fileAt(repo, file, rev, gitScope(manifest.capabilities));
+        return backend.git.fileAt(repo, file, rev, projectScope("git", "fileAt"));
       },
       history(repo, opts) {
-        admit(
-          hasGitCapability(manifest.capabilities),
-          `git.history: "${repo}" requires a "git" capability, which the manifest does not declare`,
-        );
-        return backend.git.history(repo, gitScope(manifest.capabilities), opts);
+        return backend.git.history(repo, projectScope("git", "history"), opts);
       },
       branches(repo) {
-        admit(
-          hasGitCapability(manifest.capabilities),
-          `git.branches: "${repo}" requires a "git" capability, which the manifest does not declare`,
-        );
-        return backend.git.branches(repo, gitScope(manifest.capabilities));
+        return backend.git.branches(repo, projectScope("git", "branches"));
       },
       changedFiles(repo, from, to) {
-        admit(
-          hasGitCapability(manifest.capabilities),
-          `git.changedFiles: "${repo}" requires a "git" capability, which the manifest does not declare`,
-        );
         return backend.git.changedFiles(
           repo,
           from,
           to,
-          gitScope(manifest.capabilities),
+          projectScope("git", "changedFiles"),
         );
       },
       watch(repo, onChange) {
-        admit(
-          hasGitCapability(manifest.capabilities),
-          `git.watch: "${repo}" requires a "git" capability, which the manifest does not declare`,
-        );
         return backend.git.watch(
           repo,
-          gitScope(manifest.capabilities),
+          projectScope("git", "watch"),
           onChange,
         );
       },
@@ -599,33 +570,4 @@ function hasPortsCapability(capabilities: Capability[]): boolean {
 
 function hasOpenCapability(capabilities: Capability[]): boolean {
   return hasCapability(capabilities, "open");
-}
-
-function hasFsCapability(capabilities: Capability[]): boolean {
-  return capabilities.some((capability) => capability.kind === "fs");
-}
-
-function hasGitCapability(capabilities: Capability[]): boolean {
-  return capabilities.some((capability) => capability.kind === "git");
-}
-
-/** The scope the fs backend should enforce: the declared scope, defaulting to
- * the SAFEST (`workspace`) when none is declared. `everywhere` is never assumed
- * — a warn-mode built-in that calls `fs` without declaring it is contained to
- * the workspace, not silently handed the whole filesystem. */
-function fsScope(capabilities: Capability[]): FsScope {
-  const fs = capabilities.find(
-    (capability): capability is Extract<Capability, { kind: "fs" }> =>
-      capability.kind === "fs",
-  );
-  return fs?.scope === "everywhere" ? "everywhere" : "workspace";
-}
-
-/** Same safest-default rule as [`fsScope`], for the `git` capability. */
-function gitScope(capabilities: Capability[]): FsScope {
-  const git = capabilities.find(
-    (capability): capability is Extract<Capability, { kind: "git" }> =>
-      capability.kind === "git",
-  );
-  return git?.scope === "everywhere" ? "everywhere" : "workspace";
 }

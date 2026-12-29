@@ -779,17 +779,24 @@ describe("createCapabilityGate — fs", () => {
     );
     expect(log.warn).not.toHaveBeenCalled();
   });
+});
 
-  it("refuses fs.watch without the fs capability with silent diagnostics", () => {
+describe.each(["fs", "git"] as const)("%s watch admission", (service) => {
+  it.each(["log", "silent"] as const)("rejects the other service's grant before IPC (%s)", (diagnostics) => {
     const { backend } = fakeBackend();
     const log = fakeLog();
-    const gate = createCapabilityGate(manifest([]), backend, {
-      diagnostics: "silent",
+    const other = service === "fs" ? "git" : "fs";
+    const gate = createCapabilityGate(manifest([{ kind: other, scope: "everywhere" }]), backend, {
+      diagnostics,
       permissions: NO_PERMISSIONS,
       log,
     });
-    expect(() => gate.fs.watch("/repo", vi.fn())).toThrow('"fs" capability');
+
+    const message = `${service}.watch requires a "${service}" capability`;
+    expect(() => gate[service].watch("/private/repo", vi.fn())).toThrow(new Error(message));
     expect(backend.fs.watch).not.toHaveBeenCalled();
+    expect(backend.git.watch).not.toHaveBeenCalled();
+    expect(log.warn.mock.calls).toEqual(diagnostics === "log" ? [[message]] : []);
   });
 });
 
