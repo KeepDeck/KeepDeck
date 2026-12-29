@@ -301,6 +301,39 @@ pub(crate) fn run_interruptible(
     timeout: Option<Duration>,
     cancelled: Option<&AtomicBool>,
 ) -> Result<CappedBytes, GitError> {
+    capture(command, stdin, shown, cap, timeout, cancelled, false)
+        .map(|out| out.expect("ordinary commands never accept missing results"))
+}
+
+/// Config and hook lookups use exit 1 with empty stdout for no match.
+/// A partial answer on failure must never be treated as absence.
+#[cfg(unix)]
+pub(crate) fn lookup(
+    command: Command,
+    shown: Vec<String>,
+    cap: usize,
+    cancelled: &AtomicBool,
+) -> Result<Option<CappedBytes>, GitError> {
+    capture(
+        command,
+        Stdio::null(),
+        shown,
+        Some(cap),
+        Some(GIT_TIMEOUT),
+        Some(cancelled),
+        true,
+    )
+}
+
+fn capture(
+    command: Command,
+    stdin: Stdio,
+    shown: Vec<String>,
+    cap: Option<usize>,
+    timeout: Option<Duration>,
+    cancelled: Option<&AtomicBool>,
+    lookup: bool,
+) -> Result<Option<CappedBytes>, GitError> {
     check(cancelled)?;
     let (mut child, stderr) = spawn(command, stdin)?;
     let started = Instant::now();
@@ -374,7 +407,7 @@ pub(crate) fn run_interruptible(
             check(cancelled)?;
             if truncated {
                 // Ours to forgive: the child was cut off, not failing.
-                return Ok(answer);
+                return Ok(Some(answer));
             }
             return Err(GitError::Timeout {
                 args: shown,
@@ -387,6 +420,9 @@ pub(crate) fn run_interruptible(
     check(cancelled)?;
     if let Some(error) = read_error {
         return Err(GitError::Spawn(error));
+    }
+    if lookup && status.code() == Some(1) && !answer.truncated && answer.bytes.is_empty() {
+        return Ok(None);
     }
 
     // A death by our closed pipe is ours; any other non-zero exit is the
@@ -402,7 +438,7 @@ pub(crate) fn run_interruptible(
             stderr,
         });
     }
-    Ok(answer)
+    Ok(Some(answer))
 }
 
 #[cfg(unix)]
@@ -513,6 +549,20 @@ mod tests {
         let mut command = Command::new("sh");
         command.args(["-c", script]);
         run(command, vec!["sh".into(), "-c".into()], cap, Some(timeout)).map(CappedBytes::lossy)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_a_lookup_with_empty_output_can_treat_exit_one_as_no_match() {
+        let query = |script| {
+            let mut command = Command::new("sh");
+            command.args(["-c", script]);
+            lookup(command, vec![], 8, &AtomicBool::new(false))
+        };
+        assert!(query("exit 1").unwrap().is_none());
+        assert!(query("printf partial; exit 1").is_err());
+        assert!(query("exit 2").is_err());
+        assert!(sh("exit 1", Some(8), GIT_TIMEOUT).is_err());
     }
 
     #[test]

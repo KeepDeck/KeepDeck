@@ -33,7 +33,12 @@ pub(crate) fn command_os<'a>(
         .map(OsStr::new)
         .chain(args),
     );
-    // Deny every transport even on Git versions without the lazy-fetch switch.
+    local_only(&mut git);
+    (git, shown)
+}
+
+// Deny every transport even on Git versions without the lazy-fetch switch.
+pub(crate) fn local_only(git: &mut Command) {
     git.env("GIT_ALLOW_PROTOCOL", "")
         .env("GIT_NO_LAZY_FETCH", "1")
         .env("GIT_TERMINAL_PROMPT", "0")
@@ -41,7 +46,6 @@ pub(crate) fn command_os<'a>(
         .env_remove("GIT_LITERAL_PATHSPECS")
         .env_remove("GIT_GLOB_PATHSPECS")
         .env_remove("GIT_NOGLOB_PATHSPECS");
-    (git, shown)
 }
 
 pub(crate) fn read(dir: &Path, args: &[&str], cap: usize) -> Result<cmd::CappedBytes, GitError> {
