@@ -309,7 +309,7 @@ impl Replay<'_> {
             return Err(Dirty);
         }
         self.verify(point)?;
-        self.attach(&point.tip, &point.tip)
+        self.attach(&point.tip)
     }
 
     /// Caller supplies the exact recorded pause proof, never the refreshed
@@ -326,10 +326,25 @@ impl Replay<'_> {
             b"",
         )?;
         self.check(&point.tip, false)?;
-        self.attach(&point.tip, self.original)
+        // Moving detached HEAD through Git records the return in its reflog.
+        // Verify the original branch in the same transaction. Reattaching
+        // then changes only the spelling of HEAD, never its commit.
+        if point.tip != self.original {
+            let edits = format!(
+                "verify {} {}\nupdate HEAD {} {}\n",
+                self.reference(),
+                self.original,
+                self.original,
+                point.tip
+            );
+            if !control::transaction(root, &edits)? {
+                return Err(Changed);
+            }
+        }
+        self.attach(self.original)
     }
 
-    fn attach(&self, tip: &str, target: &str) -> Result<(), Error> {
+    fn attach(&self, target: &str) -> Result<(), Error> {
         let name = self.reference();
         let edit = if target == self.original {
             format!("verify {name} {target}")
@@ -341,7 +356,7 @@ impl Replay<'_> {
         // between publications leaves a detached tip for manual inspection.
         let private = open_dir(&self.checkout.layout().private).map_err(|_| Changed)?;
         let mut lock = index::FileLock::head(&private).map_err(|_| Busy)?;
-        if control::object(&private, "HEAD", tip.len())? != tip {
+        if control::object(&private, "HEAD", target.len())? != target {
             return Err(Changed);
         }
         let stamp = lock

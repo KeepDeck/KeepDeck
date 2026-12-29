@@ -87,6 +87,8 @@ fn abort_restores_only_the_recorded_conflict_and_rejects_an_external_todo() {
     replay.restore(&stop, stop.proof).unwrap();
     assert_eq!(fs::read_to_string(root.join("one")).unwrap(), "C");
     assert_eq!(git(root, &["symbolic-ref", "HEAD"], b""), "refs/heads/main");
+    assert_eq!(git(root, &["rev-parse", "HEAD@{0}"], b""), c);
+    assert_eq!(git(root, &["rev-parse", "HEAD@{1}"], b""), base);
 }
 
 #[test]
