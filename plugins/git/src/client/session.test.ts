@@ -269,6 +269,30 @@ it.each(["before", "after", "diverged", "unknown", "applied", "failed"] as const
   },
 );
 
+it("rediscovers a lost push dismissal behind a newer index receipt without retrying", async () => {
+  const git = fixture();
+  const earlierRecovery = { kind: "push", id: "push", at: 1, operation: "publishTag", status: "unknown" } as const;
+  const recovery = { kind: "receipt", id: "stage", at: 2, action: "stage", lines: false, count: 1, status: "unknown" } as const;
+  const pendingPushes = [{ id: "push", remote: "origin", at: 1, reference: "refs/tags/v1", before: null, after: "a".repeat(40) }];
+  git.discover.mockResolvedValueOnce(ok({ ...scope("old"), recovery, earlierRecovery, pendingPushes }))
+    .mockResolvedValueOnce(ok({ ...scope("new"), recovery, pendingPushes: [] }));
+  git.acknowledgePush.mockRejectedValueOnce(new Error("reply lost"));
+  const session = createSession(git, panel);
+  await until(session, s => s.snapshot?.scope === "old");
+  expect(session.getSnapshot().recent).toMatchObject([{ receiptId: "stage" }, { receiptId: "push" }]);
+  const current = session.getSnapshot().snapshot;
+  if (!current) throw new Error("Missing snapshot");
+  expect(await session.dismissPush(current, "push", new MouseEvent("click"))).toBe(false);
+  session.refresh();
+  expect(git.discover).toHaveBeenCalledTimes(2);
+  await until(session, s => s.snapshot?.scope === "new");
+  expect(session.getSnapshot().scope?.pendingPushes).toEqual([]);
+  expect(session.getSnapshot().recent).toMatchObject([{ receiptId: "stage" }]);
+  expect(git.acknowledgePush).toHaveBeenCalledOnce();
+  expect(git.startPlan).not.toHaveBeenCalled();
+  session.dispose();
+});
+
 it("rechecks an index lock on refresh without replaying the interrupted write", async () => {
   const git = fixture();
   const earlierRecovery = { kind: "commit", id: "request", at: 1, oid: "c".repeat(40),

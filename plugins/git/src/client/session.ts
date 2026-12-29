@@ -47,6 +47,7 @@ interface Selection {
   setup?: AbortController;
   write?: AbortController;
   retryChange: boolean;
+  recheckPush?: boolean;
   reading: boolean;
   checking?: boolean;
   publication?: { scope: string; token: string; cancelling: boolean };
@@ -534,7 +535,13 @@ export function createSession(git: GitOperations, initial: VisibleView) {
       if (!selection || selection.write || snapshot !== state.snapshot ||
           !state.scope?.pendingPushes?.some(row => row.id === id)) return false;
       const result = await git.acknowledgePush(snapshot.scope, id, click).catch(unavailable);
-      if (!result.ok || selection !== active || selection.write) return false;
+      if (selection !== active) return false;
+      if (!result.ok || selection.write) {
+        // Only discovery reports pending pushes. A later receipt can hide
+        // this push from the most recent activity after a lost reply.
+        selection.recheckPush = true;
+        return false;
+      }
       start(state.facts, state.teamId);
       return true;
     },
@@ -609,7 +616,7 @@ export function createSession(git: GitOperations, initial: VisibleView) {
       if (disposed || state.facts.place === "hidden" || active?.write) return;
       const last = state.recent?.[0];
       if (active?.setup) return;
-      if (!active || state.setup || state.watchLost || state.scope?.indexLocked || state.scope?.recovery?.kind === "unavailable" ||
+      if (!active || active.recheckPush || state.setup || state.watchLost || state.scope?.indexLocked || state.scope?.recovery?.kind === "unavailable" ||
           ((last?.action === "commit" || last?.action === "operation") && last.outcome === "unknown" && !state.committing)) start(state.facts, state.teamId);
       else if (state.scope) {
         active.retryChange = true;
