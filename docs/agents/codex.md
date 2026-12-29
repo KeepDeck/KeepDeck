@@ -21,9 +21,9 @@ while the [TUI keeps the goal working](https://github.com/openai/codex/blob/rust
 |---|---|
 | `working` | Start work once or resume a blocked chat. Keep `Stop` available for mail throughout the goal. |
 | `blocked` | Show a question for `kind=question` and an approval wait for permission or authentication. |
-| `done` / `error` | End the work successfully or report failure. The terminal supplies no error details. |
-| `idle` | Mark a fresh prompt ready. A direct return from work to idle indicates interruption. Acknowledging a previous result preserves it. |
-| `clear` | Release the terminal's claim on the ending. An editor handoff or suspension can cause this. |
+| `done` / `error` | Report completion or failure unless the main chat is still running behind a side chat. The terminal supplies no error details. |
+| `idle` | Mark a fresh prompt ready. An empty side chat can appear idle during a turn. In a bare terminal a direct return to idle indicates interruption. Acknowledging a previous result preserves it. |
+| `clear` | An editor handoff or suspension releases the terminal. The next `working` resolves a closed terminal prompt and preserves open Plan and asynchronous questions. |
 
 The terminal can report `working` before the first `SessionStart` after
 `/new`. The host reapplies the active root after the conversation changes.
@@ -31,13 +31,14 @@ The status also works in a bare PTY without KeepDeck hook scripts.
 
 Without an active terminal record, `UserPromptSubmit` or a main-thread
 `PreModelRequest` for `sampling` opens work. Retries, tool follow-ups and
-compaction requests do not start a second clock. `Stop` ends the turn unless
-the delivered reply continues it. Hooks alone can report completion between
+compaction requests do not start a second clock. When neither the terminal
+nor the server reports work, `Stop` ends the turn unless the delivered
+reply continues it. Hooks alone can report completion between
 automatic turns because `Stop` carries no goal verdict.
 
 ## Approvals and `/side`
 
-The root OSC 7501 record is the only source of approval waits. Codex
+The root OSC 7501 record controls the visible approval prompt. Codex
 [runs `PermissionRequest`](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/core/src/tools/approvals.rs#L624-L651)
 before it [chooses who decides](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/core/src/tools/approvals.rs#L711-L729).
 The automatic reviewer can approve or deny the action while the terminal
@@ -45,21 +46,42 @@ stays `working`. A prompt for the user gives `blocked`, and the terminal
 reports `working` again when the last prompt closes. A parallel tool's
 `PostToolUse` leaves that prompt open.
 
-The record follows the focused chat. While `/side` has focus, a request in
-the main chat can appear in the Codex interface without a `blocked` record.
-On return, the first report can be `blocked` immediately after the side
-chat's `done` or `idle`. The plugin opens the turn and reports the wait
-together so the tracker can distinguish it from a late hook for a finished
-turn. KeepDeck shows the request when the main chat regains focus.
+The record follows the focused chat. An empty `/side` reports `idle` even
+if the main turn is running. Returning can go straight from `done` or
+`idle` to `blocked`. The plugin opens the turn and reports the wait together
+so the tracker can distinguish it from a late hook for a finished turn.
+
+On the [shared server](shared-services.md#conversation-status) the
+[control connection](../../plugins/codex/native/subscription.rs) also reads
+`thread/status/changed` for the bound conversation. This has two effects.
+
+- **Activity.** While the main turn runs, an empty or finished side chat
+  cannot interrupt it or drop an open question. The main chat's hooks and
+  rollout help distinguish success, interruption and failure. With
+  `/side <prompt>` there may be no intervening `idle`. If the side chat
+  answers and the server then reports `systemError`, the plugin waits for
+  the main chat's own result. Codex also sends this signal for recoverable
+  errors. Until the server reports activity again, a later side chat result
+  can look like the end of the main turn. The plugin also tracks `thread/goal/updated` and `thread/goal/cleared` because the
+  server can report `idle` between turns of a goal.
+- **Notifications.** `waitingOnApproval` announces a request even while
+  `/side` has focus. It leaves the visible chat's activity alone. Returning
+  to the prompt produces one notification across both sources. A form can
+  be a question in the terminal and an approval on the server. OSC supplies
+  no thread or request ID, so simultaneous prompts in different chats can
+  share one notification. An asynchronous question reported by a hook
+  remains independent.
 
 Checked on [Codex 0.180.0](https://github.com/openai/codex/releases/tag/rust-v0.180.0)
-in isolated PTYs with a local Responses fixture, both directly and through
-`--remote` on a private app-server socket. A second connection saw
-`thread/status/changed` with `waitingOnApproval` for the hidden main chat.
-KeepDeck does not use this server-wide feed for pane status.
+in isolated PTYs with a local Responses fixture. The server reported the
+hidden approval and cleared it after the answer. Automatic approval and
+denial both left the flag unset. An accepted asynchronous question stayed
+open over `working → idle → working` when switching to an empty side chat
+and back. The [integration tests](../../integration/codexServiceStatus.test.ts)
+replay the server and terminal reports through the notification producer.
 
-Without OSC 7501 the prompt is still visible inside Codex, but KeepDeck
-cannot announce the approval. Codex [skips these reports](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/tui/src/terminal_capabilities.rs#L590-L601)
+Without a managed connection, KeepDeck can announce the approval only
+when the terminal reports it. Codex [skips these reports](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/tui/src/terminal_capabilities.rs#L590-L601)
 when stdout is not a terminal or the terminal reports VTE older than 0.54.
 The latter was reproduced with `VTE_VERSION=5204`.
 
@@ -69,8 +91,8 @@ The latter was reproduced with `VTE_VERSION=5204`.
 goes on. The terminal keeps reporting `working`, and `blocked` with
 `kind=question` only once nothing runs. The pane needs its user all the same,
 so the plugin reads the question from the hooks
-([asyncQuestions.ts](../../plugins/codex/src/asyncQuestions.ts)). Read from
-the 0.179.0 source, not yet verified live.
+([asyncQuestions.ts](../../plugins/codex/src/asyncQuestions.ts)). The table below follows
+the 0.179.0 hook implementation.
 
 | What happens | How it shows |
 |---|---|
@@ -230,7 +252,7 @@ Notes:
   attempt can be retried.
 - **A manual compaction** after a failed turn runs no prompt or stop hook.
   `PostCompact` is the only edge that reports it. Verified live.
-- **Background work.** The status follows the displayed chat. A shell
+- **Background work.** A shell
   command can outlive `done`. The main agent can also finish while a subagent keeps working, and the
   subagent survives the main agent's Esc, but the pane shows "done". Hooks
   cannot bracket a subagent's work: a repeated message to it fires no new

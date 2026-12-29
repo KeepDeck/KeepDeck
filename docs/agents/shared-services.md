@@ -48,6 +48,25 @@ flowchart TB
 4. [Codex account requests](../../plugins/codex/src/usage.ts) use the [same server recipe as pane clients](../../plugins/codex/src/service.ts). The capability gate checks the declared method. The native [RPC adapter](../../src-tauri/src/rpc_child.rs) acquires a lease even for a cold read and initializes a private WebSocket. Closing the last pane leaves an outstanding request alive. A response, cancellation, timeout or plugin stop [releases the request's lease](../../src-tauri/src/rpc_child/managed_tests.rs). Other plugins can still declare independent stdio RPC servers.
 5. [OpenCode forks](../../plugins/opencode-common/src/fork.ts) run export, collision check and import through the plugin's server. The [launch lifecycle](../../src/app/lifecycle/paneRunState.ts) holds a preparation lease from the first helper through binding or rollback. The five-second handoff applies only to older helper chains without a registered preparation. A lost import reply triggers one read-back when the writer has stopped. The plugin never repeats the import. On rollback it rechecks the copy and the unbound state before requesting deletion. An uncertain result leaves the copy in place. Verification and deletion are separate operations.
 
+## Conversation status
+
+A built-in native adapter can publish an internal `service.status` snapshot
+on the existing agent status channel. The [service client](../../src-tauri/src/service_client/mod.rs)
+supplies the pane and live terminal. The adapter supplies the verified
+server PID, agent ID and conversation ID (`session`). An early snapshot
+waits for PTY registration. The [page](../../src/app/agentStatusChannel.ts)
+checks the reporter, terminal and accepted binding again. After `/new` the
+first snapshot may precede the binding. Only the latest snapshot for that
+pane can be delivered once the conversation matches.
+
+The adapter sends `active` as a boolean, or `null` to release its claim
+on disconnect or replacement. The optional `attention` value
+`"permission"` requests a notification on the active conversation.
+Other fields belong to the plugin. For example, [Codex](codex.md#approvals-and-side)
+includes `goalActive` so its decoder can recognise work between turns.
+Snapshots cannot bind a session, answer an approval, deliver mail or
+authorise tool calls. The public plugin API is unchanged.
+
 ## Adding a built-in agent
 
 The [sample plugin](../../integration/sharedPlugin.host.test.ts) targets the oldest supported API revision. Its [test CLI](../../src/testing/host/serviceAgent.mjs) accepts a loopback endpoint and can make calls from the terminal. This path needs no agent-specific core code.
