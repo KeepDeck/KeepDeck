@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import type { GitAdvertisement, GitBranchPlan, GitContact, GitOperations, GitReference, GitRemote, GitResult, GitSnapshot, GitWorktree, VisibleView, WorkspaceSnapshot } from "@keepdeck/plugin-api";
+import type { GitPendingPush, GitAdvertisement, GitBranchPlan, GitContact, GitOperations, GitReference, GitRemote, GitResult, GitSnapshot, GitWorktree, VisibleView, WorkspaceSnapshot } from "@keepdeck/plugin-api";
 import { present } from "@keepdeck/plugin-api/testing";
 import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtualGeometry.test-support";
 import { act } from "react";
@@ -236,7 +236,8 @@ it("moves focus beyond the rendered window and finds refs inside a folded group"
   expect(document.activeElement).toBe(input);
 });
 
-async function client(refs: GitReference[] = [], configured: GitRemote[] = [], registered: GitWorktree[] = []) {
+async function client(refs: GitReference[] = [], configured: GitRemote[] = [], registered: GitWorktree[] = [],
+  pendingPushes?: GitPendingPush[]) {
   const panel: VisibleView = { place: "panel", interactive: true, selectedPaneId: null,
     workspace: { ...workspace, teams: [{ ...workspace.teams[0], branch: "feature" }, { id: "two", name: "Pending", branch: "other" }] } };
   const state = snapshot(refs);
@@ -245,7 +246,7 @@ async function client(refs: GitReference[] = [], configured: GitRemote[] = [], r
   }));
   const startPlan = vi.fn<GitOperations["startPlan"]>().mockResolvedValue({ ok: true, value: "completed" });
   const discover = vi.fn<GitOperations["discover"]>().mockResolvedValue({
-    ok: true, value: { scope: state.scope, head: state.head, linked: false, extent: "checkout" },
+    ok: true, value: { scope: state.scope, head: state.head, linked: false, extent: "checkout", pendingPushes },
   });
   const remotes = vi.fn<GitOperations["remotes"]>().mockResolvedValue({ ok: true, value: configured });
   const planRemote = vi.fn<GitOperations["planRemote"]>().mockImplementation(async (scope, version, action) => {
@@ -290,7 +291,7 @@ async function client(refs: GitReference[] = [], configured: GitRemote[] = [], r
   const reflog = vi.fn<GitOperations["reflog"]>();
   const git: GitOperations = {
     tag: vi.fn(), planTag: vi.fn(), reflog, worktrees, openWorktree, pickWorktreeParent, planWorktree,
-    remotes, planRemote, planContact, inspectContact, cancelContact,
+    remotes, planRemote, planContact, inspectContact, cancelContact, acknowledgePush: vi.fn(),
     planBranch, startPlan, discover, snapshot: vi.fn<GitOperations["snapshot"]>().mockResolvedValue({ ok: true, value: state }),
     graph: async () => ({ ok: true, value: { scope: state.scope, version: "v", rows: [], next: null } }),
     waitForChange: () => new Promise(() => {}), close: vi.fn(), planIntegration: vi.fn(), commit: vi.fn(),
@@ -635,6 +636,38 @@ function contactButton(label: string) {
 function fetchButton(label: string) {
   return present([...host.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent === label), label);
 }
+
+it("checks a missing push reply without ever retrying the mutation", async () => {
+  const reminder = { id: "uncertain", remote: "origin", at: 100, reference: "refs/tags/release", before: "a".repeat(40), after: null };
+  const { planContact, inspectContact, startPlan, git } = await client([], [origin], [], [reminder]);
+  expect(planContact).not.toHaveBeenCalled();
+  await act(async () => fetchButton("Check push (1)").click());
+  expect(planContact).toHaveBeenCalledWith("scope", "status", "origin", "push", "sshAgent",
+    { reconcilePush: { id: reminder.id } });
+  expect(inspectContact).not.toHaveBeenCalled();
+  inspectContact.mockResolvedValueOnce({ ok: true, value: {
+    scope: "scope", version: "status", id: reminder.id, observation: "unadvertised", observed: null,
+  } });
+  await act(async () => contactButton("Check remote").click());
+  expect(host.textContent).toContain("hidden or missing");
+  expect(git.acknowledgePush).not.toHaveBeenCalled();
+  expect(startPlan).not.toHaveBeenCalled();
+});
+
+it("keeps local dismissal available after the push destination is gone", async () => {
+  const reminder = { id: "old", remote: null, at: 100, reference: "refs/heads/topic", before: "a".repeat(40), after: null };
+  const { planContact, git, discover } = await client([], [], [], [reminder]);
+  await act(async () => fetchButton("Check push (1)").click());
+  vi.mocked(git.acknowledgePush).mockResolvedValueOnce({ ok: false, error: "indexJournal" })
+    .mockResolvedValueOnce({ ok: true, value: undefined });
+  await act(async () => fetchButton("Dismiss reminder").click());
+  expect(host.textContent).toContain("Couldn’t confirm dismissal");
+  discover.mockResolvedValueOnce({ ok: true, value: { scope: "scope", head: snapshot([]).head, linked: false, extent: "checkout" } });
+  await act(async () => fetchButton("Dismiss reminder").click());
+  expect(git.acknowledgePush).toHaveBeenCalledWith("scope", reminder.id, expect.any(MouseEvent));
+  expect(host.textContent).not.toContain("Check push (1)");
+  expect(planContact).not.toHaveBeenCalled();
+});
 
 it.each(["publishTag", "deleteTag"] as const)("reviews %s against the push URL and exact annotated tag", async kind => {
   const oid = "d".repeat(40);

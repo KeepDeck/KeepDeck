@@ -487,6 +487,7 @@ fn compose<R: tauri::Runtime>(
             git_operations::git_operations_plan_contact,
             git_operations::git_operations_inspect_contact,
             git_operations::git_operations_cancel_contact,
+            git_operations::git_operations_acknowledge_push,
             git_operations::git_operations_plan_commit,
             git_operations::git_operations_publish_commit,
             git_operations::git_operations_cancel_commit,

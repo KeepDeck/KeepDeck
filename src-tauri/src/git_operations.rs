@@ -206,6 +206,18 @@ pub fn git_operations_cancel_contact<R: Runtime>(
 }
 
 #[tauri::command]
+pub async fn git_operations_acknowledge_push<R: Runtime>(
+    webview: Webview<R>,
+    git: tauri::State<'_, GitOperations>,
+    owner: String,
+    scope: String,
+    id: String,
+) -> Result<(), GitFailure> {
+    main_page(&webview)?;
+    git.acknowledge_push(owner, scope, id).await
+}
+
+#[tauri::command]
 pub async fn git_operations_plan_commit<R: Runtime>(
     webview: Webview<R>,
     git: tauri::State<'_, GitOperations>,

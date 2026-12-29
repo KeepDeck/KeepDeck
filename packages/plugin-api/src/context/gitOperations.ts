@@ -18,6 +18,7 @@ export interface GitScope {
   head: GitHead;
   /** Last local edit observed when opening a full checkout. Never replay it. */
   recovery?: GitIndexRecovery;
+  pendingPushes?: GitPendingPush[];
 }
 
 /** Only applied and failed are confirmed. Other values describe the checkout at open. */
@@ -454,8 +455,26 @@ export interface GitAmend {
 export type GitDirection = "fetch" | "push";
 export type GitAccess = "anonymous" | "systemCredentials" | "sshAgent";
 
+export interface GitPendingPush {
+  id: string;
+  at: number;
+  reference: string;
+  before: string | null;
+  after: string | null;
+  remote: string | null;
+}
+
+export interface GitPushCheck {
+  scope: string;
+  version: string;
+  id: string;
+  observation: "before" | "after" | "diverged" | "unadvertised";
+  observed: string | null;
+}
+
 export type GitContactPurpose = "check" | "fetch" | "prune"
   | { publishTag: { name: string; oid: string } }
+  | { reconcilePush: { id: string } }
   | { deleteBranch: { reference: string; oid: string } }
   | { deleteTag: { name: string; oid: string } };
 
@@ -549,7 +568,9 @@ export interface GitOperations {
   planContact(scope: string, version: string, name: string, direction: GitDirection, access: GitAccess, purpose: GitContactPurpose):
     Promise<GitResult<GitContact>>;
   /** Contact once. A download stays isolated until startPlan confirms its separate token. */
-  inspectContact(scope: string, token: string, click: MouseEvent): Promise<GitResult<GitAdvertisement | GitFetchPlan | GitPushPlan>>;
+  inspectContact(scope: string, token: string, click: MouseEvent): Promise<GitResult<GitAdvertisement | GitFetchPlan | GitPushPlan | GitPushCheck>>;
+  /** Dismiss one unresolved local reminder without contacting the remote. */
+  acknowledgePush(scope: string, id: string, click: MouseEvent): Promise<GitResult<void>>;
   cancelContact(scope: string, token: string): Promise<void>;
   /** Prepare an amend or SSH-signed commit. The agent is contacted only on confirmation. */
   planCommit(scope: string, version: string, message: string, amend: boolean, publicKey: string | null):

@@ -7,6 +7,7 @@ import { Navigation } from "./Navigation";
 import type { NavigationItem } from "./navigationModel";
 import { actionsFor, type BranchTarget, type GitItem, type OpenMenu, type RemoteSelection, type PushTarget, type TagTarget, type TrackingTarget, type WorktreeTarget } from "./objectMenu";
 import { WorktreeForm } from "./WorktreeForm";
+import { PushRecovery } from "./PushRecovery";
 import { FetchForm } from "./FetchForm";
 import { ContactForm } from "./ContactForm";
 import { TagForm } from "./TagForm";
@@ -82,7 +83,7 @@ function commitNotice(requirements: GitCommitRequirements | "checking" | "unavai
 }
 
 type Clipboard = Pick<PluginClipboard, "writeText">;
-type FormTarget = { type: "fetch" } | { type: "branch"; action: BranchTarget } | { type: "remote"; action: RemoteSelection }
+type FormTarget = { type: "recovery" } | { type: "fetch" } | { type: "branch"; action: BranchTarget } | { type: "remote"; action: RemoteSelection }
   | { type: "push"; action: PushTarget }
   | { type: "tag"; action: TagTarget }
   | { type: "tracking"; action: TrackingTarget }
@@ -260,6 +261,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
     && scope.recovery?.kind !== "unavailable" && !preview.hasDrafts();
   const canBrowse = interactive && !!snapshot && !!repo && scope?.extent === "checkout";
   function canShow(target: FormTarget) {
+    if (target.type === "recovery") return canBrowse && !!scope?.pendingPushes?.length;
     if (target.type === "remote" && target.action.kind === "contact") return canBrowse;
     return target.type === "worktree" && target.action.kind === "open" ? canBrowse : canPlan;
   }
@@ -355,6 +357,11 @@ function Panel({ session, graph, git, preview, clipboard }: {
           onClick={session.cancelCommit}>{state.cancellation === "requested" ? "Cancelling…" : "Cancel commit"}</Button> :
         reviewing ? <><strong>Commit preview</strong>{commitButton}</> :
         <div className="kdg-toolbar-actions">
+          {canBrowse && !!scope?.pendingPushes?.length &&
+            <Button size="sm" variant="ghost" disabled={actions.busy} expanded={form?.target.type === "recovery"}
+              onClick={() => form?.target.type === "recovery" ? closeForm() : openForm({ type: "recovery" })}>
+              Check push ({scope.pendingPushes.length})
+            </Button>}
           {canPlan && <Button size="sm" variant="ghost" disabled={actions.busy}
             expanded={form?.target.type === "fetch"}
             onClick={() => form?.target.type === "fetch" ? closeForm() : openForm({ type: "fetch" })}>Fetch</Button>}
@@ -410,7 +417,10 @@ function Panel({ session, graph, git, preview, clipboard }: {
           } : undefined}
           onTarget={teamId => activate({ teamId })} onReference={activate} onMenu={openMenu} />}
         {visible && snapshot && (!form || canShow(form.target)) && <NavigationForm key={activeKey} target={form?.target}>
-          {(target, leaving) => target.type === "fetch"
+          {(target, leaving) => target.type === "recovery"
+            ? scope?.pendingPushes?.length ? <PushRecovery git={git} snapshot={snapshot} session={session}
+                reminders={scope.pendingPushes} busy={actions.busy} leaving={leaving} close={closeForm} /> : null
+            : target.type === "fetch"
             ? <FetchForm session={session} git={git} snapshot={snapshot} busy={actions.busy} leaving={leaving} close={closeForm} />
             : target.type === "worktree"
             ? <WorktreeForm git={git} snapshot={snapshot} target={target.action} busy={actions.busy}

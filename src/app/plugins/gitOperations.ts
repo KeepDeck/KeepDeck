@@ -70,7 +70,7 @@ const maxResolutionBytes = 1_048_576;
 // A real mouse or keyboard activation of a mounted button. The event path
 // disappears after dispatch. Use the DOM method across adopted windows.
 const consumed = new WeakSet<Event>();
-function takeClick(click: MouseEvent, action: GitIndexAction | "commit" | "resolution" | GitConflictAction | { token: string } | { open: string } | { patch: string } | "worktreeParent") {
+function takeClick(click: MouseEvent, action: GitIndexAction | "commit" | "resolution" | GitConflictAction | { token: string } | { open: string } | { patch: string } | { reminder: string } | "worktreeParent") {
   if (!click?.isTrusted || click.type !== "click" || click.defaultPrevented || consumed.has(click)) return false;
   try {
     const path = Event.prototype.composedPath.call(click);
@@ -81,6 +81,8 @@ function takeClick(click: MouseEvent, action: GitIndexAction | "commit" | "resol
       if (button.dataset.gitPlan !== action.token) return false;
     } else if (typeof action === "object" && "open" in action) {
       if (!action.open || button.dataset.gitOpen !== action.open) return false;
+    } else if (typeof action === "object" && "reminder" in action) {
+      if (!action.reminder || button.dataset.gitReminder !== action.reminder) return false;
     } else if (typeof action === "object" && "patch" in action) {
       if (!action.patch || button.dataset.gitExport !== action.patch) return false;
     } else if (typeof action === "object") {
@@ -659,6 +661,20 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
           return result;
         } finally {
           if (selection.plan === plan && !plan.planToken) selection.plan = undefined;
+        }
+      },
+      async acknowledgePush(scope, id, click) {
+        const selection = selected;
+        const key = owner;
+        if (!key || !selection || !current(selection) || selection.scope !== scope || !takeClick(click, { reminder: id })) {
+          return failure("revoked");
+        }
+        try {
+          await ipc.acknowledgePush(key, scope, id);
+          if (!current(selection)) return failure("revoked");
+          return { ok: true, value: undefined };
+        } catch (error) {
+          return failure(error);
         }
       },
       async cancelContact(scope, token) {

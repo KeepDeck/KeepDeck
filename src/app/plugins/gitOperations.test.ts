@@ -120,6 +120,7 @@ function fixture(doors?: Parameters<typeof createGitOperations>[3]) {
     reflog: vi.fn<typeof gitOperations.reflog>(),
     planContact: vi.fn<typeof gitOperations.planContact>(),
     inspectContact: vi.fn<typeof gitOperations.inspectContact>(),
+    acknowledgePush: vi.fn<typeof gitOperations.acknowledgePush>(),
     cancelContact: vi.fn<typeof gitOperations.cancelContact>(),
     planCommit: vi.fn<typeof gitOperations.planCommit>(),
     publishCommit: vi.fn<typeof gitOperations.publishCommit>(),
@@ -145,6 +146,29 @@ function fixture(doors?: Parameters<typeof createGitOperations>[3]) {
 }
 
 describe("Git activation and scope", () => {
+  it("inspects an uncertain push without creating a send grant and dismisses only a matching reminder", async () => {
+    const { ipc, service } = fixture();
+    ipc.snapshot.mockResolvedValue(checkout("first"));
+    await service.discover(workspace);
+    await service.snapshot("first");
+    const id = "unconfirmed";
+    const purpose = { reconcilePush: { id } };
+    ipc.planContact.mockResolvedValue({ scope: "first", token: "check", version: "v", name: "origin",
+      purpose, direction: "push", access: "anonymous", address: "https://example.invalid/repo" });
+    await service.planContact("first", "v", "origin", "push", "anonymous", purpose);
+    const value = { scope: "first", version: "v", id, observation: "unadvertised", observed: null } as const;
+    ipc.inspectContact.mockResolvedValue(value);
+    expect(await activate("gitPlan", "check", e => service.inspectContact("first", "check", e)))
+      .toEqual({ ok: true, value });
+    expect(await activate("gitPlan", "check", e => service.startPlan("first", "check", e))).toEqual(stale);
+    const dismiss = (click: MouseEvent) => service.acknowledgePush("first", id, click);
+    expect(await activate("gitReminder", "other", dismiss)).toEqual(revoked);
+    expect(await activate("gitReminder", id, e => Promise.all([dismiss(e), dismiss(e)])))
+      .toEqual([{ ok: true, value: undefined }, revoked]);
+    expect(ipc.acknowledgePush).toHaveBeenCalledExactlyOnceWith("owner", "first", id);
+    expect(ipc.startPlan).not.toHaveBeenCalled();
+  });
+
   it("only exports a current change list from a matching single-use click", async () => {
     const { ipc, service } = fixture();
     ipc.snapshot.mockResolvedValue(checkout("first"));

@@ -73,6 +73,8 @@ export const gitOperations = {
     invoke<GitContact>("git_operations_plan_contact", { owner, scope, request }),
   inspectContact: (owner: string, scope: string, token: string) =>
     invoke<GitInspection>("git_operations_inspect_contact", { owner, scope, token }),
+  acknowledgePush: (owner: string, scope: string, id: string) =>
+    invoke<void>("git_operations_acknowledge_push", { owner, scope, id }),
   cancelContact: (owner: string, scope: string, token: string) =>
     invoke<void>("git_operations_cancel_contact", { owner, scope, token }),
   planCommit: (owner: string, scope: string, request: GitCommitPlanRequest) =>

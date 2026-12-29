@@ -356,7 +356,9 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     if (state.facts.place === "hidden" || targetOf(state.facts, state.teamId) !== target) return;
     publish({ applying: undefined, recent: activity.forTarget(target, state.scope?.recovery),
       settingsRevision: (state.settingsRevision ?? 0) + 1 });
-    if (active && state.scope) await read(active, state.scope);
+    if (action.kind === "push" && result.ok && result.value === "unknown" && active && !active.write) {
+      start(state.facts, state.teamId);
+    } else if (active && state.scope) await read(active, state.scope);
     return result;
   }
 
@@ -436,6 +438,15 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     setCommitOptions,
     cancelCommit,
     dismissCommit() { if (state.commitReview) publish({ commitReview: undefined }); },
+    async dismissPush(snapshot: GitSnapshot, id: string, click: MouseEvent) {
+      const selection = active;
+      if (!selection || selection.write || snapshot !== state.snapshot ||
+          !state.scope?.pendingPushes?.some(row => row.id === id)) return false;
+      const result = await git.acknowledgePush(snapshot.scope, id, click).catch(unavailable);
+      if (!result.ok || selection !== active || selection.write) return false;
+      start(state.facts, state.teamId);
+      return true;
+    },
     remotes: settings("readingRemotes", scope => git.remotes(scope)),
     worktrees: settings("readingWorktrees", scope => git.worktrees(scope)),
     applyConflict(snapshot: GitSnapshot, action: GitConflictAction, token: string | null, click: MouseEvent) {
