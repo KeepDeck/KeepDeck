@@ -106,7 +106,7 @@ function Commits({ graph, matches }: { graph: GraphModel; matches: boolean }) {
           items={rows}
           itemKey={keyOf}
           rowHeight={34}
-          onReachEnd={more}
+          onReachEnd={!results && walk.preview ? undefined : more}
           initialTop={graph.place(matches)}
           onScrollTop={position => graph.remember(matches, position)}
           render={(row, _index, tabIndex) => {

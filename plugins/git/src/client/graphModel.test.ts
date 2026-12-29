@@ -34,8 +34,28 @@ async function fixture(lost = true) {
   const graph = createGraphModel(git, session);
   await vi.waitFor(() => expect(graph.history.getSnapshot().rows.length).toBe(1));
   expect(session.getSnapshot().watchLost).toBe(lost);
-  return { git, session, graph };
+  return { git, session, graph, snapshot };
 }
+
+it("recomputes lanes when a new walk replaces a preview of the same length", async () => {
+  const { git, graph, session, snapshot } = await fixture(false);
+  const original = graph.history.getSnapshot().rows.at(0);
+  session.update({ place: "hidden" });
+  git.snapshot.mockResolvedValueOnce(ok(snapshot("a")));
+  const fresh = { ...hit, parents: ["left", "right"] };
+  git.graph.mockResolvedValueOnce(ok({ scope: "repo", version: "a", rows: [fresh], next: null }));
+  let preview: GitGraphRow | undefined;
+  graph.history.subscribe(() => {
+    const state = graph.history.getSnapshot();
+    if (state.loading) preview = state.rows.at(0);
+  });
+  session.update(panel);
+  await vi.waitFor(() => expect(graph.history.getSnapshot().rows.at(0)).toBe(fresh));
+  expect(preview).toBe(original);
+  expect(graph.line(fresh)?.parents).toEqual([0, 1]);
+  graph.dispose();
+  session.dispose();
+});
 
 it("clears a revoked walk even after notifications stopped", async () => {
   const { git, graph, session } = await fixture();

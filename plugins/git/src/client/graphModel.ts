@@ -50,16 +50,18 @@ export function createGraphModel(git: GitOperations, session: Session) {
   let labels = new Map<string, string[]>();
   let upstream: string | undefined;
   let processed = 0;
+  let previewing = false;
   let width = 0;
 
   const offHistory = history.subscribe(() => {
-    const { rows } = history.getSnapshot();
-    if (processed > rows.length) {
+    const { rows, preview } = history.getSnapshot();
+    if (processed > rows.length || (previewing && !preview)) {
       lanes = createLanes();
       lines = new WeakMap();
       processed = width = 0;
-      graphPlace = undefined;
+      if (!rows.length) graphPlace = undefined;
     }
+    previewing = !!preview;
     for (; processed < rows.length; processed++) {
       const row = rows.at(processed);
       if (!row) break;

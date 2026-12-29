@@ -82,6 +82,80 @@ it("keeps the walk, cursor and selection through WIP, draft edits and moves betw
   expect(git.graph.mock.calls).toEqual([["root", "g1"], ["root", "g1", "cursor"]]);
 });
 
+it("previews only the first page after a matching snapshot and resumes from the new walk", async () => {
+  const { git, session, history } = fixture();
+  git.graph.mockResolvedValueOnce(page(["first"], "old")).mockResolvedValueOnce(page(["second"], "unused"));
+  await until(history, s => s.more);
+  history.more();
+  await until(history, s => !s.loading);
+  history.select(row("first"));
+  session.update({ place: "hidden" });
+  expect(git.close).toHaveBeenCalledWith("root");
+  expect(loaded(history)).toEqual([]);
+
+  git.discover.mockResolvedValueOnce(ok({ scope: "new", head, linked: false, extent: "checkout" }));
+  let snapshotReady!: (result: GitResult<GitSnapshot>) => void;
+  git.snapshot.mockReturnValueOnce(new Promise(resolve => { snapshotReady = resolve; }));
+  let graphReady!: (result: GitResult<GitGraphPage>) => void;
+  git.graph.mockReturnValueOnce(new Promise(resolve => { graphReady = resolve; }));
+  session.update(panel);
+  await until(session, s => !!s.scope);
+  expect(loaded(history)).toEqual([]);
+  snapshotReady(ok(snapshot("new", "g1", "w2")));
+  await until(history, s => s.loading);
+  expect(loaded(history)).toEqual([row("first")]);
+  expect(history.getSnapshot()).toMatchObject({ more: false, selected: row("first") });
+  history.more();
+  session.setDraft("draft");
+  expect(git.graph.mock.calls).toEqual([["root", "g1"], ["root", "g1", "old"], ["new", "g1"]]);
+
+  const fresh = page(["first"], "fresh", "new");
+  graphReady(fresh);
+  await until(history, s => s.more);
+  expect(history.getSnapshot().selected).toBe(fresh.value.rows[0]);
+  git.graph.mockResolvedValueOnce(page(["different"], null, "new"));
+  history.more();
+  await until(history, s => !s.loading);
+  expect(git.graph).toHaveBeenLastCalledWith("new", "g1", "fresh");
+  expect(loaded(history)).toEqual([row("first"), row("different")]);
+});
+
+it.each(["target", "version", "revoked"] as const)("discards the first page on %s before reopening", async cause => {
+  const { git, session, history } = fixture();
+  await until(history, s => !!s.rows.length);
+  session.update({ place: "hidden" });
+  if (cause === "version") git.snapshot.mockResolvedValueOnce(ok(snapshot("root", "g2")));
+  if (cause === "revoked") git.snapshot.mockResolvedValueOnce({ ok: false, error: "revoked" });
+  session.update(cause === "target" ? { ...panel, workspace: { ...panel.workspace, instance: "two" } } : panel);
+  if (cause === "revoked") {
+    await until(session, s => s.failure === "revoked");
+    expect(loaded(history)).toEqual([]);
+    session.refresh();
+  }
+  await until(history, s => s.loading);
+  expect(loaded(history)).toEqual([]);
+});
+
+it("clears a failed preview and ignores late replies after disposal", async () => {
+  const { git, session, history } = fixture();
+  await until(history, s => !!s.rows.length);
+  history.select(row("first"));
+  session.update({ place: "hidden" });
+  git.graph.mockResolvedValueOnce({ ok: false, error: "unavailable" });
+  session.update(panel);
+  await until(history, s => !!s.failure);
+  expect(history.getSnapshot()).toMatchObject({ selected: null, rows: { length: 0 } });
+  session.update({ place: "hidden" });
+  session.update(panel);
+  await until(history, s => s.loading);
+  expect(loaded(history)).toEqual([]);
+  history.dispose();
+  git.snapshot.mockResolvedValueOnce(ok(snapshot("root", "g2")));
+  session.refresh();
+  await until(session, s => s.snapshot?.repository?.graphVersion === "g2");
+  expect(loaded(history)).toEqual([]);
+});
+
 it("drops a late page on team switch and restores the original selection only on its own page", async () => {
   const { git, session, history } = fixture();
   let resolve!: (value: GitResult<GitGraphPage>) => void;
