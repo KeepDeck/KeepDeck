@@ -389,6 +389,7 @@ pub fn preview(checkout: &Checkout, action: &Action) -> Result<Plan, Error> {
             plan.branch = row.branch.clone();
             if matches!(action, Action::Remove { .. }) {
                 remove::check_head(checkout, &plan)?;
+                remove::check_nested(&row.path)?;
             }
             plan.path = row.path.clone();
             plan.source = Some(source);

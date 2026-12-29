@@ -167,6 +167,40 @@ fn detached_removal_requires_a_surviving_ref_even_at_dispatch() {
 }
 
 #[test]
+fn removal_checks_for_nested_git_directories_and_files_hidden_from_status() {
+    let repo = tempfile::tempdir().unwrap();
+    let (c, _) = init(repo.path());
+    let parent = tempfile::tempdir().unwrap();
+    let path = parent.path().canonicalize().unwrap().join("topic");
+    git(
+        c.selected(),
+        &["worktree", "add", "-qb", "topic", path.to_str().unwrap()],
+        b"",
+    );
+    let inner = path.join("tracked/inner");
+    fs::create_dir_all(&inner).unwrap();
+    fs::write(inner.join("file"), b"identical").unwrap();
+    git(&path, &["add", "tracked"], b"");
+    git(&path, &["commit", "-qm", "outer"], b"");
+    let removal = Action::Remove { id: id(&c, &path) };
+    let plan = preview(&c, &removal).unwrap();
+
+    git(&inner, &["init", "-qb", "private"], b"");
+    git(&inner, &["add", "file"], b"");
+    git(&inner, &["commit", "-qm", "private history"], b"");
+    let head = git(&inner, &["rev-parse", "HEAD"], b"");
+    assert_eq!(git(&path, &["status", "--porcelain"], b""), "");
+    assert_eq!(run(&c, &plan), Err(Error::Dirty));
+    assert_eq!(git(&inner, &["rev-parse", "HEAD"], b""), head);
+
+    let admin = parent.path().join("private.git");
+    fs::rename(inner.join(".git"), &admin).unwrap();
+    fs::write(inner.join(".git"), format!("gitdir: {}\n", admin.display())).unwrap();
+    assert_eq!(preview(&c, &removal), Err(Error::Dirty));
+    assert_eq!(git(&inner, &["rev-parse", "HEAD"], b""), head);
+}
+
+#[test]
 fn pinned_parent_and_registration_cannot_be_substituted() {
     let repo = tempfile::tempdir().unwrap();
     let (c, commit) = init(repo.path());
