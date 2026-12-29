@@ -1,6 +1,7 @@
 //! Local changes to a remote. The caller holds the shared repository and
 //! checkout permits. Nothing here contacts a remote or acquires an object.
 mod config;
+pub mod connection;
 mod publish;
 
 use super::control::{self, Outcome};

@@ -24,6 +24,56 @@ fn init(root: &Path) -> Checkout {
     Checkout::open(root).unwrap()
 }
 
+#[test]
+fn approved_address_depends_on_direction_and_cannot_follow_a_rewrite() {
+    use keepdeck_git::operation::remote::connection::{
+        Access, Contact, Direction, Error as ContactError,
+    };
+    use std::sync::atomic::AtomicBool;
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let checkout = init(dir);
+    git(dir, &["remote", "add", "origin", FETCH], b"");
+    let inspect =
+        |direction| Contact::plan(&checkout, "origin", direction, Access::Anonymous).unwrap();
+    let fetch = inspect(Direction::Fetch);
+    assert_eq!(fetch.address(), FETCH);
+    assert_ne!(fetch.evidence(), inspect(Direction::Push).evidence());
+    git(
+        dir,
+        &[
+            "remote",
+            "set-url",
+            "--push",
+            "origin",
+            "https://example.invalid/fork.git",
+        ],
+        b"",
+    );
+    let push = inspect(Direction::Push);
+    assert_eq!(push.address(), "https://example.invalid/fork.git");
+    assert_eq!(fetch.evidence(), inspect(Direction::Fetch).evidence());
+    git(dir, &["remote", "set-url", "--push", "origin", FETCH], b"");
+    // All refusals happen before a connection is opened.
+    assert_eq!(
+        push.inspect(&checkout, &AtomicBool::new(false)),
+        Err(ContactError::Changed)
+    );
+    git(
+        dir,
+        &[
+            "config",
+            "url.https://elsewhere.invalid/.insteadOf",
+            "https://example.invalid/",
+        ],
+        b"",
+    );
+    assert_eq!(
+        fetch.inspect(&checkout, &AtomicBool::new(false)),
+        Err(ContactError::Unsupported)
+    );
+}
+
 fn version(checkout: &Checkout) -> String {
     snapshot::read_for_index(checkout).unwrap().version
 }

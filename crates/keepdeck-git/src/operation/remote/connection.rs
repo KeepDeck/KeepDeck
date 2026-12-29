@@ -1,0 +1,369 @@
+//! A contact is a local preview. Only inspect() may contact the named
+//! endpoint and it never runs Git in the user's repository.
+use super::{config, root, Settings};
+use crate::{
+    checkout::Checkout,
+    operation,
+    trusted::{self, Agent, Scratch},
+};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::BTreeMap,
+    path::Path,
+    process::{Command, Stdio},
+    sync::atomic::{AtomicBool, Ordering},
+};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Direction {
+    Fetch,
+    Push,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Access {
+    Anonymous,
+    SystemCredentials,
+    SshAgent,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Error {
+    Changed,
+    Unsupported,
+    Credentials,
+    Cancelled,
+    Limit,
+    Timeout,
+    Unavailable,
+    Failed,
+}
+
+impl From<trusted::Error> for Error {
+    fn from(value: trusted::Error) -> Self {
+        match value {
+            trusted::Error::Cancelled => Self::Cancelled,
+            trusted::Error::Timeout => Self::Timeout,
+            trusted::Error::TooLarge => Self::Limit,
+            trusted::Error::Unavailable => Self::Unavailable,
+            trusted::Error::Failed => Self::Failed,
+        }
+    }
+}
+
+impl From<super::Error> for Error {
+    fn from(value: super::Error) -> Self {
+        match value {
+            super::Error::Changed => Self::Changed,
+            super::Error::Busy | super::Error::Unavailable => Self::Unavailable,
+            _ => Self::Unsupported,
+        }
+    }
+}
+
+// Neither the URL nor the agent path is Debug or serializable.
+#[derive(Eq, PartialEq)]
+pub struct Contact {
+    name: String,
+    address: String,
+    direction: Direction,
+    access: Access,
+    agent: Option<Agent>,
+    width: usize,
+}
+
+#[cfg(target_os = "macos")]
+const HELPER: &str = "/usr/bin/git credential-osxkeychain";
+#[cfg(not(target_os = "macos"))]
+const HELPER: &str = "/usr/lib/git-core/git-credential-libsecret";
+
+impl Contact {
+    /// Resolve includes and rewrites without asking a helper for credentials.
+    /// The agent socket can only be drawn from the host's own environment.
+    pub fn plan(
+        checkout: &Checkout,
+        name: &str,
+        direction: Direction,
+        access: Access,
+    ) -> Result<Self, Error> {
+        root(checkout)?;
+        let mut settings = Settings::read(checkout)?;
+        if direction == Direction::Fetch && !settings.fetched.contains(name) {
+            return Err(Error::Unsupported);
+        }
+        let info = settings.remotes.remove(name).ok_or(Error::Changed)?;
+        config::effective(checkout.selected(), &info)?;
+        let address = match direction {
+            Direction::Fetch => info.url,
+            Direction::Push => info.push.or(info.url),
+        }
+        .ok_or(Error::Unsupported)?;
+        let agent = match (address.starts_with("https://"), access) {
+            (true, Access::Anonymous) => None,
+            (true, Access::SystemCredentials) => {
+                if !cfg!(target_os = "macos") && !Path::new(HELPER).is_file() {
+                    return Err(Error::Credentials);
+                }
+                None
+            }
+            (false, Access::SshAgent) => {
+                let socket = std::env::var_os("SSH_AUTH_SOCK").ok_or(Error::Credentials)?;
+                Some(Agent::new(Path::new(&socket)).ok_or(Error::Credentials)?)
+            }
+            _ => return Err(Error::Unsupported),
+        };
+        let (table, width) =
+            operation::storage(checkout.selected()).map_err(|_| Error::Unavailable)?;
+        if table {
+            return Err(Error::Unsupported);
+        }
+        root(checkout)?;
+        Ok(Self {
+            name: info.name,
+            address,
+            direction,
+            access,
+            agent,
+            width,
+        })
+    }
+
+    /// The remote parser accepts only conventional addresses without secrets.
+    pub fn address(&self) -> &str {
+        &self.address
+    }
+
+    pub fn evidence(&self) -> String {
+        let mut hash = Sha256::new();
+        hash.update(match self.direction {
+            Direction::Fetch => b"fetch\0".as_slice(),
+            Direction::Push => b"push\0".as_slice(),
+        });
+        hash.update(self.address.as_bytes());
+        format!("{:x}", hash.finalize())
+    }
+
+    fn verify(&self, checkout: &Checkout) -> Result<(), Error> {
+        if &Self::plan(checkout, &self.name, self.direction, self.access)? != self {
+            return Err(Error::Changed);
+        }
+        Ok(())
+    }
+
+    fn command(&self, scratch: &Scratch) -> Result<Command, Error> {
+        let mut git = scratch.git();
+        // Keep the address out of argv and out of the scratch config on disk.
+        git.env("GIT_CONFIG_COUNT", "1")
+            .env("GIT_CONFIG_KEY_0", "remote.peer.url")
+            .env("GIT_CONFIG_VALUE_0", &self.address)
+            .args(["-c", "credential.helper="]);
+        match self.access {
+            Access::Anonymous | Access::SystemCredentials => {
+                git.env("GIT_ALLOW_PROTOCOL", "https").args([
+                    "-c",
+                    "http.followRedirects=false",
+                    "-c",
+                    "http.sslVerify=true",
+                    "-c",
+                    "credential.useHttpPath=true",
+                    "-c",
+                    "credential.interactive=false",
+                ]);
+                if self.access == Access::SystemCredentials {
+                    // Git also requests store/erase. A failed operation must
+                    // never edit the system keychain. No user-supplied shell text.
+                    git.arg("-c").arg(format!(r#"credential.helper=!f() {{ if test "$1" = get; then {HELPER} get; fi; }}; f"#));
+                }
+            }
+            Access::SshAgent => {
+                let socket = self
+                    .agent
+                    .as_ref()
+                    .and_then(Agent::verified)
+                    .ok_or(Error::Changed)?;
+                git.env("GIT_ALLOW_PROTOCOL","ssh")
+                    .env("SSH_AUTH_SOCK",socket)
+                    .env("SSH_ASKPASS_REQUIRE","never")
+                    .env("GIT_SSH_VARIANT","ssh")
+                    .env("GIT_SSH_COMMAND",concat!(
+                        "/usr/bin/ssh -F /dev/null -oBatchMode=yes -oStrictHostKeyChecking=yes ",
+                        "-oUpdateHostKeys=no -oIdentityFile=none -oPreferredAuthentications=publickey ",
+                        "-oClearAllForwardings=yes -oForwardAgent=no -oConnectTimeout=10"
+                    ));
+            }
+        }
+        Ok(git)
+    }
+
+    /// A complete, capped advertisement. An absent entry is meaningful only on success.
+    pub fn inspect(
+        &self,
+        checkout: &Checkout,
+        cancelled: &AtomicBool,
+    ) -> Result<BTreeMap<String, String>, Error> {
+        if cancelled.load(Ordering::Acquire) {
+            return Err(Error::Cancelled);
+        }
+        self.verify(checkout)?;
+        let scratch = Scratch::new(self.width, cancelled)?;
+        let result = advertise(self.command(&scratch)?, self.width, cancelled)?;
+        self.verify(checkout)?;
+        if cancelled.load(Ordering::Acquire) {
+            return Err(Error::Cancelled);
+        }
+        Ok(result)
+    }
+}
+
+fn advertise(
+    mut git: Command,
+    width: usize,
+    cancelled: &AtomicBool,
+) -> Result<BTreeMap<String, String>, Error> {
+    git.args(["ls-remote", "--refs", "peer", "refs/heads/*", "refs/tags/*"]);
+    let bytes = trusted::run(git, Stdio::null(), 8 * 1024 * 1024, cancelled)?;
+    parse(&bytes, width)
+}
+
+fn parse(bytes: &[u8], width: usize) -> Result<BTreeMap<String, String>, Error> {
+    let mut tips = BTreeMap::new();
+    if bytes.is_empty() {
+        return Ok(tips);
+    }
+    let lines = std::str::from_utf8(bytes)
+        .map_err(|_| Error::Unsupported)?
+        .strip_suffix('\n')
+        .ok_or(Error::Failed)?;
+    for line in lines.split('\n') {
+        if tips.len() >= 65536 {
+            return Err(Error::Limit);
+        }
+        let (oid, reference) = line.split_once('\t').ok_or(Error::Failed)?;
+        let id = operation::oid(oid.as_bytes(), width).ok_or(Error::Unsupported)?;
+        // Git's patterns can also match a suffix under another namespace.
+        if !(reference.starts_with("refs/heads/") || reference.starts_with("refs/tags/")) {
+            continue;
+        }
+        if reference.len() > 4096
+            || reference.chars().any(|c| c.is_control())
+            || tips.insert(reference.to_owned(), id).is_some()
+        {
+            return Err(Error::Failed);
+        }
+    }
+    Ok(tips)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::net::UnixListener;
+
+    fn contact(access: Access, agent: Option<Agent>) -> Contact {
+        Contact {
+            name: "origin".into(),
+            address: "https://example.invalid/team/repo.git".into(),
+            direction: Direction::Fetch,
+            access,
+            agent,
+            width: 40,
+        }
+    }
+
+    #[test]
+    fn only_a_specific_transport_can_reach_the_endpoint() {
+        let scratch = Scratch::new(40, &AtomicBool::new(false)).unwrap();
+        let https = contact(Access::Anonymous, None);
+        let git = https.command(&scratch).unwrap();
+        let env = |git: &Command, key: &str| {
+            git.get_envs()
+                .find(|(k, _)| *k == key)
+                .and_then(|(_, v)| v)
+                .map(|v| v.to_string_lossy().into_owned())
+        };
+        assert_eq!(env(&git, "GIT_ALLOW_PROTOCOL").as_deref(), Some("https"));
+        assert_eq!(
+            env(&git, "GIT_CONFIG_VALUE_0").as_deref(),
+            Some(https.address())
+        );
+        assert!(env(&git, "SSH_AUTH_SOCK").is_none());
+        let args = git.get_args().collect::<Vec<_>>();
+        assert!(args
+            .iter()
+            .all(|arg| !arg.to_string_lossy().contains("example.invalid")));
+        assert!(args.iter().any(|arg| *arg == "http.followRedirects=false"));
+        assert!(args.iter().any(|arg| *arg == "credential.helper="));
+        let agent_dir = tempfile::tempdir_in("/tmp").unwrap();
+        let socket = agent_dir.path().join("socket");
+        let _first = UnixListener::bind(&socket).unwrap();
+        let mut ssh = contact(Access::SshAgent, Agent::new(&socket));
+        ssh.address = "git@example.invalid:repo.git".into();
+        let git = ssh.command(&scratch).unwrap();
+        assert_eq!(env(&git, "GIT_ALLOW_PROTOCOL").as_deref(), Some("ssh"));
+        assert!(env(&git, "GIT_SSH_COMMAND")
+            .unwrap()
+            .contains("StrictHostKeyChecking=yes"));
+        std::fs::remove_file(&socket).unwrap();
+        let _second = UnixListener::bind(&socket).unwrap();
+        assert!(matches!(ssh.command(&scratch), Err(Error::Changed)));
+    }
+
+    #[test]
+    fn local_peer_advertises_exact_names_and_an_empty_result_is_distinct_from_failure() {
+        let cancelled = AtomicBool::new(false);
+        for width in [40, 64] {
+            let client = Scratch::new(width, &cancelled).unwrap();
+            let server = Scratch::new(width, &cancelled).unwrap();
+            let peer = || {
+                let mut git = client.git();
+                git.env("GIT_ALLOW_PROTOCOL", "file")
+                    .env("GIT_CONFIG_COUNT", "1")
+                    .env("GIT_CONFIG_KEY_0", "remote.peer.url")
+                    .env("GIT_CONFIG_VALUE_0", server.root());
+                git
+            };
+            assert!(advertise(peer(), width, &cancelled).unwrap().is_empty());
+            let mut make = server.git();
+            make.args(["mktree"]);
+            let tree = trusted::run(make, Stdio::null(), 65, &cancelled).unwrap();
+            let tree = std::str::from_utf8(&tree).unwrap().trim();
+            let mut make = server.git();
+            make.args([
+                "-c",
+                "user.name=Local",
+                "-c",
+                "user.email=test@example.invalid",
+                "commit-tree",
+                tree,
+                "-m",
+                "base",
+            ]);
+            let id = trusted::run(make, Stdio::null(), 65, &cancelled).unwrap();
+            let id = std::str::from_utf8(&id).unwrap().trim();
+            for name in [
+                "refs/heads/main",
+                "refs/tags/main",
+                "refs/heads/other/refs/heads/main",
+                "refs/archive/refs/heads/main",
+            ] {
+                let mut write = server.git();
+                write.args(["update-ref", name, id]);
+                trusted::run(write, Stdio::null(), 128, &cancelled).unwrap();
+            }
+            let refs = advertise(peer(), width, &cancelled).unwrap();
+            assert_eq!(refs.len(), 3);
+            assert_eq!(refs["refs/heads/main"], id);
+            assert_eq!(refs["refs/tags/main"], id);
+            assert_eq!(
+                advertise(peer(), width, &AtomicBool::new(true)),
+                Err(Error::Cancelled)
+            );
+            assert_eq!(
+                advertise(client.git(), width, &cancelled),
+                Err(Error::Failed)
+            );
+            let record = format!("{id}\trefs/heads/main\n");
+            assert!(parse(record.repeat(2).as_bytes(), width).is_err());
+            assert!(parse(record.trim_end().as_bytes(), width).is_err());
+        }
+    }
+}

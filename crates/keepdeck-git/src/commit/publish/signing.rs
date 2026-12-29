@@ -6,8 +6,7 @@ use crate::{
     trusted::{self, Scratch},
 };
 use std::fs;
-use std::os::unix::fs::{FileTypeExt, MetadataExt};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -15,16 +14,7 @@ use Error::{Changed, Signing, Unsupported};
 
 pub struct SigningKey {
     public: String,
-    socket: PathBuf,
-    identity: (u64, u64),
-}
-
-fn socket_id(path: &Path) -> Result<(u64, u64), Error> {
-    let meta = path.symlink_metadata().map_err(|_| Signing)?;
-    if !meta.file_type().is_socket() {
-        return Err(Signing);
-    }
-    Ok((meta.dev(), meta.ino()))
+    agent: trusted::Agent,
 }
 
 fn public_key(line: &str) -> Result<String, Error> {
@@ -81,23 +71,10 @@ impl SigningKey {
     }
 
     pub fn new(public: &str, agent_socket: &Path) -> Result<Self, Error> {
-        if !agent_socket.is_absolute() {
-            return Err(Signing);
-        }
-        let socket = agent_socket.canonicalize().map_err(|_| Signing)?;
-        let identity = socket_id(&socket)?;
         Ok(Self {
             public: public_key(public)?,
-            socket,
-            identity,
+            agent: trusted::Agent::new(agent_socket).ok_or(Signing)?,
         })
-    }
-
-    fn verify(&self) -> Result<(), Error> {
-        if socket_id(&self.socket)? != self.identity {
-            return Err(Changed);
-        }
-        Ok(())
     }
 }
 
@@ -110,7 +87,7 @@ pub(super) struct Policy {
 
 impl Policy {
     pub(super) fn read(root: &Path, required: bool, key: &SigningKey) -> Result<Self, Error> {
-        key.verify()?;
+        key.agent.verified().ok_or(Changed)?;
         let setting = |name| -> Result<Option<Vec<u8>>, Error> {
             let (git, _) = guard::command(root, &["config", "--includes", "-z", "--get", name]);
             let found = cmd::lookup(git, Vec::new(), 16 * 1024, &AtomicBool::new(false), "")?;
@@ -230,10 +207,9 @@ impl Plan {
             "-c",
             "user.signingKey=./approved.pub",
         ])
-        .env("SSH_AUTH_SOCK", &key.socket)
+        .env("SSH_AUTH_SOCK", key.agent.verified().ok_or(Changed)?)
         .env("SSH_ASKPASS_REQUIRE", "never");
         self.commit_tree(&mut git, true);
-        key.verify()?;
         let oid = index::parse_oid(trusted::run(
             git,
             input(self.message.as_bytes())?,

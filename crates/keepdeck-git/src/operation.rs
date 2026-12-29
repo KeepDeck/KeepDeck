@@ -267,17 +267,21 @@ fn residual_rebase(dir: &File, path: &Path, commit: &str) -> Result<bool, GitErr
         && git(path, &["ls-files", "-u", "-z"]).is_ok_and(|bytes| bytes.is_empty()))
 }
 
-fn inspect(dir: &File, path: &Path) -> Result<Operation, GitError> {
-    use Operation::{Ambiguous, Incomplete};
-
-    let (table, width) = format(&git(
+fn storage(path: &Path) -> Result<(bool, usize), GitError> {
+    format(&git(
         path,
         &[
             "rev-parse",
             "--show-ref-format",
             "--show-object-format=storage",
         ],
-    )?)?;
+    )?)
+}
+
+fn inspect(dir: &File, path: &Path) -> Result<Operation, GitError> {
+    use Operation::{Ambiguous, Incomplete};
+
+    let (table, width) = storage(path)?;
     let heads = heads(dir, path, table)?;
     let merge = marker(dir, "MERGE_HEAD", 64 * 1024)?;
     let rebasing = exists(dir, "rebase-merge", Kind::Dir)?;

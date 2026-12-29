@@ -2,7 +2,8 @@
 //! an external service. No live checkout, user Git config, helpers or
 //! alternates are inherited. Only the specific adapter can opt into access.
 use crate::{cmd, guard, GitError};
-use std::path::Path;
+use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use tempfile::TempDir;
@@ -43,6 +44,35 @@ pub(crate) fn run(
     }
 }
 
+/// Bind consent to this particular SSH agent, not a replaceable symlink.
+#[derive(Eq, PartialEq)]
+pub(crate) struct Agent {
+    path: PathBuf,
+    identity: (u64, u64),
+}
+
+impl Agent {
+    pub(crate) fn new(path: &Path) -> Option<Self> {
+        if !path.is_absolute() {
+            return None;
+        }
+        let path = path.canonicalize().ok()?;
+        let identity = Self::identity(&path)?;
+        Some(Self { path, identity })
+    }
+
+    fn identity(path: &Path) -> Option<(u64, u64)> {
+        let meta = path.symlink_metadata().ok()?;
+        meta.file_type()
+            .is_socket()
+            .then(|| (meta.dev(), meta.ino()))
+    }
+
+    pub(crate) fn verified(&self) -> Option<&Path> {
+        (Self::identity(&self.path) == Some(self.identity)).then_some(&self.path)
+    }
+}
+
 pub(crate) struct Scratch(TempDir);
 
 impl Scratch {
@@ -52,7 +82,12 @@ impl Scratch {
             64 => "--object-format=sha256",
             _ => return Err(Error::Unavailable),
         };
-        let dir = Self(tempfile::tempdir().map_err(|_| Error::Unavailable)?);
+        let dir = Self(
+            tempfile::Builder::new()
+                .permissions(std::fs::Permissions::from_mode(0o700))
+                .tempdir()
+                .map_err(|_| Error::Unavailable)?,
+        );
         let mut init = dir.git();
         init.args(["init", "--bare", "--quiet", "--template=", format, "."]);
         run(init, Stdio::null(), 1024, cancelled)?;
@@ -114,6 +149,7 @@ mod tests {
         for (width, format) in [(40, "sha1"), (64, "sha256")] {
             let scratch = Scratch::new(width, &cancelled).unwrap();
             let root = scratch.root().to_path_buf();
+            assert_eq!(root.metadata().unwrap().permissions().mode() & 0o077, 0);
             assert!(!root.join("objects/info/alternates").exists());
             assert!(!root.join("hooks").exists());
             std::fs::write(root.join(".gitconfig"), "[user]\nname = private-token\n").unwrap();
