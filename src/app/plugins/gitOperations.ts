@@ -73,6 +73,7 @@ type Selection = {
   local?: Attempt;
   conflict?: Attempt;
   plan?: Attempt;
+  contactCancellation?: { attempt: number; token: string; request?: Promise<void> };
 };
 
 const maxResolutionBytes = 1_048_576;
@@ -775,12 +776,13 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
         if (!token || plan?.planKind !== "contact" || plan.planToken !== token) return failure("stale");
         plan.planToken = undefined;
         plan.inspecting = token;
+        const superseded = () => failure(selection.contactCancellation?.attempt === plan.attempt &&
+          attempts.plan === plan.attempt ? "remoteCancelled" : "stale");
         try {
           const value = await ipc.inspectContact(key, scope, token);
           if (!current(selection)) return failure("revoked");
-          if (selection.plan !== plan || value.scope !== scope || value.version !== selection.snapshot?.version) {
-            return failure("stale");
-          }
+          if (selection.plan !== plan) return superseded();
+          if (value.scope !== scope || value.version !== selection.snapshot?.version) return failure("stale");
           if ("kind" in value || "reference" in value || ("changes" in value && value.changes.length)) {
             if (!value.token || value.token === token) return failure("stale");
             plan.planToken = value.token;
@@ -789,7 +791,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
           return { ok: true, value };
         } catch (error) {
           if (!current(selection)) return failure("revoked");
-          if (selection.plan !== plan) return failure("stale");
+          if (selection.plan !== plan) return superseded();
           const result = failure(error);
           if (result.error === "revoked" || result.error === "changed") invalidate(selection, result.error);
           return result;
@@ -813,12 +815,22 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
       },
       async cancelContact(scope, token) {
         const selection = selected;
-        const plan = selection?.plan;
-        if (token && owner && selection && selection.scope === scope && plan &&
-            (plan.planKind === "contact" || plan.inspecting !== undefined) &&
+        if (!token || !owner || !selection || !current(selection) || selection.scope !== scope) return;
+        const plan = selection.plan;
+        if (plan && (plan.planKind === "contact" || plan.inspecting !== undefined) &&
             (plan.planToken === token || plan.inspecting === token)) {
+          // Retire both the contact and any resulting grant before crossing IPC.
           selection.plan = undefined;
-          await ipc.cancelContact(owner, scope, token);
+          selection.contactCancellation = { attempt: plan.attempt, token };
+        }
+        const cancel = selection.contactCancellation;
+        if (cancel?.token !== token) return;
+        try {
+          cancel.request ??= ipc.cancelContact(owner, scope, token);
+          await cancel.request;
+        } catch (error) {
+          cancel.request = undefined;
+          throw error;
         }
       },
       planRemote: (scope, version, action) =>

@@ -319,6 +319,33 @@ describe("Git activation and scope", () => {
       .toEqual({ ok: true, value: empty });
   });
 
+  it.each(["retry", "rediscover", "revoke"] as const)("retires contact consent despite a lost cancel request on %s", async mode => {
+    const { ipc, service, first } = fixture();
+    ipc.snapshot.mockResolvedValue(checkout("first"));
+    await service.discover(workspace);
+    await service.snapshot("first");
+    ipc.planContact.mockResolvedValue({ scope: "first", token: "check", version: "v", name: "origin",
+      purpose: "check", direction: "fetch", access: "anonymous", address: "https://example.invalid/repo" });
+    await service.planContact("first", "v", "origin", "fetch", "anonymous", "check");
+    const empty = { scope: "first", version: "v", branches: 0, tags: 0 };
+    const arrival = deferred<typeof empty>();
+    ipc.inspectContact.mockReturnValueOnce(arrival.promise);
+    const inspect = () => activate("gitPlan", "check", click => service.inspectContact("first", "check", click));
+    const pending = inspect();
+    ipc.cancelContact.mockRejectedValueOnce(new Error("not delivered")).mockResolvedValue(undefined);
+    const cancel = () => service.cancelContact("first", "check");
+    await expect(cancel()).rejects.toThrow("not delivered");
+    expect(await inspect()).toEqual(stale);
+    if (mode === "rediscover") await service.discover(workspace);
+    if (mode === "revoke") first.revoke();
+    await Promise.all([cancel(), cancel()]);
+    await cancel();
+    expect(ipc.cancelContact).toHaveBeenCalledTimes(mode === "retry" ? 2 : 1);
+    expect(ipc.inspectContact).toHaveBeenCalledOnce();
+    arrival.resolve(empty);
+    expect(await pending).toEqual(mode === "retry" ? { ok: false, error: "remoteCancelled" } : revoked);
+  });
+
   it("requires a second distinct approval for the local tracking transaction and releases it on cancel", async () => {
     const { ipc, service } = fixture();
     ipc.snapshot.mockResolvedValue(checkout("first"));
