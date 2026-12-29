@@ -21,14 +21,18 @@ pub(super) struct Edit<'a> {
     publish: bool,
 }
 
+enum Blob<'a> {
+    Raw,
+    CheckConversion(&'a [u8]),
+    StoreResult,
+}
+
 impl<'a> Edit<'a> {
     pub fn new(base: &'a Base, inputs: &'a mut Inputs, publish: bool) -> Result<Self, Error> {
         let scratch = tempfile::tempdir()?;
         let index = scratch.path().join("index");
         inputs.seed(&index)?;
-        if !publish {
-            fs::create_dir(scratch.path().join("objects"))?;
-        }
+        fs::create_dir(scratch.path().join("objects"))?;
         Ok(Self {
             base,
             inputs,
@@ -74,7 +78,9 @@ impl<'a> Edit<'a> {
                 command(root, args)
             };
         git.env("GIT_INDEX_FILE", &self.index);
-        if !self.publish {
+        // A conversion probe may write the entire working file. Keep its
+        // objects private even while applying the selected result.
+        if !self.publish || convert.is_some() {
             let objects = self.base.layout.common.join("objects");
             // A colon would introduce a second object directory.
             if objects.as_os_str().as_bytes().contains(&b':') {
@@ -93,6 +99,7 @@ impl<'a> Edit<'a> {
             Err(GitError::Command {
                 status: Some(1), ..
             }) if ignore => Ok(Vec::new()),
+            Err(GitError::Command { .. }) if convert.is_some() => Err(Unsupported),
             Err(_) => Err(Unavailable),
             Ok(_) if ignore => Err(Invalid),
             Ok(out) if out.truncated => Err(TooLarge),
@@ -190,16 +197,15 @@ impl<'a> Edit<'a> {
     }
 
     // Raw stdin, never the NUL-delimited name stream used by git().
-    fn hash(&self, bytes: &[u8], path: Option<&[u8]>, write: bool) -> Result<String, Error> {
+    fn hash(&self, bytes: &[u8], blob: Blob<'_>) -> Result<String, Error> {
         let mut input = tempfile::tempfile()?;
         input.write_all(bytes)?;
         input.rewind()?;
-        let args: &[&str] = if path.is_some() {
-            &["hash-object", "--stdin"]
-        } else if write {
-            &["hash-object", "--stdin", "--no-filters", "-w"]
-        } else {
-            &["hash-object", "--stdin", "--no-filters"]
+        let (args, path): (&[&str], _) = match blob {
+            Blob::Raw => (&["hash-object", "--stdin", "--no-filters"], None),
+            // Git only enforces encoding and safecrlf errors when writing.
+            Blob::CheckConversion(path) => (&["hash-object", "--stdin", "-w"], Some(path)),
+            Blob::StoreResult => (&["hash-object", "--stdin", "--no-filters", "-w"], None),
         };
         parse_oid(self.run(args, input.into(), path, 65)?)
     }
@@ -211,8 +217,8 @@ impl<'a> Edit<'a> {
             // Either side may undergo conversion independently (e.g. a
             // range can restore CRLF in an otherwise LF-only file).
             for bytes in [working, &partial.result] {
-                let raw = self.hash(bytes, None, false)?;
-                if self.hash(bytes, Some(path), false)? != raw {
+                let raw = self.hash(bytes, Blob::Raw)?;
+                if self.hash(bytes, Blob::CheckConversion(path))? != raw {
                     return Err(Unsupported);
                 }
                 if raw == partial.index.oid.as_ref() {
@@ -220,7 +226,7 @@ impl<'a> Edit<'a> {
                 }
             }
         }
-        let oid = self.hash(&partial.result, None, true)?;
+        let oid = self.hash(&partial.result, Blob::StoreResult)?;
         let mode = partial.index.mode;
         let mut record = format!("{mode:o} {oid}\t").into_bytes();
         record.extend_from_slice(path);

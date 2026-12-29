@@ -370,6 +370,18 @@ fn partial(root: &Path, working: Option<&[u8]>, result: &[u8]) -> Partial {
     }
 }
 
+fn assert_not_stored(root: &Path, bytes: &[u8]) {
+    let oid = git(root, &["hash-object", "--no-filters", "--stdin"], bytes);
+    assert_eq!(
+        git(
+            root,
+            &["cat-file", "--batch-check"],
+            format!("{oid}\n").as_bytes()
+        ),
+        format!("{oid} missing")
+    );
+}
+
 #[test]
 fn partial_stage_and_unstage_keep_exact_crlf_eof_and_unselected_edits() {
     let (dir, checkout) = committed();
@@ -394,10 +406,10 @@ fn partial_stage_and_unstage_keep_exact_crlf_eof_and_unselected_edits() {
     .unwrap();
     assert_eq!(stage.changes()[0].after.as_ref().unwrap().oid.as_ref(), oid);
     assert_eq!(index(root), original);
-    assert!(!root
-        .join(format!(".git/objects/{}/{}", &oid[..2], &oid[2..]))
-        .exists());
+    assert_not_stored(root, selected);
+    assert_not_stored(root, working);
     stage.apply(&checkout).unwrap();
+    assert_not_stored(root, working);
     assert_eq!(git(root, &["rev-parse", ":file"], b""), oid);
     assert_eq!(fs::read(&file).unwrap(), working);
 
@@ -414,6 +426,45 @@ fn partial_stage_and_unstage_keep_exact_crlf_eof_and_unselected_edits() {
     );
     assert_eq!(fs::read(&file).unwrap(), working);
     assert_eq!(git(root, &["ls-files", "-v", "other"], b""), "S other");
+}
+
+#[test]
+fn partial_stage_obeys_encoding_and_safecrlf_write_errors_even_when_hashes_match() {
+    let (dir, checkout) = committed();
+    let root = dir.path();
+    let file = root.join("file");
+    let attrs = root.join(".git/info/attributes");
+    fs::write(&file, b"before\nfinish").unwrap();
+    git(root, &["commit", "-qam", "text"], b"");
+    let original = index(root);
+    // Non-writing hash-object reports the raw OID despite the encoding error.
+    let working = "é\nafter".as_bytes();
+    fs::write(&file, working).unwrap();
+    fs::write(&attrs, "file working-tree-encoding=US-ASCII\n").unwrap();
+    let edit = partial(root, Some(working), b"before\nafter");
+    assert_eq!(
+        prepare_partial(&checkout, Stage, b"file", edit).unwrap_err(),
+        Error::Unsupported
+    );
+    assert_eq!(fs::read(&file).unwrap(), working);
+    assert_eq!(index(root), original);
+    assert_not_stored(root, working);
+
+    // Only the result has an LF. Changing safecrlf after preview must
+    // stop publication even though the attributes and both OIDs match.
+    let working = b"after";
+    let result = b"before\nafter";
+    fs::write(&file, working).unwrap();
+    fs::write(&attrs, "file text eol=crlf\n").unwrap();
+    git(root, &["config", "core.safecrlf", "false"], b"");
+    let edit = partial(root, Some(working), result);
+    let pending = prepare_partial(&checkout, Stage, b"file", edit).unwrap();
+    git(root, &["config", "core.safecrlf", "true"], b"");
+    assert_eq!(pending.apply(&checkout), Err(Error::Unsupported));
+    assert_eq!(fs::read(file).unwrap(), working);
+    assert_eq!(index(root), original);
+    assert_not_stored(root, working);
+    assert_not_stored(root, result);
 }
 
 #[test]
