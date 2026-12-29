@@ -101,7 +101,7 @@
 @container git-panel (width < 760px) {
   .kdg-body { flex-direction: column; }
   .kdg-main { flex: 2; border: 0; border-bottom: 1px solid var(--kd-seam); }
-  .kdg-main + .kdg-inspector { flex: 3; }
+  .kdg-main + .kdg-inspector { flex: 3; --kdg-enter: kdg-from-bottom; }
   .kdg-main:has(.kdg-preview) + .kdg-inspector { flex: 1; }
   .kdg-main:has(.kdg-preview) + .kdg-inspector :is(.kdg-draft, .kdg-meta) { display: none; }
 }
@@ -168,9 +168,11 @@
 .kdg-author { flex: 0 0 15%; }
 .kdg-date { flex: 0 0 22ch; font-variant-numeric: tabular-nums; }
 @container history (width < 810px) {
+  .kdg-commits { --kdg-enter: kdg-from-top; }
   .kdg-date { display: none; }
 }
 @container history (width < 480px) {
+  .kdg-commits { --kdg-enter: kdg-from-left; }
   .kdg-author { display: none; }
   .kdg-find { gap: 4px; padding-inline: 5px; }
 }
@@ -222,6 +224,7 @@
 /* Keep the choice centered independently of the path and revision lengths.
    In a dock the metadata gets its own line above the controls. */
 @container comparison (width < 620px) {
+  .kdg-preview > header { --kdg-enter: kdg-from-top; }
   .kdg-preview > header:has(.kdg-modes) {
     grid-template-columns: repeat(6, minmax(0, 1fr));
     grid-template-areas:
@@ -234,6 +237,27 @@
   .kdg-version { grid-area: version; justify-self: end; max-width: 100%; }
   .kdg-modes { flex-wrap: wrap; justify-content: center; max-width: 100%; }
   .kdg-modes > button, .kdg-wrap { padding-inline: 5px; }
+}
+
+/* Change the animation name at each breakpoint. Keep it on the stable
+   panes so changing files or mounting virtual rows cannot restart it. */
+@media (prefers-reduced-motion: no-preference) {
+  .kdg-main + .kdg-inspector, .kdg-preview > header, .kdg-commits {
+    animation: var(--kdg-enter, kdg-from-right) var(--kd-disclosure-motion);
+  }
+}
+
+@keyframes kdg-from-right {
+  from { opacity: 0.75; transform: translateX(5px); }
+}
+@keyframes kdg-from-left {
+  from { opacity: 0.75; transform: translateX(-5px); }
+}
+@keyframes kdg-from-bottom {
+  from { opacity: 0.75; transform: translateY(5px); }
+}
+@keyframes kdg-from-top {
+  from { opacity: 0.75; transform: translateY(-4px); }
 }
 .kdg-change {
   width: 100%;
