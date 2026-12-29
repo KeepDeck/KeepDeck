@@ -120,8 +120,7 @@ export function IntegrationPreview({ preview, busy, close, start, replan, edit, 
       )}
       {single && plan?.mainline &&
         <span>Selected base <bdi title={plan.mainline}>{plan.mainline}</bdi></span>}
-      {single && !(target.kind === "cherryPick" && target.mainline) &&
-        result && !result.ok && result.error === "operationDirty" && copy && (
+      {single && result && !result.ok && result.error === "operationDirty" && copy && (
         <div>
           <p>Keep your local edits here. Create a separate worktree from the current HEAD on a new branch,
             open it and choose {name} there.</p>

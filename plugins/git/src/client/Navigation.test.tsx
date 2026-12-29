@@ -10,6 +10,7 @@ import { operationOptions } from "./resolutionOptions";
 import { referenceIndex } from "./navigationModel";
 import { gitView } from "./view";
 import { NavigationForm } from "./NavigationForm";
+import { IntegrationPreview } from "./IntegrationPreview";
 
 const workspace: WorkspaceSnapshot = {
   id: "ws", instance: "one", name: "Project", cwd: "/root",
@@ -1534,15 +1535,29 @@ it.each(["Cherry-pick", "Revert"])("selects the exact merge parent before previe
   expect(startPlan).toHaveBeenCalledExactlyOnceWith("scope", "approved-" + kind, expect.any(MouseEvent));
 });
 
-it("does not offer a separate worktree for a refused merge cherry-pick", async () => {
+it("hides the copy action when worktree creation is unavailable for a dirty merge cherry-pick", () => {
+  const start = vi.fn();
+  act(() => root.render(<IntegrationPreview busy={false} close={vi.fn()} start={start} edit={vi.fn()} replan={vi.fn()}
+    preview={{ pending: false, result: { ok: false, error: "operationDirty" },
+      target: { kind: "cherryPick", oid: "d".repeat(40), reference: null,
+        parents: ["a".repeat(40), "b".repeat(40)], mainline: "b".repeat(40) } }} />));
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain("Local edits");
+  expect(host.textContent).not.toContain("Create separate worktree");
+  expect(host.textContent).not.toContain("Preview only");
+  expect(host.querySelector("[data-git-plan]")).toBeNull();
+  expect(start).not.toHaveBeenCalled();
+});
+
+it.each(["operationDirty", "operationUnsupported"] as const)("offers a copy for a merge cherry-pick only when local edits block it (%s)", async error => {
   const parent = "b".repeat(40);
   const { openCommit, confirm, plan, startPlan } = await commitAction("Cherry-pick", ["a".repeat(40), parent]);
-  plan.mockResolvedValueOnce({ ok: false, error: "operationDirty" });
+  plan.mockResolvedValueOnce({ ok: false, error });
   await openCommit();
   const select = present(host.querySelector<HTMLSelectElement>('[aria-label="Mainline parent"]'), "mainline");
   await act(async () => { select.value = parent; select.dispatchEvent(new Event("change", { bubbles: true })); });
   expect(confirm()).toBeNull();
-  expect(host.textContent).not.toContain("Create separate worktree");
+  expect(host.textContent).not.toContain("Preview only");
+  expect(host.textContent?.includes("Create separate worktree")).toBe(error === "operationDirty");
   expect(startPlan).not.toHaveBeenCalled();
 });
 
