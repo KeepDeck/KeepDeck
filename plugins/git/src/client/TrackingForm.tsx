@@ -84,6 +84,7 @@ export function TrackingForm({ target, git, session, snapshot, busy, leaving, cl
   }
   const next = action();
   const label = remoteLabels[kind];
+  const upstream = "upstream" in target ? target.upstream : null;
   const plan = result?.ok ? result.value : undefined;
   return <section className="kdg-plan-form" aria-label={label}>
     <header><strong>{label}</strong><Button size="sm" onClick={close}>Cancel</Button></header>
@@ -92,7 +93,8 @@ export function TrackingForm({ target, git, session, snapshot, busy, leaving, cl
       <p>Delete only this local reference. The server branch stays intact. Fetch may restore it.</p>
     </> : <>
       <bdi>{gitName(target.branch)}</bdi>
-      <p>Current upstream · <bdi>{target.upstream ? gitName(target.upstream.slice(prefix.length)) : "None"}</bdi></p>
+      <p>Current upstream · <bdi>{upstream
+        ? gitName(upstream.startsWith(prefix) ? upstream.slice(prefix.length) : upstream) : "None"}</bdi></p>
       {kind === "setUpstream" ? options.size
         ? <Combobox ariaLabel="Track remote branch" placeholder="Find remote branch" options={[...options.keys()]}
             value={choice} onChange={v => { setChoice(v); setReview(undefined); setResult(undefined); }} />

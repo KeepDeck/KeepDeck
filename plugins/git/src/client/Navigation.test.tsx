@@ -740,6 +740,16 @@ it("tracks a nested remote branch and discards approval when the selection chang
   expect(startPlan).not.toHaveBeenCalled();
 });
 
+it("keeps the full local upstream name before reviewing tracking changes", async () => {
+  const { menu, planRemote } = await client([
+    { ...ref("refs/heads/topic"), upstream: "refs/heads/main" }, ref("refs/heads/main"),
+  ]);
+  const unset = menu("topic")("Unset upstream");
+  await act(async () => unset.click());
+  expect(host.textContent).toContain("Current upstream · refs/heads/main");
+  expect(planRemote).not.toHaveBeenCalled();
+});
+
 it("unsets a gone upstream without deleting a branch or contacting its remote", async () => {
   const { menu, planRemote, planContact, startPlan, confirm } = await client([
     { ...ref("refs/heads/topic"), upstream: "refs/remotes/origin/old" },
