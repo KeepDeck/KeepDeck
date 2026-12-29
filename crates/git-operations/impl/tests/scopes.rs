@@ -1,7 +1,7 @@
 use keepdeck_git_operations::domain::wire::{
     GitCommitRange, GitCommitRequest, GitContent, GitExtent, GitFailure, GitFileRequest,
-    GitGraphPage, GitGraphRequest, GitHead, GitLineEdit, GitLocalRequest, GitLocalView, GitName,
-    GitTarget, GitTeam, GitTreeDirectory,
+    GitGraphPage, GitGraphRequest, GitHead, GitIndexSelection, GitLineEdit, GitLocalRequest,
+    GitLocalView, GitName, GitTarget, GitTeam, GitTreeDirectory,
 };
 use keepdeck_git_operations::domain::Roots;
 use keepdeck_git_operations::infrastructure::GitOperations;
@@ -361,11 +361,11 @@ async fn refresh_preserves_both_sides_of_a_staged_rename_with_worktree_edits() {
     };
     let staged = read(1, GitLocalView::Staged).await.unwrap();
     assert_eq!(staged.edits, Some(vec![]));
-    assert_eq!(staged.before.unwrap().path, movement.from);
+    assert_eq!(staged.before.as_ref().unwrap().path, movement.from);
     assert_eq!(staged.after.as_ref().unwrap().path, change.path);
     let work = read(2, GitLocalView::Working).await.unwrap();
     assert_eq!(
-        work.edits.unwrap(),
+        work.edits.as_deref().unwrap(),
         [GitLineEdit {
             before: 0,
             removed: 1,
@@ -376,7 +376,7 @@ async fn refresh_preserves_both_sides_of_a_staged_rename_with_worktree_edits() {
     assert_eq!(work.before, staged.after);
     assert_eq!(work.after.as_ref().unwrap().path, change.path);
     assert_eq!(
-        work.after.unwrap().content,
+        work.after.as_ref().unwrap().content,
         GitContent::Text {
             text: "edited\n".into()
         }
@@ -793,7 +793,10 @@ async fn separate_rows_for_the_same_path_distinguish_deletion_from_empty_text() 
     assert_eq!(new.before, None);
     assert_eq!(deleted.edits, Some(vec![]));
     assert_eq!(new.edits, Some(vec![]));
-    for side in [deleted.before.unwrap(), new.after.unwrap()] {
+    for side in [
+        deleted.before.as_ref().unwrap(),
+        new.after.as_ref().unwrap(),
+    ] {
         assert_eq!(
             side.content,
             GitContent::Text {
@@ -865,13 +868,13 @@ async fn conflict_compares_selected_stages_and_distinguishes_a_missing_base() {
     };
     let pair = read(1, Ours, Theirs).await.unwrap();
     assert_eq!(
-        pair.before.unwrap().content,
+        pair.before.as_ref().unwrap().content,
         GitContent::Text {
             text: "ours\n".into()
         }
     );
     assert_eq!(
-        pair.after.unwrap().content,
+        pair.after.as_ref().unwrap().content,
         GitContent::Text {
             text: "theirs\n".into()
         }
@@ -879,7 +882,7 @@ async fn conflict_compares_selected_stages_and_distinguishes_a_missing_base() {
     let pair = read(2, Base, Working).await.unwrap();
     assert!(pair.before.is_none());
     assert_eq!(
-        pair.after.unwrap().content,
+        pair.after.as_ref().unwrap().content,
         GitContent::Text {
             text: std::fs::read_to_string(dir.join("file")).unwrap()
         }
@@ -920,7 +923,7 @@ async fn index_actions_use_the_selected_axis_and_preserve_unselected_changes() {
                 version,
                 attempt,
                 action,
-                indices,
+                selection: GitIndexSelection::Files { indices },
             },
         )
     };
@@ -991,6 +994,126 @@ async fn index_actions_use_the_selected_axis_and_preserve_unselected_changes() {
 }
 
 #[tokio::test]
+async fn lines_belong_to_one_comparison_and_update_only_the_index() {
+    use keepdeck_git_operations::domain::wire::{
+        GitIndexAction::*, GitIndexDecision::Apply, GitIndexOutcome, GitIndexRequest, GitLineRange,
+        GitLineSide::*,
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    git(dir, &["init", "-q", "-b", "main"]);
+    git(dir, &["config", "core.autocrlf", "false"]);
+    let file = dir.join("text");
+    let gap = "1\r\n2\r\n3\r\n4\r\n5\r\n6\r\n7\r\n";
+    let original = format!("A\r\nB\r\n{gap}end");
+    let working = format!("X\r\nY\r\n{gap}last");
+    std::fs::write(&file, &original).unwrap();
+    git(dir, &["add", "text"]);
+    git(dir, &["commit", "-qm", "initial"]);
+    std::fs::write(&file, &working).unwrap();
+    let state = roots(dir);
+    let service = GitOperations::start(
+        |_, _, _, publish| publish(),
+        move || state.clone(),
+        |_, _| None,
+    );
+    let owner = service.bind().unwrap();
+    let key = service
+        .discover(owner.clone(), target(), 1)
+        .await
+        .unwrap()
+        .scope;
+    let read = || service.snapshot(owner.clone(), key.clone());
+    let compare = |version, attempt, view| {
+        service.compare_local(
+            owner.clone(),
+            key.clone(),
+            GitLocalRequest {
+                index: 0,
+                view,
+                version,
+                attempt,
+            },
+        )
+    };
+    let prepare = |version, attempt, action, comparison, ranges| {
+        service.prepare_index(
+            owner.clone(),
+            key.clone(),
+            GitIndexRequest {
+                version,
+                attempt,
+                action,
+                selection: GitIndexSelection::Lines {
+                    index: 0,
+                    comparison,
+                    ranges,
+                },
+            },
+        )
+    };
+    let apply = |id| service.decide_index(owner.clone(), key.clone(), id, Apply);
+    let check = |expected: &str| {
+        let staged = command(dir).args(["show", ":text"]).output().unwrap();
+        assert!(staged.status.success());
+        assert_eq!(staged.stdout, expected.as_bytes());
+        assert_eq!(std::fs::read(&file).unwrap(), working.as_bytes());
+    };
+    let line = |edit, side, start| GitLineRange {
+        edit,
+        side,
+        start,
+        end: start + 1,
+    };
+    let version = read().await.unwrap().version;
+    let pair = compare(version.clone(), 1, GitLocalView::Working)
+        .await
+        .unwrap();
+    assert_eq!(pair.edits.as_ref().unwrap().len(), 2);
+    let lines = vec![line(0, Before, 1), line(0, After, 0)];
+    compare(version.clone(), 2, GitLocalView::Working)
+        .await
+        .unwrap();
+    assert_eq!(
+        prepare(version.clone(), 1, Stage, 1, lines.clone()).await,
+        Err(GitFailure::Stale)
+    );
+    assert_eq!(
+        prepare(version.clone(), 2, Unstage, 2, lines.clone()).await,
+        Err(GitFailure::Stale)
+    );
+    let plan = prepare(version, 3, Stage, 2, lines).await.unwrap();
+    check(&original);
+    assert_eq!(apply(plan.id).await, Ok(GitIndexOutcome::Applied));
+    check(&format!("A\r\nX\r\n{gap}end"));
+    let mm = read().await.unwrap();
+    assert_eq!((mm.changes[0].staged, mm.changes[0].unstaged), ('M', 'M'));
+    let unstaged = compare(mm.version.clone(), 3, GitLocalView::Working)
+        .await
+        .unwrap();
+    // X is now context only on the working side. Find the final edit
+    // independently in each comparison.
+    let last = |pair: &keepdeck_git_operations::domain::wire::GitComparison| {
+        let edits = pair.edits.as_ref().unwrap();
+        let pos = edits.len() as u32 - 1;
+        assert_eq!(edits.last().unwrap().before, 9);
+        vec![line(pos, Before, 0), line(pos, After, 0)]
+    };
+    let plan = prepare(mm.version, 4, Stage, 3, last(&unstaged))
+        .await
+        .unwrap();
+    assert_eq!(apply(plan.id).await, Ok(GitIndexOutcome::Applied));
+    check(&format!("A\r\nX\r\n{gap}last"));
+    let version = read().await.unwrap().version;
+    let staged = compare(version.clone(), 4, GitLocalView::Staged)
+        .await
+        .unwrap();
+    let plan = prepare(version, 5, Unstage, 4, last(&staged)).await.unwrap();
+    assert_eq!(apply(plan.id).await, Ok(GitIndexOutcome::Applied));
+    check(&format!("A\r\nX\r\n{gap}end"));
+}
+
+#[tokio::test]
 async fn index_refusals_distinguish_limits_and_unsupported_files_without_staging_a_prefix() {
     use keepdeck_git::index::MAX_PATHS;
     use keepdeck_git_operations::domain::wire::{GitIndexAction, GitIndexRequest};
@@ -1029,7 +1152,7 @@ async fn index_refusals_distinguish_limits_and_unsupported_files_without_staging
                 version: snapshot.version.clone(),
                 attempt,
                 action: GitIndexAction::Stage,
-                indices,
+                selection: GitIndexSelection::Files { indices },
             },
         )
     };

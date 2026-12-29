@@ -1,11 +1,12 @@
 use super::{comparison::Local, GitOperations, Handler, Pin, Reply, Response, Source};
-use crate::domain::{index::paths, wire::*, Event, Observed};
+use crate::domain::{comparison::partial, index::paths, wire::*, Event, Observed};
 use keepdeck_fsm_runtime::{supervised, Events};
 use keepdeck_git::{
     checkout::Checkout,
     index::{self, Action, Candidate, Error},
     layout::Layout,
     snapshot,
+    status::Stage,
 };
 use std::sync::{Arc, Mutex};
 use uuid::Uuid;
@@ -88,12 +89,13 @@ fn prepare(
     checkout: &Checkout,
     local: &Local,
     request: GitIndexRequest,
+    pair: Option<Arc<GitComparison>>,
     slot: &Slot,
 ) -> Result<GitIndexPlan, GitFailure> {
     if request.version != local.version {
         return Err(GitFailure::Stale);
     }
-    if request.indices.len() > index::MAX_PATHS {
+    if request.selection.indices().len() > index::MAX_PATHS {
         return Err(GitFailure::IndexTooLarge);
     }
     let names = paths(&local.changes, &request)?;
@@ -101,7 +103,36 @@ fn prepare(
         GitIndexAction::Stage => Action::Stage,
         GitIndexAction::Unstage => Action::Unstage,
     };
-    let candidate = index::prepare(checkout, action, &names).map_err(failure)?;
+    let candidate = match &request.selection {
+        GitIndexSelection::Files { .. } => index::prepare(checkout, action, &names),
+        GitIndexSelection::Lines { index, ranges, .. } => {
+            let pair = pair.as_ref().ok_or(GitFailure::Stale)?;
+            let row = local
+                .changes
+                .get(*index as usize)
+                .ok_or(GitFailure::Stale)?;
+            let edit = partial::resolve(row, pair, request.action, ranges)?;
+            let stage = |s: &GitStage| Stage {
+                mode: s.mode,
+                oid: s.oid.as_str().into(),
+            };
+            let [path] = names.as_slice() else {
+                return Err(GitFailure::Stale);
+            };
+            index::prepare_partial(
+                checkout,
+                action,
+                path,
+                index::Partial {
+                    index: stage(edit.index),
+                    head: stage(edit.head),
+                    working: edit.working.map(|text| text.as_bytes().to_vec()),
+                    result: edit.result,
+                },
+            )
+        }
+    }
+    .map_err(failure)?;
     // Bind the candidate to what the user saw. The candidate itself
     // verifies exact inputs again under the write lock at publication.
     let now = snapshot::read_for_index(checkout).map_err(|error| match error {
@@ -147,6 +178,7 @@ impl Handler {
         key: String,
         ask: u64,
         request: GitIndexRequest,
+        pair: Option<Arc<GitComparison>>,
     ) {
         let local = self.local.clone();
         let pin = self.checkout_pin(&key);
@@ -159,7 +191,9 @@ impl Handler {
             let result = supervised(move || {
                 let checkout = pin.as_ref().and_then(|pin| pin.checkout.get());
                 Ok(match (checkout, local) {
-                    (Some(checkout), Some(local)) => prepare(checkout, &local, request, &slot),
+                    (Some(checkout), Some(local)) => {
+                        prepare(checkout, &local, request, pair, &slot)
+                    }
                     _ => Err(GitFailure::Revoked),
                 })
             })

@@ -11,6 +11,7 @@ pub(crate) const GRAPH_PAGE_SIZE: usize = 128;
 
 use keepdeck_fsm::{stay, to, Next, Owed};
 use keepdeck_lifecycle_api::{LiveDirectory, LiveRoots};
+use std::sync::Arc;
 use wire::{
     GitComparison, GitExtent, GitFailure, GitGraphPage, GitGraphRequest, GitLocalRequest,
     GitNotice, GitScope, GitSnapshot, GitTarget, GitTreePage,
@@ -109,6 +110,7 @@ pub(crate) enum Observed {
     Changes(wire::GitCommitPage),
     File(Box<wire::GitFile>),
     Comparison(Box<GitComparison>),
+    LocalComparison(Arc<GitComparison>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -237,6 +239,7 @@ pub(crate) enum Effect {
         ask: u64,
         key: String,
         request: wire::GitIndexRequest,
+        pair: Option<Arc<GitComparison>>,
     },
     DropIndex,
     ApplyIndex {
@@ -524,7 +527,7 @@ impl State {
                 let Some(current) = self.selected.as_mut().filter(|s| s.key == key) else {
                     return;
                 };
-                if current.comparison.finish(ask) {
+                if current.comparison.finish(ask, &result) {
                     effects.push(Effect::StopComparison);
                 } else if current.graph.finish_file(ask) {
                     effects.push(Effect::StopRevision);

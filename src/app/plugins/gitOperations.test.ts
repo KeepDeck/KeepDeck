@@ -2,13 +2,14 @@
 import { invoke } from "@tauri-apps/api/core";
 import { describe, expect, expectTypeOf, it, vi } from "vitest";
 import type {
-  GitCommitPage, GitCommitRange, GitComparison, GitFailure, GitFile, GitGraphPage, GitLocalView, GitTreePage,
+  GitCommitPage, GitCommitRange, GitComparison, GitFailure, GitFile, GitGraphPage, GitLineRange, GitLocalView, GitTreePage,
   GitTreeDirectory, GitNotice, GitScope, GitSearch, GitSnapshot,
 } from "@keepdeck/plugin-api";
 import type { GitCommitPage as WireCommitPage } from "../../ipc/generated/gitOperations/GitCommitPage";
 import type { GitCommitRange as WireCommitRange } from "../../ipc/generated/gitOperations/GitCommitRange";
 import type { GitComparison as WireComparison } from "../../ipc/generated/gitOperations/GitComparison";
 import type { GitFile as WireFile } from "../../ipc/generated/gitOperations/GitFile";
+import type { GitLineRange as WireLineRange } from "../../ipc/generated/gitOperations/GitLineRange";
 import type { GitLocalView as WireLocalView } from "../../ipc/generated/gitOperations/GitLocalView";
 import type { GitTreePage as WireTree } from "../../ipc/generated/gitOperations/GitTreePage";
 import type { GitTreeDirectory as WireDirectory } from "../../ipc/generated/gitOperations/GitTreeDirectory";
@@ -106,7 +107,7 @@ describe("Git activation and scope", () => {
       const publishing = vi.fn();
       let reply: ReturnType<typeof service.changeIndex> | undefined;
       button.onclick = event => {
-        reply = service.changeIndex("first", "v", "stage", [0], event, new AbortController().signal, publishing);
+        reply = service.changeIndex("first", "v", "stage", { kind: "files", indices: [0] }, event, new AbortController().signal, publishing);
       };
       button.click();
       expect(await reply).toEqual(revoked);
@@ -192,6 +193,7 @@ describe("Git activation and scope", () => {
     expectTypeOf<GitCommitPage>().toEqualTypeOf<WireCommitPage>();
     expectTypeOf<GitFile>().toEqualTypeOf<WireFile>();
     expectTypeOf<GitComparison>().toEqualTypeOf<WireComparison>();
+    expectTypeOf<GitLineRange>().toEqualTypeOf<WireLineRange>();
     expectTypeOf<GitLocalView>().toEqualTypeOf<WireLocalView>();
     expectTypeOf<GitScope>().toEqualTypeOf<WireScope>();
     expectTypeOf<GitFailure>().toEqualTypeOf<WireFailure>();

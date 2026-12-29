@@ -18,20 +18,35 @@ enum Phase {
     Finished(String, Result<GitIndexOutcome, GitFailure>),
 }
 
+impl GitIndexAction {
+    fn view(self) -> GitLocalView {
+        match self {
+            Self::Stage => GitLocalView::Working,
+            Self::Unstage => GitLocalView::Staged,
+        }
+    }
+}
+
+impl GitIndexSelection {
+    pub(crate) fn indices(&self) -> &[u32] {
+        match self {
+            Self::Files { indices } => indices,
+            Self::Lines { index, .. } => std::slice::from_ref(index),
+        }
+    }
+}
+
 pub(crate) fn paths(
     changes: &[GitChange],
     request: &GitIndexRequest,
 ) -> Result<Vec<Vec<u8>>, GitFailure> {
-    let view = match request.action {
-        GitIndexAction::Stage => GitLocalView::Working,
-        GitIndexAction::Unstage => GitLocalView::Staged,
-    };
+    let view = request.action.view();
     let bytes = |name: &GitName| match name {
         GitName::Text(text) => text.as_bytes().to_vec(),
         GitName::Raw { bytes } => bytes.clone(),
     };
     let mut paths = BTreeSet::new();
-    for &index in &request.indices {
+    for &index in request.selection.indices() {
         let row = changes.get(index as usize).ok_or(GitFailure::Stale)?;
         // Validate the chosen axis, including absent stages and conflicts.
         sides(row, &view)?;
@@ -120,7 +135,7 @@ impl Selection {
     ) {
         let Index { phase, attempt } = &mut self.index;
         if request.attempt <= *attempt
-            || request.indices.is_empty()
+            || request.selection.indices().is_empty()
             || !self.comparison.matches(&request.version)
         {
             effects.push(Effect::Answer(ask, Err(GitFailure::Stale)));
@@ -131,11 +146,27 @@ impl Selection {
             effects.push(Effect::Answer(ask, Err(GitFailure::Busy)));
             return;
         }
+        let pair = match &request.selection {
+            GitIndexSelection::Files { .. } => None,
+            GitIndexSelection::Lines {
+                index, comparison, ..
+            } => {
+                let Some(pair) =
+                    self.comparison
+                        .selected(*comparison, *index, request.action.view())
+                else {
+                    effects.push(Effect::Answer(ask, Err(GitFailure::Stale)));
+                    return;
+                };
+                Some(pair)
+            }
+        };
         *phase = Some(Phase::Preparing(ask));
         effects.push(Effect::PrepareIndex {
             ask,
             key: self.key.clone(),
             request,
+            pair,
         });
     }
 

@@ -19,7 +19,40 @@ pub struct GitIndexRequest {
     #[ts(type = "number")]
     pub attempt: u64,
     pub action: GitIndexAction,
-    pub indices: Vec<u32>,
+    pub selection: GitIndexSelection,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export, export_to = "gitOperations/")]
+pub enum GitIndexSelection {
+    Files {
+        indices: Vec<u32>,
+    },
+    Lines {
+        index: u32,
+        #[ts(type = "number")]
+        comparison: u64,
+        ranges: Vec<GitLineRange>,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export, export_to = "gitOperations/")]
+pub struct GitLineRange {
+    pub edit: u32,
+    pub side: GitLineSide,
+    pub start: u32,
+    pub end: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "gitOperations/")]
+pub enum GitLineSide {
+    Before,
+    After,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]

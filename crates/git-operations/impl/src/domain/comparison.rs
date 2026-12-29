@@ -1,12 +1,15 @@
 //! Resolve a row of the accepted status before reading either side.
 //! X and Y can describe different moves and even different files.
 mod edits;
+pub(crate) mod partial;
 
+use super::wire::GitComparison;
 use super::wire::{
     GitChange, GitConflictSide, GitDetail, GitFailure, GitLocalRequest, GitLocalView, GitName,
     GitStage,
 };
-use super::Effect;
+use super::{Effect, Observed, Reply};
+use std::sync::Arc;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Side<'a> {
@@ -103,7 +106,9 @@ fn blob<'a>(path: &'a GitName, stage: &'a GitStage) -> Option<Side<'a>> {
 pub(super) struct Comparison {
     version: Option<String>,
     attempt: u64,
-    pending: Option<u64>,
+    pending: Option<(u64, u32, GitLocalView)>,
+    // Share one bounded text pair with the reply. A newer read replaces it.
+    accepted: Option<(u32, GitLocalView, Arc<GitComparison>)>,
 }
 
 impl Comparison {
@@ -132,19 +137,40 @@ impl Comparison {
         }
         self.stop(GitFailure::Stale, effects);
         self.attempt = request.attempt;
-        self.pending = Some(ask);
+        self.pending = Some((ask, request.index, request.view.clone()));
         effects.push(Effect::ReadComparison { ask, key, request });
     }
 
     pub(super) fn stop(&mut self, cause: GitFailure, effects: &mut Vec<Effect>) {
-        if let Some(ask) = self.pending.take() {
+        self.accepted = None;
+        if let Some((ask, _, _)) = self.pending.take() {
             effects.push(Effect::StopComparison);
             effects.push(Effect::Answer(ask, Err(cause)));
         }
     }
 
-    pub(super) fn finish(&mut self, ask: u64) -> bool {
-        self.pending.take_if(|pending| *pending == ask).is_some()
+    pub(super) fn finish(&mut self, ask: u64, result: &Reply) -> bool {
+        let Some((_, index, view)) = self.pending.take_if(|pending| pending.0 == ask) else {
+            return false;
+        };
+        if let Ok(Observed::LocalComparison(pair)) = result {
+            if !matches!(view, GitLocalView::Conflict { .. })
+                && pair.edits.as_ref().is_some_and(|edits| !edits.is_empty())
+            {
+                self.accepted = Some((index, view, pair.clone()));
+            }
+        }
+        true
+    }
+
+    pub(super) fn selected(
+        &self,
+        attempt: u64,
+        index: u32,
+        view: GitLocalView,
+    ) -> Option<Arc<GitComparison>> {
+        let (row, axis, pair) = self.accepted.as_ref()?;
+        (self.attempt == attempt && *row == index && *axis == view).then(|| pair.clone())
     }
 }
 
@@ -247,7 +273,7 @@ mod tests {
         state.accept("key", "v", &mut effects);
         state.request("key".into(), 2, request(3), &mut effects);
         state.request("key".into(), 3, request(1), &mut effects);
-        assert!(!state.finish(1));
-        assert!(state.finish(2));
+        assert!(!state.finish(1, &Err(GitFailure::Stale)));
+        assert!(state.finish(2, &Err(GitFailure::Stale)));
     }
 }

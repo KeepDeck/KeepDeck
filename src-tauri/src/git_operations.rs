@@ -244,7 +244,7 @@ pub async fn git_operations_compare_local<R: Runtime>(
     owner: String,
     scope: String,
     request: GitLocalRequest,
-) -> Result<GitComparison, GitFailure> {
+) -> Result<std::sync::Arc<GitComparison>, GitFailure> {
     main_page(&webview)?;
     git.compare_local(owner, scope, request).await
 }
@@ -397,7 +397,7 @@ mod tests {
                 // Exercise both commands through the real lifecycle and repo locks.
                 let plan = call("git_operations_prepare_index", json!({
                     "owner":owner, "scope": opened["scope"],
-                    "request":{"version":current["version"], "attempt":1, "indices":[0], "action":"stage"}
+                    "request":{"version":current["version"], "attempt":1, "selection":{"kind":"files","indices":[0]}, "action":"stage"}
                 })).unwrap();
                 assert_eq!(plan["changes"][0]["path"], "test.txt");
                 let apply = json!({"owner":owner, "scope": opened["scope"], "id":plan["id"], "decision":"apply"});

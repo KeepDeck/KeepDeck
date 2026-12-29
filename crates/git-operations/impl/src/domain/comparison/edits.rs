@@ -1,7 +1,7 @@
 use crate::domain::wire::{GitComparison, GitContent, GitFileVersion, GitLineEdit};
 use imara_diff::{Algorithm, Diff, InternedInput};
 
-const MAX_LINES: usize = 50_000;
+pub(super) const MAX_LINES: usize = 50_000;
 const MAX_EDITS: usize = 4096;
 
 impl GitComparison {

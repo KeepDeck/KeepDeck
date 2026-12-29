@@ -209,6 +209,18 @@ export type GitOperation =
   | { kind: "ambiguous" };
 
 export type GitIndexAction = "stage" | "unstage";
+/** Offsets within one side of an edit, zero-based and end-exclusive. */
+export interface GitLineRange {
+  edit: number;
+  side: "before" | "after";
+  start: number;
+  end: number;
+}
+
+export type GitIndexSelection =
+  | { kind: "files"; indices: readonly number[] }
+  | { kind: "lines"; index: number; comparison: GitComparison; ranges: readonly GitLineRange[] };
+
 export type GitIndexResult = "applied" | "cancelled" | "unknown";
 
 export type GitNotice = "changed" | "lost";
@@ -246,8 +258,9 @@ export interface GitOperations {
   compareLocal(scope: string, version: string, index: number, view: GitLocalView): Promise<GitResult<GitComparison>>;
   /** Call synchronously from the named button's native click. The host
    * consumes the gesture once. Abort only before publishing starts.
-   * Indices belong to snapshot.changes, including rows outside the viewport. */
-  changeIndex(scope: string, version: string, action: GitIndexAction, indices: readonly number[],
+   * Indices belong to snapshot.changes, including rows outside the viewport.
+   * For lines pass the original result of the latest compareLocal call. */
+  changeIndex(scope: string, version: string, action: GitIndexAction, selection: GitIndexSelection,
     click: MouseEvent, signal: AbortSignal, publishing: () => void): Promise<GitResult<GitIndexResult>>;
   /** A single pending wait per selection. On "lost", rediscover or refresh manually. */
   waitForChange(scope: string): Promise<GitResult<GitNotice>>;

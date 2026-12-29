@@ -3,6 +3,7 @@ import type {
   GitScope, GitSnapshot, WorkspaceRef,
 } from "@keepdeck/plugin-api";
 import type { GitFailure } from "../../ipc/generated/gitOperations/GitFailure";
+import type { GitIndexSelection as WireSelection } from "../../ipc/generated/gitOperations/GitIndexSelection";
 import type { GitGraphRequest } from "../../ipc/generated/gitOperations/GitGraphRequest";
 import type { GitTarget } from "../../ipc/generated/gitOperations/GitTarget";
 import { gitOperations } from "../../ipc/gitOperations";
@@ -116,6 +117,8 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
     let selected: Selection | undefined;
     // Rust can receive concurrent invocations out of order.
     let sequence = 0;
+    // Do not retain file text after the plugin releases a comparison.
+    const compared = new WeakMap<GitComparison, Attempt>();
     const attempts = { history: 0, search: 0, tree: 0, changes: 0, file: 0, local: 0 };
     let revoked = false;
 
@@ -265,6 +268,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
         const value = await execute(owner, pending.attempt);
         if (!current(selection)) return failure("revoked");
         if (!latest() || value.scope !== scope || value.version !== version) return failure("stale");
+        if (source.stream === "local" && "edits" in value) compared.set(value, pending);
         if ("selection" in value) {
           if (pending.rows && pending.rows.selection !== value.selection) return failure("stale");
           pending.rows = { selection: value.selection, count: (pending.rows?.count ?? 0) + value.changes.length };
@@ -345,7 +349,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
         (key, attempt) => ipc.file(key, scope, { version, attempt, commit, path })),
       compareLocal: (scope, version, index, view) => versioned({ stream: "local", index }, scope, version,
         (key, attempt) => ipc.compareLocal(key, scope, { version, index, view, attempt })),
-      async changeIndex(scope, version, action, indices, click, signal, publishing) {
+      async changeIndex(scope, version, action, choice, click, signal, publishing) {
         const selection = selected;
         const key = owner;
         if (!key || !selection || !current(selection) || selection.scope !== scope || !takeClick(click, action)) {
@@ -354,14 +358,26 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
         if (selection.writing) return failure("busy");
         if (selection.graphVersion == null) return failure("notCheckout");
         const snapshot = selection.snapshot;
-        if (!snapshot || snapshot.version !== version || !indices.length ||
-            indices.some(index => !validIndex(index, snapshot.count))) return failure("stale");
+        if (!snapshot || snapshot.version !== version) return failure("stale");
+        const local = selection.local;
+        let target: WireSelection;
+        if (choice.kind === "files") {
+          const indices = [...choice.indices];
+          if (!indices.length || indices.some(index => !validIndex(index, snapshot.count))) return failure("stale");
+          target = { kind: "files", indices };
+        } else if (choice.kind === "lines") {
+          if (!local || compared.get(choice.comparison) !== local ||
+              !validIndex(choice.index, snapshot.count) || !choice.ranges.length) return failure("stale");
+          if (choice.ranges.length > 50_000) return failure("indexTooLarge");
+          const ranges = choice.ranges.map(({ edit, side, start, end }) => ({ edit, side, start, end }));
+          target = { kind: "lines", comparison: local.attempt, index: choice.index, ranges };
+        } else return failure("stale");
         if (signal.aborted) return { ok: true, value: "cancelled" };
         selection.writing = true;
         try {
-          const plan = await ipc.prepareIndex(key, scope, { version, action, indices: [...indices], attempt: ++writeAttempt });
+          const plan = await ipc.prepareIndex(key, scope, { version, action, selection: target, attempt: ++writeAttempt });
           const valid = () => current(selection) && selection.snapshot?.version === version &&
-            plan.action === action && plan.changes.length > 0;
+            (target.kind === "files" || selection.local === local) && plan.action === action && plan.changes.length > 0;
           if (!signal.aborted && valid()) publishing();
           if (signal.aborted || !valid()) {
             await ipc.decideIndex(key, scope, plan.id, "cancel").catch(() => {});

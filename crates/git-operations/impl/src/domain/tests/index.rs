@@ -19,7 +19,7 @@ fn prepare() -> State {
             request: GitIndexRequest {
                 version: "v".into(),
                 action: GitIndexAction::Stage,
-                indices: vec![0],
+                selection: wire::GitIndexSelection::Files { indices: vec![0] },
                 attempt: 1,
             },
         },

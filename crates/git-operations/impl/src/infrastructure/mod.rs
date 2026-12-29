@@ -167,7 +167,7 @@ impl GitOperations {
         owner: String,
         key: String,
         request: GitLocalRequest,
-    ) -> Result<GitComparison, GitFailure> {
+    ) -> Result<Arc<GitComparison>, GitFailure> {
         match self
             .request(|ask| Event::Compare {
                 ask,
@@ -178,7 +178,7 @@ impl GitOperations {
             })
             .await?
         {
-            Observed::Comparison(result) => Ok(*result),
+            Observed::LocalComparison(result) => Ok(result),
             _ => Err(GitFailure::Unavailable),
         }
     }
@@ -412,9 +412,12 @@ impl Handler {
 impl Effects<Effect, Event> for Handler {
     fn run(&mut self, effect: Effect, events: &Events<Event>) {
         match effect {
-            Effect::PrepareIndex { ask, key, request } => {
-                self.prepare_index(events, key, ask, request)
-            }
+            Effect::PrepareIndex {
+                ask,
+                key,
+                request,
+                pair,
+            } => self.prepare_index(events, key, ask, request, pair),
             Effect::ApplyIndex {
                 ask,
                 key,
@@ -439,7 +442,7 @@ impl Effects<Effect, Event> for Handler {
                             local
                                 .ok_or(GitFailure::Stale)?
                                 .read(pin, scope, request, cancelled)
-                                .map(|pair| Observed::Comparison(Box::new(pair)))
+                                .map(|pair| Observed::LocalComparison(Arc::new(pair)))
                         }),
                     );
             }

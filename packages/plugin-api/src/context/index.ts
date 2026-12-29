@@ -222,7 +222,7 @@ export type {
 export type {
   GitChange, GitCommitChange, GitCommitKind, GitCommitPage, GitCommitRange, GitCommitSide,
   GitComparison, GitConflictSide, GitContent, GitDetail, GitExtent, GitFailure, GitFile, GitFileVersion,
-  GitGraphPage, GitGraphRow, GitHead, GitIndexAction, GitIndexResult, GitLineEdit, GitLocalView, GitMovement, GitName, GitNotice,
+  GitGraphPage, GitGraphRow, GitHead, GitIndexAction, GitIndexResult, GitIndexSelection, GitLineEdit, GitLineRange, GitLocalView, GitMovement, GitName, GitNotice,
   GitOperation, GitOperations, GitRebaseBackend, GitReference, GitRepository,
   GitResult, GitScope, GitSearch, GitSnapshot, GitStage, GitTreeDirectory, GitTreeEntry, GitTreeKind, GitTreePage,
 } from "./gitOperations.ts";

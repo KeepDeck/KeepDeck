@@ -122,7 +122,13 @@ Within one scope, compare `repository.graphVersion` to detect changes to HEAD, v
 
 Only the required built-in Git view has access to `changeIndex`. Call it synchronously in the click handler of a native button with `data-git-index="stage"` or `data-git-index="unstage"`. Pass the original mouse event (including a keyboard-generated click), an abort signal and a callback for the start of publication. A synthetic event, a reused click, a folder scope or a superseded selection cannot authorize a change. The trusted main page checks the click. No external plugin, command or MCP handler receives this port.
 
-Use `snapshot.version` and the original indices in `snapshot.changes` for exactly the requested group. Stage takes the working side, Unstage takes the index side. A rename affects both names on that side. A copy affects only the destination. A partial selection never expands to the rest of the checkout. The operation leaves working files alone.
+Use `snapshot.version` and `{ kind: "files", indices }` with the original positions in `snapshot.changes` for exactly the requested group. Stage takes the working side, Unstage takes the index side. A rename affects both names on that side. A copy affects only the destination. A partial selection never expands to the rest of the checkout. The operation leaves working files alone.
+
+For a partial edit pass `{ kind: "lines", index, comparison, ranges }`. Use the original object returned by the latest `compareLocal` on this scope. Stage uses the working view. Unstage uses the staged view. The host sends the comparison attempt and coordinates to Rust. File content and paths come from the accepted comparison, shared until it is replaced or the scope or snapshot changes.
+
+Each range has a zero-based `edit` in `comparison.edits`, a `side` of `before` or `after`, and offsets `[start, end)` within that side of the edit. Ranges must be nonempty and disjoint. A hunk selects both sides of successive edits separated by at most six unchanged lines. Expanding context does not change it. Stage removes selected old lines and inserts selected new ones. Unstage restores selected old lines and drops selected new ones. Old lines precede new lines within a replacement. Selecting just one side can therefore insert or delete lines independently.
+
+Only tracked text modifications with the same regular file mode and path throughout are eligible. Each side and the result must fit in 1 MiB. A selection that would join an unterminated line to another line fails. Stage also rejects conversions that would change the displayed bytes. On a stale comparison keep the original selection for review and require a new click. Never reuse positions on different content or fall back to the entire file.
 
 A group is accepted or rejected as a whole. An `indexTooLarge` result means the request exceeded a limit, such as 4,096 paths, 16 MiB of working files for Stage or a 64 MiB index. A rename can contribute two paths. Let the user choose a smaller group when possible. An `indexUnsupported` result covers cases such as a selected gitlink or a file with a filter attribute. Refreshing alone cannot remove either restriction.
 
@@ -130,7 +136,7 @@ Rust resolves the byte paths from its own snapshot and builds a temporary index.
 
 Abort during preparation to prevent publication. After publication starts the operation owns cleanup even if the view closes. Refresh the snapshot on completion. If the result is `unknown`, inspect the refreshed index before deciding whether another action is needed. The service keeps no durable receipt across an app restart.
 
-The Git panel shows progress and the last result in Activity. The view keeps at most 50 results in memory across its working directories. It shows only the current directory’s entries and clears them on disposal. A receipt contains a timestamp, action, file count and outcome. Keep filenames, command output and credentials out of receipts.
+The Git panel shows progress and the last result in Activity. The view keeps at most 50 results in memory across its working directories. It shows only the current directory’s entries and clears them on disposal. A receipt contains a timestamp, action, file or line count and outcome. Keep filenames, command output and credentials out of receipts.
 
 ### Comparing local changes
 
