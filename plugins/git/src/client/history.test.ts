@@ -136,6 +136,46 @@ it.each(["target", "version", "revoked"] as const)("discards the first page on %
   expect(loaded(history)).toEqual([]);
 });
 
+it.each(["search", "preview"] as const)("keeps an explicit %s selection through graph failure and retry", async source => {
+  const { git, session, history } = fixture();
+  await until(history, s => !!s.rows.length);
+  session.update({ place: "hidden" });
+  git.graph.mockResolvedValueOnce({ ok: false, error: "unavailable" }).mockResolvedValueOnce(page(["other"]));
+  session.update(panel);
+  await until(history, s => s.loading);
+  const selected = source === "search" ? row("match") : history.getSnapshot().rows.at(0);
+  if (!selected) throw new Error("Missing first page");
+  history.select(selected);
+  await until(history, s => !!s.failure);
+  expect(loaded(history)).toEqual([]);
+  expect(history.getSnapshot().selected).toBe(selected);
+  history.retry();
+  expect(history.getSnapshot().selected).toBe(selected);
+  await until(history, s => !s.loading);
+  expect(history.getSnapshot().selected).toBe(selected);
+  git.snapshot.mockResolvedValueOnce(ok(snapshot("root", "g2")));
+  session.refresh();
+  await until(history, s => s.loading);
+  expect(history.getSnapshot().selected).toBeNull();
+});
+
+it("keeps a search selection during automatic and manual recovery of a stale preview", async () => {
+  const { git, session, history } = fixture();
+  await until(history, s => !!s.rows.length);
+  session.update({ place: "hidden" });
+  git.graph.mockResolvedValueOnce(stale).mockResolvedValueOnce(stale);
+  session.update(panel);
+  await until(history, s => s.loading);
+  const hit = row("match");
+  history.select(hit);
+  const changes: (GitGraphRow | null)[] = [];
+  history.subscribe(() => changes.push(history.getSnapshot().selected));
+  await until(history, s => s.failure === "stale");
+  history.retry();
+  await until(history, s => !!s.rows.length && !s.loading);
+  expect(changes.every(selected => selected === hit)).toBe(true);
+});
+
 it("clears a failed preview and ignores late replies after disposal", async () => {
   const { git, session, history } = fixture();
   await until(history, s => !!s.rows.length);

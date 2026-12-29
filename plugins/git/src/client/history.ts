@@ -29,6 +29,7 @@ export function createHistory(git: GitOperations, session: Session) {
   const listeners = new Set<() => void>();
   const selections = new Map<string, string>();
   let state = empty;
+  let explicitSelection = false;
   let active: Walk | undefined;
   // A published Rows view closes over the whole growing table. Keep only
   // the first response's rows, independent of the scope and continuation.
@@ -51,6 +52,12 @@ export function createHistory(git: GitOperations, session: Session) {
     return selected ?? (oid ? rows.find(row => row.oid === oid) ?? null : null);
   }
 
+  // An explicit choice (including a search hit) belongs to this graph,
+  // even when its rows are unavailable or the walk has to restart.
+  function withoutRows() {
+    return { ...empty, selected: explicitSelection ? state.selected : null };
+  }
+
   async function read(walk: Walk, preview?: GitGraphRow[]) {
     const { scope, version, next } = walk;
     walk.next = undefined;
@@ -60,7 +67,7 @@ export function createHistory(git: GitOperations, session: Session) {
         preview: true, loading: true, more: false,
       });
     } else {
-      publish({ ...(next === undefined ? empty : state), loading: true, more: false });
+      publish({ ...(next === undefined ? withoutRows() : state), loading: true, more: false });
     }
     if (active !== walk) return;
     const request = next === undefined ? git.graph(scope, version) : git.graph(scope, version, next);
@@ -70,11 +77,11 @@ export function createHistory(git: GitOperations, session: Session) {
       first = undefined;
       if (result.error === "changed" || result.error === "revoked") return session.invalidate(scope, result.error);
       if (result.error === "stale" && walk.pages > walk.restartAfter) {
-        if (preview) publish({ ...empty, loading: true });
+        if (preview) publish({ ...withoutRows(), loading: true });
         if (active === walk) refresh(walk);
         return;
       }
-      publish({ ...(preview ? empty : state), loading: false, failure: result.error });
+      publish({ ...(preview ? withoutRows() : state), loading: false, failure: result.error });
       return;
     }
     const page = result.value;
@@ -82,7 +89,9 @@ export function createHistory(git: GitOperations, session: Session) {
     walk.next = page.next ?? undefined;
     walk.pages++;
     // Rebind a preview selection by oid, but keep independent search hits.
-    const selected = restored(page.rows, state.selected && preview?.includes(state.selected) ? null : state.selected);
+    const selected = state.selected && preview?.includes(state.selected)
+      ? restored(page.rows, null) ?? (explicitSelection ? state.selected : null)
+      : restored(page.rows);
     publish({ rows: walk.rows.append(page.rows), selected, loading: false, more: page.next !== null });
   }
 
@@ -94,12 +103,15 @@ export function createHistory(git: GitOperations, session: Session) {
       const reopening = !active && loading && !failure && target === first?.target && !snapshot && scope?.extent !== "folder";
       if (facts.place !== "hidden" && !reopening) first = undefined;
       active = undefined;
+      explicitSelection = false;
       if (state !== empty) publish(empty);
       return;
     }
     const version = snapshot.repository.graphVersion;
     if (refreshing && loading) return;
-    if (!refreshing && active?.scope === scope.scope && active.version === version) return;
+    const sameGraph = active?.scope === scope.scope && active.version === version && active.target === target;
+    if (!refreshing && sameGraph) return;
+    if (!sameGraph) explicitSelection = false;
     if (active || first?.target !== target || first.version !== version) first = undefined;
     // Scrolling can immediately request the same pages after a restart.
     // Only recover automatically again once we get past the failed page.
@@ -110,6 +122,7 @@ export function createHistory(git: GitOperations, session: Session) {
 
   function select(row: GitGraphRow | null) {
     if (!active) return;
+    explicitSelection = !!row;
     if (row) selections.set(active.target, row.oid);
     else selections.delete(active.target);
     if (state.selected !== row) publish({ ...state, selected: row });
