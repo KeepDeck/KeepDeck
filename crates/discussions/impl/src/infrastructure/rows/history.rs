@@ -189,3 +189,55 @@ pub(super) fn read(
         next,
     }))
 }
+
+// A notification may identify a reply, not the original comment. Require
+// the selected thread in this recipient's batch before following it back.
+pub(super) fn notice_thread(
+    tx: &Transaction<'_>,
+    scope: &Scope<'_>,
+    link: &keepdeck_discussions_api::ReviewLink,
+    thread_id: &str,
+    after: i64,
+) -> Result<Facts> {
+    let uid = &link.review_uid;
+    let root = tx.query_row(
+        "SELECT d.review,d.message,d.thread,d.round,d.version,d.body,d.opened_review,
+                d.git_source,d.payload,v.publication,d.author,m.visible_at,d.original_presentation
+           FROM messages m
+           JOIN published_versions v ON v.message=m.id
+           JOIN anchored_drafts d ON d.message=m.id AND d.version=v.version
+          WHERE d.workspace=?1 AND d.source=?2 AND m.review=?3 AND m.thread=?4 AND m.is_reply=0
+            AND EXISTS (
+                SELECT 1 FROM notices n
+                JOIN published_versions b ON b.publication=n.publication
+                JOIN messages hit ON hit.id=b.message
+                WHERE n.recipient=?5 AND n.publication=?6 AND hit.review=m.review AND hit.thread=m.thread
+            )",
+        params![scope.target.resource.workspace, scope.source, uid, thread_id, scope.author, link.publication_id],
+        published,
+    ).optional()?;
+    let Some(root) = root else {
+        return Ok(Facts::Missing);
+    };
+    let page = ReviewPage::Replies {
+        thread_id: thread_id.into(),
+        after,
+    };
+    let Facts::History(Review {
+        items: ReviewItems::Replies(replies),
+        next,
+        ..
+    }) = read(tx, scope, uid, &page, None)?
+    else {
+        return Ok(Facts::Missing);
+    };
+    let next = match next {
+        Some(ReviewPage::Replies { after, .. }) => Some(after),
+        _ => None,
+    };
+    Ok(Facts::NoticeThread {
+        root: Box::new(root),
+        replies,
+        next,
+    })
+}

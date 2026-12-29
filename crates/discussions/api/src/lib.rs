@@ -228,6 +228,11 @@ pub enum Request {
     Open {
         link: ReviewLink,
     },
+    NoticeThread {
+        link: ReviewLink,
+        thread_id: String,
+        after: i64,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, serde::Deserialize)]
@@ -347,6 +352,11 @@ pub enum Reply {
     Linked {
         changed: bool,
         messages: Vec<PublishedMessage>,
+    },
+    NoticeThread {
+        root: Box<PublishedMessage>,
+        replies: Vec<PublishedMessage>,
+        next: Option<i64>,
     },
     Forgotten,
 }

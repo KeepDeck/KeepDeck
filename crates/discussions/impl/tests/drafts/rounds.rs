@@ -684,3 +684,78 @@ fn revocation_and_reassignment_invalidate_queued_writes_replays_and_delayed_deli
     );
     storage::checked(&Connection::open(&path).unwrap());
 }
+
+#[test]
+fn a_reply_notice_follows_its_published_root_and_only_that_thread_across_rounds() {
+    use keepdeck_discussions_api::{Author, ReviewLink};
+    let dir = tempdir().unwrap();
+    let owner = Owner::default();
+    let mut store = Store::open(&dir.path().join("db"), owner.clone()).unwrap();
+    let mut run = |who, t: &Target, r| owner.run(&mut store, who, on(t, r));
+    let root = draft(run(
+        agent(FIRST),
+        &git(),
+        anchored(None, "root", selection(b"old.rs", 7)),
+    ));
+    let uid = &root.message.review_uid;
+    let other = draft(run(
+        agent(FIRST),
+        &git(),
+        create(Some(uid), "other", "other"),
+    ));
+    receipt(run(
+        agent(FIRST),
+        &git(),
+        publish(uid, "start", &[&root, &other]),
+    ));
+    let epoch = assigned(run(Subject::User, &git(), assign(&root)));
+    run(agent(SECOND), &revised(), present(&root, 1, "next", &epoch)).unwrap();
+    let answer = draft(run(agent(SECOND), &revised(), reply(&root, 2, "reply")));
+    draft(run(agent(SECOND), &revised(), reply(&root, 2, "private")));
+    let batch = receipt(run(
+        agent(SECOND),
+        &revised(),
+        notices::send(&answer, vec![Author::User]),
+    ));
+    let link = ReviewLink {
+        workspace: git().resource.workspace,
+        review_uid: uid.clone(),
+        publication_id: batch.id,
+    };
+    let read = |issue: &Draft| Request::NoticeThread {
+        link: link.clone(),
+        thread_id: issue.thread_id.clone(),
+        after: 0,
+    };
+    let mut current = Target {
+        presentation: Presentation::Unavailable,
+        ..git()
+    };
+    assert_eq!(
+        run(Subject::User, &current, read(&other)),
+        Err(Failure::Missing)
+    );
+    assert_eq!(
+        run(agent(FIRST), &current, read(&root)),
+        Err(Failure::Denied)
+    );
+    let Ok(Reply::NoticeThread {
+        root: saved,
+        replies,
+        next: None,
+    }) = run(Subject::User, &current, read(&root))
+    else {
+        panic!()
+    };
+    assert_eq!(saved.revision, root);
+    assert_eq!(replies.len(), 1);
+    assert_eq!(replies[0].revision, answer);
+    current.resource.source = Source::Git {
+        repository: "repo".into(),
+        worktree: "foreign".into(),
+    };
+    assert_eq!(
+        run(Subject::User, &current, read(&root)),
+        Err(Failure::Missing)
+    );
+}

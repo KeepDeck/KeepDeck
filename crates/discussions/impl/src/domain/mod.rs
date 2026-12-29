@@ -150,6 +150,11 @@ pub(crate) enum Facts {
     Storage(storage::Usage),
     Catalog(Vec<keepdeck_discussions_api::ReviewSummary>, Option<u32>),
     History(keepdeck_discussions_api::Review),
+    NoticeThread {
+        root: Box<PublishedMessage>,
+        replies: Vec<PublishedMessage>,
+        next: Option<i64>,
+    },
     Thread(thread::Current),
     Recorded(Option<keepdeck_discussions_api::Decision>),
     Presentation {
@@ -231,9 +236,10 @@ pub(crate) fn update(state: &State, event: Event<'_>) -> Next<State, Effect> {
             let allowed = match (&subject, operation) {
                 (Subject::User, Operation::Draft { .. } | Operation::Storage(_))
                 | (Subject::Lifecycle, Operation::ForgetWorkspace { .. }) => true,
-                (Subject::Agent { .. }, Operation::Draft { request, .. }) => {
-                    !matches!(request, Request::Assign { .. })
-                }
+                (Subject::Agent { .. }, Operation::Draft { request, .. }) => !matches!(
+                    request,
+                    Request::Assign { .. } | Request::NoticeThread { .. }
+                ),
                 _ => false,
             };
             if !allowed {
@@ -330,6 +336,7 @@ fn valid(operation: &Operation) -> bool {
                         | Request::Inbox
                         | Request::Deliver { .. }
                         | Request::Open { .. }
+                        | Request::NoticeThread { .. }
                         | Request::Review { .. }
                 )
         }
@@ -393,10 +400,16 @@ fn valid(operation: &Operation) -> bool {
             Request::Deliveries { publication_id } | Request::Deliver { publication_id } => {
                 !publication_id.is_empty()
             }
-            Request::Open { link } => {
+            Request::Open { link } | Request::NoticeThread { link, .. } => {
                 link.workspace == resource.workspace
                     && !link.review_uid.is_empty()
                     && !link.publication_id.is_empty()
+                    && match request {
+                        Request::NoticeThread {
+                            thread_id, after, ..
+                        } => !thread_id.is_empty() && *after >= 0,
+                        _ => true,
+                    }
             }
             Request::Reviews { before } => before.is_none_or(|n| n > 0),
             Request::Review { review_uid, page } => {
@@ -458,6 +471,18 @@ fn decide(request: &Request, facts: Facts) -> Effect {
                 Answer(Err(Failure::Conflict))
             }
         }
+        (
+            Request::NoticeThread { .. },
+            Facts::NoticeThread {
+                root,
+                replies,
+                next,
+            },
+        ) => Answer(Ok(Reply::NoticeThread {
+            root,
+            replies,
+            next,
+        })),
         (_, Facts::Missing) => Answer(Err(Failure::Missing)),
         (Request::Present { current, .. }, Facts::Presented(receipt)) => {
             if let Some(number) =

@@ -151,6 +151,32 @@ fn a_restarted_agent_collects_the_original_link_without_a_diff_and_only_a_receiv
     drop(other);
 
     let host = restart(FIRST);
+    let open = |request| {
+        let ticket = host
+            .db
+            .user(host.page(), work.clone(), request, deadline())
+            .unwrap();
+        let reply = run(&host, &repo, ticket, None).unwrap();
+        serde_json::to_value(bridge::page_answer(reply).unwrap()).unwrap()
+    };
+    let choices = open(Request::Open {
+        link: person.notice.link.clone(),
+    });
+    assert_eq!(
+        choices[0]["location"],
+        serde_json::json!({
+            "path": "a", "side": "After", "lines": {"start": 0, "end": 1}
+        })
+    );
+    let page = Request::NoticeThread {
+        link: person.notice.link.clone(),
+        thread_id: choices[0]["thread"].as_str().unwrap().into(),
+        after: 0,
+    };
+    let history = open(page.clone());
+    assert_eq!(history["root"]["body"], "one");
+    assert_eq!(history["quote"], "after\n");
+    assert_eq!(history, open(page));
     let collect = |req, receiver| run(&host, &repo, agent(&host, &work, req), receiver);
     let Reply::Deliveries(inbox) = collect(Request::Inbox, None).unwrap() else {
         panic!()

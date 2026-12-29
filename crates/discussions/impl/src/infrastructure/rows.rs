@@ -265,6 +265,10 @@ pub(super) fn inspect(
             publication::read(tx, target, &source, &presentation, review_uid, None)
                 .map_err(unavailable)
         }
+        Request::NoticeThread { link, thread_id, after } => history::notice_thread(
+            tx, &publication::Scope { target, source: &source, presentation: &presentation, author },
+            link, thread_id, *after,
+        ).map_err(unavailable),
         Request::Inbox
         | Request::Deliveries { .. }
         | Request::Deliver { .. }

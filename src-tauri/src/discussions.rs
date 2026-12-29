@@ -606,6 +606,7 @@ impl Discussions {
                         | Request::Deliveries { .. }
                         | Request::Deliver { .. }
                         | Request::Open { .. }
+                        | Request::NoticeThread { .. }
                         | Request::Review { .. }
                 )
             {

@@ -1,7 +1,10 @@
 //! The main page can collect its own notices for the existing Git selection.
 //! No path, workspace, author, session or permission comes from this wire.
 use super::*;
-use keepdeck_discussions_api::{DeliveryStatus, Resource, ReviewLink};
+use keepdeck_discussions_api::{
+    anchor::Side, DeliveryStatus, PublishedMessage, Resource, ReviewLink,
+};
+use keepdeck_git_operations::domain::wire::GitName;
 use keepdeck_git_operations::infrastructure::GitOperations;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
@@ -18,6 +21,16 @@ pub(crate) enum Action {
     Open {
         review: String,
         publication: String,
+    },
+    Threads {
+        review: String,
+        publication: String,
+    },
+    Thread {
+        review: String,
+        publication: String,
+        thread: String,
+        after: i64,
     },
 }
 
@@ -36,11 +49,47 @@ pub(crate) struct Comment {
 }
 
 #[derive(Serialize)]
+pub(crate) struct Location {
+    path: GitName,
+    side: Side,
+    lines: std::ops::Range<u32>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct Choice {
+    thread: String,
+    location: Option<Location>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct Post {
+    id: String,
+    body: String,
+    round: u32,
+}
+
+fn post(message: PublishedMessage) -> Post {
+    let draft = message.revision;
+    Post {
+        id: draft.message.message_id,
+        body: draft.body,
+        round: draft.round,
+    }
+}
+
+#[derive(Serialize)]
 #[serde(untagged)]
 pub(crate) enum Answer {
     Inbox(Vec<Item>),
     Receipt,
     Open(Vec<Comment>),
+    Choices(Vec<Choice>),
+    Thread {
+        root: Post,
+        quote: Option<String>,
+        replies: Vec<Post>,
+        next: Option<i64>,
+    },
 }
 
 pub(crate) fn answer(reply: Reply) -> Result<Answer, ()> {
@@ -73,6 +122,59 @@ pub(crate) fn answer(reply: Reply) -> Result<Answer, ()> {
     }
 }
 
+// Only the in-app view gets identifiers for navigating to a thread.
+// The mail response remains the original list of comments and quotations.
+pub(super) fn page_answer(reply: Reply) -> Result<Answer, ()> {
+    match reply {
+        Reply::Linked { messages, .. } => {
+            let mut seen = std::collections::BTreeSet::new();
+            let mut choices = Vec::new();
+            for message in messages {
+                let thread = message.revision.thread_id;
+                if !seen.insert(thread.clone()) {
+                    continue;
+                }
+                let location = match message.revision.anchor {
+                    Some(Anchor::GitV1(lines)) => {
+                        let file = match lines.side {
+                            Side::Before => lines.before,
+                            Side::After => lines.after,
+                        }
+                        .ok_or(())?;
+                        Some(Location {
+                            path: file.path.into(),
+                            side: lines.side,
+                            lines: lines.lines,
+                        })
+                    }
+                    None => None,
+                    _ => return Err(()),
+                };
+                choices.push(Choice { thread, location });
+            }
+            Ok(Answer::Choices(choices))
+        }
+        Reply::NoticeThread {
+            mut root,
+            replies,
+            next,
+        } => {
+            let quote = match root.revision.anchor.take() {
+                Some(Anchor::GitV1(lines)) => Some(lines.excerpt.quote),
+                None => None,
+                _ => return Err(()),
+            };
+            Ok(Answer::Thread {
+                root: post(*root),
+                quote,
+                replies: replies.into_iter().map(post).collect(),
+                next,
+            })
+        }
+        _ => answer(reply),
+    }
+}
+
 fn collect(
     service: &Discussions,
     scope: ReviewAccess,
@@ -90,9 +192,14 @@ fn collect(
         presentation: Presentation::Unavailable,
     };
     let mut receiver: Option<Receiver> = None;
+    let legacy_open = matches!(&action, Action::Open { .. });
     let request = match action {
         Action::Inbox => Request::Inbox,
         Action::Open {
+            review,
+            publication,
+        }
+        | Action::Threads {
             review,
             publication,
         } => Request::Open {
@@ -101,6 +208,20 @@ fn collect(
                 review_uid: review,
                 publication_id: publication,
             },
+        },
+        Action::Thread {
+            review,
+            publication,
+            thread,
+            after,
+        } => Request::NoticeThread {
+            link: ReviewLink {
+                workspace: target.resource.workspace.clone(),
+                review_uid: review,
+                publication_id: publication,
+            },
+            thread_id: thread,
+            after,
         },
         Action::Receipt {
             id,
@@ -138,7 +259,9 @@ fn collect(
     let mut result = Err(());
     service
         .execute_notices(ticket, checkout, receiver, |reply| {
-            result = reply.map_err(|_| ()).and_then(answer);
+            result = reply
+                .map_err(|_| ())
+                .and_then(if legacy_open { answer } else { page_answer });
         })
         .map_err(|_| ())?;
     result
