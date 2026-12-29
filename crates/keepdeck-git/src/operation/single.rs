@@ -202,3 +202,112 @@ fn quit(checkout: &Checkout, kind: Kind, snap: &Snapshot, head: &str) -> Result<
     }
     Ok(())
 }
+
+/// A matching receipt authenticates a single stopped change. Never continue
+/// a sequencer or call its abort handler, even if a todo appears meanwhile.
+pub fn finish(
+    checkout: &Checkout,
+    version: &str,
+    action: control::Action,
+    marker: [u8; 32],
+) -> Result<Outcome, Error> {
+    let root = checkout.selected();
+    let private = open_dir(&checkout.layout().private).map_err(|_| Changed)?;
+    let index = status::index_stamp(&private).map_err(|_| Changed)?;
+    let snap = control::current(checkout, version)?;
+    let (kind, target) = match &snap.operation {
+        Some(Operation::CherryPick {
+            head: Some(target),
+            sequenced: false,
+        }) => (Kind::CherryPick, target),
+        Some(Operation::Revert {
+            head: Some(target),
+            sequenced: false,
+        }) => (Kind::Revert, target),
+        _ => return Err(Unsupported),
+    };
+    if snap.stop != Some(marker) || action == control::Action::Skip {
+        return Err(Unsupported);
+    }
+    attached(checkout, &snap)?;
+    let head = snap.status.oid.as_deref().ok_or(Changed)?;
+    let branch = snap.status.branch.as_deref().ok_or(Changed)?;
+    for name in [
+        "index.lock",
+        "HEAD.lock",
+        "SQUASH_MSG",
+        "MERGE_AUTOSTASH",
+        "MERGE_MODE",
+    ] {
+        if exists(&private, name, FileKind::File)? {
+            return Err(Unsupported);
+        }
+    }
+    if snap
+        .status
+        .entries
+        .iter()
+        .any(|e| matches!(e.kind, status::StatusKind::Untracked))
+    {
+        return Err(Error::Dirty);
+    }
+    let tree = control::object(&private, "AUTO_MERGE", head.len())?;
+    if action == control::Action::Continue {
+        if control::unmerged(&snap) {
+            return Err(Error::Unresolved);
+        }
+        if snap.resolved.is_empty() {
+            return Err(Unsupported);
+        }
+        exists(&private, "COMMIT_EDITMSG", FileKind::File)?;
+        super::marker(&private, "MERGE_MSG", commit::MAX_MESSAGE_BYTES as u64)?
+            .ok_or(Unsupported)?;
+    }
+    control::check_edits(checkout, &snap, action, &tree, head, &[])?;
+    let args: &[&str] = if action == control::Action::Abort {
+        &["read-tree", "--reset", "-u", head]
+    } else {
+        &[
+            "commit",
+            "--no-edit",
+            "--cleanup=strip",
+            "--no-gpg-sign",
+            "--no-verify",
+        ]
+    };
+    let command = control::command(root, args)?;
+    let current = control::current(checkout, version)?;
+    if current.stop != Some(marker) || status::index_stamp(&private).map_err(|_| Changed)? != index
+    {
+        return Err(Changed);
+    }
+    if action == control::Action::Continue {
+        if snap.status.entries.is_empty() {
+            return Ok(
+                quit(checkout, kind, &snap, head).map_or(Outcome::Unknown, |_| Outcome::Empty)
+            );
+        }
+        return Ok(control::dispatch(command, |success| {
+            if !success {
+                return Outcome::Unknown;
+            }
+            observe(checkout, &private, kind, head, branch, target, true)
+                .unwrap_or(Outcome::Unknown)
+        }));
+    }
+    Ok(control::dispatch(command, |success| {
+        if !success {
+            return Outcome::Unknown;
+        }
+        let Ok(reset) = snapshot::read_for_index(checkout) else {
+            return Outcome::Unknown;
+        };
+        if !reset.status.entries.is_empty()
+            || reset.stop != Some(marker)
+            || !kind.stopped(&reset, target)
+        {
+            return Outcome::Unknown;
+        }
+        quit(checkout, kind, &reset, head).map_or(Outcome::Unknown, |_| Outcome::Completed)
+    }))
+}

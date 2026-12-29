@@ -191,3 +191,201 @@ async fn merge_requires_an_exact_mainline_and_rechecks_the_destination() {
     assert!(root.join("one").exists());
     assert!(!root.join("two").exists());
 }
+
+use keepdeck_git_operations::domain::wire::{
+    GitConflictAction as Action, GitConflictActionRequest, GitConflictChoice, GitStopMatch,
+};
+
+impl Session {
+    async fn control(&self, action: Action, attempt: u64) -> Result<Outcome, GitFailure> {
+        let version = self
+            .ops
+            .snapshot(self.owner.clone(), self.scope.clone())
+            .await
+            .unwrap()
+            .version;
+        self.ops
+            .apply_conflict(
+                self.owner.clone(),
+                self.scope.clone(),
+                GitConflictActionRequest {
+                    id: Uuid::new_v4().to_string(),
+                    version,
+                    action,
+                    attempt,
+                    token: None,
+                },
+            )
+            .await
+    }
+}
+
+async fn stopped(root: &Path, kind: Kind) -> String {
+    let base = init(root);
+    git(root, &["checkout", "-qb", "side"]);
+    let change = commit(root, "file", "incoming");
+    let start = if kind == Kind::Revert { &change } else { &base };
+    git(root, &["checkout", "-q", "main"]);
+    git(root, &["reset", "--hard", start]);
+    let original = commit(root, "file", "local");
+    let session = Session::open(root).await;
+    let plan = session.preview(kind, &change, None, 1).await.unwrap();
+    assert_eq!(session.start(&plan).await, Ok(Outcome::Conflict));
+    assert_eq!(read(root, &["rev-parse", "HEAD"]), original);
+    original
+}
+
+#[tokio::test]
+async fn cherry_pick_and_revert_continue_only_a_recorded_resolution_after_restart() {
+    for kind in [Kind::CherryPick, Kind::Revert] {
+        let home = tempfile::tempdir().unwrap();
+        let root = &home.path().join("repo");
+        let original = stopped(root, kind).await;
+        let session = Session::open(root).await;
+        let snap = session
+            .ops
+            .snapshot(session.owner.clone(), session.scope.clone())
+            .await
+            .unwrap();
+        assert_eq!(
+            snap.repository.unwrap().stop_match,
+            Some(GitStopMatch::Start)
+        );
+        assert_eq!(
+            session.control(Action::Continue, 1).await,
+            Err(GitFailure::OperationUnresolved)
+        );
+        assert_eq!(
+            session
+                .control(
+                    Action::Resolve {
+                        index: 0,
+                        choice: GitConflictChoice::Theirs
+                    },
+                    2
+                )
+                .await,
+            Ok(Outcome::Completed)
+        );
+        assert_eq!(
+            session.control(Action::Continue, 3).await,
+            Ok(Outcome::Completed)
+        );
+        assert_eq!(read(root, &["rev-parse", "HEAD^"]), original);
+        assert_eq!(
+            read(root, &["show", "HEAD:file"]),
+            if kind == Kind::CherryPick {
+                "incoming"
+            } else {
+                "base"
+            }
+        );
+        assert_eq!(read(root, &["status", "--short"]), "");
+        assert!(!root.join("editor-ran").exists());
+    }
+}
+
+#[tokio::test]
+async fn single_abort_restores_only_the_unmodified_stop_and_never_runs_a_foreign_sequence() {
+    for kind in [Kind::CherryPick, Kind::Revert] {
+        let home = tempfile::tempdir().unwrap();
+        let root = &home.path().join("repo");
+        let original = stopped(root, kind).await;
+        let session = Session::open(root).await;
+        if kind == Kind::CherryPick {
+            let seq = root.join(".git/sequencer");
+            fs::create_dir(&seq).unwrap();
+            fs::write(seq.join("todo"), "exec touch injected\n").unwrap();
+            assert!(session.control(Action::Continue, 1).await.is_err());
+            assert!(!root.join("injected").exists());
+            fs::remove_dir_all(seq).unwrap();
+            assert_eq!(
+                session.control(Action::Abort, 2).await,
+                Ok(Outcome::Completed)
+            );
+            assert_eq!(read(root, &["status", "--short"]), "");
+            assert_eq!(fs::read_to_string(root.join("file")).unwrap(), "local");
+        } else {
+            fs::write(root.join("file"), "keep my work").unwrap();
+            assert_eq!(
+                session.control(Action::Abort, 1).await,
+                Err(GitFailure::OperationDirty)
+            );
+            assert_eq!(
+                fs::read_to_string(root.join("file")).unwrap(),
+                "keep my work"
+            );
+            fs::write(root.join(".git/MERGE_MSG"), "other").unwrap();
+            assert_eq!(
+                session.control(Action::Abort, 2).await,
+                Err(GitFailure::OperationUnsupported)
+            );
+        }
+        assert_eq!(read(root, &["rev-parse", "HEAD"]), original);
+    }
+}
+
+#[tokio::test]
+async fn resolving_to_ours_drops_the_empty_pick_without_a_commit() {
+    let home = tempfile::tempdir().unwrap();
+    let root = &home.path().join("repo");
+    let original = stopped(root, Kind::CherryPick).await;
+    let session = Session::open(root).await;
+    assert_eq!(
+        session
+            .control(
+                Action::Resolve {
+                    index: 0,
+                    choice: GitConflictChoice::Ours
+                },
+                1
+            )
+            .await,
+        Ok(Outcome::Completed)
+    );
+    assert_eq!(
+        session.control(Action::Continue, 2).await,
+        Ok(Outcome::Empty)
+    );
+    assert_eq!(read(root, &["rev-parse", "HEAD"]), original);
+    assert!(!root.join(".git/CHERRY_PICK_HEAD").exists());
+}
+
+#[tokio::test]
+async fn merge_revert_resolves_against_the_selected_mainline_parent() {
+    let home = tempfile::tempdir().unwrap();
+    let root = &home.path().join("repo");
+    init(root);
+    git(root, &["checkout", "-qb", "side"]);
+    let second = commit(root, "two", "second parent");
+    git(root, &["checkout", "-q", "main"]);
+    commit(root, "file", "first parent");
+    git(root, &["merge", "--no-edit", "side"]);
+    let merge = read(root, &["rev-parse", "HEAD"]);
+    let head = commit(root, "file", "new head");
+    let session = Session::open(root).await;
+    let plan = session
+        .preview(Kind::Revert, &merge, Some(&second), 1)
+        .await
+        .unwrap();
+    assert_eq!(session.start(&plan).await, Ok(Outcome::Conflict));
+    assert_eq!(
+        session
+            .control(
+                Action::Resolve {
+                    index: 0,
+                    choice: GitConflictChoice::Theirs
+                },
+                1
+            )
+            .await,
+        Ok(Outcome::Completed)
+    );
+    assert_eq!(
+        session.control(Action::Continue, 2).await,
+        Ok(Outcome::Completed)
+    );
+    assert_eq!(read(root, &["rev-parse", "HEAD^"]), head);
+    assert_eq!(read(root, &["show", "HEAD:file"]), "base");
+    assert_eq!(read(root, &["show", "HEAD:two"]), "second parent");
+}

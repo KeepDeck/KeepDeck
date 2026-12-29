@@ -102,19 +102,49 @@ pub(super) fn read(dir: &Path, operation: &Operation, status: &RepoStatus) -> Op
     } else {
         (0, 2)
     };
-    for (from, slot) in [(base.as_deref(), parent), (Some(ours), 1)] {
-        let changes = compare::paths(dir, from, other).ok()?;
-        let mut sides = HashMap::new();
-        for change in &changes {
-            let path = &change.before.as_ref().or(change.after.as_ref())?.path;
-            sides.insert(path.as_slice(), change);
+    // A merge commit can be replayed against a selected parent. Git's
+    // resolve-undo records the exact preimage but not its parent number.
+    let parents = if matches!(
+        operation,
+        Operation::CherryPick {
+            sequenced: false,
+            ..
+        } | Operation::Revert {
+            sequenced: false,
+            ..
         }
-        paths.retain(|name, stages| {
-            sides.get(name).is_some_and(|change| {
-                matches_stage(stages[slot], change.before.as_ref())
-                    && matches_stage(stages[tip], change.after.as_ref())
-            })
-        });
+    ) {
+        crate::operation::plan::parents(dir, other).ok()?
+    } else {
+        Vec::new()
+    };
+    if parents.len() > 16 {
+        return None;
+    }
+    let bases = if parents.is_empty() {
+        vec![base.as_deref()]
+    } else {
+        parents.iter().map(|p| Some(p.as_str())).collect()
+    };
+    for (from, slot) in [(vec![Some(ours)], 1), (bases, parent)] {
+        let mut matched = std::collections::BTreeSet::new();
+        for from in from {
+            let changes = compare::paths(dir, from, other).ok()?;
+            let mut sides = HashMap::new();
+            for change in &changes {
+                let path = &change.before.as_ref().or(change.after.as_ref())?.path;
+                sides.insert(path.as_slice(), change);
+            }
+            for (name, stages) in &paths {
+                if sides.get(name).is_some_and(|change| {
+                    matches_stage(stages[slot], change.before.as_ref())
+                        && matches_stage(stages[tip], change.after.as_ref())
+                }) {
+                    matched.insert(*name);
+                }
+            }
+        }
+        paths.retain(|name, _| matched.contains(name));
         if paths.is_empty() {
             return None;
         }

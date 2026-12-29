@@ -175,12 +175,13 @@ pub(super) fn protect_untracked(
     Ok(())
 }
 
-fn check_edits(
+pub(super) fn check_edits(
     checkout: &Checkout,
     snapshot: &Snapshot,
     action: Action,
     tree: &str,
-    plan: &Plan,
+    original: &str,
+    remaining: &[String],
 ) -> Result<(), Error> {
     let root = checkout.selected();
     let continuing = action == Action::Continue;
@@ -196,12 +197,12 @@ fn check_edits(
     let reset = match action {
         Action::Continue => None,
         Action::Skip => status.oid.as_deref(),
-        Action::Abort => Some(plan.original.as_str()),
+        Action::Abort => Some(original),
     };
     let remaining = if action == Action::Abort {
         &[][..]
     } else {
-        &plan.remaining
+        remaining
     };
     protect_untracked(root, reset, remaining)?;
 
@@ -504,7 +505,14 @@ pub fn run(checkout: &Checkout, version: &str, action: Action) -> Result<Outcome
     }
     check_config(checkout)?;
     let initial = plan(&private, &snapshot, action)?;
-    check_edits(checkout, &snapshot, action, &tree, &initial)?;
+    check_edits(
+        checkout,
+        &snapshot,
+        action,
+        &tree,
+        &initial.original,
+        &initial.remaining,
+    )?;
     let verb = if matches!(snapshot.operation, Some(Operation::Merge { .. })) {
         "merge"
     } else {

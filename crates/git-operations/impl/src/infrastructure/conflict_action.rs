@@ -80,6 +80,7 @@ impl GitOperations {
 fn perform(
     checkout: &Checkout,
     request: &GitConflictActionRequest,
+    single_stop: Option<[u8; 32]>,
     stop: &mut Option<[u8; 32]>,
 ) -> Result<Outcome, Failure> {
     use control::Action;
@@ -107,6 +108,12 @@ fn perform(
         GitConflictAction::Skip => Action::Skip,
         GitConflictAction::Abort => Action::Abort,
     };
+    if let Some(marker) = single_stop {
+        return outcome(
+            keepdeck_git::operation::single::finish(checkout, &request.version, action, marker),
+            stop,
+        );
+    }
     outcome(control::run(checkout, &request.version, action), stop)
 }
 
@@ -176,6 +183,29 @@ fn recorded(
     {
         return Err(Failure::Busy);
     }
+    // Check before beginning a new receipt. While the writer is active
+    // the journal deliberately withholds all observed stop matches.
+    let mut single_stop = None;
+    if let OperationWrite::Conflict(request) = &request {
+        if !matches!(request.action, GitConflictAction::Resolve { .. }) {
+            use keepdeck_git::operation::Operation;
+            let snap =
+                keepdeck_git::snapshot::read_for_index(checkout).map_err(|_| Failure::Stale)?;
+            if snap.version != request.version {
+                return Err(Failure::Stale);
+            }
+            if matches!(
+                snap.operation,
+                Some(Operation::CherryPick { .. } | Operation::Revert { .. })
+            ) {
+                let marker = snap.stop.ok_or(Failure::OperationUnsupported)?;
+                if journal.matching_stop(checkout, marker).is_none() {
+                    return Err(Failure::OperationUnsupported);
+                }
+                single_stop = Some(marker);
+            }
+        }
+    }
     let mut download = None;
     let pending = match &request {
         OperationWrite::AcknowledgePush(id) => {
@@ -220,7 +250,7 @@ fn recorded(
             plan: Approval::Worktree(_) | Approval::Submodule(_) | Approval::Push(_),
             ..
         } => Err(Failure::WorktreeUnsupported),
-        OperationWrite::Conflict(request) => perform(checkout, &request, &mut stop),
+        OperationWrite::Conflict(request) => perform(checkout, &request, single_stop, &mut stop),
         OperationWrite::Start {
             plan: Approval::Fetch(_),
             ..
