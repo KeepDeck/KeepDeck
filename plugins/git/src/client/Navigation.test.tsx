@@ -660,7 +660,20 @@ it("withdraws stash approval on a conflicting pop and shows a retained staged ve
 });
 
 it("opens the first tag from its section and binds annotated content to confirmation", async () => {
-  const { git, startPlan, confirm, add } = await client();
+  let resize!: (width: number) => void;
+  const Original = globalThis.ResizeObserver;
+  globalThis.ResizeObserver = class extends Original {
+    override observe(target: Element) {
+      if (target.classList.contains("kdg-panel")) {
+        resize = width => {
+          Object.defineProperty(target, "clientWidth", { configurable: true, value: width });
+          super.observe(target);
+        };
+        resize(1200);
+      } else super.observe(target);
+    }
+  };
+  const { git, startPlan, confirm, add, changed } = await client().finally(() => { globalThis.ResizeObserver = Original; });
   const plan = vi.mocked(git.planTag);
   plan.mockImplementation(async (scope, version, action) => {
     if (action.kind !== "create") throw Error("expected a tag creation");
@@ -685,10 +698,26 @@ it("opens the first tag from its section and binds annotated content to confirma
   type("textarea", "first");
   await act(async () => fetchButton("Review").click());
   expect(confirm()?.dataset.gitPlan).toBe("tag-approval");
+  const annotation = present(host.querySelector<HTMLTextAreaElement>(".kdg-tag-form textarea"), "annotation");
+  vi.mocked(git.snapshot).mockResolvedValue({ ok: true, value: { ...snapshot([]), version: "wip" } });
+  await act(async () => changed());
+  expect(confirm()).toBeNull();
+  expect(plan).toHaveBeenCalledOnce();
+  expect(annotation.isConnected).toBe(true);
+  expect(annotation.value).toBe("first");
+  await act(async () => fetchButton("Review").click());
+  expect(confirm()?.dataset.gitPlan).toBe("tag-approval");
+  act(() => resize(1079));
+  expect(confirm()).toBeNull();
+  expect(plan).toHaveBeenCalledTimes(2);
+  expect(annotation.isConnected).toBe(true);
+  expect(annotation.value).toBe("first");
+  expect(host.querySelector<HTMLInputElement>(".kdg-tag-form input")?.value).toBe("v2");
+  await act(async () => fetchButton("Review").click());
   type("textarea", "next");
   expect(confirm()).toBeNull();
   await act(async () => fetchButton("Review").click());
-  expect(plan).toHaveBeenLastCalledWith("scope", "status",
+  expect(plan).toHaveBeenLastCalledWith("scope", "wip",
     { kind: "create", name: "v2", commit: "c".repeat(40), message: "next" });
   await act(async () => present(confirm(), "create tag").click());
   expect(startPlan).toHaveBeenCalledTimes(1);

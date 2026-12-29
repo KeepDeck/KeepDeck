@@ -169,15 +169,21 @@ function Panel({ session, graph, git, preview, clipboard }: {
   useLayoutEffect(() => {
     if (review && !reviewing) setReview(undefined);
   }, [review, reviewing]);
-  const visible = !reviewing && (wide ? !state.sidebarCollapsed : drawer && interactive);
   const formKey = JSON.stringify([facts.place, snapshot?.scope, snapshot?.version, version]);
   const checkoutKey = JSON.stringify([facts.place, snapshot?.scope]);
-  function keyFor(type?: FormTarget["type"]) {
+  function keyFor(target?: FormTarget) {
+    if (target?.type === "tag" && target.action.kind === "create") {
+      return JSON.stringify([checkoutKey, snapshot?.head, target.action.commit]);
+    }
+    const type = target?.type;
     if (type === "stash") return JSON.stringify([checkoutKey, snapshot?.head]);
     return type === "pull" || type === "fetch" || type === "publish" ? checkoutKey : formKey;
   }
-  const activeKey = keyFor(request?.target.type);
+  const activeKey = keyFor(request?.target);
   const form = request?.key === activeKey && interactive ? request : undefined;
+  // Crossing the drawer breakpoint must not unmount an annotation in progress.
+  const editingTag = form?.target.type === "tag" && form.target.action.kind === "create";
+  const visible = !reviewing && (editingTag || (wide ? !state.sidebarCollapsed : drawer && interactive));
   useLayoutEffect(() => {
     if (request && !form) {
       setForm(undefined);
@@ -321,7 +327,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
     integration.close();
     if (wide && state.sidebarCollapsed) session.toggleSidebar();
     if (!wide) setDrawer(true);
-    setForm({ target, header, key: keyFor(target.type) });
+    setForm({ target, header, key: keyFor(target) });
   }
   function closeForm() {
     restoreFocus.current = form?.target.type;
@@ -391,7 +397,12 @@ function Panel({ session, graph, git, preview, clipboard }: {
           <Button size="sm" variant="ghost" title="Back to changes" onClick={preview.close}><BackIcon /></Button>
         ) : <Button ref={toggle} size="sm" variant="ghost" label="Git navigation" expanded={visible}
           title={visible ? "Hide navigation" : "Show navigation"}
-          onClick={() => wide ? session.toggleSidebar() : setDrawer(!drawer)}>
+          onClick={() => {
+            if (editingTag) setForm(undefined);
+            if (wide) {
+              if (!editingTag || !state.sidebarCollapsed) session.toggleSidebar();
+            } else setDrawer(!visible);
+          }}>
           <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true">
             <rect x="1.5" y="2.5" width="13" height="11" rx="1" /><path d="M6 3v10" />
           </svg>
@@ -538,6 +549,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
             ? <StashForm git={git} snapshot={snapshot} busy={actions.busy} leaving={leaving} close={closeForm} start={startPlan} />
             : target.type === "tag"
             ? <TagForm git={git} snapshot={snapshot} target={target.action}
+                reviewKey={target.action.kind === "create" ? JSON.stringify([formKey, wide]) : formKey}
                 busy={actions.busy} leaving={leaving} close={closeForm} start={startPlan} />
             : target.type === "tracking"
             ? <TrackingForm git={git} session={session} snapshot={snapshot} target={target.action}

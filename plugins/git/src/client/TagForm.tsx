@@ -19,10 +19,11 @@ function Details({ tag }: { tag: GitTag }) {
   </div>;
 }
 
-export function TagForm({ git, snapshot, target, busy, leaving, close, start }: {
+export function TagForm({ git, snapshot, target, reviewKey, busy, leaving, close, start }: {
   git: Pick<GitOperations, "tag" | "planTag">;
   snapshot: GitSnapshot;
   target: TagTarget;
+  reviewKey: string;
   busy: boolean;
   leaving: boolean;
   close(): void;
@@ -32,8 +33,12 @@ export function TagForm({ git, snapshot, target, busy, leaving, close, start }: 
   const [name, setName] = useState("");
   const [message, setMessage] = useState("");
   const [annotated, annotate] = useState(false);
-  const [request, review] = useState<GitTagAction | undefined>(() => target.kind === "delete"
-    ? { kind: "delete", name: target.name, oid: target.oid } : undefined);
+  const [preview, review] = useState<{ key: string; action: GitTagAction } | undefined>(() => target.kind === "delete"
+    ? { key: reviewKey, action: { kind: "delete", name: target.name, oid: target.oid } } : undefined);
+  const request = preview?.key === reviewKey ? preview.action : undefined;
+  useLayoutEffect(() => {
+    if (preview && !request) review(undefined);
+  }, [preview, request]);
   const [result, setResult] = useState<GitResult<GitTagPlan>>();
   const [details, setDetails] = useState<GitResult<GitTag>>();
   const input = useRef<HTMLInputElement>(null);
@@ -81,7 +86,7 @@ export function TagForm({ git, snapshot, target, busy, leaving, close, start }: 
       {annotated && <label>Tag message<textarea rows={4} value={message}
         onChange={event => { edit(); setMessage(event.currentTarget.value); }} /></label>}
       {!request && <Button size="sm" disabled={!canReview}
-        onClick={() => review({ kind: "create", name, commit: target.commit, message: annotated ? message : null })}>Review</Button>}
+        onClick={() => review({ key: reviewKey, action: { kind: "create", name, commit: target.commit, message: annotated ? message : null } })}>Review</Button>}
     </>}
     {target.kind === "delete" && <p>Remove only this local tag. The commit and remote tags stay intact.</p>}
     {target.kind === "show" && !details && <p role="status">Reading tag…</p>}
