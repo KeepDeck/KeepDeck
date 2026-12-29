@@ -5,6 +5,7 @@ use std::path::Path;
 use std::process::{ChildStderr, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::error::GitError;
@@ -53,12 +54,7 @@ pub(crate) fn spawn(
 /// ([`run_git_provisioning`]).
 pub const GIT_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// How long, after the child has gone, to wait for the last of its stderr.
-/// Git's children inherit the pipe, and one that outlives git — a filter
-/// script that forked something — keeps it open for as long as it lives;
-/// the drain would wait with it. The answer goes out after this much grace
-/// with whatever stderr has arrived, and the lingering reader thread ends
-/// on its own when the grandchild does.
+/// Outer bound on collecting a failed command's diagnostic after exit.
 const STDERR_GRACE: Duration = Duration::from_millis(500);
 
 /// How long a child gets to end on its own once its output was cut at the
@@ -395,7 +391,8 @@ pub(crate) fn run_interruptible(
             });
         }
     };
-    let stderr = stderr.finish();
+    // Release our helper's process group before waiting for any diagnostic.
+    drop(child);
     check(cancelled)?;
     if let Some(error) = read_error {
         return Err(GitError::Spawn(error));
@@ -406,6 +403,8 @@ pub(crate) fn run_interruptible(
     // still a failure, not a long answer.
     let cut_off = truncated && died_of_broken_pipe(&status);
     if !cut_off && !status.success() {
+        let stderr = stderr.finish_interruptible(cancelled);
+        check(cancelled)?;
         return Err(GitError::Command {
             args: shown,
             status: status.code(),
@@ -429,25 +428,75 @@ fn died_of_broken_pipe(_status: &ExitStatus) -> bool {
 
 /// Start before consuming stdout. A full stderr pipe can stop Git from
 /// writing the next record to stdout.
-pub(crate) struct StderrDrain(mpsc::Receiver<Vec<u8>>);
+pub(crate) struct StderrDrain {
+    owner: Arc<()>,
+    prefix: mpsc::Receiver<Vec<u8>>,
+}
 
 impl StderrDrain {
     pub(crate) fn start(mut pipe: ChildStderr) -> Self {
-        let (tx, rx) = mpsc::channel();
+        let owner = Arc::new(());
+        let live = Arc::downgrade(&owner);
+        let (tx, prefix) = mpsc::channel();
         std::thread::spawn(move || {
             // One extra byte distinguishes an exact fit from a cut.
             let limit = STDERR_MAX_BYTES + 1;
             let mut head = Vec::with_capacity(limit);
-            let _ = (&mut pipe).take(limit as u64).read_to_end(&mut head);
+            let mut buf = [0; 8192];
+            loop {
+                let finished = live.strong_count() == 0;
+                if finished && head.len() == limit {
+                    break;
+                }
+                // A writer outside the helper group can keep the pipe open
+                // forever. After exit, collect only bytes already available.
+                #[cfg(unix)]
+                {
+                    use rustix::event::{poll, PollFd, PollFlags, Timespec};
+                    let mut fds = [PollFd::new(&pipe, PollFlags::IN)];
+                    let timeout = Timespec {
+                        tv_sec: 0,
+                        tv_nsec: if finished { 0 } else { 50_000_000 },
+                    };
+                    match poll(&mut fds, Some(&timeout)) {
+                        Ok(0) if !finished => continue,
+                        Err(rustix::io::Errno::INTR) => continue,
+                        Ok(0) | Err(_) => break,
+                        Ok(_) => {}
+                    }
+                }
+                match pipe.read(&mut buf) {
+                    Ok(0) => break,
+                    Ok(n) => head.extend_from_slice(&buf[..n.min(limit - head.len())]),
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                    Err(_) => break,
+                }
+            }
+            drop(pipe);
             let _ = tx.send(head);
-            // Keep the pipe open and flowing even if the caller has left.
-            let _ = std::io::copy(&mut pipe, &mut std::io::sink());
         });
-        Self(rx)
+        Self { owner, prefix }
     }
 
     pub(crate) fn finish(self) -> String {
-        stderr_head(&self.0.recv_timeout(STDERR_GRACE).unwrap_or_default())
+        self.finish_interruptible(None)
+    }
+
+    fn finish_interruptible(self, cancelled: Option<&AtomicBool>) -> String {
+        drop(self.owner);
+        let bytes = until(
+            Instant::now() + STDERR_GRACE,
+            cancelled,
+            |deadline| match self
+                .prefix
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            {
+                Ok(bytes) => Some(bytes),
+                Err(RecvTimeoutError::Disconnected) => Some(Vec::new()),
+                Err(RecvTimeoutError::Timeout) => None,
+            },
+        );
+        stderr_head(&bytes.unwrap_or_default())
     }
 }
 
@@ -594,6 +643,68 @@ mod tests {
     }
 
     #[test]
+    fn inherited_stderr_keeps_a_short_failure_after_the_leader_exits() {
+        let err = sh(
+            "sleep 30 >/dev/null & echo failure >&2; exit 17",
+            None,
+            GIT_TIMEOUT,
+        )
+        .unwrap_err();
+        assert!(
+            matches!(&err, GitError::Command { status: Some(17), stderr, .. }
+            if stderr == "failure"),
+            "{err:?}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_open_writer_cannot_hide_a_partial_error() {
+        use std::{io::Write, os::fd::OwnedFd};
+        let (reader, mut writer) = std::io::pipe().unwrap();
+        writer.write_all(b"short\n").unwrap();
+        let drain = StderrDrain::start(ChildStderr::from(OwnedFd::from(reader)));
+        assert_eq!(drain.finish(), "short");
+        assert_eq!(
+            writer.write(b"more").unwrap_err().kind(),
+            std::io::ErrorKind::BrokenPipe
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn releasing_the_owner_stops_a_full_drain_even_with_an_idle_open_writer() {
+        use std::{io::Write, os::fd::OwnedFd};
+        let (reader, mut writer) = std::io::pipe().unwrap();
+        let StderrDrain { owner, prefix } =
+            StderrDrain::start(ChildStderr::from(OwnedFd::from(reader)));
+        // Fill the retained prefix. A running command still needs the sink.
+        writer.write_all(&[0; 65536]).unwrap();
+        drop(owner);
+        assert_eq!(
+            prefix.recv_timeout(STDERR_GRACE).unwrap().len(),
+            STDERR_MAX_BYTES + 1
+        );
+        assert_eq!(
+            writer.write(b"more").unwrap_err().kind(),
+            std::io::ErrorKind::BrokenPipe
+        );
+    }
+
+    #[test]
+    fn cancellation_does_not_wait_for_a_stalled_diagnostic() {
+        let (_pending, prefix) = mpsc::channel();
+        let drain = StderrDrain {
+            owner: Arc::new(()),
+            prefix,
+        };
+        let cancelled = AtomicBool::new(true);
+        let start = Instant::now();
+        assert_eq!(drain.finish_interruptible(Some(&cancelled)), "");
+        assert!(start.elapsed() < STDERR_GRACE);
+    }
+
+    #[test]
     fn output_past_the_cap_is_cut_at_a_line_and_the_child_stopped() {
         let started = Instant::now();
         // `yes` writes forever; the cap ends it. In the shell's place, as git
@@ -620,7 +731,7 @@ mod tests {
             .wait_until(Instant::now() + GIT_TIMEOUT)
             .unwrap()
             .success());
-        let raw = drain.0.recv_timeout(STDERR_GRACE).unwrap();
+        let raw = drain.prefix.recv_timeout(STDERR_GRACE).unwrap();
         assert_eq!(raw.len(), STDERR_MAX_BYTES + 1);
         assert!(
             raw.capacity() < 4 * 1024 * 1024,
@@ -666,7 +777,13 @@ mod tests {
         )
         .unwrap_err();
         assert!(
-            matches!(err, GitError::Command { status: Some(7), .. }),
+            matches!(
+                err,
+                GitError::Command {
+                    status: Some(7),
+                    ..
+                }
+            ),
             "{err:?}"
         );
     }

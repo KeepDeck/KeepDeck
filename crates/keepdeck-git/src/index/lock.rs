@@ -69,16 +69,20 @@ impl Drop for Index {
     }
 }
 
-pub(super) struct Head(keepdeck_proc::Helper);
+pub(super) struct Head {
+    child: keepdeck_proc::Helper,
+    // Keep draining through the abort handshake, even after prepare.
+    _stderr: cmd::StderrDrain,
+}
 
 impl Head {
     pub fn acquire(base: &Base) -> Result<Self, Error> {
         // Even a verify-only transaction fires reference-transaction hooks.
         let (git, _) = guarded_command(&base.layout.root, &["update-ref", "--stdin"])?;
         let (child, _stderr) = cmd::spawn(git, Stdio::piped())?;
-        let mut lock = Self(child);
-        let mut stdout = lock.0.stdout.take().ok_or(Unavailable)?;
-        let stdin = lock.0.stdin.as_mut().ok_or(Unavailable)?;
+        let mut lock = Self { child, _stderr };
+        let mut stdout = lock.child.stdout.take().ok_or(Unavailable)?;
+        let stdin = lock.child.stdin.as_mut().ok_or(Unavailable)?;
         // An omitted old value verifies nonexistence, including SHA-256
         // unborn branches. Git locks HEAD and its referent at prepare.
         writeln!(stdin, "start")?;
@@ -104,7 +108,7 @@ impl Head {
     }
 
     pub fn verify(&mut self) -> Result<(), Error> {
-        if self.0.try_wait()?.is_some() {
+        if self.child.try_wait()?.is_some() {
             return Err(Changed);
         }
         Ok(())
@@ -113,16 +117,16 @@ impl Head {
 
 impl Drop for Head {
     fn drop(&mut self) {
-        if let Some(mut stdin) = self.0.stdin.take() {
+        if let Some(mut stdin) = self.child.stdin.take() {
             let _ = writeln!(stdin, "abort");
         }
         if self
-            .0
+            .child
             .wait_until(Instant::now() + cmd::GIT_TIMEOUT)
             .is_none()
         {
-            self.0.kill_tree();
-            let _ = self.0.wait();
+            self.child.kill_tree();
+            let _ = self.child.wait();
         }
     }
 }

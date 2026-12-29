@@ -3215,6 +3215,7 @@ dependencies = [
  "keepdeck-env",
  "keepdeck-fs",
  "keepdeck-proc",
+ "rustix",
  "tempfile",
 ]
 
