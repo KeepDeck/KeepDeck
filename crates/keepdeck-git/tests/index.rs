@@ -229,3 +229,69 @@ fn two_previews_cannot_overwrite_each_other_even_for_disjoint_paths() {
         "D\tother"
     );
 }
+
+#[test]
+fn preview_never_runs_the_filter_of_an_unselected_racy_entry() {
+    use keepdeck_git::snapshot;
+    use std::time::{Duration, SystemTime};
+    let (dir, checkout) = committed();
+    let root = dir.path();
+    git(root, &["add", "file"], b"");
+    fs::write(root.join("file"), b"working").unwrap();
+    let name = [b"file".to_vec()];
+    let marker = root.join(".git/ran");
+    fs::write(
+        root.join(".git/info/attributes"),
+        "other filter=Case.trace\n",
+    )
+    .unwrap();
+    git(
+        root,
+        &[
+            "config",
+            "filter.Case.trace.clean",
+            "echo ran > .git/ran; cat",
+        ],
+        b"",
+    );
+
+    // Same cached stat, but Git must compare the content when writing
+    // the index because 'other' is newer than the index timestamp.
+    let index_file = fs::File::open(root.join(".git/index")).unwrap();
+    index_file
+        .set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(60))
+        .unwrap();
+    let old = index(root);
+    for action in [Stage, Unstage] {
+        let result = prepare(&checkout, action, &name);
+        assert!(!marker.exists(), "{action:?} ran the clean driver");
+        assert!(result.is_err());
+    }
+    git(root, &["config", "--unset", "filter.Case.trace.clean"], b"");
+    git(
+        root,
+        &[
+            "config",
+            "filter.Case.trace.process",
+            "echo ran > .git/ran; exit 1",
+        ],
+        b"",
+    );
+    assert!(snapshot::read_for_index(&checkout).is_err());
+    assert!(!marker.exists());
+    assert_eq!(index(root), old);
+
+    // An installed driver that Git need not call must not block a write.
+    index_file
+        .set_modified(SystemTime::now() + Duration::from_secs(60))
+        .unwrap();
+    assert_eq!(
+        snapshot::read_for_index(&checkout).unwrap(),
+        snapshot::read(&checkout, true).unwrap()
+    );
+    prepare(&checkout, Stage, &name)
+        .unwrap()
+        .apply(&checkout)
+        .unwrap();
+    assert!(!marker.exists());
+}

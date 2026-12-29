@@ -38,7 +38,12 @@ impl<'a> Edit<'a> {
     }
 
     fn git(&self, args: &[&str], paths: &[Vec<u8>], cap: usize) -> Result<Vec<u8>, Error> {
-        let (mut git, shown) = command(&self.base.layout.root, args);
+        let root = &self.base.layout.root;
+        let (mut git, shown) = if args.contains(&"update-index") || args.contains(&"restore") {
+            super::guarded_command(root, args)?
+        } else {
+            command(root, args)
+        };
         git.env("GIT_INDEX_FILE", &self.index);
         if !self.publish {
             let objects = self.base.layout.common.join("objects");

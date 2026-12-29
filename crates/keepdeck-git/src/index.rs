@@ -8,7 +8,9 @@ mod lock;
 
 use crate::{checkout::Checkout, cmd, layout::Layout, operation, repo, status::Stage, GitError};
 use std::collections::HashSet;
+use std::ffi::OsStr;
 use std::io;
+use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::process::Command;
 
@@ -189,4 +191,65 @@ fn command(dir: &Path, args: &[&str]) -> (Command, Vec<String>) {
         .env_remove("GIT_GLOB_PATHSPECS")
         .env_remove("GIT_NOGLOB_PATHSPECS");
     (git, shown)
+}
+
+// Writing an index can rehash a racily clean file outside the selected
+// paths. Status also hashes working files. Fail if Git needs a clean driver
+// rather than silently comparing unfiltered bytes. Only request key names.
+pub(crate) fn guarded_command(
+    dir: &Path,
+    args: &[&str],
+) -> Result<(Command, Vec<String>), GitError> {
+    let (mut git, shown) = command(dir, args);
+    let keys = match cmd::run_git_capped_bytes(
+        dir,
+        [
+            "config",
+            "--includes",
+            "-z",
+            "--name-only",
+            "--get-regexp",
+            r"^filter\.",
+        ],
+        16 * 1024,
+    ) {
+        Err(GitError::Command {
+            status: Some(1), ..
+        }) => return Ok((git, shown)),
+        result => result?,
+    };
+    let invalid = || GitError::InvalidInput("filter configuration".into());
+    if keys.truncated {
+        return Err(invalid());
+    }
+    let mut drivers = HashSet::new();
+    for key in keys
+        .bytes
+        .strip_suffix(&[0])
+        .ok_or_else(invalid)?
+        .split(|b| *b == 0)
+    {
+        if let Some(driver) = key
+            .strip_suffix(b".clean")
+            .or_else(|| key.strip_suffix(b".process"))
+        {
+            drivers.insert(driver);
+        }
+    }
+    // Bound the environment passed to exec. Using separate keys and values
+    // preserves driver names byte-for-byte, including dots and '='.
+    if drivers.len() > 128 {
+        return Err(invalid());
+    }
+    let mut n = 0;
+    for driver in drivers {
+        for (suffix, value) in [(".clean", ""), (".process", ""), (".required", "true")] {
+            let key = [driver, suffix.as_bytes()].concat();
+            git.env(format!("GIT_CONFIG_KEY_{n}"), OsStr::from_bytes(&key))
+                .env(format!("GIT_CONFIG_VALUE_{n}"), value);
+            n += 1;
+        }
+    }
+    git.env("GIT_CONFIG_COUNT", n.to_string());
+    Ok((git, shown))
 }

@@ -81,23 +81,52 @@ pub fn status(path: &Path) -> Result<RepoStatus, GitError> {
 }
 
 pub(crate) fn read(path: &Path, known_root: bool) -> Result<RepoStatus, GitError> {
-    let output = run_git_capped_bytes(
+    let args = ["--no-optional-locks", "status"]
+        .into_iter()
+        .chain(STATUS.iter().copied());
+    parse_output(
         path,
-        [
-            "--no-optional-locks",
-            "status",
-            "--porcelain=v2",
-            "--branch",
-            "-z",
-            "--untracked-files=all",
-            "--find-renames=50%",
-            "--ahead-behind",
-            "--no-show-stash",
-            "--",
-            ".",
-        ],
-        MAX_BYTES,
+        known_root,
+        run_git_capped_bytes(path, args, MAX_BYTES)?,
+    )
+}
+
+const STATUS: &[&str] = &[
+    "--porcelain=v2",
+    "--branch",
+    "-z",
+    "--untracked-files=all",
+    "--find-renames=50%",
+    "--ahead-behind",
+    "--no-show-stash",
+    "--",
+    ".",
+];
+
+#[cfg(unix)]
+pub(crate) fn read_for_index(path: &Path) -> Result<RepoStatus, GitError> {
+    use crate::cmd::{run_interruptible, GIT_TIMEOUT};
+    // Do not descend into a submodule with its own filter configuration.
+    // Any resulting difference from the displayed snapshot revokes the plan.
+    let (mut git, shown) =
+        crate::index::guarded_command(path, &["status", "--ignore-submodules=dirty"])?;
+    git.args(STATUS);
+    let output = run_interruptible(
+        git,
+        std::process::Stdio::null(),
+        shown,
+        Some(MAX_BYTES),
+        Some(GIT_TIMEOUT),
+        None,
     )?;
+    parse_output(path, true, output)
+}
+
+fn parse_output(
+    path: &Path,
+    known_root: bool,
+    output: CappedBytes,
+) -> Result<RepoStatus, GitError> {
     // Only headers on a clean checkout. Otherwise names are relative to
     // the checkout root even when Git limits the result to a pathspec.
     let response;

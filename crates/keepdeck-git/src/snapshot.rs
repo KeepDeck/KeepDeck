@@ -68,13 +68,40 @@ impl Shallow {
     }
 }
 
+#[derive(Clone, Copy)]
+enum View {
+    Local,
+    Shared,
+    Index,
+}
+
+/// Revalidate a full checkout before offering an index edit. A required
+/// external clean conversion makes this observation unavailable.
+pub fn read_for_index(checkout: &Checkout) -> Result<Snapshot, SnapshotError> {
+    if checkout.selected() != checkout.layout().root {
+        return Err(Unavailable);
+    }
+    read_view(checkout, View::Index)
+}
+
 /// Only a full checkout can include refs and operation markers. A selection
 /// below it always keeps the original status pathspec, whatever the caller asks.
 pub fn read(checkout: &Checkout, include_shared: bool) -> Result<Snapshot, SnapshotError> {
+    read_view(
+        checkout,
+        if include_shared {
+            View::Shared
+        } else {
+            View::Local
+        },
+    )
+}
+
+fn read_view(checkout: &Checkout, view: View) -> Result<Snapshot, SnapshotError> {
     checkout.verify().map_err(|_| Changed)?;
     let result = open_dir(checkout.selected())
         .map_err(|_| Unavailable)
-        .and_then(|dir| twice(|files| observe(checkout, &dir, include_shared, files)));
+        .and_then(|dir| twice(|files| observe(checkout, &dir, view, files)));
     checkout.verify().map_err(|_| Changed)?;
     result
 }
@@ -97,18 +124,22 @@ fn twice(
 fn observe(
     checkout: &Checkout,
     dir: &File,
-    include_shared: bool,
+    view: View,
     files: Option<&mut Vec<WorktreeFile>>,
 ) -> Result<Snapshot, SnapshotError> {
     let path = checkout.selected();
     let root = path == checkout.layout().root;
-    let status = status::read(path, root).map_err(|_| Unavailable)?;
+    let status = match view {
+        View::Index => status::read_for_index(path),
+        View::Local | View::Shared => status::read(path, root),
+    }
+    .map_err(|_| Unavailable)?;
     // A ref alone doesn't guarantee its commit still exists. None is valid
     // for an unborn branch only.
     if repo::head_commit(path).map_err(|_| Unavailable)? != status.oid {
         return Err(Changed);
     }
-    let (refs, operation) = if root && include_shared {
+    let (refs, operation) = if root && !matches!(view, View::Local) {
         let refs = refs::read(path).map_err(|_| Unavailable)?;
         if let Some(branch) = status.branch.as_deref() {
             let current = refs
@@ -252,7 +283,7 @@ mod tests {
         let file = path.join("new");
         fs::write(&file, "first").unwrap();
         let result = twice(|files| {
-            let item = observe(&checkout, &dir, false, files)?;
+            let item = observe(&checkout, &dir, View::Local, files)?;
             fs::write(&file, "longer").unwrap();
             Ok(item)
         });
