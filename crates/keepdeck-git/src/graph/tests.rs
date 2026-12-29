@@ -179,6 +179,34 @@ fn text_and_sha_search_the_fixed_walk_before_display_truncation() {
 }
 
 #[test]
+fn author_search_matches_the_displayed_name_even_with_a_mailmap() {
+    use support::{git, tree};
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    git(dir, &["init", "-q"], b"");
+    git(dir, &["config", "log.mailmap", "true"], b"");
+    let blob = git(dir, &["hash-object", "-w", "--stdin"], b"contents");
+    let tree = tree(dir, &[("100644 blob", &blob, b"file")]);
+    let tip = git(dir, &["commit-tree", &tree], b"Mapped");
+    std::fs::write(
+        dir.join(".mailmap"),
+        "Mapped <alias@example.invalid> <test@example.invalid>\n",
+    )
+    .unwrap();
+    assert_eq!(
+        git(dir, &["log", "--format=%an %aN", &tip], b""),
+        "Test Mapped"
+    );
+    let search = |filter| matches_at(dir, &tip, filter);
+    let rows = search(Filter::Sha(tip.clone()));
+    assert_eq!(rows[0].commit.author, "Test");
+    assert_eq!(search(Filter::Author("Test".into())), rows);
+    assert!(search(Filter::Author("Mapped".into())).is_empty());
+    assert_eq!(search(Filter::Message("Mapped".into())), rows);
+    assert_eq!(search(Filter::Path(b"file".to_vec())), rows);
+}
+
+#[test]
 fn literal_paths_keep_the_real_merge_parents_in_both_object_formats() {
     use support::{git, tree};
     for format in ["sha1", "sha256"] {

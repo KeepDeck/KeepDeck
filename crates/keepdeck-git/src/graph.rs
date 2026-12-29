@@ -69,6 +69,8 @@ fn arguments(
             let flag = if matches!(filter, Some(Filter::Message(_))) {
                 "--grep"
             } else {
+                // %an displays the recorded name even when log.mailmap is on.
+                args.push("--no-mailmap".into());
                 "--author"
             };
             args.extend(["-F".into(), "-i".into(), format!("{flag}={text}").into()]);
