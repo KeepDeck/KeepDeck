@@ -84,6 +84,35 @@ fn clone_rejects_untrusted_addresses_before_running_git() {
 }
 
 #[test]
+fn clone_reports_a_late_unrelated_file_without_removing_it_or_rolling_back() {
+    let server = tempdir().unwrap();
+    git(server.path(), &["init", "-q"], b"");
+    fs::create_dir(server.path().join("src")).unwrap();
+    fs::write(server.path().join("src/main"), b"mine").unwrap();
+    git(server.path(), &["add", "src"], b"");
+    git(server.path(), &["commit", "-qm", "first"], b"");
+    let stop = AtomicBool::new(false);
+    for late in ["note", "src/note"] {
+        let home = tempdir().unwrap();
+        let at = Destination::inspect(home.path()).unwrap();
+        let scratch = Scratch::empty().unwrap();
+        let mut cmd = scratch.git();
+        cmd.env("GIT_ALLOW_PROTOCOL", "file");
+        let pending = stage(scratch, cmd, server.path().to_str(), &stop).unwrap();
+        let note = home.path().join(late);
+        let result = at.install(pending, &stop, || {
+            if !home.path().join(".git").exists() {
+                fs::write(&note, b"outside").unwrap();
+            }
+        });
+        assert_eq!(result, Err(Error::Partial));
+        assert_eq!(fs::read(note).unwrap(), b"outside");
+        assert_eq!(fs::read(home.path().join("src/main")).unwrap(), b"mine");
+        assert!(home.path().join(".git").is_dir());
+    }
+}
+
+#[test]
 fn clone_cancellation_and_a_late_occupant_leave_the_destination_intact() {
     let server = tempdir().unwrap();
     git(server.path(), &["init", "-q"], b"");

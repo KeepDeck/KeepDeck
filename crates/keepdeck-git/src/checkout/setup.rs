@@ -6,8 +6,11 @@ use crate::{
     trusted::{self, Scratch},
 };
 use std::{
+    collections::BTreeMap,
+    ffi::OsStr,
     fs,
     io::ErrorKind,
+    os::unix::ffi::OsStrExt,
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -130,28 +133,37 @@ impl Destination {
     /// which may already have been replaced by another process.
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub fn publish(&self, staged: Prepared, stop: &AtomicBool) -> Result<(), Error> {
+        self.install(staged, stop, || {})
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn install(
+        &self,
+        staged: Prepared,
+        stop: &AtomicBool,
+        mut moved: impl FnMut(),
+    ) -> Result<(), Error> {
         use rustix::fs::{renameat_with, RenameFlags};
         if !staged.held.current() {
             return Err(Error::Changed);
         }
-        let incoming = staged.held.path.join("tree");
         let from = keepdeck_fs::beneath::open_beneath(&staged.held.file, Path::new("tree"))
             .map_err(|_| Error::Unavailable)?;
-        let mut names = Vec::new();
-        if staged.clone {
-            for entry in fs::read_dir(&incoming).map_err(|_| Error::Unavailable)? {
-                let name = entry.map_err(|_| Error::Unavailable)?.file_name();
-                if name != ".git" {
-                    names.push(name);
-                }
-            }
-        }
-        names.push(".git".into());
+        let expected = if staged.clone {
+            inventory(&from, Some(stop))?
+        } else {
+            BTreeMap::new()
+        };
+        let names = expected
+            .keys()
+            .map(PathBuf::as_path)
+            .filter(|name| name.parent() == Some(Path::new("")) && *name != Path::new(".git"))
+            .chain([Path::new(".git")]);
         self.check(staged.clone)?;
         if stop.load(Ordering::Acquire) {
             return Err(Error::Cancelled);
         }
-        for (i, name) in names.iter().enumerate() {
+        for (i, name) in names.enumerate() {
             if let Err(error) = renameat_with(
                 &from,
                 name.as_os_str(),
@@ -167,12 +179,58 @@ impl Destination {
                     Error::Unavailable
                 });
             }
+            moved();
         }
-        if !self.held.current() || self.held.file.sync_all().is_err() {
+        if self.held.file.sync_all().is_err()
+            || (staged.clone && inventory(&self.held.file, None).as_ref() != Ok(&expected))
+            || !self.held.current()
+        {
             return Err(Error::Partial);
         }
         Ok(())
     }
+}
+
+// Compare the worktree itself, including ignored entries. Git status
+// would skip them. Never follow a link or descend into Git's own data.
+fn inventory(
+    root: &fs::File,
+    stop: Option<&AtomicBool>,
+) -> Result<BTreeMap<PathBuf, (u64, u64)>, Error> {
+    use keepdeck_fs::beneath::{open_beneath, stat_at, Kind};
+    let mut files = BTreeMap::new();
+    let mut pending = vec![PathBuf::new()];
+    let mut bytes = crate::compare::MAX_BYTES;
+    while let Some(path) = pending.pop() {
+        let dir = if path.as_os_str().is_empty() {
+            root.try_clone()
+        } else {
+            open_beneath(root, &path)
+        }
+        .map_err(|_| Error::Unavailable)?;
+        for entry in rustix::fs::Dir::read_from(&dir).map_err(|_| Error::Unavailable)? {
+            if stop.is_some_and(|s| s.load(Ordering::Acquire)) {
+                return Err(Error::Cancelled);
+            }
+            let entry = entry.map_err(|_| Error::Unavailable)?;
+            let name = entry.file_name().to_bytes();
+            if matches!(name, b"." | b"..") {
+                continue;
+            }
+            let name = OsStr::from_bytes(name);
+            let stat = stat_at(&dir, name).map_err(|_| Error::Changed)?;
+            let child = path.join(name);
+            bytes = bytes.checked_sub(child.as_os_str().len()).ok_or(Error::Failed)?;
+            if files.len() == crate::status::MAX_ENTRIES {
+                return Err(Error::Failed);
+            }
+            if stat.kind == Kind::Dir && child != Path::new(".git") {
+                pending.push(child.clone());
+            }
+            files.insert(child, (stat.dev, stat.ino));
+        }
+    }
+    Ok(files)
 }
 
 pub struct Prepared {
