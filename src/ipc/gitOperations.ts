@@ -21,6 +21,8 @@ import type { GitResolutionRequest } from "./generated/gitOperations/GitResoluti
 import type { GitResolutionOutcome } from "./generated/gitOperations/GitResolutionOutcome";
 import type { GitFile } from "./generated/gitOperations/GitFile";
 import type { GitFileRequest } from "./generated/gitOperations/GitFileRequest";
+import type { GitTraceRequest } from "./generated/gitOperations/GitTraceRequest";
+import type { GitTracePage } from "./generated/gitOperations/GitTracePage";
 import type { GitGraphPage } from "./generated/gitOperations/GitGraphPage";
 import type { GitGraphRequest } from "./generated/gitOperations/GitGraphRequest";
 import type { GitIndexDecision } from "./generated/gitOperations/GitIndexDecision";
@@ -63,6 +65,8 @@ export const gitOperations = {
     invoke<GitComparison>("git_operations_compare_commit", { owner, scope, request }),
   file: (owner: string, scope: string, request: GitFileRequest) =>
     invoke<GitFile>("git_operations_file", { owner, scope, request }),
+  fileTrace: (owner: string, scope: string, request: GitTraceRequest) =>
+    invoke<GitTracePage>("git_operations_file_trace", { owner, scope, request }),
   prepareIndex: (owner: string, scope: string, request: GitIndexRequest) =>
     invoke<GitIndexPlan>("git_operations_prepare_index", { owner, scope, request }),
   decideIndex: (owner: string, scope: string, id: string, decision: GitIndexDecision) =>

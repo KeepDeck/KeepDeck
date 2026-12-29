@@ -261,7 +261,7 @@ async function client(refs: GitReference[] = [], configured: GitRemote[] = []) {
     graph: async () => ({ ok: true, value: { scope: state.scope, version: "v", rows: [], next: null } }),
     waitForChange: () => new Promise(() => {}), close: vi.fn(), planIntegration: vi.fn(), commit: vi.fn(),
     commitRequirements: vi.fn(), applyConflict: vi.fn(), conflict: vi.fn(), saveResolution: vi.fn(),
-    changeIndex: vi.fn(), search: vi.fn(), tree: vi.fn(), changes: vi.fn(), file: vi.fn(), compareCommit: vi.fn(), compareLocal: vi.fn(),
+    changeIndex: vi.fn(), search: vi.fn(), tree: vi.fn(), changes: vi.fn(), file: vi.fn(), fileTrace: vi.fn(), compareCommit: vi.fn(), compareLocal: vi.fn(),
   };
   const view = gitView(git, { writeText: vi.fn() }).create(panel);
   dispose = () => view.dispose();

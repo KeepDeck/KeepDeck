@@ -2,7 +2,7 @@ use keepdeck_git_operations::domain::wire::{
     GitCommitRange, GitCommitRequest, GitCommitResult, GitContent, GitExtent, GitFailure,
     GitFileRequest, GitGraphPage, GitGraphRequest, GitHead, GitIndexSelection, GitLineEdit,
     GitLocalCommitRequest, GitLocalRequest, GitLocalView, GitName, GitTarget, GitTeam,
-    GitTreeDirectory,
+    GitTraceMode, GitTraceRequest, GitTreeDirectory,
 };
 use keepdeck_git_operations::domain::Roots;
 use keepdeck_git_operations::infrastructure::GitOperations;
@@ -821,6 +821,49 @@ async fn open_history(dir: &Path) -> (GitOperations, String, GitGraphPage) {
         .unwrap();
     assert_eq!(page.version, version);
     (ops, owner, page)
+}
+
+#[tokio::test]
+async fn file_trace_uses_the_graph_revision_and_rejects_replayed_attempts() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    git(dir, &["init", "-q", "-b", "main"]);
+    std::fs::write(dir.join("file"), "first\nsecond").unwrap();
+    git(dir, &["add", "file"]);
+    git(dir, &["commit", "-qm", "root"]);
+    std::fs::write(dir.join("file"), "dirty").unwrap();
+    let (ops, owner, graph) = open_history(dir).await;
+    let trace = |mode, attempt, version: &str| {
+        ops.file_trace(
+            owner.clone(),
+            graph.scope.clone(),
+            GitTraceRequest {
+                version: version.into(),
+                attempt,
+                mode,
+                offset: 0,
+                commit: graph.rows[0].oid.clone(),
+                path: GitName::Text("file".into()),
+            },
+        )
+    };
+    let page = trace(GitTraceMode::Blame, 1, &graph.version).await.unwrap();
+    assert_eq!(page.rows, graph.rows);
+    assert_eq!(page.lines, [0, 0]);
+    assert_eq!(page.next_offset, None);
+    assert_eq!(
+        trace(GitTraceMode::History, 1, &graph.version).await,
+        Err(GitFailure::Stale)
+    );
+    assert_eq!(
+        trace(GitTraceMode::History, 2, "wrong").await,
+        Err(GitFailure::Stale)
+    );
+    let history = trace(GitTraceMode::History, 2, &graph.version)
+        .await
+        .unwrap();
+    assert_eq!(history.rows, graph.rows);
+    assert!(history.lines.is_empty());
 }
 
 #[tokio::test]

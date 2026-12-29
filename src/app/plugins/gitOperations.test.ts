@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { describe, expect, expectTypeOf, it, vi } from "vitest";
 import type {
   GitCommitPage, GitCommitRange, GitCommitRequirements, GitCommitResult, GitComparison, GitFailure, GitFile, GitGraphPage, GitLineRange, GitLocalView, GitTreePage,
-  GitConflictFile, GitTreeDirectory, GitNotice, GitScope, GitSearch, GitSnapshot,
+  GitConflictFile, GitTreeDirectory, GitNotice, GitScope, GitSearch, GitSnapshot, GitTracePage,
 } from "@keepdeck/plugin-api";
 import type { GitCommitPage as WireCommitPage } from "../../ipc/generated/gitOperations/GitCommitPage";
 import type { GitCommitResult as WireCommitResult } from "../../ipc/generated/gitOperations/GitCommitResult";
@@ -12,6 +12,7 @@ import type { GitCommitRange as WireCommitRange } from "../../ipc/generated/gitO
 import type { GitComparison as WireComparison } from "../../ipc/generated/gitOperations/GitComparison";
 import type { GitConflictFile as WireConflictFile } from "../../ipc/generated/gitOperations/GitConflictFile";
 import type { GitFile as WireFile } from "../../ipc/generated/gitOperations/GitFile";
+import type { GitTracePage as WireTrace } from "../../ipc/generated/gitOperations/GitTracePage";
 import type { GitLineRange as WireLineRange } from "../../ipc/generated/gitOperations/GitLineRange";
 import type { GitLocalView as WireLocalView } from "../../ipc/generated/gitOperations/GitLocalView";
 import type { GitTreePage as WireTree } from "../../ipc/generated/gitOperations/GitTreePage";
@@ -93,6 +94,7 @@ function fixture() {
     changes: vi.fn<typeof gitOperations.changes>(),
     compareCommit: vi.fn<typeof gitOperations.compareCommit>(),
     file: vi.fn<typeof gitOperations.file>(),
+    fileTrace: vi.fn<typeof gitOperations.fileTrace>(),
     commit: vi.fn<typeof gitOperations.commit>(),
     commitRequirements: vi.fn<typeof gitOperations.commitRequirements>(),
     prepareIndex: vi.fn(), decideIndex: vi.fn(),
@@ -399,6 +401,7 @@ describe("Git activation and scope", () => {
     expectTypeOf<GitCommitRange>().toEqualTypeOf<WireCommitRange>();
     expectTypeOf<GitCommitPage>().toEqualTypeOf<WireCommitPage>();
     expectTypeOf<GitFile>().toEqualTypeOf<WireFile>();
+    expectTypeOf<GitTracePage>().toEqualTypeOf<WireTrace>();
     expectTypeOf<GitComparison>().toEqualTypeOf<WireComparison>();
     expectTypeOf<GitConflictFile>().toEqualTypeOf<WireConflictFile>();
     expectTypeOf<GitLineRange>().toEqualTypeOf<WireLineRange>();
@@ -416,6 +419,7 @@ describe("Git activation and scope", () => {
       .mockResolvedValueOnce(changePage("b", "list"))
       .mockResolvedValueOnce(commitComparison("b"))
       .mockResolvedValueOnce(file("b"))
+      .mockResolvedValueOnce({ scope: "b", version: "refs", lines: [], rows: [], nextOffset: null })
       .mockResolvedValueOnce(conflict("b"));
     const { service } = createGitOperations(() => roots)(() => true);
     const supplied = { ...workspace, cwd: "/forged", owner: "forged", assignedAt: 300 };
@@ -431,6 +435,7 @@ describe("Git activation and scope", () => {
     expect((await service.changes("b", "refs", range)).ok).toBe(true);
     expect((await service.compareCommit("b", "refs", "list", 0)).ok).toBe(true);
     expect(await service.file("b", "refs", range.commit, side.path)).toEqual({ ok: true, value: file("b") });
+    expect((await service.fileTrace("b", "refs", range.commit, side.path, "blame", 128)).ok).toBe(true);
     expect(await service.conflict("b", "v", 0)).toEqual({ ok: true, value: conflict("b") });
     const target = { workspace: "ws", instance: "instance", assignedAt: 4 };
     expect(bridge.mock.calls).toEqual([
@@ -451,6 +456,10 @@ describe("Git activation and scope", () => {
       }],
       ["git_operations_file", {
         owner: "owner", scope: "b", request: { version: "refs", attempt: 2, commit: range.commit, path: side.path },
+      }],
+      ["git_operations_file_trace", {
+        owner: "owner", scope: "b",
+        request: { version: "refs", attempt: 3, commit: range.commit, path: side.path, mode: "blame", offset: 128 },
       }],
       ["git_operations_conflict", { owner: "owner", scope: "b", request: { version: "v", attempt: 1, index: 0 } }],
     ]);
@@ -715,6 +724,23 @@ describe("Git commit changes and file versions", () => {
     expect((await changes()).ok).toBe(true);
     return { ipc, service, changes, compare, open };
   }
+
+  it("discards a late blame after opening another revision and preserves byte paths", async () => {
+    const { ipc, service, open } = await selectedCommit();
+    const waiting = deferred<GitTracePage>();
+    ipc.fileTrace.mockReturnValueOnce(waiting.promise);
+    const path = { bytes: [255, 10] };
+    const read = (version: string) => service.fileTrace("first", version, range.commit, path, "blame", 0);
+    expect(await read("v")).toEqual(stale);
+    const pending = read("refs");
+    expect(ipc.fileTrace).toHaveBeenCalledExactlyOnceWith("owner", "first",
+      { version: "refs", attempt: 1, commit: range.commit, path, mode: "blame", offset: 0 });
+    ipc.file.mockResolvedValueOnce(file("first"));
+    expect((await open()).ok).toBe(true);
+    waiting.reject("changed");
+    expect(await pending).toEqual(stale);
+    expect(ipc.revoke).not.toHaveBeenCalled();
+  });
 
   it("keeps earlier rows across pages but expires comparisons as soon as the list restarts", async () => {
     const { ipc, changes, compare } = await selectedCommit();

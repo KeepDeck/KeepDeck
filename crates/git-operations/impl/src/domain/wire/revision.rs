@@ -84,3 +84,35 @@ pub struct GitFile {
     pub version: String,
     pub file: GitFileVersion,
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "gitOperations/")]
+pub enum GitTraceMode {
+    History,
+    Blame,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export, export_to = "gitOperations/")]
+pub struct GitTraceRequest {
+    pub version: String,
+    #[ts(type = "number")]
+    pub attempt: u64,
+    pub commit: String,
+    pub path: GitName,
+    pub mode: GitTraceMode,
+    pub offset: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "gitOperations/")]
+pub struct GitTracePage {
+    pub scope: String,
+    pub version: String,
+    pub rows: Vec<super::GitGraphRow>,
+    pub lines: Vec<u32>,
+    pub next_offset: Option<u32>,
+}

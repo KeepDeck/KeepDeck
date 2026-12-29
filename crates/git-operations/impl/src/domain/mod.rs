@@ -128,6 +128,7 @@ pub(crate) enum Observed {
     Tree(GitTreePage),
     Changes(wire::GitCommitPage),
     File(Box<wire::GitFile>),
+    Trace(wire::GitTracePage),
     Comparison(Box<GitComparison>),
     LocalComparison(Arc<GitComparison>),
 }

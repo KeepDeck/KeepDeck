@@ -3,10 +3,10 @@
 use super::{content, Pin};
 use crate::domain::wire::{
     GitCommitChange, GitCommitKind, GitCommitPage, GitCommitRange, GitCommitSide, GitComparison,
-    GitFailure, GitFile, GitFileVersion, GitName,
+    GitFailure, GitFile, GitFileVersion, GitName, GitTraceMode, GitTracePage,
 };
 use crate::domain::{Observed, Reply, Revision, GRAPH_PAGE_SIZE};
-use keepdeck_git::{checkout::Checkout, compare, tree};
+use keepdeck_git::{checkout::Checkout, compare, graph::trace, tree};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use uuid::Uuid;
@@ -153,11 +153,33 @@ impl Table {
                         || !cancelled.load(Ordering::Acquire),
                     ))))
                 }
-                Revision::File(r) => {
-                    let path = match &r.path {
-                        GitName::Text(path) => path.as_bytes(),
-                        GitName::Raw { bytes } => bytes,
+                Revision::Trace(r) => {
+                    let read = match r.mode {
+                        GitTraceMode::History => trace::history,
+                        GitTraceMode::Blame => trace::blame,
                     };
+                    let page = read(
+                        checkout.layout(),
+                        &r.commit,
+                        path_bytes(&r.path),
+                        r.offset,
+                        cancelled,
+                    )
+                    .map_err(|_| GitFailure::Unavailable)?;
+                    let count = match r.mode {
+                        GitTraceMode::History => page.rows.len(),
+                        GitTraceMode::Blame => page.lines.len(),
+                    };
+                    Ok(Observed::Trace(GitTracePage {
+                        scope,
+                        version: r.version,
+                        rows: page.rows.into_iter().map(Into::into).collect(),
+                        lines: page.lines,
+                        next_offset: page.has_more.then_some(r.offset + count as u32),
+                    }))
+                }
+                Revision::File(r) => {
+                    let path = path_bytes(&r.path);
                     let entry = tree::file(checkout.selected(), &r.commit, path, cancelled)
                         .map_err(|_| GitFailure::Unavailable)?;
                     Ok(Observed::File(Box::new(GitFile {
@@ -172,6 +194,13 @@ impl Table {
                 }
             }
         })
+    }
+}
+
+fn path_bytes(path: &GitName) -> &[u8] {
+    match path {
+        GitName::Text(path) => path.as_bytes(),
+        GitName::Raw { bytes } => bytes,
     }
 }
 

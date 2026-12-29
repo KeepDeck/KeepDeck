@@ -11,7 +11,7 @@ use keepdeck_git_operations::domain::wire::{
     GitGraphPage, GitGraphRequest, GitIndexDecision, GitIndexOutcome, GitIndexPlan,
     GitIndexRequest, GitLocalCommitRequest, GitLocalRequest, GitNotice, GitResolutionOutcome,
     GitResolutionRequest, GitScope, GitSearch, GitSnapshot, GitTarget, GitTreeDirectory,
-    GitTreePage,
+    GitTracePage, GitTraceRequest, GitTreePage,
 };
 use keepdeck_git_operations::domain::Roots;
 use keepdeck_git_operations::infrastructure::GitOperations;
@@ -337,6 +337,18 @@ pub async fn git_operations_file<R: Runtime>(
 }
 
 #[tauri::command]
+pub async fn git_operations_file_trace<R: Runtime>(
+    webview: Webview<R>,
+    git: tauri::State<'_, GitOperations>,
+    owner: String,
+    scope: String,
+    request: GitTraceRequest,
+) -> Result<GitTracePage, GitFailure> {
+    main_page(&webview)?;
+    git.file_trace(owner, scope, request).await
+}
+
+#[tauri::command]
 pub async fn git_operations_compare_commit<R: Runtime>(
     webview: Webview<R>,
     git: tauri::State<'_, GitOperations>,
@@ -628,6 +640,13 @@ mod tests {
                     "request":{"version":page["version"],"attempt":2,"commit":row["oid"],"path":tree["entries"][0]["path"]}
                 })).unwrap();
                 assert_eq!(file["file"], diff["after"]);
+                let blame = call("git_operations_file_trace",json!({
+                    "owner":owner, "scope":opened["scope"],
+                    "request":{"version":page["version"],"attempt":3,"commit":row["oid"],
+                        "path":tree["entries"][0]["path"],"mode":"blame","offset":0}
+                })).unwrap();
+                assert_eq!(blame["lines"], json!([0]));
+                assert_eq!(blame["rows"][0], *row);
                 assert!(git()
                     .args(["config", "commit.gpgSign", "true"])
                     .status()

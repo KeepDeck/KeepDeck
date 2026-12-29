@@ -1,4 +1,5 @@
 import type {
+  GitTracePage,
   GitIndexAction, GitCommitPage, GitComparison, GitFile, GitGraphPage, GitTreePage, GitNotice, GitOperations, GitResult,
   GitRemotePlan, GitBranchPlan, GitIntegrationPlan, GitConflictOutcome, GitConflictAction, GitConflictFile, GitScope, GitSnapshot, WorkspaceRef,
 } from "@keepdeck/plugin-api";
@@ -281,7 +282,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
       }
     }
 
-    async function versioned<T extends Page | GitComparison | GitFile | GitConflictFile | GitIntegrationPlan | GitBranchPlan | GitRemotePlan>(
+    async function versioned<T extends Page | GitComparison | GitFile | GitTracePage | GitConflictFile | GitIntegrationPlan | GitBranchPlan | GitRemotePlan>(
       source: Source,
       scope: string,
       version: string,
@@ -449,6 +450,8 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
         scope, version, (key, attempt) => ipc.compareCommit(key, scope, { version, attempt, selection, index })),
       file: (scope, version, commit, path) => versioned({ stream: "file" }, scope, version,
         (key, attempt) => ipc.file(key, scope, { version, attempt, commit, path })),
+      fileTrace: (scope, version, commit, path, mode, offset) => versioned({ stream: "file" }, scope, version,
+        (key, attempt) => ipc.fileTrace(key, scope, { version, attempt, commit, path, mode, offset })),
       compareLocal: (scope, version, index, view) => versioned({ stream: "local", index }, scope, version,
         (key, attempt) => ipc.compareLocal(key, scope, { version, index, view, attempt })),
       conflict: (scope, version, index) => versioned({ stream: "conflict", index }, scope, version,

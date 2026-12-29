@@ -20,7 +20,7 @@ use crate::domain::wire::{
     GitCommitPage, GitCommitRange, GitCommitRequest, GitCommitRequirements, GitComparison,
     GitExtent, GitFailure, GitFile, GitFileRequest, GitGraphPage, GitGraphRequest, GitHead,
     GitLocalRequest, GitName, GitNotice, GitScope, GitSearch, GitSnapshot, GitTarget,
-    GitTreeDirectory, GitTreePage,
+    GitTracePage, GitTraceRequest, GitTreeDirectory, GitTreePage,
 };
 use crate::domain::{
     update, work, Effect, Event, Listing, Observed, Read, Reply, Revision, Roots, State, Stream,
@@ -325,6 +325,18 @@ impl GitOperations {
     ) -> Result<GitFile, GitFailure> {
         match self.revision(owner, key, Revision::File(request)).await? {
             Observed::File(result) => Ok(*result),
+            _ => Err(GitFailure::Unavailable),
+        }
+    }
+
+    pub async fn file_trace(
+        &self,
+        owner: String,
+        key: String,
+        request: GitTraceRequest,
+    ) -> Result<GitTracePage, GitFailure> {
+        match self.revision(owner, key, Revision::Trace(request)).await? {
+            Observed::Trace(result) => Ok(result),
             _ => Err(GitFailure::Unavailable),
         }
     }

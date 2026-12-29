@@ -248,6 +248,18 @@ export interface GitCommitPage {
   next: string | null;
 }
 
+export type GitTraceMode = "history" | "blame";
+
+export interface GitTracePage {
+  scope: string;
+  version: string;
+  /** History in Git order, or the distinct source commits for this blame page. */
+  rows: GitGraphRow[];
+  /** For blame, one zero-based index into rows per line, in file order. */
+  lines: number[];
+  nextOffset: number | null;
+}
+
 export interface GitFile {
   scope: string;
   version: string;
@@ -392,6 +404,10 @@ export interface GitOperations {
   /** Read the literal checkout-relative path at a commit. File reads and
    * commit comparisons supersede each other at the same graph version. */
   file(scope: string, version: string, commit: string, path: GitName): Promise<GitResult<GitFile>>;
+  /** At graphVersion, follow renames or attribute committed lines. Shares
+   * the file attempt. Start at offset zero and continue with nextOffset. */
+  fileTrace(scope: string, version: string, commit: string, path: GitName, mode: GitTraceMode, offset: number):
+    Promise<GitResult<GitTracePage>>;
   /** Consume a native confirmation click for this exact choice or operation.
    * Pass the latest file token when resolving from a text editor. Refresh
    * after every attempt. A conflict result means Git reached another stop. */

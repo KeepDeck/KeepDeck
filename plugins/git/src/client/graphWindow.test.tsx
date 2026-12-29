@@ -47,7 +47,7 @@ async function fixture() {
       ok(query.kind === "clear" ? { scope: "repo", version: "g", rows: [], next: null } : page(next))),
     conflict: vi.fn(), applyConflict: vi.fn(), planIntegration: vi.fn(), planBranch: vi.fn(), remotes: vi.fn(), planRemote: vi.fn(), startPlan: vi.fn(),
     saveResolution: vi.fn(), commit: vi.fn(), commitRequirements: vi.fn(), close: vi.fn(), tree: vi.fn(),
-    changes: vi.fn(), file: vi.fn(), compareCommit: vi.fn(), compareLocal: vi.fn(), changeIndex: vi.fn(),
+    changes: vi.fn(), file: vi.fn(), fileTrace: vi.fn(), compareCommit: vi.fn(), compareLocal: vi.fn(), changeIndex: vi.fn(),
   } satisfies GitOperations;
   const session = createSession(git, panel);
   const pages: FirstPages = new Map();

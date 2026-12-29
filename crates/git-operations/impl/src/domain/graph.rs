@@ -26,6 +26,7 @@ pub(crate) enum Stream {
 pub(crate) enum Revision {
     Change(GitCommitRequest),
     File(GitFileRequest),
+    Trace(super::wire::GitTraceRequest),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -77,6 +78,7 @@ impl Graph {
     ) {
         let (version, attempt, valid) = match &request {
             Revision::File(r) => (&r.version, r.attempt, true),
+            Revision::Trace(r) => (&r.version, r.attempt, true),
             Revision::Change(r) => (
                 &r.version,
                 r.attempt,
