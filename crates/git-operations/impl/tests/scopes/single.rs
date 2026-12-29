@@ -278,6 +278,38 @@ async fn stopped(root: &Path, kind: Kind) -> String {
 }
 
 #[tokio::test]
+async fn cherry_pick_continue_keeps_hash_subject_and_body_without_git_conflict_notes() {
+    for message in ["#123 update", "#123 update\n\nDetails\n# original line"] {
+        let home = tempfile::tempdir().unwrap();
+        let root = &home.path().join("repo");
+        init(root);
+        git(root, &["checkout", "-qb", "side"]);
+        commit(root, "file", "incoming");
+        git(root, &["commit", "--amend", "--cleanup=verbatim", "-qm", message]);
+        let change = read(root, &["rev-parse", "HEAD"]);
+        git(root, &["checkout", "-q", "main"]);
+        let original = commit(root, "file", "local");
+        let session = Session::open(root).await;
+        let plan = session.preview(Kind::CherryPick, &change, None, 1).await.unwrap();
+        assert_eq!(session.start(&plan).await, Ok(Outcome::Conflict));
+        drop(session);
+        let session = Session::open(root).await;
+        assert_eq!(
+            session.control(Action::Resolve {
+                index: 0,
+                choice: GitConflictChoice::Theirs,
+            }, 1).await,
+            Ok(Outcome::Completed)
+        );
+        assert_eq!(session.control(Action::Continue, 2).await, Ok(Outcome::Completed));
+        assert_eq!(read(root, &["rev-parse", "HEAD^"]), original);
+        assert_eq!(read(root, &["log", "-1", "--format=%B"]), message);
+        assert_eq!(read(root, &["show", "HEAD:file"]), "incoming");
+        assert!(!root.join("editor-ran").exists());
+    }
+}
+
+#[tokio::test]
 async fn cherry_pick_and_revert_continue_only_a_recorded_resolution_after_restart() {
     for kind in [Kind::CherryPick, Kind::Revert] {
         let home = tempfile::tempdir().unwrap();

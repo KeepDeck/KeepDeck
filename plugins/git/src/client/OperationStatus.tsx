@@ -68,10 +68,8 @@ export function OperationStatus({ snapshot, conflicts, controls, drafts, review 
   return (
     <div role="status" className="kdg-operation kd-selectable">
       {description(operation)}
-      {operation.kind === "cherryPick" && options.length > 0 && (
-        <strong role="alert">Continue removes commit message lines starting with #, including the subject.
-          To keep those lines, finish in a terminal with message cleanup disabled.</strong>
-      )}
+      {operation.kind === "cherryPick" && options.length > 0 &&
+        <span>Continue keeps the original commit message.</span>}
       {(operation.kind === "merge" || operation.kind === "rebase" || operation.kind === "cherryPick" || operation.kind === "revert") && (
         <span>{snapshot.repository?.stopMatch === "start" ? "Matches the conflict recorded when KeepDeck started the operation."
           : snapshot.repository?.stopMatch === "step" ? "Matches the last step recorded by KeepDeck."

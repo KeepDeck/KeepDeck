@@ -265,6 +265,18 @@ pub fn finish(
     control::check_edits(checkout, &snap, action, &tree, head, &[])?;
     let args: &[&str] = if action == control::Action::Abort {
         &["read-tree", "--reset", "-u", head]
+    } else if kind == Kind::CherryPick {
+        // Reuse the pinned commit, not MERGE_MSG with Git's conflict list.
+        // Stripping comments would discard real subjects such as "#123".
+        &[
+            "commit",
+            "--no-edit",
+            "--cleanup=verbatim",
+            "--no-gpg-sign",
+            "--no-verify",
+            "-C",
+            target,
+        ]
     } else {
         &[
             "commit",
