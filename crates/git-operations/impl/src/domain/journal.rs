@@ -24,6 +24,8 @@ pub(crate) struct Record {
     context: Digest,
     original: Option<Digest>,
     phase: Phase,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    previous_head: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -440,6 +442,7 @@ impl Record {
                 status,
             },
             Operation::Conflict { conflict } => GitIndexRecovery::Conflict {
+                head: self.previous_head,
                 empty,
                 stopped: matches!(self.phase, Phase::Stopped(_)),
                 id: self.id,
@@ -479,6 +482,11 @@ impl Ledger {
                     && !matches!(&r.operation,Operation::Reset {point,..} if !valid_id(point))
                     && ids.insert(&r.id)
                     && r.operation.valid()
+                    && r.previous_head.as_ref().is_none_or(|head| {
+                        matches!(r.operation, Operation::Conflict { .. })
+                            && matches!(head.len(), 40 | 64)
+                            && head.bytes().all(|b| b.is_ascii_hexdigit())
+                    })
                     && (!matches!(r.phase, Phase::FetchBefore | Phase::FetchAfter)
                         || matches!(r.operation, Operation::Fetch { .. }))
                     && r.at <= LAST_DATE
@@ -526,16 +534,20 @@ impl Ledger {
         marker: Digest,
     ) -> Option<super::wire::GitStopMatch> {
         use super::wire::GitStopMatch;
+        Some(match self.stop_record(checkout, marker)?.operation {
+            Operation::Integration { .. } => GitStopMatch::Start,
+            _ => GitStopMatch::Step,
+        })
+    }
+
+    fn stop_record(&self, checkout: Digest, marker: Digest) -> Option<&Record> {
         let record = self
             .0
             .iter()
             .rev()
             .find(|r| r.checkout == checkout && matches!(r.phase, Phase::Stopped(_)))?;
         match record.phase {
-            Phase::Stopped(Some(saved)) if saved == marker => Some(match record.operation {
-                Operation::Integration { .. } => GitStopMatch::Start,
-                _ => GitStopMatch::Step,
-            }),
+            Phase::Stopped(Some(saved)) if saved == marker => Some(record),
             _ => None,
         }
     }
@@ -572,6 +584,7 @@ pub(crate) enum Event<'a> {
         at: u64,
         checkout: Digest,
         operation: Operation,
+        stop: Option<Digest>,
         context: Digest,
         original: Option<Digest>,
     },
@@ -615,6 +628,7 @@ pub(crate) fn update(ledger: &Ledger, event: Event<'_>) -> Next<Ledger, ()> {
             at,
             checkout,
             operation,
+            stop,
             context,
             original,
         } => {
@@ -634,6 +648,19 @@ pub(crate) fn update(ledger: &Ledger, event: Event<'_>) -> Next<Ledger, ()> {
                     }
                 }
             }
+            // Copy the original tip before reclaim can remove its receipt.
+            // A step can itself stop again, even after HEAD has moved.
+            use super::wire::GitConflictAction::{Continue, Skip};
+            let previous_head = match (&operation, stop) {
+                (Operation::Conflict { conflict: Continue | Skip }, Some(marker)) => {
+                    ledger.stop_record(checkout, marker).and_then(|r| match &r.operation {
+                        Operation::Integration { head, rewrite: None, .. } => Some(head.clone()),
+                        Operation::Conflict { .. } => r.previous_head.clone(),
+                        _ => None,
+                    })
+                }
+                _ => None,
+            };
             if records.len() >= LIMIT && reclaim(records).is_none() {
                 return stay();
             }
@@ -645,6 +672,7 @@ pub(crate) fn update(ledger: &Ledger, event: Event<'_>) -> Next<Ledger, ()> {
                 context,
                 original,
                 phase: Phase::Started,
+                previous_head,
             });
         }
         Event::Prepared(id, digest) => {
@@ -767,6 +795,7 @@ mod tests {
             id: id.to_string(),
             at: 1,
             checkout: [checkout; 32],
+            stop: None,
             operation: Operation::Index {
                 action: GitIndexAction::Stage,
                 count: 1,

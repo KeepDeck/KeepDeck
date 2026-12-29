@@ -2312,8 +2312,8 @@ async fn reopening_distinguishes_a_stopped_rebase_from_the_completed_skip() {
     };
     assert_eq!(ops.apply_conflict(owner.clone(), reopened.scope, skip).await, Ok(GitConflictOutcome::Completed));
     assert!(matches!(discover(3).await.unwrap().recovery, Some(GitIndexRecovery::Conflict {
-        action: GitConflictAction::Skip, stopped: false, status: GitIndexStatus::Applied, ..
-    })));
+        action: GitConflictAction::Skip, stopped: false, status: GitIndexStatus::Applied, head: Some(head), ..
+    }) if head == plan.head));
 }
 
 #[tokio::test]
@@ -2476,8 +2476,9 @@ async fn resolving_a_file_and_finishing_its_merge_are_separate_one_shot_writes()
             stopped: false,
             action: Action::Continue,
             status: GitIndexStatus::Applied,
+            head: Some(head),
             ..
-        })
+        }) if head == approved.head
     ));
 }
 

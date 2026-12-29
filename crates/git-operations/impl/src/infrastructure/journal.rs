@@ -424,14 +424,10 @@ impl Journal {
         checkout: &Checkout,
         id: String,
         action: crate::domain::wire::GitConflictAction,
+        stop: Option<Digest>,
     ) -> io::Result<Pending<'_>> {
         let evidence = index::evidence(checkout).map_err(|_| invalid())?;
-        self.start(
-            checkout,
-            evidence,
-            id,
-            Operation::Conflict { conflict: action },
-        )
+        self.start_at(checkout, evidence, id, Operation::Conflict { conflict: action }, stop)
     }
 
     fn start(
@@ -440,6 +436,17 @@ impl Journal {
         evidence: Evidence,
         id: String,
         operation: Operation,
+    ) -> io::Result<Pending<'_>> {
+        self.start_at(checkout, evidence, id, operation, None)
+    }
+
+    fn start_at(
+        &self,
+        checkout: &Checkout,
+        evidence: Evidence,
+        id: String,
+        operation: Operation,
+        stop: Option<Digest>,
     ) -> io::Result<Pending<'_>> {
         if !valid_id(&id) {
             return Err(invalid());
@@ -462,6 +469,7 @@ impl Journal {
                 id: id.clone(),
                 at,
                 checkout: key,
+                stop,
                 operation,
                 context: evidence.context,
                 original: evidence.index,
@@ -864,6 +872,7 @@ mod tests {
             let event = Event::Begin {
                 id: id.clone(),
                 at: 8_640_000_000_000_000,
+                stop: None,
                 checkout: [255; 32],
                 operation: Operation::Commit {
                     oid: "c".repeat(64),
@@ -892,6 +901,7 @@ mod tests {
         let push = |n: u128| Event::Begin {
             id: Uuid::from_u128(n).to_string(),
             at: n as u64,
+            stop: None,
             checkout: [1; 32],
             operation: Operation::Push {
                 push: "a".repeat(64),
@@ -919,6 +929,7 @@ mod tests {
                 Event::Begin {
                     id: id.clone(),
                     at: 35,
+                    stop: None,
                     checkout: [1; 32],
                     operation: Operation::Index {
                         action: GitIndexAction::Stage,
@@ -1174,12 +1185,13 @@ mod tests {
             Journal::new(path.clone()).matching_stop(&checkout, [0; 32]),
             Some(GitStopMatch::Start)
         );
-        for (action, marker) in [
-            (GitConflictAction::Continue, [1; 32]),
-            (GitConflictAction::Skip, [2; 32]),
+        let original = git(checkout.selected(), &["rev-parse", "HEAD"], b"");
+        for (action, previous, marker) in [
+            (GitConflictAction::Continue, [0; 32], [1; 32]),
+            (GitConflictAction::Skip, [1; 32], [2; 32]),
         ] {
             Journal::new(path.clone())
-                .begin_conflict(&checkout, Uuid::new_v4().to_string(), action)
+                .begin_conflict(&checkout, Uuid::new_v4().to_string(), action, Some(previous))
                 .unwrap()
                 .stopped(Some(marker))
                 .unwrap();
@@ -1190,10 +1202,14 @@ mod tests {
             );
             assert!(matches!(
                 recover(&checkout, &reopened),
-                Some(GitIndexRecovery::Conflict { stopped: true, .. })
+                Some(GitIndexRecovery::Conflict { stopped: true, head: Some(oid), .. }) if oid == original
             ));
         }
-        assert_eq!(Journal::new(path).matching_stop(&checkout, [1; 32]), None);
+        let reopened = Journal::new(path);
+        assert_eq!(reopened.matching_stop(&checkout, [1; 32]), None);
+        reopened.begin_conflict(&checkout, Uuid::new_v4().to_string(),
+            GitConflictAction::Continue, Some([1; 32])).unwrap().finish(true).unwrap();
+        assert!(matches!(recover(&checkout, &reopened), Some(GitIndexRecovery::Conflict { head: None, .. })));
     }
 
     #[test]
@@ -1355,6 +1371,14 @@ mod tests {
         )
         .unwrap();
         recover(&checkout, &Journal::new(path))
+    }
+
+    #[test]
+    fn a_legacy_continuation_keeps_its_checksum_without_inventing_a_head() {
+        assert!(matches!(
+            recover_version_one(r#""conflict":{"kind":"continue"}"#),
+            Some(GitIndexRecovery::Conflict { head: None, status: GitIndexStatus::Applied, .. })
+        ));
     }
 
     #[test]

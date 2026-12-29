@@ -226,6 +226,9 @@ pub enum GitIndexRecovery {
     Conflict {
         #[serde(skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
+        head: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
         empty: Option<bool>,
         stopped: bool,
         id: String,

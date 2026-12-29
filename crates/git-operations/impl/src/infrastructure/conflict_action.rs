@@ -186,6 +186,7 @@ fn recorded(
     // Check before beginning a new receipt. While the writer is active
     // the journal deliberately withholds all observed stop matches.
     let mut single_stop = None;
+    let mut previous_stop = None;
     if let OperationWrite::Conflict(request) = &request {
         if !matches!(request.action, GitConflictAction::Resolve { .. }) {
             use keepdeck_git::operation::Operation;
@@ -194,6 +195,7 @@ fn recorded(
             if snap.version != request.version {
                 return Err(Failure::Stale);
             }
+            previous_stop = snap.stop;
             if matches!(
                 snap.operation,
                 Some(Operation::CherryPick { .. } | Operation::Revert { .. })
@@ -244,7 +246,7 @@ fn recorded(
             Approval::Branch(plan) => journal.begin_branch(checkout, id.clone(), plan),
         },
         OperationWrite::Conflict(request) => {
-            journal.begin_conflict(checkout, request.id.clone(), request.action)
+            journal.begin_conflict(checkout, request.id.clone(), request.action, previous_stop)
         }
     }
     .map_err(|_| {

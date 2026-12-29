@@ -356,7 +356,7 @@ export type GitIndexRecovery =
   | { kind: "integration"; rewrite?: string; empty?: boolean; id: string; at: number; stopped: boolean; operation: GitIntegrationKind; head: string;
     target: string; status: PublicationStatus; observed: "original" | "target" | "other" | "unknown";
     index: "same" | "changed" | "unknown" }
-  | { kind: "conflict"; empty?: boolean; id: string; at: number; stopped: boolean; action: GitConflictAction; status: PublicationStatus }
+  | { kind: "conflict"; head?: string; empty?: boolean; id: string; at: number; stopped: boolean; action: GitConflictAction; status: PublicationStatus }
   | { kind: "unavailable" }
   | {
     kind: "commit";
