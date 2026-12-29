@@ -96,6 +96,7 @@ struct Feed {
     active: Option<bool>,
     approval: bool,
     goal: bool,
+    system_error: bool,
 }
 
 impl Feed {
@@ -106,7 +107,7 @@ impl Feed {
                 json!({
                     "agent":"codex", "kind":"service.status", "session":thread,
                     "active":self.active, "attention":self.approval.then_some("permission"),
-                    "goalActive":self.goal
+                    "goalActive":self.goal, "systemError":self.system_error
                 }),
             );
         }
@@ -116,6 +117,7 @@ impl Feed {
         let thread = self.thread.take();
         self.active = None;
         self.goal = false;
+        self.system_error = false;
         self.approval = false;
         if let Some(thread) = thread {
             self.send(&thread);
@@ -132,10 +134,12 @@ impl Feed {
                             return;
                         };
                         self.active = Some(true);
+                        self.system_error = false;
                         self.approval = flags.iter().any(|flag| flag == "waitingOnApproval");
                     }
                     Some("idle" | "systemError" | "notLoaded") => {
                         self.active = Some(false);
+                        self.system_error = status["type"] == "systemError";
                         self.approval = false;
                         if status["type"] != "idle" {
                             self.goal = false;
@@ -425,7 +429,7 @@ mod tests {
         assert_eq!(
             received.try_recv().unwrap(),
             json!({
-                "agent":"codex","kind":"service.status","session":"main","active":true,"attention":null,"goalActive":false
+                "agent":"codex","kind":"service.status","session":"main","active":true,"attention":null,"goalActive":false,"systemError":false
             })
         );
         control.observe(None, notify("main", waiting.clone()));
@@ -440,8 +444,12 @@ mod tests {
         assert_eq!(received.try_recv().unwrap()["session"], "next");
         control.observe(None, notify("next", active));
         assert_eq!(received.try_recv().unwrap()["attention"], Value::Null);
+        control.observe(None, notify("next", json!({"type":"systemError"})));
+        let failure = received.try_recv().unwrap();
+        assert_eq!(failure["active"], false);
+        assert_eq!(failure["systemError"], true);
         control.observe(None, notify("next", json!({"type":"idle"})));
-        assert_eq!(received.try_recv().unwrap()["active"], false);
+        assert_eq!(received.try_recv().unwrap()["systemError"], false);
         control.observe(None, notify("next", waiting.clone()));
         assert_eq!(received.try_recv().unwrap()["attention"], "permission");
         control.disconnected(link);
@@ -474,7 +482,7 @@ mod tests {
             received.try_recv().unwrap(),
             json!({
                 "agent":"codex","kind":"service.status","session":"main","active":false,
-                "attention":null,"goalActive":true
+                "attention":null,"goalActive":true,"systemError":false
             })
         );
         control.observe(None, goal("main", "complete"));
