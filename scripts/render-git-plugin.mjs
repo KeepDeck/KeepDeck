@@ -54,7 +54,7 @@ function gitHost() {
   const calls = { discover: 0, snapshot: 0, graph: 0, compare: 0, close: 0 };
   /** @type {import("@keepdeck/plugin-api").GitHead} */
   const head = { kind: "branch", branch: "main", oid: "a1".repeat(20) };
-  const path = "src/browser-check.txt";
+  const paths = ["src/browser-check.txt", "src/second.txt"];
   const stage = { mode: 0o100644, oid: "b2".repeat(20) };
   const graphVersion = "fixed-tips";
   /** @type {string | undefined} */
@@ -77,10 +77,10 @@ function gitHost() {
         repository: {
           graphVersion, refs: [], upstream: null, ahead: null, behind: null, operation: { kind: "none" },
         },
-        changes: clean ? [] : [{
+        changes: clean ? [] : paths.map(path => ({
           path, staged: ".", unstaged: "M",
           detail: { kind: "tracked", head: stage, index: stage, sub: "N...", worktreeMode: stage.mode, movement: null },
-        }],
+        })),
       } };
     },
     async graph(scope, version) {
@@ -98,12 +98,13 @@ function gitHost() {
       calls.compare++;
       assert.equal(scope, active);
       assert.equal(version, "status-" + calls.snapshot);
-      assert.equal(index, 0);
+      const path = paths[index];
+      assert.ok(path);
       assert.equal(view.kind, "working");
       return { ok: true, value: {
         scope, version,
-        before: { path, ...stage, content: { kind: "text", text: "previous line\n" } },
-        after: { path, mode: stage.mode, oid: null, content: { kind: "text", text: "updated line\n" } },
+        before: { path, ...stage, content: { kind: "text", text: "previous " + path + "\n" } },
+        after: { path, mode: stage.mode, oid: null, content: { kind: "text", text: "updated " + path + "\n" } },
         edits: [{ before: 0, removed: 1, after: 0, added: 1 }],
       } };
     },
@@ -123,7 +124,7 @@ function gitHost() {
     },
   };
   return {
-    service, calls, path,
+    service, calls, paths,
     watching: () => pending !== undefined,
     refresh() {
       clean = true;
@@ -207,19 +208,38 @@ export async function checkGitRender(realm) {
     assert.equal(git.watching(), true);
     assert.deepEqual(git.calls, { discover: 1, snapshot: 1, graph: 1, compare: 0, close: 0 });
 
+    /** @param {string} name */
+    const button = (name) => {
+      const element = host.querySelector(`button[aria-label="${name}"]`);
+      assert.ok(element instanceof window.HTMLButtonElement, name);
+      return element;
+    };
+    /** @param {number} index */
+    const checkFile = (index) => {
+      const current = host.querySelectorAll('.kdg-working .kdg-change[aria-current="true"]');
+      assert.equal(current.length, 1, host.textContent);
+      const path = git.paths[index];
+      assert.equal(current[0].querySelector(".kdg-path")?.textContent, path);
+      assert.ok(!current[0].closest('[inert], [hidden], [aria-hidden="true"]'), "The current file must stay accessible");
+      const diff = host.querySelector(".kdg-comparison-scroll");
+      assert.equal(diff?.querySelector('[data-side="before"]')?.textContent, "previous " + path, host.textContent);
+      assert.equal(diff?.querySelector('[data-side="after"]')?.textContent, "updated " + path, host.textContent);
+      assert.equal(button("Previous file").disabled, index === 0);
+      assert.equal(button("Next file").disabled, index === git.paths.length - 1);
+    };
     const change = host.querySelector(".kdg-working .kdg-change");
     assert.ok(change instanceof window.HTMLButtonElement, host.textContent);
-    assert.equal(change.querySelector(".kdg-path")?.textContent, git.path);
+    assert.equal(change.querySelector(".kdg-path")?.textContent, git.paths[0]);
     change.click();
     await settle();
-    assert.equal(git.calls.compare, 1);
-    const diff = host.querySelector(".kdg-comparison-scroll");
-    assert.equal(diff?.querySelector('[data-side="before"]')?.textContent, "previous line", host.textContent);
-    assert.equal(diff?.querySelector('[data-side="after"]')?.textContent, "updated line", host.textContent);
-    const close = host.querySelector(".kdg-preview > header")?.lastElementChild;
-    assert.ok(close instanceof window.HTMLButtonElement, "The diff header must end with a button");
-    assert.equal(close.title, "Close diff");
-    close.click();
+    checkFile(0);
+    button("Next file").click();
+    await settle();
+    checkFile(1);
+    button("Previous file").click();
+    await settle();
+    checkFile(0);
+    button("Close diff").click();
     await settle();
     assert.ok(!host.querySelector(".kdg-preview"), "Close diff must dismiss the comparison");
     assert.ok(window.document.activeElement === change, "Close diff must return focus to the file");
@@ -229,7 +249,7 @@ export async function checkGitRender(realm) {
     assert.ok(!host.querySelector(".kdg-change"), "Refresh must remove the old change");
     assert.ok(host.textContent.includes("Working tree clean"), host.textContent);
     assert.equal(git.watching(), true);
-    assert.deepEqual(git.calls, { discover: 1, snapshot: 2, graph: 1, compare: 1, close: 0 });
+    assert.deepEqual(git.calls, { discover: 1, snapshot: 2, graph: 1, compare: 3, close: 0 });
     checkGraph();
 
     view.update({ place: "hidden" });
@@ -240,7 +260,7 @@ export async function checkGitRender(realm) {
     view.update(facts);
     await settle();
     assert.equal(git.watching(), true);
-    assert.deepEqual(git.calls, { discover: 2, snapshot: 3, graph: 2, compare: 1, close: 1 });
+    assert.deepEqual(git.calls, { discover: 2, snapshot: 3, graph: 2, compare: 3, close: 1 });
     checkGraph();
   } finally {
     root.unmount();
