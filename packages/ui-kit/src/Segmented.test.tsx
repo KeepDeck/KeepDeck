@@ -96,8 +96,12 @@ describe("Segmented", () => {
     expect(onChange).not.toHaveBeenCalled();
     expect(press(2, "ArrowLeft")).toBe(true);
     expect(document.activeElement).toBe(radios()[0]);
+    expect(press(0, "Home")).toBe(true);
+    expect(document.activeElement).toBe(radios()[0]);
     expect(press(0, "End")).toBe(true);
+    expect(press(2, "End")).toBe(true);
     expect(document.activeElement).toBe(radios()[2]);
+    expect(onChange).not.toHaveBeenCalled();
     // Up and Down are the page's: they scroll it.
     expect(press(2, "ArrowDown")).toBe(false);
     act(() => radios()[2].click());

@@ -143,7 +143,10 @@ describe("FileViewer", () => {
     });
     body.scrollTop = 90;
     radios[0].focus();
+    key(radios[0], "Home");
+    expect(body.scrollTop).toBe(90);
     key(radios[0], "End");
+    key(radios[1], "End");
     expect(document.activeElement).toBe(radios[1]);
     expect(body.scrollTop).toBe(90);
     key(radios[1], "Home");
