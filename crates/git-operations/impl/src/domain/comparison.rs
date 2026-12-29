@@ -1,5 +1,7 @@
 //! Resolve a row of the accepted status before reading either side.
 //! X and Y can describe different moves and even different files.
+mod edits;
+
 use super::wire::{
     GitChange, GitConflictSide, GitDetail, GitFailure, GitLocalRequest, GitLocalView, GitName,
     GitStage,

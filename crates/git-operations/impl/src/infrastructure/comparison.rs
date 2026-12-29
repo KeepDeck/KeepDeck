@@ -40,12 +40,12 @@ impl Local {
         let load = |side| self.read_side(checkout, index, side, cancelled);
         checkout.verify().map_err(|_| GitFailure::Changed)?;
         let result = (|| {
-            Ok(GitComparison {
+            Ok(GitComparison::new(
                 scope,
-                version: request.version,
-                before: before.map(load).transpose()?,
-                after: after.map(load).transpose()?,
-            })
+                request.version,
+                before.map(load).transpose()?,
+                after.map(load).transpose()?,
+            ))
         })();
         if cancelled.load(Ordering::Acquire) {
             return Err(GitFailure::Stale);

@@ -167,12 +167,22 @@ export interface GitFileVersion {
   content: GitContent;
 }
 
+/** Zero-based line ranges without context. Line endings are significant. */
+export interface GitLineEdit {
+  before: number;
+  removed: number;
+  after: number;
+  added: number;
+}
+
 /** A missing side is null. An empty file has text of length zero. */
 export interface GitComparison {
   scope: string;
   version: string;
   before: GitFileVersion | null;
   after: GitFileVersion | null;
+  /** Null for non-text content, over 50,000 lines in total or over 4,096 edits. */
+  edits: GitLineEdit[] | null;
 }
 
 export interface GitStage { mode: number; oid: string }

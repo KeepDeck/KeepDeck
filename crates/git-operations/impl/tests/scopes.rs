@@ -1,7 +1,7 @@
 use keepdeck_git_operations::domain::wire::{
     GitCommitRange, GitCommitRequest, GitContent, GitExtent, GitFailure, GitFileRequest,
-    GitGraphPage, GitGraphRequest, GitHead, GitLocalRequest, GitLocalView, GitName, GitTarget,
-    GitTeam, GitTreeDirectory,
+    GitGraphPage, GitGraphRequest, GitHead, GitLineEdit, GitLocalRequest, GitLocalView, GitName,
+    GitTarget, GitTeam, GitTreeDirectory,
 };
 use keepdeck_git_operations::domain::Roots;
 use keepdeck_git_operations::infrastructure::GitOperations;
@@ -340,9 +340,19 @@ async fn refresh_preserves_both_sides_of_a_staged_rename_with_worktree_edits() {
         )
     };
     let staged = read(1, GitLocalView::Staged).await.unwrap();
+    assert_eq!(staged.edits, Some(vec![]));
     assert_eq!(staged.before.unwrap().path, movement.from);
     assert_eq!(staged.after.as_ref().unwrap().path, change.path);
     let work = read(2, GitLocalView::Working).await.unwrap();
+    assert_eq!(
+        work.edits.unwrap(),
+        [GitLineEdit {
+            before: 0,
+            removed: 1,
+            after: 0,
+            added: 1
+        }]
+    );
     assert_eq!(work.before, staged.after);
     assert_eq!(work.after.as_ref().unwrap().path, change.path);
     assert_eq!(
@@ -625,6 +635,15 @@ async fn the_last_changes_page_keeps_earlier_root_files_readable() {
         (history.scope, history.version)
     );
     assert!(comparison.before.is_none());
+    assert_eq!(
+        comparison.edits.unwrap(),
+        [GitLineEdit {
+            before: 0,
+            removed: 0,
+            after: 0,
+            added: 1
+        }]
+    );
     let after = comparison.after.unwrap();
     assert_eq!(after.path, GitName::Text("file-007".into()));
     assert_eq!(
@@ -735,6 +754,8 @@ async fn separate_rows_for_the_same_path_distinguish_deletion_from_empty_text() 
     let new = read(2, 1, GitLocalView::Working).await.unwrap();
     assert_eq!(deleted.after, None);
     assert_eq!(new.before, None);
+    assert_eq!(deleted.edits, Some(vec![]));
+    assert_eq!(new.edits, Some(vec![]));
     for side in [deleted.before.unwrap(), new.after.unwrap()] {
         assert_eq!(
             side.content,

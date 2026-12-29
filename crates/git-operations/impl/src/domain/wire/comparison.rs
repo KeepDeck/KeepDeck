@@ -43,6 +43,17 @@ pub struct GitComparison {
     pub version: String,
     pub before: Option<GitFileVersion>,
     pub after: Option<GitFileVersion>,
+    pub edits: Option<Vec<GitLineEdit>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "gitOperations/")]
+pub struct GitLineEdit {
+    pub before: u32,
+    pub removed: u32,
+    pub after: u32,
+    pub added: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]

@@ -5,6 +5,7 @@ edition = "2021"
 description = "Keep Git operations bound to the selected live workspace or team directory."
 
 [dependencies]
+imara-diff = { version = "0.2", default-features = false }
 keepdeck-fsm = { path = "../../keepdeck-fsm" }
 keepdeck-fsm-runtime = { path = "../../keepdeck-fsm-runtime" }
 keepdeck-git = { path = "../../keepdeck-git" }

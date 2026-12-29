@@ -151,12 +151,12 @@ impl Table {
                         .filter(|d| d.selection == r.selection)
                         .and_then(|d| d.entries.get(r.index as usize))
                         .ok_or(GitFailure::Stale)?;
-                    Ok(Observed::Comparison(Box::new(GitComparison {
+                    Ok(Observed::Comparison(Box::new(GitComparison::new(
                         scope,
-                        version: r.version,
-                        before: change.before.as_ref().map(side).map(load).transpose()?,
-                        after: change.after.as_ref().map(side).map(load).transpose()?,
-                    })))
+                        r.version,
+                        change.before.as_ref().map(side).map(load).transpose()?,
+                        change.after.as_ref().map(side).map(load).transpose()?,
+                    ))))
                 }
                 Revision::File(r) => {
                     let path = match &r.path {

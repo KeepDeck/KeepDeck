@@ -35,7 +35,7 @@ const snapshot = (scope: string): GitSnapshot => ({
 });
 
 const comparison = (scope: string): GitComparison => ({
-  scope, version: "v", before: null,
+  scope, version: "v", before: null, edits: [],
   after: { path: "b", mode: null, oid: null, content: { kind: "text", text: "" } },
 });
 
@@ -45,7 +45,7 @@ const file = (scope: string): GitFile => ({
   scope, version: "refs", file: { ...side, content: { kind: "binary", size: 12 } },
 });
 const commitComparison = (scope: string): GitComparison => ({
-  scope, version: "refs", before: null, after: file(scope).file,
+  scope, version: "refs", before: null, after: file(scope).file, edits: null,
 });
 const changePage = (scope: string, selection: string, index = 0, next: string | null = null): GitCommitPage => ({
   scope, version: "refs", range, selection, next,
