@@ -6,6 +6,7 @@ import type { OpenMenu } from "./objectMenu";
 import type { LaneRow } from "./lanes";
 import { Lane } from "./Lane";
 import type { GraphModel, SearchMode } from "./graphModel";
+import { commitHeight } from "./graphWalk";
 import { submoduleNotice } from "./names";
 
 const modes = [
@@ -123,8 +124,8 @@ function Commits({ graph, matches, onMenu }: { graph: GraphModel; matches: boole
           ariaLabel={matches ? "Matching commits" : "Commit history"}
           items={rows}
           itemKey={keyOf}
-          rowHeight={34}
-          onReachEnd={!results && walk.preview ? undefined : more}
+          rowHeight={commitHeight}
+          onReachEnd={loading || failure ? undefined : more}
           initialTop={graph.place(matches)}
           revealIndex={matches ? undefined : walk.revealIndex}
           onScrollTop={position => graph.remember(matches, position)}
@@ -137,7 +138,7 @@ function Commits({ graph, matches, onMenu }: { graph: GraphModel; matches: boole
           }}
         />
       )}
-      {failure ? (
+      {failure === "limit" ? <p className="kdg-note" role="status">This history is too wide to display.</p> : failure ? (
         <div className="kdg-note" role="status">
           {failure === "stale" ? "History expired." : "Couldn’t read commits."}{" "}
           <Button size="sm" onClick={() => results ? graph.find(results.mode, results.text) : history.retry()}>Retry</Button>

@@ -1,19 +1,18 @@
 import type { GitFailure, GitGraphRow, GitOperations, GitSearch } from "@keepdeck/plugin-api";
 import { referenceIndex } from "./navigationModel";
 import { gitName } from "./names";
-import { createRows, emptyRows, type Rows } from "./rows";
+import { commitHeight, createGraphWalk, noCommits, type GraphRows } from "./graphWalk";
 import { createHistory, type FirstPages } from "./history";
-import { createLanes, type LaneRow } from "./lanes";
 import type { Session } from "./session";
 
 export type SearchMode = Exclude<GitSearch["kind"], "clear" | "tip">;
 interface Results {
   mode: SearchMode | "tip";
   text: string;
-  rows: Rows<GitGraphRow>;
+  rows: GraphRows;
   loading: boolean;
   next?: string;
-  failure?: GitFailure;
+  failure?: GitFailure | "limit";
 }
 
 export type GraphModel = ReturnType<typeof createGraphModel>;
@@ -23,43 +22,21 @@ export type GraphModel = ReturnType<typeof createGraphModel>;
 export function createGraphModel(git: GitOperations, session: Session, pages: FirstPages) {
   const listeners = new Set<() => void>();
   let results: Results | null = null;
-  let matches = createRows<GitGraphRow>();
+  let matches = createGraphWalk(false);
+  let request: symbol | undefined;
   let scope: string | undefined;
   let version: string | undefined;
   let graphPlace: number | undefined;
   let matchPlace: number | undefined;
-  let lanes = createLanes();
-  let lines = new WeakMap<GitGraphRow, LaneRow>();
   let refs = referenceIndex();
-  const positions = new Map<string, number>();
   let upstream: string | undefined;
   let jump = 0;
-  let processed = 0;
-  let previewing = false;
-  let width = 0;
 
-  // Index tips before history can publish a cached first page synchronously.
   const offSession = session.subscribe(sync);
   sync();
   const history = createHistory(git, session, pages);
   const offHistory = history.subscribe(() => {
-    const { rows, preview } = history.getSnapshot();
-    if (processed > rows.length || (previewing && !preview)) {
-      lanes = createLanes();
-      positions.clear();
-      lines = new WeakMap();
-      processed = width = 0;
-      if (!rows.length) graphPlace = undefined;
-    }
-    previewing = !!preview;
-    for (; processed < rows.length; processed++) {
-      const row = rows.at(processed);
-      if (!row) break;
-      const line = lanes.append(row);
-      width = Math.max(width, line.width);
-      lines.set(row, line);
-      if (refs.labels.has(row.oid)) positions.set(row.oid, processed);
-    }
+    if (!history.getSnapshot().rows.length) graphPlace = undefined;
   });
 
   function publish(value: Results | null) {
@@ -67,29 +44,44 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
     for (const listener of listeners) listener();
   }
 
-  async function search(mode: Results["mode"], text: string, previous?: Results) {
+  function search(mode: Results["mode"], text: string) {
     if (!scope || !version) return;
-    if (!previous) {
-      matchPlace = undefined;
-      matches = createRows<GitGraphRow>();
-    }
-    const pending = { mode, text, rows: previous?.rows ?? emptyRows<GitGraphRow>(), loading: true };
+    matchPlace = undefined;
+    matches = createGraphWalk(false);
+    read({ mode, text, rows: noCommits, loading: true });
+  }
+
+  function read(previous: Results) {
+    if (!scope || !version) return;
+    const { mode, text } = previous;
     const query: GitSearch = mode === "tip" ? { kind: mode, oid: text }
       : mode === "path" ? { kind: mode, path: text } : { kind: mode, text };
-    const request = git.search(scope, version, query, previous?.next);
-    publish(pending);
-    const result = await request.catch(() => ({ ok: false, error: "unavailable" } as const));
-    if (results !== pending) return;
+    request = Symbol();
+    void receive(request, git.search(scope, version, query, matches.next()));
+    if (previous !== results || !previous.loading) publish({ ...previous, loading: true, next: undefined });
+  }
+
+  // Never capture the old Results (and its pages) in a cancelled request.
+  async function receive(token: symbol, reply: ReturnType<GitOperations["search"]>) {
+    const result = await reply.catch(() => ({ ok: false, error: "unavailable" } as const));
+    if (request !== token || !results || !scope) return;
+    request = undefined;
     if (!result.ok) {
-      publish({ ...pending, loading: false, failure: result.error });
+      publish({ ...results, loading: false, failure: result.error });
       if (result.error === "revoked" || result.error === "changed") session.invalidate(scope, result.error);
       else if (result.error === "stale") session.refresh();
       return;
     }
-    const { rows, next } = result.value;
-    if (mode === "tip") history.select(rows[0] ?? null);
-    else history.restoreFromMatches(rows);
-    publish({ mode, text, rows: matches.append(rows), loading: false, next: next ?? undefined });
+    const rows = matches.append(result.value);
+    if (!rows) return read(results);
+    if (typeof rows === "string") {
+      publish({ ...results, loading: false, failure: rows });
+      return;
+    }
+    const { mode, text } = results;
+    if (mode === "tip" && !results.rows.length) history.select(rows.at(0) ?? null);
+    else history.restoreFromMatches(result.value.rows);
+    publish({ mode, text, rows, loading: false, next: matches.more() ? matches.next() : undefined });
   }
 
   function sync() {
@@ -109,17 +101,17 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
     version = current;
     graphPlace = undefined;
     matchPlace = undefined;
-    positions.clear();
-    if (repeat && repeat.mode !== "tip") void search(repeat.mode, repeat.text);
+    request = undefined;
+    if (repeat && repeat.mode !== "tip") search(repeat.mode, repeat.text);
     else if (results) {
-      matches = createRows<GitGraphRow>();
+      matches = createGraphWalk(false);
       publish(null);
     }
   }
 
   function clear() {
     if (!results) return;
-    if (scope && version && (results.loading || results.next)) {
+    if (scope && version && (request || matches.next())) {
       const closing = scope;
       void git.search(closing, version, { kind: "clear" }).then(result => {
         if (!result.ok && (result.error === "changed" || result.error === "revoked")) {
@@ -128,22 +120,26 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
       }, () => {});
     }
     matchPlace = undefined;
-    matches = createRows<GitGraphRow>();
+    request = undefined;
+    matches = createGraphWalk(false);
     publish(null);
   }
 
   return {
     history,
-    line: (row: GitGraphRow) => lines.get(row),
-    width: () => width,
+    line: (row: GitGraphRow) => history.getSnapshot().rows.line(row),
+    width: () => history.getSnapshot().rows.width,
     labels: (oid: string) => refs.labels.get(oid),
     referenceGroups: () => refs.groups,
     place: (matches: boolean) => matches ? matchPlace : graphPlace,
-    remember(matches: boolean, place: number) {
-      if (matches) matchPlace = place;
-      else {
+    remember(matching: boolean, place: number) {
+      const index = Math.floor(place / commitHeight);
+      if (matching) {
+        matchPlace = place;
+        if (results && !results.failure && matches.seek(index, results.loading)) read(results);
+      } else {
         graphPlace = place;
-        history.scrolled();
+        history.scrolled(index);
       }
     },
     subscribe(listener: () => void) {
@@ -152,24 +148,24 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
     },
     getSnapshot: () => results,
     find(mode: Results["mode"], text: string) {
-      if (text) void search(mode, text);
+      if (text) search(mode, text);
     },
     more() {
-      if (results?.next) void search(results.mode, results.text, results);
+      if (results?.next && matches.advance()) read(results);
     },
     clear,
     jump: () => jump,
     openTip(oid: string) {
       if (!refs.labels.has(oid)) return;
       jump++;
-      const index = positions.get(oid);
+      const index = history.getSnapshot().rows.locate(oid);
       const row = index === undefined ? undefined : history.getSnapshot().rows.at(index);
       if (row?.oid === oid) {
         clear();
         history.select(row, index);
       } else {
         history.select(null);
-        void search("tip", oid);
+        search("tip", oid);
       }
     },
     workingTree() {
@@ -182,6 +178,9 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
       history.dispose();
       listeners.clear();
       results = null;
+      request = undefined;
+      matches = createGraphWalk(false);
+      refs = referenceIndex();
       scope = version = undefined;
     },
   };
