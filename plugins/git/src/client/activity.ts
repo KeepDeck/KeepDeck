@@ -24,18 +24,19 @@ export interface Entry {
 // snapshot, command line, error text or list of paths in a receipt.
 export function createActivity() {
   let serial = 0;
-  const recent: { target: string; entry: Entry }[] = [];
+  const recent: { target: string; entry: Entry; bound: boolean }[] = [];
   function record(target: string, entry: Entry) {
     const found = entry.receiptId && recent.find(item => item.target === target && item.entry.receiptId === entry.receiptId);
     if (found) {
       // A late reply and discovery can describe the same publication.
       // Keep a specific live error and never downgrade a known outcome.
+      found.bound ||= !!entry.recovered;
       if (entry.recovered ? found.entry.outcome === "unknown" : entry.outcome !== "unknown") {
         found.entry = { ...entry, id: found.entry.id };
       }
       return;
     }
-    recent.unshift({ target, entry });
+    recent.unshift({ target, entry, bound: !!entry.recovered });
     if (recent.length > 50) recent.pop();
   }
   return {
@@ -45,7 +46,7 @@ export function createActivity() {
     restore(target: string, recovery?: GitIndexRecovery) {
       const receipt = recovery?.kind === "receipt" ? recovery : undefined;
       // Only a freshly verified checkout can supply a historical receipt.
-      const old = recent.findIndex(item => item.target === target && item.entry.recovered && item.entry.receiptId !== receipt?.id);
+      const old = recent.findIndex(item => item.target === target && item.bound && item.entry.receiptId !== receipt?.id);
       if (old !== -1) recent.splice(old, 1);
       if (!receipt) return;
       const { id, at, action, count, lines, status } = receipt;
@@ -54,8 +55,8 @@ export function createActivity() {
         outcome: status === "applied" || status === "failed" ? status : "unknown",
       });
     },
-    forTarget(target: string) {
-      return recent.filter(item => item.target === target).map(item => item.entry);
+    forTarget(target: string, verified = true) {
+      return recent.filter(item => item.target === target && (verified || !item.bound)).map(item => item.entry);
     },
     clear() {
       recent.length = 0;

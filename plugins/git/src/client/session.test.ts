@@ -181,6 +181,27 @@ it("retains a confirmed receipt if publication loses its reply after reopening",
   session.dispose();
 });
 
+it.each(["revoked", "replacement"] as const)("hides a recovered edit on %s after a late success", async next => {
+  const { session, git, publishing, result, done } = await writing();
+  publishing("plan");
+  session.update({ place: "hidden" });
+  git.discover.mockResolvedValueOnce(ok({ ...scope("new"), recovery: {
+    kind: "receipt", id: "plan", at: 123, action: "stage", lines: false, count: 1, status: "applied",
+  } }));
+  session.update(panel);
+  await until(session, s => !!s.snapshot);
+  result.resolve(ok("applied"));
+  await done;
+  expect(session.getSnapshot().recent).toMatchObject([{ outcome: "applied" }]);
+  session.update({ place: "hidden" });
+  git.discover.mockResolvedValueOnce(next === "revoked" ? { ok: false, error: "revoked" } : ok(scope("other")));
+  session.update(panel);
+  expect(session.getSnapshot().recent).toEqual([]);
+  await until(session, s => !s.loading);
+  expect(session.getSnapshot().recent).toEqual([]);
+  session.dispose();
+});
+
 it("rereads the reopened checkout when an earlier publication finishes", async () => {
   const { session, git, publishing, signal, result, done } = await writing();
   publishing("plan");

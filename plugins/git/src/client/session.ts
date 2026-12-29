@@ -77,7 +77,7 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     active = selection;
     publish({
       facts, teamId, scope: undefined, snapshot: undefined, index: undefined, draft: "", loading: !!selection,
-      recent: target ? activity.forTarget(target) : undefined,
+      recent: target ? activity.forTarget(target, false) : undefined,
       failure: !selection && facts.place !== "hidden" ? "revoked" : undefined, watchLost: false,
     });
     if (selection && active === selection && facts.place !== "hidden") {
@@ -93,7 +93,10 @@ export function createSession(git: GitOperations, initial: VisibleView) {
       return;
     }
     release();
-    publish({ scope: undefined, snapshot: undefined, index: undefined, draft: "", loading: false, failure, watchLost: false });
+    publish({
+      scope: undefined, snapshot: undefined, index: undefined, draft: "", loading: false, failure,
+      watchLost: false, recent: activity.forTarget(selection.target, false),
+    });
   }
 
   async function discover(selection: Selection, { workspace }: VisibleView, teamId?: string) {
@@ -187,7 +190,7 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     activity.add(selection.target, action, count, outcome, change.kind, receiptId);
     // A failed watch can release the scope while its directory is still visible.
     if (state.facts.place === "hidden" || targetOf(state.facts, state.teamId) !== selection.target) return;
-    const recent = activity.forTarget(selection.target);
+    const recent = activity.forTarget(selection.target, !!state.scope);
     if (active !== selection) {
       // Reopening the same directory gets its receipt, never the old
       // operation's progress or scope. A newer write owns its own refresh.
