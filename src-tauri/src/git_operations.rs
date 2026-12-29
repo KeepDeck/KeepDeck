@@ -4,7 +4,8 @@
 use crate::window_frame::MAIN;
 use keepdeck_fsm_runtime::At;
 use keepdeck_git_operations::domain::wire::{
-    GitComparison, GitFailure, GitGraphPage, GitGraphRequest, GitLocalRequest, GitNotice, GitScope,
+    GitCommitPage, GitCommitRange, GitCommitRequest, GitComparison, GitFailure, GitFile,
+    GitFileRequest, GitGraphPage, GitGraphRequest, GitLocalRequest, GitNotice, GitScope,
     GitSnapshot, GitTarget, GitTreeDirectory, GitTreePage,
 };
 use keepdeck_git_operations::domain::Roots;
@@ -151,6 +152,43 @@ pub async fn git_operations_tree<R: Runtime>(
 ) -> Result<GitTreePage, GitFailure> {
     main_page(&webview)?;
     git.tree(owner, scope, request, directory).await
+}
+
+#[tauri::command]
+pub async fn git_operations_file<R: Runtime>(
+    webview: Webview<R>,
+    git: tauri::State<'_, GitOperations>,
+    owner: String,
+    scope: String,
+    request: GitFileRequest,
+) -> Result<GitFile, GitFailure> {
+    main_page(&webview)?;
+    git.file(owner, scope, request).await
+}
+
+#[tauri::command]
+pub async fn git_operations_compare_commit<R: Runtime>(
+    webview: Webview<R>,
+    git: tauri::State<'_, GitOperations>,
+    owner: String,
+    scope: String,
+    request: GitCommitRequest,
+) -> Result<GitComparison, GitFailure> {
+    main_page(&webview)?;
+    git.compare_commit(owner, scope, request).await
+}
+
+#[tauri::command]
+pub async fn git_operations_changes<R: Runtime>(
+    webview: Webview<R>,
+    git: tauri::State<'_, GitOperations>,
+    owner: String,
+    scope: String,
+    request: GitGraphRequest,
+    range: GitCommitRange,
+) -> Result<GitCommitPage, GitFailure> {
+    main_page(&webview)?;
+    git.changes(owner, scope, request, range).await
 }
 
 #[tauri::command]
@@ -358,6 +396,30 @@ mod tests {
                 assert_eq!(tree["entries"][0]["path"], "test.txt");
                 assert_eq!(tree["entries"][0]["size"], 5);
                 assert_eq!(tree.get("next"), Some(&Value::Null));
+                let changes = call(
+                    "git_operations_changes",
+                    json!({
+                        "owner":owner, "scope":opened["scope"],"request":directory["request"],
+                        "range":{"commit":row["oid"],"parent":null}
+                    }),
+                )
+                .unwrap();
+                let added = &changes["changes"][0];
+                assert_eq!(added["kind"], "added");
+                let diff = call("git_operations_compare_commit",json!({
+                    "owner":owner, "scope":opened["scope"],
+                    "request":{"version":page["version"],"attempt":1,"selection":changes["selection"],"index":added["index"]}
+                })).unwrap();
+                assert_eq!(diff["before"], Value::Null);
+                assert_eq!(
+                    diff["after"]["content"],
+                    json!({"kind":"text","text":"first"})
+                );
+                let file = call("git_operations_file",json!({
+                    "owner":owner, "scope":opened["scope"],
+                    "request":{"version":page["version"],"attempt":2,"commit":row["oid"],"path":tree["entries"][0]["path"]}
+                })).unwrap();
+                assert_eq!(file["file"], diff["after"]);
                 call("git_operations_revoke", json!({"owner":owner})).unwrap();
                 assert_eq!(graph(&fresh, 3), Err(json!("revoked")));
                 assert_eq!(

@@ -1,12 +1,27 @@
-//! History and directory navigation share a graph version, but each has
+//! History, changes and directory navigation share a graph version, but each has
 //! its own ordering, continuation and lifetime. IO stays in the handler.
-use super::{Effect, Event, GitFailure, GitGraphRequest, GitTreeDirectory, Observed, Owed, Reply};
+use super::wire::{GitCommitRange, GitCommitRequest, GitFileRequest, GitTreeDirectory};
+use super::{Effect, Event, GitFailure, GitGraphRequest, Observed, Owed, Reply};
 use std::time::Duration;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Listing {
+    History,
+    Tree(GitTreeDirectory),
+    Changes(GitCommitRange),
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Stream {
     History,
     Tree,
+    Changes,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Revision {
+    Change(GitCommitRequest),
+    File(GitFileRequest),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -14,6 +29,10 @@ pub(super) struct Graph {
     version: Option<String>,
     history: Walk,
     tree: Walk,
+    changes: Walk,
+    selection: Option<(String, usize)>,
+    revision_attempt: u64,
+    revision: Option<OpenFile>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -29,17 +48,68 @@ enum Page {
     Waiting(String),
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct OpenFile {
+    ask: u64,
+    from_changes: bool,
+}
+
 impl Graph {
+    fn stop_file(&mut self, reason: GitFailure, effects: &mut Vec<Effect>) {
+        if let Some(file) = self.revision.take() {
+            effects.push(Effect::StopRevision);
+            effects.push(Effect::Answer(file.ask, Err(reason)));
+        }
+    }
+
+    pub(super) fn open_file(
+        &mut self,
+        key: String,
+        ask: u64,
+        request: Revision,
+        effects: &mut Vec<Effect>,
+    ) {
+        let (version, attempt, valid) = match &request {
+            Revision::File(r) => (&r.version, r.attempt, true),
+            Revision::Change(r) => (
+                &r.version,
+                r.attempt,
+                self.selection
+                    .as_ref()
+                    .is_some_and(|(id, count)| id == &r.selection && (r.index as usize) < *count),
+            ),
+        };
+        if !valid || self.version.as_ref() != Some(version) || attempt <= self.revision_attempt {
+            effects.push(Effect::Answer(ask, Err(GitFailure::Stale)));
+            return;
+        }
+        self.stop_file(GitFailure::Stale, effects);
+        self.revision_attempt = attempt;
+        self.revision = Some(OpenFile {
+            ask,
+            from_changes: matches!(request, Revision::Change(_)),
+        });
+        effects.push(Effect::ReadRevision { key, ask, request });
+    }
+
+    pub(super) fn finish_file(&mut self, ask: u64) -> bool {
+        self.revision.take_if(|file| file.ask == ask).is_some()
+    }
+
     fn walk(&mut self, stream: Stream) -> &mut Walk {
         match stream {
             Stream::History => &mut self.history,
             Stream::Tree => &mut self.tree,
+            Stream::Changes => &mut self.changes,
         }
     }
 
     pub(super) fn stop(&mut self, reason: GitFailure, effects: &mut Vec<Effect>) {
         self.history.stop(Stream::History, reason, effects);
         self.tree.stop(Stream::Tree, reason, effects);
+        self.changes.stop(Stream::Changes, reason, effects);
+        self.selection = None;
+        self.stop_file(reason, effects);
     }
 
     pub(super) fn accept(&mut self, key: &str, version: &str, effects: &mut Vec<Effect>) {
@@ -55,13 +125,13 @@ impl Graph {
         key: String,
         ask: u64,
         request: GitGraphRequest,
-        directory: Option<GitTreeDirectory>,
+        listing: Listing,
         effects: &mut Vec<Effect>,
     ) {
-        let stream = if directory.is_some() {
-            Stream::Tree
-        } else {
-            Stream::History
+        let stream = match &listing {
+            Listing::Tree(_) => Stream::Tree,
+            Listing::History => Stream::History,
+            Listing::Changes(_) => Stream::Changes,
         };
         let current = self.version.as_ref() == Some(&request.version);
         let walk = self.walk(stream);
@@ -79,12 +149,18 @@ impl Graph {
             walk.attempt = request.attempt;
         }
         walk.page = Some(Page::Reading(ask));
+        if open && stream == Stream::Changes {
+            if self.revision.as_ref().is_some_and(|file| file.from_changes) {
+                self.stop_file(GitFailure::Stale, effects);
+            }
+            self.selection = None;
+        }
         effects.push(Effect::ReadPage {
             ask,
             key,
-            attempt: walk.attempt,
+            attempt: request.attempt,
             open,
-            directory,
+            listing,
         });
     }
 
@@ -100,8 +176,15 @@ impl Graph {
         result: Reply,
         effects: &mut Vec<Effect>,
     ) {
+        if let Ok(Observed::Changes(page)) = &result {
+            self.selection = Some((
+                page.selection.clone(),
+                page.changes.last().map_or(0, |row| row.index as usize + 1),
+            ));
+        }
         let walk = self.walk(stream);
         walk.page = match &result {
+            Ok(Observed::Changes(page)) => page.next.clone(),
             Ok(Observed::Page(page)) => page.next.clone(),
             Ok(Observed::Tree(page)) => page.next.clone(),
             _ => None,
@@ -127,7 +210,11 @@ impl Graph {
     }
 
     pub(super) fn work(&self, key: &str, mut owed: Owed<Effect, Event>) -> Owed<Effect, Event> {
-        for (stream, walk) in [(Stream::History, &self.history), (Stream::Tree, &self.tree)] {
+        for (stream, walk) in [
+            (Stream::History, &self.history),
+            (Stream::Tree, &self.tree),
+            (Stream::Changes, &self.changes),
+        ] {
             if let Some(Page::Waiting(next)) = &walk.page {
                 owed = owed.after(
                     Duration::from_secs(60),

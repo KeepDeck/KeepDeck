@@ -1,6 +1,8 @@
 mod comparison;
+mod revision;
 pub use comparison::*;
 use keepdeck_lifecycle_api::{TeamId, WorkspaceId};
+pub use revision::*;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use ts_rs::TS;

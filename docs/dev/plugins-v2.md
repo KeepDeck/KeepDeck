@@ -138,6 +138,18 @@ Call `tree(scope, repository.graphVersion, { commit, path })` on a checkout. Use
 
 Continue the same directory with its `next` token as the fourth argument. A new directory replaces only the previous directory walk. History keeps its own continuation. Both walks expire independently after 60 seconds of inactivity. Restart them on a new graph version. Each directory page holds at most 128 entries. A level exceeding 16 MiB of raw listing returns `unavailable` so a partial listing cannot appear complete.
 
+Call `file(scope, repository.graphVersion, commit, path)` with the original path of an entry to read that file independently of the directory cursor. The host resolves the literal path in the commit and reads the resulting version under the same size and file type limits as local comparisons. A missing blob returns `unavailable`. The host never follows a link into the working tree or a submodule.
+
+### Comparing a commit
+
+Call `changes(scope, repository.graphVersion, { commit, parent })` with full commit IDs. Select an actual parent for a merge. Use null only for a root commit. A shallow boundary can hide parents from the graph, so a failed read there does not imply the commit added every file.
+
+Continue with the same range and the page's `next` as the fourth argument. A page contains up to 128 changes. This cursor is independent of history and directory browsing. Each row has an absolute zero-based `index`, a kind, any similarity score and both available sides. The host keeps one comparison table for the selection. It rejects a comparison above 8,192 changes or 8 MiB of raw Git output instead of presenting incomplete results.
+
+Call `compareCommit(scope, repository.graphVersion, page.selection, row.index)` for the two file versions. Previous pages remain readable after loading the last page or after 60 seconds of cursor inactivity. Opening another range or changing the graph version invalidates the selection. A new `file` or `compareCommit` supersedes the pending historical file read.
+
+Git checks modified sources when detecting copies. A copy from an unchanged file may appear as an addition. If similarity detection fails, the host retries without rename detection. A rename may then appear as a deletion and an addition. Neither read fetches missing blobs.
+
 ### Refreshing a selection
 
 The reader compares two observations. The version covers visible index entries, worktree metadata and the returned repository state. Use it for display invalidation only. It is not a content digest, a lock or authority to write. A busy response means another read is pending. On other failures rediscover before retrying.

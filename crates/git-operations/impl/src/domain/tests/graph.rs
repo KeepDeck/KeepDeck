@@ -23,7 +23,7 @@ fn opened() -> State {
 
 fn read(ask: u64, attempt: u64, next: Option<&str>) -> Event {
     Event::Graph {
-        directory: None,
+        listing: Listing::History,
         ask,
         key: "1".into(),
         owner: "owner".into(),
@@ -219,8 +219,8 @@ fn changing_directory_preserves_history_but_new_tips_retire_both() {
     let mut state = opened();
     let tree = |ask, attempt| {
         let mut event = read(ask, attempt, None);
-        if let Event::Graph { directory, .. } = &mut event {
-            *directory = Some(GitTreeDirectory {
+        if let Event::Graph { listing, .. } = &mut event {
+            *listing = Listing::Tree(wire::GitTreeDirectory {
                 commit: "a".repeat(40),
                 path: wire::GitName::Text(format!("folder-{attempt}")),
             });
@@ -232,7 +232,7 @@ fn changing_directory_preserves_history_but_new_tips_retire_both() {
     assert!(matches!(
         step(&mut state, tree(3, 1)).as_slice(),
         [Effect::ReadPage {
-            directory: Some(_),
+            listing: Listing::Tree(_),
             ..
         }]
     ));
@@ -244,7 +244,7 @@ fn changing_directory_preserves_history_but_new_tips_retire_both() {
         step(&mut state, read(5, 1, Some("history"))).as_slice(),
         [Effect::ReadPage {
             open: false,
-            directory: None,
+            listing: Listing::History,
             ..
         }]
     ));
@@ -268,4 +268,93 @@ fn changing_directory_preserves_history_but_new_tips_retire_both() {
         }
     )
     .is_empty());
+}
+
+#[test]
+fn replacing_a_commit_cancels_its_diff_but_not_an_independent_file() {
+    let mut state = opened();
+    let range = wire::GitCommitRange {
+        commit: "a".repeat(40),
+        parent: None,
+    };
+    let changes = |ask, attempt| {
+        let mut event = read(ask, attempt, None);
+        if let Event::Graph { listing, .. } = &mut event {
+            *listing = Listing::Changes(range.clone());
+        }
+        event
+    };
+    let open = |ask, request| Event::Revision {
+        ask,
+        key: "1".into(),
+        owner: "owner".into(),
+        request,
+        roots: roots(1),
+    };
+    let diff = |ask, index| {
+        open(
+            ask,
+            Revision::Change(wire::GitCommitRequest {
+                attempt: ask,
+                version: "v".into(),
+                selection: "s".into(),
+                index,
+            }),
+        )
+    };
+    step(&mut state, changes(2, 1));
+    step(
+        &mut state,
+        Event::Page {
+            stream: Stream::Changes,
+            ask: 2,
+            key: "1".into(),
+            attempt: 1,
+            roots: roots(1),
+            result: Ok(Observed::Changes(wire::GitCommitPage {
+                scope: "1".into(),
+                version: "v".into(),
+                range: range.clone(),
+                selection: "s".into(),
+                next: Some("more".into()),
+                changes: vec![wire::GitCommitChange {
+                    index: 0,
+                    kind: wire::GitCommitKind::Added,
+                    score: None,
+                    before: None,
+                    after: Some(wire::GitCommitSide {
+                        path: wire::GitName::Text("x".into()),
+                        mode: 0o100644,
+                        oid: "b".repeat(40),
+                    }),
+                }],
+            })),
+        },
+    );
+    assert_eq!(step(&mut state, diff(3, 1)), vec![stale(3)]);
+    step(&mut state, diff(4, 0));
+    let replaced = step(&mut state, changes(5, 2));
+    assert!(replaced.contains(&Effect::StopRevision));
+    assert!(replaced.contains(&stale(4)));
+    assert_eq!(step(&mut state, diff(6, 0)), vec![stale(6)]);
+    let file = open(
+        7,
+        Revision::File(wire::GitFileRequest {
+            attempt: 7,
+            version: "v".into(),
+            commit: range.commit.clone(),
+            path: wire::GitName::Text("x".into()),
+        }),
+    );
+    step(&mut state, file);
+    assert!(!step(&mut state, changes(8, 3)).contains(&Effect::StopRevision));
+    let late = Event::Compared {
+        ask: 4,
+        key: "1".into(),
+        roots: roots(1),
+        result: Err(GitFailure::Changed),
+    };
+    assert!(step(&mut state, late).is_empty());
+    let revoked = step(&mut state, Event::Revoke(None));
+    assert!(revoked.contains(&Effect::Answer(7, Err(GitFailure::Revoked))));
 }

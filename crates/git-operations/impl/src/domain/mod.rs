@@ -3,7 +3,7 @@
 
 pub(crate) mod comparison;
 mod graph;
-pub(crate) use graph::Stream;
+pub(crate) use graph::{Listing, Revision, Stream};
 pub mod wire;
 
 pub(crate) const GRAPH_PAGE_SIZE: usize = 128;
@@ -12,7 +12,7 @@ use keepdeck_fsm::{stay, to, Next, Owed};
 use keepdeck_lifecycle_api::{LiveDirectory, LiveRoots};
 use wire::{
     GitComparison, GitExtent, GitFailure, GitGraphPage, GitGraphRequest, GitLocalRequest,
-    GitNotice, GitScope, GitSnapshot, GitTarget, GitTreeDirectory, GitTreePage,
+    GitNotice, GitScope, GitSnapshot, GitTarget, GitTreePage,
 };
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -102,6 +102,8 @@ pub(crate) enum Observed {
     Snapshot(Box<GitSnapshot>),
     Page(GitGraphPage),
     Tree(GitTreePage),
+    Changes(wire::GitCommitPage),
+    File(Box<wire::GitFile>),
     Comparison(Box<GitComparison>),
 }
 
@@ -137,6 +139,13 @@ pub(crate) enum Event {
         request: GitLocalRequest,
         roots: Roots,
     },
+    Revision {
+        ask: u64,
+        owner: String,
+        key: String,
+        request: Revision,
+        roots: Roots,
+    },
     Compared {
         ask: u64,
         key: String,
@@ -148,7 +157,7 @@ pub(crate) enum Event {
         owner: String,
         key: String,
         request: GitGraphRequest,
-        directory: Option<GitTreeDirectory>,
+        listing: Listing,
         roots: Roots,
     },
     Page {
@@ -196,6 +205,12 @@ pub(crate) enum Effect {
     AcceptGraph(String),
     AcceptLocal(String),
     StopComparison,
+    StopRevision,
+    ReadRevision {
+        key: String,
+        ask: u64,
+        request: Revision,
+    },
     ReadComparison {
         ask: u64,
         key: String,
@@ -206,7 +221,7 @@ pub(crate) enum Effect {
         key: String,
         attempt: u64,
         open: bool,
-        directory: Option<GitTreeDirectory>,
+        listing: Listing,
     },
     StopWalk(Stream),
     Probe {
@@ -229,6 +244,31 @@ impl State {
             roots,
             ..Self::default()
         }
+    }
+
+    fn reader(
+        &mut self,
+        roots: Roots,
+        owner: &str,
+        key: &str,
+        ask: u64,
+        checkout_only: bool,
+        effects: &mut Vec<Effect>,
+    ) -> Option<&mut Selection> {
+        self.observe(roots, effects);
+        let Some(current) = self
+            .selected
+            .as_mut()
+            .filter(|s| s.key == key && self.owner.as_deref() == Some(owner))
+        else {
+            effects.push(Effect::Answer(ask, Err(GitFailure::Revoked)));
+            return None;
+        };
+        if checkout_only && current.extent != Some(GitExtent::Checkout) {
+            effects.push(Effect::Answer(ask, Err(GitFailure::NotCheckout)));
+            return None;
+        }
+        Some(current)
     }
 
     fn clear(&mut self, cause: GitFailure, effects: &mut Vec<Effect>) {
@@ -378,13 +418,7 @@ impl State {
                 request,
                 roots,
             } => {
-                self.observe(roots, effects);
-                let Some(current) = self
-                    .selected
-                    .as_mut()
-                    .filter(|s| s.key == key && self.owner.as_ref() == Some(&owner))
-                else {
-                    effects.push(Effect::Answer(ask, Err(GitFailure::Revoked)));
+                let Some(current) = self.reader(roots, &owner, &key, ask, false, effects) else {
                     return;
                 };
                 current.comparison.request(key, ask, request, effects);
@@ -399,37 +433,42 @@ impl State {
                 let Some(current) = self.selected.as_mut().filter(|s| s.key == key) else {
                     return;
                 };
-                if !current.comparison.finish(ask) {
+                if current.comparison.finish(ask) {
+                    effects.push(Effect::StopComparison);
+                } else if current.graph.finish_file(ask) {
+                    effects.push(Effect::StopRevision);
+                } else {
                     return;
                 }
-                effects.push(Effect::StopComparison);
                 if let Err(cause @ (GitFailure::Changed | GitFailure::Revoked)) = &result {
                     self.clear(*cause, effects);
                 }
                 effects.push(Effect::Answer(ask, result));
+            }
+            Event::Revision {
+                ask,
+                owner,
+                key,
+                request,
+                roots,
+            } => {
+                let Some(current) = self.reader(roots, &owner, &key, ask, true, effects) else {
+                    return;
+                };
+                current.graph.open_file(key, ask, request, effects);
             }
             Event::Graph {
                 ask,
                 owner,
                 key,
                 request,
-                directory,
+                listing,
                 roots,
             } => {
-                self.observe(roots, effects);
-                let Some(current) = self
-                    .selected
-                    .as_mut()
-                    .filter(|s| s.key == key && self.owner.as_ref() == Some(&owner))
-                else {
-                    effects.push(Effect::Answer(ask, Err(GitFailure::Revoked)));
+                let Some(current) = self.reader(roots, &owner, &key, ask, true, effects) else {
                     return;
                 };
-                if current.extent != Some(GitExtent::Checkout) {
-                    effects.push(Effect::Answer(ask, Err(GitFailure::NotCheckout)));
-                    return;
-                }
-                current.graph.request(key, ask, request, directory, effects);
+                current.graph.request(key, ask, request, listing, effects);
             }
             Event::Page {
                 ask,
@@ -468,13 +507,7 @@ impl State {
                 key,
                 roots,
             } => {
-                self.observe(roots, effects);
-                let Some(current) = self
-                    .selected
-                    .as_mut()
-                    .filter(|s| s.key == key && self.owner.as_ref() == Some(&owner))
-                else {
-                    effects.push(Effect::Answer(ask, Err(GitFailure::Revoked)));
+                let Some(current) = self.reader(roots, &owner, &key, ask, false, effects) else {
                     return;
                 };
                 if current.pending.is_some() {

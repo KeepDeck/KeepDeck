@@ -4,14 +4,18 @@
 mod comparison;
 mod content;
 mod graph;
+mod revision;
 mod snapshot;
 mod tree;
 
 use crate::domain::wire::{
-    GitComparison, GitExtent, GitFailure, GitGraphPage, GitGraphRequest, GitHead, GitLocalRequest,
-    GitName, GitNotice, GitScope, GitSnapshot, GitTarget, GitTreeDirectory, GitTreePage,
+    GitCommitPage, GitCommitRange, GitCommitRequest, GitComparison, GitExtent, GitFailure, GitFile,
+    GitFileRequest, GitGraphPage, GitGraphRequest, GitHead, GitLocalRequest, GitName, GitNotice,
+    GitScope, GitSnapshot, GitTarget, GitTreeDirectory, GitTreePage,
 };
-use crate::domain::{update, work, Effect, Event, Observed, Read, Reply, Roots, State, Stream};
+use crate::domain::{
+    update, work, Effect, Event, Listing, Observed, Read, Reply, Revision, Roots, State, Stream,
+};
 use keepdeck_fsm_runtime::request::{PendingReplies, Requester, Response};
 use keepdeck_fsm_runtime::{supervised, Effects, Events, Runtime};
 use keepdeck_git::{checkout::Checkout, repo};
@@ -76,6 +80,9 @@ impl GitOperations {
             tree: None,
             local: None,
             comparison: None,
+            table: Default::default(),
+            changes: None,
+            revision: None,
             watch: Arc::new(watch),
         };
         let machine = Runtime::start(State::new(latest()), update, work, handler);
@@ -169,7 +176,7 @@ impl GitOperations {
         key: String,
         request: GitGraphRequest,
     ) -> Result<GitGraphPage, GitFailure> {
-        match self.page(owner, key, request, None).await? {
+        match self.page(owner, key, request, Listing::History).await? {
             Observed::Page(page) => Ok(page),
             _ => Err(GitFailure::Unavailable),
         }
@@ -182,10 +189,64 @@ impl GitOperations {
         request: GitGraphRequest,
         directory: GitTreeDirectory,
     ) -> Result<GitTreePage, GitFailure> {
-        match self.page(owner, key, request, Some(directory)).await? {
+        match self
+            .page(owner, key, request, Listing::Tree(directory))
+            .await?
+        {
             Observed::Tree(page) => Ok(page),
             _ => Err(GitFailure::Unavailable),
         }
+    }
+
+    pub async fn changes(
+        &self,
+        owner: String,
+        key: String,
+        request: GitGraphRequest,
+        range: GitCommitRange,
+    ) -> Result<GitCommitPage, GitFailure> {
+        match self
+            .page(owner, key, request, Listing::Changes(range))
+            .await?
+        {
+            Observed::Changes(page) => Ok(page),
+            _ => Err(GitFailure::Unavailable),
+        }
+    }
+
+    pub async fn compare_commit(
+        &self,
+        owner: String,
+        key: String,
+        request: GitCommitRequest,
+    ) -> Result<GitComparison, GitFailure> {
+        match self.revision(owner, key, Revision::Change(request)).await? {
+            Observed::Comparison(result) => Ok(*result),
+            _ => Err(GitFailure::Unavailable),
+        }
+    }
+
+    pub async fn file(
+        &self,
+        owner: String,
+        key: String,
+        request: GitFileRequest,
+    ) -> Result<GitFile, GitFailure> {
+        match self.revision(owner, key, Revision::File(request)).await? {
+            Observed::File(result) => Ok(*result),
+            _ => Err(GitFailure::Unavailable),
+        }
+    }
+
+    async fn revision(&self, owner: String, key: String, request: Revision) -> Reply {
+        self.request(|ask| Event::Revision {
+            ask,
+            owner,
+            key,
+            request,
+            roots: (self.latest)(),
+        })
+        .await
     }
 
     async fn page(
@@ -193,14 +254,14 @@ impl GitOperations {
         owner: String,
         key: String,
         request: GitGraphRequest,
-        directory: Option<GitTreeDirectory>,
+        listing: Listing,
     ) -> Reply {
         self.request(|ask| Event::Graph {
             ask,
             owner,
             key,
             request,
-            directory,
+            listing,
             roots: (self.latest)(),
         })
         .await
@@ -232,12 +293,16 @@ impl GitOperations {
 enum Reader {
     History(Arc<Mutex<graph::Slot>>),
     Tree(tree::Reader, GitTreeDirectory),
+    Changes(Arc<revision::Table>, GitCommitRange, Arc<AtomicBool>),
 }
 
 impl Reader {
     fn read(self, pin: &Pin, tips: &graph::Tips, scope: String) -> Reply {
         match self {
             Self::History(slot) => graph::read(pin, tips, &slot, scope).map(Observed::Page),
+            Self::Changes(table, range, cancelled) => table
+                .page(pin, scope, tips.version.clone(), range, &cancelled)
+                .map(Observed::Changes),
             Self::Tree(reader, directory) => {
                 let checkout = pin.checkout.get().ok_or(GitFailure::Revoked)?;
                 let path = match &directory.path {
@@ -268,6 +333,46 @@ struct Handler {
     tree: Option<tree::Walk>,
     local: Option<Arc<comparison::Local>>,
     comparison: Option<comparison::Pending>,
+    table: Arc<revision::Table>,
+    changes: Option<comparison::Pending>,
+    revision: Option<comparison::Pending>,
+}
+
+impl Handler {
+    fn read_file(
+        &self,
+        events: &Events<Event>,
+        ask: u64,
+        key: String,
+        read: impl FnOnce(&Pin, String, &AtomicBool) -> Reply + Send + 'static,
+    ) -> comparison::Pending {
+        let pending = comparison::Pending::default();
+        let cancelled = pending.0.clone();
+        let pin = self
+            .pin
+            .as_ref()
+            .filter(|(active, _)| *active == key)
+            .map(|(_, pin)| Arc::downgrade(pin));
+        let latest = self.latest.clone();
+        events.spawn(async move {
+            let scope = key.clone();
+            let result = supervised(move || {
+                Ok(match pin.and_then(|p| p.upgrade()) {
+                    Some(pin) => read(&pin, scope, &cancelled),
+                    None => Err(GitFailure::Stale),
+                })
+            })
+            .await
+            .unwrap_or(Err(GitFailure::Unavailable));
+            Some(Event::Compared {
+                ask,
+                key,
+                result,
+                roots: latest(),
+            })
+        });
+        pending
+    }
 }
 
 impl Effects<Effect, Event> for Handler {
@@ -281,38 +386,30 @@ impl Effects<Effect, Event> for Handler {
                     .and_then(|(_, pin)| pin.local.lock().unwrap().take());
             }
             Effect::StopComparison => self.comparison = None,
+            Effect::StopRevision => self.revision = None,
             Effect::ReadComparison { ask, key, request } => {
-                let pending = comparison::Pending::default();
-                let cancelled = pending.0.clone();
-                self.comparison = Some(pending);
-                let pin = self
-                    .pin
-                    .as_ref()
-                    .filter(|(active, _)| *active == key)
-                    .map(|(_, pin)| Arc::downgrade(pin));
                 let local = self.local.clone();
-                let latest = self.latest.clone();
-                events.spawn(async move {
-                    let scope = key.clone();
-                    let result = supervised(move || {
-                        Ok(match (pin.and_then(|p| p.upgrade()), local) {
-                            (Some(pin), Some(local)) => local
-                                .read(&pin, scope, request, &cancelled)
-                                .map(|pair| Observed::Comparison(Box::new(pair))),
-                            _ => Err(GitFailure::Stale),
-                        })
-                    })
-                    .await
-                    .unwrap_or(Err(GitFailure::Unavailable));
-                    Some(Event::Compared {
-                        ask,
-                        key,
-                        result,
-                        roots: latest(),
-                    })
-                });
+                self.comparison =
+                    Some(
+                        self.read_file(events, ask, key, move |pin, scope, cancelled| {
+                            local
+                                .ok_or(GitFailure::Stale)?
+                                .read(pin, scope, request, cancelled)
+                                .map(|pair| Observed::Comparison(Box::new(pair)))
+                        }),
+                    );
+            }
+            Effect::ReadRevision { ask, key, request } => {
+                let table = self.table.clone();
+                self.revision = Some(self.read_file(
+                    events,
+                    ask,
+                    key,
+                    move |pin, scope, cancelled| table.read(pin, scope, request, cancelled),
+                ));
             }
             Effect::AcceptGraph(key) => {
+                self.table = Default::default();
                 self.tips = self
                     .pin
                     .as_ref()
@@ -321,22 +418,33 @@ impl Effects<Effect, Event> for Handler {
             }
             Effect::StopWalk(Stream::History) => self.walk = None,
             Effect::StopWalk(Stream::Tree) => self.tree = None,
+            Effect::StopWalk(Stream::Changes) => self.changes = None,
             Effect::ReadPage {
                 ask,
                 key,
                 attempt,
                 open,
-                directory,
+                listing,
             } => {
-                let (stream, reader) = match directory {
-                    None => {
+                let (stream, reader) = match listing {
+                    Listing::History => {
                         if open {
                             self.walk = Some(graph::Walk::default());
                         }
                         let slot = self.walk.as_ref().map(|walk| walk.slot.clone());
                         (Stream::History, slot.map(Reader::History))
                     }
-                    Some(directory) => {
+                    Listing::Changes(range) => {
+                        if open {
+                            self.table = Default::default();
+                            self.changes = Some(comparison::Pending::default());
+                        }
+                        let reader = self.changes.as_ref().map(|pending| {
+                            Reader::Changes(self.table.clone(), range, pending.0.clone())
+                        });
+                        (Stream::Changes, reader)
+                    }
+                    Listing::Tree(directory) => {
                         if open {
                             self.tree = Some(tree::Walk::default());
                         }
@@ -397,6 +505,9 @@ impl Effects<Effect, Event> for Handler {
                     self.tree = None;
                     self.tips = None;
                     self.comparison = None;
+                    self.revision = None;
+                    self.changes = None;
+                    self.table = Default::default();
                     self.local = None;
                     // A native watcher can join a thread on drop.
                     let old = self.pin.take();
