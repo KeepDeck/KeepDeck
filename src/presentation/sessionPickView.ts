@@ -52,10 +52,23 @@ export function sessionYolo(
   };
 }
 
-/** A session the member dialog opens with, already picked to fork — a busy
- * or stalled card's own, or one from an empty team's sessions list. */
+/** Whether resuming `handle` as it stands would drop the YOLO its journal
+ * remembers. A row found by search carries no mode, so it would start with
+ * YOLO off and nobody would be told: such a resume is shown in the member
+ * dialog first. Anything not known to have run in YOLO resumes at once. */
+export function resumeDropsYolo(
+  handle: SessionHandle,
+  journal: JournalRecords,
+  home: string,
+  storeId: (agent: string) => string,
+): boolean {
+  return handle.yolo !== true && recordedYolo(journal, home, storeId)(handle) === true;
+}
+
+/** A session the member dialog opens with, already picked — a busy or
+ * stalled card's own to fork, or one from an empty team's sessions list. */
 export interface SessionPreset {
-  mode: "fork";
+  mode: "resume" | "fork";
   handle: SessionHandle;
   /** Whether it ran in YOLO, undefined when KeepDeck never ran it. Always
    * stated: the handle's sparse `yolo` cannot tell "ran without" from

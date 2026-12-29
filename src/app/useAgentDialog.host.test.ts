@@ -399,6 +399,25 @@ describe("the agent dialog, on the host", () => {
       expect(flow().dialog).toBeNull();
       await until("the resume is asked for", () => continued(d, from).length === 1);
       expect(continued(d, from)).toEqual([expect.objectContaining({ how: "resume", landing: { kind: "team", team: there }, source: { agent: "stub", session: without } })]);
+
+      // One that ran in YOLO is shown first, its row not saying so: found in
+      // its own workspace or from another, on the session and role picked.
+      const ranOn = page.rows.find((row) => row.handle.sessionId === inYolo);
+      const own = d.runtime.deckStore.getSnapshot().workspaces.find((ws) => ws.id === one.id);
+      if (!ranOn || !own) throw new Error("the first workspace or its session is gone");
+      const found = { ...ranOn.handle, cwd: host().work };
+      const shown = { role: "impl", preset: { mode: "resume", handle: found, ranYolo: true } };
+      await act(async () => flow().continueSession(own, team, "resume", found, "impl"));
+      expect(flow().dialog).toMatchObject({ workspace: { id: one.id }, target: { teamId: team }, ...shown });
+      act(() => flow().cancel());
+      await act(async () => flow().continueSession(dialogWs, there, "resume", found, "impl"));
+      expect(flow().dialog).toMatchObject({ workspace: { id: two.id }, target: { teamId: there }, ...shown });
+      expect(continued(d, from)).toHaveLength(1);
+      await act(async () => {
+        flow().confirm({ agentType: "stub", name: "", location: { kind: "main" }, yolo: true, role: "impl", session: { mode: "resume", handle: found } });
+      });
+      await until("the confirmed resume is asked for", () => continued(d, from).length === 2);
+      expect(continued(d, from)[1]).toMatchObject({ how: "resume", landing: { kind: "team", team: there }, source: { session: inYolo }, member: { yolo: true } });
     });
 
     it("forks into the team's own directory, whatever location was left in the form, each with the YOLO picked for it", async () => {

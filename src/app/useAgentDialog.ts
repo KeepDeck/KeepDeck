@@ -26,7 +26,7 @@ import {
 } from "../domain/deck";
 import { handleFromHit, type SessionHandle } from "../domain/journal";
 import { directoryStateOf } from "../presentation/agentLocationView";
-import { presetPick, sessionYolo, type SessionPreset } from "../presentation/sessionPickView";
+import { presetPick, resumeDropsYolo, sessionYolo, type SessionPreset } from "../presentation/sessionPickView";
 import { seatsOnTeam, type TeamSeat } from "../domain/mail";
 
 import { indexSearch } from "../ipc/history";
@@ -457,9 +457,11 @@ export function useAgentDialog(
   };
 
   /** The empty team's sessions list: a recorded session continued onto the
-   * team under the role picked there. A resume goes straight to its door,
-   * its answer shown the same way. A fork opens the member dialog on that
-   * session and role, so the YOLO it starts with is seen before it runs. */
+   * team under the role picked there. A fork opens the member dialog on that
+   * session and role, so the YOLO it starts with is seen before it runs. A
+   * resume does so only to bring back a YOLO its row does not carry
+   * ([`resumeDropsYolo`]); any other goes straight to its door, its answer
+   * shown the same way. */
   const continueSession = (
     ws: Workspace,
     teamId: string,
@@ -470,6 +472,13 @@ export function useAgentDialog(
     if (mode === "fork") {
       const ranYolo = ranYoloIn(ws.id)(handle);
       void openFor(ws, { kind: "member", teamId, role, session: { mode, handle, ranYolo } });
+      return;
+    }
+    if (
+      agentSupportsYolo(agents, handle.agent) &&
+      resumeDropsYolo(handle, deckRef.current.journal.records, ws.id, storeId)
+    ) {
+      void openFor(ws, { kind: "member", teamId, role, session: { mode, handle, ranYolo: true } });
       return;
     }
     void agentDoors

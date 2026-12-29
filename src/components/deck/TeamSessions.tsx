@@ -21,8 +21,8 @@ interface TeamSessionsProps {
   browserShared: BrowserSharedSeam;
   agents: AgentInfo[];
   agentsReady: boolean;
-  /** Continue `record` onto the team under `role` — resumed at once, or
-   * asked about in the member dialog and forked into the team's directory. */
+  /** Continue `record` onto the team under `role` — resumed, or forked into
+   * the team's directory. Its owner may show it in the member dialog first. */
   onContinue(mode: "resume" | "fork", record: SessionHandle, role: string): void;
 }
 

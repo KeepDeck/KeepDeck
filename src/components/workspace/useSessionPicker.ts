@@ -141,10 +141,13 @@ export function useSessionPicker(deps: {
   }, [agentType]);
 
   // Resume needs the session's directory alive — same gate as the browser.
-  const presenceCwds = useMemo(
-    () => (startMode === "resume" ? sessions.map((s) => s.handle.cwd) : []),
-    [startMode, sessions],
-  );
+  // The pick may be off the page, as a session the dialog opened on is.
+  const pickedCwd = picked?.handle.cwd ?? null;
+  const presenceCwds = useMemo(() => {
+    if (startMode !== "resume") return [];
+    const listed = sessions.map((s) => s.handle.cwd);
+    return pickedCwd === null || listed.includes(pickedCwd) ? listed : [...listed, pickedCwd];
+  }, [startMode, sessions, pickedCwd]);
   const presence = useDirPresence(presenceCwds);
   // Which sessions an OUTSIDE process holds, asked once per agent while a
   // resume picker is open — a second wave, never a delay to opening (the

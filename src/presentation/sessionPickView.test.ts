@@ -3,7 +3,7 @@ import type { ResumeBlock, SessionPickRow } from "../domain/agents";
 import type { Pane, Workspace } from "../domain/deck";
 import type { SessionRecord } from "../domain/journal";
 import { createWorkspaceInstance } from "../domain/workspaceInstance";
-import { recordedYolo, sessionPickItems, sessionYolo, sessionPickKey } from "./sessionPickView";
+import { recordedYolo, resumeDropsYolo, sessionPickItems, sessionYolo, sessionPickKey } from "./sessionPickView";
 
 const NOW = 1_000_000;
 const row = (sessionId: string, extra: Partial<SessionPickRow["handle"]> = {}): SessionPickRow => ({
@@ -54,6 +54,24 @@ describe("sessionYolo", () => {
     expect(asked({ agent: "opencode", sessionId: "shared" })).toBe(true);
     expect(asked({ agent: "codex", sessionId: "entered-yolo" })).toBeUndefined();
     expect(asked({ agent: "claude", sessionId: "closed" })).toBe(true);
+  });
+});
+
+describe("resumeDropsYolo", () => {
+  it("is so only for a row that does not say YOLO of a session the journal knows ran in it", () => {
+    const journal = {
+      away: [record("away", true), record("mixed", true), record("native", true, "opencode-native")],
+      far: [record("mixed")],
+      home: [record("on", true), record("off")],
+    };
+    const drops = (sessionId: string, over: { agent?: string; yolo?: boolean } = {}) =>
+      resumeDropsYolo({ agent: "claude", sessionId, cwd: "/repo", ...over }, journal, "home", storeId);
+    expect(drops("on")).toBe(true);
+    expect(drops("away")).toBe(true);
+    expect(drops("native", { agent: "opencode" })).toBe(true);
+    // The journal's own row carries it: nothing is dropped.
+    expect(drops("on", { yolo: true })).toBe(false);
+    for (const id of ["off", "mixed", "never"]) expect(drops(id)).toBe(false);
   });
 });
 

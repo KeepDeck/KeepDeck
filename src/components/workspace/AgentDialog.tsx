@@ -607,9 +607,11 @@ export function AgentDialog({
             />
             {startMode === "resume" && validPick && (
               pickedBlock === null ? (
-                <span className="form__git">
-                  ✓ Resumes in {validPick.handle.cwd}
-                </span>
+                agentBlock === null && (
+                  <span className="form__git">
+                    ✓ Resumes in {validPick.handle.cwd}
+                  </span>
+                )
               ) : (
                 <span className="form__error">
                   Can't resume: {resumeBlockReason(pickedBlock)}

@@ -333,6 +333,48 @@ describe("AgentDialog targets", () => {
     expect(confirmed).toMatchObject([{ agentType: "forker", session: { mode: "fork", handle } }]);
   });
 
+  describe("opened to resume a session that ran in YOLO", () => {
+    const handle = { agent: "claude" as const, sessionId: "s-9", cwd: "/repo/wt", title: "auth bug" };
+    // Nothing is listed: the pick is off the page.
+    const open = async () => {
+      catalog.agents = [{ ...CLAUDE, features: [...CLAUDE.features, { id: "execution.yolo", label: "YOLO" }] }, { ...CLAUDE, id: "codex", label: "Codex" }];
+      await mount(member(), null, shipped.openToNew, { mode: "resume", handle, ranYolo: true }, "lead");
+    };
+    const toggle = () => present(document.querySelector<HTMLInputElement>(".form__yolo input"), "the YOLO toggle");
+
+    it("shows the toggle on with session and role picked, and resumes as it stands or as the person flips it", async () => {
+      await open();
+      expect(toggle().checked).toBe(true);
+      expect(text()).toContain("Resumes in /repo/wt");
+      expect(createBtn().textContent).toBe("Resume session");
+      expect(confirmed).toEqual([]);
+      submit();
+      act(() => toggle().click());
+      submit();
+      expect(confirmed).toMatchObject([
+        { role: "lead", yolo: true, session: { mode: "resume", handle } },
+        { role: "lead", yolo: false, session: { mode: "resume", handle } },
+      ]);
+    });
+
+    it("holds back when its folder is gone, or its CLI is, and then claims no resume", async () => {
+      worktreeIpc.probeWorktree.mockResolvedValueOnce({ exists: false, isWorktree: false, branch: null });
+      await open();
+      expect(document.querySelector(".form__error")?.textContent).toContain("directory is gone");
+      submit();
+
+      act(() => root.unmount());
+      root = createRoot(present(document.getElementById("host"), "element \"host\""));
+      await open();
+      catalog.agents = catalog.agents.slice(1);
+      await mount(member(), null, shipped.openToNew, { mode: "resume", handle, ranYolo: true }, "lead");
+      expect(document.querySelector(".form__error")?.textContent).toContain("“claude” is not available");
+      expect(text()).not.toContain("Resumes in");
+      submit();
+      expect(confirmed).toEqual([]);
+    });
+  });
+
   it("offers no continuation while the team's directory is still being created", async () => {
     // Nothing to resume in, nothing to fork into — fresh only, until the
     // create lands.
