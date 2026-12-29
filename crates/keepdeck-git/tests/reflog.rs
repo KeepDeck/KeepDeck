@@ -50,6 +50,19 @@ fn first_reset_after_expiry_keeps_the_old_tip_even_after_pruning() {
     assert_eq!(reset.author.as_deref(), Some("Test"));
     assert!(reset.timestamp > 0);
     assert_eq!(read(&checkout, None, &flag).unwrap(), page);
+
+    // Expiry can leave just the removal side of a rename.
+    let zero = "0".repeat(base.len());
+    let removal = std::str::from_utf8(&original).unwrap().replace(&base, &zero);
+    let head_log = root.join(".git/logs/HEAD");
+    fs::write(&head_log, &removal).unwrap();
+    let row = &read(&checkout, None, &flag).unwrap().entries[0];
+    assert_eq!(row.previous.as_ref(), Some(&tip));
+    assert!(row.previous_available && !row.available);
+    assert_eq!(row.oid, zero);
+    fs::write(&head_log, removal.replace(&tip, &zero)).unwrap();
+    assert_eq!(read(&checkout, None, &flag), Err(Error::Unavailable));
+
     fs::remove_file(root.join(".git/objects").join(&tip[..2]).join(&tip[2..])).unwrap();
     let missing = read(&checkout, MAIN, &flag).unwrap();
     assert_eq!(missing.entries[0].previous.as_ref(), Some(&tip));

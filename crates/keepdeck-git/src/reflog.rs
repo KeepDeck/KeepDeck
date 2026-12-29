@@ -42,6 +42,7 @@ pub enum Reason {
 pub struct Entry {
     pub previous: Option<String>,
     pub previous_available: bool,
+    /// An all-zero new side records removal and is never a commit target.
     pub oid: String,
     /// The exact object is a local commit. No reachability is implied.
     pub available: bool,
@@ -90,14 +91,27 @@ fn author(raw: &[u8]) -> Option<String> {
 }
 
 pub(crate) fn parse(line: &[u8], width: usize) -> Option<Entry> {
+    // The stash stack requires a real object on every new side.
+    parse_record(line, width, false)
+}
+
+fn parse_record(line: &[u8], width: usize, allow_removal: bool) -> Option<Entry> {
+    let null = |id: &[u8]| id.len() == width && id.iter().all(|&b| b == b'0');
     let mut fields = line.splitn(3, |b| *b == b' ');
     let old = fields.next()?;
-    let previous = if old.len() == width && old.iter().all(|&b| b == b'0') {
+    let previous = if null(old) {
         None
     } else {
         Some(operation::oid(old, width)?.to_ascii_lowercase())
     };
-    let oid = operation::oid(fields.next()?, width)?.to_ascii_lowercase();
+    // Renaming the checked-out branch can write two HEAD records,
+    // old -> zero and zero -> new. Keep even a lone old side after expiry.
+    let new = fields.next()?;
+    let oid = if allow_removal && previous.is_some() && null(new) {
+        "0".repeat(width)
+    } else {
+        operation::oid(new, width)?.to_ascii_lowercase()
+    };
     let mut record = fields.next()?.splitn(2, |b| *b == b'\t');
     let mut identity = record.next()?.rsplitn(3, |b| *b == b' ');
     let zone = identity.next()?;
@@ -164,12 +178,14 @@ fn tail(
             page.truncated = true;
             break;
         }
-        page.entries.push(parse(line, width).ok_or(Unavailable)?);
+        page.entries
+            .push(parse_record(line, width, true).ok_or(Unavailable)?);
     }
     let ids = page
         .entries
         .iter()
-        .flat_map(|e| std::iter::once(e.oid.as_str()).chain(e.previous.as_deref()));
+        .flat_map(|e| std::iter::once(e.oid.as_str()).chain(e.previous.as_deref()))
+        .filter(|id| !id.bytes().all(|b| b == b'0'));
     let commits = refs::peel(checkout.selected(), ids, Some(cancelled)).ok_or(Unavailable)?;
     let available = |id: &str| commits.get(id).is_some_and(|target| target == id);
     for entry in &mut page.entries {

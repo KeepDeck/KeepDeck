@@ -365,12 +365,16 @@ it("saves the old side of a reset on a new branch and disables missing objects",
   const previous = "d".repeat(40);
   reflog.mockResolvedValue({ ok: true, value: {
     truncated: true, entries: [{ previous, previousAvailable: true, oid: "c".repeat(40), available: false,
-      timestamp: 1234567890, author: "Example", reason: "reset" }],
+      timestamp: 1234567890, author: "Example", reason: "reset" },
+    { previous, previousAvailable: true, oid: "0".repeat(40), available: false,
+      timestamp: 1234567880, author: "Example", reason: "branch" }],
   } });
   const show = menu("topic")("Show branch reflog");
   await act(async () => show.click());
   expect(reflog).toHaveBeenCalledWith("scope", "refs/heads/topic");
   expect(host.textContent).toContain("Only recent entries");
+  expect(host.textContent).toContain("Removed");
+  expect(host.querySelectorAll('[aria-label^="After "]')).toHaveLength(1);
   const missing = present(host.querySelector<HTMLButtonElement>('[aria-label^="After "]'), "missing");
   expect(missing.disabled).toBe(true);
   const old = present(host.querySelector<HTMLButtonElement>('[aria-label^="Before "]'), "old tip");

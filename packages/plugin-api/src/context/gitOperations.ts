@@ -82,6 +82,7 @@ export type GitReflogReason = "commit" | "amend" | "checkout" | "reset" | "rebas
 export interface GitReflogEntry {
   previous: string | null;
   previousAvailable: boolean;
+  /** All zeroes mark removal. Only the previous side can then be available. */
   oid: string;
   available: boolean;
   author: string | null;

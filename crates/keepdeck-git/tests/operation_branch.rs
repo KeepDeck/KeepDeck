@@ -84,6 +84,29 @@ fn restore_uses_only_the_selected_log_and_preserves_a_dirty_checkout_after_reset
 }
 
 #[test]
+fn restore_a_detached_tip_after_renaming_the_checked_out_branch() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let base = init(root);
+    git(root, &["branch", "-m", "--", "main", "topic"], b"");
+    git(root, &["switch", "--detach"], b"");
+    git(root, &["commit", "--allow-empty", "-m", "lost"], b"");
+    let lost = git(root, &["rev-parse", "HEAD"], b"");
+    git(root, &["reset", "--soft", "HEAD^"], b"");
+    let log = fs::read(root.join(".git/logs/HEAD")).unwrap();
+    let checkout = Checkout::open(root).unwrap();
+    let flag = std::sync::atomic::AtomicBool::new(false);
+    let page = keepdeck_git::reflog::read(&checkout, None, &flag).unwrap();
+    let reset = &page.entries[0];
+    assert_eq!(reset.previous.as_ref(), Some(&lost));
+    assert!(reset.previous_available);
+    apply(&checkout, restore("rescued"), &lost, None);
+    assert_eq!(git(root, &["rev-parse", "rescued"], b""), lost);
+    assert_eq!(git(root, &["rev-parse", "HEAD"], b""), base);
+    assert_eq!(fs::read(root.join(".git/logs/HEAD")).unwrap(), log);
+}
+
+#[test]
 fn expiry_of_the_private_log_invalidates_approval_even_if_the_branch_log_survives() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();

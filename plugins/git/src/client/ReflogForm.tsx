@@ -60,7 +60,7 @@ export function ReflogForm({ git, scope, reference, leaving, busy, restore, clos
             {entry.author && <bdi>{gitName(entry.author)}</bdi>}
             <div className="kdg-reflog-tips">
               {entry.previous && <>{target(entry.previous, entry.previousAvailable, "Before")} → </>}
-              {target(entry.oid, entry.available, "After")}
+              {/^0+$/.test(entry.oid) ? "Removed" : target(entry.oid, entry.available, "After")}
             </div>
           </div>
         ))}
