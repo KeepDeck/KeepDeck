@@ -53,7 +53,7 @@ export function createHistory(git: GitOperations, session: Session, pages: First
   let state = empty;
   let explicitSelection = false;
   let active: Walk | undefined;
-  let refreshing: Pick<Walk, "target" | "pages"> | undefined;
+  let refreshing: (Pick<Walk, "target" | "pages"> & { starting: boolean }) | undefined;
   let disposed = false;
 
   function publish(value: HistoryState) {
@@ -62,8 +62,17 @@ export function createHistory(git: GitOperations, session: Session, pages: First
   }
 
   function refresh(walk: Walk) {
-    refreshing = { target: walk.target, pages: walk.pages };
+    // refresh publishes settings before it starts reading the snapshot.
+    // None of those synchronous notifications has the new graph version.
+    const request = { target: walk.target, pages: walk.pages, starting: true };
+    refreshing = request;
     session.refresh();
+    request.starting = false;
+    if (refreshing === request && !session.getSnapshot().loading) {
+      // A write can defer refresh. Leave Retry available in the meantime.
+      refreshing = undefined;
+      if (active === walk) publish({ ...state, loading: false, failure: "stale" });
+    }
   }
 
   function restored(rows: readonly GitGraphRow[], selected = state.selected) {
@@ -145,7 +154,7 @@ export function createHistory(git: GitOperations, session: Session, pages: First
       return;
     }
     const version = snapshot.repository.graphVersion;
-    if (refreshing && loading) return;
+    if (refreshing && (refreshing.starting || loading)) return;
     const sameGraph = active?.scope === scope.scope && active.version === version && active.target === target;
     if (!refreshing && sameGraph) return;
     if (!sameGraph) explicitSelection = false;
