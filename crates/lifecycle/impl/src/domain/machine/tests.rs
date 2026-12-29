@@ -5419,7 +5419,7 @@ fn assignment_uuid_never_repairs_corrupt_or_duplicate_owners_as_missing() {
 fn assignment_uuid_survives_the_fork_hook_and_journal_round_trip() {
     let mut sim = Sim::booted();
     let ask = sim.next_ask();
-    sim.send(Event::Assigning { ask, intent: fork_into("r"), candidates: vec![ASSIGNMENT.into()] });
+    sim.send(Event::Assigning { ask, intent: fork_into("r"), candidates: vec![ASSIGNMENT.into()], resolved: None });
     sim.write_journals();
     let op = *sim.state.ops.keys().next().unwrap();
     sim.apply(|cmd| matches!(cmd, Cmd::Fork { .. }));
@@ -5441,7 +5441,7 @@ fn assignment_uuid_changes_only_when_the_new_seat_lands() {
         pane.idle = StartIdle::Parked;
         let mut sim = Sim::starting(facts);
         let ask = sim.next_ask();
-        sim.send(Event::Assigning { ask, intent: assign(None), candidates: vec![next.into()] });
+        sim.send(Event::Assigning { ask, intent: assign(None), candidates: vec![next.into()], resolved: None });
         sim.drive_leaving(&assigning);
         if accepted {
             sim.apply(assigning);
@@ -5460,7 +5460,7 @@ fn assignment_uuid_changes_only_when_the_new_seat_lands() {
 fn assignment_uuid_is_in_the_same_command_on_retry_and_optional_in_old_records() {
     let mut sim = Sim::booted();
     let ask = sim.next_ask();
-    sim.send(Event::Assigning { ask, intent: seat("1"), candidates: vec![ASSIGNMENT.into()] });
+    sim.send(Event::Assigning { ask, intent: seat("1"), candidates: vec![ASSIGNMENT.into()], resolved: None });
     let due = sim.pending_matching(|cmd| matches!(cmd, Cmd::AddPane { .. })).pop().unwrap();
     let mut wire = serde_json::to_value(&due.cmd).unwrap();
     assert_eq!(wire["assignmentUuid"], ASSIGNMENT);
@@ -9449,6 +9449,29 @@ fn standalone_holds_both_paths_until_the_result_is_durable_and_only_observes_on_
     let mut baseline = Sim::booted_with(start_deck(), Vec::new());
     baseline.drive();
     assert_eq!(recovered.cleaned, baseline.cleaned, "only the usual store reconciliation");
+}
+
+#[test]
+fn standalone_rejects_late_placement_aliases_without_changing_the_running_worker() {
+    let mut sim = Sim::starting(root_facts());
+    standalone(&mut sim, "/old", "/new", "topic");
+    sim.flush_journals();
+    let worker = |sim: &Sim| sim.owed().into_iter().find(|e| matches!(e, Effect::ManageWorktree { .. })).unwrap();
+    let before = worker(&sim);
+    let add = |sim: &mut Sim, alias: Option<&str>| {
+        let ask = sim.next_ask();
+        let intent = Intent::CreateWorkspace {
+            workspace: WorkspaceId("alias".into()), name: "alias".into(), cwd: Dir::new("/link"),
+            worktree_base: None, draft: draft(), repo: None,
+        };
+        sim.send(Event::Assigning { ask, intent, candidates: Vec::new(), resolved: alias.map(Dir::new) });
+        sim.refusal(ask)
+    };
+    assert_eq!(add(&mut sim, Some("/old")), Some(Refusal::LocationHeld));
+    assert_eq!(add(&mut sim, Some("/new/sub")), Some(Refusal::LocationHeld));
+    assert_eq!(add(&mut sim, None), Some(Refusal::Busy));
+    assert_eq!(add(&mut sim, Some("/unrelated")), None);
+    assert_eq!(worker(&sim), before);
 }
 
 #[test]

@@ -161,7 +161,7 @@ pub(crate) fn manage_worktree(
 
 // Pending locations need not exist yet. Resolve their deepest existing
 // ancestor so an alias of a parent cannot hide an overlapping reservation.
-pub(super) fn resolved(dir: &Dir) -> Result<Dir, Failure> {
+pub(crate) fn resolved(dir: &Dir) -> Result<Dir, Failure> {
     let original = Path::new(dir.as_str());
     if !original.is_absolute() {
         return Err(Failure::Busy);

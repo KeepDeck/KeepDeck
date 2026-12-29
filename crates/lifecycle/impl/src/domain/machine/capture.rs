@@ -266,7 +266,7 @@ fn id_taken(state: &State, team: &TeamId) -> bool {
     state.world.teams.contains_key(team) || state.forgotten.teams.contains(team)
 }
 
-pub fn intent(state: &mut State, ask: AskId, intent: Intent, candidates: Vec<String>, fx: &mut Fx) {
+pub fn intent(state: &mut State, ask: AskId, intent: Intent, candidates: Vec<String>, resolved: Option<Dir>, fx: &mut Fx) {
     let mut ids = candidates.into_iter();
     if !state.open() {
         return refuse(fx, ask, Refusal::BarrierUp);
@@ -277,17 +277,15 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, candidates: Vec<Str
         return refuse(fx, ask, Refusal::NotFound);
     }
     let journaled = intent.journaled();
-    let target = match &intent {
-        Intent::CreateWorkspace { cwd, .. } | Intent::Describe { cwd, .. } => Some(cwd),
-        Intent::CreateTeam { site, .. } | Intent::Continue { landing: Landing::NewTeam { site, .. }, .. } => match site {
-            Site::Existing { cwd } => Some(cwd),
-            Site::New { place: Some(place), .. } => Some(&place.path),
-            _ => None,
-        },
-        _ => None,
-    };
-    if target.is_some_and(|path| super::managed::reserved(state, path)) {
-        return refuse(fx, ask, Refusal::LocationHeld);
+    if let Some(path) = intent.placement() {
+        if super::managed::reserved(state, path) || resolved.as_ref().is_some_and(|at| super::managed::reserved(state, at)) {
+            return refuse(fx, ask, Refusal::LocationHeld);
+        }
+        // A running worker has already taken its immutable set of protected
+        // locations. An unresolved new path can no longer join that check.
+        if resolved.is_none() && state.ops.values().filter_map(super::managed::job).any(|job| job.dispatched()) {
+            return refuse(fx, ask, Refusal::Busy);
+        }
     }
     match intent {
         Intent::CreateWorkspace { workspace, name, cwd, worktree_base, draft, repo } => {

@@ -330,9 +330,9 @@ pub enum Event {
     /// the one answer.
     ExitObserved { ask: AskId, report: ExitReport },
     Intent { ask: AskId, intent: Intent },
-    /// The host supplies fresh ids outside the pure machine. Historical
-    /// events without them replay as legacy commands.
-    Assigning { ask: AskId, intent: Intent, candidates: Vec<String> },
+    /// The host supplies fresh ids and resolves placement aliases outside the
+    /// pure machine. Neither fact is taken from the page.
+    Assigning { ask: AskId, intent: Intent, candidates: Vec<String>, #[serde(default)] resolved: Option<Dir> },
     Lease { ask: AskId, lease: LeaseAsk },
     /// A planting lease handed back, or a launch that did not start.
     Release { permit: PermitId },
@@ -557,8 +557,8 @@ fn step(state: &mut State, event: Event, fx: &mut Fx) {
         Event::Handshake { ask, deck, load, starts } => page::receive(state, 0, PageEvent::Handshake { ask, deck, load, starts, candidates: Vec::new() }, fx),
         Event::StartFacts { facts } => page::receive(state, 0, PageEvent::StartFacts { facts }, fx),
         Event::ExitObserved { ask, report } => start::exit_observed(state, ask, report, fx),
-        Event::Intent { ask, intent } => capture::intent(state, ask, intent, Vec::new(), fx),
-        Event::Assigning { ask, intent, candidates } => capture::intent(state, ask, intent, candidates, fx),
+        Event::Intent { ask, intent } => capture::intent(state, ask, intent, Vec::new(), None, fx),
+        Event::Assigning { ask, intent, candidates, resolved } => capture::intent(state, ask, intent, candidates, resolved, fx),
         Event::Lease { ask, lease } => launch::lease(state, ask, lease, fx),
         Event::Release { permit } => launch::release(state, permit),
         Event::BeginArm { ask, permit, command, workspace, dir } => launch::begin_arm(state, ask, permit, command, workspace, dir, fx),

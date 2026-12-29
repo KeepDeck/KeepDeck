@@ -80,9 +80,10 @@ pub async fn lifecycle_intent(lifecycle: tauri::State<'_, Lifecycle>, mut intent
         *repo = repo_of(cwd);
     }
     let candidates: Vec<_> = (0..intent.assignment_count()).map(|_| uuid::Uuid::new_v4().to_string()).collect();
+    let resolved = intent.placement().and_then(|path| crate::worktree::resolved(path).ok());
     Ok(reply(lifecycle.requester().request(|ask| {
-        if candidates.is_empty() { Event::Intent { ask, intent } }
-        else { Event::Assigning { ask, intent, candidates } }
+        if candidates.is_empty() && resolved.is_none() { Event::Intent { ask, intent } }
+        else { Event::Assigning { ask, intent, candidates, resolved } }
     }).await))
 }
 

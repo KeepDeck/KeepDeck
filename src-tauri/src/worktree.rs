@@ -10,7 +10,7 @@
 //! state), since concurrent git writes race on the shared `.git` locks.
 
 mod managed;
-pub(crate) use managed::{execute_worktree, manage_worktree};
+pub(crate) use managed::{execute_worktree, manage_worktree, resolved};
 
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;

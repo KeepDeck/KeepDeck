@@ -43,6 +43,10 @@ impl Job {
         }
     }
 
+    pub(super) fn dispatched(&self) -> bool {
+        self.protected.is_some() && self.result.is_none() && !self.recovering
+    }
+
     fn covers(&self, path: &Dir) -> bool {
         Dir::new(&self.request.ticket.path).overlaps(path)
             || self.destination().is_some_and(|dest| dest.overlaps(path))

@@ -312,6 +312,19 @@ pub enum Class {
 }
 
 impl Intent {
+    /// A caller-supplied location that can acquire a new workspace or team.
+    pub fn placement(&self) -> Option<&Dir> {
+        match self {
+            Self::CreateWorkspace { cwd, .. } | Self::Describe { cwd, .. } => Some(cwd),
+            Self::CreateTeam { site, .. } | Self::Continue { landing: Landing::NewTeam { site, .. }, .. } => match site {
+                Site::Existing { cwd } => Some(cwd),
+                Site::New { place: Some(place), .. } => Some(&place.path),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     /// Host randomness needed by this request, even when execution waits.
     pub fn assignment_count(&self) -> usize {
         match self {
