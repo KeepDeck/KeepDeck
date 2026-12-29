@@ -17,7 +17,9 @@ interface Preview {
 export function useIntegration(git: Pick<GitOperations, "planIntegration">, snapshot: GitSnapshot | undefined, interactive: boolean, place: string) {
   const [preview, setPreview] = useState<Preview>();
   const graph = snapshot?.repository?.graphVersion;
-  useLayoutEffect(() => setPreview(undefined), [interactive, place, snapshot?.scope, snapshot?.version, graph]);
+  const operation = snapshot?.repository?.operation;
+  const rewrite = operation?.kind === "rewrite" ? JSON.stringify(operation.status) : undefined;
+  useLayoutEffect(() => setPreview(undefined), [interactive, place, snapshot?.scope, snapshot?.version, graph, rewrite]);
   return {
     preview,
     close: () => setPreview(undefined),

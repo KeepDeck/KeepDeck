@@ -38,6 +38,7 @@ it("keeps the Git draft through a document move but drops it when the workspace 
   let refreshed = false;
   let conflict = false;
   let replaying = false;
+  let canAbort = true;
   let recordedStop = false;
   const stage = { mode: 33188, oid: "c".repeat(40) };
   const refName = vi.fn((name: string) => name);
@@ -68,7 +69,7 @@ it("keeps the Git draft through a document move but drops it when the workspace 
         { name: "refs/tags/release", oid: "d".repeat(40), commit: match.oid, symbolic: null, upstream: null },
       ], upstream: "origin/topic", ahead: 1, behind: 0, resolved: [], stopMatch: recordedStop ? "step" : undefined, operation: replaying
         ? { kind: "rewrite", status: { kind: "paused", id: "paused", branch: "topic", target: "d".repeat(40),
-          group: 2, total: 3, oid: "e".repeat(40), message: "Replay", conflict: true, canAbort: true, canContinue: false } }
+          group: 2, total: 3, oid: "e".repeat(40), message: "Replay", conflict: true, canAbort, canContinue: false } }
         : conflict
         ? { kind: "rebase", backend: "merge", onto: "d".repeat(40), head: "e".repeat(40), step: 2, total: 3 }
         : { kind: "none" } },
@@ -433,6 +434,23 @@ it("keeps the Git draft through a document move but drops it when the workspace 
     expect(host.querySelector('[data-side="ours"]')?.getAttribute("aria-label")).toBe("Ours · rebased");
     expect(host.querySelector('[data-side="theirs"]')?.getAttribute("aria-label")).toBe("Theirs · replayed");
     await key(closeDiff(), "Escape");
+    ipc.planIntegration.mockImplementationOnce(async (_owner: string, scope: string) => ({
+      scope, token: "abort-review", version: "rewrite", kind: "rebase", relation: "current",
+      branch: "topic", head: "e".repeat(40), target: "d".repeat(40), reference: null, commits: [],
+      rewrite: { steps: [], groups: [], resume: { id: "paused", abort: true, group: 2, stamp: "reviewed" } },
+    }));
+    const abort = () => present([...host.querySelectorAll<HTMLButtonElement>(".kdg-operation button")]
+      .find(button => button.textContent === "Review abort"), "Review abort");
+    await act(async () => abort().click());
+    const confirmation = () => host.querySelector('[data-git-plan="abort-review"]');
+    expect(confirmation()).toBeTruthy();
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    expect(confirmation()).toBeTruthy();
+    canAbort = false;
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    expect(abort().disabled).toBe(true);
+    expect(confirmation()).toBeNull();
+    expect(ipc.startPlan).not.toHaveBeenCalled();
     replaying = false;
     await act(async () => { window.dispatchEvent(new Event("focus")); });
     // A restored commit can be opened before Git finishes the new walk.
