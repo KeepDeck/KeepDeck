@@ -156,6 +156,9 @@ impl Access {
         request: &Request,
     ) -> Option<(Identity, Live<'a>)> {
         let (mut identity, live) = self.live(caller, target)?;
+        if matches!(request, Request::LinkTask { .. }) && live._checkout.is_none() {
+            return None;
+        }
         if let Request::Assign {
             assignment_uuid, ..
         } = request
@@ -607,6 +610,7 @@ impl Discussions {
                         | Request::Deliver { .. }
                         | Request::Open { .. }
                         | Request::NoticeThread { .. }
+                        | Request::LinkTask { .. }
                         | Request::Review { .. }
                 )
             {

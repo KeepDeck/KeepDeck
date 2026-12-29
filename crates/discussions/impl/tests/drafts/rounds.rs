@@ -525,7 +525,9 @@ fn only_the_user_assigns_one_public_review_and_notices_do_not_grant_rights() {
     drop(store);
     Connection::open(&path)
         .unwrap()
-        .execute_batch("DROP TABLE review_assignments; PRAGMA user_version=8;")
+        .execute_batch(
+            "DROP TABLE thread_tasks; DROP TABLE review_assignments; PRAGMA user_version=8;",
+        )
         .unwrap();
     let mut store = Store::open(&path, owner.clone()).unwrap();
     let mut run = |who, t: &Target, r| owner.run(&mut store, who, on(t, r));
@@ -739,7 +741,41 @@ fn a_reply_notice_follows_its_published_root_and_only_that_thread_across_rounds(
         run(agent(FIRST), &current, read(&root)),
         Err(Failure::Denied)
     );
+    let bind = |issue: &Draft| Request::LinkTask {
+        link: link.clone(),
+        thread_id: issue.thread_id.clone(),
+        task_uid: "task-uid-1".into(),
+    };
+    assert_eq!(
+        run(Subject::User, &current, bind(&other)),
+        Err(Failure::Missing)
+    );
+    assert_eq!(
+        run(agent(SECOND), &current, bind(&root)),
+        Err(Failure::Denied)
+    );
+    owner.change(2, None);
+    assert_eq!(
+        run(Subject::User, &current, bind(&root)),
+        Err(Failure::Denied)
+    );
+    let Ok(Reply::NoticeThread { task_uids, .. }) = run(Subject::User, &current, read(&root))
+    else {
+        panic!()
+    };
+    assert!(task_uids.is_empty());
+    for _ in 0..2 {
+        assert_eq!(
+            run(Subject::User, &current, bind(&root)),
+            Ok(Reply::TaskLinked)
+        );
+    }
+    drop(store);
+    let path = dir.path().join("db");
+    let mut store = Store::open(&path, owner.clone()).unwrap();
+    let mut run = |who, t: &Target, r| owner.run(&mut store, who, on(t, r));
     let Ok(Reply::NoticeThread {
+        task_uids,
         root: saved,
         replies,
         next: None,
@@ -747,6 +783,8 @@ fn a_reply_notice_follows_its_published_root_and_only_that_thread_across_rounds(
     else {
         panic!()
     };
+    assert_eq!(task_uids, ["task-uid-1"]);
+    storage::checked(&Connection::open(&path).unwrap());
     assert_eq!(saved.revision, root);
     assert_eq!(replies.len(), 1);
     assert_eq!(replies[0].revision, answer);
@@ -754,6 +792,10 @@ fn a_reply_notice_follows_its_published_root_and_only_that_thread_across_rounds(
         repository: "repo".into(),
         worktree: "foreign".into(),
     };
+    assert_eq!(
+        run(Subject::User, &current, bind(&root)),
+        Err(Failure::Missing)
+    );
     assert_eq!(
         run(Subject::User, &current, read(&root)),
         Err(Failure::Missing)

@@ -150,7 +150,9 @@ pub(crate) enum Facts {
     Storage(storage::Usage),
     Catalog(Vec<keepdeck_discussions_api::ReviewSummary>, Option<u32>),
     History(keepdeck_discussions_api::Review),
+    LinkedRoot,
     NoticeThread {
+        task_uids: Vec<String>,
         root: Box<PublishedMessage>,
         replies: Vec<PublishedMessage>,
         next: Option<i64>,
@@ -220,6 +222,7 @@ pub(crate) enum Effect {
     },
     RecordDecision(keepdeck_discussions_api::Decision),
     Assign,
+    LinkTask,
     Present(ReviewRound),
     Publish,
     Notify(Box<Delivery>),
@@ -238,7 +241,9 @@ pub(crate) fn update(state: &State, event: Event<'_>) -> Next<State, Effect> {
                 | (Subject::Lifecycle, Operation::ForgetWorkspace { .. }) => true,
                 (Subject::Agent { .. }, Operation::Draft { request, .. }) => !matches!(
                     request,
-                    Request::Assign { .. } | Request::NoticeThread { .. }
+                    Request::Assign { .. }
+                        | Request::NoticeThread { .. }
+                        | Request::LinkTask { .. }
                 ),
                 _ => false,
             };
@@ -337,6 +342,7 @@ fn valid(operation: &Operation) -> bool {
                         | Request::Deliver { .. }
                         | Request::Open { .. }
                         | Request::NoticeThread { .. }
+                        | Request::LinkTask { .. }
                         | Request::Review { .. }
                 )
         }
@@ -400,7 +406,9 @@ fn valid(operation: &Operation) -> bool {
             Request::Deliveries { publication_id } | Request::Deliver { publication_id } => {
                 !publication_id.is_empty()
             }
-            Request::Open { link } | Request::NoticeThread { link, .. } => {
+            Request::Open { link }
+            | Request::NoticeThread { link, .. }
+            | Request::LinkTask { link, .. } => {
                 link.workspace == resource.workspace
                     && !link.review_uid.is_empty()
                     && !link.publication_id.is_empty()
@@ -408,6 +416,15 @@ fn valid(operation: &Operation) -> bool {
                         Request::NoticeThread {
                             thread_id, after, ..
                         } => !thread_id.is_empty() && *after >= 0,
+                        Request::LinkTask {
+                            thread_id,
+                            task_uid,
+                            ..
+                        } => {
+                            !thread_id.is_empty()
+                                && !task_uid.is_empty()
+                                && matches!(target.presentation, Presentation::Unavailable)
+                        }
                         _ => true,
                     }
             }
@@ -474,15 +491,18 @@ fn decide(request: &Request, facts: Facts) -> Effect {
         (
             Request::NoticeThread { .. },
             Facts::NoticeThread {
+                task_uids,
                 root,
                 replies,
                 next,
             },
         ) => Answer(Ok(Reply::NoticeThread {
+            task_uids,
             root,
             replies,
             next,
         })),
+        (Request::LinkTask { .. }, Facts::LinkedRoot) => Effect::LinkTask,
         (_, Facts::Missing) => Answer(Err(Failure::Missing)),
         (Request::Present { current, .. }, Facts::Presented(receipt)) => {
             if let Some(number) =

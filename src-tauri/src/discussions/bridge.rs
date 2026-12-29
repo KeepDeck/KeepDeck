@@ -1,11 +1,13 @@
 //! The main page can collect its own notices for the existing Git selection.
 //! No path, workspace, author, session or permission comes from this wire.
 use super::*;
+use crate::tasks::TasksState;
 use keepdeck_discussions_api::{
     anchor::Side, DeliveryStatus, PublishedMessage, Resource, ReviewLink,
 };
 use keepdeck_git_operations::domain::wire::GitName;
 use keepdeck_git_operations::infrastructure::GitOperations;
+use keepdeck_tasks::infrastructure::board::doors::{PageAnswer, PageRead};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
@@ -25,6 +27,14 @@ pub(crate) enum Action {
     Threads {
         review: String,
         publication: String,
+    },
+    LinkTask {
+        review: String,
+        publication: String,
+        thread: String,
+        task: String,
+        uid: String,
+        life: u64,
     },
     Thread {
         review: String,
@@ -85,6 +95,7 @@ pub(crate) enum Answer {
     Open(Vec<Comment>),
     Choices(Vec<Choice>),
     Thread {
+        tasks: Vec<String>,
         root: Post,
         quote: Option<String>,
         replies: Vec<Post>,
@@ -154,7 +165,9 @@ pub(super) fn page_answer(reply: Reply) -> Result<Answer, ()> {
             }
             Ok(Answer::Choices(choices))
         }
+        Reply::TaskLinked => Ok(Answer::Receipt),
         Reply::NoticeThread {
+            task_uids,
             mut root,
             replies,
             next,
@@ -165,6 +178,7 @@ pub(super) fn page_answer(reply: Reply) -> Result<Answer, ()> {
                 _ => return Err(()),
             };
             Ok(Answer::Thread {
+                tasks: task_uids,
                 root: post(*root),
                 quote,
                 replies: replies.into_iter().map(post).collect(),
@@ -208,6 +222,21 @@ fn collect(
                 review_uid: review,
                 publication_id: publication,
             },
+        },
+        Action::LinkTask {
+            review,
+            publication,
+            thread,
+            uid,
+            ..
+        } => Request::LinkTask {
+            link: ReviewLink {
+                workspace: target.resource.workspace.clone(),
+                review_uid: review,
+                publication_id: publication,
+            },
+            thread_id: thread,
+            task_uid: uid,
         },
         Action::Thread {
             review,
@@ -272,6 +301,7 @@ pub(crate) async fn review_notices<R: tauri::Runtime>(
     webview: tauri::Webview<R>,
     git: tauri::State<'_, GitOperations>,
     service: tauri::State<'_, Discussions>,
+    tasks: tauri::State<'_, TasksState>,
     owner: String,
     key: String,
     action: Action,
@@ -286,6 +316,24 @@ pub(crate) async fn review_notices<R: tauri::Runtime>(
         .review_access(owner.clone(), key.clone())
         .await
         .map_err(|_| ())?;
+    // Resolve the visible key on this exact board. Never follow a recycled
+    // key or let the caller supply a different workspace. No watch is held
+    // during the board read. collect pins the checkout again at each gate.
+    if let Action::LinkTask {
+        task, uid, life, ..
+    } = &action
+    {
+        let row = tasks
+            .page_read(&scope.target().workspace.0, task, PageRead::Details)
+            .await
+            .map_err(|_| ())?;
+        let PageAnswer::Details { task: details } = row.answer else {
+            return Err(());
+        };
+        if row.life != *life || details.id != *task || details.uid != *uid {
+            return Err(());
+        }
+    }
     let db = service.inner().clone();
     let result =
         tauri::async_runtime::spawn_blocking(move || collect(&db, scope, page, action, deadline))

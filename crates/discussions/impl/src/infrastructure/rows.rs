@@ -265,6 +265,11 @@ pub(super) fn inspect(
             publication::read(tx, target, &source, &presentation, review_uid, None)
                 .map_err(unavailable)
         }
+        Request::LinkTask { link, thread_id, .. } => {
+            let scope = publication::Scope { target, source: &source, presentation: &presentation, author };
+            let root = history::notice_root(tx, &scope, link, thread_id).map_err(unavailable)?;
+            Ok(if root.is_some() { Facts::LinkedRoot } else { Facts::Missing })
+        }
         Request::NoticeThread { link, thread_id, after } => history::notice_thread(
             tx, &publication::Scope { target, source: &source, presentation: &presentation, author },
             link, thread_id, *after,
@@ -312,6 +317,26 @@ pub(super) fn apply(
 ) -> Result<Reply, Failure> {
     match (operation, plan) {
         (_, Some(Effect::Answer(reply))) => reply,
+        (
+            Operation::Draft {
+                request:
+                    Request::LinkTask {
+                        link,
+                        thread_id,
+                        task_uid,
+                    },
+                ..
+            },
+            Some(Effect::LinkTask),
+        ) => {
+            tx.execute(
+                "INSERT INTO thread_tasks(review,thread,task_uid) VALUES(?1,?2,?3)
+                 ON CONFLICT(review,thread,task_uid) DO NOTHING",
+                params![link.review_uid, thread_id, task_uid],
+            )
+            .map_err(unavailable)?;
+            Ok(Reply::TaskLinked)
+        }
         (
             Operation::Draft {
                 request:

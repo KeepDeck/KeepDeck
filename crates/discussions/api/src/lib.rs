@@ -228,6 +228,12 @@ pub enum Request {
     Open {
         link: ReviewLink,
     },
+    /// The host resolves the person's task against this workspace's board first.
+    LinkTask {
+        link: ReviewLink,
+        thread_id: String,
+        task_uid: String,
+    },
     NoticeThread {
         link: ReviewLink,
         thread_id: String,
@@ -353,7 +359,9 @@ pub enum Reply {
         changed: bool,
         messages: Vec<PublishedMessage>,
     },
+    TaskLinked,
     NoticeThread {
+        task_uids: Vec<String>,
         root: Box<PublishedMessage>,
         replies: Vec<PublishedMessage>,
         next: Option<i64>,

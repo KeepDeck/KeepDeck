@@ -192,15 +192,14 @@ pub(super) fn read(
 
 // A notification may identify a reply, not the original comment. Require
 // the selected thread in this recipient's batch before following it back.
-pub(super) fn notice_thread(
+pub(super) fn notice_root(
     tx: &Transaction<'_>,
     scope: &Scope<'_>,
     link: &keepdeck_discussions_api::ReviewLink,
     thread_id: &str,
-    after: i64,
-) -> Result<Facts> {
+) -> Result<Option<keepdeck_discussions_api::PublishedMessage>> {
     let uid = &link.review_uid;
-    let root = tx.query_row(
+    tx.query_row(
         "SELECT d.review,d.message,d.thread,d.round,d.version,d.body,d.opened_review,
                 d.git_source,d.payload,v.publication,d.author,m.visible_at,d.original_presentation
            FROM messages m
@@ -215,8 +214,18 @@ pub(super) fn notice_thread(
             )",
         params![scope.target.resource.workspace, scope.source, uid, thread_id, scope.author, link.publication_id],
         published,
-    ).optional()?;
-    let Some(root) = root else {
+    ).optional()
+}
+
+pub(super) fn notice_thread(
+    tx: &Transaction<'_>,
+    scope: &Scope<'_>,
+    link: &keepdeck_discussions_api::ReviewLink,
+    thread_id: &str,
+    after: i64,
+) -> Result<Facts> {
+    let uid = &link.review_uid;
+    let Some(root) = notice_root(tx, scope, link, thread_id)? else {
         return Ok(Facts::Missing);
     };
     let page = ReviewPage::Replies {
@@ -235,7 +244,14 @@ pub(super) fn notice_thread(
         Some(ReviewPage::Replies { after, .. }) => Some(after),
         _ => None,
     };
+    let mut tasks = tx.prepare(
+        "SELECT task_uid FROM thread_tasks WHERE review=?1 AND thread=?2 ORDER BY task_uid",
+    )?;
+    let task_uids = tasks
+        .query_map(params![uid, thread_id], |row| row.get(0))?
+        .collect::<Result<Vec<_>>>()?;
     Ok(Facts::NoticeThread {
+        task_uids,
         root: Box::new(root),
         replies,
         next,
