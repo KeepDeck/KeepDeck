@@ -21,9 +21,9 @@ use std::sync::{Arc, Mutex};
 
 use crate::unix_door::{Serve, UnixDoor};
 
-/// One invalidation on this exact connection. The weak writer cannot
+/// Invalidations on this exact connection. The weak writer cannot
 /// prolong its lifetime or send a notification to a subsequent client.
-pub(crate) type Notify = Box<dyn FnOnce(&'static str) + Send>;
+pub(crate) type Notify = Box<dyn Fn(&'static str) -> bool + Send>;
 
 pub(crate) struct Tracked {
     pub work: Box<dyn FnOnce() -> String + Send>,
@@ -122,10 +122,9 @@ fn lines(handler: LineHandler) -> Serve {
                     Reply::Observe(reply, arm) => send(reply).map(|()| {
                         let socket = Arc::downgrade(&writer);
                         arm(Box::new(move |line| {
-                            if let Some(writer) = socket.upgrade() {
-                                let mut stream = writer.lock().unwrap_or_else(|e| e.into_inner());
-                                let _ = writeln!(stream, "{line}");
-                            }
+                            let Some(writer) = socket.upgrade() else { return false };
+                            let mut stream = writer.lock().unwrap_or_else(|e| e.into_inner());
+                            writeln!(stream, "{line}").is_ok()
                         }));
                     }),
                     Reply::Tracked(Tracked {work,cancel}) => {

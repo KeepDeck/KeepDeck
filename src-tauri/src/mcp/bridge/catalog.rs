@@ -48,10 +48,6 @@ impl Discovery {
                 Some(Request::Initialize(activation.clone()))
             }
             "tools/list" if self.initialized.as_ref()?.ptr_eq(activation) => {
-                if let Some(task) = self.subscription.take() {
-                    task.abort();
-                }
-
                 let before =
                     session.and_then(|_| version(activation.upgrade()?.as_ref(), &rx.borrow()));
                 Some(Request::List(activation.clone(), rx, before))
@@ -75,38 +71,16 @@ impl Discovery {
                 msg["result"]["capabilities"]["tools"]["listChanged"] = true.into();
                 Reply::Line(msg.to_string())
             }
-            Request::List(activation, mut rx, before) if msg["result"]["tools"].is_array() => {
-                let (tx, ready) = tokio::sync::oneshot::channel::<crate::mcp::server::Notify>();
+            Request::List(activation, rx, before) if msg["result"]["tools"].is_array() => {
+                // The observer belongs to the connection. In particular a
+                // timed-out refresh cannot consume the next invalidation.
+                if self.subscription.is_some() {
+                    return Reply::Line(line);
+                }
+                let (tx, ready) = tokio::sync::oneshot::channel();
                 self.subscription = Some(tauri::async_runtime::spawn(async move {
-                    let Ok(notify) = ready.await else { return };
-                    let Some(mut updates) = activation.upgrade().map(|a| a.changes()) else {
-                        return;
-                    };
-                    loop {
-                        let Some(activation) = activation.upgrade() else {
-                            break;
-                        };
-                        if activation.revoked() {
-                            break;
-                        }
-                        let now = version(&activation, &rx.borrow_and_update());
-                        if now != before {
-                            if !activation.revoked() {
-                                tauri::async_runtime::spawn_blocking(move || {
-                                    if !activation.revoked() {
-                                        notify(
-                                            r#"{"jsonrpc":"2.0","method":"notifications/tools/list_changed"}"#,
-                                        );
-                                    }
-                                });
-                            }
-                            break;
-                        }
-                        drop(activation);
-                        tokio::select! {
-                            changed = rx.changed() => if changed.is_err() {break},
-                            changed = updates.changed() => if changed.is_err() {break},
-                        }
+                    if let Ok(notify) = ready.await {
+                        observe(activation, rx, before, notify).await;
                     }
                 }));
                 Reply::Observe(
@@ -117,6 +91,51 @@ impl Discovery {
                 )
             }
             _ => Reply::Line(line),
+        }
+    }
+}
+
+// At most one blocked socket write. A slow reader coalesces subsequent
+// versions in the watch channel rather than queuing tasks or snapshots.
+async fn observe(
+    activation: Weak<Activation>,
+    mut rx: watch::Receiver<Versions>,
+    mut seen: Option<String>,
+    mut notify: crate::mcp::server::Notify,
+) {
+    let Some(mut updates) = activation.upgrade().map(|a| a.changes()) else {
+        return;
+    };
+    loop {
+        let now = {
+            let Some(live) = activation.upgrade() else {
+                return;
+            };
+            if live.revoked() {
+                return;
+            }
+            version(&live, &rx.borrow_and_update())
+        };
+        if now != seen {
+            seen = now;
+            let source = activation.clone();
+            let sent = tauri::async_runtime::spawn_blocking(move || {
+                let live = source.upgrade()?;
+                if live.revoked()
+                    || !notify(r#"{"jsonrpc":"2.0","method":"notifications/tools/list_changed"}"#)
+                {
+                    return None;
+                }
+                Some(notify)
+            })
+            .await;
+            let Ok(Some(writer)) = sent else { return };
+            notify = writer;
+            continue;
+        }
+        tokio::select! {
+            changed = rx.changed() => if changed.is_err() {return},
+            changed = updates.changed() => if changed.is_err() {return},
         }
     }
 }
@@ -146,6 +165,12 @@ mod tests {
                     Box::new(move |line| {
                         let session = weak.upgrade().unwrap().live_session();
                         let token = discovery.begin(line, &weak, session, rx.clone());
+                        if line.contains("timeout") {
+                            // The transport abandons the request and never
+                            // calls discovery.reply for a timed-out page.
+                            drop(token);
+                            return Reply::Line(error_reply(line, -32603, "fixture timeout"));
+                        }
                         let data = if line.contains("initialize") {
                             json!({"capabilities":{"tools":{"listChanged":false}}})
                         } else {
@@ -202,6 +227,20 @@ mod tests {
                     json!({"jsonrpc":"2.0","method":"notifications/tools/list_changed"})
                 );
                 if refresh {
+                    // Simulate a lost refresh after a delivered invalidation.
+                    // Another membership change must reach this same connection
+                    // without an intervening successful tools/list.
+                    writeln!(
+                        socket,
+                        "{}",
+                        json!({
+                            "jsonrpc":"2.0", "id":"timeout", "method":"tools/list"
+                        })
+                    )
+                    .unwrap();
+                    assert_eq!(read()["error"]["code"], -32603);
+                    events.send_replace([("pane-1".into(), (7, "changed".into()))].into());
+                    assert_eq!(read(), notification);
                     send(&mut socket, "tools/list");
                     assert_eq!(read()["result"]["tools"], json!(["base", "private"]));
                     events.send_replace(Versions::new());
