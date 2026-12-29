@@ -127,6 +127,58 @@ fn id() -> String {
 }
 
 #[tokio::test]
+async fn rebase_hooks_are_checked_before_start_and_continue_but_do_not_prevent_abort() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = tempfile::tempdir().unwrap();
+    let root = &home.path().join("repo");
+    let (base, mut steps) = fixture(root);
+    steps[0].action = Action::Edit;
+    let plan = || Request::Plan {
+        steps: Some(steps.clone()),
+    };
+    let session = Session::open(root).await;
+    let token = session.preview(&base, 1, plan()).await.unwrap();
+    let hook = root.join(".git/hooks/pre-rebase");
+    fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    let install = || {
+        fs::write(&hook, "#!/bin/sh\ntouch ran-hook\n").unwrap();
+        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    install();
+    assert_eq!(
+        session.start(&id(), &token).await,
+        Err(GitFailure::OperationUnsupported)
+    );
+    assert_eq!(
+        session.preview(&base, 2, plan()).await,
+        Err(GitFailure::OperationUnsupported)
+    );
+    assert!(!home.path().join("journal").exists());
+    fs::remove_file(&hook).unwrap();
+    let token = session.preview(&base, 3, plan()).await.unwrap();
+    let start = id();
+    assert_eq!(session.start(&start, &token).await, Ok(Outcome::Paused));
+    let resume = |abort| Request::Resume {
+        id: start.clone(),
+        abort,
+        message: None,
+    };
+    let token = session.preview(&base, 4, resume(false)).await.unwrap();
+    let journal = home.path().join("journal");
+    let before = fs::read(&journal).unwrap();
+    install();
+    assert_eq!(
+        session.start(&id(), &token).await,
+        Err(GitFailure::OperationUnsupported)
+    );
+    assert_eq!(fs::read(&journal).unwrap(), before);
+    let token = session.preview(&base, 5, resume(true)).await.unwrap();
+    assert_eq!(session.start(&id(), &token).await, Ok(Outcome::Completed));
+    assert_eq!(read(root, &["symbolic-ref", "HEAD"]), "refs/heads/main");
+    assert!(!root.join("ran-hook").exists());
+}
+
+#[tokio::test]
 async fn empty_original_message_is_refused_before_detach_unless_reworded() {
     let home = tempfile::tempdir().unwrap();
     let root = &home.path().join("repo");

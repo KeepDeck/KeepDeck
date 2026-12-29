@@ -441,6 +441,8 @@ pub fn rewrite(
     if plan.relation != Relation::Current || plan.head == plan.target {
         return Err(Unsupported);
     }
+    // Current is a no-op for an ordinary rebase but a replay here.
+    super::control::check_integration(checkout, Kind::Rebase)?;
     let root = checkout.selected();
     plan.commits = entries(root, &plan.head, &plan.target, Some(&plan.target))?;
     let refs = observe(checkout, version)?.refs.ok_or(Unsupported)?;

@@ -66,6 +66,11 @@ fn author(root: &Path, id: &str) -> Result<commit::Person, Error> {
     commit::Person::parse(line).map_err(|_| Unsupported)
 }
 
+enum Intent {
+    Inspect,
+    Replay,
+}
+
 impl Replay<'_> {
     fn reference(&self) -> String {
         format!("refs/heads/{}", self.branch)
@@ -76,7 +81,12 @@ impl Replay<'_> {
         Ok(())
     }
 
-    fn check(&self, tip: &str, attached: bool) -> Result<snapshot::Snapshot, Error> {
+    fn check(
+        &self,
+        tip: &str,
+        attached: bool,
+        intent: Intent,
+    ) -> Result<snapshot::Snapshot, Error> {
         let c = self.checkout;
         let root = c.selected();
         self.validate(tip)?;
@@ -84,7 +94,10 @@ impl Replay<'_> {
         c.verify().map_err(|_| Changed)?;
         start::ready(&open_dir(&c.layout().private).map_err(|_| Changed)?, root)?;
         plan::check_history(c)?;
-        control::check_config(c)?;
+        match intent {
+            Intent::Inspect => control::check_config(c)?,
+            Intent::Replay => self.check_replay()?,
+        }
         branch::check_name(root, self.branch).map_err(|_| Unsupported)?;
         let name = self.reference();
         branch::worktrees::check(c, &[&name]).map_err(|_| Busy)?;
@@ -114,7 +127,11 @@ impl Replay<'_> {
     /// The snapshot version is process-local. Bind destructive restoration
     /// separately to the published index and worktree stamps across restarts.
     pub fn observe(&self, tip: &str) -> Result<Point, Error> {
-        let snap = self.check(tip, false)?;
+        self.observe_for(tip, Intent::Inspect)
+    }
+
+    fn observe_for(&self, tip: &str, intent: Intent) -> Result<Point, Error> {
+        let snap = self.check(tip, false, intent)?;
         let evidence = index::evidence(self.checkout).map_err(|_| Changed)?;
         let mut hash = Sha256::new();
         hash.update(evidence.context);
@@ -149,10 +166,16 @@ impl Replay<'_> {
         })
     }
 
+    /// Replay skips Git's sequencer. Refuse configured rebase hooks
+    /// before making progress, but keep a verified restoration available.
+    pub fn check_replay(&self) -> Result<(), Error> {
+        control::check_integration(self.checkout, plan::Kind::Rebase)
+    }
+
     pub fn prepare(&self, version: &str, base: &str, commits: &[String]) -> Result<(), Error> {
         let root = self.checkout.selected();
         self.validate(base)?;
-        let snap = self.check(self.original, true)?;
+        let snap = self.check(self.original, true, Intent::Replay)?;
         if snap.version != version || !snap.status.entries.is_empty() {
             return Err(Changed);
         }
@@ -171,7 +194,7 @@ impl Replay<'_> {
         self.validate(base)?;
         let root = self.checkout.selected();
         control::protect_untracked(root, Some(base), &[])?;
-        if self.check(self.original, true)?.version != version {
+        if self.check(self.original, true, Intent::Replay)?.version != version {
             return Err(Changed);
         }
         run(
@@ -195,8 +218,8 @@ impl Replay<'_> {
         Ok(point)
     }
 
-    fn verify(&self, point: &Point) -> Result<(), Error> {
-        if &self.observe(&point.tip)? != point {
+    fn verify(&self, point: &Point, intent: Intent) -> Result<(), Error> {
+        if &self.observe_for(&point.tip, intent)? != point {
             return Err(Changed);
         }
         Ok(())
@@ -234,7 +257,7 @@ impl Replay<'_> {
             return Err(Unsupported);
         }
         control::protect_untracked(root, None, &[id.to_owned()])?;
-        self.verify(before)?;
+        self.verify(before, Intent::Replay)?;
         if delta.bytes.is_empty() {
             return Ok(Some(before.clone()));
         }
@@ -267,7 +290,7 @@ impl Replay<'_> {
             return Err(Dirty);
         }
         let root = self.checkout.selected();
-        self.verify(before)?;
+        self.verify(before, Intent::Replay)?;
         let tree = run(control::command(root, &["write-tree"])?, b"")?;
         let tree = oid(
             tree.strip_suffix(b"\n").ok_or(Changed)?,
@@ -313,7 +336,7 @@ impl Replay<'_> {
         if !point.clean {
             return Err(Dirty);
         }
-        self.verify(point)?;
+        self.verify(point, Intent::Replay)?;
         self.attach(&point.tip)
     }
 
@@ -331,12 +354,12 @@ impl Replay<'_> {
     pub fn restore(&self, point: &Point, recorded: [u8; 32]) -> Result<(), Error> {
         let root = self.checkout.selected();
         self.check_restore(point, recorded)?;
-        self.verify(point)?;
+        self.verify(point, Intent::Inspect)?;
         run(
             control::command(root, &["read-tree", "--reset", "-u", self.original])?,
             b"",
         )?;
-        self.check(&point.tip, false)?;
+        self.check(&point.tip, false, Intent::Inspect)?;
         // Moving detached HEAD through Git records the return in its reflog.
         // Verify the original branch in the same transaction. Reattaching
         // then changes only the spelling of HEAD, never its commit.
@@ -377,7 +400,12 @@ impl Replay<'_> {
             return Err(Changed);
         }
         lock.publish(stamp).map_err(|_| Unavailable)?;
-        if !self.check(target, true)?.status.entries.is_empty() {
+        if !self
+            .check(target, true, Intent::Inspect)?
+            .status
+            .entries
+            .is_empty()
+        {
             return Err(Changed);
         }
         Ok(())

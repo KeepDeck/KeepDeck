@@ -92,7 +92,8 @@ impl Checkpoint {
             can_abort: replay(checkout, &self.plan)
                 .check_restore(point, self.proof)
                 .is_ok(),
-            can_continue: cursor.can_continue(point.staged_only()),
+            can_continue: cursor.can_continue(point.staged_only())
+                && replay(checkout, &self.plan).check_replay().is_ok(),
         })
     }
 }
@@ -175,6 +176,9 @@ impl Resume {
             Checkpoint::load(journal, checkout, version)?.ok_or(Failure::Stale)?;
         if self.id != saved.id || saved.plan.target != target {
             return Err(Failure::Stale);
+        }
+        if !self.abort {
+            replay(checkout, &saved.plan).check_replay().map_err(failure)?;
         }
         let can_abort = self.abort
             && replay(checkout, &saved.plan)
