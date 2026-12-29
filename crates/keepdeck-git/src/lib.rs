@@ -58,6 +58,8 @@ pub mod repo;
 pub mod snapshot;
 pub mod status;
 #[cfg(unix)]
+pub mod submodule;
+#[cfg(unix)]
 pub mod tree;
 pub mod worktree;
 pub mod worktree_base;
