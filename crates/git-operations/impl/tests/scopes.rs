@@ -3181,13 +3181,50 @@ async fn setup_revocation_while_waiting_for_the_lease_never_installs_the_checkou
     let owner = service.bind().unwrap();
     assert_eq!(service.discover(owner.clone(), target(), 1).await, Err(GitFailure::NotCheckout));
     let background = service.clone();
-    let task = tokio::spawn(async move { background.setup(owner, 1, GitSetup::Init).await });
+    let caller = owner.clone();
+    let task = tokio::spawn(async move { background.setup(caller, 1, GitSetup::Init).await });
     reached.await.unwrap();
     service.page_gone();
-    assert_eq!(task.await.unwrap(), Err(GitFailure::Revoked));
+    // Wait until revocation has been processed, independently of the
+    // installer's reply, which now waits for the publication result.
+    assert_eq!(service.discover(owner, target(), 2).await, Err(GitFailure::Revoked));
     release.send(()).unwrap();
     assert_eq!(observed.await.unwrap(), Err(GitFailure::RemoteCancelled));
+    assert_eq!(task.await.unwrap(), Err(GitFailure::Revoked));
     assert!(!home.path().join(".git").exists());
+}
+
+#[tokio::test]
+async fn setup_reports_publication_after_reselection_without_closing_the_new_scope() {
+    use keepdeck_git_operations::domain::wire::{GitConflictOutcome, GitSetup};
+    let home = tempfile::tempdir().unwrap();
+    let state = roots(home.path());
+    let (arrive, reached) = tokio::sync::oneshot::channel();
+    let arrive = Mutex::new(Some(arrive));
+    let (release, wait) = std::sync::mpsc::channel();
+    let wait = Mutex::new(wait);
+    let service = GitOperations::start(
+        |_, _, _| unreachable!(),
+        home.path().join("journal"),
+        move |_, _, _, publish| {
+            publish()?;
+            arrive.lock().unwrap().take().unwrap().send(()).unwrap();
+            wait.lock().unwrap().recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+            Ok(())
+        },
+        move || state.clone(),
+        |_, _| None,
+    );
+    let owner = service.bind().unwrap();
+    assert_eq!(service.discover(owner.clone(), target(), 1).await, Err(GitFailure::NotCheckout));
+    let background = service.clone();
+    let caller = owner.clone();
+    let task = tokio::spawn(async move { background.setup(caller, 1, GitSetup::Init).await });
+    reached.await.unwrap();
+    let scope = service.discover(owner.clone(), target(), 2).await.unwrap();
+    release.send(()).unwrap();
+    assert_eq!(task.await.unwrap(), Ok(GitConflictOutcome::Completed));
+    assert!(service.snapshot(owner, scope.scope).await.is_ok());
 }
 
 #[tokio::test]

@@ -63,7 +63,6 @@ impl Handler {
             .as_ref()
             .filter(|(k, _)| k == &key)
             .map(|(_, p)| p.clone());
-        let latest = self.latest.clone();
         let write = self.with_write.clone();
         events.spawn(async move {
             let install = move || {
@@ -80,19 +79,16 @@ impl Handler {
                     generation,
                     Write::Setup(dest.path()),
                     || match dest.publish(stage, &pin.cancel_setup) {
-                        Ok(()) => Ok(Observed::OperationResult(GitConflictOutcome::Completed)),
-                        Err(Error::Partial) => {
-                            Ok(Observed::OperationResult(GitConflictOutcome::Partial))
-                        }
+                        Ok(()) => Ok(GitConflictOutcome::Completed),
+                        Err(Error::Partial) => Ok(GitConflictOutcome::Partial),
                         Err(error) => Err(failure(error)),
                     },
                 )
             };
             let result = supervised(move || Ok(install())).await;
-            Some(Event::Observed {
+            Some(Event::SetupFinished {
                 ask,
                 key,
-                roots: latest(),
                 result: result.unwrap_or(Err(GitFailure::Unavailable)),
             })
         });

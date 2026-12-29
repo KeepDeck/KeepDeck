@@ -35,6 +35,10 @@ pub struct Roots {
 }
 
 impl Roots {
+    pub(crate) fn matches_generation(&self, target: &GitTarget, generation: u64) -> bool {
+        self.resolve(target).is_some_and(|at| at.generation == generation)
+    }
+
     pub(crate) fn resolve(&self, target: &GitTarget) -> Option<&LiveDirectory> {
         let ws = self.live.0.get(&target.workspace)?;
         if ws.instance != target.instance || ws.directory.assigned_at != target.assigned_at {
@@ -113,7 +117,7 @@ struct Selection {
 enum Setup {
     Closed,
     Ready,
-    Running,
+    Running(u64),
     Cancelled,
 }
 
@@ -231,6 +235,11 @@ pub(crate) enum Event {
         request: wire::GitSetup,
     },
     CancelSetup { owner: String, selection: u64 },
+    SetupFinished {
+        ask: u64,
+        key: String,
+        result: Result<wire::GitConflictOutcome, GitFailure>,
+    },
     Review {
         ask: u64,
         owner: String,
@@ -469,6 +478,8 @@ pub(crate) enum Effect {
     InspectContact {
         ask: u64,
         key: String,
+        target: GitTarget,
+        generation: u64,
         plan: Arc<wire::GitContact>,
     },
     StopPlan,
@@ -603,7 +614,9 @@ impl State {
             } else {
                 GitFailure::Revoked
             };
-            if old.setup == Setup::Running {
+            if matches!(old.setup, Setup::Running(_)) {
+                // Cancellation can lose to publication. Only the worker
+                // knows whether it moved files, even after reselection.
                 effects.push(Effect::StopSetup(old.key.clone()));
             }
             old.index.invalidate(scope_cause, effects);
@@ -632,9 +645,7 @@ impl State {
         }
         self.roots = roots;
         if let Some(selected) = &self.selected {
-            if self.roots.resolve(&selected.target).map(|d| d.generation)
-                != Some(selected.generation)
-            {
+            if !self.roots.matches_generation(&selected.target, selected.generation) {
                 self.clear(GitFailure::Revoked, effects);
             }
         }
@@ -652,8 +663,7 @@ impl State {
                 };
                 match current.setup {
                     Setup::Ready => {
-                        current.setup = Setup::Running;
-                        current.pending = Some(ask);
+                        current.setup = Setup::Running(ask);
                         effects.push(Effect::Setup {
                             ask,
                             key: current.key.clone(),
@@ -662,7 +672,7 @@ impl State {
                             request,
                         });
                     }
-                    Setup::Running => effects.push(Effect::Answer(ask, Err(GitFailure::Busy))),
+                    Setup::Running(_) => effects.push(Effect::Answer(ask, Err(GitFailure::Busy))),
                     Setup::Cancelled => effects.push(Effect::Answer(ask, Err(GitFailure::RemoteCancelled))),
                     Setup::Closed => effects.push(Effect::Answer(ask, Err(GitFailure::Revoked))),
                 }
@@ -673,11 +683,23 @@ impl State {
                     if let Some(current) = &mut self.selected {
                         match current.setup {
                             Setup::Ready => current.setup = Setup::Cancelled,
-                            Setup::Running => effects.push(Effect::StopSetup(current.key.clone())),
+                            Setup::Running(_) => effects.push(Effect::StopSetup(current.key.clone())),
                             _ => {}
                         }
                     }
                 }
+            }
+            Event::SetupFinished { ask, key, result } => {
+                if let Some(current) = self.selected.as_mut().filter(|s| {
+                    s.key == key && s.setup == Setup::Running(ask)
+                }) {
+                    current.setup = Setup::Closed;
+                    self.clear(GitFailure::Revoked, effects);
+                } else if result == Err(GitFailure::RemoteCancelled) {
+                    effects.push(Effect::Answer(ask, Err(GitFailure::Revoked)));
+                    return;
+                }
+                effects.push(Effect::Answer(ask, result.map(Observed::OperationResult)));
             }
             Event::Review {
                 ask,
@@ -1147,7 +1169,7 @@ impl State {
                 let Some(current) = self.reader(roots, &owner, &key, ask, false, effects) else {
                     return;
                 };
-                if current.pending.is_some() {
+                if current.pending.is_some() || matches!(current.setup, Setup::Running(_)) {
                     effects.push(Effect::Answer(ask, Err(GitFailure::Busy)));
                     return;
                 }
@@ -1180,11 +1202,6 @@ impl State {
                 current.pending = None;
                 if matches!(result, Ok(Observed::Vacant)) {
                     current.setup = Setup::Ready;
-                } else if current.setup == Setup::Running {
-                    // Single-use approval, including after unknown completion.
-                    self.clear(GitFailure::Revoked, effects);
-                    effects.push(Effect::Answer(ask, result));
-                    return;
                 }
                 if let Ok(Observed::Selected(scope)) = &result {
                     current.extent = Some(scope.extent);
@@ -1328,6 +1345,37 @@ mod tests {
             owner: "owner".into(),
             key: "1".into(),
             roots: roots(version),
+        }
+    }
+
+    #[test]
+    fn setup_waits_for_the_installers_verdict_after_cancellation_or_revocation() {
+        use wire::GitConflictOutcome::Partial;
+        let vacant = update(&reading(1), Event::Observed {
+            ask: 1, key: "1".into(), roots: roots(1), result: Ok(Observed::Vacant),
+        }).state.unwrap();
+        let started = update(&vacant, Event::Setup {
+            ask: 2, owner: "owner".into(), selection: 1, roots: roots(1),
+            request: wire::GitSetup::Clone { url: "https://example.invalid/repo".into() },
+        }).state.unwrap();
+        for stop in [
+            Event::CancelSetup { owner: "owner".into(), selection: 1 },
+            Event::Roots(roots(2)),
+            discover(3),
+        ] {
+            let cancelled = matches!(stop, Event::CancelSetup { .. });
+            let stopped = update(&started, stop);
+            assert!(stopped.effects.contains(&Effect::StopSetup("1".into())));
+            assert!(!stopped.effects.iter().any(|e| matches!(e, Effect::Answer(2, _))));
+            let finish = |result| update(stopped.state.as_ref().unwrap_or(&started),
+                Event::SetupFinished { ask: 2, key: "1".into(), result });
+            assert!(finish(Ok(Partial)).effects.contains(
+                &Effect::Answer(2, Ok(Observed::OperationResult(Partial)))
+            ));
+            let failure = if cancelled { GitFailure::RemoteCancelled } else { GitFailure::Revoked };
+            assert!(finish(Err(GitFailure::RemoteCancelled)).effects.contains(
+                &Effect::Answer(2, Err(failure))
+            ));
         }
     }
 
@@ -1553,6 +1601,7 @@ mod tests {
             direction: wire::GitDirection::Fetch,
             access: wire::GitAccess::Anonymous,
         };
+        let next = wire::GitContactRequest { attempt: 2, ..request.clone() };
         selection.plan(2, Preview::Contact(request.clone()), &mut vec![]);
         let plan = Arc::new(wire::GitContact {
             purpose: request.purpose,
@@ -1589,9 +1638,16 @@ mod tests {
             [Effect::InspectContact {
                 ask: 3,
                 key: "1".into(),
-                plan
+                target: target(),
+                generation: 1,
+                plan: plan.clone(),
             }]
         );
+        let [Effect::InspectContact { target, generation, .. }] = started.effects.as_slice() else {
+            unreachable!()
+        };
+        assert!(roots(1).matches_generation(target, *generation));
+        assert!(!roots(2).matches_generation(target, *generation));
         let active = started.state.unwrap();
         assert_eq!(update(&active, click).effects, stale);
         let stopped = update(&active, cancel("check"));
@@ -1613,7 +1669,22 @@ mod tests {
                 tags: 0,
             })),
         };
-        assert!(update(&stopped.state.unwrap(), late).effects.is_empty());
+        // The discarded worker can finish after a new inspection has begun.
+        let mut next_state = stopped.state.unwrap();
+        let selection = next_state.selected.as_mut().unwrap();
+        selection.plan(4, Preview::Contact(next), &mut vec![]);
+        let replacement = Arc::new(wire::GitContact {
+            token: "next".into(),
+            ..(*plan).clone()
+        });
+        assert!(selection.planner.finish(4, &Ok(Observed::Contact(replacement))));
+        selection.inspect_contact(5, "next".into(), &mut vec![]);
+        assert!(update(&next_state, late).effects.is_empty());
+        assert!(update(&next_state, cancel("check")).effects.is_empty());
+        assert_eq!(
+            update(&next_state, cancel("next")).effects,
+            [Effect::StopPlan, Effect::Answer(5, Err(GitFailure::RemoteCancelled))]
+        );
     }
 
     #[test]
