@@ -56,7 +56,10 @@ fn roots(dir: &Path) -> Roots {
     };
     Roots {
         version: 1,
-        live: LiveRoots(BTreeMap::from([(target().workspace, workspace)])),
+        live: LiveRoots(Arc::new(BTreeMap::from([(
+            target().workspace,
+            Arc::new(workspace),
+        )]))),
     }
 }
 
@@ -287,20 +290,20 @@ async fn a_team_has_its_own_detached_checkout_and_never_uses_a_workspace_fallbac
     std::fs::create_dir(&folder).unwrap();
     let mut state = roots(dir);
     let team = TeamId("team-a".into());
-    state
-        .live
-        .0
-        .get_mut(&target().workspace)
-        .unwrap()
-        .teams
-        .insert(
-            team.clone(),
-            LiveDirectory {
-                cwd: folder.to_str().unwrap().into(),
-                assigned_at: 5,
-                generation: 2,
-            },
-        );
+    Arc::make_mut(
+        Arc::make_mut(&mut state.live.0)
+            .get_mut(&target().workspace)
+            .unwrap(),
+    )
+    .teams
+    .insert(
+        team.clone(),
+        LiveDirectory {
+            cwd: folder.to_str().unwrap().into(),
+            assigned_at: 5,
+            generation: 2,
+        },
+    );
     let shared = Arc::new(Mutex::new(state));
     let current = shared.clone();
     let home = tempfile::tempdir().unwrap();
@@ -414,12 +417,13 @@ async fn a_team_has_its_own_detached_checkout_and_never_uses_a_workspace_fallbac
     {
         let mut next = shared.lock().unwrap();
         next.version += 1;
-        next.live
-            .0
-            .get_mut(&target().workspace)
-            .unwrap()
-            .teams
-            .clear();
+        Arc::make_mut(
+            Arc::make_mut(&mut next.live.0)
+                .get_mut(&target().workspace)
+                .unwrap(),
+        )
+        .teams
+        .clear();
     }
     assert_eq!(
         service.snapshot(owner.clone(), scope.scope).await,

@@ -953,7 +953,10 @@ mod tests {
         };
         Roots {
             version,
-            live: LiveRoots(BTreeMap::from([(target().workspace, ws)])),
+            live: LiveRoots(Arc::new(BTreeMap::from([(
+                target().workspace,
+                Arc::new(ws),
+            )]))),
         }
     }
 

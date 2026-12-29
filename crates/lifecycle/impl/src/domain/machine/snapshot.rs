@@ -13,7 +13,7 @@ use crate::domain::ids::{CommandId, OpId, PaneId, TeamId, WorkspaceId};
 use crate::domain::model::{Refusal, Teardown};
 use crate::domain::world::TeamAt;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use ts_rs::TS;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -165,12 +165,22 @@ struct ScopedOp<'a> {
     scope: capture::Scope,
 }
 
+// Index the first closing operation in the same order as the live scan.
+// A workspace close and a team close can both cover the same team.
+#[derive(Default)]
+struct Batch<'a> {
+    rows: Vec<ScopedOp<'a>>,
+    folders: BTreeSet<Dir>,
+    workspace: BTreeMap<WorkspaceId, usize>,
+    team: BTreeMap<TeamId, usize>,
+}
+
 /// A read cannot outlive the state it describes. A single intent reads on
 /// demand. A batch builds the scopes once and the snapshot also shares its
 /// output phase maps with every decision made while rendering it.
 pub(super) struct Reading<'a> {
     pub state: &'a State,
-    scopes: Option<Vec<ScopedOp<'a>>>,
+    scopes: Option<Box<Batch<'a>>>,
     workspaces: BTreeMap<WorkspaceId, WorkspacePhase>,
     teams: BTreeMap<TeamId, TeamPhase>,
     panes: BTreeMap<PaneId, PanePhase>,
@@ -182,27 +192,52 @@ impl<'a> Reading<'a> {
     }
 
     pub fn batch(state: &'a State) -> Self {
-        let scopes = state.ops.iter().map(|(&id, op)| ScopedOp { id, op, scope: op.scope() }).collect();
-        Self { scopes: Some(scopes), ..Self::live(state) }
+        if state.ops.is_empty() {
+            return Self::live(state);
+        }
+        let mut batch = Box::<Batch>::default();
+        for (&id, op) in &state.ops {
+            let scope = op.scope();
+            let index = batch.rows.len();
+            if op.closing() {
+                if let Some(workspace) = &scope.workspace {
+                    batch.workspace.entry(workspace.clone()).or_insert(index);
+                }
+                for team in &scope.teams {
+                    batch.team.entry(team.clone()).or_insert(index);
+                }
+            }
+            batch.folders.extend(scope.folders.iter().cloned());
+            batch.rows.push(ScopedOp { id, op, scope });
+        }
+        Self { scopes: Some(batch), ..Self::live(state) }
     }
 
     pub fn holders(&self, includes: impl Fn(&capture::Scope) -> bool) -> Vec<OpId> {
         match &self.scopes {
-            Some(ops) => ops.iter().filter(|row| includes(&row.scope)).map(|row| row.id).collect(),
+            Some(ops) => ops.rows.iter().filter(|row| includes(&row.scope)).map(|row| row.id).collect(),
             None => self.state.ops.iter().filter(|(_, op)| includes(&op.scope())).map(|(&id, _)| id).collect(),
         }
     }
 
-    pub fn closing(&self, includes: impl Fn(&capture::Scope) -> bool) -> Option<&Op> {
+    pub fn closing(&self, workspace: &WorkspaceId, team: Option<&TeamId>) -> Option<&Op> {
         match &self.scopes {
-            Some(ops) => ops.iter().find(|row| row.op.closing() && includes(&row.scope)).map(|row| row.op),
-            None => self.state.ops.values().find(|op| op.closing() && includes(&op.scope())),
+            Some(batch) => {
+                let whole = batch.workspace.get(workspace);
+                let one = team.and_then(|id| batch.team.get(id));
+                let first = whole.into_iter().chain(one).min()?;
+                Some(batch.rows[*first].op)
+            }
+            None => self.state.ops.values().filter(|op| op.closing()).find(|op| {
+                let scope = op.scope();
+                scope.workspace.as_ref() == Some(workspace) || team.is_some_and(|id| scope.teams.contains(id))
+            }),
         }
     }
 
     pub fn folder_leaving(&self, dir: &Dir) -> bool {
         match &self.scopes {
-            Some(ops) => ops.iter().any(|row| row.scope.folders.contains(dir)),
+            Some(batch) => batch.folders.contains(dir),
             None => self.state.ops.values().any(|op| op.scope().folders.contains(dir)),
         }
     }
@@ -238,7 +273,7 @@ impl<'a> Reading<'a> {
         }
         let state = self.state;
         let team = state.world.teams.get(id)?;
-        let closing = self.closing(|scope| scope.teams.contains(id) || scope.workspace.as_ref() == Some(&team.workspace));
+        let closing = self.closing(&team.workspace, Some(id));
         Some(match closing.and_then(|op| op.teardown().map(|t| (op.owed, t.phase))) {
             Some((true, _)) => TeamPhase::Owed,
             Some((false, TearPhase::Reading | TearPhase::Cleaning)) => TeamPhase::TearingDown,

@@ -9198,12 +9198,12 @@ fn live_roots_only_publish_matching_assignments_even_without_panes() {
     assert_eq!(first.0[&ws()].teams[&team("1")].cwd, "/wt/kd-app-1");
     assert!(!first.0[&ws()].teams.contains_key(&team("r")));
     sim.facts(|facts| facts.active = Some(ws()));
-    assert_eq!(&first, sim.state.live_roots());
+    assert!(std::sync::Arc::ptr_eq(&first.0, &sim.state.live_roots().0));
     sim.facts(|facts| facts.workspaces.get_mut(&elsewhere()).unwrap().cwd = "/b ".into());
     assert!(!sim.state.live_roots().0.contains_key(&elsewhere()));
     sim.facts(|facts| facts.workspaces.get_mut(&elsewhere()).unwrap().cwd = "/b".into());
     assert_ne!(sim.state.live_roots().0[&elsewhere()], first.0[&elsewhere()]);
-    assert_eq!(sim.state.live_roots().0[&ws()], first.0[&ws()]);
+    assert!(std::sync::Arc::ptr_eq(&sim.state.live_roots().0[&ws()], &first.0[&ws()]));
 }
 
 #[test]

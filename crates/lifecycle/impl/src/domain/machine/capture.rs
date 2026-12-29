@@ -85,7 +85,7 @@ impl Reading<'_> {
 
     pub(super) fn workspace_leaving(&self, workspace: &WorkspaceId) -> bool {
         self.state.forgotten.workspaces.contains(workspace)
-            || self.closing(|scope| scope.workspace.as_ref() == Some(workspace)).is_some()
+            || self.closing(workspace, None).is_some()
     }
 }
 

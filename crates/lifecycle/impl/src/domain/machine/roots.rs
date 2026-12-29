@@ -9,6 +9,7 @@ use crate::domain::world::TeamAt;
 use keepdeck_lifecycle_api::{LiveDirectory, LiveRoots, LiveWorkspace};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Assignments {
@@ -49,7 +50,11 @@ pub(super) fn refresh(state: &mut State) {
     let facts = state.starts.facts.as_ref().filter(|_| state.open() && !state.sessions_down);
     if let Some(facts) = facts {
         let read = Reading::batch(state);
-        roots.retain(|id, _| facts.workspaces.contains_key(id));
+        // Readers keep the old tree. Detach the outer map only for a real
+        // change, and only copy the team map of a changed workspace.
+        if roots.keys().any(|id| !facts.workspaces.contains_key(id)) {
+            Arc::make_mut(roots).retain(|id, _| facts.workspaces.contains_key(id));
+        }
         for (id, fact) in &facts.workspaces {
             let present = state.world.workspaces.get(id).is_some_and(|ws| {
                 matches_directory(&fact.cwd, &ws.cwd) && !read.folder_leaving(&ws.cwd)
@@ -57,34 +62,40 @@ pub(super) fn refresh(state: &mut State) {
             if !present || fact.instance.is_empty() || fact.assigned_at.0 > facts.deck_rev.0
                 || read.workspace_phase(id) != Some(WorkspacePhase::Live)
             {
-                roots.remove(id);
+                if roots.contains_key(id) {
+                    Arc::make_mut(roots).remove(id);
+                }
                 continue;
             }
-            if !roots.get(id).is_some_and(|old| {
+            let mut workspace = roots.get(id).filter(|old| {
                 old.instance == fact.instance && old.directory.cwd == fact.cwd && old.directory.assigned_at == fact.assigned_at.0
-            }) {
-                roots.insert(id.clone(), LiveWorkspace {
-                    instance: fact.instance.clone(),
-                    directory: directory(&fact.cwd, fact.assigned_at.0, next),
-                    teams: BTreeMap::new(),
-                });
+            }).cloned().unwrap_or_else(|| Arc::new(LiveWorkspace {
+                instance: fact.instance.clone(),
+                directory: directory(&fact.cwd, fact.assigned_at.0, next),
+                teams: BTreeMap::new(),
+            }));
+            if workspace.teams.keys().any(|team| !fact.teams.contains_key(team)) {
+                Arc::make_mut(&mut workspace).teams.retain(|team, _| fact.teams.contains_key(team));
             }
-            let teams = &mut roots.get_mut(id).expect("live workspace").teams;
-            teams.retain(|team, _| fact.teams.contains_key(team));
             for (team, at) in &fact.teams {
                 let attached = state.world.teams.get(team).is_some_and(|row| {
                     row.workspace == *id && matches!(&row.at, TeamAt::Attached { cwd, .. }
                         if matches_directory(&at.cwd, cwd) && !read.folder_leaving(cwd))
                 });
                 if !attached || at.assigned_at.0 > facts.deck_rev.0 || read.team_phase(team) != Some(TeamPhase::Live) {
-                    teams.remove(team);
-                } else if !teams.get(team).is_some_and(|old| old.cwd == at.cwd && old.assigned_at == at.assigned_at.0) {
-                    teams.insert(team.clone(), directory(&at.cwd, at.assigned_at.0, next));
+                    if workspace.teams.contains_key(team) {
+                        Arc::make_mut(&mut workspace).teams.remove(team);
+                    }
+                } else if !workspace.teams.get(team).is_some_and(|old| old.cwd == at.cwd && old.assigned_at == at.assigned_at.0) {
+                    Arc::make_mut(&mut workspace).teams.insert(team.clone(), directory(&at.cwd, at.assigned_at.0, next));
                 }
             }
+            if !roots.get(id).is_some_and(|old| Arc::ptr_eq(old, &workspace)) {
+                Arc::make_mut(roots).insert(id.clone(), workspace);
+            }
         }
-    } else {
-        roots.clear();
+    } else if !roots.is_empty() {
+        *roots = Arc::default();
     }
     state.roots = assignments;
 }

@@ -5,7 +5,7 @@ edition = "2021"
 description = "What the lifecycle offers other features: the ids of a session it launched, a pane, a launch attempt and a team, and how the deck loaded. Pure."
 
 [dependencies]
-serde = { version = "1", features = ["derive"] }
+serde = { version = "1", features = ["derive", "rc"] }
 # The TS side of the id, written into the webview's source by `cargo test`
 # (TS_RS_EXPORT_DIR, .cargo/config.toml), as keepdeck-lifecycle does.
 ts-rs = "12"

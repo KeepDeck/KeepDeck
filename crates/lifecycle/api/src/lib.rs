@@ -68,7 +68,7 @@ pub struct WorkspaceId(pub String);
 /// attachment within a host launch. A reader can miss intermediate states
 /// without confusing a later attachment to the same path for the first.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LiveRoots(pub std::collections::BTreeMap<WorkspaceId, LiveWorkspace>);
+pub struct LiveRoots(pub std::sync::Arc<std::collections::BTreeMap<WorkspaceId, std::sync::Arc<LiveWorkspace>>>);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LiveWorkspace {
