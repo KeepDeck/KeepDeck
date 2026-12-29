@@ -177,9 +177,10 @@ export function createSession(git: GitOperations, initial: VisibleView) {
       return fail(selection, result.error);
     }
     const scope = result.value;
+    activity.restore(selection.target, scope.earlierRecovery);
     activity.restore(selection.target, scope.recovery);
     selection.draftKey = draftKey(selection.target, scope.head);
-    publish({ scope, recent: activity.forTarget(selection.target, scope.recovery), draft: drafts.get(selection.draftKey)?.message ?? "" });
+    publish({ scope, recent: activity.forTarget(selection.target, scope.recovery, scope.earlierRecovery), draft: drafts.get(selection.draftKey)?.message ?? "" });
     void read(selection, scope);
   }
 
@@ -357,7 +358,7 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     const current = active;
     const scope = state.scope;
     if (state.facts.place === "hidden" || targetOf(state.facts, state.teamId) !== selection.target) return;
-    const recent = activity.forTarget(selection.target, scope?.recovery);
+    const recent = activity.forTarget(selection.target, scope?.recovery, scope?.earlierRecovery);
     if (!current || !scope) {
       publish({ committing: false, cancellation: undefined, recent });
       return;
@@ -430,7 +431,7 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     activity.operation(target, operation, result.ok ? result.value : result.error, result.receiptId,
       "head" in action && action.kind !== "worktree" && operation !== "clearRewrite" ? action.head ?? undefined : undefined);
     if (state.facts.place === "hidden" || targetOf(state.facts, state.teamId) !== target) return;
-    publish({ applying: undefined, recent: activity.forTarget(target, state.scope?.recovery),
+    publish({ applying: undefined, recent: activity.forTarget(target, state.scope?.recovery, state.scope?.earlierRecovery),
       settingsRevision: (state.settingsRevision ?? 0) + 1 });
     // Discovery owns recovery reminders. A clear can retire the receipt
     // currently bound to this scope even if its acknowledgement was lost.
@@ -489,7 +490,7 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     activity.add(selection.target, action, count, outcome, change.kind, receiptId);
     // A failed watch can release the scope while its directory is still visible.
     if (state.facts.place === "hidden" || targetOf(state.facts, state.teamId) !== selection.target) return;
-    const recent = activity.forTarget(selection.target, state.scope?.recovery);
+    const recent = activity.forTarget(selection.target, state.scope?.recovery, state.scope?.earlierRecovery);
     if (active !== selection) {
       // Reopening the same directory gets its receipt, never the old
       // operation's progress or scope. A newer write owns its own refresh.
@@ -607,7 +608,7 @@ export function createSession(git: GitOperations, initial: VisibleView) {
       if (disposed || state.facts.place === "hidden" || active?.write) return;
       const last = state.recent?.[0];
       if (active?.setup) return;
-      if (!active || state.setup || state.watchLost || state.scope?.recovery?.kind === "unavailable" ||
+      if (!active || state.setup || state.watchLost || state.scope?.indexLocked || state.scope?.recovery?.kind === "unavailable" ||
           ((last?.action === "commit" || last?.action === "operation") && last.outcome === "unknown" && !state.committing)) start(state.facts, state.teamId);
       else if (state.scope) {
         active.retryChange = true;

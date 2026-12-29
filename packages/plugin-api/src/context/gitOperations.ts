@@ -19,6 +19,9 @@ export interface GitScope {
   head: GitHead;
   /** Last local edit observed when opening a full checkout. Never replay it. */
   recovery?: GitIndexRecovery;
+  earlierRecovery?: GitIndexRecovery;
+  /** Observed on open only. Never remove another writer's lock. */
+  indexLocked?: boolean;
   pendingPushes?: GitPendingPush[];
 }
 

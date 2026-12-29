@@ -46,6 +46,22 @@ it("distinguishes empty picks, reverts and continuations from earlier completed 
     action: { kind: "continue" }, status: "applied", empty: true })).toBe("empty");
 });
 
+it("keeps an earlier interruption separate from a later confirmed restore", () => {
+  const activity = createActivity();
+  const earlier = { kind: "reset", operation: "reset", mode: "hard", id: "original", at: 2,
+    point: "original", before: "a", after: "b", status: "unknown" } as const;
+  const latest = { ...earlier, operation: "restoreReset", id: "restore", at: 1, status: "applied" } as const;
+  activity.operation("checkout", latest.operation, "completed", latest.id);
+  activity.restore("checkout", earlier);
+  activity.restore("checkout", latest);
+  expect(activity.forTarget("checkout", latest, earlier)).toMatchObject([
+    { command: "restoreReset", outcome: "completed" },
+    { command: "reset", outcome: "unknown" },
+  ]);
+  expect(activity.forTarget("checkout", latest)).toHaveLength(1);
+  expect(activity.forTarget("checkout")).toEqual([]);
+});
+
 it("keeps a recovered commit confirmation when a late reply has been lost", () => {
   const activity = createActivity();
   const receipt = { kind: "commit", id: "same", oid: "f".repeat(40), status: "applied", index: "unknown", at: 1 } as const;

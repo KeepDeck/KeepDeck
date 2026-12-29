@@ -996,32 +996,33 @@ fn probe(
     // A missing local object is not evidence that the checkout changed.
     // Still give a concurrent branch switch or replacement precedence.
     let oid = repo::head_commit(dir);
-    let (recovery, pending_pushes) = if dir == checkout.layout().root && oid.is_ok() {
+    let full = dir == checkout.layout().root && oid.is_ok();
+    let current = oid.as_ref().ok().and_then(|oid| oid.as_deref());
+    let (recovery, earlier_recovery, pending_pushes) = if full {
         match journal::pending_pushes(checkout, journal) {
             Ok(pending) => {
-                let current = oid.as_ref().ok().and_then(|oid| oid.as_deref());
-                let recovery = journal::recover(checkout, journal, current);
-                if matches!(
-                    recovery,
-                    Some(crate::domain::wire::GitIndexRecovery::Integration { .. })
-                ) && repo::head_commit(dir)
-                    .map_err(|_| GitFailure::Changed)?
-                    .as_deref()
-                    != current
-                {
-                    return Err(GitFailure::Changed);
-                }
-                (recovery, pending)
+                let (recovery, earlier) =
+                    journal::recover(checkout, journal, branch.as_deref(), current)?;
+                (recovery, earlier, pending)
             }
             Err(_) => (
                 Some(crate::domain::wire::GitIndexRecovery::Unavailable),
                 None,
+                None,
             ),
         }
     } else {
-        (None, None)
+        (None, None, None)
     };
-    if branch != repo::current_branch_bytes(dir).map_err(|_| GitFailure::Changed)? {
+    let index_locked = if full {
+        journal::index_locked(checkout)
+    } else {
+        None
+    };
+    if branch != repo::current_branch_bytes(dir).map_err(|_| GitFailure::Changed)?
+        || recovery.is_some()
+            && repo::head_commit(dir).map_err(|_| GitFailure::Changed)?.as_deref() != current
+    {
         return Err(GitFailure::Changed);
     }
     checkout.verify().map_err(|_| GitFailure::Changed)?;
@@ -1036,6 +1037,8 @@ fn probe(
         },
         linked: layout.private != layout.common,
         recovery,
+        earlier_recovery,
+        index_locked,
         pending_pushes,
         head,
     }))

@@ -411,6 +411,9 @@ function Panel({ session, graph, git, preview, clipboard }: {
       </p>}
       {failure ? <p className="kdg-note" role="status">{problems[failure]}</p>
         : watchLost && <p className="kdg-note" role="status">Automatic updates stopped. Refresh to reconnect.</p>}
+      {scope?.indexLocked && (
+        <p className="kdg-note" role="status">Git’s index was locked on open. Wait for any Git operation to finish, then refresh. If the lock remains, check for an interrupted operation before retrying.</p>
+      )}
       {scope?.recovery?.kind === "unavailable" && (
         <p className="kdg-note" role="status">Can’t read the recovery journal. Refresh before staging, unstaging or committing.</p>
       )}

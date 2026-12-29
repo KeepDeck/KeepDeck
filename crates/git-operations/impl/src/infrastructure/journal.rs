@@ -2,7 +2,7 @@
 //! Serialize the short disk transitions, never the Git operations themselves.
 use crate::domain::{
     journal::{update, Digest, Event, Ledger, Operation, Record},
-    wire::{GitIndexAction, GitIndexRecovery},
+    wire::{GitFailure, GitIndexAction, GitIndexRecovery},
 };
 use keepdeck_fs::beneath::{open_beneath, open_dir, stat_beneath, stat_of, Kind, Stat};
 use keepdeck_git::{
@@ -582,14 +582,16 @@ impl Journal {
         store.records.matching_stop(key, marker)
     }
 
-    pub(super) fn latest(&self, checkout: &Checkout) -> io::Result<Option<Record>> {
+    fn latest(&self, checkout: &Checkout) -> io::Result<Option<(Record, Option<Record>)>> {
         let checkout = identity(checkout)?;
         let mut store = self.lock()?;
         if store.active.contains(&checkout) {
             return Ok(None);
         }
         store.refresh(&self.path)?;
-        Ok(store.records.latest(checkout).cloned())
+        Ok(store.records.latest(checkout).map(|latest| {
+            (latest.clone(), store.records.earlier_interruption(checkout).cloned())
+        }))
     }
 }
 
@@ -642,16 +644,52 @@ pub(super) fn pending_pushes(
 pub(super) fn recover(
     checkout: &Checkout,
     journal: &Journal,
+    branch: Option<&[u8]>,
     current: Option<&str>,
-) -> Option<GitIndexRecovery> {
-    let record = match journal.latest(checkout) {
-        Ok(record) => record?,
-        Err(_) => return Some(GitIndexRecovery::Unavailable),
+) -> Result<(Option<GitIndexRecovery>, Option<GitIndexRecovery>), GitFailure> {
+    let (latest, earlier) = match journal.latest(checkout) {
+        Ok(Some(pair)) => pair,
+        Ok(None) => return Ok((None, None)),
+        Err(_) => return Ok((Some(GitIndexRecovery::Unavailable), None)),
     };
+    let needs_index = std::iter::once(&latest).chain(earlier.as_ref()).any(|r| {
+        r.outcome().is_none()
+            && !matches!(r.operation, Operation::Push { .. } | Operation::Fetch { .. })
+    });
+    let local = if needs_index {
+        match index::evidence_at(checkout, branch, current) {
+            Ok(now) => Some((now.context, now.index)),
+            Err(index::Error::Changed) => return Err(GitFailure::Changed),
+            Err(_) => None,
+        }
+    } else {
+        None
+    };
+    Ok((
+        Some(observe(checkout, latest, current, local)),
+        earlier.map(|r| observe(checkout, r, current, local)),
+    ))
+}
+
+pub(super) fn index_locked(checkout: &Checkout) -> Option<bool> {
+    let dir = open_dir(&checkout.layout().private).ok()?;
+    match stat_beneath(&dir, Path::new("index.lock")) {
+        Ok(_) => Some(true),
+        Err(e) if e.kind() == ErrorKind::NotFound => Some(false),
+        Err(_) => None,
+    }
+}
+
+fn observe(
+    checkout: &Checkout,
+    record: Record,
+    current: Option<&str>,
+    local: Option<(Digest, Option<Digest>)>,
+) -> GitIndexRecovery {
     // Opening the dock cannot authorize a remote inspection. Local state
     // provides no evidence of whether a server accepted the update.
     if matches!(record.operation, Operation::Push { .. }) {
-        return Some(record.recovery(None, None));
+        return record.recovery(None, None);
     }
     let observed = if record.outcome().is_none() {
         if let Operation::Fetch {
@@ -664,14 +702,12 @@ pub(super) fn recover(
                 .ok()
                 .map(|now| (now, None))
         } else {
-            index::evidence(checkout)
-                .ok()
-                .map(|now| (now.context, now.index))
+            local
         }
     } else {
         None
     };
-    Some(record.recovery(observed, current))
+    record.recovery(observed, current)
 }
 
 pub(super) struct Pending<'a> {
@@ -727,7 +763,10 @@ mod tests {
         let current = keepdeck_git::repo::head_commit(checkout.selected())
             .ok()
             .flatten();
-        super::recover(checkout, journal, current.as_deref())
+        let branch = keepdeck_git::repo::current_branch_bytes(checkout.selected()).unwrap();
+        super::recover(checkout, journal, branch.as_deref(), current.as_deref())
+            .unwrap()
+            .0
     }
 
     fn fixture() -> (tempfile::TempDir, Checkout, PathBuf) {
@@ -752,6 +791,24 @@ mod tests {
             3,
             true,
         )
+    }
+
+    #[test]
+    fn recovery_rejects_a_tip_moved_on_the_same_branch_during_discovery() {
+        let (_home, checkout, path) = fixture();
+        let dir = checkout.selected();
+        git(dir, &["commit", "--allow-empty", "-qm", "base"], b"");
+        let before = git(dir, &["rev-parse", "HEAD"], b"");
+        let tree = git(dir, &["rev-parse", "HEAD^{tree}"], b"");
+        let after = git(dir, &["commit-tree", &tree, "-p", &before], b"next");
+        let journal = Journal::new(path);
+        drop(begin(&journal, &checkout).unwrap());
+        git(dir, &["update-ref", "HEAD", &after, &before], b"");
+        assert!(matches!(
+            super::recover(&checkout, &journal, Some(b"main"), Some(&before)),
+            Err(GitFailure::Changed)
+        ));
+        assert!(recover(&checkout, &journal).is_some());
     }
 
     #[test]
@@ -1254,7 +1311,13 @@ mod tests {
             } else {
                 GitIndexStatus::Before
             };
+            let lock = checkout.layout().private.join("index.lock");
+            assert_eq!(super::index_locked(&checkout), Some(false));
+            fs::write(&lock, "another writer").unwrap();
+            assert_eq!(super::index_locked(&checkout), Some(true));
             check(expected, Same);
+            assert_eq!(fs::read(&lock).unwrap(), b"another writer");
+            fs::remove_file(lock).unwrap();
             fs::write(root.join("other"), "second").unwrap();
             git(root, &["add", "other"], b"");
             check(expected, Changed);
@@ -1452,10 +1515,10 @@ mod tests {
         pending.finish(true).unwrap();
         let journal = Journal::new(path);
         assert_eq!(
-            journal.latest(&other).unwrap().unwrap().outcome(),
+            journal.latest(&other).unwrap().unwrap().0.outcome(),
             Some(false)
         );
-        let receipt = journal.latest(&checkout).unwrap().unwrap();
+        let (receipt, _) = journal.latest(&checkout).unwrap().unwrap();
         assert_eq!(receipt.outcome(), Some(true));
         assert!(matches!(
             receipt.operation,
@@ -1490,7 +1553,7 @@ mod tests {
         fs::create_dir(&tmp).unwrap();
         assert!(pending.prepared([2; 32]).is_err());
         drop(pending);
-        let receipt = journal.latest(&checkout).unwrap().unwrap();
+        let (receipt, _) = journal.latest(&checkout).unwrap().unwrap();
         assert_eq!(
             receipt.compare([1; 32], Some([2; 32])),
             Comparison::Diverged
@@ -1502,7 +1565,7 @@ mod tests {
         assert!(pending.finish(true).is_err());
         fs::remove_dir(&tmp).unwrap();
         let journal = Journal::new(path.clone());
-        let receipt = journal.latest(&checkout).unwrap().unwrap();
+        let (receipt, _) = journal.latest(&checkout).unwrap().unwrap();
         assert_eq!(receipt.outcome(), None);
         assert_eq!(receipt.compare([1; 32], Some([2; 32])), Comparison::After);
 

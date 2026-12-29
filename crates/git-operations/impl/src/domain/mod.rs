@@ -1301,6 +1301,8 @@ mod tests {
                 extent: GitExtent::Checkout,
                 linked: false,
                 recovery: None,
+                earlier_recovery: None,
+                index_locked: None,
                 pending_pushes: None,
                 head: wire::GitHead::Unborn {
                     branch: wire::GitName::Text("main".into()),

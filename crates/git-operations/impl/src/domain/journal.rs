@@ -497,12 +497,17 @@ impl Ledger {
 
     // Insertion order survives equal timestamps and wall-clock adjustments.
     pub(crate) fn latest(&self, checkout: Digest) -> Option<&Record> {
-        let mut matching = self.0.iter().rev().filter(|r| r.checkout == checkout);
-        // A later rejection cannot settle an earlier interrupted publication.
-        matching
-            .clone()
+        self.0.iter().rev().find(|r| r.checkout == checkout)
+    }
+
+    // A later result cannot settle an unrelated interrupted publication.
+    pub(crate) fn earlier_interruption(&self, checkout: Digest) -> Option<&Record> {
+        self.0
+            .iter()
+            .rev()
+            .filter(|r| r.checkout == checkout)
+            .skip(1)
             .find(|r| r.outcome().is_none())
-            .or_else(|| matching.next())
     }
 }
 
@@ -721,7 +726,8 @@ mod tests {
             .state
             .is_none());
         let ledger = step(&step(&ledger, begin(2, 1)), Event::Finished("2", false));
-        let unknown = ledger.latest([1; 32]).unwrap();
+        assert_eq!(ledger.latest([1; 32]).unwrap().id, "2");
+        let unknown = ledger.earlier_interruption([1; 32]).unwrap();
         assert_eq!(unknown.id, "1");
         assert_eq!(unknown.outcome(), None);
         assert_eq!(unknown.compare([3; 32], None), Comparison::Before);
@@ -763,7 +769,7 @@ mod tests {
             };
         }
         let ledger = step(&step(&ledger, resolve), Event::Finished("3", true));
-        assert_eq!(ledger.latest([1; 32]).unwrap().id, "1");
+        assert_eq!(ledger.earlier_interruption([1; 32]).unwrap().id, "1");
         let mut commit = begin(2, 1);
         if let Event::Begin { operation, .. } = &mut commit {
             *operation = Operation::Commit {
@@ -773,7 +779,7 @@ mod tests {
             };
         }
         let ledger = step(&step(&ledger, commit), Event::Finished("2", true));
-        assert_eq!(ledger.latest([1; 32]).unwrap().id, "1");
+        assert_eq!(ledger.earlier_interruption([1; 32]).unwrap().id, "1");
     }
 
     #[test]
@@ -792,7 +798,8 @@ mod tests {
             .is_none());
         let ledger = step(&step(&ledger, begin(2, 1)), Event::Prepared("2", [5; 32]));
         let ledger = step(&ledger, Event::Finished("2", true));
-        let commit = ledger.latest([1; 32]).unwrap();
+        assert_eq!(ledger.latest([1; 32]).unwrap().id, "2");
+        let commit = ledger.earlier_interruption([1; 32]).unwrap();
         assert_eq!(commit.id, "1");
         assert!(matches!(
             commit.clone().recovery(None, None),

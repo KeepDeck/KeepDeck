@@ -46,7 +46,26 @@ pub fn evidence(checkout: &Checkout) -> Result<Evidence, Error> {
     if checkout.selected() != checkout.layout().root {
         return Err(Unsupported);
     }
+    observe(checkout, Base::read(checkout)?)
+}
+
+/// A recovery observation must belong to the same HEAD as its enclosing scope.
+pub fn evidence_at(
+    checkout: &Checkout,
+    branch: Option<&[u8]>,
+    oid: Option<&str>,
+) -> Result<Evidence, Error> {
+    if checkout.selected() != checkout.layout().root {
+        return Err(Unsupported);
+    }
     let base = Base::read(checkout)?;
+    if base.branch.as_deref() != branch || base.oid.as_deref() != oid {
+        return Err(Changed);
+    }
+    observe(checkout, base)
+}
+
+fn observe(checkout: &Checkout, base: Base) -> Result<Evidence, Error> {
     let private = open_dir(&base.layout.private)?;
     let before = index_stat(&private)?;
     let index = match before {

@@ -158,7 +158,13 @@ export function createActivity() {
     if (found) {
       // A late reply and discovery can describe the same publication.
       // Keep a specific live error and never downgrade a known outcome.
-      found.bound ||= !!entry.recovered;
+      if (entry.recovered) {
+        // Discovery supplies an earlier interruption first, then the latest
+        // result, even if a live reply for that result was already recorded.
+        found.bound = true;
+        recent.splice(recent.indexOf(found), 1);
+        recent.unshift(found);
+      }
       if (entry.recovered ? found.entry.outcome === "unknown" : entry.outcome !== "unknown") {
         found.entry = { ...entry, id: found.entry.id };
       }
@@ -214,11 +220,13 @@ export function createActivity() {
         record(target, { ...receipt, action, count, unit: lines ? "lines" : "files", outcome });
       }
     },
-    forTarget(target: string, recovery?: GitIndexRecovery) {
+    forTarget(target: string, recovery?: GitIndexRecovery, earlier?: GitIndexRecovery) {
       // Retain the binding in the bounded history so a late reply cannot
       // recreate a recovered entry under another checkout at the same path.
       const verified = recovery?.kind === "unavailable" ? undefined : recovery?.id;
-      return recent.filter(item => item.target === target && (!item.bound || item.entry.receiptId === verified))
+      const prior = earlier?.kind === "unavailable" ? undefined : earlier?.id;
+      return recent.filter(item => item.target === target &&
+        (!item.bound || item.entry.receiptId === verified || item.entry.receiptId === prior))
         .map(item => item.entry);
     },
     clear() {

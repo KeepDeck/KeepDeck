@@ -67,6 +67,12 @@ pub struct GitScope {
     pub recovery: Option<GitIndexRecovery>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
+    pub earlier_recovery: Option<GitIndexRecovery>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub index_locked: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub pending_pushes: Option<Vec<GitPendingPush>>,
 }
 

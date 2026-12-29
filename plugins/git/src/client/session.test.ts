@@ -269,6 +269,24 @@ it.each(["before", "after", "diverged", "unknown", "applied", "failed"] as const
   },
 );
 
+it("rechecks an index lock on refresh without replaying the interrupted write", async () => {
+  const git = fixture();
+  const earlierRecovery = { kind: "commit", id: "request", at: 1, oid: "c".repeat(40),
+    status: "before", index: "same" } as const;
+  const recovery = { kind: "receipt", id: "plan", at: 2, action: "stage", lines: false, count: 1, status: "failed" } as const;
+  git.discover.mockResolvedValueOnce(ok({ ...scope("locked"), recovery, earlierRecovery, indexLocked: true }))
+    .mockResolvedValueOnce(ok({ ...scope("open"), recovery, earlierRecovery }));
+  const session = createSession(git, panel);
+  await until(session, s => s.snapshot?.scope === "locked");
+  expect(session.getSnapshot().recent).toMatchObject([{ recovered: "failed" }, { recovered: "before" }]);
+  session.refresh();
+  await until(session, s => s.snapshot?.scope === "open");
+  expect(session.getSnapshot().scope?.indexLocked).toBeUndefined();
+  expect(git.changeIndex).not.toHaveBeenCalled();
+  expect(git.commit).not.toHaveBeenCalled();
+  session.dispose();
+});
+
 it("retains a confirmed receipt if publication loses its reply after reopening", async () => {
   const { session, git, publishing, result, done } = await writing();
   publishing("plan");

@@ -13,7 +13,7 @@ pub mod reset;
 pub mod stash;
 
 pub(crate) use evidence::state_digest;
-pub use evidence::{evidence, Evidence};
+pub use evidence::{evidence, evidence_at, Evidence};
 pub use partial::Partial;
 
 use crate::{
