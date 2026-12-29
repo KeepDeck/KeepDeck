@@ -293,33 +293,30 @@ fn parse(
     if bytes.is_empty() {
         return Ok(tips);
     }
-    let lines = std::str::from_utf8(bytes)
-        .map_err(|_| Error::Unsupported)?
-        .strip_suffix('\n')
-        .ok_or(Error::Failed)?;
-    for line in lines.split('\n') {
-        if tips.len() >= 65536 {
-            return Err(Error::Limit);
-        }
-        let (oid, reference) = line.split_once('\t').ok_or(Error::Failed)?;
-        if let Some(full) = branch {
-            if reference != full
-                && operation::branch::conflicts(reference.as_bytes(), full.as_bytes())
-            {
+    let lines = bytes.strip_suffix(b"\n").ok_or(Error::Failed)?;
+    for line in lines.split(|b| *b == b'\n') {
+        let tab = line.iter().position(|b| *b == b'\t').ok_or(Error::Failed)?;
+        let (oid, reference) = (&line[..tab], &line[tab + 1..]);
+        if let Some(full) = branch.map(str::as_bytes) {
+            if reference != full && operation::branch::conflicts(reference, full) {
                 return Err(Error::Unsupported);
             }
-            if let Some(target) = oid.strip_prefix("ref: ") {
+            if let Some(target) = oid.strip_prefix(b"ref: ") {
                 if reference == full || target.eq_ignore_ascii_case(full) {
                     return Err(Error::Unsupported);
                 }
                 continue;
             }
         }
-        let id = operation::oid(oid.as_bytes(), width).ok_or(Error::Unsupported)?;
+        let id = operation::oid(oid, width).ok_or(Error::Unsupported)?;
         // Git's patterns can also match a suffix under another namespace.
-        if !(reference.starts_with("refs/heads/") || reference.starts_with("refs/tags/")) {
+        if !(reference.starts_with(b"refs/heads/") || reference.starts_with(b"refs/tags/")) {
             continue;
         }
+        if tips.len() >= 65536 {
+            return Err(Error::Limit);
+        }
+        let reference = std::str::from_utf8(reference).map_err(|_| Error::Unsupported)?;
         if reference.len() > 4096
             || reference.chars().any(|c| c.is_control())
             || tips.insert(reference.to_owned(), id).is_some()
@@ -391,6 +388,22 @@ pub(super) mod tests {
         std::fs::remove_file(&socket).unwrap();
         let _second = UnixListener::bind(&socket).unwrap();
         assert!(matches!(ssh.command(&scratch), Err(Error::Changed)));
+    }
+
+    #[test]
+    fn filter_foreign_ref_bytes_without_hiding_branch_aliases() {
+        let oid = "a".repeat(40);
+        let mut bytes = format!("{oid}\trefs/heads/main\n{oid}\trefs/archive/").into_bytes();
+        bytes.extend_from_slice(b"legacy-\xff/refs/heads/x\n");
+        let tips = parse(&bytes, 40, None).unwrap();
+        assert_eq!(tips.len(), 1);
+        assert_eq!(tips["refs/heads/main"], oid);
+        bytes.extend_from_slice(b"ref: refs/heads/main\trefs/archive/alias-\xff\n");
+        assert_eq!(parse(&bytes, 40, Some("refs/heads/main")), Err(Error::Unsupported));
+
+        let mut invalid = format!("{oid}\trefs/heads/").into_bytes();
+        invalid.extend_from_slice(b"legacy-\xff\n");
+        assert_eq!(parse(&invalid, 40, None), Err(Error::Unsupported));
     }
 
     #[test]
