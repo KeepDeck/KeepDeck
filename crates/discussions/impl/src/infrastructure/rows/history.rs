@@ -7,10 +7,60 @@ use rusqlite::{params, OptionalExtension, Result, Transaction};
 
 // Cap the number of bodies and original selections materialized in a read.
 // The first undisplayed row is only stepped, never decoded.
-const PAGE: i64 = 16;
+pub(super) const PAGE: i64 = 16;
 
 fn presentation(row: &rusqlite::Row<'_>) -> Result<Presentation> {
     serde_json::from_str(&row.get::<_, String>("presentation")?).map_err(|_| damaged(1))
+}
+
+pub(super) fn drafts(
+    tx: &Transaction<'_>,
+    workspace: &str,
+    source: &str,
+    presentation: &str,
+    author: &str,
+    before: Option<u32>,
+) -> Result<Facts> {
+    // Seek within this author's unpublished messages first. A join over all
+    // revisions would sort or decode bodies while holding the access grant.
+    let mut keys = tx.prepare(
+        "SELECT m.draft_position,m.id
+           FROM messages m INDEXED BY private_positions
+           CROSS JOIN reviews r ON r.uid=m.review
+           CROSS JOIN rounds p ON p.review=m.review AND p.number=m.round
+          WHERE m.author=?4 AND m.visible_at IS NULL AND m.draft_position<?5
+            AND r.workspace=?1 AND r.source=?2 AND p.presentation=?3
+            AND NOT EXISTS(SELECT 1 FROM published_versions pv WHERE pv.message=m.id)
+          ORDER BY m.draft_position DESC LIMIT ?6",
+    )?;
+    let ceiling = before.map_or(i64::MAX, i64::from);
+    let mut rows = keys.query(params![
+        workspace,
+        source,
+        presentation,
+        author,
+        ceiling,
+        PAGE + 1
+    ])?;
+    let mut read = tx.prepare(&format!(
+        "{} AND message=?5 AND {}",
+        super::PRIVATE,
+        super::LATEST
+    ))?;
+    let mut items = Vec::new();
+    let mut position = None;
+    while let Some(row) = rows.next()? {
+        if items.len() == PAGE as usize {
+            return Ok(Facts::List(items, position));
+        }
+        position = Some(row.get(0)?);
+        let id = row.get::<_, String>(1)?;
+        items.push(read.query_row(
+            params![workspace, source, presentation, author, id],
+            super::draft,
+        )?);
+    }
+    Ok(Facts::List(items, None))
 }
 
 pub(super) fn catalog(

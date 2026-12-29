@@ -32,7 +32,9 @@ impl From<Pane> for Side {
     deny_unknown_fields
 )]
 pub enum Action {
-    List,
+    List {
+        before: Option<u32>,
+    },
     Reviews {
         before: Option<u32>,
     },
@@ -99,12 +101,12 @@ impl Action {
     ) -> Result<Request, Failure> {
         if !match expected {
             Some(id) => id == snapshot,
-            None => matches!(self, Self::List | Self::Reviews { .. }),
+            None => matches!(self, Self::List { before: None } | Self::Reviews { .. }),
         } {
             return Err(Failure::Conflict);
         }
         Ok(match self {
-            Self::List => Request::List,
+            Self::List { before } => Request::List { before },
             Self::Reviews { before } => Request::Reviews { before },
             Self::Review { review_uid, page } => Request::Review { review_uid, page },
             Self::Create {
@@ -204,6 +206,7 @@ pub struct Answer {
 enum Output {
     Drafts {
         items: Vec<Comment>,
+        before: Option<u32>,
     },
     Draft {
         draft: Comment,
@@ -347,8 +350,9 @@ impl Answer {
         };
         let result = match reply {
             Reply::Draft(d) => Output::Draft { draft: comment(d)? },
-            Reply::Drafts(ds) => Output::Drafts {
-                items: ds.into_iter().map(comment).collect::<Result<_, _>>()?,
+            Reply::Drafts { items, before } => Output::Drafts {
+                items: items.into_iter().map(comment).collect::<Result<_, _>>()?,
+                before,
             },
             Reply::Reviews { items, before } => Output::Reviews {
                 items: items

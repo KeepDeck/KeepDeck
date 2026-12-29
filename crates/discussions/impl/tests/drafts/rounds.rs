@@ -526,7 +526,8 @@ fn only_the_user_assigns_one_public_review_and_notices_do_not_grant_rights() {
     Connection::open(&path)
         .unwrap()
         .execute_batch(
-            "DROP TABLE thread_tasks; DROP TABLE review_assignments; PRAGMA user_version=8;",
+            "DROP INDEX private_positions; DROP INDEX author_position; ALTER TABLE messages DROP COLUMN draft_position;
+             DROP TABLE thread_tasks; DROP TABLE review_assignments; PRAGMA user_version=8;",
         )
         .unwrap();
     let mut store = Store::open(&path, owner.clone()).unwrap();

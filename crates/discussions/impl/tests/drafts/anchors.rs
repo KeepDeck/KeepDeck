@@ -184,7 +184,11 @@ fn selections_on_two_files_share_a_round_and_survive_edit_and_replay() {
         run(anchored(Some(uid), "c", different)),
         Err(Failure::Conflict)
     );
-    let Reply::Drafts(list) = run(Request::List).unwrap() else {
+    let Reply::Drafts {
+        items: list,
+        before: None,
+    } = run(Request::List { before: None }).unwrap()
+    else {
         panic!()
     };
     assert_eq!(list.len(), 2);
@@ -237,8 +241,15 @@ fn an_anchor_requires_the_verified_operation_and_the_exact_git_snapshot() {
         Err(Failure::Invalid)
     );
     assert_eq!(
-        owner.run(&mut store, agent(FIRST), on(&git(), Request::List)),
-        Ok(Reply::Drafts(vec![]))
+        owner.run(
+            &mut store,
+            agent(FIRST),
+            on(&git(), Request::List { before: None })
+        ),
+        Ok(Reply::Drafts {
+            items: vec![],
+            before: None
+        })
     );
 }
 

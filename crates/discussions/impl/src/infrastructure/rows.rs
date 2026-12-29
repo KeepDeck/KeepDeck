@@ -281,23 +281,9 @@ pub(super) fn inspect(
             super::notices::inspect(tx, target, &source, &presentation, author, request)
                 .map_err(unavailable)
         }
-        Request::List => {
-            let sql = format!(
-                "{PRIVATE} AND {LATEST}
-                AND NOT EXISTS(SELECT 1 FROM published_versions pv WHERE pv.message=d.message)
-                ORDER BY review, message"
-            );
-            let mut query = tx.prepare(&sql).map_err(unavailable)?;
-            let found = query
-                .query_map(
-                    params![resource.workspace, source, presentation, author],
-                    draft,
-                )
-                .map_err(unavailable)?
-                .collect::<rusqlite::Result<Vec<_>>>()
-                .map_err(unavailable)?;
-            Ok(Facts::List(found))
-        }
+        Request::List { before } => history::drafts(
+            tx, &resource.workspace, &source, &presentation, author, *before,
+        ).map_err(unavailable),
     }
 }
 
@@ -474,7 +460,8 @@ pub(super) fn apply(
                     };
                     let is_reply = thread.is_some();
                     let thread_id = thread.unwrap_or_else(uuid);
-                    tx.execute("INSERT INTO messages (id,review,round,thread,author,is_reply) VALUES (?1,?2,?3,?4,?5,?6)",
+                    tx.execute("INSERT INTO messages (id,review,round,thread,author,is_reply,draft_position)
+                        VALUES (?1,?2,?3,?4,?5,?6,(SELECT coalesce(max(draft_position),0)+1 FROM messages WHERE author=?5))",
                         params![message.message_id, message.review_uid, round, thread_id, author,is_reply]).map_err(unavailable)?;
                     if let Some(selection) = anchor.as_ref().filter(|_| !is_reply) {
                         if let Anchor::GitV1(git) = selection {

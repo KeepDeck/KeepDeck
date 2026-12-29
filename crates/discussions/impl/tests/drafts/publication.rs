@@ -62,8 +62,11 @@ fn one_stale_or_foreign_revision_preserves_the_whole_selection_and_only_exact_pu
     let a = receipt(run(Subject::User, publish(uid, "p", &[&two, &revised])));
     assert_eq!(a.number, 1);
     assert_eq!(
-        run(Subject::User, Request::List),
-        Ok(Reply::Drafts(vec![three.clone()]))
+        run(Subject::User, Request::List { before: None }),
+        Ok(Reply::Drafts {
+            items: vec![three.clone()],
+            before: None
+        })
     );
     assert_eq!(
         run(Subject::User, edit(&two.message, 1, "again", "rewrite")),
@@ -87,8 +90,11 @@ fn one_stale_or_foreign_revision_preserves_the_whole_selection_and_only_exact_pu
         Err(Failure::Missing)
     );
     assert_eq!(
-        run(agent(FIRST), Request::List),
-        Ok(Reply::Drafts(vec![agent_draft.clone()]))
+        run(agent(FIRST), Request::List { before: None }),
+        Ok(Reply::Drafts {
+            items: vec![agent_draft.clone()],
+            before: None
+        })
     );
     let b = receipt(run(agent(FIRST), publish(uid, "p", &[&agent_draft])));
     assert_ne!(a.id, b.id);
@@ -257,7 +263,14 @@ fn a_draft_on_a_superseded_round_cannot_be_submitted_even_if_the_snapshot_matche
         Err(Failure::Conflict)
     );
     assert_eq!(
-        owner.run(&mut store, Subject::User, on(&target(), Request::List)),
-        Ok(Reply::Drafts(vec![first]))
+        owner.run(
+            &mut store,
+            Subject::User,
+            on(&target(), Request::List { before: None })
+        ),
+        Ok(Reply::Drafts {
+            items: vec![first],
+            before: None
+        })
     );
 }

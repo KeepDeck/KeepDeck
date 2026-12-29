@@ -93,9 +93,24 @@ fn the_client_chooses_lines_but_cannot_supply_the_author_anchor_or_snapshot() {
         assert!(from_value::<Action>(foreign).is_err());
     }
     let action = || from_value::<Action>(draft.clone()).unwrap();
-    let list = file.request(None, Action::List).unwrap();
-    assert!(matches!(list, Request::List));
-    let initial = file.answer(Reply::Drafts(vec![]), &Author::User).unwrap();
+    let list = file.request(None, Action::List { before: None }).unwrap();
+    assert!(matches!(list, Request::List { before: None }));
+    let initial = file
+        .answer(
+            Reply::Drafts {
+                items: vec![],
+                before: Some(7),
+            },
+            &Author::User,
+        )
+        .unwrap();
+    assert_eq!(to_value(&initial).unwrap()["result"]["before"], 7);
+    let next = || Action::List { before: Some(7) };
+    assert_eq!(file.request(None, next()), Err(Failure::Conflict));
+    assert_eq!(
+        file.request(Some(&initial.snapshot), next()),
+        Ok(Request::List { before: Some(7) })
+    );
     for id in [None, Some("other")] {
         assert_eq!(file.request(id, action()), Err(Failure::Conflict));
     }

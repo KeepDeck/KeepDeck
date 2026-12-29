@@ -10,6 +10,7 @@ const RESTORE_V4: &str = "
     CREATE VIEW anchored_drafts AS SELECT d.*, p.git_source, a.payload
         FROM drafts d JOIN rounds p ON p.review=d.review AND p.number=d.round
         LEFT JOIN anchors a ON a.review=d.review AND a.thread=d.thread;
+    DROP INDEX private_positions; DROP INDEX author_position; ALTER TABLE messages DROP COLUMN draft_position;
     DROP INDEX review_position;
     DROP INDEX review_roots;
     DROP INDEX thread_history;
@@ -293,7 +294,11 @@ fn the_notice_that_crosses_the_limit_rolls_back_the_whole_publication() {
     );
     assert_eq!(checked(&db), before);
     assert_eq!(run(Request::Inbox), Ok(Reply::Deliveries(vec![])));
-    let Reply::Drafts(list) = run(Request::List).unwrap() else {
+    let Reply::Drafts {
+        items: list,
+        before: None,
+    } = run(Request::List { before: None }).unwrap()
+    else {
         panic!()
     };
     assert_eq!(list.len(), 2);
@@ -420,7 +425,11 @@ fn only_a_current_user_can_change_limits_and_lowering_them_never_erases_data() {
     };
     assert_eq!(full.profile.level, StorageLevel::Full);
     assert!(full.profile.used > warn.profile.used);
-    let Reply::Drafts(list) = run(Subject::User, on(&t, Request::List)).unwrap() else {
+    let Reply::Drafts {
+        items: list,
+        before: None,
+    } = run(Subject::User, on(&t, Request::List { before: None })).unwrap()
+    else {
         panic!()
     };
     assert_eq!(list.len(), 3);

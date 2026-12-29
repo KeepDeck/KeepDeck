@@ -93,7 +93,13 @@ impl Args {
 
     fn action(&mut self, tool: &str) -> Option<Action> {
         Some(match tool {
-            "drafts" => Action::List,
+            "drafts" => Action::List {
+                before: if self.0.contains_key("before") {
+                    Some(self.take("before")?)
+                } else {
+                    None
+                },
+            },
             "reviews" => Action::Reviews {
                 before: if self.0.contains_key("before") {
                     Some(self.take("before")?)
@@ -194,7 +200,9 @@ impl Args {
             },
             _ => Intent::Review {
                 file: self.take("file")?,
-                snapshot: if matches!(tool, "drafts" | "reviews") {
+                snapshot: if tool == "reviews"
+                    || (tool == "drafts" && !self.0.contains_key("before"))
+                {
                     None
                 } else {
                     Some(self.take("snapshot")?)
@@ -210,6 +218,18 @@ impl Args {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn continuing_a_private_draft_page_requires_the_snapshot() {
+        let routes = routes();
+        let decode = |args: Value| routes["keepdeck_git_drafts"]("pane", false, &args);
+        assert!(decode(json!({"file":"f"})).is_some());
+        assert!(decode(json!({"file":"f","before":8})).is_none());
+        assert!(
+            matches!(decode(json!({"file":"f","snapshot":"s","before":8})),
+            Some(Intent::Review {snapshot: Some(id), action: Action::List { before: Some(8) }, ..}) if id=="s")
+        );
+    }
 
     #[test]
     fn only_present_and_ready_require_the_published_assignment_epoch() {

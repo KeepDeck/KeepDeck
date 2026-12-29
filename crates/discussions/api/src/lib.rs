@@ -201,7 +201,9 @@ pub enum Request {
         version: Option<u32>,
     },
     /// Latest revisions of this author's unpublished drafts on this presentation.
-    List,
+    List {
+        before: Option<u32>,
+    },
     /// An unordered set of exact revisions from one presentation and round.
     Publish {
         review_uid: String,
@@ -348,7 +350,10 @@ pub enum Reply {
     Decision(Decision),
     Round(ReviewRound),
     Draft(Draft),
-    Drafts(Vec<Draft>),
+    Drafts {
+        items: Vec<Draft>,
+        before: Option<u32>,
+    },
     Publication(Publication),
     Published {
         number: u32,

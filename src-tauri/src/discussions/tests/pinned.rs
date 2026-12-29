@@ -242,7 +242,7 @@ async fn the_pinned_user_can_delegate_ready_and_present_only_to_the_live_checkou
                 scope: Some(Box::new(approved)),
             },
             work,
-            Request::List,
+            Request::List { before: None },
             deadline(),
         )
         .unwrap();

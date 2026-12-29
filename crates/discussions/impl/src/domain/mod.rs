@@ -179,7 +179,7 @@ pub(crate) enum Facts {
         git_source: Option<Comparison>,
     },
     Message(Option<Draft>),
-    List(Vec<Draft>),
+    List(Vec<Draft>, Option<u32>),
     Published(Vec<PublishedMessage>, Option<u32>),
     Selection {
         current: Option<u32>,
@@ -402,7 +402,8 @@ fn valid(operation: &Operation) -> bool {
             }
             Request::Edit { key, .. } => !key.is_empty(),
             Request::Read { version, .. } => version.is_none_or(|v| v > 0),
-            Request::List | Request::Inbox => true,
+            Request::List { before } => before.is_none_or(|value| value > 0),
+            Request::Inbox => true,
             Request::Deliveries { publication_id } => !publication_id.is_empty(),
             Request::Deliver {
                 publication_id,
@@ -672,7 +673,9 @@ fn decide(request: &Request, facts: Facts) -> Effect {
         }
         (Request::Read { .. }, Facts::Message(Some(draft))) => Answer(Ok(Reply::Draft(draft))),
         (_, Facts::Message(None)) => Answer(Err(Failure::Missing)),
-        (Request::List, Facts::List(drafts)) => Answer(Ok(Reply::Drafts(drafts))),
+        (Request::List { .. }, Facts::List(items, before)) => {
+            Answer(Ok(Reply::Drafts { items, before }))
+        }
         (Request::Edit { .. }, Facts::AlreadyPublished) => Answer(Err(Failure::Conflict)),
         (Request::Inbox | Request::Deliveries { .. }, Facts::Deliveries(rows)) => {
             Answer(Ok(Reply::Deliveries(rows)))

@@ -181,6 +181,79 @@ fn draft(reply: Result<Reply, Failure>) -> Draft {
 }
 
 #[test]
+fn private_pages_survive_migration_and_publication_but_not_revocation() {
+    let home = tempdir().unwrap();
+    let path = home.path().join("discussions.sqlite");
+    let owner = Owner::default();
+    let mut store = Store::open(&path, owner.clone()).unwrap();
+    let mut elsewhere = target();
+    elsewhere.presentation = Presentation::Git {
+        snapshot: "s2".into(),
+    };
+    let mut mine = Vec::new();
+    for i in 0..18 {
+        let request = create(None, &format!("note-{i}"), &format!("body {i}"));
+        mine.push(draft(owner.run(
+            &mut store,
+            agent(FIRST),
+            on(&target(), request.clone()),
+        )));
+        draft(owner.run(&mut store, agent(SECOND), on(&target(), request.clone())));
+        draft(owner.run(&mut store, agent(FIRST), on(&elsewhere, request)));
+    }
+    mine[0] = draft(owner.run(
+        &mut store,
+        agent(FIRST),
+        on(&target(), edit(&mine[0].message, 1, "again", "latest")),
+    ));
+    drop(store);
+    Connection::open(&path)
+        .unwrap()
+        .execute_batch(
+            "DROP INDEX private_positions; DROP INDEX author_position;
+         ALTER TABLE messages DROP COLUMN draft_position; PRAGMA user_version=10;",
+        )
+        .unwrap();
+    let mut store = Store::open(&path, owner.clone()).unwrap();
+    let list = |before| on(&target(), Request::List { before });
+    let Reply::Drafts {
+        items,
+        before: Some(cursor),
+    } = owner.run(&mut store, agent(FIRST), list(None)).unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(items, mine[2..].iter().rev().cloned().collect::<Vec<_>>());
+    owner
+        .run(
+            &mut store,
+            agent(FIRST),
+            on(&target(), notices::send(&mine[2], vec![])),
+        )
+        .unwrap();
+    drop(store);
+    Connection::open(&path)
+        .unwrap()
+        .execute_batch("VACUUM")
+        .unwrap();
+    let mut store = Store::open(&path, owner.clone()).unwrap();
+    let next = list(Some(cursor));
+    let grant = owner.issue(agent(FIRST), &next);
+    owner.0.lock().unwrap().generation += 1;
+    assert_eq!(
+        store.execute(&grant, &next, |_| panic!("leaked page")),
+        Err(Failure::Denied)
+    );
+    assert_eq!(
+        owner.run(&mut store, agent(FIRST), next),
+        Ok(Reply::Drafts {
+            items: vec![mine[1].clone(), mine[0].clone()],
+            before: None
+        })
+    );
+}
+
+#[test]
 fn old_revisions_and_retries_survive_a_new_workspace_instance() {
     let home = tempdir().unwrap();
     let path = home.path().join("discussions.sqlite");
@@ -212,7 +285,13 @@ fn old_revisions_and_retries_survive_a_new_workspace_instance() {
         run(edit(&a.message, 1, "stale", "lost")),
         Err(Failure::Conflict)
     );
-    assert_eq!(run(Request::List), Ok(Reply::Drafts(vec![b])));
+    assert_eq!(
+        run(Request::List { before: None }),
+        Ok(Reply::Drafts {
+            items: vec![b],
+            before: None
+        })
+    );
 }
 
 #[test]
@@ -252,7 +331,13 @@ fn a_new_assignment_at_the_same_address_cannot_read_edit_append_or_discover_by_r
     let mut store = Store::open(&path, owner.clone()).unwrap();
     for other in [agent(SECOND), Subject::User] {
         let mut run = |request| owner.run(&mut store, other.clone(), on(&target(), request));
-        assert_eq!(run(Request::List), Ok(Reply::Drafts(vec![])));
+        assert_eq!(
+            run(Request::List { before: None }),
+            Ok(Reply::Drafts {
+                items: vec![],
+                before: None
+            })
+        );
         assert_eq!(run(read(&a.message, Some(1))), Err(Failure::Missing));
         assert_eq!(run(edit(&a.message, 1, "e", "new")), Err(Failure::Missing));
         assert_eq!(
@@ -303,7 +388,13 @@ fn another_workspace_checkout_generation_or_presentation_cannot_reuse_a_review()
                 run(create(Some(&a.message.review_uid), "b", "x")),
                 Err(Failure::Missing)
             );
-            assert_eq!(run(Request::List), Ok(Reply::Drafts(vec![])));
+            assert_eq!(
+                run(Request::List { before: None }),
+                Ok(Reply::Drafts {
+                    items: vec![],
+                    before: None
+                })
+            );
         }
     }
 }
@@ -328,8 +419,11 @@ fn revocation_and_subject_changes_gate_the_transaction_and_the_reply_separately(
             );
             drop(store);
             let mut store = Store::open(&path, owner.clone()).unwrap();
-            let list = on(&target(), Request::List);
-            let Reply::Drafts(before) = owner.run(&mut store, agent(FIRST), list.clone()).unwrap()
+            let list = on(&target(), Request::List { before: None });
+            let Reply::Drafts {
+                items: before,
+                before: None,
+            } = owner.run(&mut store, agent(FIRST), list.clone()).unwrap()
             else {
                 panic!()
             };
@@ -341,7 +435,10 @@ fn revocation_and_subject_changes_gate_the_transaction_and_the_reply_separately(
             }
             assert_eq!(
                 owner.run(&mut store, agent(FIRST), list),
-                Ok(Reply::Drafts(vec![saved]))
+                Ok(Reply::Drafts {
+                    items: vec![saved],
+                    before: None
+                })
             );
         }
     }

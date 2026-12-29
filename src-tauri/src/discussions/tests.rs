@@ -279,8 +279,11 @@ fn the_profile_returns_but_the_same_pane_with_a_new_assignment_cannot_read_the_o
     let replaced = open(OTHER);
     assert_eq!(replaced.run(replaced.agent(read)), Err(Failure::Missing));
     assert_eq!(
-        replaced.run(replaced.agent(Request::List)),
-        Ok(Reply::Drafts(vec![]))
+        replaced.run(replaced.agent(Request::List { before: None })),
+        Ok(Reply::Drafts {
+            items: vec![],
+            before: None
+        })
     );
     assert_eq!(replaced.run(replaced.user(create())), Ok(user));
 }
@@ -334,8 +337,11 @@ fn expired_cancelled_regranted_or_disconnected_callers_cannot_use_queued_work() 
     host.sessions.send_modify(|rows| rows.value.rows.clear());
     assert_eq!(host.run(agent), Err(Failure::Denied));
     assert_eq!(
-        host.run(host.user(Request::List)),
-        Ok(Reply::Drafts(vec![]))
+        host.run(host.user(Request::List { before: None })),
+        Ok(Reply::Drafts {
+            items: vec![],
+            before: None
+        })
     );
     let user = host.user(create());
     host.lifecycle.send_modify(|at| at.value.page += 1);
@@ -357,12 +363,18 @@ fn forgetting_is_repeatable_and_blocks_late_writes_even_across_reopen() {
     drop(host);
     let host = Host::open(dir.path(), FIRST, Forget::default().gate());
     assert_eq!(
-        host.run(host.user(Request::List)),
-        Ok(Reply::Drafts(vec![]))
+        host.run(host.user(Request::List { before: None })),
+        Ok(Reply::Drafts {
+            items: vec![],
+            before: None
+        })
     );
     assert_eq!(
-        host.run(host.agent(Request::List)),
-        Ok(Reply::Drafts(vec![]))
+        host.run(host.agent(Request::List { before: None })),
+        Ok(Reply::Drafts {
+            items: vec![],
+            before: None
+        })
     );
     drop(host);
     fs::write(dir.path().join("discussions.sqlite"), b"broken").unwrap();
@@ -391,7 +403,11 @@ fn revocation_at_commit_rolls_back_and_at_delivery_suppresses_the_reply() {
             host.db.execute(fixture_grant(ticket), |_| panic!()),
             Err(Failure::Denied)
         );
-        let Reply::Drafts(saved) = host.run(host.user(Request::List)).unwrap() else {
+        let Reply::Drafts {
+            items: saved,
+            before: None,
+        } = host.run(host.user(Request::List { before: None })).unwrap()
+        else {
             panic!()
         };
         assert_eq!(saved.len(), usize::from(stop == 6));
