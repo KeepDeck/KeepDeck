@@ -8,16 +8,19 @@ export function ImageView({ image }: { image: ImagePreview }) {
   const box = useRef<HTMLDivElement>(null);
   const drag = useRef<Drag | null>(null);
   const [zoom, setZoom] = useState<number | null>(null);
-  const [fit, setFit] = useState(1);
+  const [capacity, setCapacity] = useState(Infinity);
   const [failed, fail] = useState(false);
   const { width, height } = image;
-  const scale = zoom ?? fit;
+  // Fit never upscales a small image. Panning starts only once the
+  // magnified pixels actually extend beyond a viewport edge.
+  const scale = zoom ?? Math.min(1, capacity);
+  const canPan = scale > capacity;
   useLayoutEffect(() => {
     const node = box.current;
     if (!node) return;
     function resize() {
       if (node && node.clientWidth && node.clientHeight) {
-        setFit(Math.min(1, node.clientWidth / width, node.clientHeight / height));
+        setCapacity(Math.min(node.clientWidth / width, node.clientHeight / height));
       }
     }
     const observer = new ResizeObserver(resize);
@@ -60,9 +63,9 @@ export function ImageView({ image }: { image: ImagePreview }) {
         onClick={() => magnify(Math.min(scale * 1.5, 8))}>+</button>
     </div>
     <div className="files__pixels" ref={box} tabIndex={0} role="region" aria-label="Pan image"
-      data-pan={scale > fit}
+      data-pan={canPan}
       onPointerDown={event => {
-        if (event.button !== 0 || !event.isPrimary || scale <= fit) return;
+        if (event.button !== 0 || !event.isPrimary || !canPan) return;
         const node = event.currentTarget;
         node.setPointerCapture(event.pointerId);
         drag.current = { x: node.scrollLeft + event.clientX, y: node.scrollTop + event.clientY, pointer: event.pointerId };
@@ -70,7 +73,7 @@ export function ImageView({ image }: { image: ImagePreview }) {
       onLostPointerCapture={() => { drag.current = null; }}
       onPointerMove={event => {
         const from = drag.current;
-        if (from && from.pointer === event.pointerId) {
+        if (canPan && from && from.pointer === event.pointerId) {
           event.currentTarget.scrollLeft = from.x - event.clientX;
           event.currentTarget.scrollTop = from.y - event.clientY;
         }

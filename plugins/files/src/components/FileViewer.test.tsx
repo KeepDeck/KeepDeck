@@ -138,6 +138,36 @@ describe("FileViewer", () => {
     expect(render).not.toHaveBeenCalled();
   });
 
+  it.each<[number, number, boolean]>([
+    [100, 100, false],
+    [600, 100, true],
+    [100, 500, true],
+    [400, 400, false],
+  ])("pans %d × %d at 150%% only when it overflows", async (width, height, pan) => {
+    const path = "/repo/picture.png";
+    const file = { ...fsFile(path, ""), text: null, isBinary: true };
+    const observe = ResizeObserver.prototype.observe;
+    const size = vi.spyOn(ResizeObserver.prototype, "observe");
+    try {
+      size.mockImplementation(function (this: ResizeObserver, node) {
+        if (node.classList.contains("files__pixels")) {
+          Object.defineProperties(node, { clientWidth: { value: 800 }, clientHeight: { value: 600 } });
+        }
+        observe.call(this, node);
+      });
+      await show(path, async () => ({
+        file, kind: "image", render: async () => ({ kind: "image" as const, width, height, src: "data:image/png;base64,AAAA" }),
+      }));
+      await press("Zoom in");
+      const box = present(host.querySelector(".files__pixels"), "image viewport");
+      expect(box.getAttribute("data-pan")).toBe(String(pan));
+      await press("Fit");
+      expect(box.getAttribute("data-pan")).toBe("false");
+    } finally {
+      size.mockRestore();
+    }
+  });
+
   it("drops the old image on same-path reopen and clears the active image on close", async () => {
     const path = "/repo/unknown";
     const file = { ...fsFile(path, ""), text: null, isBinary: true };
