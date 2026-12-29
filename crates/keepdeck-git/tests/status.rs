@@ -477,3 +477,79 @@ fn configured_stash_count_never_changes_the_porcelain_headers() {
     assert_eq!((entry.staged, entry.unstaged), ('.', 'M'));
     fs::remove_dir_all(&repo).unwrap();
 }
+
+#[cfg(unix)]
+#[test]
+fn ascii_status_only_discovers_layout_before_and_after_each_read() {
+    use std::env;
+    use std::os::unix::fs::PermissionsExt;
+
+    const CHILD: &str = "KEEPDECK_TEST_STATUS_TRACE";
+    if let Some(trace) = env::var_os(CHILD) {
+        let repo = init_repo();
+        let check = |dir: &Path, entries| {
+            fs::write(&trace, "").unwrap();
+            let result = status::status(dir).unwrap();
+            assert_eq!(result.entries.len(), entries);
+            let calls = fs::read_to_string(&trace).unwrap();
+            let count = |arg: &str| calls.lines().filter(|line| *line == arg).count();
+            assert_eq!(count("--show-toplevel"), 2, "{calls}");
+            assert_eq!(count("--show-prefix"), 0, "{calls}");
+            // Only a usage error permits an extra ls-files --stage on older Git.
+            let fallback = count("exit 129");
+            assert!(fallback <= 1, "{calls}");
+            assert_eq!(count("--stage"), fallback, "{calls}");
+            assert_eq!(count("ls-files"), 1 + fallback, "{calls}");
+            // Two layout probes, filter configuration, porcelain and file modes.
+            assert_eq!(count("call"), 5 + fallback, "{calls}");
+        };
+        check(&repo, 0);
+        let sub = repo.join("app");
+        fs::create_dir(&sub).unwrap();
+        fs::write(sub.join("file"), "new").unwrap();
+        check(&sub, 1);
+        fs::remove_dir_all(repo).unwrap();
+        return;
+    }
+
+    // Keep the wrapper and its PATH private to this test.
+    let tmp = tempfile::tempdir().unwrap();
+    let script = tmp.path().join("git");
+    fs::write(
+        &script,
+        r#"#!/bin/sh
+printf '%s\n' call "$@" >> "$KEEPDECK_TEST_STATUS_TRACE"
+"$REAL_GIT" "$@"
+code=$?
+echo "exit $code" >> "$KEEPDECK_TEST_STATUS_TRACE"
+exit "$code"
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    let path = keepdeck_env::augmented_path();
+    let trace = tmp.path().join("trace");
+    let result = Command::new(env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "ascii_status_only_discovers_layout_before_and_after_each_read",
+        ])
+        .env_clear()
+        .env("HOME", tmp.path())
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("REAL_GIT", keepdeck_env::find_program("git", path).unwrap())
+        .env(
+            "PATH",
+            env::join_paths(std::iter::once(tmp.path().to_owned()).chain(env::split_paths(path)))
+                .unwrap(),
+        )
+        .env("TMPDIR", tmp.path())
+        .env(CHILD, &trace)
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success() && trace.exists(),
+        "{}",
+        String::from_utf8_lossy(&result.stdout)
+    );
+}
