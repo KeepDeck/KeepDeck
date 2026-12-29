@@ -67,6 +67,36 @@ fn nearest_unique_owner_including_shared_team_directories() {
 }
 
 #[test]
+fn the_clicked_assignment_must_match_the_nearest_owner_before_reading() {
+    let mut live = roots(Path::new("/work"));
+    ws(&mut live).teams.insert(
+        TeamId("nested".into()),
+        attachment(Path::new("/work/site"), 2),
+    );
+    let service = Arc::new(Previews::new(|_| false, move || live.clone()));
+    let start = |target: &domain::PreviewTarget| {
+        service.begin_for("request".into(), "/work/site/a".into(), Some(target))
+    };
+    let mut target = domain::PreviewTarget {
+        workspace: "workspace".into(),
+        instance: "attempt".into(),
+        team: None,
+        assigned_at: 1,
+    };
+    assert!(matches!(start(&target), Err(Error::Denied)));
+    target.team = Some("nested".into());
+    assert!(start(&target).is_ok());
+    target.assigned_at = 0;
+    assert!(matches!(start(&target), Err(Error::Denied)));
+    target.assigned_at = 1;
+    target.instance = "other".into();
+    assert!(matches!(start(&target), Err(Error::Denied)));
+    target.instance = "attempt".into();
+    target.workspace = "other".into();
+    assert!(matches!(start(&target), Err(Error::Denied)));
+}
+
+#[test]
 fn owner_and_file_must_still_match_when_publishing() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("file");

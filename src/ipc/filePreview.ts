@@ -33,12 +33,19 @@ async function request<T>(command: string, args: Record<string, unknown>, signal
   }
 }
 
-export function projectPreviewOpen(path: string, signal?: AbortSignal): Promise<PreviewOpen> {
-  return request("project_preview_open", { path }, signal);
+export interface PreviewTarget {
+  workspace: string;
+  instance: string;
+  team: string | null;
+  assignedAt: number;
+}
+
+export function projectPreviewOpen(path: string, signal?: AbortSignal, target?: PreviewTarget): Promise<PreviewOpen> {
+  return request("project_preview_open", { path, target }, signal);
 }
 
 export function projectPreviewRender(
-  path: string, version: string, mode: PreviewMode, signal?: AbortSignal,
+  path: string, version: string, mode: PreviewMode, signal?: AbortSignal, target?: PreviewTarget,
 ): Promise<PreviewRender> {
-  return request("project_preview_render", { path, version, mode }, signal);
+  return request("project_preview_render", { path, version, mode, target }, signal);
 }

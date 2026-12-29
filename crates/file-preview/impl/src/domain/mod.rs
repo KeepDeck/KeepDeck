@@ -131,6 +131,25 @@ pub(crate) fn opened(path: String, bytes: Vec<u8>, size: u64, version: String) -
     }
 }
 
+/// The assignment seen at the gesture can only narrow the native grant.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PreviewTarget {
+    pub workspace: String,
+    pub instance: String,
+    pub team: Option<String>,
+    pub assigned_at: u64,
+}
+
+impl PreviewTarget {
+    fn matches(&self, binding: &Binding) -> bool {
+        self.workspace == binding.workspace
+            && self.instance == binding.instance
+            && self.team == binding.team
+            && self.assigned_at == binding.directory.assigned_at
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Binding {
     pub workspace: String,
@@ -184,7 +203,7 @@ pub(crate) enum State {
     Done,
 }
 pub(crate) enum Event<'a> {
-    Start(&'a LiveRoots, &'a str),
+    Start(&'a LiveRoots, &'a str, Option<&'a PreviewTarget>),
     Finish(&'a LiveRoots, &'a str, bool),
     Cancel,
 }
@@ -198,7 +217,8 @@ pub(crate) fn update(state: &State, event: Event<'_>) -> Next<State, Effect> {
     use PreviewFailure::*;
     let reject = |reason| to(State::Done).run(Effect::Reject(reason));
     match (state, event) {
-        (State::New, Event::Start(roots, path)) => match select(roots, path) {
+        (State::New, Event::Start(roots, path, target)) => match select(roots, path) {
+            Ok(binding) if target.is_some_and(|t| !t.matches(&binding)) => reject(Denied),
             Ok(binding) => to(State::Reading(binding)).run(Effect::Read),
             Err(error) => reject(error),
         },

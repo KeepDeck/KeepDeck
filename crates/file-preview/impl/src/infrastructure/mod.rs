@@ -50,10 +50,22 @@ impl Previews {
     }
 
     pub fn begin(self: &Arc<Self>, id: String, path: String) -> Result<Request> {
+        self.begin_for(id, path, None)
+    }
+
+    pub fn begin_for(
+        self: &Arc<Self>,
+        id: String,
+        path: String,
+        target: Option<&domain::PreviewTarget>,
+    ) -> Result<Request> {
         if id.is_empty() || id.len() > 128 || path.len() > 4096 || !normal(&path) {
             return Err(Error::Invalid);
         }
-        let state = advance(&State::New, Event::Start(&(self.roots)(), &path))?;
+        let state = advance(
+            &State::New,
+            Event::Start(&(self.roots)(), &path, target),
+        )?;
         let mut requests = self.requests.lock().map_err(|_| Error::Unavailable)?;
         if requests.len() >= 4 || requests.contains_key(&id) {
             return Err(Error::Busy);
