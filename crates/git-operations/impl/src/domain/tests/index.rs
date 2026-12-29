@@ -167,20 +167,27 @@ fn cancellation_before_publication_retires_only_the_matching_commit_grant() {
                 attempt: 1,
             }),
         },
-    ).state.unwrap();
-    let approved = update(&pending, Event::Observed {
-        ask: 2,
-        key: "1".into(),
-        roots: roots(1),
-        result: Ok(Observed::CommitApproved(Arc::new(wire::GitCommitPlan {
-            scope: "1".into(),
-            version: "v".into(),
-            token: "approved".into(),
-            tree: "a".repeat(40),
-            amend: None,
-            fingerprint: Some("key".into()),
-        }))),
-    }).state.unwrap();
+    )
+    .state
+    .unwrap();
+    let approved = update(
+        &pending,
+        Event::ReadFinished {
+            ask: 2,
+            key: "1".into(),
+            roots: roots(1),
+            result: Ok(Observed::CommitApproved(Arc::new(wire::GitCommitPlan {
+                scope: "1".into(),
+                version: "v".into(),
+                token: "approved".into(),
+                tree: "a".repeat(40),
+                amend: None,
+                fingerprint: Some("key".into()),
+            }))),
+        },
+    )
+    .state
+    .unwrap();
     let publish = || Event::PublishCommit {
         ask: 3,
         owner: "owner".into(),
@@ -197,11 +204,14 @@ fn cancellation_before_publication_retires_only_the_matching_commit_grant() {
         ("owner", "1", "other"),
         ("owner", "1", "approved"),
     ] {
-        let cancelled = update(&approved, Event::CancelCommit {
-            owner: owner.into(),
-            key: key.into(),
-            token: token.into(),
-        });
+        let cancelled = update(
+            &approved,
+            Event::CancelCommit {
+                owner: owner.into(),
+                key: key.into(),
+                token: token.into(),
+            },
+        );
         let result = update(cancelled.state.as_ref().unwrap_or(&approved), publish());
         if (owner, key, token) == ("owner", "1", "approved") {
             assert_eq!(cancelled.effects, [Effect::CancelCommit("approved".into())]);
