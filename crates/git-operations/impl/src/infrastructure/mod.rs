@@ -749,7 +749,7 @@ fn probe(
     // Still give a concurrent branch switch or replacement precedence.
     let oid = repo::head_commit(dir);
     let recovery = if dir == checkout.layout().root && oid.is_ok() {
-        index::recover(checkout, journal)
+        journal::recover(checkout, journal)
     } else {
         None
     };

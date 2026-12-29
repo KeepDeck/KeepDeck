@@ -1,11 +1,15 @@
 //! One journal per exclusively owned home. Workers share the same Journal.
 //! Serialize the short disk transitions, never the Git operations themselves.
 use crate::domain::{
-    journal::{update, Digest, Event, Ledger, Record},
-    wire::GitIndexAction,
+    journal::{update, Digest, Event, Ledger, Operation, Record},
+    wire::{GitIndexAction, GitIndexRecovery},
 };
 use keepdeck_fs::beneath::{open_beneath, open_dir, stat_beneath, stat_of, Kind, Stat};
-use keepdeck_git::{checkout::Checkout, index::Evidence};
+use keepdeck_git::{
+    checkout::Checkout,
+    commit::Prepared,
+    index::{self, Evidence},
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use std::collections::BTreeSet;
@@ -173,6 +177,47 @@ impl Journal {
         count: u32,
         lines: bool,
     ) -> io::Result<Pending<'_>> {
+        self.start(
+            checkout,
+            evidence,
+            id,
+            Operation::Index {
+                action,
+                count,
+                lines,
+            },
+        )
+    }
+
+    pub(super) fn begin_commit(
+        &self,
+        checkout: &Checkout,
+        id: String,
+        prepared: Prepared,
+    ) -> io::Result<Pending<'_>> {
+        // A ref-only publication has one expected index on both sides.
+        if prepared.before.index != prepared.after.index {
+            return Err(invalid());
+        }
+        self.start(
+            checkout,
+            prepared.before,
+            id,
+            Operation::Commit {
+                oid: prepared.oid,
+                tree: prepared.tree,
+                after: prepared.after.context,
+            },
+        )
+    }
+
+    fn start(
+        &self,
+        checkout: &Checkout,
+        evidence: Evidence,
+        id: String,
+        operation: Operation,
+    ) -> io::Result<Pending<'_>> {
         if !valid_id(&id) {
             return Err(invalid());
         }
@@ -194,9 +239,7 @@ impl Journal {
                 id: id.clone(),
                 at,
                 checkout: key,
-                action,
-                count,
-                lines,
+                operation,
                 context: evidence.context,
                 original: evidence.index,
             },
@@ -218,6 +261,23 @@ impl Journal {
         store.refresh(&self.path)?;
         Ok(store.records.latest(checkout).cloned())
     }
+}
+
+/// Observe only when opening a full checkout. A broken journal must not
+/// take away the user's read-only view, and discovery never replays a write.
+pub(super) fn recover(checkout: &Checkout, journal: &Journal) -> Option<GitIndexRecovery> {
+    let record = match journal.latest(checkout) {
+        Ok(record) => record?,
+        Err(_) => return Some(GitIndexRecovery::Unavailable),
+    };
+    let observed = if record.outcome().is_none() {
+        index::evidence(checkout)
+            .ok()
+            .map(|now| (now.context, now.index))
+    } else {
+        None
+    };
+    Some(record.recovery(observed))
 }
 
 pub(super) struct Pending<'a> {
@@ -253,7 +313,6 @@ mod tests {
     use super::*;
     use crate::domain::journal::Comparison;
     use crate::domain::wire::{GitIndexRecovery, GitIndexStatus};
-    use crate::infrastructure::index::recover;
     use crate::infrastructure::tests::git;
     use keepdeck_git::index::{self, Action};
     use std::os::unix::fs::{symlink, PermissionsExt};
@@ -280,6 +339,146 @@ mod tests {
             3,
             true,
         )
+    }
+
+    #[test]
+    fn a_full_journal_of_sha256_commits_fits_the_existing_byte_limit() {
+        let mut records = Ledger::default();
+        for n in 1..=128 {
+            let id = Uuid::from_u128(n).to_string();
+            let event = Event::Begin {
+                id: id.clone(),
+                at: 8_640_000_000_000_000,
+                checkout: [255; 32],
+                operation: Operation::Commit {
+                    oid: "c".repeat(64),
+                    tree: "a".repeat(64),
+                    after: [254; 32],
+                },
+                context: [255; 32],
+                original: Some([255; 32]),
+            };
+            records = update(&records, event).state.unwrap();
+            records = update(&records, Event::Finished(&id, false)).state.unwrap();
+        }
+        let disk = Disk {
+            version: VERSION,
+            checksum: checksum(&records).unwrap(),
+            records,
+        };
+        assert!(serde_json::to_vec(&disk).unwrap().len() as u64 <= MAX_BYTES);
+    }
+
+    #[test]
+    fn version_one_index_records_keep_their_original_checksum() {
+        let (_home, checkout, path) = fixture();
+        let key = serde_json::to_string(&identity(&checkout).unwrap()).unwrap();
+        let context = serde_json::to_string(&[3u8; 32]).unwrap();
+        // Encode the previous field order independently of the current Record.
+        let records = format!(
+            r#"[{{"id":"ed0ce223-62ec-4eb6-831b-d65e52a5ed64","at":1,"action":"stage","count":2,"lines":false,"checkout":{key},"context":{context},"original":null,"phase":{{"Finished":true}}}}]"#
+        );
+        let digest: Digest = Sha256::digest(records.as_bytes()).into();
+        let checksum = serde_json::to_string(&digest).unwrap();
+        fs::create_dir(path.parent().unwrap()).unwrap();
+        fs::write(
+            &path,
+            format!(r#"{{"version":1,"records":{records},"checksum":{checksum}}}"#),
+        )
+        .unwrap();
+        assert!(matches!(
+            recover(&checkout, &Journal::new(path)),
+            Some(GitIndexRecovery::Receipt {
+                action: GitIndexAction::Stage,
+                count: 2,
+                status: GitIndexStatus::Applied,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn interrupted_commit_observes_head_and_index_independently_on_restart() {
+        use crate::domain::wire::GitCommitIndexStatus::{Changed, Same};
+        use keepdeck_git::{commit, snapshot};
+
+        for publish in [false, true] {
+            let (_home, checkout, path) = fixture();
+            let root = checkout.selected();
+            git(root, &["config", "user.name", "Local"], b"");
+            git(
+                root,
+                &["config", "user.email", "local@example.invalid"],
+                b"",
+            );
+            fs::write(root.join("private-filename"), "secret material").unwrap();
+            git(root, &["add", "private-filename"], b"");
+            let version = snapshot::read_for_index(&checkout).unwrap().version;
+            let candidate = commit::prepare(&checkout, &version, "private message").unwrap();
+            let id = Uuid::new_v4().to_string();
+            let mut oid = String::new();
+            let mut tree = String::new();
+            {
+                let journal = Journal::new(path.clone());
+                let mut pending = None;
+                let result = candidate.apply(&checkout, |facts| {
+                    oid = facts.oid.clone();
+                    tree = facts.tree.clone();
+                    pending = Some(journal.begin_commit(&checkout, id.clone(), facts)?);
+                    assert!(journal.latest(&checkout)?.is_none());
+                    if publish {
+                        Ok(())
+                    } else {
+                        Err(io::Error::other("stop before publication"))
+                    }
+                });
+                if publish {
+                    assert_eq!(result, Ok(oid.clone()));
+                } else {
+                    assert_eq!(result, Err(commit::Error::Recording));
+                }
+                // Simulate process loss before the worker records its result.
+            }
+            let saved = fs::read_to_string(&path).unwrap();
+            assert!(saved.contains(&tree));
+            for private in [
+                "private-repo",
+                "private-filename",
+                "secret material",
+                "private message",
+            ] {
+                assert!(!saved.contains(private));
+            }
+            let check = |expected_head, expected_index| {
+                let reopened = Checkout::open(root).unwrap();
+                let result = recover(&reopened, &Journal::new(path.clone()));
+                assert!(
+                    matches!(result, Some(GitIndexRecovery::Commit {
+                    id: seen, oid: target, status, index, ..
+                }) if seen == id && target == oid && status == expected_head && index == expected_index),
+                    "{expected_head:?}, {expected_index:?}"
+                );
+                assert_eq!(fs::read_to_string(&path).unwrap(), saved);
+            };
+            let expected = if publish {
+                GitIndexStatus::After
+            } else {
+                GitIndexStatus::Before
+            };
+            check(expected, Same);
+            fs::write(root.join("other"), "second").unwrap();
+            git(root, &["add", "other"], b"");
+            check(expected, Changed);
+            if publish {
+                git(root, &["branch", "other-branch"], b"");
+            }
+            git(
+                root,
+                &["symbolic-ref", "HEAD", "refs/heads/other-branch"],
+                b"",
+            );
+            check(GitIndexStatus::Diverged, Changed);
+        }
     }
 
     #[test]
@@ -469,8 +668,15 @@ mod tests {
         );
         let receipt = journal.latest(&checkout).unwrap().unwrap();
         assert_eq!(receipt.outcome(), Some(true));
-        assert_eq!(receipt.action, GitIndexAction::Unstage);
-        assert!(receipt.lines && receipt.count == 3 && receipt.at > 0);
+        assert!(matches!(
+            receipt.operation,
+            Operation::Index {
+                action: GitIndexAction::Unstage,
+                count: 3,
+                lines: true,
+            }
+        ));
+        assert!(receipt.at > 0);
         fs::rename(root, home.path().join("old")).unwrap();
         fs::create_dir(root).unwrap();
         git(root, &["init", "-q", "-b", "main"], b"");

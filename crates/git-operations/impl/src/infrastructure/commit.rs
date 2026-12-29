@@ -1,7 +1,8 @@
-use super::{guarded, GitOperations, Handler, Reply, Response, Write};
+use super::{guarded, journal::Journal, GitOperations, Handler, Reply, Response, Write};
 use crate::domain::wire::{GitCommitResult, GitFailure, GitLocalCommitRequest, GitTarget};
 use crate::domain::{Event, Observed};
 use keepdeck_fsm_runtime::{supervised, Events};
+use keepdeck_git::checkout::Checkout;
 use keepdeck_git::commit::{self, Error};
 
 type ResultOfCommit = Result<GitCommitResult, GitFailure>;
@@ -49,7 +50,32 @@ fn result_of_publication(result: Result<String, Error>) -> ResultOfCommit {
         Err(Error::Changed) => Err(GitFailure::Stale),
         Err(Error::Busy) => Err(GitFailure::Busy),
         Err(Error::Unavailable) => Err(GitFailure::Unavailable),
+        Err(Error::Recording) => Err(GitFailure::IndexJournal),
     }
+}
+
+fn publish(
+    checkout: &Checkout,
+    request: GitLocalCommitRequest,
+    journal: &Journal,
+) -> ResultOfCommit {
+    let mut pending = None;
+    let result =
+        commit::prepare(checkout, &request.version, &request.message).and_then(|candidate| {
+            candidate.apply(checkout, |prepared| {
+                pending = Some(journal.begin_commit(checkout, request.id, prepared)?);
+                Ok(())
+            })
+        });
+    if let Some(record) = pending {
+        if result == Err(Error::Uncertain) {
+            return Ok(GitCommitResult::Unknown);
+        }
+        if record.finish(result.is_ok()).is_err() && result.is_ok() {
+            return Ok(GitCommitResult::Unknown);
+        }
+    }
+    result_of_publication(result)
 }
 
 impl Handler {
@@ -64,6 +90,7 @@ impl Handler {
     ) {
         let pin = self.checkout_pin(&key);
         let with_write = self.with_write.clone();
+        let journal = self.journal.clone();
         events.spawn(async move {
             let result = supervised(move || {
                 let Some(checkout) = pin.as_ref().and_then(|pin| pin.checkout.get()) else {
@@ -74,11 +101,7 @@ impl Handler {
                     &target,
                     generation,
                     Write::Commit(checkout.layout()),
-                    || {
-                        let result = commit::prepare(checkout, &request.version, &request.message)
-                            .and_then(|candidate| candidate.apply(checkout));
-                        result_of_publication(result)
-                    },
+                    || publish(checkout, request, &journal),
                 ))
             })
             .await

@@ -67,6 +67,7 @@ fn commit(attempt: u64) -> Event {
         owner: "owner".into(),
         roots: roots(1),
         request: wire::GitLocalCommitRequest {
+            id: "c243605d-d325-4f34-955d-a1274cef7348".into(),
             version: "v".into(),
             attempt,
             message: "private draft".into(),

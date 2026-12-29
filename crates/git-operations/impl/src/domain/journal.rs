@@ -1,6 +1,6 @@
-//! Durable facts about one-use index plans. Observation after a restart
-//! cannot establish who wrote an index and never starts another write.
-use super::wire::GitIndexAction;
+//! Durable facts about index and ref publication. Observation after a
+//! restart cannot identify the writer and never starts another write.
+use super::wire::{GitCommitIndexStatus, GitIndexAction, GitIndexRecovery, GitIndexStatus};
 use keepdeck_fsm::{stay, to, Next};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -14,17 +14,47 @@ const LAST_DATE: u64 = 8_640_000_000_000_000;
 pub(crate) struct Ledger(Vec<Record>);
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
 pub(crate) struct Record {
     pub(crate) id: String,
     pub(crate) at: u64,
-    pub(crate) action: GitIndexAction,
-    pub(crate) count: u32,
-    pub(crate) lines: bool,
+    // Keep the original field names and order for version 1 checksums.
+    #[serde(flatten)]
+    pub(crate) operation: Operation,
     checkout: Digest,
     context: Digest,
     original: Option<Digest>,
     phase: Phase,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub(crate) enum Operation {
+    Index {
+        action: GitIndexAction,
+        count: u32,
+        lines: bool,
+    },
+    Commit {
+        oid: String,
+        tree: String,
+        after: Digest,
+    },
+}
+
+impl Operation {
+    fn valid(&self) -> bool {
+        match self {
+            Self::Index { count, .. } => *count > 0,
+            Self::Commit { oid, tree, .. } => {
+                matches!(oid.len(), 40 | 64)
+                    && oid.len() == tree.len()
+                    && oid
+                        .bytes()
+                        .chain(tree.bytes())
+                        .all(|b| b.is_ascii_hexdigit())
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -50,6 +80,15 @@ impl Record {
     }
 
     pub(crate) fn compare(&self, context: Digest, index: Option<Digest>) -> Comparison {
+        if let Operation::Commit { after, .. } = &self.operation {
+            return if self.context == context {
+                Comparison::Before
+            } else if *after == context {
+                Comparison::After
+            } else {
+                Comparison::Diverged
+            };
+        }
         if self.context != context {
             return Comparison::Diverged;
         }
@@ -61,16 +100,54 @@ impl Record {
             _ => Comparison::Diverged,
         }
     }
+
+    pub(crate) fn recovery(self, observed: Option<(Digest, Option<Digest>)>) -> GitIndexRecovery {
+        use GitIndexStatus::*;
+        let status = match (self.outcome(), observed) {
+            (Some(true), _) => Applied,
+            (Some(false), _) => Failed,
+            (None, None) => Unknown,
+            (None, Some((context, index))) => match self.compare(context, index) {
+                Comparison::Before => Before,
+                Comparison::After => After,
+                Comparison::Diverged => Diverged,
+            },
+        };
+        match self.operation {
+            Operation::Index {
+                action,
+                count,
+                lines,
+            } => GitIndexRecovery::Receipt {
+                id: self.id,
+                at: self.at,
+                action,
+                count,
+                lines,
+                status,
+            },
+            Operation::Commit { oid, .. } => GitIndexRecovery::Commit {
+                id: self.id,
+                at: self.at,
+                oid,
+                status,
+                index: match observed {
+                    None => GitCommitIndexStatus::Unknown,
+                    Some((_, index)) if index == self.original => GitCommitIndexStatus::Same,
+                    Some(_) => GitCommitIndexStatus::Changed,
+                },
+            },
+        }
+    }
 }
 
 impl Ledger {
     pub(crate) fn valid(&self, valid_id: impl Fn(&str) -> bool) -> bool {
         let mut ids = BTreeSet::new();
         self.0.len() <= LIMIT
-            && self
-                .0
-                .iter()
-                .all(|r| valid_id(&r.id) && ids.insert(&r.id) && r.count > 0 && r.at <= LAST_DATE)
+            && self.0.iter().all(|r| {
+                valid_id(&r.id) && ids.insert(&r.id) && r.operation.valid() && r.at <= LAST_DATE
+            })
     }
 
     // Insertion order survives equal timestamps and wall-clock adjustments.
@@ -89,9 +166,7 @@ pub(crate) enum Event<'a> {
         id: String,
         at: u64,
         checkout: Digest,
-        action: GitIndexAction,
-        count: u32,
-        lines: bool,
+        operation: Operation,
         context: Digest,
         original: Option<Digest>,
     },
@@ -109,13 +184,11 @@ pub(crate) fn update(ledger: &Ledger, event: Event<'_>) -> Next<Ledger, ()> {
             id,
             at,
             checkout,
-            action,
-            count,
-            lines,
+            operation,
             context,
             original,
         } => {
-            if count == 0 || at > LAST_DATE || records.iter().any(|r| r.id == id) {
+            if !operation.valid() || at > LAST_DATE || records.iter().any(|r| r.id == id) {
                 return stay();
             }
             if records.len() >= LIMIT {
@@ -128,9 +201,7 @@ pub(crate) fn update(ledger: &Ledger, event: Event<'_>) -> Next<Ledger, ()> {
                 id,
                 at,
                 checkout,
-                action,
-                count,
-                lines,
+                operation,
                 context,
                 original,
                 phase: Phase::Started,
@@ -140,7 +211,8 @@ pub(crate) fn update(ledger: &Ledger, event: Event<'_>) -> Next<Ledger, ()> {
             let Some(r) = records.iter_mut().find(|r| r.id == id) else {
                 return stay();
             };
-            if !matches!(r.phase, Phase::Started) {
+            if !matches!(r.phase, Phase::Started) || !matches!(r.operation, Operation::Index { .. })
+            {
                 return stay();
             }
             r.phase = Phase::Prepared(digest);
@@ -149,15 +221,21 @@ pub(crate) fn update(ledger: &Ledger, event: Event<'_>) -> Next<Ledger, ()> {
             let Some(r) = records.iter_mut().find(|r| r.id == id) else {
                 return stay();
             };
-            if r.outcome().is_some() || (applied && !matches!(r.phase, Phase::Prepared(_))) {
+            let index = matches!(r.operation, Operation::Index { .. });
+            if r.outcome().is_some() || (applied && index && !matches!(r.phase, Phase::Prepared(_)))
+            {
                 return stay();
             }
             r.phase = Phase::Finished(applied);
             if applied {
-                // A later explicit publication supersedes interrupted plans
-                // only in this checkout. A failed attempt supersedes none.
+                // An index write cannot settle an interrupted ref update
+                // or vice versa, even in the same checkout.
                 let checkout = r.checkout;
-                records.retain(|r| r.checkout != checkout || r.outcome().is_some());
+                records.retain(|r| {
+                    r.checkout != checkout
+                        || r.outcome().is_some()
+                        || matches!(r.operation, Operation::Index { .. }) != index
+                });
             }
         }
     }
@@ -173,9 +251,11 @@ mod tests {
             id: id.to_string(),
             at: 1,
             checkout: [checkout; 32],
-            action: GitIndexAction::Stage,
-            count: 1,
-            lines: false,
+            operation: Operation::Index {
+                action: GitIndexAction::Stage,
+                count: 1,
+                lines: false,
+            },
             context: [3; 32],
             original: None,
         }
@@ -216,6 +296,34 @@ mod tests {
         assert_eq!(ledger.latest([2; 32]).unwrap().id, "3");
         assert!(update(&ledger, Event::Finished("4", false)).state.is_none());
         assert!(!ledger.0.iter().any(|r| r.id == "1"));
+    }
+
+    #[test]
+    fn a_completed_index_edit_keeps_an_unconfirmed_commit_visible() {
+        let mut event = begin(1, 1);
+        if let Event::Begin { operation, .. } = &mut event {
+            *operation = Operation::Commit {
+                oid: "a".repeat(40),
+                tree: "b".repeat(40),
+                after: [9; 32],
+            };
+        }
+        let ledger = step(&Ledger::default(), event);
+        assert!(update(&ledger, Event::Prepared("1", [4; 32]))
+            .state
+            .is_none());
+        let ledger = step(&step(&ledger, begin(2, 1)), Event::Prepared("2", [5; 32]));
+        let ledger = step(&ledger, Event::Finished("2", true));
+        let commit = ledger.latest([1; 32]).unwrap();
+        assert_eq!(commit.id, "1");
+        assert!(matches!(
+            commit.clone().recovery(None),
+            GitIndexRecovery::Commit {
+                status: GitIndexStatus::Unknown,
+                index: GitCommitIndexStatus::Unknown,
+                ..
+            }
+        ));
     }
 
     #[test]

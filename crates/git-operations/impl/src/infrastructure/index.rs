@@ -57,37 +57,6 @@ impl Prepared {
     }
 }
 
-/// Observe once at discovery, never for a background status refresh.
-/// An unreadable journal must not take away the user's read-only view.
-pub(super) fn recover(checkout: &Checkout, journal: &Journal) -> Option<GitIndexRecovery> {
-    use crate::domain::journal::Comparison;
-    use GitIndexStatus::*;
-    let record = match journal.latest(checkout) {
-        Ok(record) => record?,
-        Err(_) => return Some(GitIndexRecovery::Unavailable),
-    };
-    let status = match record.outcome() {
-        Some(true) => Applied,
-        Some(false) => Failed,
-        None => match index::evidence(checkout) {
-            Ok(now) => match record.compare(now.context, now.index) {
-                Comparison::Before => Before,
-                Comparison::After => After,
-                Comparison::Diverged => Diverged,
-            },
-            Err(_) => Unknown,
-        },
-    };
-    Some(GitIndexRecovery::Receipt {
-        id: record.id,
-        at: record.at,
-        action: record.action,
-        count: record.count,
-        lines: record.lines,
-        status,
-    })
-}
-
 impl GitOperations {
     pub async fn prepare_index(
         &self,

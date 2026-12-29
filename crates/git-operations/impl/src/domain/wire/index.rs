@@ -107,11 +107,28 @@ pub enum GitIndexStatus {
     Unknown,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "gitOperations/")]
+pub enum GitCommitIndexStatus {
+    Same,
+    Changed,
+    Unknown,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 #[ts(export, export_to = "gitOperations/")]
 pub enum GitIndexRecovery {
     Unavailable,
+    Commit {
+        id: String,
+        #[ts(type = "number")]
+        at: u64,
+        oid: String,
+        status: GitIndexStatus,
+        index: GitCommitIndexStatus,
+    },
     Receipt {
         id: String,
         #[ts(type = "number")]

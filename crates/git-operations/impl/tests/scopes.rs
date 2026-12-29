@@ -184,11 +184,13 @@ async fn local_commit_rechecks_the_branch_and_index_and_keeps_unstaged_edits() {
         .unwrap()
         .scope;
     let snapshot = || service.snapshot(owner.clone(), key.clone());
+    let id = uuid::Uuid::new_v4().to_string();
     let commit = |version, attempt| {
         service.commit(
             owner.clone(),
             key.clone(),
             GitLocalCommitRequest {
+                id: id.clone(),
                 version,
                 attempt,
                 message: "Only staged changes".into(),
@@ -227,6 +229,13 @@ async fn local_commit_rechecks_the_branch_and_index_and_keeps_unstaged_edits() {
     assert_eq!(std::fs::read(file).unwrap(), b"remaining");
     git(dir, &["diff", "--quiet", "--cached"]);
     git(dir, &["merge-base", "--is-ancestor", "other", "HEAD"]);
+    // A fresh snapshot and attempt cannot publish again under a recorded ID.
+    git(dir, &["add", "tracked"]);
+    let retry = snapshot().await.unwrap();
+    assert_eq!(
+        commit(retry.version, 5).await,
+        Err(GitFailure::IndexJournal)
+    );
     assert_eq!(
         command(dir)
             .args(["rev-list", "--count", "HEAD"])
@@ -1212,7 +1221,7 @@ async fn index_actions_use_the_selected_axis_and_preserve_unselected_changes() {
 }
 
 #[tokio::test]
-async fn damaged_journal_allows_reading_but_blocks_index_publication() {
+async fn damaged_journal_allows_reading_but_blocks_index_and_ref_publication() {
     use keepdeck_git_operations::domain::wire::{
         GitIndexAction, GitIndexDecision, GitIndexRecovery, GitIndexRequest,
     };
@@ -1240,6 +1249,29 @@ async fn damaged_journal_allows_reading_but_blocks_index_publication() {
         .snapshot(owner.clone(), scope.scope.clone())
         .await
         .unwrap();
+    git(dir, &["config", "user.name", "Local"]);
+    git(dir, &["config", "user.email", "local@example.invalid"]);
+    assert_eq!(
+        service
+            .commit(
+                owner.clone(),
+                scope.scope.clone(),
+                GitLocalCommitRequest {
+                    id: uuid::Uuid::new_v4().to_string(),
+                    version: snapshot.version.clone(),
+                    attempt: 1,
+                    message: "Must not publish".into(),
+                }
+            )
+            .await,
+        Err(GitFailure::IndexJournal)
+    );
+    assert!(!command(dir)
+        .args(["rev-parse", "--verify", "HEAD"])
+        .output()
+        .unwrap()
+        .status
+        .success());
     let plan = service
         .prepare_index(
             owner.clone(),

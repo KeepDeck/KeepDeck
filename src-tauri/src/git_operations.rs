@@ -453,9 +453,10 @@ mod tests {
                         .success());
                 }
                 let staged = call("git_operations_snapshot", check.clone()).unwrap();
+                let id = "39241060-f596-48d3-832b-778853130dd8";
                 let commit = json!({
                     "owner":owner, "scope":opened["scope"],
-                    "request":{"version":staged["version"], "attempt":1, "message":"First commit"}
+                    "request":{"id":id, "version":staged["version"], "attempt":1, "message":"First commit"}
                 });
                 let written = call("git_operations_commit", commit.clone()).unwrap();
                 assert_eq!(written["kind"], "committed");
@@ -549,11 +550,23 @@ mod tests {
                     Err(json!("revoked"))
                 );
                 let owner = call("git_operations_bind", json!({})).unwrap();
+                let reopened = call(
+                    "git_operations_discover",
+                    json!({"owner":owner, "target":target, "selection":1}),
+                )
+                .unwrap();
+                let receipt = &reopened["recovery"];
+                assert_eq!(receipt["kind"], "commit");
+                assert_eq!(receipt["status"], "applied");
+                assert_eq!(receipt["index"], "unknown");
+                assert_eq!(receipt["id"], id);
+                assert_eq!(receipt["oid"], written["oid"]);
+                assert!(receipt["at"].is_number());
                 super::page_gone(app, window.label());
                 assert_eq!(
                     call(
                         "git_operations_discover",
-                        json!({"owner":owner, "target":target, "selection":1})
+                        json!({"owner":owner, "target":target, "selection":2})
                     ),
                     Err(json!("revoked"))
                 );

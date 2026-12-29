@@ -56,6 +56,7 @@ pub struct GitCommitRequirements {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[ts(export, export_to = "gitOperations/")]
 pub struct GitLocalCommitRequest {
+    pub id: String,
     pub version: String,
     #[ts(type = "number")]
     pub attempt: u64,
