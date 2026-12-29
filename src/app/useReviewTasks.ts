@@ -21,7 +21,9 @@ export function useReviewTasks(
 ) {
   const board = useHeldBoard(tasks.feed, workspace.id);
   const [added, setAdded] = useState<string[]>([]);
+  const [unavailable, setUnavailable] = useState<string[]>([]);
   const [key, setKey] = useState("");
+  const [retry, setRetry] = useState<{ uid: string; life: number } | null>(null);
   const [title, setTitle] = useState("");
   const [issue, setIssue] = useState<"create" | "link" | "uncertain" | null>(null);
   const { sending, send } = useOneSend();
@@ -34,34 +36,44 @@ export function useReviewTasks(
 
   const current = () => here.current && review.current();
   const uids = [...new Set([...linked, ...added])];
-  const candidate = board && taskByKey(board, key.trim())?.head;
+  const life = tasks.feed.view(workspace.id)?.life;
+  const found = board && taskByKey(board, key.trim())?.head;
+  const candidate = retry && (retry.uid !== found?.uid || retry.life !== life) ? null : found;
   const canLink = candidate && !uids.includes(candidate.uid);
-  const view = tasks.feed.view(workspace.id);
-  const life = view?.life;
 
   async function link(task: string, uid: string) {
     if (!review.current() || life === undefined) return;
-    if (!await review.link(thread, { task, uid, life })) {
-      if (!current()) return;
+    const result = await review.link(thread, { task, uid, life });
+    if (!current()) return;
+    if (!result) {
       const page = await review.thread(thread, 0);
       if (!current()) return;
       if (!page) return deny(true);
       // A lost receipt may hide a committed link. Only this UID confirms it.
-      if (!page.tasks.includes(uid)) return setIssue("link");
+      if (!page.tasks.includes(uid)) {
+        setRetry({ uid, life });
+        return setIssue("link");
+      }
     }
+    if (result === "unavailable") setUnavailable(previous => [...previous, uid]);
     setAdded(previous => [...previous, uid]);
     setIssue(null);
+    setRetry(null);
     setKey("");
   }
 
   return {
     available: !!board,
-    linked: uids.map(uid => board?.tasks[uid]?.head),
+    linked: uids.map(uid => unavailable.includes(uid) ? undefined : board?.tasks[uid]?.head),
     open(uid: string) {
       const now = heldBoard(tasks.feed.view(workspace.id))?.tasks[uid]?.head;
-      if (current() && now?.uid === uid) onOpenTask({ workspaceId: workspace.id, taskId: now.id, expanded: true });
+      if (current() && !unavailable.includes(uid) && now?.uid === uid) onOpenTask({ workspaceId: workspace.id, taskId: now.id, expanded: true });
     },
-    sending, issue, title, setTitle, key, setKey,
+    sending, issue, title, setTitle, key,
+    setKey(value: string) {
+      setRetry(null);
+      setKey(value);
+    },
     candidate, canLink,
     attach: () => send(async () => {
       if (canLink && candidate) await link(candidate.id, candidate.uid);
@@ -84,6 +96,7 @@ export function useReviewTasks(
       if (!made) return setIssue("uncertain");
       // A failure here can be retried by key without creating another task.
       setTitle("");
+      setRetry({ uid, life });
       setKey(made.task.id);
       if (answer.unsaved) {
         setIssue("uncertain");

@@ -52,6 +52,6 @@ export const reviewNotices = {
   thread: ({ owner, key }: ReviewScope, { review, publication }: ReviewLink, thread: string, after: number) =>
     invoke<NoticeThread>("review_notices", { owner, key, action: { kind: "thread", review, publication, thread, after } }),
   link: ({ owner, key }: ReviewScope, { review, publication }: ReviewLink, thread: string, { task, uid, life }: ReviewTask) =>
-    invoke<void>("review_notices", { owner, key, action: { kind: "linkTask", review, publication, thread, task, uid, life } }),
+    invoke<void | { available: false }>("review_notices", { owner, key, action: { kind: "linkTask", review, publication, thread, task, uid, life } }),
   changed: (refresh: () => void) => listen("review-published", refresh),
 };

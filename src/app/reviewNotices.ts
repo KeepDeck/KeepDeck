@@ -22,7 +22,7 @@ export interface ReviewDestination {
   choices: ReviewChoice[];
   current(): boolean;
   subscribe(listener: () => void): () => void;
-  link(id: string, task: ReviewTask): Promise<boolean>;
+  link(id: string, task: ReviewTask): Promise<boolean | "unavailable">;
   thread(id: string, after: number): Promise<NoticeThread | null>;
 }
 
@@ -107,7 +107,10 @@ export function createReviewNotices(notify: NotificationCenter["notify"], port =
         },
         async link(id, task) {
           if (!live(scope)) return false;
-          return port.link(scope, source, id, task).then(() => live(scope), () => false);
+          return port.link(scope, source, id, task).then(
+            (receipt): boolean | "unavailable" => live(scope) && (receipt && !receipt.available ? "unavailable" : true),
+            () => false,
+          );
         },
         async thread(id, after) {
           if (!live(scope)) return null;

@@ -38,6 +38,15 @@ it("confirms a lost receipt only when the thread contains the selected UID", asy
     await act(async () => read().attach());
     expect(read().issue).toBe("link");
     expect(read().linked).toEqual([]);
+    const { snapshot } = heldAt(1, 3);
+    const replacement = { ...snapshot.tasks[0], head: { ...task, uid: "other" } };
+    act(() => publish({
+      kind: "board", ws: workspace.id, life: 1, version: 4,
+      stage: { kind: "ready", board: { ...snapshot, tasks: [replacement] } },
+    }));
+    await act(async () => read().attach());
+    expect(link).toHaveBeenCalledTimes(1);
+    act(() => publish({ kind: "board", ws: workspace.id, life: 1, version: 5, stage: { kind: "ready", board: snapshot } }));
     links.push(task.uid);
     await act(async () => read().attach());
     expect(read().issue).toBeNull();

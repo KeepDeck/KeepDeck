@@ -103,6 +103,9 @@ fn post(message: PublishedMessage) -> Post {
 pub(crate) enum Answer {
     Inbox(Vec<Item>),
     Receipt,
+    TaskAvailability {
+        available: bool,
+    },
     Open(Vec<Comment>),
     Choices(Vec<Choice>),
     Thread {
@@ -300,6 +303,44 @@ fn collect(
     result
 }
 
+struct LinkedTask {
+    workspace: String,
+    key: String,
+    uid: String,
+    life: u64,
+}
+
+impl LinkedTask {
+    async fn current(&self, tasks: &TasksState) -> bool {
+        let Ok(row) = tasks
+            .page_read(&self.workspace, &self.key, PageRead::Details)
+            .await
+        else {
+            return false;
+        };
+        matches!(row.answer, PageAnswer::Details { task }
+            if row.life == self.life && task.id == self.key && task.uid == self.uid)
+    }
+}
+
+// Tasks releases its watch before Discussions touches the checkout or store.
+// A removal during the commit leaves a historical UID, never a new task
+// selected by a recycled number. Report it even if the page feed lags.
+async fn checked_link<F: std::future::Future<Output = bool>>(
+    current: impl Fn() -> F,
+    commit: impl std::future::Future<Output = Result<Answer, ()>>,
+) -> Result<Answer, ()> {
+    if !current().await {
+        return Err(());
+    }
+    let receipt = commit.await?;
+    if current().await {
+        Ok(receipt)
+    } else {
+        Ok(Answer::TaskAvailability { available: false })
+    }
+}
+
 #[tauri::command]
 pub(crate) async fn review_notices<R: tauri::Runtime>(
     webview: tauri::Webview<R>,
@@ -320,30 +361,27 @@ pub(crate) async fn review_notices<R: tauri::Runtime>(
         .review_access(owner.clone(), key.clone())
         .await
         .map_err(|_| ())?;
-    // Resolve the visible key on this exact board. Never follow a recycled
-    // key or let the caller supply a different workspace. No watch is held
-    // during the board read. collect pins the checkout again at each gate.
-    if let Action::LinkTask {
-        task, uid, life, ..
-    } = &action
-    {
-        let row = tasks
-            .page_read(&scope.target().workspace.0, task, PageRead::Details)
-            .await
-            .map_err(|_| ())?;
-        let PageAnswer::Details { task: details } = row.answer else {
-            return Err(());
-        };
-        if row.life != *life || details.id != *task || details.uid != *uid {
-            return Err(());
-        }
-    }
+    let task = match &action {
+        Action::LinkTask { task, uid, life, .. } => Some(LinkedTask {
+            workspace: scope.target().workspace.0.clone(),
+            key: task.clone(),
+            uid: uid.clone(),
+            life: *life,
+        }),
+        _ => None,
+    };
     let db = service.inner().clone();
-    let result =
+    let operation = async move {
         tauri::async_runtime::spawn_blocking(move || collect(&db, scope, page, action, deadline))
             .await
-            .map_err(|_| ())??;
-    if reading {
+            .map_err(|_| ())?
+    };
+    let result = if let Some(task) = &task {
+        checked_link(|| task.current(&tasks), operation).await?
+    } else {
+        operation.await?
+    };
+    if reading || task.is_some() {
         let scope = git.review_access(owner, key).await.map_err(|_| ())?;
         let state = service.access.lifecycle.borrow();
         let _held = scope.hold(state.value.live_roots()).ok_or(())?;
@@ -352,4 +390,28 @@ pub(crate) async fn review_notices<R: tauri::Runtime>(
         }
     }
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    #[tokio::test]
+    async fn a_task_removed_during_linking_leaves_only_a_historical_link() {
+        let present = Cell::new(true);
+        let current = || std::future::ready(present.get());
+        let reply = checked_link(current, async {
+            present.set(false);
+            Ok(Answer::Receipt)
+        })
+        .await;
+        assert!(matches!(
+            reply,
+            Ok(Answer::TaskAvailability { available: false })
+        ));
+        assert!(checked_link(current, async { panic!("already removed") })
+            .await
+            .is_err());
+    }
 }
