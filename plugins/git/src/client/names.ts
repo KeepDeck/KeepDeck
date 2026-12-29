@@ -1,6 +1,7 @@
 import type { GitName } from "@keepdeck/plugin-api";
 
 export const submoduleNotice = "Submodule contents not checked";
+export const headUnavailable = "Git couldn’t read HEAD locally. Check the repository, fetch any missing objects, then click Refresh.";
 
 function escapeText(char: string): string {
   switch (char) {

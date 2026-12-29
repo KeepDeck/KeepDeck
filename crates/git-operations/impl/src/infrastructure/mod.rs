@@ -653,12 +653,14 @@ fn probe(pin: &Pin, scope: String, read: Read, watch: Watch, events: Events<Even
         .map_err(|_| GitFailure::Unavailable)? = subscription;
     let dir = checkout.selected();
     let branch = repo::current_branch_bytes(dir).map_err(|_| GitFailure::Changed)?;
-    let oid = repo::head_commit(dir).map_err(|_| GitFailure::Changed)?;
+    // A missing local object is not evidence that the checkout changed.
+    // Still give a concurrent branch switch or replacement precedence.
+    let oid = repo::head_commit(dir);
     if branch != repo::current_branch_bytes(dir).map_err(|_| GitFailure::Changed)? {
         return Err(GitFailure::Changed);
     }
-    let head = git_head(branch, oid)?;
     checkout.verify().map_err(|_| GitFailure::Changed)?;
+    let head = git_head(branch, oid.map_err(|_| GitFailure::HeadUnavailable)?)?;
     let layout = checkout.layout();
     Ok(Observed::Selected(GitScope {
         scope,

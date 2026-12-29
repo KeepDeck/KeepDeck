@@ -85,6 +85,7 @@ pub enum GitFailure {
     Revoked,
     Changed,
     NotCheckout,
+    HeadUnavailable,
     Busy,
     Stale,
     IndexTooLarge,

@@ -69,6 +69,7 @@ function failure(error: unknown): { ok: false; error: GitFailure } {
     case "revoked":
     case "changed":
     case "notCheckout":
+    case "headUnavailable":
     case "busy":
     case "stale":
     case "indexTooLarge":

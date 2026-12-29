@@ -13,7 +13,7 @@ import { CommitFiles } from "./CommitFiles";
 import { commitDate, Graph } from "./Graph";
 import { createGraphModel, type GraphModel } from "./graphModel";
 import type { FirstPages } from "./history";
-import { gitName } from "./names";
+import { gitName, headUnavailable } from "./names";
 import { createSession, targetOf, type Session } from "./session";
 import { indexRefusals } from "./activity";
 import { GitActivity } from "./GitActivity";
@@ -28,6 +28,7 @@ const problems: Record<GitFailure, string> = {
   revoked: "This working directory is no longer available.",
   changed: "The repository changed while Git was reading it.",
   notCheckout: "No Git working tree found in this directory.",
+  headUnavailable,
   busy: "Git is still reading the working tree.",
   stale: "The working tree changed. Refresh to see the latest files.",
 };

@@ -224,8 +224,8 @@ export type GitIndexSelection =
 export type GitIndexResult = "applied" | "cancelled" | "unknown";
 
 export type GitNotice = "changed" | "lost";
-export type GitFailure = "unavailable" | "revoked" | "changed" | "notCheckout" | "busy" | "stale"
-  | "indexTooLarge" | "indexUnsupported";
+export type GitFailure = "unavailable" | "revoked" | "changed" | "notCheckout" | "headUnavailable"
+  | "busy" | "stale" | "indexTooLarge" | "indexUnsupported";
 export type GitResult<T> = { ok: true; value: T } | { ok: false; error: GitFailure };
 
 /** Available to the shipped Git plugin after activation. Each started discovery

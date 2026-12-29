@@ -382,7 +382,17 @@ it("keeps the Git draft through a document move but drops it when the workspace 
     expect(host.querySelector(".kdg-working")).not.toBeNull();
     roots.set("ws", { instance: "two", cwd: "/repo", assignedAt: 2, teams: {} });
     await act(async () => views.removeStale());
+    ipc.discover.mockClear().mockRejectedValueOnce("headUnavailable");
+    ipc.snapshot.mockClear();
     await show("panel");
+    expect(ipc.discover).toHaveBeenCalledOnce();
+    expect(ipc.snapshot).not.toHaveBeenCalled();
+    expect(host.querySelector('[role="status"]')?.textContent).toMatch(/HEAD locally.*repository.*fetch.*Refresh/i);
+    const refresh = present(host.querySelector<HTMLButtonElement>('button[aria-label="Refresh Git"]'), "refresh");
+    await act(async () => refresh.click());
+    expect(ipc.discover).toHaveBeenCalledTimes(2);
+    expect(ipc.snapshot).toHaveBeenCalledOnce();
+    expect(host.textContent).not.toContain("HEAD locally");
     expect(field().value).toBe("");
     expect(report).not.toHaveBeenCalled();
   } finally {

@@ -102,6 +102,34 @@ async fn an_existing_scope_observes_commits_but_never_follows_a_replacement_inde
 }
 
 #[tokio::test]
+async fn discovery_reports_an_unreadable_local_head_and_can_retry_after_repair() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    git(dir, &["init", "-q", "-b", "main"]);
+    git(dir, &["commit", "-q", "--allow-empty", "-m", "root"]);
+    let state = roots(dir);
+    let service = GitOperations::start(
+        |_, _, _, publish| publish(),
+        move || state.clone(),
+        |_, _| None,
+    );
+    let owner = service.bind().unwrap();
+    let objects = dir.join(".git/objects");
+    let held = dir.join("held");
+    std::fs::rename(&objects, &held).unwrap();
+    std::fs::create_dir(&objects).unwrap();
+    assert_eq!(
+        service.discover(owner.clone(), target(), 1).await,
+        Err(GitFailure::HeadUnavailable)
+    );
+
+    std::fs::remove_dir(&objects).unwrap();
+    std::fs::rename(&held, &objects).unwrap();
+    let scope = service.discover(owner, target(), 2).await.unwrap();
+    assert!(matches!(scope.head, GitHead::Branch { .. }));
+}
+
+#[tokio::test]
 async fn a_team_has_its_own_detached_checkout_and_never_uses_a_workspace_fallback() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();

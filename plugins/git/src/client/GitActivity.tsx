@@ -1,6 +1,7 @@
 import { Button, ChevronDownIcon, ChevronUpIcon } from "@keepdeck/ui-kit";
 import { useId, useRef, useState } from "react";
 import { indexRefusals, type Entry } from "./activity";
+import { headUnavailable } from "./names";
 import type { SessionState } from "./session";
 import "./activity.css";
 
@@ -11,6 +12,7 @@ const reasons = {
   stale: "Changes are out of date. Check the refreshed file list.",
   revoked: "The working directory is no longer available.",
   notCheckout: "Open the root of the working tree.",
+  headUnavailable,
   unavailable: "Git couldn’t update this selection. Check the files and repository settings.",
   unknown: "Result unknown. Check the index before trying again.",
 };

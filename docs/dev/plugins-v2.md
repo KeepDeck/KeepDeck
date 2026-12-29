@@ -99,6 +99,8 @@ The host always loads the required built-in Git plugin. Once activation succeeds
 
 Call `discover(workspace, teamId?, signal?)` to select a directory. The host resolves the workspace instance and assignment revisions. Rust checks the [live directories](../../crates/lifecycle/impl/src/domain/machine/roots.rs) before and after the read. A team must have its own live attachment. Omitting the team selects the workspace folder. Each discovery replaces the preceding selection for the activation, including when a later request reaches Rust first.
 
+Discovery reads HEAD locally. It cannot fetch promised objects or prompt for credentials. If Git cannot resolve the current commit locally, `discover` returns `headUnavailable`. Keep the working directory available for manual refresh after repair. An unborn branch still opens normally. A detected checkout replacement or branch switch during discovery returns `changed`.
+
 | Observation | What the client can infer |
 | --- | --- |
 | `extent: "folder"` | Only the selected subtree is in scope. Keep file operations relative to it. Do not offer repository-wide history or writes from this selection. |
