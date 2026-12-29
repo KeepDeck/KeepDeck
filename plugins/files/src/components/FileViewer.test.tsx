@@ -269,6 +269,53 @@ describe("FileViewer", () => {
     expect(render.mock.calls[3][1]?.aborted).toBe(true);
   });
 
+  it("coalesces PDF resizes behind the pending renderer and uses the last width", async () => {
+    const path = "/repo/book.pdf";
+    const file = { ...fsFile(path, ""), isBinary: true, text: null };
+    const first = { kind: "pdf" as const, src: "data:image/png;base64,AAAA", width: 400, height: 600, page: 1, pages: 2 };
+    let finish!: () => void;
+    const render = vi.fn<FsPreview["render"]>()
+      .mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve(first); }))
+      .mockResolvedValueOnce(first)
+      .mockRejectedValueOnce("tooLarge")
+      .mockResolvedValueOnce(first);
+    const observe = ResizeObserver.prototype.observe;
+    let resize!: (width: number) => void;
+    const observer = vi.spyOn(ResizeObserver.prototype, "observe").mockImplementation(function (this: ResizeObserver, node) {
+      if (node.classList.contains("files__pdf")) {
+        resize = width => {
+          Object.defineProperty(node, "offsetWidth", { configurable: true, value: width });
+          observe.call(this, node);
+        };
+      }
+      observe.call(this, node);
+    });
+    vi.useFakeTimers();
+    const tick = async () => act(async () => { await vi.advanceTimersByTimeAsync(150); });
+    try {
+      await show(path, async () => ({ file, kind: "pdf", render }));
+      for (const width of [590, 600, 650, 700]) {
+        await act(async () => resize(width));
+      }
+      await tick();
+      expect(render).toHaveBeenCalledTimes(1);
+      expect(render.mock.calls[0][1]?.aborted).toBe(false);
+      await act(async () => finish());
+      expect(render).toHaveBeenCalledTimes(2);
+      expect(render.mock.calls[1][0]).toEqual({ pdf: { page: 1, width: 700 } });
+      await press("Zoom in");
+      await tick();
+      expect(host.querySelector('[role="alert"]')).not.toBeNull();
+      await press("Fit width");
+      await tick();
+      expect(render.mock.calls[3][0]).toEqual({ pdf: { page: 1, width: 700 } });
+      expect(host.querySelector("img")?.alt).toBe("Page 1 of 2");
+    } finally {
+      observer.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
   it.each(["busy", "tooLarge", "invalid"])("keeps PDF navigation and retries a %s page", async reason => {
     const path = "/repo/book.pdf";
     const file = { ...fsFile(path, ""), isBinary: true, text: null };

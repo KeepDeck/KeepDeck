@@ -46,33 +46,61 @@ export function PdfView({ document }: { document: FsPreview }) {
       box.current.scrollTop = 0;
     }
   }, [page]);
+  // One native render at a time for this page. Cancelling a Quartz call
+  // cannot stop work in progress, so coalesce sizes even before the first
+  // raster arrives. Page turns and explicit retries start a new request.
+  const resize = useRef<((width: number) => void) | null>(null);
   useEffect(() => {
-    if (!pixels) return;
-    // Keep a visible page while its sharper replacement is being rendered.
-    // Page turns drop the old raster and read immediately. A resize burst
-    // should only send the last requested size to the native renderer.
     const controller = new AbortController();
     const { signal } = controller;
-    const failed = (reason: unknown) => {
-      if (!signal.aborted) setView(current => ({ page, pages: current.pages, error: previewError(reason) }));
-    };
-    const render = () => {
-      void document.render({ pdf: { page, width: pixels } }, signal).then(result => {
+    let pending = false;
+    let requested = 0;
+    let wanted = 0;
+    let timer: number | undefined;
+    function failed(reason: unknown) {
+      if (signal.aborted) return;
+      if (wanted !== requested) {
+        // A later resize may settle back on this failed width.
+        requested = 0;
+        return;
+      }
+      setView(current => ({ page, pages: current.pages, error: previewError(reason) }));
+    }
+    function render() {
+      if (signal.aborted || pending || requested === wanted) return;
+      pending = true;
+      requested = wanted;
+      void document.render({ pdf: { page, width: requested } }, signal).then(result => {
         if (signal.aborted) return;
         if (result.kind !== "pdf" || result.page !== page || result.pages < page) {
           failed("invalid");
           return;
         }
         setView({ page, pages: result.pages, image: result });
-      }, failed);
+      }, failed).finally(() => {
+        pending = false;
+        if (timer === undefined) render();
+      });
+    }
+    resize.current = width => {
+      wanted = width;
+      if (timer !== undefined) window.clearTimeout(timer);
+      if (!requested && timer === undefined) render();
+      else timer = window.setTimeout(() => {
+        timer = undefined;
+        render();
+      }, 150);
     };
-    const timer = box.current?.querySelector("img") ? window.setTimeout(render, 150) : undefined;
-    if (timer === undefined) render();
     return () => {
+      resize.current = null;
       if (timer !== undefined) window.clearTimeout(timer);
       controller.abort();
     };
-  }, [document, page, pixels, attempt]);
+  }, [document, page, attempt]);
+
+  useEffect(() => {
+    if (pixels) resize.current?.(pixels);
+  }, [document, page, attempt, pixels]);
 
   function jump(next: number) {
     if (pages && next >= 1 && next <= pages && page !== next) setView({ page: next, pages });
