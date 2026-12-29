@@ -1,0 +1,434 @@
+//! One journal per exclusively owned home. Workers share the same Journal.
+//! Serialize the short disk transitions, never the Git operations themselves.
+use crate::domain::{
+    journal::{update, Digest, Event, Ledger, Record},
+    wire::GitIndexAction,
+};
+use keepdeck_fs::beneath::{open_beneath, open_dir, stat_beneath, stat_of, Kind, Stat};
+use keepdeck_git::{checkout::Checkout, index::Evidence};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest as _, Sha256};
+use std::collections::BTreeSet;
+use std::fs;
+use std::io::{self, ErrorKind, Read};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
+use std::time::{SystemTime, UNIX_EPOCH};
+use uuid::Uuid;
+
+const VERSION: u8 = 1;
+const MAX_BYTES: u64 = 128 * 1024;
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Disk {
+    version: u8,
+    records: Ledger,
+    checksum: Digest,
+}
+
+fn invalid() -> io::Error {
+    ErrorKind::InvalidData.into()
+}
+
+fn valid_id(id: &str) -> bool {
+    Uuid::parse_str(id).is_ok_and(|uuid| uuid.to_string() == id)
+}
+
+fn checksum(records: &Ledger) -> io::Result<Digest> {
+    let bytes = serde_json::to_vec(records).map_err(|_| invalid())?;
+    Ok(Sha256::digest(bytes).into())
+}
+
+// The caller has verified the checkout under the lifecycle permit or as
+// part of an authorized snapshot. Include both names and directory identity.
+fn identity(checkout: &Checkout) -> io::Result<Digest> {
+    let layout = checkout.layout();
+    if checkout.selected() != layout.root {
+        return Err(ErrorKind::PermissionDenied.into());
+    }
+    let mut hash = Sha256::new();
+    for dir in [&layout.root, &layout.private, &layout.common] {
+        let metadata = fs::symlink_metadata(dir)?;
+        if !metadata.is_dir() {
+            return Err(invalid());
+        }
+        let bytes = dir.as_os_str().as_encoded_bytes();
+        hash.update((bytes.len() as u64).to_le_bytes());
+        hash.update(bytes);
+        hash.update(metadata.dev().to_le_bytes());
+        hash.update(metadata.ino().to_le_bytes());
+    }
+    Ok(hash.finalize().into())
+}
+
+pub(super) struct Journal {
+    path: PathBuf,
+    store: Mutex<Store>,
+}
+
+#[derive(Default)]
+struct Store {
+    active: BTreeSet<Digest>,
+    stamp: Option<Stat>,
+    records: Ledger,
+}
+
+impl Store {
+    fn refresh(&mut self, path: &Path) -> io::Result<()> {
+        let parent = path.parent().ok_or_else(invalid)?;
+        let name = Path::new(path.file_name().ok_or_else(invalid)?);
+        let (dir, stamp) = match open_dir(parent).and_then(|dir| {
+            let stamp = stat_beneath(&dir, name)?;
+            Ok((dir, stamp))
+        }) {
+            Err(e) if e.kind() == ErrorKind::NotFound && self.stamp.is_none() => return Ok(()),
+            result => result?,
+        };
+        if self.stamp == Some(stamp) {
+            return Ok(());
+        }
+        if stamp.kind != Kind::File || stamp.len > MAX_BYTES {
+            return Err(invalid());
+        }
+        let mut bytes = Vec::new();
+        let file = open_beneath(&dir, name)?;
+        (&file).take(MAX_BYTES + 1).read_to_end(&mut bytes)?;
+        if bytes.len() as u64 != stamp.len
+            || stat_of(&file)? != stamp
+            || stat_beneath(&dir, name)? != stamp
+        {
+            return Err(invalid());
+        }
+        let disk: Disk = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
+        if disk.version != VERSION
+            || !disk.records.valid(valid_id)
+            || checksum(&disk.records)? != disk.checksum
+        {
+            return Err(invalid());
+        }
+        self.records = disk.records;
+        self.stamp = Some(stamp);
+        Ok(())
+    }
+
+    fn persist(&mut self, path: &Path, event: Event<'_>) -> io::Result<()> {
+        self.refresh(path)?;
+        let records = update(&self.records, event).state.ok_or_else(invalid)?;
+        let disk = Disk {
+            version: VERSION,
+            checksum: checksum(&records)?,
+            records,
+        };
+        let bytes = serde_json::to_vec(&disk).map_err(|_| invalid())?;
+        if bytes.len() as u64 > MAX_BYTES {
+            return Err(invalid());
+        }
+        let parent = path.parent().ok_or_else(invalid)?;
+        if !parent.try_exists()? {
+            fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(parent)?;
+            open_dir(parent.parent().ok_or_else(invalid)?)?.sync_all()?;
+        }
+        let dir = open_dir(parent)?;
+        let name = path.file_name().ok_or_else(invalid)?;
+        // A crash can leave a regular scratch file. Never truncate a link
+        // or a device in its place.
+        let mut tmp = name.to_owned();
+        tmp.push(".tmp");
+        match fs::symlink_metadata(parent.join(tmp)) {
+            Ok(m) if m.is_file() && m.nlink() == 1 => {}
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            _ => return Err(invalid()),
+        }
+        keepdeck_fs::write_atomic_mode(path, &bytes, Some(0o600))?;
+        dir.sync_all()?;
+        self.stamp = Some(stat_beneath(&dir, Path::new(name))?);
+        self.records = disk.records;
+        Ok(())
+    }
+}
+
+impl Journal {
+    pub(super) fn new(path: PathBuf) -> Self {
+        Self {
+            path,
+            store: Mutex::default(),
+        }
+    }
+
+    fn lock(&self) -> io::Result<MutexGuard<'_, Store>> {
+        self.store.lock().map_err(|_| invalid())
+    }
+
+    pub(super) fn begin(
+        &self,
+        checkout: &Checkout,
+        evidence: Evidence,
+        id: String,
+        action: GitIndexAction,
+        count: u32,
+        lines: bool,
+    ) -> io::Result<Pending<'_>> {
+        if !valid_id(&id) {
+            return Err(invalid());
+        }
+        let key = identity(checkout)?;
+        checkout.verify().map_err(|_| invalid())?;
+        let at = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|_| invalid())?
+            .as_millis()
+            .try_into()
+            .map_err(|_| invalid())?;
+        let mut store = self.lock()?;
+        if store.active.contains(&key) {
+            return Err(ErrorKind::WouldBlock.into());
+        }
+        store.persist(
+            &self.path,
+            Event::Begin {
+                id: id.clone(),
+                at,
+                checkout: key,
+                action,
+                count,
+                lines,
+                context: evidence.context,
+                original: evidence.index,
+            },
+        )?;
+        store.active.insert(key);
+        Ok(Pending {
+            journal: self,
+            checkout: key,
+            id,
+        })
+    }
+
+    pub(super) fn latest(&self, checkout: &Checkout) -> io::Result<Option<Record>> {
+        let checkout = identity(checkout)?;
+        let mut store = self.lock()?;
+        if store.active.contains(&checkout) {
+            return Ok(None);
+        }
+        store.refresh(&self.path)?;
+        Ok(store.records.latest(checkout).cloned())
+    }
+}
+
+pub(super) struct Pending<'a> {
+    journal: &'a Journal,
+    checkout: Digest,
+    id: String,
+}
+
+impl Pending<'_> {
+    pub(super) fn prepared(&mut self, digest: Digest) -> io::Result<()> {
+        self.journal
+            .lock()?
+            .persist(&self.journal.path, Event::Prepared(&self.id, digest))
+    }
+
+    pub(super) fn finish(self, applied: bool) -> io::Result<()> {
+        let mut store = self.journal.lock()?;
+        store.persist(&self.journal.path, Event::Finished(&self.id, applied))
+    }
+}
+
+impl Drop for Pending<'_> {
+    fn drop(&mut self) {
+        // Loss of the worker is not evidence that publication failed.
+        if let Ok(mut store) = self.journal.lock() {
+            store.active.remove(&self.checkout);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::journal::Comparison;
+    use crate::infrastructure::tests::git;
+    use keepdeck_git::index::{self, Action};
+    use std::os::unix::fs::{symlink, PermissionsExt};
+
+    fn fixture() -> (tempfile::TempDir, Checkout, PathBuf) {
+        let home = tempfile::tempdir().unwrap();
+        let root = home.path().join("private-repo");
+        fs::create_dir(&root).unwrap();
+        git(&root, &["init", "-q", "-b", "main"], b"");
+        let checkout = Checkout::open(&root).unwrap();
+        let path = home.path().join("operations/index.json");
+        (home, checkout, path)
+    }
+
+    fn begin<'a>(journal: &'a Journal, checkout: &Checkout) -> io::Result<Pending<'a>> {
+        journal.begin(
+            checkout,
+            Evidence {
+                context: [1; 32],
+                index: None,
+            },
+            Uuid::new_v4().to_string(),
+            GitIndexAction::Unstage,
+            3,
+            true,
+        )
+    }
+
+    #[test]
+    fn restart_on_either_side_of_rename_reports_an_observation_without_replaying() {
+        for publish in [false, true] {
+            let (_home, checkout, path) = fixture();
+            let root = checkout.selected();
+            fs::write(root.join("private-filename"), "secret material").unwrap();
+            let paths = [b"private-filename".to_vec()];
+            let mut candidate = index::prepare(&checkout, Action::Stage, &paths).unwrap();
+            let id = Uuid::new_v4().to_string();
+            {
+                let journal = Journal::new(path.clone());
+                let mut pending = journal
+                    .begin(
+                        &checkout,
+                        candidate.evidence().unwrap(),
+                        id.clone(),
+                        GitIndexAction::Stage,
+                        1,
+                        false,
+                    )
+                    .unwrap();
+                assert!(journal.latest(&checkout).unwrap().is_none());
+                assert!(begin(&journal, &checkout).is_err());
+                let result = candidate.apply_recorded(&checkout, |digest| {
+                    pending.prepared(digest).unwrap();
+                    assert!(journal.latest(&checkout).unwrap().is_none());
+                    if publish {
+                        Ok(())
+                    } else {
+                        Err(index::Error::Unavailable)
+                    }
+                });
+                assert_eq!(result.is_ok(), publish);
+                // No finish, as if the worker disappeared before acknowledging.
+            }
+            let lock = root.join(".git/index.lock");
+            fs::write(&lock, "another writer").unwrap();
+            let reopened = Checkout::open(root).unwrap();
+            let journal = Journal::new(path.clone());
+            let record = journal.latest(&reopened).unwrap().unwrap();
+            assert_eq!(record.id, id);
+            assert_eq!(record.outcome(), None);
+            let observed = index::evidence(&reopened).unwrap();
+            assert_eq!(
+                record.compare(observed.context, observed.index),
+                if publish {
+                    Comparison::After
+                } else {
+                    Comparison::Before
+                }
+            );
+            assert_eq!(root.join(".git/index").exists(), publish);
+            assert_eq!(fs::read_to_string(lock).unwrap(), "another writer");
+            let bytes = fs::read_to_string(&path).unwrap();
+            for private in ["private-repo", "private-filename", "secret material"] {
+                assert!(!bytes.contains(private));
+            }
+            assert_eq!(
+                fs::metadata(path).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
+    }
+
+    #[test]
+    fn receipts_follow_neither_linked_checkouts_nor_a_replacement_at_the_same_name() {
+        let (home, checkout, path) = fixture();
+        let root = checkout.selected();
+        git(root, &["commit", "--allow-empty", "-qm", "root"], b"");
+        let linked = home.path().join("linked");
+        git(
+            root,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "--detach",
+                linked.to_str().unwrap(),
+            ],
+            b"",
+        );
+        let other = Checkout::open(&linked).unwrap();
+        let journal = Journal::new(path.clone());
+        let mut pending = begin(&journal, &checkout).unwrap();
+        pending.prepared([2; 32]).unwrap();
+        assert!(journal.latest(&other).unwrap().is_none());
+        begin(&journal, &other).unwrap().finish(false).unwrap();
+        pending.finish(true).unwrap();
+        let journal = Journal::new(path);
+        assert_eq!(
+            journal.latest(&other).unwrap().unwrap().outcome(),
+            Some(false)
+        );
+        let receipt = journal.latest(&checkout).unwrap().unwrap();
+        assert_eq!(receipt.outcome(), Some(true));
+        assert_eq!(receipt.action, GitIndexAction::Unstage);
+        assert!(receipt.lines && receipt.count == 3 && receipt.at > 0);
+        fs::rename(root, home.path().join("old")).unwrap();
+        fs::create_dir(root).unwrap();
+        git(root, &["init", "-q", "-b", "main"], b"");
+        let replacement = Checkout::open(root).unwrap();
+        assert!(begin(&journal, &checkout).is_err());
+        assert!(journal.latest(&replacement).unwrap().is_none());
+    }
+
+    #[test]
+    fn failed_writes_preserve_the_last_durable_step_and_corruption_blocks_new_plans() {
+        let (home, checkout, path) = fixture();
+        let journal = Journal::new(path.clone());
+        fs::create_dir(path.parent().unwrap()).unwrap();
+        let tmp = path.with_extension("json.tmp");
+        let target = home.path().join("foreign");
+        fs::write(&target, b"keep").unwrap();
+        symlink(&target, &tmp).unwrap();
+        assert!(begin(&journal, &checkout).is_err());
+        assert_eq!(fs::read(&target).unwrap(), b"keep");
+        fs::remove_file(&tmp).unwrap();
+        let mut pending = begin(&journal, &checkout).unwrap();
+        fs::create_dir(&tmp).unwrap();
+        assert!(pending.prepared([2; 32]).is_err());
+        drop(pending);
+        let receipt = journal.latest(&checkout).unwrap().unwrap();
+        assert_eq!(
+            receipt.compare([1; 32], Some([2; 32])),
+            Comparison::Diverged
+        );
+        fs::remove_dir(&tmp).unwrap();
+        let mut pending = begin(&journal, &checkout).unwrap();
+        pending.prepared([2; 32]).unwrap();
+        fs::create_dir(&tmp).unwrap();
+        assert!(pending.finish(true).is_err());
+        fs::remove_dir(&tmp).unwrap();
+        let journal = Journal::new(path.clone());
+        let receipt = journal.latest(&checkout).unwrap().unwrap();
+        assert_eq!(receipt.outcome(), None);
+        assert_eq!(receipt.compare([1; 32], Some([2; 32])), Comparison::After);
+
+        let clean = fs::read_to_string(&path).unwrap();
+        let changed = clean.replace("unstage", "stage");
+        assert_ne!(clean, changed);
+        for damaged in [
+            changed.into_bytes(),
+            b"{".to_vec(),
+            vec![b' '; MAX_BYTES as usize + 1],
+        ] {
+            fs::write(&path, &damaged).unwrap();
+            assert!(journal.latest(&checkout).is_err());
+            assert!(begin(&journal, &checkout).is_err());
+            assert_eq!(fs::read(&path).unwrap(), damaged);
+        }
+    }
+}
