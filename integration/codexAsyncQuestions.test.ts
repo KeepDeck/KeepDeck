@@ -240,10 +240,10 @@ it("a goal's next turn retires the last one's question, though the terminal says
   expect(deck.state()).toBe("working");
 });
 
-it.each(["done", "idle"])("the terminal's %s ends the wait", (word) => {
+it("the terminal's done ends the wait", () => {
   deck.program("working");
   deck.prompt("t1", "build it");
   deck.ask("t1", "one");
-  deck.program(word);
+  deck.program("done");
   expect(deck.state()).toBe("done");
 });

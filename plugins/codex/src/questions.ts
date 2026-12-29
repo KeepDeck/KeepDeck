@@ -8,6 +8,11 @@ type Record = Readonly<{ [key: string]: unknown }>;
 export interface DecoderState {
   /** The TUI owns the ending only while a root record is active. */
   readonly program?: "working" | "blocked";
+  /** Whether the shared server has the main chat in a turn; absent while it
+   * says nothing. The terminal speaks of the chat on screen, this never does. */
+  readonly serverActive?: boolean;
+  /** Stop ran while the terminal owned the ending, and no request followed. */
+  readonly stopped?: boolean;
   /** A main prompt or sampling hook confirmed asyncQuestions.turn. A
    * PostToolUse hook on its own cannot identify the current request. */
   readonly confirmedTurn?: boolean;
@@ -25,6 +30,8 @@ export function decoderState(value: unknown): DecoderState | undefined {
   return (
     isJsonRecord(value) &&
     (value.program === undefined || value.program === "working" || value.program === "blocked") &&
+    (value.serverActive === undefined || typeof value.serverActive === "boolean") &&
+    (value.stopped === undefined || typeof value.stopped === "boolean") &&
     (value.confirmedTurn === undefined || typeof value.confirmedTurn === "boolean") &&
     (value.contextAt === undefined || typeof value.contextAt === "number") &&
     (value.mode === undefined || typeof value.mode === "string") &&
@@ -85,6 +92,7 @@ export function codexQuestionStatus(
   // retires the previous questions also identifies the next request.
   const starts = edge?.kind === "turn-start" ||
     (edge?.kind === "turn-observed" && hook?.hook_event_name !== "Stop");
+  if (state?.stopped && (ends || confirmed || starts)) state = { ...state, stopped: undefined };
   if (confirmed || starts || asks?.turn !== asked?.turn) {
     state = { ...state, confirmedTurn: confirmed };
   }
