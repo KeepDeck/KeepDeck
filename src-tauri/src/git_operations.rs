@@ -11,7 +11,7 @@ use keepdeck_git_operations::domain::wire::{
     GitGraphPage, GitGraphRequest, GitIndexDecision, GitIndexOutcome, GitIndexPlan,
     GitIndexRequest, GitLocalCommitRequest, GitLocalRequest, GitNotice, GitResolutionOutcome,
     GitResolutionRequest, GitScope, GitSearch, GitSnapshot, GitTarget, GitTreeDirectory,
-    GitTracePage, GitTraceRequest, GitTreePage,
+    GitTracePage, GitTraceRequest, GitTreePage, GitWorktree, GitWorktreePlan, GitWorktreeRequest,
 };
 use keepdeck_git_operations::domain::Roots;
 use keepdeck_git_operations::infrastructure::GitOperations;
@@ -42,7 +42,17 @@ pub fn start(
 ) -> GitOperations {
     let mut states = machine.machine().state();
     let source = states.clone();
+    let lifecycle = machine.clone();
     let service = GitOperations::start(
+        move |target, generation, plan| {
+            use keepdeck_lifecycle_api::worktree::Status;
+            let outcome = crate::worktree::manage_worktree(&lifecycle, target, generation, plan)?;
+            Ok(match outcome.status {
+                Status::Completed => GitConflictOutcome::Completed,
+                Status::Partial => GitConflictOutcome::Partial,
+                Status::Unknown => GitConflictOutcome::Unknown,
+            })
+        },
         journal,
         move |target, generation, write, publish| {
             locks.with_write(&machine, target, generation, write, publish)
@@ -188,6 +198,29 @@ pub async fn git_operations_plan_integration<R: Runtime>(
 ) -> Result<std::sync::Arc<GitIntegrationPlan>, GitFailure> {
     main_page(&webview)?;
     git.plan_integration(owner, scope, request).await
+}
+
+#[tauri::command]
+pub async fn git_operations_worktrees<R: Runtime>(
+    webview: Webview<R>,
+    git: tauri::State<'_, GitOperations>,
+    owner: String,
+    scope: String,
+) -> Result<Vec<GitWorktree>, GitFailure> {
+    main_page(&webview)?;
+    git.worktrees(owner, scope).await
+}
+
+#[tauri::command]
+pub async fn git_operations_plan_worktree<R: Runtime>(
+    webview: Webview<R>,
+    git: tauri::State<'_, GitOperations>,
+    owner: String,
+    scope: String,
+    request: GitWorktreeRequest,
+) -> Result<std::sync::Arc<GitWorktreePlan>, GitFailure> {
+    main_page(&webview)?;
+    git.plan_worktree(owner, scope, request).await
 }
 
 #[tauri::command]
@@ -647,6 +680,39 @@ mod tests {
                 })).unwrap();
                 assert_eq!(blame["lines"], json!([0]));
                 assert_eq!(blame["rows"][0], *row);
+
+                let parent = tempfile::tempdir().unwrap();
+                let parent = parent.path().canonicalize().unwrap();
+                let child = parent.join("linked");
+                let moved = parent.join("moved");
+                let worktrees = || call("git_operations_worktrees", check.clone()).unwrap();
+                assert_eq!(worktrees().as_array().unwrap().len(), 1);
+                let manage = |attempt: u64, action: Value| {
+                    let snapshot = call("git_operations_snapshot", check.clone()).unwrap();
+                    let preview = call("git_operations_plan_worktree", json!({
+                        "owner":owner, "scope":opened["scope"],
+                        "request":{"action":action,"attempt":attempt,"version":snapshot["version"]}
+                    })).unwrap();
+                    assert_eq!(preview["kind"], "worktree");
+                    let start = json!({
+                        "owner":owner, "scope":opened["scope"],
+                        "request":{"id":uuid::Uuid::new_v4().to_string(), "token":preview["token"]}
+                    });
+                    assert_eq!(call("git_operations_start_plan", start.clone()), Ok(json!("completed")));
+                    assert_eq!(call("git_operations_start_plan", start), Err(json!("stale")));
+                };
+                manage(1, json!({"kind":"create", "path":child, "branch":"linked", "newBranch":true, "commit":written["oid"]}));
+                assert_eq!(std::fs::read(child.join("test.txt")).unwrap(), b"first");
+                let linked = || worktrees()[1].clone();
+                assert_eq!(linked()["branch"], "linked");
+                manage(2, json!({"kind":"lock", "id":linked()["id"]}));
+                assert_eq!(linked()["locked"], true);
+                manage(3, json!({"kind":"unlock", "id":linked()["id"]}));
+                assert_eq!(linked()["locked"], false);
+                manage(4, json!({"kind":"move", "id":linked()["id"], "path":moved}));
+                assert_eq!(linked()["path"], json!(moved));
+                assert!(!child.exists());
+                assert_eq!(std::fs::read(moved.join("test.txt")).unwrap(), b"first");
                 assert!(git()
                     .args(["config", "commit.gpgSign", "true"])
                     .status()
