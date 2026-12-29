@@ -144,7 +144,7 @@ describe("Git activation and scope", () => {
     ]);
   });
 
-  it("revokes a late bind before binding a replacement and never starts the retired probe", async () => {
+  it.each(["revoke", "abort"])("retires a late bind on %s before binding a replacement", async (action) => {
     const { first, ipc, open } = fixture();
     const bound = deferred<string>();
     const entered = deferred<void>();
@@ -152,10 +152,12 @@ describe("Git activation and scope", () => {
     const releasing = deferred<void>();
     ipc.bind.mockImplementationOnce(() => { entered.resolve(); return bound.promise; });
     ipc.revoke.mockImplementationOnce(() => { releasing.resolve(); return release.promise; });
-    const stale = first.service.discover(workspace);
+    const controller = new AbortController();
+    const stale = first.service.discover(workspace, undefined, controller.signal);
     await entered.promise;
-    first.revoke();
-    const second = open(() => true).service.discover(workspace);
+    if (action === "abort") controller.abort();
+    else first.revoke();
+    const second = (action === "abort" ? first : open(() => true)).service.discover(workspace);
     bound.resolve("late");
     await releasing.promise;
     expect(ipc.revoke).toHaveBeenCalledWith("late");
@@ -167,20 +169,47 @@ describe("Git activation and scope", () => {
     expect(ipc.discover).toHaveBeenCalledExactlyOnceWith("owner", expect.anything(), 1);
   });
 
+  it.each(["success", "failure"])("revokes discovery after losing roots before its late %s", async (answer) => {
+    const { ipc, service, roots, root } = fixture();
+    const slow = deferred<GitScope>();
+    const entered = deferred<void>();
+    ipc.bind.mockResolvedValueOnce("old");
+    ipc.discover.mockImplementationOnce(() => { entered.resolve(); return slow.promise; });
+    const controller = new AbortController();
+    const pending = service.discover(workspace, undefined, controller.signal);
+    await entered.promise;
+    roots.clear();
+    controller.abort();
+    roots.set(workspace.id, root);
+    expect((await service.discover(workspace)).ok).toBe(true);
+    expect(ipc.revoke).toHaveBeenCalledExactlyOnceWith("old");
+    expect(ipc.revoke.mock.invocationCallOrder[0]).toBeLessThan(ipc.bind.mock.invocationCallOrder[1]);
+    if (answer === "success") slow.resolve(result("old"));
+    else slow.reject("unavailable");
+    expect(await pending).toEqual(revoked);
+    expect((await service.snapshot("first")).ok).toBe(true);
+  });
+
   it("does not overwrite the latest scope when two discoveries settle in reverse order", async () => {
     const { ipc, service } = fixture();
     const slow = deferred<GitScope>();
     const entered = deferred<void>();
     ipc.discover.mockImplementationOnce(() => { entered.resolve(); return slow.promise; });
-    const prior = service.discover(workspace, "review");
+    const priorController = new AbortController();
+    const currentController = new AbortController();
+    const prior = service.discover(workspace, "review", priorController.signal);
     await entered.promise;
-    expect((await service.discover(workspace)).ok).toBe(true);
+    expect((await service.discover(workspace, undefined, currentController.signal)).ok).toBe(true);
+    priorController.abort();
+    currentController.abort();
+    expect(await service.discover(workspace, undefined, currentController.signal)).toEqual(revoked);
     slow.resolve(result("late"));
     expect(await prior).toEqual(revoked);
     expect(ipc.discover.mock.calls.map((call) => call[2])).toEqual([1, 2]);
     expect(await service.snapshot("late")).toEqual(revoked);
     expect((await service.snapshot("first")).ok).toBe(true);
     expect(ipc.bind).toHaveBeenCalledOnce();
+    expect(ipc.revoke).not.toHaveBeenCalled();
   });
 
   it("keeps a single wait alongside a read and retires both when the scope closes", async () => {
@@ -289,6 +318,8 @@ describe("Git activation and scope", () => {
     expect(await service.discover(workspace, "review")).toEqual(revoked);
     expect(ipc.discover).not.toHaveBeenCalled();
     await service.discover(workspace);
+    expect(ipc.revoke).toHaveBeenCalledExactlyOnceWith("owner");
+    expect(ipc.bind).toHaveBeenCalledTimes(2);
     ipc.snapshot.mockRejectedValueOnce("busy").mockImplementationOnce(async () => {
       root.assignedAt++;
       return snapshot("first");

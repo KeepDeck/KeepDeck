@@ -49,6 +49,7 @@ it("releases a late discovery without starting work or displacing the new worksp
   git.discover.mockReturnValueOnce(old.promise).mockResolvedValueOnce(ok(scope("next")));
   const first = createSession(git, panel);
   first.update({ place: "hidden" });
+  expect(git.discover.mock.calls[0][2]?.aborted).toBe(true);
   const workspace = { ...panel.workspace, id: "two", instance: "second" };
   const second = createSession(git, { ...panel, workspace });
   old.resolve(ok(scope("old")));
@@ -60,6 +61,16 @@ it("releases a late discovery without starting work or displacing the new worksp
   second.dispose();
   second.dispose();
   expect(git.close.mock.calls).toEqual([["old"], ["next"]]);
+});
+
+it("cancels the pending selection on a target change and on disposal", () => {
+  const git = fixture();
+  const session = createSession(git, panel);
+  session.select("review");
+  expect(git.discover.mock.calls[0][2]?.aborted).toBe(true);
+  expect(git.discover.mock.calls[1][2]?.aborted).toBe(false);
+  session.dispose();
+  expect(git.discover.mock.calls[1][2]?.aborted).toBe(true);
 });
 
 it("preserves input across window moves and coalesces changes while a manual read is pending", async () => {
@@ -114,7 +125,7 @@ it("reopens from fresh facts after hiding and keeps drafts with the selected dir
   session.update({ ...panel, workspace: { ...panel.workspace, teams: [{ ...panel.workspace.teams[0], cwd: "/new" }] } });
   await until(session, (s) => s.snapshot?.scope === "moved");
   expect(session.getSnapshot().draft).toBe("");
-  expect(git.discover).toHaveBeenLastCalledWith({ id: "ws", instance: "one" }, "review");
+  expect(git.discover).toHaveBeenLastCalledWith({ id: "ws", instance: "one" }, "review", expect.any(AbortSignal));
   git.discover.mockResolvedValueOnce(ok(scope("back")));
   session.update(panel);
   await until(session, (s) => s.snapshot?.scope === "back");

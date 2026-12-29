@@ -191,11 +191,14 @@ export type GitNotice = "changed" | "lost";
 export type GitFailure = "unavailable" | "revoked" | "changed" | "notCheckout" | "busy" | "stale";
 export type GitResult<T> = { ok: true; value: T } | { ok: false; error: GitFailure };
 
-/** Available to the shipped Git plugin after activation. Each discovery
+/** Available to the shipped Git plugin after activation. Each started discovery
  * supersedes the last selection, including when discovery fails. Omit the
  * team for the workspace folder. A missing team never selects its parent. */
 export interface GitOperations {
-  discover(workspace: WorkspaceRef, teamId?: string): Promise<GitResult<GitScope>>;
+  /** Abort pending discovery to release its selection before a scope is
+   * available. An already aborted signal leaves the current selection intact.
+   * After success, release the scope with close(scope). */
+  discover(workspace: WorkspaceRef, teamId?: string, signal?: AbortSignal): Promise<GitResult<GitScope>>;
   snapshot(scope: string): Promise<GitResult<GitSnapshot>>;
   /** Start at the latest snapshot's repository.graphVersion. Omit next to
    * restart. On stale, refresh the snapshot and start a new walk. */

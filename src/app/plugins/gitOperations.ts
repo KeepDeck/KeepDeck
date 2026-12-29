@@ -242,16 +242,32 @@ export function createGitOperations(roots: Roots, ipc = gitOperations) {
     }
 
     const service: GitOperations = {
-      async discover(workspace, teamId) {
-        if (revoked || !active()) return failure("revoked");
+      async discover(workspace, teamId, signal) {
+        if (revoked || !active() || signal?.aborted) return failure("revoked");
         selected = undefined;
         const target = targetOf(roots, workspace, teamId);
         if (!target) {
           retireOwner();
           return failure("revoked");
         }
-        selected = { target };
-        return query(selected, (key) => ipc.discover(key, target, ++sequence));
+        const selection: Selection = { target };
+        selected = selection;
+        // Losing the workspace can make current() false while this discovery
+        // still owns a pending bind or a native subscription.
+        const cancel = () => {
+          if (selected === selection) invalidate(selection, "revoked");
+        };
+        signal?.addEventListener("abort", cancel, { once: true });
+        try {
+          const result = await query(selection, (key) => ipc.discover(key, target, ++sequence));
+          if (signal?.aborted || (result.ok ? !current(selection) : result.error === "revoked")) {
+            cancel();
+            return failure("revoked");
+          }
+          return result;
+        } finally {
+          signal?.removeEventListener("abort", cancel);
+        }
       },
       snapshot: (scope) => read(scope, "reading", ipc.snapshot),
       graph: (scope, version, next) => page("history", scope, version, next, ipc.graph),

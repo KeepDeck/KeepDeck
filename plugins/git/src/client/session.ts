@@ -17,6 +17,7 @@ export type Session = ReturnType<typeof createSession>;
 
 interface Selection {
   target: string;
+  discovery?: AbortController;
   retryChange: boolean;
   reading: boolean;
   queued: boolean;
@@ -53,7 +54,9 @@ export function createSession(git: GitOperations, initial: VisibleView) {
   }
 
   function release() {
+    const previous = active;
     active = undefined;
+    previous?.discovery?.abort();
     if (state.scope) git.close(state.scope.scope);
   }
 
@@ -84,7 +87,9 @@ export function createSession(git: GitOperations, initial: VisibleView) {
 
   async function discover(selection: Selection, { workspace }: VisibleView, teamId?: string) {
     const { id, instance } = workspace;
-    const result = await git.discover({ id, instance }, teamId).catch(unavailable);
+    selection.discovery = new AbortController();
+    const result = await git.discover({ id, instance }, teamId, selection.discovery.signal).catch(unavailable);
+    selection.discovery = undefined;
     if (active !== selection) {
       if (result.ok) git.close(result.value.scope);
       return;
