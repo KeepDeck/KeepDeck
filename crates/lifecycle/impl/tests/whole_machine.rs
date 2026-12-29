@@ -206,6 +206,11 @@ impl World {
                 self.mail.push_back(Event::Probed { op, path, taken });
             }
             Effect::CreateWorktree { op, .. } => self.mail.push_back(Event::Created { op, result: result(fail) }),
+            Effect::ManageWorktree { op, .. } => {
+                use keepdeck_lifecycle_api::worktree::{Failure, Status};
+                let result = if fail { Err(Failure::Unavailable) } else { Ok(Status::Completed) };
+                self.mail.push_back(Event::WorktreeDone { op, result });
+            }
             Effect::FindWorktree { op, .. } => {
                 let found = if fail { Err("unreadable".to_string()) } else { Ok(self.rng.chance(50)) };
                 self.mail.push_back(Event::Found { op, found });

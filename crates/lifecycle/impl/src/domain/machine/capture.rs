@@ -49,6 +49,10 @@ impl Op {
             Kind::RemoveUnheld(unheld) => {
                 scope.folders.insert(unheld.path.clone());
             }
+            Kind::ManageWorktree(job) => {
+                scope.folders.insert(Dir::new(&job.request.ticket.path));
+                scope.folders.extend(job.destination());
+            }
             // A fork taken back: its checkout is leaving, and nothing new is
             // let into it — until a Close took that checkout over.
             Kind::Fork(fork) => {
@@ -271,6 +275,18 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, fx: &mut Fx) {
         return refuse(fx, ask, Refusal::NotFound);
     }
     let journaled = intent.journaled();
+    let target = match &intent {
+        Intent::CreateWorkspace { cwd, .. } | Intent::Describe { cwd, .. } => Some(cwd),
+        Intent::CreateTeam { site, .. } | Intent::Continue { landing: Landing::NewTeam { site, .. }, .. } => match site {
+            Site::Existing { cwd } => Some(cwd),
+            Site::New { place: Some(place), .. } => Some(&place.path),
+            _ => None,
+        },
+        _ => None,
+    };
+    if target.is_some_and(|path| super::managed::reserved(state, path)) {
+        return refuse(fx, ask, Refusal::LocationHeld);
+    }
     match intent {
         Intent::CreateWorkspace { workspace, name, cwd, worktree_base, draft, repo } => {
             if known || state.forgotten.workspaces.contains(&workspace) || !state.holders_of_workspace(&workspace).is_empty() {

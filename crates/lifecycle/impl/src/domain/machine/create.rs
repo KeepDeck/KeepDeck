@@ -342,7 +342,7 @@ pub fn reserves(op: &Op) -> Option<&SessionKey> {
     }
 }
 
-fn create_of(op: &Op) -> Option<&Create> {
+pub(super) fn create_of(op: &Op) -> Option<&Create> {
     match &op.kind {
         Kind::Create(create) => Some(&**create),
         Kind::Fork(fork) => fork.create.as_ref(),
@@ -414,6 +414,13 @@ pub(super) fn held(state: &State, workspace: &WorkspaceId) -> Held {
         }
     }
     for op in state.ops.values() {
+        if let Some(job) = super::managed::job(op) {
+            let ticket = &job.request.ticket;
+            hold(&Dir::new(&ticket.path), &mut ticket.branch.clone().into_iter(), Some(&job.space));
+            if let Some(path) = job.destination() {
+                hold(&path, &mut std::iter::empty(), Some(&job.space));
+            }
+        }
         if let Some(create) = create_of(op) {
             let theirs = space_of(state, &op.workspace);
             if let Some(ticket) = &create.ticket {
@@ -478,6 +485,9 @@ fn place(state: &mut State, id: OpId) -> Option<Refusal> {
         }
         Site::Root | Site::Existing { .. } => return None,
     };
+    if super::managed::reserved(state, &candidate.0) {
+        return Some(Refusal::LocationHeld);
+    }
     let op = state.ops.get_mut(&id).expect("the op");
     create_mut(op).expect("a creation").probing = Some(candidate);
     None

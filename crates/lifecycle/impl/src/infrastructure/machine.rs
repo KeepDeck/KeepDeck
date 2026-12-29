@@ -76,6 +76,14 @@ mod tests {
     }
 
     impl Doors for FakeDoors {
+        fn manage_worktree(
+            &self,
+            _ticket: &keepdeck_lifecycle_api::worktree::Ticket,
+            _recovering: bool,
+            _protected: &[Dir],
+        ) -> keepdeck_lifecycle_api::worktree::StepResult {
+            Ok(keepdeck_lifecycle_api::worktree::Status::Completed)
+        }
         fn probe(&self, _repo: &Dir, _path: &Dir, _branch: &str) -> bool {
             if self.panic_on_probe {
                 panic!("a probe that cannot look");

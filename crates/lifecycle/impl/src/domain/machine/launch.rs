@@ -136,7 +136,7 @@ fn blocked(read: &Reading, workspace: &WorkspaceId, owner: Option<&LaunchOwner>,
     if let Some(refusal) = capture::workspace_refusal(read, workspace) {
         return Some(refusal);
     }
-    if dir.is_some_and(|dir| read.folder_leaving(dir)) {
+    if dir.is_some_and(|dir| read.folder_leaving(dir) || super::managed::reserved(state, dir)) {
         return Some(Refusal::TargetLeaving);
     }
     if matches!(owner, Some(LaunchOwner::Plugin { workspace: own, .. }) if own != workspace) {
@@ -316,6 +316,9 @@ pub(super) fn begin_root_write(state: &mut State, ask: AskId, workspace: Workspa
         return refused(fx, ask, Refusal::TargetLeaving);
     }
     let dir = Dir::new(&root.cwd);
+    if super::managed::reserved(state, &dir) || super::managed::writing(state, &workspace) {
+        return refused(fx, ask, Refusal::Busy);
+    }
     if claim.changes_attachment && state.world.teams.values().any(|row| matches!(
         &row.at,
         crate::domain::world::TeamAt::Attached { cwd, branch: Some(_) } if cwd == &dir

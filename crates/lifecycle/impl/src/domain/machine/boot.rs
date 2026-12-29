@@ -123,7 +123,7 @@ fn entry_panes(entry: &Entry) -> Vec<PaneId> {
     let mut panes = match &entry.work {
         Work::Close { panes, .. } | Work::Archive { panes } => panes.clone(),
         Work::Fork { pane, .. } => vec![*pane],
-        Work::Create { .. } | Work::RemoveUnheld { .. } => Vec::new(),
+        Work::Create { .. } | Work::RemoveUnheld { .. } | Work::ManageWorktree { .. } => Vec::new(),
     };
     for sent in &entry.commands {
         match &sent.command.cmd {
@@ -347,6 +347,9 @@ fn restore(state: &mut State, entry: &Entry, journal: &[Entry], closing: &Closin
             // for it — with its pane gone, that team's still go whole.
             fork.added = state.world.panes.contains_key(pane) || fork.create.as_ref().is_some_and(|create| state.world.teams.contains_key(&create.team));
             Kind::Fork(Box::new(fork))
+        }
+        Work::ManageWorktree { request, space } => {
+            Kind::ManageWorktree(super::managed::Job::new(request.clone(), space.clone(), true))
         }
         Work::RemoveUnheld { path, tag, repo, discard } => {
             // An entry written before the repository was kept takes it from

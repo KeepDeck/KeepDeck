@@ -1,5 +1,7 @@
 #![doc = include_str!("../README.md")]
 
+pub mod worktree;
+
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use ts_rs::TS;

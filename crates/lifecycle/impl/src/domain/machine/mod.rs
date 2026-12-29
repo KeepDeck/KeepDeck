@@ -12,6 +12,7 @@ mod boundary;
 mod capture;
 mod create;
 mod launch;
+mod managed;
 mod page;
 mod sessions;
 mod rows;
@@ -188,6 +189,7 @@ pub enum Kind {
     Restore,
     Resume { pane: PaneId },
     RemoveUnheld(teardown::Unheld),
+    ManageWorktree(Box<managed::Job>),
     Reconcile(boot::Reconcile),
     /// One step of bringing a pane up, while its command is out.
     Start { pane: PaneId, run: RunId },
@@ -226,6 +228,7 @@ impl Op {
             Kind::Fork(fork) => fork.journaled(),
             Kind::Teardown(teardown) => teardown.journaled()?,
             Kind::RemoveUnheld(unheld) => unheld.journaled(),
+            Kind::ManageWorktree(job) => crate::domain::journal::Work::ManageWorktree { request: job.request.clone(), space: job.space.clone() },
             Kind::CreateWorkspace
             | Kind::Seat(_)
             | Kind::Relocate(_)
@@ -305,6 +308,8 @@ pub type StepResult = Result<(), String>;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Event {
+    ManageWorktree { ask: AskId, request: Box<keepdeck_lifecycle_api::worktree::Request> },
+    WorktreeDone { op: OpId, result: keepdeck_lifecycle_api::worktree::StepResult },
     ActivatePage { ask: AskId, page: u64 },
     Page { page: u64, event: PageEvent },
     /// The boot handshake: the deck's facts, and how it loaded — and the
@@ -368,6 +373,12 @@ pub enum Event {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Effect {
+    ManageWorktree {
+        op: OpId,
+        request: Box<keepdeck_lifecycle_api::worktree::Request>,
+        recovering: bool,
+        protected: Vec<Dir>,
+    },
     Answer { ask: AskId, answer: Answer },
     WriteJournal { op: OpId, attempt: u32, entry: Box<Entry> },
     RemoveJournal { op: OpId, attempt: u32 },
@@ -526,6 +537,8 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
 
 fn step(state: &mut State, event: Event, fx: &mut Fx) {
     match event {
+        Event::ManageWorktree { ask, request } => managed::capture(state, ask, request, fx),
+        Event::WorktreeDone { op, result } => managed::done(state, op, result),
         Event::ActivatePage { ask, page } => page::activate(state, ask, page, fx),
         Event::Page { page, event } => page::receive(state, page, event, fx),
         // Events recorded before pages were numbered belong to page zero.
@@ -653,6 +666,7 @@ fn rollback(op: &mut Op) {
         Kind::Create(create) => create.stage = CreateStage::RollingBack,
         Kind::Fork(fork) => fork.stage = ForkStage::RollingBack,
         Kind::RemoveUnheld(unheld) => unheld.rolling_back = true,
+        Kind::ManageWorktree(job) => job.rolling_back = true,
         Kind::CreateWorkspace | Kind::Seat(_) | Kind::Relocate(_) | Kind::Restore | Kind::Resume { .. } | Kind::Reconcile(_) | Kind::Start { .. } => {}
     }
 }
@@ -663,6 +677,7 @@ fn rolling_back(op: &Op) -> bool {
         Kind::Create(create) => create.stage == CreateStage::RollingBack,
         Kind::Fork(fork) => fork.stage == ForkStage::RollingBack,
         Kind::RemoveUnheld(unheld) => unheld.rolling_back,
+        Kind::ManageWorktree(job) => job.rolling_back,
         Kind::CreateWorkspace | Kind::Seat(_) | Kind::Relocate(_) | Kind::Restore | Kind::Resume { .. } | Kind::Reconcile(_) | Kind::Start { .. } => false,
     }
 }
@@ -675,6 +690,10 @@ fn journal_removed(state: &mut State, id: OpId, attempt: u32, result: StepResult
     }
     book.removing = None;
     let rolled_back = rolling_back(op);
+    if let Some(status) = managed::job(op).and_then(|job| job.result) {
+        let result = if result.is_err() { Ok(keepdeck_lifecycle_api::worktree::Status::Unknown) } else { status };
+        answer_op(op, fx, Answer::Worktree { op: id, result });
+    }
     match result {
         Ok(()) => {
             if rolled_back {
@@ -728,6 +747,7 @@ fn advance(state: &mut State, id: OpId, fx: &mut Fx) {
         Kind::Relocate(_) => create::advance_relocate(state, id, fx),
         Kind::Teardown(_) => teardown::advance(state, id, fx),
         Kind::Restore | Kind::Resume { .. } => create::advance_flag(state, id, fx),
+        Kind::ManageWorktree(_) => managed::advance(state, id),
         Kind::RemoveUnheld(_) => teardown::advance_unheld(state, id, fx),
         Kind::Reconcile(_) => boot::advance_reconcile(state, id, fx),
         // A step ends with its command's answer: what it moved, its row took
@@ -804,6 +824,7 @@ pub fn work(state: &State) -> Owed<Effect, Event> {
             Kind::Create(create) => create::work(state, id, op, create, owed),
             Kind::Fork(fork) => create::work_fork(state, id, op, fork, owed),
             Kind::Teardown(teardown) => teardown::work(state, id, op, teardown, owed),
+            Kind::ManageWorktree(job) => managed::work(id, job, owed),
             Kind::RemoveUnheld(unheld) => teardown::work_unheld(state, id, unheld, owed),
             Kind::Reconcile(reconcile) => boot::work(id, reconcile, owed),
             Kind::Seat(seat) => create::owe_plan_deadline(id, op, seat.plan_expired, owed),

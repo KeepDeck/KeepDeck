@@ -74,6 +74,14 @@ async fn bounded<T>(limit: Option<Duration>, work: impl std::future::Future<Outp
 impl Effects<Effect, Event> for Handler {
     fn run(&mut self, effect: Effect, events: &Events<Event>) {
         match effect {
+            Effect::ManageWorktree { op, request, recovering, protected } => {
+                let doors = self.doors.clone();
+                events.spawn(async move {
+                    let result = supervised(move || Ok(doors.manage_worktree(&request.ticket, recovering, &protected)))
+                        .await.unwrap_or(Ok(keepdeck_lifecycle_api::worktree::Status::Unknown));
+                    Some(Event::WorktreeDone { op, result })
+                });
+            }
             Effect::Answer { ask, answer } => {
                 // Nobody waiting is no error: the caller stopped waiting.
                 self.pending.complete(ask, answer);

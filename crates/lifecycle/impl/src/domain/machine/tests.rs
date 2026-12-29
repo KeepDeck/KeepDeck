@@ -9223,6 +9223,111 @@ fn live_roots_change_on_a_batched_return_or_new_instance_but_ignore_stale_facts(
     assert_ne!(returned.directory.generation, sim.state.live_roots().0[&ws()].directory.generation);
 }
 
+fn standalone(sim: &mut Sim, source: &str, destination: &str, branch: &str) -> AskId {
+    use keepdeck_lifecycle_api::worktree::{Action, Request, Ticket};
+    let ask = sim.next_ask();
+    let generation = sim.state.live_roots().0[&ws()].directory.generation;
+    let ticket = Ticket {
+        repo: "/repo".into(), path: source.into(), branch: Some(branch.into()), head: "head".into(),
+        action: Action::Move { id: "linked".into(), path: destination.into() },
+        common: (1, 2), source: Some((1, 3)), admin: Some((1, 4)), parent: Some((1, 5)),
+        root: (1, 6), registration: 7, version: "version".into(),
+    };
+    sim.send(Event::ManageWorktree { ask, request: Box::new(Request { workspace: ws(), team: None, generation, ticket }) });
+    ask
+}
+
+fn standalone_writer(sim: &mut Sim) -> Answer {
+    let ask = sim.next_ask();
+    let generation = sim.state.live_roots().0[&ws()].directory.generation;
+    sim.send(Event::BeginRootWrite { ask, workspace: ws(), team: None, generation, claim: Default::default() });
+    sim.answer(ask).unwrap()
+}
+
+#[test]
+fn standalone_respects_active_foreign_and_pending_locations_and_writers() {
+    let mut sim = Sim::starting(root_facts());
+    for path in ["/repo", "/wt", "/wt/kd-app-1", "/WT/KD-APP-1/sub", "/b"] {
+        for (src, dst) in [(path, "/new"), ("/old", path)] {
+            let ask = standalone(&mut sim, src, dst, "topic");
+            assert_eq!(sim.answer(ask), Some(Answer::refused(Refusal::Busy)), "{src} to {dst}");
+        }
+    }
+    let ask = standalone(&mut sim, "/old", "/new", "kd/app/1");
+    assert_eq!(sim.answer(ask), Some(Answer::refused(Refusal::LocationHeld)));
+    let Answer::Leased { permit } = standalone_writer(&mut sim) else { panic!("root writable") };
+    let ask = standalone(&mut sim, "/old", "/new", "topic");
+    assert_eq!(sim.answer(ask), Some(Answer::refused(Refusal::Busy)));
+    sim.send(Event::WriteEnded { permit });
+    sim.intent(Intent::CreateTeam { workspace: ws(), team: team("n"), site: Site::Existing { cwd: Dir::new("/new") }, draft: draft(), members: vec![draft()] });
+    let ask = standalone(&mut sim, "/old", "/new", "topic");
+    assert_eq!(sim.answer(ask), Some(Answer::refused(Refusal::Busy)));
+}
+
+#[test]
+fn standalone_holds_both_paths_until_the_result_is_durable_and_only_observes_on_reboot() {
+    use keepdeck_lifecycle_api::worktree::Status;
+    let mut sim = Sim::starting(root_facts());
+    let teams = sim.state.world.teams.clone();
+    let ask = standalone(&mut sim, "/old", "/new", "topic");
+    assert_eq!(sim.answer(ask), None);
+    assert!(!sim.owed().iter().any(|e| matches!(e, Effect::ManageWorktree { .. })));
+    assert_eq!(standalone_writer(&mut sim), Answer::refused(Refusal::Busy));
+    assert!(create::held(&sim.state, &ws()).branches.contains("topic"));
+    for path in ["/old", "/new/sub"] {
+        let attach = sim.intent(Intent::CreateTeam { workspace: ws(), team: team("n"), site: Site::Existing { cwd: Dir::new(path) }, draft: draft(), members: vec![draft()] });
+        assert_eq!(sim.answer(attach), Some(Answer::refused(Refusal::LocationHeld)));
+    }
+    sim.flush_journals();
+    let (&op, entry) = sim.disk.iter().next().unwrap();
+    let restored = serde_json::from_slice(&serde_json::to_vec(entry).unwrap()).unwrap();
+    assert!(sim.owed().iter().any(|e| matches!(e, Effect::ManageWorktree { recovering: false, protected, .. } if protected.contains(&Dir::new("/b")))));
+    sim.send(Event::WorktreeDone { op, result: Ok(Status::Completed) });
+    assert!(managed::reserved(&sim.state, &Dir::new("/old")));
+    assert_eq!(sim.answer(ask), None);
+    sim.flush_journals();
+    assert_eq!(sim.answer(ask), Some(Answer::Worktree { op, result: Ok(Status::Completed) }));
+    assert!(!create::held(&sim.state, &ws()).branches.contains("topic"));
+    assert_eq!(sim.state.world.teams, teams);
+    assert!(sim.disk.is_empty());
+
+    let mut recovered = Sim::booted_with(start_deck(), vec![restored]);
+    recovered.drive();
+    assert!(recovered.owed().iter().any(|e| matches!(e, Effect::ManageWorktree { recovering: true, .. })));
+    recovered.send(Event::WorktreeDone { op, result: Ok(Status::Unknown) });
+    recovered.drive();
+    assert!(recovered.disk.is_empty());
+    let mut baseline = Sim::booted_with(start_deck(), Vec::new());
+    baseline.drive();
+    assert_eq!(recovered.cleaned, baseline.cleaned, "only the usual store reconciliation");
+}
+
+#[test]
+fn standalone_never_dispatches_after_a_failed_first_write() {
+    let mut sim = Sim::starting(root_facts());
+    let ask = standalone(&mut sim, "/old", "/new", "topic");
+    let (op, attempt) = sim.owed().into_iter().find_map(|effect| match effect {
+        Effect::WriteJournal { op, attempt, .. } => Some((op, attempt)),
+        _ => None,
+    }).unwrap();
+    sim.send(Event::JournalWritten { op, attempt, result: Err("full".into()) });
+    assert!(!sim.owed().iter().any(|e| matches!(e, Effect::ManageWorktree { .. })));
+    sim.flush_journals();
+    assert_eq!(sim.answer(ask), Some(Answer::refused(Refusal::JournalUnavailable)));
+    assert!(!managed::reserved(&sim.state, &Dir::new("/new")));
+}
+
+#[test]
+fn standalone_rechecks_the_live_assignment_after_journaling() {
+    use keepdeck_lifecycle_api::worktree::Failure;
+    let mut sim = Sim::starting(root_facts());
+    let ask = standalone(&mut sim, "/old", "/new", "topic");
+    sim.facts(|facts| facts.workspaces.get_mut(&ws()).unwrap().instance = "reassigned".into());
+    sim.flush_journals();
+    assert!(matches!(sim.answer(ask), Some(Answer::Worktree { result: Err(Failure::Stale), .. })));
+    assert!(sim.disk.is_empty());
+}
+
 #[test]
 fn root_write_reserves_branch_names_until_release_without_rebinding_a_team() {
     let mut sim = Sim::starting(root_facts());

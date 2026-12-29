@@ -477,6 +477,12 @@ pub struct MemberDecision {
 #[serde(tag = "kind", rename_all = "camelCase")]
 #[ts(export, export_to = "lifecycle/")]
 pub enum Answer {
+    /// Only the private worktree door asks for this completion.
+    #[ts(skip)]
+    Worktree {
+        op: OpId,
+        result: keepdeck_lifecycle_api::worktree::StepResult,
+    },
     /// Begin the new deck above every revision the preceding page reported.
     PageActivated { #[ts(type = "number")] page: u64, revision: Revision },
     Members { decisions: Vec<MemberDecision> },

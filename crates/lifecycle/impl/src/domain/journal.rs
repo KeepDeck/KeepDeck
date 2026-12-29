@@ -78,6 +78,8 @@ pub struct Discard {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Work {
+    /// A recovered standalone ticket is observed, never executed again.
+    ManageWorktree { request: Box<keepdeck_lifecycle_api::worktree::Request>, space: Dir },
     /// A team whose worktree a ticket creates — a creation, its Retry.
     Create { team: TeamId, ticket: Ticket },
     /// A Close, with its membership as final as the ops before it left it.

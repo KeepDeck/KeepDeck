@@ -250,6 +250,9 @@ pub fn abandon(op: &mut Op, by: OpId) {
 /// live session in it, a launch admitted into it and not taken over by
 /// `except`, a creation's ticket or candidate, another operation's deletion.
 pub fn folder_held(state: &State, dir: &Dir, except: Option<OpId>) -> bool {
+    if super::managed::reserved(state, dir) {
+        return true;
+    }
     let leaving: BTreeSet<TeamId> = except
         .and_then(|id| state.ops.get(&id))
         .map(|op| op.scope().teams.into_iter().collect())
