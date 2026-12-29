@@ -6,7 +6,9 @@ use super::{
     control::{self, Error},
     git, oid, plan, start, Operation,
 };
-use crate::{checkout::Checkout, cmd, commit, compare, guard, index, snapshot, GitError};
+use crate::{
+    checkout::Checkout, cmd, commit, compare, guard, index, snapshot, status::StatusKind, GitError,
+};
 use keepdeck_fs::beneath::open_dir;
 use sha2::{Digest, Sha256};
 use std::{ffi::OsStr, os::unix::ffi::OsStrExt, path::Path, process::Command};
@@ -24,8 +26,14 @@ pub struct Point {
     pub proof: [u8; 32],
     pub version: String,
     pub conflict: bool,
-    pub staged_only: bool,
+    pub reset_safe: bool,
     pub clean: bool,
+}
+
+impl Point {
+    pub fn staged_only(&self) -> bool {
+        self.reset_safe && !self.conflict
+    }
 }
 
 fn run((command, shown): (Command, Vec<String>), input: &[u8]) -> Result<Vec<u8>, GitError> {
@@ -123,11 +131,19 @@ impl Replay<'_> {
             hash.update(stat.changed.1.to_be_bytes());
         }
         control::current(self.checkout, &snap.version)?;
+        // A deletion has no worktree stamp to include in the proof. Untracked
+        // entries also report '.' in the unstaged column.
+        let reset_safe = snap.status.entries.iter().all(|e| match &e.kind {
+            StatusKind::Unmerged(conflict) => conflict.worktree_mode != 0,
+            StatusKind::Untracked => false,
+            _ => e.unstaged == '.',
+        });
+        let conflict = control::unmerged(&snap);
         Ok(Point {
             tip: tip.to_owned(),
             proof: hash.finalize().into(),
-            conflict: control::unmerged(&snap),
-            staged_only: snap.status.entries.iter().all(|e| e.unstaged == '.'),
+            conflict,
+            reset_safe,
             clean: snap.status.entries.is_empty(),
             version: snap.version,
         })
@@ -188,7 +204,7 @@ impl Replay<'_> {
 
     pub fn apply(&self, before: &Point, id: &str) -> Result<Point, Error> {
         self.validate(id)?;
-        if before.conflict || !before.staged_only {
+        if !before.staged_only() {
             return Err(Dirty);
         }
         let root = self.checkout.selected();
@@ -234,7 +250,7 @@ impl Replay<'_> {
             Err(_) => return Err(Unavailable),
         };
         let after = self.observe(&before.tip)?;
-        if after.conflict != conflict || (!conflict && !after.staged_only) {
+        if after.conflict != conflict || (!conflict && !after.staged_only()) {
             return Err(Changed);
         }
         Ok(after)
@@ -242,7 +258,7 @@ impl Replay<'_> {
 
     pub fn commit(&self, before: &Point, first: &str, message: &str) -> Result<Point, Error> {
         self.validate(first)?;
-        if before.conflict || !before.staged_only {
+        if !before.staged_only() {
             return Err(Dirty);
         }
         let root = self.checkout.selected();
@@ -299,7 +315,7 @@ impl Replay<'_> {
     /// Caller supplies the exact recorded pause proof, never the refreshed
     /// one. An intervening edit must survive an attempted abort.
     pub fn restore(&self, point: &Point, recorded: [u8; 32]) -> Result<(), Error> {
-        if point.proof != recorded {
+        if !point.reset_safe || point.proof != recorded {
             return Err(Changed);
         }
         let root = self.checkout.selected();

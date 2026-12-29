@@ -18,6 +18,8 @@ fn fixture(dir: &Path) -> (Checkout, String, String, String, String) {
         b"",
     );
     git(dir, &["config", "core.editor", "touch editor-ran"], b"");
+    fs::write(dir.join("keep"), "keep").unwrap();
+    git(dir, &["add", "keep"], b"");
     let base = change(dir, "one", "base");
     let a = change(dir, "one", "A");
     let b = change(dir, "two", "B");
@@ -85,6 +87,28 @@ fn abort_restores_only_the_recorded_conflict_and_rejects_an_external_todo() {
     replay.restore(&stop, stop.proof).unwrap();
     assert_eq!(fs::read_to_string(root.join("one")).unwrap(), "C");
     assert_eq!(git(root, &["symbolic-ref", "HEAD"], b""), "refs/heads/main");
+}
+
+#[test]
+fn a_refreshed_conflict_cannot_restore_an_unrelated_deleted_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let (checkout, base, _, _, c) = fixture(root);
+    let replay = Replay {
+        checkout: &checkout,
+        branch: "main",
+        original: &c,
+    };
+    let version = snapshot::read_for_index(&checkout).unwrap().version;
+    let start = replay.detach(&version, &base).unwrap();
+    let stop = replay.apply(&start, &c).unwrap();
+    assert!(stop.conflict);
+    fs::remove_file(root.join("keep")).unwrap();
+    let refreshed = replay.observe(&base).unwrap();
+    assert_eq!(replay.restore(&refreshed, stop.proof), Err(Changed));
+    assert!(!root.join("keep").exists());
+    assert_eq!(git(root, &["rev-parse", "HEAD"], b""), base);
+    assert!(replay.observe(&base).unwrap().conflict);
 }
 
 #[test]

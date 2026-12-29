@@ -164,10 +164,43 @@ async fn edit_reopens_without_unmerged_files_and_commits_the_confirmed_message_a
     fs::write(root.join("keep"), "keep").unwrap();
     fs::write(root.join("one"), "edited").unwrap();
     git(root, &["add", "one"]);
+    let notes = root.join("notes.tmp");
+    fs::write(&notes, "local").unwrap();
+    let journal = home.path().join("journal");
+    let before = fs::read(&journal).unwrap();
+    assert!(matches!(
+        session.status().await,
+        GitOperation::Rewrite {
+            status: Status::Paused {
+                can_continue: false,
+                ..
+            }
+        }
+    ));
+    assert_eq!(
+        session
+            .preview(
+                &base,
+                2,
+                Request::Resume {
+                    id: original.clone(),
+                    abort: false,
+                    message: None,
+                }
+            )
+            .await,
+        Err(GitFailure::Stale)
+    );
+    assert_eq!(fs::read(&journal).unwrap(), before);
+    assert_eq!(read(root, &["rev-parse", "HEAD"]), base);
+    assert_eq!(fs::read(&notes).unwrap(), b"local");
+    fs::remove_file(notes).unwrap();
+    drop(session);
+    let session = Session::open(root).await;
     let token = session
         .preview(
             &base,
-            2,
+            1,
             Request::Resume {
                 id: original,
                 abort: false,

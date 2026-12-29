@@ -39,19 +39,6 @@ fn replay<'a>(checkout: &'a Checkout, plan: &'a GitIntegrationPlan) -> Replay<'a
     }
 }
 
-// An unstaged deletion has no worktree file stamp. Reject it both at
-// confirmation and immediately before the destructive read-tree.
-fn reset_safe(checkout: &Checkout, point: &Point) -> bool {
-    keepdeck_git::snapshot::read_for_index(checkout).is_ok_and(|snap| {
-        snap.version == point.version
-            && snap.status.entries.iter().all(|e| match &e.kind {
-                keepdeck_git::status::StatusKind::Unmerged(conflict) => conflict.worktree_mode != 0,
-                keepdeck_git::status::StatusKind::Untracked => false,
-                _ => e.unstaged == '.',
-            })
-    })
-}
-
 impl Checkpoint {
     fn save(&self, journal: &Journal, checkout: &Checkout) -> Result<[u8; 32], Failure> {
         let bytes = serde_json::to_vec(self).map_err(|_| Failure::IndexJournal)?;
@@ -88,7 +75,7 @@ impl Checkpoint {
         Ok(Some((saved, point, digest)))
     }
 
-    fn status(&self, checkout: &Checkout, point: &Point) -> Option<Status> {
+    fn status(&self, point: &Point) -> Option<Status> {
         let plan = self.plan.rewrite.as_ref()?;
         let cursor = self.cursor;
         let group = plan.groups.get(cursor.group)?;
@@ -101,8 +88,8 @@ impl Checkpoint {
             oid: group.members.get(cursor.member)?.clone(),
             message: group.message.clone(),
             conflict: cursor.phase == Phase::Conflict,
-            can_abort: point.proof == self.proof && reset_safe(checkout, point),
-            can_continue: point.staged_only && !point.conflict,
+            can_abort: point.proof == self.proof && point.reset_safe,
+            can_continue: point.staged_only(),
         })
     }
 }
@@ -110,9 +97,7 @@ impl Checkpoint {
 pub(super) fn status(journal: &Journal, checkout: &Checkout, version: &str) -> Option<Status> {
     match Checkpoint::load(journal, checkout, version) {
         Ok(None) => None,
-        Ok(Some((saved, point, _))) => {
-            Some(saved.status(checkout, &point).unwrap_or(Status::Unknown))
-        }
+        Ok(Some((saved, point, _))) => Some(saved.status(&point).unwrap_or(Status::Unknown)),
         Err(_) => Some(Status::Unknown),
     }
 }
@@ -158,8 +143,8 @@ impl Resume {
             &mut plan,
             self.abort,
             self.message,
-            saved.proof == point.proof && (!self.abort || reset_safe(checkout, &point)),
-            !point.conflict && point.staged_only,
+            saved.proof == point.proof && point.reset_safe,
+            point.staged_only(),
         )?;
         let mut stamp = Sha256::new();
         stamp.update(digest);
@@ -322,10 +307,7 @@ impl Checkpoint {
                 action => {
                     match action {
                         Effect::Publish => git.publish(&point),
-                        Effect::Restore if reset_safe(git.checkout, &point) => {
-                            git.restore(&point, previous)
-                        }
-                        Effect::Restore => return Err(Failure::Stale),
+                        Effect::Restore => git.restore(&point, previous),
                         _ => unreachable!(),
                     }
                     .map_err(failure)?;
