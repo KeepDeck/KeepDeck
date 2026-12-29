@@ -1,8 +1,9 @@
-import type { GitComparison, GitFailure, GitLocalView, GitOperations } from "@keepdeck/plugin-api";
+import { startMerge, type MergeDraft } from "./mergeDraft";
+import type { GitConflictFile, GitComparison, GitFailure, GitLocalView, GitOperations } from "@keepdeck/plugin-api";
 import { workingRows } from "./workingRows";
 import { lineAction, lineRanges, pickLines, sameLines, type LineDraft, type PickLines } from "./lineSelection";
 import type { History } from "./history";
-import type { Session } from "./session";
+import { targetOf, type Session } from "./session";
 
 export type FileSource = {
   scope: string;
@@ -14,7 +15,17 @@ export type FileSource = {
   | { kind: "commit"; selection: string; oid: string }
 );
 
+export interface MergeEditor {
+  file: GitConflictFile;
+  draft: MergeDraft;
+  status?: "saving" | "saved" | "unknown" | GitFailure;
+  stale?: boolean;
+  detached?: boolean;
+}
+
 interface Preview {
+  merge?: MergeEditor;
+  unsupported?: "resolutionTooLarge" | "resolutionUnsupported";
   source: FileSource;
   comparison?: GitComparison;
   failure?: GitFailure;
@@ -30,6 +41,10 @@ export type OpenFile = (file: FileSource) => void;
 export function createFilePreview(git: GitOperations, session: Session, history: History) {
   const listeners = new Set<() => void>();
   let state: Preview | null = null;
+  // Bound unsaved files per checkout, never evict a user's work to make room.
+  type Local = Extract<FileSource, { kind: "local" }>;
+  const edits = new Map<string, MergeEditor & { source: Local }>();
+  let editTarget: string | undefined;
 
   function publish(value: Preview | null) {
     state = value;
@@ -52,14 +67,26 @@ export function createFilePreview(git: GitOperations, session: Session, history:
   // Never reuse a status index from an older observation. An unrelated
   // working tree edit leaves a historical comparison valid.
   const unsubscribe = session.subscribe(() => {
+    // A dock hide releases the live grant, not the user's draft. A new
+    // selection must read again before offering any write.
+    const { facts, teamId } = session.getSnapshot();
+    if (facts.place !== "hidden") {
+      const target = targetOf(facts, teamId);
+      if (editTarget !== target) edits.clear();
+      editTarget = target;
+    }
     if (!state || current(state.source)) return;
     const { source } = state;
     const { snapshot } = session.getSnapshot();
     if (source.kind === "local" && snapshot?.scope === source.scope) {
-      if (state.missingAt === snapshot.version) return;
+      if (state.missingAt === snapshot.version || state.merge?.status === "saving") return;
       const row = workingRows(snapshot.changes).find(item => item.key === source.key);
       if (row?.kind === "file") {
         void load({ ...source, index: row.index, version: snapshot.version });
+        return;
+      }
+      if (state.merge && edits.has(source.key)) {
+        publish({ source, merge: { ...state.merge, stale: true, detached: true }, missingAt: snapshot.version });
         return;
       }
       if (state.draft) {
@@ -81,6 +108,35 @@ export function createFilePreview(git: GitOperations, session: Session, history:
     const pending = { source, draft, loading: true };
     publish(pending);
     const { scope, version, index } = source;
+    let unsupported: Preview["unsupported"];
+    if (source.kind === "local" && source.view.kind === "conflict" && session.getSnapshot().snapshot?.repository) {
+      const result = await git.conflict(scope, version, index).catch(() => ({ ok: false, error: "unavailable" } as const));
+      if (state !== pending) return;
+      const saved = edits.get(source.key);
+      if (result.ok) {
+        const file = result.value;
+        const stale = saved && (saved.file.working !== file.working ||
+          JSON.stringify(saved.file.blocks) !== JSON.stringify(file.blocks));
+        const merge: MergeEditor = stale ? { ...saved, stale: true }
+          : { file, draft: saved?.draft ?? startMerge(file), status: saved?.status };
+        publish({ source, merge });
+        return;
+      }
+      if (result.error === "revoked" || result.error === "changed") {
+        session.invalidate(scope, result.error);
+        return;
+      }
+      if (saved) {
+        publish({ source, merge: { ...saved, stale: true } });
+        return;
+      }
+      if (result.error !== "resolutionUnsupported" && result.error !== "resolutionTooLarge") {
+        publish({ source, failure: result.error });
+        if (result.error === "stale") session.refresh();
+        return;
+      }
+      unsupported = result.error;
+    }
     const request = source.kind === "commit"
       ? git.compareCommit(scope, version, source.selection, index)
       : git.compareLocal(scope, version, index, source.view);
@@ -92,12 +148,81 @@ export function createFilePreview(git: GitOperations, session: Session, history:
       const reviewing = intent === "review";
       if (reviewing && draft && snapshot && lineAction(snapshot, source, comparison) && sameLines(draft.comparison, comparison)) {
         publish({ source, comparison, draft: { ...draft, comparison } });
-      } else publish({ source, comparison, draft, reviewing });
+      } else publish({ source, comparison, draft, reviewing, unsupported });
     } else if (result.error === "revoked" || result.error === "changed") session.invalidate(scope, result.error);
     else {
       publish({ source, draft, failure: result.error });
       if (result.error === "stale") session.refresh();
     }
+  }
+
+  // A file staged externally can disappear entirely from status. Expose
+  // its draft for copying without ever using the old index to read or save.
+  function detachedDrafts() {
+    const { snapshot } = session.getSnapshot();
+    if (!snapshot || !edits.size) return [];
+    const absent = new Set(edits.keys());
+    for (const row of workingRows(snapshot.changes)) {
+      if (row.group !== "conflict" || !absent.size) break;
+      absent.delete(row.key);
+    }
+    return [...edits.values()].filter(({ source }) => absent.has(source.key))
+      .map(saved => ({
+        path: saved.source.path, key: saved.source.key,
+        open() {
+          if (snapshot !== session.getSnapshot().snapshot || edits.get(saved.source.key) !== saved) return;
+          publish({ source: saved.source, merge: { ...saved, stale: true, detached: true }, missingAt: snapshot.version });
+        },
+      }));
+  }
+
+  function mergeControls(file: Preview) {
+    const { source, merge } = file;
+    if (!merge || source.kind !== "local") return;
+    const { scope, key } = source;
+    const full = !edits.has(key) && edits.size >= 4;
+    return {
+      full,
+      change(draft: MergeDraft) {
+        if (file !== state || merge.status === "saving" || merge.stale || full) return;
+        const updated = { ...merge, source, draft, status: merge.status === "unknown" ? merge.status : undefined };
+        if (draft.text === merge.file.working) edits.delete(key);
+        else edits.set(key, updated);
+        publish({ source, merge: updated });
+      },
+      reset() {
+        if (file !== state || merge.status === "saving") return;
+        edits.delete(key);
+        if (merge.detached || !current(source)) publish(null);
+        else void load(source);
+      },
+      async save(click: MouseEvent) {
+        const { facts, index, committing, loading } = session.getSnapshot();
+        if (file !== state || merge.status === "saving" || merge.stale || !edits.has(key) ||
+            !current(source) || facts.place === "hidden" || !facts.interactive || index || committing || loading) return;
+        const pending = git.saveResolution(scope, source.version, source.index, merge.file.token, merge.draft.text, click);
+        const saving = { ...merge, source, status: "saving" as const };
+        edits.set(key, saving);
+        publish({ source, merge: saving });
+        const result = await pending.catch(() => ({ ok: true, value: "unknown" } as const));
+        if (edits.get(key) !== saving) return;
+        const status = result.ok ? result.value : result.error;
+        if (status === "saved") edits.delete(key);
+        else edits.set(key, { ...merge, source, status });
+        if (status === "revoked" || status === "changed") {
+          session.invalidate(scope, status);
+          return;
+        }
+        if (state?.merge?.draft === merge.draft) {
+          // A write consumes the grant even on failure. A new read is
+          // required before this draft can ever be submitted again.
+          const open = state.source;
+          publish({ ...state, merge: { ...state.merge, status, stale: true } });
+          if (current(open) && !state.missingAt) void load(open);
+        }
+        session.refresh();
+      },
+    };
   }
 
   function lineControls(file: Preview) {
@@ -144,7 +269,7 @@ export function createFilePreview(git: GitOperations, session: Session, history:
   }
 
   return {
-    lineControls,
+    lineControls, mergeControls, detachedDrafts,
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => { listeners.delete(listener); };
@@ -154,6 +279,8 @@ export function createFilePreview(git: GitOperations, session: Session, history:
     close() { publish(null); },
     dispose() {
       state = null;
+      edits.clear();
+      editTarget = undefined;
       offHistory();
       unsubscribe();
       listeners.clear();

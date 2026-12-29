@@ -1,5 +1,10 @@
 import type { GitFailure, GitIndexAction, GitIndexRecovery, GitIndexResult, GitIndexSelection } from "@keepdeck/plugin-api";
 
+export const resolutionRefusals = {
+  resolutionUnsupported: "This conflict can’t be edited here.",
+  resolutionTooLarge: "The conflict or result is too large for this editor.",
+};
+
 export const indexRefusals = {
   indexJournal: "Couldn’t save the recovery record. The index was left unchanged.",
   indexTooLarge: "Selection or index too large. Try fewer files or use Git in a terminal.",

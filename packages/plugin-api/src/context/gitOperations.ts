@@ -187,6 +187,20 @@ export interface GitChange {
   detail: GitDetail;
 }
 
+export type GitConflictBlock =
+  | { kind: "common"; text: string }
+  | { kind: "conflict"; base: string; ours: string; theirs: string };
+
+export interface GitConflictFile {
+  scope: string;
+  version: string;
+  index: number;
+  token: string;
+  /** Exact working text, including manual edits. Blocks describe the three index stages. */
+  working: string;
+  blocks: GitConflictBlock[];
+}
+
 export type GitConflictSide = "base" | "ours" | "theirs" | "working";
 export type GitLocalView =
   | { kind: "staged" }
@@ -264,7 +278,8 @@ export type GitCommitResult = { kind: "committed"; oid: string } | { kind: "unkn
 export type GitNotice = "changed" | "lost";
 export type GitFailure = "unavailable" | "revoked" | "changed" | "notCheckout" | "headUnavailable"
   | "busy" | "stale" | "indexTooLarge" | "indexUnsupported" | "indexJournal"
-  | "commitMessage" | "commitUnsupported" | "commitIdentity";
+  | "commitMessage" | "commitUnsupported" | "commitIdentity"
+  | "resolutionUnsupported" | "resolutionTooLarge";
 export type GitResult<T> = { ok: true; value: T } | { ok: false; error: GitFailure };
 
 /** Available to the shipped Git plugin after activation. Each started discovery
@@ -300,6 +315,12 @@ export interface GitOperations {
   /** Read the literal checkout-relative path at a commit. File reads and
    * commit comparisons supersede each other at the same graph version. */
   file(scope: string, version: string, commit: string, path: GitName): Promise<GitResult<GitFile>>;
+  /** Read an unmerged text file at the checkout root. Replaces the previous save token. */
+  conflict(scope: string, version: string, index: number): Promise<GitResult<GitConflictFile>>;
+  /** Consume the latest token and a native Save click. Only the working file changes.
+   * Check the file after an uncertain result. Never replay a save. */
+  saveResolution(scope: string, version: string, index: number, token: string, text: string, click: MouseEvent):
+    Promise<GitResult<"saved" | "unknown">>;
   /** Use snapshot.version and the original index in snapshot.changes,
    * including for a folder. A new comparison supersedes the pending one. */
   compareLocal(scope: string, version: string, index: number, view: GitLocalView): Promise<GitResult<GitComparison>>;

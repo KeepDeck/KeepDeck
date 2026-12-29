@@ -51,7 +51,7 @@ afterEach(() => {
 function fixture() {
   const changes = vi.fn<GitOperations["changes"]>();
   const git: GitOperations = {
-    changes, discover: vi.fn(), snapshot: vi.fn(), commit: vi.fn(), commitRequirements: vi.fn(), waitForChange: vi.fn(), close: vi.fn(), graph: vi.fn(),
+    changes, discover: vi.fn(), snapshot: vi.fn(), conflict: vi.fn(), saveResolution: vi.fn(), commit: vi.fn(), commitRequirements: vi.fn(), waitForChange: vi.fn(), close: vi.fn(), graph: vi.fn(),
     search: vi.fn(), tree: vi.fn(), file: vi.fn(), compareCommit: vi.fn(), compareLocal: vi.fn(), changeIndex: vi.fn(),
   };
   const invalidate = vi.fn();

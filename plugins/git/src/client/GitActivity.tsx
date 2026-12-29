@@ -1,6 +1,6 @@
 import { Button, ChevronDownIcon, ChevronUpIcon } from "@keepdeck/ui-kit";
 import { useId, useRef, useState } from "react";
-import { commitRefusals, indexRefusals, type Entry } from "./activity";
+import { commitRefusals, indexRefusals, resolutionRefusals, type Entry } from "./activity";
 import { headUnavailable } from "./names";
 import type { SessionState } from "./session";
 import "./activity.css";
@@ -8,6 +8,7 @@ import "./activity.css";
 const reasons = {
   ...indexRefusals,
   ...commitRefusals,
+  ...resolutionRefusals,
   busy: "The index is busy. Wait for Git to finish, then refresh.",
   changed: "The checkout changed. Refresh before trying again.",
   stale: "Changes are out of date. Check the refreshed file list.",

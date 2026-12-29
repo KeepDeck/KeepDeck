@@ -6,6 +6,7 @@ import { isEventNode } from "@keepdeck/ui-kit/useAwayClose";
 import { Navigation } from "./Navigation";
 import type { NavigationItem } from "./navigationModel";
 import { actionsFor, type GitItem, type OpenMenu } from "./objectMenu";
+import { ConflictEditor } from "./ConflictEditor";
 import { Comparison } from "./Comparison";
 import { createFilePreview, type FilePreview, type FileSource } from "./filePreview";
 import type { Steps } from "./FileSteps";
@@ -15,7 +16,7 @@ import { createGraphModel, type GraphModel } from "./graphModel";
 import type { FirstPages } from "./history";
 import { gitName, headUnavailable } from "./names";
 import { canCommit, createSession, targetOf, type Session } from "./session";
-import { commitRefusals, indexRefusals } from "./activity";
+import { commitRefusals, indexRefusals, resolutionRefusals } from "./activity";
 import { OperationStatus } from "./OperationStatus";
 import { workingRows } from "./workingRows";
 import { GitActivity } from "./GitActivity";
@@ -27,6 +28,7 @@ const Changes = memo(WorkingTree);
 const problems: Record<GitFailure, string> = {
   ...indexRefusals,
   ...commitRefusals,
+  ...resolutionRefusals,
   unavailable: "Couldn’t read this repository.",
   revoked: "This working directory is no longer available.",
   changed: "The repository changed while Git was reading it.",
@@ -123,6 +125,8 @@ function Panel({ session, graph, git, preview, clipboard }: {
     }
   }
   const source = file?.source;
+  const merge = file && preview.mergeControls(file);
+  const status = file?.merge?.status;
   const lines = file && !reviewing ? preview.lineControls(file) : undefined;
   const openWorkingFile = useCallback((file: FileSource) => {
     // A pending reference lookup must not replace the file's inspector.
@@ -235,6 +239,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
               const target = event.target;
               if (!isEventNode(target) || !event.currentTarget.contains(target) ||
                   !("closest" in target) || typeof target.closest !== "function") return;
+              if (!event.altKey && target.closest(".kdg-merge-lines")) return;
               if (target.closest("input, textarea, select, [contenteditable], [role=textbox], [role=combobox], [role=menu], [role=menuitem]")) return;
               if (!target.closest(".kdg-preview, .kdg-file-steps") &&
                   !target.closest(event.altKey ? ".kdg-working" : ".kdg-change")) return;
@@ -260,6 +265,13 @@ function Panel({ session, graph, git, preview, clipboard }: {
                 )}
                 {file && (
                   <section className="kdg-preview" aria-label="Changes in file">
+                    {file.merge && merge ? (
+                      <ConflictEditor merge={file.merge} controls={merge} path={file.source.path}
+                        rebase={repo?.operation.kind === "rebase"} closeRef={closeDiff} stepRef={stepChange}
+                        canSave={interactive && !loading && !state.committing && !state.index} onClose={preview.close}
+                        error={status && status !== "saving" && status !== "saved" && status !== "unknown" ? problems[status] : undefined} />
+                    ) : <>
+                    {file.unsupported && <p className="kdg-note" role="status">{problems[file.unsupported]}</p>}
                     <Comparison comparison={lines?.draft?.comparison ?? file.comparison} controls={lines ?? undefined}
                       path={file.source.path} versionLabel={fileLabel(file.source)}
                       closeRef={closeDiff} stepRef={stepChange} onClose={preview.close} />
@@ -269,6 +281,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
                         <Button size="sm" onClick={() => preview.open(file.source)}>Retry</Button>
                       </div>
                     ) : !file.comparison && !lines?.draft && <p className="kdg-clean" role="status">Reading file…</p>}
+                    </>}
                   </section>
                 )}
               </div>
@@ -286,6 +299,10 @@ function Panel({ session, graph, git, preview, clipboard }: {
                 </section>
               ) : (
                 <>
+                  {!reviewing && preview.detachedDrafts().map(draft =>
+                    <Button key={draft.key} size="sm" onClick={draft.open} title={draft.path}>
+                      Recover draft · {draft.path}
+                    </Button>)}
                   <Changes key={snapshot.scope} snapshot={snapshot} open={openWorkingFile} tipJump={graph.jump()}
                     stagedOnly={reviewing}
                     changeIndex={session.changeIndex} indexDisabled={!interactive || loading || !!state.index || !!state.committing}

@@ -168,6 +168,10 @@ Call `compareLocal(scope, snapshot.version, index, view)` with the original zero
 
 A missing side is null. An empty file has empty text. Each present side carries its own path, mode when known, object ID for stored versions and content. Files over 1 MiB return a size. Binary data, symlinks and gitlinks have distinct markers. A newer comparison supersedes the pending one. On `stale`, check the selection and refresh the snapshot before selecting a row again.
 
+For a conflicted row in a full checkout, `conflict(scope, version, index)` returns the exact working text, three-way blocks from the index and a single-use token. The working text can already contain partial resolutions. Block numbers from the index do not identify editable ranges in that text. Stage 2 is ours and stage 3 is theirs. During rebase these mean the rebased history and the commit being replayed.
+
+Call `saveResolution(scope, version, index, token, text, click)` from the Save button with `data-git-resolution=""` during its native click. Saving replaces only the working file after rechecking checkout, status, stages and bytes. It neither stages the file nor continues the operation. Read again before another save. On `unknown`, inspect the working file before retrying. Keep a draft separate if the file changed. Regular UTF-8 files with both sides present are supported, up to 1 MiB per side and result. On `resolutionUnsupported` or `resolutionTooLarge`, a comparison can still be available.
+
 Both `compareLocal` and `compareCommit` return ordered `edits` without context lines. Each edit replaces `removed` lines starting at `before` with `added` lines starting at `after`. Both positions are zero-based. A missing side counts as empty. LF, CRLF and a missing final newline are distinct. A final newline ends the last line.
 
 An empty array means the texts match. `edits` is null if either side has a non-text marker, the two texts exceed 50,000 lines in total, or the result exceeds 4,096 edits. The file versions remain available.

@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
-import type { GitChange, GitComparison, GitOperations, GitSnapshot } from "@keepdeck/plugin-api";
+import type { GitChange, GitComparison, GitOperations, GitSnapshot, VisibleView } from "@keepdeck/plugin-api";
 import { present } from "@keepdeck/plugin-api/testing";
 import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtualGeometry.test-support";
 import { gitView } from "./view";
@@ -22,6 +22,7 @@ afterEach(() => {
 async function mount() {
   installResizeObserver();
   const list = pinListViewport("kdg-working", 300, 360, 28);
+  const source = pinListViewport("kdg-merge-lines", 220, 320, 22);
   const diff = pinListViewport("kdg-comparison-scroll", 500, 640, 20);
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
@@ -34,10 +35,12 @@ async function mount() {
   const changeIndex = vi.fn<GitOperations["changeIndex"]>().mockResolvedValue({ ok: true, value: "applied" });
   const commit = vi.fn<GitOperations["commit"]>();
   const commitRequirements = vi.fn<GitOperations["commitRequirements"]>();
+  const conflict = vi.fn<GitOperations["conflict"]>();
+  const saveResolution = vi.fn<GitOperations["saveResolution"]>();
   const git: GitOperations = {
     discover: async () => ({ ok: true, value: { scope: "scope", head, linked: false, extent: "checkout" } }),
     snapshot: async () => ({ ok: true, value: snapshot }),
-    commit, commitRequirements, waitForChange: () => new Promise(() => {}),
+    conflict, saveResolution, commit, commitRequirements, waitForChange: () => new Promise(() => {}),
     graph: async () => ({ ok: true, value: { scope: "scope", version: "v", rows: [], next: null } }),
     compareLocal: async (scope, version, _index, view) => {
       const pair: GitComparison = {
@@ -56,14 +59,20 @@ async function mount() {
     },
     changeIndex, close: vi.fn(), search: vi.fn(), tree: vi.fn(), changes: vi.fn(), file: vi.fn(), compareCommit: vi.fn(),
   };
-  const instance = gitView(git, { writeText: vi.fn() }).create({
+  const panel: VisibleView = {
     place: "panel", interactive: true, selectedPaneId: null,
     workspace: { id: "ws", name: "Workspace", instance: "one", cwd: "/repo", teams: [], panes: [] },
-  });
+  };
+  const instance = gitView(git, { writeText: vi.fn() }).create(panel);
+  const reopen = async () => {
+    await act(async () => { instance.update({ place: "hidden" }); });
+    await act(async () => { instance.update(panel); });
+  };
   cleanup.push(() => {
     act(() => root.unmount());
     instance.dispose();
     host.remove();
+    source();
     diff();
     list();
   });
@@ -87,8 +96,53 @@ async function mount() {
     set.call(field, value);
     field.dispatchEvent(new Event("input", { bubbles: true }));
   });
-  return { host, button, click, render, changeIndex, commit, commitRequirements, typeDraft, pairs, update, refresh };
+  return { host, button, click, render, reopen, conflict, saveResolution, changeIndex, commit, commitRequirements, typeDraft, pairs, update, refresh };
 }
+
+it("keeps a merge draft across files and refuses to overwrite an external resolution", async () => {
+  const { host, button, click, reopen, update, conflict, saveResolution, typeDraft, refresh, changeIndex } = await mount();
+  const file: GitChange = { path: "notes", staged: "U", unstaged: "U",
+    detail: { kind: "unmerged", sub: "N...", base: stage, ours: stage, theirs: stage, worktreeMode: stage.mode } };
+  const working = "<<<<<<< HEAD\nleft\n=======\nright\n>>>>>>> branch\n";
+  conflict.mockImplementation(async (scope, version, index) => ({ ok: true, value: {
+    scope, version, index, token: version, working: version === "external" ? "other" : working,
+    blocks: [{ kind: "conflict", base: "initial\n", ours: "left\n", theirs: "right\n" }],
+  } }));
+  update("stopped", [file, { ...row, path: "other" }]);
+  await refresh();
+  await click("Conflicts, Both modified, notes");
+  const result = () => present(host.querySelector<HTMLTextAreaElement>(".kdg-output"), "merge result");
+  expect(result().value).toBe(working);
+  await click("Take Base");
+  expect(result().value).toBe("initial\n");
+  await click("Take Theirs");
+  await typeDraft("right\nmanual\n");
+  await click("Unstaged, Modified, other");
+  await reopen();
+  await click("Conflicts, Both modified, notes");
+  expect(result().value).toBe("right\nmanual\n");
+  expect(button("Save").disabled).toBe(false);
+  update("external", [file]);
+  await refresh();
+  expect(result().value).toBe("right\nmanual\n");
+  expect(button("Save").disabled).toBe(true);
+  await click("Reload file");
+  expect(result().value).toBe("other");
+  await typeDraft("checked\n");
+  saveResolution.mockResolvedValue({ ok: true, value: "unknown" });
+  const clickEvent = await click("Save");
+  expect(saveResolution).toHaveBeenCalledExactlyOnceWith("scope", "external", 0, "external", "checked\n", clickEvent);
+  expect(host.textContent).toContain("Save not confirmed");
+  expect(changeIndex).not.toHaveBeenCalled();
+  await click("Close diff");
+  update("staged", []);
+  await refresh();
+  await click("Recover draft · notes");
+  expect(result().value).toBe("checked\n");
+  expect(result().readOnly).toBe(true);
+  await click("Discard draft");
+  expect(host.textContent).not.toContain("Recover draft");
+});
 
 it("commits once directly, keeping the draft until Git confirms publication", async () => {
   const { host, button, click, typeDraft, commit, commitRequirements, update } = await mount();
