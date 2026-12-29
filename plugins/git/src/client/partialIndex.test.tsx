@@ -43,6 +43,7 @@ async function mount() {
     snapshot: async () => ({ ok: true, value: snapshot }),
     planIntegration: vi.fn(), planBranch: vi.fn(), worktrees: vi.fn(), pickWorktreeParent: vi.fn(), openWorktree: vi.fn(), planWorktree: vi.fn(),
     remotes: vi.fn(), planRemote: vi.fn(), startPlan: vi.fn(),
+    planCommit: vi.fn(), publishCommit: vi.fn(), cancelCommit: vi.fn().mockResolvedValue(undefined),
     conflict, applyConflict, saveResolution, commit, commitRequirements, waitForChange: () => new Promise(() => {}),
     graph: async () => ({ ok: true, value: { scope: "scope", version: "v", rows: [], next: null } }),
     compareLocal: async (scope, version, _index, view) => {
@@ -99,7 +100,7 @@ async function mount() {
     set.call(field, value);
     field.dispatchEvent(new Event("input", { bubbles: true }));
   });
-  return { host, button, click, render, reopen, conflict, applyConflict, saveResolution, changeIndex, commit, commitRequirements, typeDraft, pairs, update, refresh };
+  return { host, button, click, render, reopen, git, conflict, applyConflict, saveResolution, changeIndex, commit, commitRequirements, typeDraft, pairs, update, refresh };
 }
 
 it("makes deletion explicit and invalidates confirmation if the file row changes", async () => {
@@ -333,4 +334,127 @@ it("blocks old coordinates when only the mode changes and drops them on a switch
   await click("Staged, Modified, notes");
   expect(host.querySelector(".kdg-line-tools")).toBeNull();
   expect(changeIndex).not.toHaveBeenCalled();
+});
+
+function option(host: HTMLElement, label: string) {
+  const field = [...host.querySelectorAll<HTMLInputElement>('.kdg-choice input')]
+    .find(input => input.parentElement?.textContent?.trim() === label);
+  return act(async () => present(field, label).click());
+}
+
+const publicLine = "ssh-ed25519 " + "A".repeat(68);
+const plan = {
+  scope: "scope", version: "first", token: "approval", tree: "b".repeat(40),
+  fingerprint: "SHA256:approved", amend: null,
+};
+
+async function pasteKey(host: HTMLElement, text: string) {
+  const field = present(host.querySelector<HTMLInputElement>('.kdg-approval input[type="text"]'), "public key");
+  const event = new Event("paste", { bubbles: true, cancelable: true });
+  Object.defineProperty(event, "clipboardData", { value: { getData: () => text } });
+  await act(async () => { field.dispatchEvent(event); });
+  expect(event.defaultPrevented).toBe(true);
+  expect(field.value).toBe("");
+}
+
+it("allows a message-only amendment and rechecks consent for the exact published merge", async () => {
+  const { host, click, typeDraft, git, update, refresh, button, commitRequirements } = await mount();
+  commitRequirements.mockResolvedValue({ ok: true, value: { hooks: false, signing: false } });
+  update("empty", []);
+  await refresh();
+  await typeDraft("New message");
+  expect(commitRequirements).not.toHaveBeenCalled();
+  await option(host, "Amend last commit");
+  const amend = { replaced: head.oid, parents: ["e".repeat(40), "f".repeat(40)], published: true };
+  vi.mocked(git.planCommit).mockResolvedValue({ ok: true, value: { ...plan, version: "empty", amend, fingerprint: null } });
+  await click("Review amendment");
+  expect(git.planCommit).toHaveBeenCalledWith("scope", "empty", "New message", true, null);
+  for (const id of [head.oid, ...amend.parents, plan.tree]) expect(host.textContent).toContain(id);
+  expect(host.textContent).toContain("published history");
+  expect(button("Amend commit").disabled).toBe(true);
+  await option(host, "Replace this commit");
+  await typeDraft("Revised");
+  expect(host.querySelector("[data-git-plan]")).toBeNull();
+  await click("Review amendment");
+  expect(button("Amend commit").disabled).toBe(true);
+  await option(host, "Replace this commit");
+  vi.mocked(git.publishCommit).mockResolvedValue({ ok: true, value: { kind: "committed", oid: "a".repeat(40) } });
+  const clickEvent = await click("Amend commit");
+  expect(git.publishCommit).toHaveBeenCalledExactlyOnceWith("scope", "approval", clickEvent);
+  expect(host.querySelector("textarea")?.value).toBe("");
+  expect(git.commit).not.toHaveBeenCalled();
+});
+
+it("signs only after explicit paste and fingerprint approval, with no unsigned retry", async () => {
+  const { host, typeDraft, git, click, button, commitRequirements } = await mount();
+  commitRequirements.mockResolvedValue({ ok: true, value: { hooks: false, signing: true } });
+  await typeDraft("Signed changes");
+  expect(button("Commit").disabled).toBe(true);
+  await option(host, "Sign with SSH");
+  await pasteKey(host, "-----BEGIN OPENSSH PRIVATE KEY-----");
+  await pasteKey(host, publicLine + "\nsecond line");
+  expect(git.planCommit).not.toHaveBeenCalled();
+  vi.mocked(git.planCommit).mockResolvedValueOnce({ ok: false, error: "commitSigning" })
+    .mockResolvedValue({ ok: true, value: plan });
+  await pasteKey(host, publicLine + " comment\n");
+  expect(git.planCommit).toHaveBeenCalledExactlyOnceWith("scope", "first", "Signed changes", false, publicLine);
+  expect(host.textContent).toContain("SSH agent");
+  expect(host.querySelector("textarea")?.value).toBe("Signed changes");
+  await pasteKey(host, publicLine);
+  expect(host.textContent).toContain(plan.fingerprint);
+  expect(host.textContent).not.toContain(publicLine);
+  expect(button("Sign and commit").disabled).toBe(true);
+  await option(host, "Sign with this key");
+  vi.mocked(git.publishCommit).mockResolvedValue({ ok: true, value: { kind: "committed", oid: head.oid } });
+  const clickEvent = await click("Sign and commit");
+  expect(git.publishCommit).toHaveBeenCalledExactlyOnceWith("scope", "approval", clickEvent);
+  expect(git.commit).not.toHaveBeenCalled();
+  expect(host.querySelector("textarea")?.value).toBe("");
+});
+
+it("requests cancellation once and keeps the signed amendment draft until publication answers", async () => {
+  const { host, typeDraft, git, click, button, commitRequirements } = await mount();
+  commitRequirements.mockResolvedValue({ ok: true, value: { hooks: false, signing: false } });
+  await typeDraft("Hold onto this");
+  await option(host, "Sign with SSH");
+  await option(host, "Amend last commit");
+  vi.mocked(git.planCommit).mockResolvedValue({ ok: true, value: {
+    ...plan, amend: { replaced: head.oid, parents: [], published: false },
+  } });
+  await pasteKey(host, publicLine);
+  expect(host.textContent).toContain("Root commit");
+  await option(host, "Replace this commit");
+  expect(button("Sign and amend").disabled).toBe(true);
+  await option(host, "Sign with this key");
+  let finish!: (value: Awaited<ReturnType<GitOperations["publishCommit"]>>) => void;
+  vi.mocked(git.publishCommit).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  await click("Sign and amend");
+  await click("Cancel commit");
+  expect(git.cancelCommit).toHaveBeenCalledExactlyOnceWith("scope", plan.token);
+  expect(button("Cancelling…").disabled).toBe(true);
+  await act(async () => finish({ ok: false, error: "commitCancelled" }));
+  expect(host.textContent).toContain("Commit cancelled");
+  expect(host.querySelector("textarea")?.value).toBe("Hold onto this");
+  expect(host.querySelector("[data-git-commit]")).toBeNull();
+  expect(git.commit).not.toHaveBeenCalled();
+});
+
+it("rejects a mismatched HEAD or missing signature without offering an unsigned fallback", async () => {
+  const { host, typeDraft, git, commitRequirements } = await mount();
+  commitRequirements.mockResolvedValue({ ok: true, value: { hooks: false, signing: false } });
+  await typeDraft("Approved only for this HEAD");
+  await option(host, "Amend last commit");
+  await option(host, "Sign with SSH");
+  vi.mocked(git.planCommit).mockResolvedValueOnce({ ok: true, value: {
+    ...plan, amend: { replaced: "e".repeat(40), parents: [], published: false },
+  } }).mockResolvedValueOnce({ ok: true, value: {
+    ...plan, fingerprint: null, amend: { replaced: head.oid, parents: [], published: false },
+  } });
+  for (let i = 0; i < 2; i++) {
+    await pasteKey(host, publicLine);
+    expect(host.querySelector("[data-git-plan], [data-git-commit]")).toBeNull();
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("out of date");
+  }
+  expect(git.publishCommit).not.toHaveBeenCalled();
+  expect(git.commit).not.toHaveBeenCalled();
 });

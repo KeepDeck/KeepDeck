@@ -74,6 +74,8 @@ type Receipt = Extract<GitIndexRecovery, { kind: "receipt" }>;
 type Outcome = GitIndexResult | GitFailure;
 
 export const commitRefusals = {
+  commitSigning: "Couldn’t sign. Check that the matching Ed25519 key is available in your SSH agent.",
+  commitCancelled: "Commit cancelled. Your draft is still here.",
   commitUnsupported: "Commit blocked. Check hooks, signing and operations in progress.",
   commitIdentity: "Set your Git user.name and user.email before committing.",
   commitMessage: "Enter a commit message of up to 64 KiB without NUL characters.",

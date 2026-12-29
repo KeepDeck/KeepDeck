@@ -29,6 +29,8 @@ function fixture() {
     snapshot: vi.fn<GitOperations["snapshot"]>().mockImplementation(async (id) => ok(snapshot(id, "v1"))),
     conflict: vi.fn(), applyConflict: vi.fn(), planIntegration: vi.fn(), planBranch: vi.fn(), worktrees: vi.fn(), pickWorktreeParent: vi.fn(), openWorktree: vi.fn(), planWorktree: vi.fn(),
     remotes: vi.fn(), planRemote: vi.fn(), startPlan: vi.fn<GitOperations["startPlan"]>(),
+    planCommit: vi.fn<GitOperations["planCommit"]>(), publishCommit: vi.fn<GitOperations["publishCommit"]>(),
+    cancelCommit: vi.fn<GitOperations["cancelCommit"]>().mockResolvedValue(undefined),
     saveResolution: vi.fn(), commit: vi.fn<GitOperations["commit"]>(), commitRequirements: vi.fn<GitOperations["commitRequirements"]>(),
     waitForChange: vi.fn<GitOperations["waitForChange"]>().mockImplementation(() => new Promise(() => {})),
     close: vi.fn<GitOperations["close"]>(),
@@ -585,5 +587,36 @@ it("retries a checkout replacement once and never reclaims a revoked scope", asy
   await until(session, (s) => s.failure === "revoked");
   expect(git.discover).toHaveBeenCalledTimes(3);
   expect(session.getSnapshot().scope).toBeUndefined();
+  session.dispose();
+});
+
+it("retires a late signing plan on hide without falling back to an unsigned commit", async () => {
+  const git = staged();
+  git.commitRequirements.mockResolvedValue(ok({ hooks: false, signing: false }));
+  const response = deferred<Awaited<ReturnType<GitOperations["planCommit"]>>>();
+  git.planCommit.mockReturnValueOnce(response.promise);
+  const session = createSession(git, panel);
+  await until(session, state => !!state.snapshot);
+  session.setDraft("Keep signing");
+  session.setCommitOptions({ amend: false, sign: true });
+  await until(session, state => typeof state.requirements === "object");
+  const current = session.getSnapshot().snapshot;
+  if (!current) throw new Error("Missing snapshot");
+  const pending = session.prepareCommit(current, "ssh-ed25519 " + "A".repeat(68));
+  expect(git.planCommit).toHaveBeenCalledOnce();
+  session.update({ place: "hidden" });
+  session.update(panel);
+  await until(session, state => typeof state.requirements === "object");
+  const plan = { token: "late", version: "version", scope: "root", fingerprint: "key", amend: null, tree: "e".repeat(40) };
+  response.resolve(ok(plan));
+  await pending;
+  expect(session.getSnapshot().draft).toBe("Keep signing");
+  expect(session.getSnapshot().commitReview).toBeUndefined();
+  const next = session.getSnapshot().snapshot;
+  if (!next) throw new Error("Missing snapshot");
+  await session.commit(next, new MouseEvent("click"), plan);
+  await session.commit(next, new MouseEvent("click"));
+  expect(git.commit).not.toHaveBeenCalled();
+  expect(git.publishCommit).not.toHaveBeenCalled();
   session.dispose();
 });

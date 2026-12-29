@@ -15,6 +15,7 @@ import { Comparison } from "./Comparison";
 import { createFilePreview, type FilePreview, type FileSource } from "./filePreview";
 import type { Steps } from "./FileSteps";
 import { CommitFiles } from "./CommitFiles";
+import { CommitOptions } from "./CommitOptions";
 import type { GitRangeChoice } from "@keepdeck/plugin-api";
 import { direction, RangeHeader } from "./Range";
 import { RevisionBrowser, type RevisionFile } from "./RevisionBrowser";
@@ -69,7 +70,7 @@ function commitNotice(requirements: GitCommitRequirements | "checking" | "unavai
   if (requirements === "unavailable") return "Couldn’t check commit hooks or signing.";
   if (requirements.hooks && requirements.signing) return "Commit hooks detected. This checkout also requires signed commits.";
   if (requirements.hooks) return "Commit hooks detected. Use Git in a terminal to run them.";
-  if (requirements.signing) return "This checkout requires signed commits. Use Git in a terminal to sign.";
+  if (requirements.signing) return "This checkout requires signing. Select Sign with SSH.";
   return null;
 }
 
@@ -334,7 +335,9 @@ function Panel({ session, graph, git, preview, clipboard }: {
             {scope?.extent === "folder" && <span>Folder only</span>}
           </div>
         )}
-        {reviewing ? <><strong>Commit preview</strong>{commitButton}</> :
+        {state.cancellation ? <Button size="sm" disabled={state.cancellation === "requested" || !interactive}
+          onClick={session.cancelCommit}>{state.cancellation === "requested" ? "Cancelling…" : "Cancel commit"}</Button> :
+        reviewing ? <><strong>Commit preview</strong>{commitButton}</> :
         <Button size="sm" variant="ghost" title="Refresh Git" disabled={!interactive || loading} onClick={session.refresh}>
           <RefreshIcon />
         </Button>}
@@ -512,9 +515,12 @@ function Panel({ session, graph, git, preview, clipboard }: {
                       <label>
                         Commit message
                         <textarea rows={2} {...noAutoCorrect} disabled={!interactive || state.committing} value={state.draft}
-                          placeholder="Describe the staged changes" onChange={event => session.setDraft(event.currentTarget.value)} />
+                          placeholder={state.options?.amend ? "Replacement commit message" : "Describe the staged changes"}
+                          onChange={event => session.setDraft(event.currentTarget.value)} />
                       </label>
-                      <div className="kdg-actions">
+                      <CommitOptions key={JSON.stringify([snapshot.scope, facts.place, snapshot.version])}
+                        state={state} snapshot={snapshot} session={session} disabled={actions.busy} />
+                      {!state.options && <div className="kdg-actions">
                         <Button size="sm" disabled={!canCommit(state)} onClick={() => {
                           const first = firstStaged(snapshot);
                           if (!first) return;
@@ -523,7 +529,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
                           openWorkingFile(first);
                         }}>Preview</Button>
                         {commitButton}
-                      </div>
+                      </div>}
                     </div>
                   )}
                 </>

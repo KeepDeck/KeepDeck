@@ -82,6 +82,7 @@ it("keeps the Git draft through a document move but drops it when the workspace 
       }],
     })),
     tree: vi.fn(), file: vi.fn(), fileTrace: vi.fn(),
+    planCommit: vi.fn(), publishCommit: vi.fn(), cancelCommit: vi.fn(),
     range: vi.fn(), exportPatch: vi.fn(), compareCommit: vi.fn(async (_key: string, scope: string) => comparison(scope, "v", "committed.txt")),
     conflict: vi.fn().mockRejectedValue("resolutionUnsupported"), applyConflict: vi.fn(), planIntegration: vi.fn(), planBranch: vi.fn(), worktrees: vi.fn().mockResolvedValue([]), planWorktree: vi.fn(), remotes: vi.fn().mockResolvedValue([]), planRemote: vi.fn(), startPlan: vi.fn(), saveResolution: vi.fn(), commit: vi.fn(), commitRequirements: vi.fn(), prepareIndex: vi.fn(), decideIndex: vi.fn(),
     compareLocal: vi.fn(async (_key: string, scope: string, request: { version: string; index: number }) =>
@@ -233,12 +234,24 @@ it("keeps the Git draft through a document move but drops it when the workspace 
     await act(async () => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
     expect(host.querySelector(".kdg-commits")?.scrollTop).toBe(34 * 40);
     expect(ipc.graph).toHaveBeenCalledTimes(1);
+    ipc.commitRequirements.mockResolvedValue({ hooks: false, signing: false });
+    ipc.planCommit.mockResolvedValue({ scope: "scope-1", version: "scope-1", token: "review", tree: "b".repeat(40),
+      fingerprint: null, amend: { replaced: head.oid, parents: [], published: false } });
+    const amend = () => present(host.querySelector<HTMLInputElement>(".kdg-options-row input"), "amend");
+    await act(async () => amend().click());
+    await act(async () => present([...host.querySelectorAll("button")]
+      .find(button => button.textContent === "Review amendment"), "review amendment").click());
+    expect(host.querySelector('[data-git-plan="review"]')).toBeTruthy();
     await move(detached);
     await show("window", false);
     expect(field().value).toBe("A draft");
     expect(field().disabled).toBe(true);
     await show("window");
     expect(field().disabled).toBe(false);
+    expect(amend().checked).toBe(true);
+    expect(host.querySelector('[data-git-plan="review"]')).toBeNull();
+    expect(ipc.publishCommit).not.toHaveBeenCalled();
+    await act(async () => amend().click());
     expect(ipc.discover).toHaveBeenCalledTimes(1);
     const context = () => act(async () => {
       first().dispatchEvent(new secondWindow.MouseEvent("contextmenu", { bubbles: true }));
