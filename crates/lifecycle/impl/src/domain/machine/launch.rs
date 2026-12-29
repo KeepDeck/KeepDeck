@@ -56,7 +56,7 @@ pub enum LeaseAsk {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Permit {
     pub workspace: WorkspaceId,
-    /// None: a planting lease.
+    /// None for a native directory writer.
     pub owner: Option<LaunchOwner>,
     pub dir: Option<Dir>,
 }
@@ -218,6 +218,12 @@ pub(super) fn lease_refusal(read: &Reading, workspace: &WorkspaceId, owner: Opti
     owner.is_some_and(|owner| pane_busy(state, owner)).then_some(Refusal::Busy)
 }
 
+fn mint_permit(state: &mut State) -> PermitId {
+    let (n, next) = state.next.permit.next();
+    state.next.permit = next;
+    PermitId(n)
+}
+
 /// A permit for the lease, if its target may be let in now.
 pub(super) fn try_lease(state: &mut State, lease: LeaseAsk) -> Result<PermitId, Refusal> {
     let (workspace, owner, dir) = match lease {
@@ -227,9 +233,7 @@ pub(super) fn try_lease(state: &mut State, lease: LeaseAsk) -> Result<PermitId, 
     if let Some(refusal) = lease_refusal(&Reading::live(state), &workspace, owner.as_ref(), dir.as_ref()) {
         return Err(refusal);
     }
-    let (n, next) = state.next.permit.next();
-    state.next.permit = next;
-    let permit = PermitId(n);
+    let permit = mint_permit(state);
     state.permits.insert(permit, Permit { workspace, owner, dir });
     Ok(permit)
 }
@@ -294,7 +298,24 @@ pub fn begin_arm(state: &mut State, ask: AskId, permit: PermitId, command: Comma
     if !may_plant(state, command, &workspace, &dir) {
         return refused(fx, ask, Refusal::TargetLeaving);
     }
-    state.plantings.insert(permit, given);
+    state.writers.insert(permit, given);
+    fx.answer(ask, Answer::Leased { permit });
+}
+
+/// Admission and the hold are one step. The lifecycle's own directory is
+/// the one teardown must wait for, even after it stops publishing the root.
+pub(super) fn begin_root_write(state: &mut State, ask: AskId, workspace: WorkspaceId, team: Option<TeamId>, generation: u64, fx: &mut Fx) {
+    let root = state.live_roots().0.get(&workspace).and_then(|ws| match team {
+        Some(id) => ws.teams.get(&id),
+        None => Some(&ws.directory),
+    });
+    let Some(root) = root else { return refused(fx, ask, Refusal::Busy) };
+    if root.generation != generation {
+        return refused(fx, ask, Refusal::TargetLeaving);
+    }
+    let dir = Dir::new(&root.cwd);
+    let permit = mint_permit(state);
+    state.writers.insert(permit, Permit { workspace, owner: None, dir: Some(dir) });
     fx.answer(ask, Answer::Leased { permit });
 }
 

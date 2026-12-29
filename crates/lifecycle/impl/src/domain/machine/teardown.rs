@@ -272,7 +272,7 @@ pub fn folder_held(state: &State, dir: &Dir, except: Option<OpId>) -> bool {
     let ops = state.ops.iter().any(|(&id, op)| {
         Some(id) != except && (op.scope().folders.contains(dir) || super::create::holds_folder(op, dir))
     });
-    teams || sessions || launches || ops || state.plantings.values().any(|write| write.dir.as_ref() == Some(dir))
+    teams || sessions || launches || ops || state.writers.values().any(|write| write.dir.as_ref() == Some(dir))
 }
 
 impl Op {
@@ -568,7 +568,7 @@ fn stopped(state: &State, id: OpId) -> bool {
     let sessions = teardown.stopping(state, op).next().is_none();
     let boundary = teardown.boundary.settled(&state.attempts);
     let leases = (teardown.waited.leases || !leases_out(state, op, teardown))
-        && !plantings_out(state, op, teardown, state.plantings.values());
+        && !writes_out(state, op, teardown, state.writers.values());
     let creations = !state.ops.iter().any(|(&other, op)| other != id && super::create::still_creating_for(op, &teardown.teams));
     let joined = teardown.joined.iter().all(|child| joined_done(state, *child));
     let forks = !teardown.ends_forks() || !super::create::fork_alive_over(state, id, &teardown.panes);
@@ -598,10 +598,10 @@ fn joined_done(state: &State, child: OpId) -> bool {
 }
 
 fn leases_out(state: &State, op: &Op, teardown: &Teardown) -> bool {
-    plantings_out(state, op, teardown, state.permits.values())
+    writes_out(state, op, teardown, state.permits.values())
 }
 
-fn plantings_out<'a>(state: &State, op: &Op, teardown: &Teardown, mut permits: impl Iterator<Item = &'a super::Permit>) -> bool {
+fn writes_out<'a>(state: &State, op: &Op, teardown: &Teardown, mut permits: impl Iterator<Item = &'a super::Permit>) -> bool {
     let folders = folders_of(state, op, teardown);
     permits.any(|permit| {
         permit.owner.is_none()

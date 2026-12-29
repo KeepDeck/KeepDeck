@@ -61,7 +61,7 @@ fn only_the_current_command_can_spend_a_planting_lease_for_its_own_workspace_and
         begin(&mut sim, permit, command, ws(), FOLDER),
         Answer::Refused { .. }
     ));
-    sim.send(Event::ArmEnded { permit });
+    sim.send(Event::WriteEnded { permit });
     assert!(matches!(
         begin(&mut sim, permit, command, ws(), FOLDER),
         Answer::Refused { .. }
@@ -99,7 +99,7 @@ fn an_expired_lease_or_a_cancelled_or_replaced_plan_plants_nothing() {
             ),
             "{case}"
         );
-        assert!(sim.state.plantings.is_empty(), "{case}");
+        assert!(sim.state.writers.is_empty(), "{case}");
     }
 }
 
@@ -127,9 +127,9 @@ fn a_write_holds_the_checkout_until_the_native_writer_finishes() {
             .iter()
             .any(|how| matches!(how, Clean::Checkout { path, .. } if path.as_str() == FOLDER))
     };
-    assert!(sim.state.plantings.contains_key(&permit));
+    assert!(sim.state.writers.contains_key(&permit));
     assert!(!deleted(&sim));
-    sim.send(Event::ArmEnded { permit });
+    sim.send(Event::WriteEnded { permit });
     sim.drive_leaving(&leave);
     assert!(deleted(&sim));
 }

@@ -9222,6 +9222,34 @@ fn live_roots_change_on_a_batched_return_or_new_instance_but_ignore_stale_facts(
 }
 
 #[test]
+fn root_write_follows_one_attachment_and_holds_it_past_teardown_timeouts() {
+    let mut sim = Sim::starting(root_facts());
+    let begin = |sim: &mut Sim, generation| {
+        let ask = sim.next_ask();
+        sim.send(Event::BeginRootWrite { ask, workspace: ws(), team: Some(team("1")), generation });
+        sim.answer(ask).unwrap()
+    };
+    let generation = |sim: &Sim| sim.state.live_roots().0[&ws()].teams[&team("1")].generation;
+    let old = generation(&sim);
+    sim.revision += 1;
+    sim.facts(|facts| facts.workspaces.get_mut(&ws()).unwrap().teams.get_mut(&team("1")).unwrap().assigned_at = facts.deck_rev);
+    assert_eq!(begin(&mut sim, old), Answer::refused(Refusal::TargetLeaving));
+    let current = generation(&sim);
+    let Answer::Leased { permit } = begin(&mut sim, current) else { panic!("current root refused") };
+    let ask = sim.close(disband("1", consent_for_team_1()));
+    assert_eq!(begin(&mut sim, current), Answer::refused(Refusal::Busy));
+    sim.drive();
+    let Some(Answer::Accepted { op, .. }) = sim.answer(ask) else { panic!("close refused") };
+    sim.send(Event::Timer(Timer::Leases { op }));
+    sim.drive();
+    let removed = |sim: &Sim| sim.cleaned.iter().any(|step| matches!(step, Clean::Checkout { path, .. } if path.as_str() == "/wt/kd-app-1"));
+    assert!(!removed(&sim));
+    sim.send(Event::WriteEnded { permit });
+    sim.drive();
+    assert!(removed(&sim));
+}
+
+#[test]
 fn live_roots_revoke_before_cleanup_and_never_fall_back_to_the_workspace() {
     let mut sim = Sim::starting(root_facts());
     let before = sim.state.live_roots().0[&ws()].clone();

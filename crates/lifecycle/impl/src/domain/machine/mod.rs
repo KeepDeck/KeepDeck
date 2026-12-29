@@ -256,9 +256,9 @@ pub struct State {
     pub ops: BTreeMap<OpId, Op>,
     pub forgotten: Forgotten,
     pub permits: BTreeMap<PermitId, Permit>,
-    /// Native writes that spent a planting permit. Only the writer releases these.
-    #[serde(default)]
-    pub plantings: BTreeMap<PermitId, Permit>,
+    /// Admitted native writes. Neither a lease timer nor a page release ends one.
+    #[serde(default, rename = "plantings")]
+    pub writers: BTreeMap<PermitId, Permit>,
     pub attempts: BTreeMap<AttemptId, Attempt>,
     pub sessions: Sessions,
     /// The highest deck revision reported saved.
@@ -311,7 +311,10 @@ pub enum Event {
     Release { permit: PermitId },
     /// Under the planting lock, immediately before the first write.
     BeginArm { ask: AskId, permit: PermitId, command: CommandId, workspace: WorkspaceId, dir: Dir },
-    ArmEnded { permit: PermitId },
+    /// The native worker already holds the repository locks.
+    BeginRootWrite { ask: AskId, workspace: WorkspaceId, team: Option<TeamId>, generation: u64 },
+    #[serde(alias = "armEnded")]
+    WriteEnded { permit: PermitId },
     /// The spawn door spends a permit, just before the launch.
     Admit { ask: AskId, permit: PermitId, owner: LaunchOwner, dir: Option<Dir> },
     /// The spawn door: this admitted launch did not start.
@@ -437,7 +440,7 @@ impl State {
             ops: BTreeMap::new(),
             forgotten,
             permits: BTreeMap::new(),
-            plantings: BTreeMap::new(),
+            writers: BTreeMap::new(),
             attempts: BTreeMap::new(),
             sessions: Sessions::default(),
             saved: None,
@@ -507,8 +510,9 @@ fn step(state: &mut State, event: Event, fx: &mut Fx) {
         Event::Lease { ask, lease } => launch::lease(state, ask, lease, fx),
         Event::Release { permit } => launch::release(state, permit),
         Event::BeginArm { ask, permit, command, workspace, dir } => launch::begin_arm(state, ask, permit, command, workspace, dir, fx),
-        Event::ArmEnded { permit } => {
-            state.plantings.remove(&permit);
+        Event::BeginRootWrite { ask, workspace, team, generation } => launch::begin_root_write(state, ask, workspace, team, generation, fx),
+        Event::WriteEnded { permit } => {
+            state.writers.remove(&permit);
         }
         Event::Admit { ask, permit, owner, dir } => launch::admit(state, ask, permit, owner, dir, fx),
         Event::NotStarted { attempt } => {

@@ -67,7 +67,7 @@ use keepdeck_lifecycle::domain::dir::Dir;
 use keepdeck_lifecycle::domain::ids::{CommandId, PermitId, WorkspaceId};
 use keepdeck_lifecycle::domain::machine::Event;
 use keepdeck_lifecycle::domain::model::Answer;
-use keepdeck_lifecycle::infrastructure::requester::Requester;
+use keepdeck_lifecycle::infrastructure::requester::Writing;
 use serde::{Deserialize, Serialize};
 
 use registry::{canonical, Held, Ledger, Place, What};
@@ -167,20 +167,9 @@ pub async fn cwd_arm(
         if !matches!(reply, Response::Replied(Answer::Leased { permit: held }) if held == permit) {
             return Err("planting permit refused".to_owned());
         }
-        let _writing = Writing { machine, permit };
+        let _writing = Writing { machine: &machine, permit };
         Ok(arm_locked(&home, &plugin_id, &ws_id, dir.as_str(), &arms, skills_dir.map(PathBuf::from)))
     }).await.map_err(|error| error.to_string())?
-}
-
-struct Writing {
-    machine: Requester,
-    permit: PermitId,
-}
-
-impl Drop for Writing {
-    fn drop(&mut self) {
-        self.machine.send(Event::ArmEnded { permit: self.permit });
-    }
 }
 
 #[cfg(test)]

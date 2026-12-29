@@ -1120,8 +1120,8 @@ fn fork_folder_quiet(state: &State, fork: &Fork) -> bool {
     let Some(ticket) = fork.create.as_ref().and_then(|create| create.ticket.as_ref()) else { return true };
     let elsewhere = |attempt: &AttemptId| !fork.boundary.taken.contains(attempt) && !fork.boundary.started.contains(attempt);
     let others = state.attempts.iter().any(|(attempt, row)| row.dir.as_ref() == Some(&ticket.path) && elsewhere(attempt));
-    let planting = state.plantings.values().any(|write| write.dir.as_ref() == Some(&ticket.path));
-    fork_folder_sessions(state, fork).is_empty() && fork.boundary.settled(&state.attempts) && !others && !planting
+    let writing = state.writers.values().any(|write| write.dir.as_ref() == Some(&ticket.path));
+    fork_folder_sessions(state, fork).is_empty() && fork.boundary.settled(&state.attempts) && !others && !writing
 }
 
 /// The launches admitted into a fork's checkout before it was taken back
