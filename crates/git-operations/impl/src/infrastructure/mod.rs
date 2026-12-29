@@ -17,6 +17,7 @@ mod remote;
 pub mod review;
 mod revision;
 mod snapshot;
+mod tag;
 mod tree;
 mod worktree;
 pub use worktree::failure as worktree_failure;
@@ -674,6 +675,7 @@ impl Effects<Effect, Event> for Handler {
                         ask,
                         key,
                         move |pin, scope, cancelled| match catalog {
+                            Catalog::Tag { version, name } => tag::read(pin, &version, &name, cancelled),
                             Catalog::Remotes => remote::list(pin, scope, cancelled),
                             Catalog::Worktrees => worktree::list(pin, scope, cancelled),
                             Catalog::Reflog(reference) => {

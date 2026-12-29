@@ -127,6 +127,13 @@ pub enum GitIndexRecovery {
         at: u64,
         status: GitIndexStatus,
     },
+    Tag {
+        id: String,
+        #[ts(type = "number")]
+        at: u64,
+        deleting: bool,
+        status: GitIndexStatus,
+    },
     Remote {
         id: String,
         #[ts(type = "number")]

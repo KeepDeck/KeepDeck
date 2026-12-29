@@ -1,6 +1,6 @@
 import type {
   GitBranchPlan, GitIntegrationPlan, GitConflictAction, GitCommitRequirements, GitFailure, GitHead, GitIndexAction, GitIndexResult, GitIndexSelection, GitOperations, GitResult, GitScope, GitSnapshot,
-  GitCommitPlan, GitFetchPlan, GitRemotePlan, GitWorktreePlan, ViewFacts, VisibleView,
+  GitCommitPlan, GitTagPlan, GitFetchPlan, GitRemotePlan, GitWorktreePlan, ViewFacts, VisibleView,
 } from "@keepdeck/plugin-api";
 import { createActivity, remoteOperation, worktreeOperation, type Entry, type Operation } from "./activity";
 import { hasStaged, workingRows } from "./workingRows";
@@ -319,7 +319,7 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     void read(current, scope);
   }
 
-  type Plan = (GitFetchPlan & { kind: "fetch" }) | GitIntegrationPlan | GitBranchPlan | GitRemotePlan | GitWorktreePlan;
+  type Plan = (GitFetchPlan & { kind: "fetch" }) | GitIntegrationPlan | GitBranchPlan | GitTagPlan | GitRemotePlan | GitWorktreePlan;
   async function runOperation(snapshot: GitSnapshot, action: GitConflictAction | Plan,
     token: string | null, click: MouseEvent) {
     const selection = active;
@@ -329,6 +329,7 @@ export function createSession(git: GitOperations, initial: VisibleView) {
         scope.recovery?.kind === "unavailable" || !snapshot.repository || snapshot !== state.snapshot) return;
     const target = selection.target;
     const operation = action.kind === "branch" ? action.action.kind
+      : action.kind === "tag" ? action.deleting ? "deleteTag" : "createTag"
       : action.kind === "worktree" ? worktreeOperation(action.action.kind)
       : action.kind === "remote" ? remoteOperation(action.action.kind) : action.kind;
     pendingActions.set(target, operation);

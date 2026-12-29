@@ -122,6 +122,26 @@ export interface GitRemote {
   push: string | null;
 }
 
+export interface GitTag {
+  name: string;
+  oid: string;
+  commit: string;
+  message: string | null;
+}
+
+export type GitTagAction =
+  | { kind: "create"; name: string; commit: string; message: string | null }
+  | { kind: "delete"; name: string; oid: string };
+
+export interface GitTagPlan {
+  kind: "tag";
+  scope: string;
+  version: string;
+  token: string;
+  tag: GitTag;
+  deleting: boolean;
+}
+
 export type GitRemoteAction =
   | { kind: "add"; name: string; url: string; push: string | null }
   | { kind: "setUrl"; name: string; url: string; push: string | null }
@@ -149,6 +169,7 @@ export interface GitRemotePlan {
 }
 
 export type GitIndexRecovery =
+  | { kind: "tag"; id: string; at: number; deleting: boolean; status: PublicationStatus }
   | { kind: "fetch"; id: string; at: number; status: PublicationStatus }
   | { kind: "remote"; id: string; at: number; operation: GitRemoteAction["kind"]; status: PublicationStatus }
   | { kind: "branch"; id: string; at: number; operation: GitBranchAction["kind"]; head: string | null;
@@ -484,6 +505,7 @@ export type GitFailure = "unavailable" | "revoked" | "changed" | "notCheckout" |
   | "worktreeMain" | "worktreeLocked" | "worktreeDestination" | "worktreeExists" | "worktreeUnsupported"
   | "remoteInvalid" | "remoteUrl" | "remoteExists" | "remoteUnsupported" | "remotePruneHead"
   | "remoteCredentials" | "remoteCancelled" | "remoteTooLarge" | "remoteTimeout" | "remoteFailed"
+  | "tagInvalid" | "tagMessage" | "tagExists" | "tagUnsupported" | "tagIdentity" | "tagSigning"
   | "branchInvalid" | "branchExists" | "branchActive" | "branchUnmerged" | "branchOccupied" | "branchReserved"
   | "rangeNoBase" | "rangeMultipleBases" | "rangeUnsupported" | "rangeTooLarge" | "patchDestination"
   | "busy" | "stale" | "indexTooLarge" | "indexUnsupported" | "indexJournal"
@@ -555,6 +577,8 @@ export interface GitOperations {
   planIntegration(scope: string, version: string, kind: GitIntegrationKind, target: string, reference: string | null):
     Promise<GitResult<GitIntegrationPlan>>;
   /** Recent local movements, newest first. Null selects this working directory's HEAD. */
+  tag(scope: string, version: string, name: string): Promise<GitResult<GitTag>>;
+  planTag(scope: string, version: string, action: GitTagAction): Promise<GitResult<GitTagPlan>>;
   reflog(scope: string, reference: string | null): Promise<GitResult<GitReflog>>;
   /** For restore, supply one complete OID from the local reflog and its source reference. */
   planBranch(scope: string, version: string, action: GitBranchAction, target: string, reference: string | null):

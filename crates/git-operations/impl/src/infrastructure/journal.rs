@@ -237,6 +237,16 @@ impl Journal {
         )
     }
 
+    pub(super) fn begin_tag(
+        &self,
+        checkout: &Checkout,
+        id: String,
+        delete_tag: bool,
+    ) -> io::Result<Pending<'_>> {
+        let evidence = index::evidence(checkout).map_err(|_| invalid())?;
+        self.start(checkout, evidence, id, Operation::Tag { delete_tag })
+    }
+
     pub(super) fn begin_remote(
         &self,
         checkout: &Checkout,

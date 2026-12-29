@@ -4,6 +4,7 @@ use super::wire::{
     GitIntegrationPlan, GitPlanRequest, GitRelation, GitStartRequest,
 };
 use super::wire::{GitContact, GitContactRequest, GitFetchPlan};
+use super::wire::{GitTagPlan, GitTagRequest};
 use super::wire::{GitRemotePlan, GitRemoteRequest, GitWorktreePlan, GitWorktreeRequest};
 use super::{Effect, Observed, Reply, Selection};
 use std::sync::Arc;
@@ -12,6 +13,7 @@ use std::sync::Arc;
 pub(crate) enum Preview {
     Integration(GitPlanRequest),
     Branch(GitBranchRequest),
+    Tag(GitTagRequest),
     Remote(GitRemoteRequest),
     Worktree(GitWorktreeRequest),
     Commit(GitCommitPlanRequest),
@@ -23,6 +25,7 @@ pub(crate) enum Approval {
     Fetch(Arc<GitFetchPlan>),
     Integration(Arc<GitIntegrationPlan>),
     Branch(Arc<GitBranchPlan>),
+    Tag(Arc<GitTagPlan>),
     Remote(Arc<GitRemotePlan>),
     Worktree(Arc<GitWorktreePlan>),
 }
@@ -30,6 +33,7 @@ pub(crate) enum Approval {
 impl Approval {
     fn matches(&self, token: &str, selection: &super::comparison::Comparison) -> bool {
         let (expected, version) = match self {
+            Self::Tag(plan) => (&plan.token, &plan.version),
             Self::Fetch(plan) => (&plan.token, &plan.version),
             Self::Integration(plan) => (&plan.token, &plan.version),
             Self::Worktree(plan) => (&plan.token, &plan.version),
@@ -105,6 +109,7 @@ impl Selection {
             Preview::Commit(r) => (r.attempt, &r.version),
             Preview::Worktree(r) => (r.attempt, &r.version),
             Preview::Remote(r) => (r.attempt, &r.version),
+            Preview::Tag(r) => (r.attempt, &r.version),
             Preview::Branch(r) => (r.attempt, &r.version),
         };
         if attempt <= self.planner.attempt || !self.comparison.matches(version) {

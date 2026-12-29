@@ -289,7 +289,7 @@ async function client(refs: GitReference[] = [], configured: GitRemote[] = [], r
   const cancelContact = vi.fn<GitOperations["cancelContact"]>().mockResolvedValue(undefined);
   const reflog = vi.fn<GitOperations["reflog"]>();
   const git: GitOperations = {
-    reflog, worktrees, openWorktree, pickWorktreeParent, planWorktree,
+    tag: vi.fn(), planTag: vi.fn(), reflog, worktrees, openWorktree, pickWorktreeParent, planWorktree,
     remotes, planRemote, planContact, inspectContact, cancelContact,
     planBranch, startPlan, discover, snapshot: vi.fn<GitOperations["snapshot"]>().mockResolvedValue({ ok: true, value: state }),
     graph: async () => ({ ok: true, value: { scope: state.scope, version: "v", rows: [], next: null } }),
@@ -481,6 +481,63 @@ it("replaces a pending form during exit and lets cancellation win before the nex
 });
 
 const origin = { name: "origin", url: "https://example.test/team", push: "ssh://example.test/publish" };
+
+it("opens the first tag from its section and binds annotated content to confirmation", async () => {
+  const { git, startPlan, confirm, add } = await client();
+  const plan = vi.mocked(git.planTag);
+  plan.mockImplementation(async (scope, version, action) => {
+    if (action.kind !== "create") throw Error("expected a tag creation");
+    return { ok: true, value: { scope, version, kind: "tag", token: "tag-approval", deleting: false,
+      tag: { name: action.name, commit: action.commit, oid: "d".repeat(40), message: action.message } } };
+  });
+  const control = present(host.querySelector<HTMLButtonElement>('[data-create="tag"]'), "tag control");
+  act(() => add().click());
+  await act(async () => control.click());
+  expect(host.querySelectorAll(".kdg-form-sheet")).toHaveLength(1);
+  function type(selector: string, value: string) {
+    const field = present(host.querySelector(".kdg-tag-form " + selector), selector);
+    const set = present(Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), "value")?.set, "input setter");
+    act(() => {
+      set.call(field, value);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  }
+  type("input", "v2");
+  await act(async () => fetchButton("Annotated").click());
+  expect(fetchButton("Review").disabled).toBe(true);
+  type("textarea", "first");
+  await act(async () => fetchButton("Review").click());
+  expect(confirm()?.dataset.gitPlan).toBe("tag-approval");
+  type("textarea", "next");
+  expect(confirm()).toBeNull();
+  await act(async () => fetchButton("Review").click());
+  expect(plan).toHaveBeenLastCalledWith("scope", "status",
+    { kind: "create", name: "v2", commit: "c".repeat(40), message: "next" });
+  await act(async () => present(confirm(), "create tag").click());
+  expect(startPlan).toHaveBeenCalledTimes(1);
+});
+
+it("reads an annotation and refuses deletion of a replacement with the same peeled commit", async () => {
+  const commit = "c".repeat(40);
+  const oid = "d".repeat(40);
+  const { git, menu, confirm, startPlan } = await client([{ ...ref("refs/tags/release"), oid }]);
+  const tag = { name: "release", oid, commit, message: "notes\n" };
+  vi.mocked(git.tag).mockResolvedValue({ ok: true, value: tag });
+  const show = menu("release")("Show tag details");
+  await act(async () => show.click());
+  expect(host.querySelector(".kdg-tag-message")?.textContent).toBe("notes\n");
+  expect(confirm()).toBeNull();
+  await act(async () => present(host.querySelector<HTMLButtonElement>(".kdg-tag-form header button"), "close").click());
+  vi.mocked(git.planTag).mockResolvedValue({ ok: true, value: {
+    scope: "scope", version: "status", token: "replacement", kind: "tag", deleting: true,
+    tag: { ...tag, oid: "e".repeat(40) },
+  } });
+  const remove = menu("release")("Delete local tag");
+  await act(async () => remove.click());
+  expect(git.planTag).toHaveBeenCalledWith("scope", "status", { kind: "delete", name: "release", oid });
+  expect(confirm()).toBeNull();
+  expect(startPlan).not.toHaveBeenCalled();
+});
 
 it("tracks a nested remote branch and discards approval when the selection changes", async () => {
   const { menu, planRemote, startPlan, confirm } = await client([

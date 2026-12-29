@@ -39,6 +39,9 @@ pub(crate) enum Operation {
         destination: String,
         after: Digest,
     },
+    Tag {
+        delete_tag: bool,
+    },
     Remote {
         remote: super::wire::GitRemoteKind,
     },
@@ -67,6 +70,7 @@ impl Operation {
         match (self, earlier) {
             (
                 Self::Fetch { .. }
+                | Self::Tag { .. }
                 | Self::Remote { .. }
                 | Self::Integration { .. }
                 | Self::Branch { .. },
@@ -101,7 +105,7 @@ impl Operation {
             } => [fetch, destination]
                 .iter()
                 .all(|hash| hash.len() == 64 && hash.bytes().all(|c| c.is_ascii_hexdigit())),
-            Self::Remote { .. } | Self::Conflict { .. } => true,
+            Self::Tag { .. } | Self::Remote { .. } | Self::Conflict { .. } => true,
             Self::Index { count, .. } => *count > 0,
             Self::Commit { oid, tree, .. }
             | Self::Integration {
@@ -173,7 +177,7 @@ impl Record {
             (None, _)
                 if matches!(
                     self.operation,
-                    Operation::Branch { .. } | Operation::Remote { .. }
+                    Operation::Branch { .. } | Operation::Remote { .. } | Operation::Tag { .. }
                 ) =>
             {
                 Unknown
@@ -189,6 +193,12 @@ impl Record {
             Operation::Fetch { .. } => GitIndexRecovery::Fetch {
                 id: self.id,
                 at: self.at,
+                status,
+            },
+            Operation::Tag { delete_tag } => GitIndexRecovery::Tag {
+                id: self.id,
+                at: self.at,
+                deleting: delete_tag,
                 status,
             },
             Operation::Remote { remote } => GitIndexRecovery::Remote {

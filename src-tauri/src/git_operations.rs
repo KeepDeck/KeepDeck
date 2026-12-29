@@ -4,6 +4,7 @@
 use crate::window_frame::MAIN;
 use keepdeck_fsm_runtime::At;
 use keepdeck_git_operations::domain::wire::{
+    GitTag, GitTagPlan, GitTagRequest,
     GitBranchPlan, GitBranchRequest, GitRemote, GitRemotePlan, GitRemoteRequest,
     GitCommitPlan, GitCommitPlanRequest,
     GitContact, GitContactRequest, GitInspection,
@@ -298,6 +299,31 @@ pub async fn git_operations_plan_worktree<R: Runtime>(
 ) -> Result<std::sync::Arc<GitWorktreePlan>, GitFailure> {
     main_page(&webview)?;
     git.plan_worktree(owner, scope, request).await
+}
+
+#[tauri::command]
+pub async fn git_operations_tag<R: Runtime>(
+    webview: Webview<R>,
+    git: tauri::State<'_, GitOperations>,
+    owner: String,
+    scope: String,
+    version: String,
+    name: String,
+) -> Result<GitTag, GitFailure> {
+    main_page(&webview)?;
+    git.tag(owner, scope, version, name).await
+}
+
+#[tauri::command]
+pub async fn git_operations_plan_tag<R: Runtime>(
+    webview: Webview<R>,
+    git: tauri::State<'_, GitOperations>,
+    owner: String,
+    scope: String,
+    request: GitTagRequest,
+) -> Result<std::sync::Arc<GitTagPlan>, GitFailure> {
+    main_page(&webview)?;
+    git.plan_tag(owner, scope, request).await
 }
 
 #[tauri::command]

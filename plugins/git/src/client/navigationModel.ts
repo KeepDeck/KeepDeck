@@ -117,14 +117,14 @@ export function remoteEntry(remote: GitRemote): Entry {
 }
 
 export function navigationRows(entries: Record<Group, Entry[]>, filter: string, folded: ReadonlySet<Group>,
-  addBranch = false, showRemotes = false) {
+  addBranch = false, showRemotes = false, addTag = false) {
   const rows: NavigationRow[] = [];
   const query = filter.trim().toLowerCase();
   for (const [group, label] of sections) {
     const matches = query ? entries[group].filter(entry =>
       entry.label.toLowerCase().includes(query) || entry.detail?.toLowerCase().includes(query)
       || entry.title.toLowerCase().includes(query)) : entries[group];
-    const keep = (group === "branches" && addBranch) || (group === "remotes" && showRemotes);
+    const keep = (group === "branches" && addBranch) || (group === "remotes" && showRemotes) || (group === "tags" && addTag);
     if (!matches.length && (query || !keep)) continue;
     const expanded = !folded.has(group);
     rows.push({ key: group, group, label, expanded, count: matches.length });

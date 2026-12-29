@@ -1,7 +1,7 @@
 import type {
   GitTracePage, GitWorktreePlan, GitContact, GitCommitPlan, GitCommitResult,
   GitIndexAction, GitCommitPage, GitComparison, GitFile, GitGraphPage, GitTreePage, GitNotice, GitOperations, GitResult,
-  GitRemotePlan, GitBranchPlan, GitIntegrationPlan, GitConflictOutcome, GitConflictAction, GitConflictFile, GitScope, GitSnapshot, WorkspaceRef,
+  GitTagPlan, GitRemotePlan, GitBranchPlan, GitIntegrationPlan, GitConflictOutcome, GitConflictAction, GitConflictFile, GitScope, GitSnapshot, WorkspaceRef,
 } from "@keepdeck/plugin-api";
 import type { GitFailure } from "../../ipc/generated/gitOperations/GitFailure";
 import type { GitIndexSelection as WireSelection } from "../../ipc/generated/gitOperations/GitIndexSelection";
@@ -40,6 +40,7 @@ type Selection = {
   reading?: boolean;
   checkingCommit?: boolean;
   checkingRemotes?: boolean;
+  checkingTag?: boolean;
   checkingReflog?: boolean;
   checkingWorktrees?: boolean;
   openingWorktree?: boolean;
@@ -129,6 +130,12 @@ function failure(error: unknown): { ok: false; error: GitFailure } {
     case "worktreeDestination":
     case "worktreeExists":
     case "worktreeUnsupported":
+    case "tagInvalid":
+    case "tagMessage":
+    case "tagExists":
+    case "tagSigning":
+    case "tagIdentity":
+    case "tagUnsupported":
     case "remoteInvalid":
     case "remoteUrl":
     case "remoteExists":
@@ -327,7 +334,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
       }
     }
 
-    async function versioned<T extends Page | GitComparison | GitFile | GitTracePage | GitConflictFile | GitIntegrationPlan | GitBranchPlan | GitRemotePlan | GitWorktreePlan | GitCommitPlan | GitContact>(
+    async function versioned<T extends Page | GitComparison | GitFile | GitTracePage | GitConflictFile | GitIntegrationPlan | GitBranchPlan | GitTagPlan | GitRemotePlan | GitWorktreePlan | GitCommitPlan | GitContact>(
       source: Source,
       scope: string,
       version: string,
@@ -443,7 +450,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
       }
     }
 
-    async function inspect<T>(scope: string, field: "checkingCommit" | "checkingReflog" | "checkingRemotes" | "checkingWorktrees",
+    async function inspect<T>(scope: string, field: "checkingCommit" | "checkingTag" | "checkingReflog" | "checkingRemotes" | "checkingWorktrees",
       read: (owner: string, scope: string) => Promise<T>): Promise<GitResult<T>> {
       const selection = selected;
       if (!owner || !selection || !current(selection) || typeof scope !== "string" || selection.scope !== scope) {
@@ -656,6 +663,10 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
       planRemote: (scope, version, action) =>
         versioned({ stream: "plan" }, scope, version,
           (key, attempt) => ipc.planRemote(key, scope, { version, action, attempt })),
+      tag: (scope, version, name) => inspect(scope, "checkingTag", (key, id) => ipc.tag(key, id, version, name)),
+      planTag: (scope, version, action) =>
+        versioned({ stream: "plan" }, scope, version,
+          (key, attempt) => ipc.planTag(key, scope, { version, action, attempt })),
       planBranch: (scope, version, action, target, reference) =>
         versioned({ stream: "plan" }, scope, version,
           (key, attempt) => ipc.planBranch(key, scope, { version, action, target, reference, attempt })),

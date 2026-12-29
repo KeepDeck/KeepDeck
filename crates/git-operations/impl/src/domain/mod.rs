@@ -51,6 +51,7 @@ pub(crate) enum Catalog {
     Remotes,
     Worktrees,
     Reflog(Option<String>),
+    Tag { version: String, name: String },
 }
 
 // Different branches replace each other in one bounded reflog slot.
@@ -59,6 +60,7 @@ pub(crate) enum CatalogSlot {
     Remotes,
     Worktrees,
     Reflog,
+    Tag,
 }
 
 impl Catalog {
@@ -67,6 +69,7 @@ impl Catalog {
             Self::Remotes => CatalogSlot::Remotes,
             Self::Worktrees => CatalogSlot::Worktrees,
             Self::Reflog(_) => CatalogSlot::Reflog,
+            Self::Tag { .. } => CatalogSlot::Tag,
         }
     }
 }
@@ -154,6 +157,7 @@ pub(crate) enum Observed {
     CommitRequirements(wire::GitCommitRequirements),
     Remotes(Vec<wire::GitRemote>),
     Reflog(wire::GitReflog),
+    Tag(wire::GitTag),
     Worktrees(Vec<wire::GitWorktree>),
     CommitResult(wire::GitCommitResult),
     Page(GitGraphPage),

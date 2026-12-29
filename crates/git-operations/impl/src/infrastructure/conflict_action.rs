@@ -135,6 +135,7 @@ fn recorded(
             Approval::Remote(plan) => {
                 journal.begin_remote(checkout, id.clone(), plan.action.operation())
             }
+            Approval::Tag(plan) => journal.begin_tag(checkout, id.clone(), plan.deleting),
             Approval::Branch(plan) => journal.begin_branch(checkout, id.clone(), plan),
         },
         OperationWrite::Conflict(request) => {
@@ -156,6 +157,12 @@ fn recorded(
             .publish(checkout)
             .map(to_outcome)
             .map_err(super::contact::failure),
+        OperationWrite::Start {
+            plan: Approval::Tag(plan),
+            ..
+        } => keepdeck_git::operation::tag::run(
+            checkout, &plan.version, &(&plan.action).into(), &plan.evidence,
+        ).map(to_outcome).map_err(super::tag::failure),
         OperationWrite::Start {
             plan: Approval::Remote(plan),
             ..

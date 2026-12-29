@@ -9,6 +9,9 @@ export type OpenMenu = (point: { x: number; y: number }, item: GitItem) => void;
 
 export type PlanTarget = { kind: GitIntegrationKind; oid: string; reference: string | null };
 export type BranchTarget = { kind: GitBranchAction["kind"]; oid: string | null; reference: string | null };
+export type TagTarget =
+  | { kind: "create"; commit: string }
+  | { kind: "show" | "delete"; name: string; oid: string; commit: string };
 export type TrackingTarget =
   | { kind: "setUpstream" | "unsetUpstream"; branch: string; upstream: string | null }
   | { kind: "forgetTracking"; reference: string };
@@ -20,7 +23,7 @@ export type WorktreeTarget = { kind: "create"; commit: string; branch: string | 
 export function actionsFor(item: GitItem, workspace: WorkspaceSnapshot, graph: GraphModel,
   activate: (item: NavigationItem) => void, copy: (value: string) => void,
   plan?: (target: PlanTarget) => void,
-  branches?: { track?(target: TrackingTarget): void; current: string | null; open(target: BranchTarget): void; reflog(reference: string | null): void },
+  branches?: { tag?(target: TagTarget): void; track?(target: TrackingTarget): void; current: string | null; open(target: BranchTarget): void; reflog(reference: string | null): void },
   remotes?: { writable: boolean; open(target: RemoteSelection): void },
   worktrees?: { cwd?: string; writable: boolean; open(target: WorktreeTarget): void },
   ranges?: { left?: string; version: string; pin(oid: string): void; show(choice: GitRangeChoice): void }): MenuAction[] {
@@ -68,6 +71,8 @@ export function actionsFor(item: GitItem, workspace: WorkspaceSnapshot, graph: G
     ...compare(item.oid),
     ...branchActions(item.oid, null),
     ...createWorktree(item.oid, null),
+    ...branches?.tag ? [{ id: "createTag", label: "Create tag here…",
+      onSelect: () => branches.tag?.({ kind: "create", commit: item.oid }) }] : [],
     ...integrate(item.oid),
     { id: "sha", label: "Copy commit SHA", onSelect: () => copy(item.oid) },
     { id: "subject", label: "Copy commit subject", disabled: !item.subject || item.subjectTruncated,
@@ -87,6 +92,13 @@ export function actionsFor(item: GitItem, workspace: WorkspaceSnapshot, graph: G
       actions.push(...branchActions(item.commit, name));
       if (name.startsWith("refs/heads/")) actions.push(...createWorktree(item.commit, name.slice("refs/heads/".length)));
       if (!tag) actions.push(...integrate(item.commit, name));
+      if (tag && branches?.tag) {
+        const selected = { name: name.slice("refs/tags/".length), oid: item.oid, commit: item.commit };
+        actions.push(
+          { id: "showTag", label: "Show tag details…", onSelect: () => branches.tag?.({ kind: "show", ...selected }) },
+          { id: "deleteTag", label: "Delete local tag…", onSelect: () => branches.tag?.({ kind: "delete", ...selected }) },
+        );
+      }
     }
     if (branches && name?.startsWith("refs/heads/") && !item.symbolic) {
       if (branches.track && (item.upstream === null || typeof item.upstream === "string")) {

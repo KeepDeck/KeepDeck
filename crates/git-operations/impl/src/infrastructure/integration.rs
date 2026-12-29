@@ -48,6 +48,7 @@ pub(super) fn preview(pin: &Pin, scope: String, request: Preview, cancelled: &At
         Preview::Commit(r) => return super::commit::preview(pin, scope, r, cancelled),
         Preview::Worktree(r) => return super::worktree::preview(pin, scope, r, cancelled),
         Preview::Remote(r) => return super::remote::preview(pin, scope, r, cancelled),
+        Preview::Tag(r) => return super::tag::preview(pin, scope, r, cancelled),
         Preview::Branch(r) => return super::branch::preview(pin, scope, r, cancelled),
         Preview::Integration(r) => r,
     };

@@ -1,3 +1,5 @@
+mod tag;
+pub use tag::*;
 mod branch;
 pub use branch::*;
 mod comparison;
@@ -159,6 +161,12 @@ pub enum GitFailure {
     BranchUnmerged,
     BranchOccupied,
     BranchReserved,
+    TagInvalid,
+    TagMessage,
+    TagExists,
+    TagIdentity,
+    TagSigning,
+    TagUnsupported,
     RangeNoBase,
     RangeMultipleBases,
     RangeUnsupported,

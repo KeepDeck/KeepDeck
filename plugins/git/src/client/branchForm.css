@@ -45,7 +45,9 @@
 }
 .kdg-plan-source span, .kdg-plan-source code { color: var(--kd-text-2); }
 .kdg-plan-source code { font-family: var(--kd-font-mono); }
-.kdg-plan-form input {
+.kdg-tag-message { white-space: pre-wrap; }
+.kdg-tag-form textarea { resize: vertical; }
+.kdg-plan-form input, .kdg-tag-form textarea {
   min-width: 0;
   padding: 6px 8px;
   font: inherit;

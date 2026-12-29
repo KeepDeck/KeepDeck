@@ -26,6 +26,15 @@ export function worktreeOperation(kind: GitWorktreeAction["kind"]) {
   return `worktree.${kind}` as const;
 }
 
+export const tagRefusals = {
+  tagInvalid: "Enter a valid tag name.",
+  tagExists: "A tag with this name already exists.",
+  tagMessage: "Enter a tag message up to 64 KiB.",
+  tagSigning: "This repository requires signed tags. Create this tag with Git in a terminal.",
+  tagIdentity: "Set your Git name and email before creating an annotated tag.",
+  tagUnsupported: "This tag or repository configuration isn’t supported here.",
+};
+
 export const remoteRefusals = {
   remoteCredentials: "Couldn’t authenticate. Check the credentials or keys available for this address.",
   remoteCancelled: "Connection check cancelled.",
@@ -99,7 +108,7 @@ interface IndexEntry {
   recovered?: Receipt["status"];
 }
 
-export type Operation = "fetch" | GitConflictAction["kind"] | GitIntegrationKind | GitBranchAction["kind"]
+export type Operation = "createTag" | "deleteTag" | "fetch" | GitConflictAction["kind"] | GitIntegrationKind | GitBranchAction["kind"]
   | ReturnType<typeof remoteOperation | typeof worktreeOperation>;
 
 interface OperationEntry {
@@ -160,6 +169,9 @@ export function createActivity() {
       const receipt = { id: ++serial, receiptId: id, at, recovered: status };
       if (recovery.kind === "integration" || recovery.kind === "branch") {
         record(target, { ...receipt, action: "operation", command: recovery.operation, previousHead: recovery.head ?? undefined,
+          outcome: outcome === "applied" ? "completed" : outcome });
+      } else if (recovery.kind === "tag") {
+        record(target, { ...receipt, action: "operation", command: recovery.deleting ? "deleteTag" : "createTag",
           outcome: outcome === "applied" ? "completed" : outcome });
       } else if (recovery.kind === "fetch") {
         record(target, { ...receipt, action: "operation", command: "fetch",

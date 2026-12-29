@@ -13,6 +13,9 @@ import type { GitCommitPage } from "./generated/gitOperations/GitCommitPage";
 import type { GitCommitRange } from "./generated/gitOperations/GitCommitRange";
 import type { GitCommitRequest } from "./generated/gitOperations/GitCommitRequest";
 import type { GitComparison } from "./generated/gitOperations/GitComparison";
+import type { GitTag } from "./generated/gitOperations/GitTag";
+import type { GitTagRequest } from "./generated/gitOperations/GitTagRequest";
+import type { tag as GitTagPlan } from "./generated/gitOperations/tag";
 import type { branch as GitBranchPlan } from "./generated/gitOperations/branch";
 import type { GitWorktree } from "./generated/gitOperations/GitWorktree";
 import type { worktree as GitWorktreePlan } from "./generated/gitOperations/worktree";
@@ -60,6 +63,10 @@ export const gitOperations = {
     invoke<GitNotice>("git_operations_wait", { owner, scope }),
   snapshot: (owner: string, scope: string) =>
     invoke<GitSnapshot>("git_operations_snapshot", { owner, scope }),
+  tag: (owner: string, scope: string, version: string, name: string) =>
+    invoke<GitTag>("git_operations_tag", { owner, scope, version, name }),
+  planTag: (owner: string, scope: string, request: GitTagRequest) =>
+    invoke<GitTagPlan>("git_operations_plan_tag", { owner, scope, request }),
   reflog: (owner: string, scope: string, reference: string | null) =>
     invoke<GitReflog>("git_operations_reflog", { owner, scope, reference }),
   planContact: (owner: string, scope: string, request: GitContactRequest) =>

@@ -1564,6 +1564,68 @@ async fn local_remote_settings_do_not_require_refs_or_leave_addresses_in_the_jou
 }
 
 #[tokio::test]
+async fn annotated_tag_details_and_removal_use_the_tag_object_not_the_peeled_commit() {
+    use keepdeck_git_operations::domain::wire::{
+        GitConflictOutcome, GitIndexRecovery, GitIndexStatus, GitTagAction, GitTagRequest, GitStartRequest,
+    };
+    use keepdeck_git_operations::infrastructure::Write;
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    git(dir, &["init", "-q", "-b", "main"]);
+    git(dir, &["config", "user.name", "Test"]);
+    git(dir, &["config", "user.email", "test@example.invalid"]);
+    git(dir, &["commit", "--allow-empty", "-m", "root"]);
+    let state = roots(dir);
+    let home = tempfile::tempdir().unwrap();
+    let journal = home.path().join("git-index.json");
+    let ops = GitOperations::start(
+        |_, _, _| unreachable!(),
+        journal.clone(),
+        move |_, _, write, publish| {
+            assert!(matches!(write, Write::Shared(_, _)));
+            publish()
+        },
+        move || state.clone(),
+        |_, _| None,
+    );
+    let owner = ops.bind().unwrap();
+    let scope = ops.discover(owner.clone(), target(), 1).await.unwrap().scope;
+    let snapshot = || ops.snapshot(owner.clone(), scope.clone());
+    let initial = snapshot().await.unwrap();
+    let GitHead::Branch { oid: commit, .. } = initial.head else { panic!() };
+    let plan = |version, action, attempt| ops.plan_tag(
+        owner.clone(), scope.clone(), GitTagRequest { version, action, attempt },
+    );
+    let start = |token| ops.start_plan(owner.clone(), scope.clone(), GitStartRequest {
+        id: uuid::Uuid::new_v4().to_string(),
+        token,
+    });
+    let name = String::from("build/test");
+    let message = Some(String::from("release details\n\nbody\n"));
+    let create = plan(initial.version.clone(), GitTagAction::Create {
+        name: name.clone(), commit: commit.clone(), message: message.clone(),
+    }, 1).await.unwrap();
+    assert_ne!(create.tag.oid, commit);
+    assert!(!format!("{create:?}").contains("release details"));
+    assert_eq!(start(create.token.clone()).await, Ok(GitConflictOutcome::Completed));
+    let version = snapshot().await.unwrap().version;
+    let tag = ops.tag(owner.clone(), scope.clone(), version.clone(), name.clone()).await.unwrap();
+    assert_eq!(tag, create.tag);
+    assert_eq!(tag.message, message);
+    let delete = |oid| GitTagAction::Delete { name: name.clone(), oid };
+    assert_eq!(plan(version.clone(), delete(commit), 2).await, Err(GitFailure::Stale));
+    let remove = plan(version, delete(tag.oid), 3).await.unwrap();
+    assert!(remove.deleting);
+    assert_eq!(start(remove.token.clone()).await, Ok(GitConflictOutcome::Completed));
+    assert_eq!(snapshot().await.unwrap().version, initial.version.clone());
+    assert!(!std::fs::read_to_string(journal).unwrap().contains("release details"));
+    let reopened = ops.discover(owner, target(), 2).await.unwrap();
+    assert!(matches!(reopened.recovery, Some(GitIndexRecovery::Tag {
+        deleting: true, status: GitIndexStatus::Applied, ..
+    })));
+}
+
+#[tokio::test]
 async fn tracking_settings_and_local_ref_removal_use_separate_one_shot_approvals() {
     use keepdeck_git_operations::domain::wire::{
         GitConflictOutcome, GitRemoteAction, GitRemoteRequest, GitStartRequest,

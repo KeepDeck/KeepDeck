@@ -31,6 +31,7 @@ interface Props {
   addBranch?: AddControl;
   addRemote?: AddControl;
   addWorktree?: AddControl;
+  addTag?: AddControl;
   remotes?: Source<GitRemote> & { edit(remote: GitRemote): void };
   worktrees?: Source<GitWorktree> & { cwd?: string; open(tree: GitWorktree): void };
   covered?: boolean;
@@ -56,14 +57,14 @@ function useSettings<T>(source?: Source<T>) {
   return list;
 }
 
-function Add({ control, type }: { control: AddControl; type: "branch" | "remote" | "worktree" }) {
-  const label = { branch: "Create branch", remote: "Add remote", worktree: "Create worktree" }[type];
+function Add({ control, type }: { control: AddControl; type: "branch" | "remote" | "worktree" | "tag" }) {
+  const label = { tag: "Create tag", branch: "Create branch", remote: "Add remote", worktree: "Create worktree" }[type];
   return <button type="button" className="kdg-nav-add" data-create={type} aria-label={label} title={label}
     aria-expanded={control.expanded} disabled={control.disabled} onClick={control.toggle}><PlusIcon /></button>;
 }
 
 export function Navigation({ workspace, teamId, referenceGroups, initialFolded, onFold, onTarget, onReference, onMenu,
-  addBranch, addRemote, addWorktree, remotes, worktrees, covered, dismissForm }: Props) {
+  addBranch, addRemote, addWorktree, addTag, remotes, worktrees, covered, dismissForm }: Props) {
   const input = useRef<HTMLInputElement>(null);
   const [filter, setFilter] = useState("");
   const [folded, setFolded] = useState(() => new Set(initialFolded));
@@ -71,6 +72,7 @@ export function Navigation({ workspace, teamId, referenceGroups, initialFolded, 
   const [selected, setSelected] = useState<string>();
   const [focus, setFocus] = useState<{ key: string; how: typeof byKey } | null>(null);
   const canAdd = !!addBranch;
+  const canTag = !!addTag;
   const showRemotes = !!remotes;
   const expanded = remotes && !folded.has("remotes");
   const list = useSettings(expanded ? remotes : undefined);
@@ -79,7 +81,7 @@ export function Navigation({ workspace, teamId, referenceGroups, initialFolded, 
   const rows = useMemo(() => navigationRows({
     directories: directories(workspace, teamId, trees?.ok ? trees.value : undefined), ...referenceGroups,
     remotes: list?.ok ? [...list.value.map(remoteEntry), ...referenceGroups.remotes] : referenceGroups.remotes,
-  }, filter, folded, canAdd, showRemotes), [workspace, teamId, referenceGroups, filter, folded, canAdd, showRemotes, list, trees]);
+  }, filter, folded, canAdd, showRemotes, canTag), [workspace, teamId, referenceGroups, filter, folded, canAdd, showRemotes, canTag, list, trees]);
 
   function search(text: string) {
     setFilter(text);
@@ -212,6 +214,7 @@ export function Navigation({ workspace, teamId, referenceGroups, initialFolded, 
                 <span className="kdg-nav-count">{row.count}</span>
               </button>
               {row.group === "directories" && addWorktree && <Add control={addWorktree} type="worktree" />}
+              {row.group === "tags" && addTag && <Add control={addTag} type="tag" />}
               {row.group === "branches" && addBranch && <Add control={addBranch} type="branch" />}
               {row.group === "remotes" && addRemote && <Add control={addRemote} type="remote" />}
             </div>

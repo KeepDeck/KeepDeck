@@ -1,14 +1,15 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import type { GitBranchPlan, GitCommitRequirements, GitFailure, GitGraphRow, GitHead, GitOperations, GitRemotePlan, GitWorktreePlan, PluginClipboard, ViewContribution } from "@keepdeck/plugin-api";
+import type { GitBranchPlan, GitCommitRequirements, GitFailure, GitGraphRow, GitHead, GitTagPlan, GitOperations, GitRemotePlan, GitWorktreePlan, PluginClipboard, ViewContribution } from "@keepdeck/plugin-api";
 import { BackIcon, Button, ContextMenu, GitBranchIcon, noAutoCorrect, RefreshIcon } from "@keepdeck/ui-kit";
 import type { StepChange } from "@keepdeck/ui-kit/DiffView";
 import { isEventNode } from "@keepdeck/ui-kit/useAwayClose";
 import { Navigation } from "./Navigation";
 import type { NavigationItem } from "./navigationModel";
-import { actionsFor, type BranchTarget, type GitItem, type OpenMenu, type RemoteSelection, type TrackingTarget, type WorktreeTarget } from "./objectMenu";
+import { actionsFor, type BranchTarget, type GitItem, type OpenMenu, type RemoteSelection, type TagTarget, type TrackingTarget, type WorktreeTarget } from "./objectMenu";
 import { WorktreeForm } from "./WorktreeForm";
 import { FetchForm } from "./FetchForm";
 import { ContactForm } from "./ContactForm";
+import { TagForm } from "./TagForm";
 import { TrackingForm } from "./TrackingForm";
 import { RemoteForm } from "./RemoteForm";
 import { ReflogForm } from "./ReflogForm";
@@ -28,7 +29,7 @@ import { createGraphModel, type GraphModel } from "./graphModel";
 import type { FirstPages } from "./history";
 import { gitName, headUnavailable } from "./names";
 import { canCommit, createSession, targetOf, type Session } from "./session";
-import { rangeProblems, branchRefusals, commitRefusals, indexRefusals, remoteRefusals, resolutionRefusals, worktreeRefusals } from "./activity";
+import { tagRefusals, rangeProblems, branchRefusals, commitRefusals, indexRefusals, remoteRefusals, resolutionRefusals, worktreeRefusals } from "./activity";
 import { hasMarkers } from "./resolutionOptions";
 import { FileResolution, type ActionControls } from "./ConflictActions";
 import { IntegrationPreview, useIntegration } from "./IntegrationPreview";
@@ -41,6 +42,7 @@ import "./view.css";
 const Changes = memo(WorkingTree);
 
 const problems: Record<GitFailure, string> = {
+  ...tagRefusals,
   ...rangeProblems,
   ...worktreeRefusals,
   ...remoteRefusals,
@@ -80,6 +82,7 @@ function commitNotice(requirements: GitCommitRequirements | "checking" | "unavai
 
 type Clipboard = Pick<PluginClipboard, "writeText">;
 type FormTarget = { type: "fetch" } | { type: "branch"; action: BranchTarget } | { type: "remote"; action: RemoteSelection }
+  | { type: "tag"; action: TagTarget }
   | { type: "tracking"; action: TrackingTarget }
   | { type: "reflog"; reference: string | null }
   | { type: "worktree"; action: WorktreeTarget };
@@ -276,7 +279,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
       toggle: () => expanded ? closeForm() : openForm(target, true),
     };
   }
-  function startPlan(plan: GitBranchPlan | GitRemotePlan | GitWorktreePlan, click: MouseEvent) {
+  function startPlan(plan: GitTagPlan | GitBranchPlan | GitRemotePlan | GitWorktreePlan, click: MouseEvent) {
     if (!snapshot) return;
     void session.startPlan(snapshot, plan, click);
     closeForm();
@@ -388,6 +391,9 @@ function Panel({ session, graph, git, preview, clipboard }: {
           addBranch={canPlan ? addControl({ type: "branch", action: {
             kind: "create", oid: head && head.kind !== "unborn" ? head.oid : null, reference: current,
           } }) : undefined}
+          addTag={canPlan && head && head.kind !== "unborn" ? addControl({ type: "tag", action: {
+            kind: "create", commit: head.oid,
+          } }) : undefined}
           addRemote={canPlan ? addControl({ type: "remote", action: { kind: "add" } }) : undefined}
           addWorktree={canPlan && head && head.kind !== "unborn" ? addControl({ type: "worktree", action: {
             kind: "create", commit: head.oid, branch: head.kind === "branch" && typeof head.branch === "string" ? head.branch : null,
@@ -407,6 +413,9 @@ function Panel({ session, graph, git, preview, clipboard }: {
             : target.type === "worktree"
             ? <WorktreeForm git={git} snapshot={snapshot} target={target.action} busy={actions.busy}
                 leaving={leaving} revision={state.settingsRevision ?? 0} close={closeForm} start={startPlan} />
+            : target.type === "tag"
+            ? <TagForm git={git} snapshot={snapshot} target={target.action}
+                busy={actions.busy} leaving={leaving} close={closeForm} start={startPlan} />
             : target.type === "tracking"
             ? <TrackingForm git={git} session={session} snapshot={snapshot} target={target.action}
                 busy={actions.busy} leaving={leaving} close={closeForm} start={startPlan} revision={state.settingsRevision ?? 0} />
@@ -573,6 +582,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
           repo?.operation.kind === "none" && head?.kind === "branch" && !actions.busy && !preview.hasDrafts()
             ? target => { enterBody(); integration.open(target); } : undefined,
           canPlan && !actions.busy ? { current, open: action => openForm({ type: "branch", action }),
+            tag: action => openForm({ type: "tag", action }),
             track: action => openForm({ type: "tracking", action }),
             reflog: reference => openForm({ type: "reflog", reference }) } : undefined,
           canBrowse && !actions.busy ? { writable: canPlan, open: action => openForm({ type: "remote", action }) } : undefined,
