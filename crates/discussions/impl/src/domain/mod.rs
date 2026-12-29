@@ -1,6 +1,7 @@
 //! One synchronous transaction. Its subject is fixed at admission. A new
 //! grant, even one for that same subject, cannot substitute for the original.
 pub(crate) mod storage;
+pub(crate) mod thread;
 use keepdeck_discussions_api::anchor::{Anchor, Comparison};
 use keepdeck_discussions_api::{
     Author, Delivery, DeliveryStatus, Draft, Failure, Message, Notice, Operation, Presentation,
@@ -83,7 +84,13 @@ pub(crate) fn requires_implementer(op: &Operation) -> Option<(&Target, &str)> {
     match op {
         Operation::Draft {
             target,
-            request: Request::Present { current, .. },
+            request:
+                Request::Present { current, .. }
+                | Request::Transition {
+                    current,
+                    action: keepdeck_discussions_api::ThreadAction::Ready,
+                    ..
+                },
         } => Some((target, &current.review_uid)),
         _ => None,
     }
@@ -114,6 +121,8 @@ pub(crate) struct Candidate {
 
 pub(crate) enum Facts {
     Storage(storage::Usage),
+    Thread(thread::Current),
+    Recorded(Option<keepdeck_discussions_api::Decision>),
     Presentation {
         latest: u32,
         same: bool,
@@ -175,6 +184,7 @@ pub(crate) enum Effect {
         key: String,
         body: String,
     },
+    RecordDecision(keepdeck_discussions_api::Decision),
     Present(ReviewRound),
     Publish,
     Notify(Box<Delivery>),
@@ -306,6 +316,18 @@ fn valid(operation: &Operation) -> bool {
     };
     presented
         && match request {
+            Request::Transition {
+                current,
+                key,
+                thread_id,
+                action,
+                ..
+            } => {
+                valid_round(current)
+                    && !key.is_empty()
+                    && !thread_id.is_empty()
+                    && thread::valid(action)
+            }
             Request::Present { current, key } => valid_round(current) && !key.is_empty(),
             Request::ReplyDraft {
                 current,
@@ -364,6 +386,16 @@ fn decide(request: &Request, facts: Facts) -> Effect {
         return Answer(Err(Failure::Invalid));
     }
     match (request, facts) {
+        (
+            Request::Transition {
+                current,
+                thread_id,
+                expected_version,
+                action,
+                ..
+            },
+            facts,
+        ) => thread::decide(current, thread_id, *expected_version, action, facts),
         (_, Facts::Missing) => Answer(Err(Failure::Missing)),
         (Request::Present { current, .. }, Facts::Presented(receipt)) => {
             if let Some(number) =

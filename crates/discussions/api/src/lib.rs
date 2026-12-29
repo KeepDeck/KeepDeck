@@ -55,7 +55,31 @@ pub struct ReviewRound {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ThreadAction {
+    Ready,
+    Accept,
+    Return { explanation: String },
+    Reopen,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Decision {
+    pub current: ReviewRound,
+    pub thread_id: String,
+    pub version: u32,
+    pub author: Author,
+    pub action: ThreadAction,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Request {
+    Transition {
+        current: ReviewRound,
+        thread_id: String,
+        expected_version: u32,
+        action: ThreadAction,
+        key: String,
+    },
     /// Only the verified implementer can present a different snapshot.
     Present {
         current: ReviewRound,
@@ -204,6 +228,7 @@ pub struct Draft {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Reply {
     Storage(StorageReport),
+    Decision(Decision),
     Round(ReviewRound),
     Draft(Draft),
     Drafts(Vec<Draft>),

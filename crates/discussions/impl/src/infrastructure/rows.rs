@@ -5,6 +5,7 @@ use keepdeck_discussions_api::{Draft, Failure, Message, Operation, Presentation,
 use rusqlite::{params, OptionalExtension, Row, Transaction};
 
 pub(super) mod publication;
+mod thread;
 
 // All paths into private content, including retry and publication,
 // share the same four predicates. The workspace instance lives in the grant.
@@ -100,6 +101,9 @@ pub(super) fn inspect(
         }
     }
     match request {
+        Request::Transition {current,thread_id,key,..} => thread::inspect(tx, &publication::Scope {
+            target, source:&source, presentation:&presentation, author
+        },&current.review_uid,thread_id,key).map_err(unavailable),
         Request::Create {
             review: None, ..
         } => Ok(Facts::Review {
@@ -260,6 +264,16 @@ pub(super) fn apply(
 ) -> Result<Reply, Failure> {
     match (operation, plan) {
         (_, Some(Effect::Answer(reply))) => reply,
+        (
+            Operation::Draft {
+                request: Request::Transition { key, .. },
+                ..
+            },
+            Some(Effect::RecordDecision(decision)),
+        ) => {
+            thread::record(tx, &decision, author, key).map_err(unavailable)?;
+            Ok(Reply::Decision(decision))
+        }
         (
             Operation::Storage(keepdeck_discussions_api::StorageRequest::Set { version, .. }),
             Some(Effect::SetStorage(report)),

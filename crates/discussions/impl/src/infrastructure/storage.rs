@@ -10,6 +10,11 @@ const REVIEW: &str = "JOIN reviews r ON r.uid=t.review";
 const BATCH: &str = "JOIN publications p ON p.id=t.publication JOIN reviews r ON r.uid=p.review";
 const TABLES: &[(&str, &str, &str)] = &[
     ("reviews", "uid workspace source", ""),
+    (
+        "decisions",
+        "review thread author request_key action explanation",
+        REVIEW,
+    ),
     ("presentations", "review author request_key", REVIEW),
     ("rounds", "review presentation git_source", REVIEW),
     ("messages", "id review thread author", REVIEW),

@@ -21,6 +21,15 @@ pub(crate) fn bounded(request: &Request) -> bool {
         Request::Create { key, body, .. }
         | Request::Edit { key, body, .. }
         | Request::ReplyDraft { key, body, .. } => key.len() <= KEY && body.len() <= 64 * 1024,
+        Request::Transition { key, action, .. } => {
+            key.len() <= KEY
+                && match action {
+                    keepdeck_discussions_api::ThreadAction::Return { explanation } => {
+                        explanation.len() <= 64 * 1024
+                    }
+                    _ => true,
+                }
+        }
         Request::Present { key, .. } => key.len() <= KEY,
         Request::Publish {
             key,

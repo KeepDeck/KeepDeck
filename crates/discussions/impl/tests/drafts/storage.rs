@@ -12,6 +12,7 @@ const RESTORE_V4: &str = "
         LEFT JOIN anchors a ON a.review=d.review AND a.thread=d.thread;
     DROP INDEX thread_root;
     ALTER TABLE messages DROP COLUMN is_reply;
+    DROP TABLE decisions;
     DROP TABLE presentations;
     DROP TABLE workspace_usage;
     DROP TABLE storage_policy;
@@ -22,6 +23,7 @@ fn recount(db: &Connection) -> i64 {
     let mut total = 0;
     for table in [
         "reviews",
+        "decisions",
         "presentations",
         "rounds",
         "messages",

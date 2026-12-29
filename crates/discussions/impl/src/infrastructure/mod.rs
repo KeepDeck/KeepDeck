@@ -54,7 +54,7 @@ impl<A: Authority> Store<A> {
                 tx.execute("INSERT INTO profile VALUES (1, ?1)", [uuid()])
                     .map_err(unavailable)?;
             }
-            1..=6 => {}
+            1..=7 => {}
             _ => return Err(Failure::Unavailable),
         }
         if version < 2 {
@@ -73,9 +73,13 @@ impl<A: Authority> Store<A> {
             tx.execute_batch(include_str!("rounds.sql"))
                 .map_err(unavailable)?;
         }
+        if version < 7 {
+            tx.execute_batch(include_str!("decisions.sql"))
+                .map_err(unavailable)?;
+        }
         storage::install(&tx, version < 5).map_err(unavailable)?;
-        if version < 6 {
-            tx.pragma_update(None, "user_version", 6)
+        if version < 7 {
+            tx.pragma_update(None, "user_version", 7)
                 .map_err(unavailable)?;
         }
         let profile: String = tx
