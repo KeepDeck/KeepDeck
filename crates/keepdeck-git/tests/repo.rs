@@ -2,9 +2,10 @@
 //! throwaway repositories in the states a changes view meets: unborn,
 //! on a branch, detached.
 
+mod support;
+
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -27,13 +28,7 @@ fn unique_dir(label: &str) -> PathBuf {
 }
 
 fn git(dir: &Path, args: &[&str]) {
-    let status = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .status()
-        .expect("run git");
-    assert!(status.success(), "git {args:?} failed in {}", dir.display());
+    support::git(dir, args, b"");
 }
 
 /// `git init` and nothing else: HEAD names a branch no commit sits behind.
@@ -114,20 +109,9 @@ fn reading_head_does_not_fetch_a_promised_commit() {
     let dir = temp.path();
     git(dir, &["init", "-q", "-b", "main", "origin"]);
     let origin = dir.join("origin");
-    git(
-        &origin,
-        &[
-            "-c",
-            "user.name=Test",
-            "-c",
-            "user.email=t@example.invalid",
-            "commit",
-            "-q",
-            "--allow-empty",
-            "-m",
-            "seed",
-        ],
-    );
+    let tree = support::tree(&origin, &[]);
+    let seed = support::git(&origin, &["commit-tree", &tree], b"seed");
+    git(&origin, &["update-ref", "HEAD", &seed]);
     git(&origin, &["config", "uploadpack.allowFilter", "true"]);
     git(dir, &["clone", "-q", "--no-local", "origin", "copy"]);
     let copy = dir.join("copy");
