@@ -59,7 +59,9 @@ it("keeps the Git draft through a document move but drops it when the workspace 
     setup: vi.fn(), cancelSetup: vi.fn(),
     cancelComparison: vi.fn(async () => {}),
     revoke: vi.fn(async () => {}),
-    discover: vi.fn(async () => ({ scope: "scope-" + number, extent: "checkout" as const, head, linked: false })),
+    discover: vi.fn(async () => ({
+      scope: "scope-" + number, checkoutId: "a".repeat(64), extent: "checkout" as const, head, linked: false,
+    })),
     snapshot: vi.fn(async (_owner: string, scope: string): Promise<GitSnapshot> => ({
       scope, version: replaying ? "rewrite" : conflict ? "conflict" : inserted ? "new-version" : refreshed ? "refreshed" : scope,
       head: replaying ? { kind: "detached", oid: head.oid } : head,
@@ -374,6 +376,7 @@ it("keeps the Git draft through a document move but drops it when the workspace 
       .mockResolvedValueOnce({ scope: "scope-2", version: "v", rows: [match], next: null });
     await show("panel");
     expect(host.textContent).toContain("second.txt");
+    expect(field().value).toBe("A draft");
     await act(async () => finishPlan({ scope: "scope-1", version: "scope-1", name: "origin", token: "expired", purpose: "check",
       direction: "fetch", access: "anonymous", address: "https://example.test/old" }));
     expect(host.querySelector(".kdg-contact-form")).toBeNull();
