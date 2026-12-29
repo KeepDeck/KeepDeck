@@ -38,7 +38,22 @@ fn read_oid(input: &mut &[u8], width: usize) -> Result<String, Error> {
     operation::oid(&read_bytes(input)?, width).ok_or(Invalid)
 }
 
-fn encode(c: &Checkout, job: &Job, pack: Vec<u8>, raw: &[u8]) -> Result<Vec<u8>, Error> {
+// Bind the checksum to the original operation independently of the rotating journal.
+fn checksum(path: &Path, data: &[u8]) -> Result<[u8; 32], Error> {
+    let mut hash = Sha256::new();
+    hash.update(path.file_name().ok_or(Invalid)?.as_encoded_bytes());
+    hash.update([0]);
+    hash.update(data);
+    Ok(hash.finalize().into())
+}
+
+fn encode(
+    c: &Checkout,
+    path: &Path,
+    job: &Job,
+    pack: Vec<u8>,
+    raw: &[u8],
+) -> Result<Vec<u8>, Error> {
     let mut out = MAGIC.to_vec();
     out.extend(discard::identity(c)?);
     let time = SystemTime::now()
@@ -74,7 +89,7 @@ fn encode(c: &Checkout, job: &Job, pack: Vec<u8>, raw: &[u8]) -> Result<Vec<u8>,
     if out.len() + 32 > MAX {
         return Err(TooLarge);
     }
-    out.extend(Sha256::digest(&out));
+    out.extend(checksum(path, &out)?);
     Ok(out)
 }
 
@@ -83,7 +98,7 @@ fn checked(c: &Checkout, path: &Path) -> Result<Vec<u8>, Error> {
     let (body, digest) = data
         .split_at_checked(data.len().checked_sub(32).ok_or(Invalid)?)
         .ok_or(Invalid)?;
-    if Sha256::digest(body)[..] != *digest {
+    if checksum(path, body)? != digest {
         return Err(Changed);
     }
     Ok(data)
@@ -204,9 +219,15 @@ impl Saved {
         job: &Job,
         edit: &Edit<'_>,
         raw: &[u8],
+        capacity: u64,
     ) -> Result<Self, Error> {
-        let pack = edit.pack(&job.plan.before, &job.tree)?;
-        let data = encode(c, job, pack, raw)?;
+        let pack = edit
+            .pack(&job.plan.before, &job.tree)
+            .map_err(|_| Error::Recording)?;
+        let data = encode(c, path, job, pack, raw)?;
+        if data.len() as u64 > capacity {
+            return Err(TooLarge);
+        }
         archive::write(c, path, &data)?;
         let expected = &data[data.len() - 32..];
         let saved = Self::load(c, path)?;

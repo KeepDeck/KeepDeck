@@ -16,12 +16,13 @@ pub fn run(
     mode: Mode,
     expected: &str,
     path: &Path,
+    capacity: u64,
 ) -> Result<(), Error> {
     let job = build(c, version, target, mode)?;
     if job.plan.evidence != expected {
         return Err(Changed);
     }
-    job.publish(c, version, path, None)
+    job.publish(c, version, path, Source::New(capacity))
 }
 
 pub fn restore(c: &Checkout, version: &str, path: &Path, expected: &str) -> Result<(), Error> {
@@ -36,9 +37,18 @@ pub fn restore(c: &Checkout, version: &str, path: &Path, expected: &str) -> Resu
         Instant::now() + crate::cmd::GIT_TIMEOUT,
     )
     .map_err(|_| Unsupported)?;
-    recovery
-        .job
-        .publish(c, version, path, Some((recovery.checksum, &recovery.raw)))
+    recovery.job.publish(
+        c,
+        version,
+        path,
+        Source::Saved(recovery.checksum, &recovery.raw),
+    )
+}
+
+#[derive(Clone, Copy)]
+enum Source<'a> {
+    New(u64),
+    Saved([u8; 32], &'a [u8]),
 }
 
 impl Job {
@@ -66,7 +76,7 @@ impl Job {
         c: &Checkout,
         version: &str,
         path: &Path,
-        restore: Option<([u8; 32], &[u8])>,
+        source: Source<'_>,
     ) -> Result<(), Error> {
         let base = Base::read(c)?;
         if base.branch != self.plan.branch || base.oid.as_deref() != Some(&self.plan.before) {
@@ -88,17 +98,23 @@ impl Job {
         if edit.tree()? != self.tree {
             return Err(Changed);
         }
-        let checksum = match restore {
-            Some((digest, _)) => digest,
-            None => {
-                Saved::create(c, path, self, &edit, &raw)
-                    .map_err(|_| Error::Recording)?
+        let checksum = match source {
+            Source::Saved(digest, _) => digest,
+            Source::New(capacity) => {
+                Saved::create(c, path, self, &edit, &raw, capacity)
+                    .map_err(|err| {
+                        if err == TooLarge {
+                            err
+                        } else {
+                            Error::Recording
+                        }
+                    })?
                     .digest
             }
         };
         let replace = self.tree != self.next_tree;
         if replace {
-            if let Some((_, raw)) = restore {
+            if let Source::Saved(_, raw) = source {
                 std::fs::write(&edit.index, raw)?;
             } else {
                 edit.git(&["read-tree", &self.plan.after], &[], 0)?;
