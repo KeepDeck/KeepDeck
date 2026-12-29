@@ -271,6 +271,47 @@ fn changing_directory_preserves_history_but_new_tips_retire_both() {
 }
 
 #[test]
+fn closing_a_diff_stops_only_its_own_attempt_even_when_ipc_is_reordered() {
+    let mut state = opened();
+    state.selected.as_mut().unwrap().comparison.accept("1", "v", &mut vec![]);
+    let compare = |ask| Event::Compare {
+        ask,
+        key: "1".into(),
+        owner: "owner".into(),
+        request: GitLocalRequest {
+            version: "v".into(),
+            index: 0,
+            view: wire::GitLocalView::Working,
+            attempt: ask,
+        },
+        roots: roots(1),
+    };
+    let close = |owner: &str, key: &str, attempt| Event::CancelComparison {
+        owner: owner.into(),
+        key: key.into(),
+        local: true,
+        attempt,
+    };
+    assert!(step(&mut state, close("owner", "1", 2)).is_empty());
+    assert_eq!(step(&mut state, compare(2)), vec![stale(2)]);
+    step(&mut state, compare(3));
+    for event in [close("owner", "1", 2), close("old", "1", 3), close("owner", "0", 3)] {
+        assert!(step(&mut state, event).is_empty());
+    }
+    assert_eq!(
+        step(&mut state, close("owner", "1", 3)),
+        vec![Effect::StopComparison, stale(3)]
+    );
+    assert!(step(&mut state, Event::ReadFinished {
+        ask: 3,
+        key: "1".into(),
+        roots: roots(1),
+        result: Err(GitFailure::Changed),
+    }).is_empty());
+    assert!(matches!(step(&mut state, compare(4)).as_slice(), [Effect::ReadComparison { .. }]));
+}
+
+#[test]
 fn replacing_a_commit_cancels_its_diff_but_not_an_independent_file() {
     let mut state = opened();
     let range = wire::GitCommitRange {
@@ -331,8 +372,17 @@ fn replacing_a_commit_cancels_its_diff_but_not_an_independent_file() {
             })),
         },
     );
+    let close = |attempt| Event::CancelComparison {
+        owner: "owner".into(),
+        key: "1".into(),
+        local: false,
+        attempt,
+    };
     assert_eq!(step(&mut state, diff(3, 1)), vec![stale(3)]);
+    step(&mut state, diff(3, 0));
+    assert_eq!(step(&mut state, close(3)), vec![Effect::StopRevision, stale(3)]);
     step(&mut state, diff(4, 0));
+    assert!(step(&mut state, close(3)).is_empty());
     let replaced = step(&mut state, changes(5, 2));
     assert!(replaced.contains(&Effect::StopRevision));
     assert!(replaced.contains(&stale(4)));
@@ -347,6 +397,7 @@ fn replacing_a_commit_cancels_its_diff_but_not_an_independent_file() {
         }),
     );
     step(&mut state, file);
+    assert!(step(&mut state, close(7)).is_empty());
     assert!(!step(&mut state, changes(8, 3)).contains(&Effect::StopRevision));
     let late = Event::ReadFinished {
         ask: 4,

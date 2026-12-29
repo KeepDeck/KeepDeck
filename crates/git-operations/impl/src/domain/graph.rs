@@ -47,6 +47,7 @@ pub(super) struct Graph {
     changes: Walk,
     selection: Option<(String, usize)>,
     revision_attempt: u64,
+    cancelled_change: u64,
     revision: Option<OpenFile>,
 }
 
@@ -66,7 +67,14 @@ enum Page {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct OpenFile {
     ask: u64,
-    from_changes: bool,
+    source: FileSource,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum FileSource {
+    Comparison,
+    Export,
+    Independent,
 }
 
 impl Graph {
@@ -93,6 +101,15 @@ impl Graph {
         }
     }
 
+    pub(super) fn cancel_comparison(&mut self, attempt: u64, effects: &mut Vec<Effect>) {
+        self.cancelled_change = self.cancelled_change.max(attempt);
+        if self.revision_attempt == attempt
+            && self.revision.as_ref().is_some_and(|file| file.source == FileSource::Comparison)
+        {
+            self.stop_file(GitFailure::Stale, effects);
+        }
+    }
+
     pub(super) fn open_file(
         &mut self,
         key: String,
@@ -113,7 +130,7 @@ impl Graph {
             Revision::Change(r) => (
                 &r.version,
                 r.attempt,
-                self.selection
+                r.attempt > self.cancelled_change && self.selection
                     .as_ref()
                     .is_some_and(|(id, count)| id == &r.selection && (r.index as usize) < *count),
             ),
@@ -126,7 +143,11 @@ impl Graph {
         self.revision_attempt = attempt;
         self.revision = Some(OpenFile {
             ask,
-            from_changes: matches!(request, Revision::Change(_) | Revision::Export(_)),
+            source: match &request {
+                Revision::Change(_) => FileSource::Comparison,
+                Revision::Export(_) => FileSource::Export,
+                Revision::File(_) | Revision::Trace(_) => FileSource::Independent,
+            },
         });
         effects.push(Effect::ReadRevision { key, ask, request });
     }
@@ -223,7 +244,7 @@ impl Graph {
             }
         }
         if open && stream == Stream::Changes {
-            if self.revision.as_ref().is_some_and(|file| file.from_changes) {
+            if self.revision.as_ref().is_some_and(|file| file.source != FileSource::Independent) {
                 self.stop_file(GitFailure::Stale, effects);
             }
             self.selection = None;

@@ -106,6 +106,7 @@ fn blob<'a>(path: &'a GitName, stage: &'a GitStage) -> Option<Side<'a>> {
 pub(super) struct Comparison {
     version: Option<String>,
     attempt: u64,
+    cancelled_through: u64,
     pending: Option<(u64, u32, GitLocalView)>,
     // Share one bounded text pair with the reply. A newer read replaces it.
     accepted: Option<(u32, GitLocalView, Arc<GitComparison>)>,
@@ -131,7 +132,9 @@ impl Comparison {
         request: GitLocalRequest,
         effects: &mut Vec<Effect>,
     ) {
-        if !self.matches(&request.version) || request.attempt <= self.attempt {
+        if !self.matches(&request.version)
+            || request.attempt <= self.attempt.max(self.cancelled_through)
+        {
             effects.push(Effect::Answer(ask, Err(GitFailure::Stale)));
             return;
         }
@@ -139,6 +142,15 @@ impl Comparison {
         self.attempt = request.attempt;
         self.pending = Some((ask, request.index, request.view.clone()));
         effects.push(Effect::ReadComparison { ask, key, request });
+    }
+
+    pub(super) fn cancel(&mut self, attempt: u64, effects: &mut Vec<Effect>) {
+        // A cancellation can overtake its read. Keep it separate from
+        // the attempt owning the current grant and pending worker.
+        self.cancelled_through = self.cancelled_through.max(attempt);
+        if self.attempt == attempt {
+            self.stop(GitFailure::Stale, effects);
+        }
     }
 
     pub(super) fn stop(&mut self, cause: GitFailure, effects: &mut Vec<Effect>) {

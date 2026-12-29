@@ -42,6 +42,7 @@ export type OpenFile = (file: FileSource) => void;
 export function createFilePreview(git: GitOperations, session: Session, history: History) {
   const listeners = new Set<() => void>();
   let state: Preview | null = null;
+  let reading: AbortController | undefined;
   // Bound unsaved files per checkout, never evict a user's work to make room.
   type Local = Extract<FileSource, { kind: "local" }>;
   const edits = new Map<string, MergeEditor & { source: Local }>();
@@ -49,6 +50,8 @@ export function createFilePreview(git: GitOperations, session: Session, history:
   let editTarget: string | undefined;
 
   function publish(value: Preview | null) {
+    reading?.abort();
+    reading = undefined;
     state = value;
     for (const listener of listeners) listener();
   }
@@ -113,6 +116,7 @@ export function createFilePreview(git: GitOperations, session: Session, history:
     if (draft && intent === "open" && previous?.version === source.version && !state?.failure) return;
     const pending = { source, draft, loading: true };
     publish(pending);
+    if (state !== pending) return;
     const { scope, version, index } = source;
     let unsupported: Preview["unsupported"];
     if (source.kind === "local" && source.view.kind === "conflict" && session.getSnapshot().snapshot?.repository) {
@@ -143,11 +147,14 @@ export function createFilePreview(git: GitOperations, session: Session, history:
       }
       unsupported = result.error;
     }
+    reading = new AbortController();
+    const { signal } = reading;
     const request = source.kind === "commit"
-      ? git.compareCommit(scope, version, source.selection, index)
-      : git.compareLocal(scope, version, index, source.view);
+      ? git.compareCommit(scope, version, source.selection, index, signal)
+      : git.compareLocal(scope, version, index, source.view, signal);
     const result = await request.catch(() => ({ ok: false, error: "unavailable" } as const));
     if (state !== pending) return;
+    reading = undefined;
     if (result.ok) {
       const comparison = result.value;
       const snapshot = session.getSnapshot().snapshot;
@@ -293,6 +300,8 @@ export function createFilePreview(git: GitOperations, session: Session, history:
     open(source: FileSource) { void load(source); },
     close() { publish(null); },
     dispose() {
+      reading?.abort();
+      reading = undefined;
       state = null;
       edits.clear();
       reviewInputs.clear();

@@ -57,6 +57,7 @@ it("keeps the Git draft through a document move but drops it when the workspace 
   const ipc = {
     bind: vi.fn(async () => "owner-" + ++number),
     setup: vi.fn(), cancelSetup: vi.fn(),
+    cancelComparison: vi.fn(async () => {}),
     revoke: vi.fn(async () => {}),
     discover: vi.fn(async () => ({ scope: "scope-" + number, extent: "checkout" as const, head, linked: false })),
     snapshot: vi.fn(async (_owner: string, scope: string): Promise<GitSnapshot> => ({
@@ -179,6 +180,11 @@ it("keeps the Git draft through a document move but drops it when the workspace 
     await act(async () => { finish(comparison("scope-1", "scope-1", path)); });
     expect(document.activeElement).toBe(other);
     await key(other, "Escape");
+    expect(ipc.cancelComparison).not.toHaveBeenCalled();
+    ipc.compareLocal.mockReturnValueOnce(new Promise<GitComparison>(resolve => { finish = resolve; }));
+    await act(async () => change().click());
+    await act(async () => closeDiff().click());
+    expect(ipc.cancelComparison).toHaveBeenCalledExactlyOnceWith("owner-1", "scope-1", true, 6);
     const first = () => present(host.querySelector<HTMLButtonElement>(".kdg-commit"), "commit");
     expect(first().textContent).toContain("HEAD · topic · ↑ origin/topic");
     expect(first().querySelector("svg")).not.toBeNull();
@@ -194,6 +200,8 @@ it("keeps the Git draft through a document move but drops it when the workspace 
       { version: "v", selection: "selection", index: 0, attempt: 1 });
     expect(host.querySelector(".kdg-preview")?.textContent).toContain("contents of committed.txt");
     checkHeader("committed.txt", head.oid.slice(0, 10));
+    await act(async () => { finish(comparison("scope-1", "scope-1", path)); });
+    expect(host.querySelector(".kdg-preview")?.textContent).toContain("contents of committed.txt");
     await act(async () => { closeDiff().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
     expect(document.activeElement).toBe(change());
     expect(first().getAttribute("aria-pressed")).toBe("true");

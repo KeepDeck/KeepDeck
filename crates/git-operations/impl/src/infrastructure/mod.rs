@@ -273,6 +273,10 @@ impl GitOperations {
         }
     }
 
+    pub fn cancel_comparison(&self, owner: String, key: String, local: bool, attempt: u64) {
+        self.requests.send(Event::CancelComparison { owner, key, local, attempt });
+    }
+
     pub async fn compare_local(
         &self,
         owner: String,

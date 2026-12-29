@@ -32,9 +32,9 @@ type Attempt = {
 };
 type Source =
   | { stream: PageStream; next: string | undefined; origin?: ReviewSource }
-  | { stream: "local"; index: number; view: GitLocalView }
+  | { stream: "local"; index: number; view: GitLocalView; signal?: AbortSignal }
   | { stream: "conflict"; index: number }
-  | { stream: "compareCommit"; selection: string; index: number }
+  | { stream: "compareCommit"; selection: string; index: number; signal?: AbortSignal }
   | { stream: "plan" | "file" };
 type Selection = {
   target: GitTarget;
@@ -415,6 +415,8 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
       if (source.stream === "compareCommit" && (!list?.rows || list.rows.selection !== source.selection
         || !validIndex(source.index, list.rows.count))) return failure("stale");
       const stream = source.stream === "compareCommit" ? "file" : source.stream;
+      const signal = "signal" in source ? source.signal : undefined;
+      if (signal?.aborted) return failure("stale");
       // A new request can overtake a reply in either direction across IPC,
       // even at the same version. Consume a continuation before sending.
       const next = "next" in source ? source.next : undefined;
@@ -423,8 +425,14 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
       pending.next = undefined;
       selection[stream] = pending;
       const latest = () => selection[stream] === pending && (!list || selection.changes === list);
+      const key = owner;
+      const cancel = () => {
+        if (selection[stream] === pending) selection[stream] = undefined;
+        void ipc.cancelComparison(key, scope, stream === "local", pending.attempt).catch(() => {});
+      };
+      signal?.addEventListener("abort", cancel, { once: true });
       try {
-        const value = await execute(owner, pending.attempt);
+        const value = await execute(key, pending.attempt);
         if (!current(selection)) return failure("revoked");
         if (!latest() || value.scope !== scope || value.version !== version) return failure("stale");
         if (source.stream === "local" && "edits" in value) {
@@ -475,6 +483,8 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
         const result = failure(error);
         if (result.error === "revoked" || result.error === "changed") invalidate(selection, result.error);
         return result;
+      } finally {
+        signal?.removeEventListener("abort", cancel);
       }
     }
 
@@ -747,7 +757,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
           return result;
         }
       },
-      compareCommit: (scope, version, selection, index) => versioned({ stream: "compareCommit", selection, index },
+      compareCommit: (scope, version, selection, index, signal) => versioned({ stream: "compareCommit", selection, index, signal },
         scope, version, (key, attempt) => ipc.compareCommit(key, scope, { version, attempt, selection, index })),
       file: (scope, version, commit, path) => versioned({ stream: "file" }, scope, version,
         (key, attempt) => ipc.file(key, scope, { version, attempt, commit, path })),
@@ -759,7 +769,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
         const result = await ipc.review(owner, selected.scope, bound.selection, snapshot, action);
         return bound.valid() ? result : { ok: false, error: "denied" };
       },
-      compareLocal: (scope, version, index, view) => versioned({ stream: "local", index, view: { ...view } }, scope, version,
+      compareLocal: (scope, version, index, view, signal) => versioned({ stream: "local", index, view: { ...view }, signal }, scope, version,
         (key, attempt) => ipc.compareLocal(key, scope, { version, index, view, attempt })),
       conflict: (scope, version, index) => versioned({ stream: "conflict", index }, scope, version,
         (key, attempt) => ipc.conflict(key, scope, { version, index, attempt })),

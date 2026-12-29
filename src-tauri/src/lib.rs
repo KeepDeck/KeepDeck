@@ -514,6 +514,7 @@ fn compose<R: tauri::Runtime>(
             git_operations::git_operations_file,
             git_operations::git_operations_file_trace,
             git_operations::git_operations_compare_local,
+            git_operations::git_operations_cancel_comparison,
             git_operations::git_operations_conflict,
             git_operations::git_operations_save_resolution,
             git_operations::git_operations_plan_integration,

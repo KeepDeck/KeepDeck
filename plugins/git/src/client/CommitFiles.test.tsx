@@ -311,9 +311,13 @@ it("compares tracked WIP first and exports only the newly selected list after op
   await click("Export patch…");
   expect(git.exportPatch).toHaveBeenCalledWith("scope", "refs", "all", expect.any(MouseEvent));
   expect(host.textContent).toContain("Export cancelled.");
+  vi.mocked(git.compareCommit).mockReturnValueOnce(new Promise(() => {}));
   await act(async () => present(host.querySelector<HTMLButtonElement>(".kdg-change"), "change").click());
-  expect(git.compareCommit).toHaveBeenCalledWith("scope", "refs", "all", 0);
+  expect(git.compareCommit).toHaveBeenCalledWith("scope", "refs", "all", 0, expect.any(AbortSignal));
+  const signal = vi.mocked(git.compareCommit).mock.calls[0][4];
+  expect(signal?.aborted).toBe(false);
   await click("Close diff");
+  expect(signal?.aborted).toBe(true);
   await click("End comparison");
   expect(host.querySelector(".kdg-meta code")?.textContent).toBe(commit);
 });

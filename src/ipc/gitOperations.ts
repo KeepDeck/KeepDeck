@@ -147,6 +147,8 @@ export const gitOperations = {
     invoke<GitIndexPlan>("git_operations_prepare_index", { owner, scope, request }),
   decideIndex: (owner: string, scope: string, id: string, decision: GitIndexDecision) =>
     invoke<GitIndexOutcome>("git_operations_decide_index", { owner, scope, id, decision }),
+  cancelComparison: (owner: string, scope: string, local: boolean, attempt: number) =>
+    invoke<void>("git_operations_cancel_comparison", { owner, scope, local, attempt }),
   compareLocal: (owner: string, scope: string, request: GitLocalRequest) =>
     invoke<GitComparison>("git_operations_compare_local", { owner, scope, request }),
   conflict: (owner: string, scope: string, request: GitConflictRequest) =>

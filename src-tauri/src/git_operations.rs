@@ -724,6 +724,20 @@ pub async fn git_operations_export_patch<R: Runtime>(
 }
 
 #[tauri::command]
+pub fn git_operations_cancel_comparison<R: Runtime>(
+    webview: Webview<R>,
+    git: tauri::State<'_, GitOperations>,
+    owner: String,
+    scope: String,
+    local: bool,
+    attempt: u64,
+) -> Result<(), GitFailure> {
+    main_page(&webview)?;
+    git.cancel_comparison(owner, scope, local, attempt);
+    Ok(())
+}
+
+#[tauri::command]
 pub async fn git_operations_compare_local<R: Runtime>(
     webview: Webview<R>,
     git: tauri::State<'_, GitOperations>,
@@ -864,6 +878,14 @@ mod tests {
                     diff["after"]["content"],
                     json!({"kind":"text","text":"first"})
                 );
+                call("git_operations_cancel_comparison", json!({
+                    "owner":owner, "scope":opened["scope"], "local":true, "attempt":2
+                })).unwrap();
+                local["request"]["attempt"] = json!(2);
+                assert_eq!(
+                    call("git_operations_compare_local", local.clone()),
+                    Err(json!("stale"))
+                );
 
                 let graph = |state: &Value, attempt: u64| {
                     call(
@@ -946,7 +968,7 @@ mod tests {
                     })),
                     Err(json!("stale"))
                 );
-                local["request"]["attempt"] = json!(2);
+                local["request"]["attempt"] = json!(3);
                 assert_eq!(
                     call("git_operations_compare_local", local),
                     Err(json!("stale"))

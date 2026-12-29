@@ -115,6 +115,7 @@ function fixture(doors?: Parameters<typeof createGitOperations>[3]) {
     range: vi.fn<typeof gitOperations.range>(),
     exportPatch: vi.fn<typeof gitOperations.exportPatch>(),
     compareCommit: vi.fn<typeof gitOperations.compareCommit>(),
+    cancelComparison: vi.fn<typeof gitOperations.cancelComparison>().mockResolvedValue(undefined),
     file: vi.fn<typeof gitOperations.file>(),
     fileTrace: vi.fn<typeof gitOperations.fileTrace>(),
     tag: vi.fn<typeof gitOperations.tag>(),
@@ -1393,6 +1394,23 @@ describe("Git commit changes and file versions", () => {
     expect(await compare(0)).toEqual(stale);
     expect(ipc.compareCommit.mock.calls.map(([, , request]) => request.index)).toEqual([0, 1]);
     expect(ipc.changes.mock.calls.map(([, , request]) => request.attempt)).toEqual([1, 1, 2]);
+  });
+
+  it("cancels the original comparison even when its replacement has started", async () => {
+    const { ipc, service, compare } = await selectedCommit();
+    const abort = new AbortController();
+    const first = deferred<GitComparison>();
+    ipc.compareCommit.mockReturnValueOnce(first.promise).mockResolvedValueOnce(commitComparison("first"));
+    const reading = service.compareCommit("first", "refs", "list", 0, abort.signal);
+    const replacement = compare(0);
+    abort.abort();
+    expect(ipc.cancelComparison).toHaveBeenCalledExactlyOnceWith("owner", "first", false, 1);
+    expect((await replacement).ok).toBe(true);
+    first.reject("changed");
+    expect(await reading).toEqual(stale);
+    expect(await service.compareCommit("first", "refs", "list", 0, abort.signal)).toEqual(stale);
+    expect(ipc.compareCommit).toHaveBeenCalledTimes(2);
+    expect(ipc.revoke).not.toHaveBeenCalled();
   });
 
   it("shares the open file between comparisons and tree reads independently of local changes", async () => {

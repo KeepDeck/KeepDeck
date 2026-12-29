@@ -391,6 +391,12 @@ pub(crate) enum Event {
         key: String,
         roots: Roots,
     },
+    CancelComparison {
+        owner: String,
+        key: String,
+        local: bool,
+        attempt: u64,
+    },
     Compare {
         ask: u64,
         owner: String,
@@ -1017,6 +1023,17 @@ impl State {
                 }
                 selected.waiting = Some(ask);
                 selected.deliver(effects);
+            }
+            Event::CancelComparison { owner, key, local, attempt } => {
+                if let Some(current) = self.selected.as_mut().filter(|s| {
+                    s.key == key && self.owner.as_ref() == Some(&owner)
+                }) {
+                    if local {
+                        current.comparison.cancel(attempt, effects);
+                    } else {
+                        current.graph.cancel_comparison(attempt, effects);
+                    }
+                }
             }
             Event::Compare {
                 ask,

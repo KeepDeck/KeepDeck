@@ -812,7 +812,7 @@ export interface GitOperations {
   /** Export the complete selection to a new file via the host's Save dialog. */
   exportPatch(scope: string, version: string, selection: string, click: MouseEvent): Promise<GitResult<"saved" | "cancelled">>;
   /** Supply the list's selection and the change's original index. */
-  compareCommit(scope: string, version: string, selection: string, index: number): Promise<GitResult<GitComparison>>;
+  compareCommit(scope: string, version: string, selection: string, index: number, signal?: AbortSignal): Promise<GitResult<GitComparison>>;
   /** Read the literal checkout-relative path at a commit. File reads and
    * commit comparisons supersede each other at the same graph version. */
   file(scope: string, version: string, commit: string, path: GitName): Promise<GitResult<GitFile>>;
@@ -870,7 +870,7 @@ export interface GitOperations {
     Promise<GitResult<"saved" | "unknown">>;
   /** Use snapshot.version and the original index in snapshot.changes,
    * including for a folder. A new comparison supersedes the pending one. */
-  compareLocal(scope: string, version: string, index: number, view: GitLocalView): Promise<GitResult<GitComparison>>;
+  compareLocal(scope: string, version: string, index: number, view: GitLocalView, signal?: AbortSignal): Promise<GitResult<GitComparison>>;
   /** Call synchronously from the named button's native click. The host
    * consumes the gesture once. Abort only before publishing starts.
    * Indices belong to snapshot.changes, including rows outside the viewport.
