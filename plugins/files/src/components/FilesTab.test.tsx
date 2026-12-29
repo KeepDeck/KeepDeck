@@ -362,6 +362,31 @@ describe("FilesTab", () => {
     expect(document.body.textContent).toContain("second line");
   });
 
+  it("binds a tree open to its workspace and retires the viewer before external opening", async () => {
+    let live = true;
+    let changed = () => {};
+    const ctx = makeCtx(fs);
+    const capture = vi.fn(() => ({
+      current: () => live,
+      subscribe(listener: () => void) {
+        changed = listener;
+        return () => { changed = () => {}; };
+      },
+    }));
+    ctx.services.fs.previewScope = capture;
+    view = createFilesView(facts, ctx);
+    await mount();
+    await act(async () => { dblclick(present(rowByName("readme.md"), "file row")); });
+    expect(capture).toHaveBeenCalledWith("/repo/readme.md", { id: workspace.id, instance: workspace.instance });
+    const external = present(document.querySelector<HTMLButtonElement>('[aria-label="Open readme.md in the default app"]'), "system opener");
+    live = false;
+    act(() => external.click());
+    expect(fs.opener.openPath).not.toHaveBeenCalled();
+    act(() => changed());
+    expect(document.querySelector(".peek")).toBeNull();
+    expect(document.body.textContent).not.toContain("second line");
+  });
+
   it("opens a live request while already mounted", async () => {
     await mount();
     expect(document.querySelector(".peek")).toBeNull();

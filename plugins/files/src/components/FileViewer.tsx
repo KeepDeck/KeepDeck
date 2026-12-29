@@ -3,6 +3,7 @@ import { CodeView } from "@keepdeck/ui-kit/CodeView";
 import { Peek } from "@keepdeck/ui-kit/Peek";
 import { Segmented } from "@keepdeck/ui-kit";
 import { langFor } from "@keepdeck/code-kit";
+import type { PreviewScope } from "../openRequests";
 import { getRuntime } from "../runtime";
 import { baseName } from "../domain/tree";
 import { previewKey } from "../domain/identity";
@@ -18,13 +19,14 @@ const modes = [
   { value: "html", label: "Preview" },
 ] as const;
 
-export function FileViewer({ path, root, serial = 0, onClose }: {
+export function FileViewer({ path, root, serial = 0, scope, onClose }: {
+  scope?: PreviewScope;
   path: string;
   root: string;
   serial?: number;
   onClose: () => void;
 }) {
-  const opened = useDocument(path, serial);
+  const opened = useDocument(path, serial, scope);
   const doc = opened?.document;
   const file = doc?.file;
   const [wrap, setWrap] = useState(false);
@@ -34,7 +36,9 @@ export function FileViewer({ path, root, serial = 0, onClose }: {
   const showRendered = (viewer === "markdown" || viewer === "html") && documentMode;
   const bodyRef = useRef<HTMLDivElement>(null);
   const headerRef = useRef<HTMLDivElement>(null);
-  const openExternally = () => void getRuntime().services.opener.openPath(path);
+  const openExternally = () => {
+    if (!scope || scope.current()) void getRuntime().services.opener.openPath(path);
+  };
   const hasText = file?.text != null;
 
   return (

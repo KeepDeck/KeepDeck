@@ -6,7 +6,12 @@
  * consumer wakes should open the second file, not queue both.
  */
 
+import type { PluginFs } from "@keepdeck/plugin-api";
+
+export type PreviewScope = NonNullable<ReturnType<NonNullable<PluginFs["previewScope"]>>>;
+
 export interface OpenRequest {
+  scope?: PreviewScope;
   /** Absolute file path to preview. */
   path: string;
   /** Breadcrumb base — the tree root when opened from the tree; absent for a

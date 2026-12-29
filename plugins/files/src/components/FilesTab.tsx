@@ -13,11 +13,18 @@ import { TreeView } from "./TreeView";
 
 export function createFilesView(initial: VisibleView, ctx: FilesPorts, onOpenPreview?: () => void): ViewInstance {
   const tree = createFileTree(initial, ctx);
+  const { id, instance } = initial.workspace;
+  const open = (path: string, root: string, onClose: () => void) => {
+    const scope = ctx.services.fs.previewScope?.(path, { id, instance });
+    if (scope === null || (scope && !scope.current())) return;
+    onOpenPreview?.();
+    requestOpen({ path, root, scope, onClose });
+  };
   return {
     Component: function FilesView() {
       const snapshot = useSyncExternalStore(tree.subscribe, tree.getSnapshot, tree.getSnapshot);
       return snapshot && (
-        <FilesTab key={snapshot.state.rootPath} model={tree} snapshot={snapshot} onOpenPreview={onOpenPreview} />
+        <FilesTab key={snapshot.state.rootPath} model={tree} snapshot={snapshot} open={open} />
       );
     },
     update: tree.update,
@@ -25,10 +32,10 @@ export function createFilesView(initial: VisibleView, ctx: FilesPorts, onOpenPre
   };
 }
 
-function FilesTab({ model, snapshot, onOpenPreview }: {
+function FilesTab({ model, snapshot, open }: {
   model: FileTree;
   snapshot: NonNullable<ReturnType<FileTree["getSnapshot"]>>;
-  onOpenPreview?: () => void;
+  open(path: string, root: string, onClose: () => void): void;
 }) {
   const { state, targets, cursor, goTo, interactive } = snapshot;
   const target = state.rootPath;
@@ -72,8 +79,7 @@ function FilesTab({ model, snapshot, onOpenPreview }: {
   const openFile = (node: TreeNode) => {
     setCursor(node.path);
     focusTree();
-    onOpenPreview?.();
-    requestOpen({ path: node.path, root: target, onClose: afterPreview });
+    open(node.path, target, afterPreview);
   };
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {

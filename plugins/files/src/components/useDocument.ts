@@ -1,5 +1,6 @@
 import type { FsPreview } from "@keepdeck/plugin-api";
 import { useEffect, useState } from "react";
+import type { PreviewScope } from "../openRequests";
 import { getRuntime } from "../runtime";
 
 export function previewError(reason: unknown) {
@@ -19,9 +20,10 @@ type Opened = { path: string; serial: number } & (
   | { document: FsPreview; error?: never } | { error: string; document?: never }
 );
 
-export function useDocument(path: string, serial: number) {
+export function useDocument(path: string, serial: number, scope?: PreviewScope) {
   const [result, receive] = useState<Opened>();
   useEffect(() => {
+    if (scope && !scope.current()) return;
     const controller = new AbortController();
     const { signal } = controller;
     receive(undefined);
@@ -30,12 +32,13 @@ export function useDocument(path: string, serial: number) {
       receive({ path, serial, error: previewError("unavailable") });
       return;
     }
+    const current = () => !signal.aborted && (!scope || scope.current());
     void open(path, signal).then(document => {
-      if (!signal.aborted) receive({ path, serial, document });
+      if (current()) receive({ path, serial, document });
     }, reason => {
-      if (!signal.aborted) receive({ path, serial, error: previewError(reason) });
+      if (current()) receive({ path, serial, error: previewError(reason) });
     });
     return () => controller.abort();
-  }, [path, serial]);
+  }, [path, serial, scope]);
   return result?.path === path && result.serial === serial ? result : undefined;
 }

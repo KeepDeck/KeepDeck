@@ -38,7 +38,7 @@ export const OPEN_LINKS_KEY = "openFileLinks";
 /** The handler the host's file-open chain calls on a terminal link click. */
 /** What the peek opener probes with: the parent's listing. */
 interface PeekPorts {
-  services: { fs: Pick<PluginFs, "readDir"> };
+  services: { fs: Pick<PluginFs, "readDir" | "previewScope"> };
 }
 
 function peekOpener(ctx: PeekPorts): FileOpenHandler {
@@ -52,7 +52,11 @@ function peekOpener(ctx: PeekPorts): FileOpenHandler {
       // symlinks decline too — the peek reads plain file contents, a symlink
       // may point at a directory or clean out of the fs scope (the backend
       // refuses to follow it there), and the system opener handles both.
-      const current = beginProbe();
+      const latest = beginProbe();
+      const scope = ctx.services.fs.previewScope?.(path);
+      if (scope === null) return false;
+      const current = () => latest() && (!scope || scope.current());
+      if (!current()) return true;
       const parent = parentDir(path);
       const name = baseName(path);
       if (!parent || !name) return false;
@@ -72,7 +76,7 @@ function peekOpener(ctx: PeekPorts): FileOpenHandler {
 
       // The resident FilesOverlay consumes this — no dock involvement at
       // all, so a terminal link never rearranges the user's layout.
-      requestOpen({ path });
+      requestOpen({ path, scope });
       return true;
     },
   };

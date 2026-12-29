@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   subscribeOpenRequests,
   takeOpenRequest,
@@ -6,6 +6,9 @@ import {
 } from "../openRequests";
 import { getRuntime } from "../runtime";
 import { FileViewer } from "./FileViewer";
+
+const idle = () => () => {};
+const unscoped = () => true;
 
 /**
  * The plugin's resident viewer — the SINGLE consumer of open requests from
@@ -37,7 +40,13 @@ export function FilesOverlay() {
   // is not on screen for a notification. Unsaid on unmount too; the runtime
   // may already be gone on that path, and the host clears a retired
   // plugin's cover on its own.
-  const covers = request !== null;
+  const scope = request?.scope;
+  const current = useSyncExternalStore(scope?.subscribe ?? idle, scope?.current ?? unscoped);
+  useLayoutEffect(() => {
+    // A retired preview must not draw again or focus its former tree.
+    if (!current) setRequest(previous => previous === request ? null : previous);
+  }, [current, request]);
+  const covers = current && request !== null;
   useEffect(() => {
     const say = (value: boolean) => {
       try {
@@ -52,9 +61,10 @@ export function FilesOverlay() {
     };
   }, [covers]);
 
-  if (!request) return null;
+  if (!request || !current) return null;
   return (
     <FileViewer
+      scope={scope}
       serial={request.serial}
       path={request.path}
       root={request.root ?? ""}

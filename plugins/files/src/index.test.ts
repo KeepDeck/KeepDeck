@@ -161,6 +161,21 @@ describe("the peek opener", () => {
     expect(takeOpenRequest()).toBeNull();
   });
 
+  it("does not open a preview or fall through after the original workspace goes away", async () => {
+    let finish!: () => void;
+    let live = true;
+    const { ctx, open } = await handler(async () => {
+      await new Promise<void>(resolve => { finish = resolve; });
+      return [entry("old.md", "file")];
+    });
+    ctx.services.fs.previewScope = () => ({ current: () => live, subscribe: () => () => {} });
+    const slow = open({ path: "/repo/old.md" });
+    live = false;
+    finish();
+    expect(await slow).toBe(true);
+    expect(takeOpenRequest()).toBeNull();
+  });
+
   it("declines outside the fs scope — the probe's rejection is an answer", async () => {
     const { open } = await handler(async () => {
       throw new Error("outside the allowed roots");
