@@ -53,10 +53,32 @@ pub(crate) fn read(dir: &Path, args: &[&str], cap: usize) -> Result<cmd::CappedB
     run(git, shown, cap)
 }
 
+/// One complete text response, including all commands used to list paths.
+pub(crate) const TEXT_MAX_BYTES: usize = 8 * 1024 * 1024;
+
 /// Complete records for callers whose result has no truncation flag.
 pub(crate) fn text(dir: &Path, args: &[&str]) -> Result<String, GitError> {
     let (git, shown) = command(dir, args);
-    cmd::run_text(git, shown)
+    complete_text(git, shown, TEXT_MAX_BYTES)
+}
+
+pub(crate) fn complete_text(
+    git: Command,
+    shown: Vec<String>,
+    budget: usize,
+) -> Result<String, GitError> {
+    let output = run(git, shown, budget)?;
+    // Missing reflogs can be normal command failures. An overflow must
+    // propagate even when the captured prefix ends exactly on a record.
+    let overflow = || GitError::InvalidInput("Git output exceeds the byte limit".into());
+    if output.truncated {
+        return Err(overflow());
+    }
+    let text = String::from_utf8_lossy(&output.bytes);
+    if text.len() > budget {
+        return Err(overflow());
+    }
+    Ok(text.into_owned())
 }
 
 // Writing an index can rehash a racily clean file outside the selected

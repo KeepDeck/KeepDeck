@@ -3,7 +3,7 @@
 #![cfg(unix)]
 mod support;
 
-use keepdeck_git::{blob, diff, log, repo};
+use keepdeck_git::{blob, diff, log, provenance, repo, GitError};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
@@ -15,6 +15,116 @@ fn init(dir: &Path) {
     fs::write(dir.join("file"), "base\n").unwrap();
     git(dir, &["add", "file"], b"");
     git(dir, &["commit", "-qm", "base"], b"");
+}
+
+// Pin the complete-response contract independently of the reader.
+const TEXT_LIMIT: usize = 8 * 1024 * 1024;
+
+fn long_subject(dir: &Path, size: usize) {
+    git(
+        dir,
+        &[
+            "commit",
+            "-q",
+            "--allow-empty",
+            "--cleanup=verbatim",
+            "-F",
+            "-",
+        ],
+        &vec![b'x'; size],
+    );
+}
+
+#[test]
+fn log_refuses_even_one_extra_byte_in_a_single_subject() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    init(dir);
+    // Same author, hash width, timestamp width and four NUL separators.
+    let base = log::log(dir, None, 1).unwrap().remove(0);
+    let overhead = base.sha.len() + base.author.len() + base.timestamp.to_string().len() + 4;
+    let room = TEXT_LIMIT - overhead;
+    long_subject(dir, room);
+    assert_eq!(log::log(dir, None, 1).unwrap()[0].subject.len(), room);
+    long_subject(dir, room + 1);
+    assert!(matches!(
+        log::log(dir, None, 1),
+        Err(GitError::InvalidInput(_))
+    ));
+}
+
+#[test]
+fn a_reflog_cut_before_its_oldest_entry_is_not_absent_creation_evidence() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    init(dir);
+    let base = git(dir, &["rev-parse", "HEAD"], b"");
+    for (branch, extra) in [("exact", 0), ("over", 1)] {
+        git(dir, &["checkout", "-qb", branch], b"");
+        let creation = git(dir, &["log", "-g", "--format=%H%x09%gs", branch], b"");
+        let overhead = creation.len() + 1 + base.len() + "\tcommit: \n".len();
+        long_subject(dir, TEXT_LIMIT - overhead + extra);
+        let created = repo::branch_created_at(dir, branch);
+        if extra == 0 {
+            assert_eq!(created.unwrap().as_ref(), Some(&base));
+        } else {
+            assert!(matches!(created, Err(GitError::InvalidInput(_))));
+        }
+        git(dir, &["checkout", "-q", "main"], b"");
+    }
+    assert!(matches!(
+        provenance::created_branches(dir, dir),
+        Err(GitError::InvalidInput(_))
+    ));
+}
+
+#[test]
+fn tracked_and_untracked_paths_share_one_complete_response() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    git(dir, &["init", "-qb", "main"], b"");
+    let blob = git(dir, &["hash-object", "-w", "--stdin"], b"x");
+    let empty = support::tree(dir, &[]);
+    // Reuse a single tree. Each deletion is D NUL <8>/<244> NUL,
+    // 256 bytes. One shorter directory leaves 256 bytes for the tail.
+    let names: Vec<_> = (0..256).map(|i| format!("{i:0244}")).collect();
+    let rows: Vec<_> = names
+        .iter()
+        .map(|name| ("100644 blob", blob.as_str(), name.as_bytes()))
+        .collect();
+    let subtree = support::tree(dir, &rows);
+    let mut dirs: Vec<_> = (0..128).map(|i| format!("{i:08}")).collect();
+    dirs[0].pop();
+    let tree = |length| {
+        let tail = "z".repeat(length);
+        let mut rows: Vec<_> = dirs
+            .iter()
+            .map(|name| ("040000 tree", subtree.as_str(), name.as_bytes()))
+            .collect();
+        rows.push(("100644 blob", &blob, tail.as_bytes()));
+        support::tree(dir, &rows)
+    };
+    let exact = tree(253);
+    assert_eq!(
+        diff::changed_files(dir, &exact, Some(&empty))
+            .unwrap()
+            .len(),
+        32769
+    );
+    assert!(matches!(
+        diff::changed_files(dir, &tree(254), Some(&empty)),
+        Err(GitError::InvalidInput(_))
+    ));
+    let mixed = tree(245);
+    fs::write(dir.join("newfile"), "").unwrap();
+    let files = diff::changed_files(dir, &mixed, None).unwrap();
+    assert_eq!(files.len(), 32770);
+    assert_eq!(files.last().unwrap().path, "newfile");
+    fs::rename(dir.join("newfile"), dir.join("newfiles")).unwrap();
+    assert!(matches!(
+        diff::changed_files(dir, &mixed, None),
+        Err(GitError::InvalidInput(_))
+    ));
 }
 
 fn marker(dir: &Path, key: &str) {

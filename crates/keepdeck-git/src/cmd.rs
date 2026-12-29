@@ -121,10 +121,6 @@ where
     S: AsRef<OsStr>,
 {
     let (command, shown) = git_command(dir, args);
-    run_text(command, shown)
-}
-
-pub(crate) fn run_text(command: Command, shown: Vec<String>) -> Result<String, GitError> {
     run(command, shown, None, Some(GIT_TIMEOUT)).map(|out| out.lossy().text)
 }
 

@@ -1,9 +1,11 @@
+use std::collections::HashSet;
 use std::path::Path;
 
 use crate::cmd::{self, Capped};
 use crate::error::GitError;
 use crate::guard;
 use crate::repo::resolve_commit;
+use crate::status::MAX_ENTRIES;
 
 /// How much of one file's diff crosses into the webview. A diff of a
 /// generated file can run to hundreds of megabytes; the reader needs its
@@ -163,82 +165,79 @@ pub fn changed_files(
     to: Option<&str>,
 ) -> Result<Vec<ChangedFile>, GitError> {
     let from = range_base(repo, from)?;
-    let mut files = changed_tracked_files(repo, &from, to)?;
+    let mut args = diff_args();
+    args.extend(["--name-status", "-M", "-z", "--end-of-options", &from]);
+    args.extend(to);
+    args.push("--");
+    let (git, shown) = guard::guarded_command(repo, &args)?;
+    let tracked = guard::complete_text(git, shown, guard::TEXT_MAX_BYTES)?;
+    let mut files = collect_files(name_status(&tracked), MAX_ENTRIES)?;
     if to.is_none() {
-        let fresh: Vec<ChangedFile> = untracked_files(repo)?
-            .into_iter()
-            .filter(|candidate| !files.iter().any(|f| f.path == candidate.path))
-            .collect();
-        files.extend(fresh);
+        let remaining = guard::TEXT_MAX_BYTES - tracked.len();
+        let (git, shown) =
+            guard::command(repo, &["ls-files", "--others", "--exclude-standard", "-z"]);
+        let out = guard::complete_text(git, shown, remaining)?;
+        let known: HashSet<_> = files.iter().map(|file| file.path.as_str()).collect();
+        let fresh = out
+            .split_terminator('\0')
+            .filter(|path| !path.is_empty() && !known.contains(path))
+            .map(|path| ChangedFile {
+                path: path.to_owned(),
+                orig_path: None,
+                code: '?',
+            });
+        files.extend(collect_files(fresh, MAX_ENTRIES - files.len())?);
     }
     Ok(files)
 }
 
-/// The paths git itself reports across the range: tracked files only.
-fn changed_tracked_files(
-    repo: &Path,
-    from: &str,
-    to: Option<&str>,
+fn collect_files(
+    files: impl Iterator<Item = ChangedFile>,
+    limit: usize,
 ) -> Result<Vec<ChangedFile>, GitError> {
-    let mut args = diff_args();
-    args.extend(["--name-status", "-M", "-z", "--end-of-options", from]);
-    args.extend(to);
-    args.push("--");
-    let (git, shown) = guard::guarded_command(repo, &args)?;
-    let out = cmd::run_text(git, shown)?;
-    Ok(parse_name_status(&out))
-}
-
-/// Untracked, not ignored files of the working tree — each its own entry
-/// (`ls-files --others` lists files, never directories), as `?` entries.
-fn untracked_files(repo: &Path) -> Result<Vec<ChangedFile>, GitError> {
-    let out = guard::text(repo, &["ls-files", "--others", "--exclude-standard", "-z"])?;
-    Ok(out
-        .split('\0')
-        .filter(|path| !path.is_empty())
-        .map(|path| ChangedFile {
-            path: path.to_string(),
-            orig_path: None,
-            code: '?',
-        })
-        .collect())
+    let files: Vec<_> = files.take(limit + 1).collect();
+    if files.len() > limit {
+        return Err(GitError::InvalidInput(
+            "Git path list exceeds the entry limit".into(),
+        ));
+    }
+    Ok(files)
 }
 
 /// Parse `diff --name-status -z` output. Pure: tokens alternate
 /// `status, path[, path2]` — renames/copies (`R###`/`C###`) carry the OLD path
 /// first, then the new one.
 pub fn parse_name_status(out: &str) -> Vec<ChangedFile> {
-    let mut files = Vec::new();
+    name_status(out).collect()
+}
+
+fn name_status(out: &str) -> impl Iterator<Item = ChangedFile> + '_ {
     let mut tokens = out.split('\0');
-    while let Some(status) = tokens.next() {
-        if status.is_empty() {
-            continue;
-        }
-        let Some(code) = status.chars().next() else {
-            continue;
+    std::iter::from_fn(move || {
+        let code = tokens.find(|s| !s.is_empty())?.chars().next()?;
+        let first = tokens.next()?;
+        let (path, orig_path) = match code {
+            'R' | 'C' => (tokens.next()?, Some(first.to_owned())),
+            _ => (first, None),
         };
-        let Some(first) = tokens.next() else { break };
-        if code == 'R' || code == 'C' {
-            let Some(second) = tokens.next() else { break };
-            files.push(ChangedFile {
-                path: second.to_string(),
-                orig_path: Some(first.to_string()),
-                code,
-            });
-        } else {
-            files.push(ChangedFile {
-                path: first.to_string(),
-                orig_path: None,
-                code,
-            });
-        }
-    }
-    files
+        Some(ChangedFile {
+            path: path.to_owned(),
+            orig_path,
+            code,
+        })
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_rename_counts_once_and_excess_entries_cannot_look_complete() {
+        let paths = "R100\0old\0new\0M\0other\0";
+        assert_eq!(collect_files(name_status(paths), 2).unwrap().len(), 2);
+        assert!(collect_files(name_status(paths), 1).is_err());
+    }
 
     #[test]
     fn parses_name_status_with_renames() {

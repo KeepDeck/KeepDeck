@@ -10,7 +10,7 @@ use crate::GitError;
 
 // Many short untracked names can cost much more to index than to read.
 const MAX_BYTES: usize = 16 * 1024 * 1024;
-const MAX_ENTRIES: usize = 100_000;
+pub(crate) const MAX_ENTRIES: usize = 100_000;
 
 /// Git reports an absent stage as mode zero and a full-width zero OID.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
