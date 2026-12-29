@@ -200,7 +200,7 @@ export function gitView(git: GitOperations): ViewContribution {
     create(initial) {
       const session = createSession(git, initial);
       const graph = createGraphModel(git, session);
-      const preview = createFilePreview(git, session);
+      const preview = createFilePreview(git, session, graph.history);
       return {
         update: session.update,
         dispose() { preview.dispose(); graph.dispose(); session.dispose(); },

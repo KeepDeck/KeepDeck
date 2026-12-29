@@ -1,5 +1,6 @@
 import type { GitComparison, GitFailure, GitLocalView, GitOperations } from "@keepdeck/plugin-api";
 import { workingRows } from "./workingRows";
+import type { History } from "./history";
 import type { Session } from "./session";
 
 export type FileSource = {
@@ -21,7 +22,7 @@ interface Preview {
 export type FilePreview = ReturnType<typeof createFilePreview>;
 export type OpenFile = (file: FileSource) => void;
 
-export function createFilePreview(git: GitOperations, session: Session) {
+export function createFilePreview(git: GitOperations, session: Session, history: History) {
   const listeners = new Set<() => void>();
   let state: Preview | null = null;
 
@@ -35,6 +36,13 @@ export function createFilePreview(git: GitOperations, session: Session) {
     return snapshot?.scope === source.scope &&
       (source.kind === "commit" ? snapshot.repository?.graphVersion : snapshot.version) === source.version;
   }
+
+  // A failed refresh can drop a restored commit without changing scope
+  // or graph version. Its diff must leave with the commit inspector.
+  const offHistory = history.subscribe(() => {
+    const source = state?.source;
+    if (source?.kind === "commit" && history.getSnapshot().selected?.oid !== source.oid) publish(null);
+  });
 
   // Never reuse a status index from an older observation. An unrelated
   // working tree edit leaves a historical comparison valid.
@@ -80,6 +88,7 @@ export function createFilePreview(git: GitOperations, session: Session) {
     close() { publish(null); },
     dispose() {
       state = null;
+      offHistory();
       unsubscribe();
       listeners.clear();
     },

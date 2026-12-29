@@ -278,6 +278,20 @@ it("keeps the Git draft through a document move but drops it when the workspace 
     expect(host.querySelector(".kdg-preview")?.textContent).toContain("Ours → Theirs");
     await key(closeDiff(), "Escape");
     expect(host.querySelector(".kdg-preview")).toBeNull();
+    // A restored commit can be opened before Git finishes the new walk.
+    // Losing the restored selection must not leave its diff beside WIP.
+    await act(async () => first().click());
+    const restoredOid = present(host.querySelector(".kdg-meta code"), "selected commit").textContent;
+    await act(async () => views.present(null));
+    let failWalk!: (reason: string) => void;
+    ipc.graph.mockReturnValueOnce(new Promise<GitGraphPage>((_, reject) => { failWalk = reject; }));
+    await show("panel");
+    expect(host.querySelector(".kdg-meta code")?.textContent).toBe(restoredOid);
+    await act(async () => change().click());
+    expect(host.querySelector(".kdg-preview")?.textContent).toContain("committed.txt");
+    await act(async () => { failWalk("unavailable"); });
+    expect(host.querySelector(".kdg-preview")).toBeNull();
+    expect(host.querySelector(".kdg-working")).not.toBeNull();
     roots.set("ws", { instance: "two", cwd: "/repo", assignedAt: 2, teams: {} });
     await act(async () => views.removeStale());
     await show("panel");
