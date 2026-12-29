@@ -8,7 +8,11 @@ import type { TeamId } from "./TeamId";
  * What the page is shown of bringing its panes up, as of the set of facts
  * `seq`: an entry for each pane the machine knows of, none for one gone.
  */
-export type StartProjection = { seq: number, teams: { [key in TeamId]: TeamControls }, 
+export type StartProjection = { 
+/**
+ * The page that supplied the acknowledged set of facts.
+ */
+page: number, seq: number, teams: { [key in TeamId]: TeamControls }, 
 /**
  * Teams with a member confirmed running in this snapshot, including
  * workspaces off screen. Activity and previous turns have no say.

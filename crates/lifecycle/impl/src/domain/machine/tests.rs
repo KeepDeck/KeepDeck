@@ -4852,6 +4852,7 @@ fn a_creation_git_refused_is_failed_with_retry_and_the_retry_makes_it() {
 
 mod planting;
 mod team_controls;
+mod reload;
 mod restart;
 mod stop;
 
@@ -5223,6 +5224,7 @@ fn the_wire_examples_are_written_beside_the_exported_types() {
         Answer::Leased { permit: crate::domain::ids::PermitId(2) },
         Answer::Admitted { attempt: crate::domain::ids::AttemptId(3) },
         Answer::Booted { finishing: vec![OpId(1)] },
+        Answer::PageActivated { page: 2, revision: Revision(80) },
         Answer::ExitObserved { action: model::ExitAction::Handled },
         Answer::ExitObserved { action: model::ExitAction::Leave },
     ];

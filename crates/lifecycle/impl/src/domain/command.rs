@@ -30,6 +30,9 @@ pub enum Owner {
     Plugins,
 }
 
+/// Native command owners. All other owners answer from the active page.
+pub const CARRIED: &[Owner] = &[Owner::Boards];
+
 /// Where a team row says it runs.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase")]

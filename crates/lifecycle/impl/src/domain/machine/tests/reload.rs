@@ -1,0 +1,154 @@
+use super::*;
+
+fn activate(sim: &mut Sim, page: u64) -> u64 {
+    let ask = sim.next_ask();
+    sim.send(Event::ActivatePage { ask, page });
+    let Some(Answer::PageActivated { page: active, revision }) = sim.answer(ask) else {
+        panic!("activation failed");
+    };
+    assert_eq!(active, page);
+    revision.0
+}
+
+fn saved(page: u64, revision: u64) -> Event {
+    Event::Page { page, event: PageEvent::DeckSaved { revision: Revision(revision) } }
+}
+
+fn answer(page: u64, id: CommandId, outcome: Outcome) -> Event {
+    Event::Page { page, event: PageEvent::Answered { id, outcome } }
+}
+
+fn applied(page: u64, id: CommandId, revision: u64) -> Event {
+    answer(page, id, Outcome::Applied { revision: Some(Revision(revision)) })
+}
+
+#[test]
+fn a_workspace_removal_waits_for_the_reloaded_deck_to_apply_and_save_it() {
+    for answered_before_reload in [false, true] {
+        let mut sim = Sim::booted();
+        sim.close(close_workspace());
+        sim.drive_leaving(&changes_rows);
+        let id = sim.pending_matching(changes_rows)[0].id;
+        activate(&mut sim, 1);
+        sim.send(saved(1, 80));
+        if answered_before_reload {
+            sim.send(applied(1, id, 81));
+        }
+        let base = activate(&mut sim, 2);
+        assert_eq!(base, if answered_before_reload { 81 } else { 80 });
+        sim.send(applied(1, id, 100));
+        sim.send(saved(1, 100));
+        sim.send(applied(2, id, 2)); // A counter restarted without the floor.
+        sim.send(saved(2, base + 1)); // Hydration alone cannot settle the debt.
+        assert!(sim.pending_matching(changes_rows).iter().any(|due| due.id == id));
+        sim.send(applied(2, id, base + 2));
+        sim.send(saved(1, 100));
+        sim.flush_journals();
+        assert!(sim.pending_matching(changes_rows).iter().any(|due| due.id == id));
+        assert!(sim.state.world.workspaces.contains_key(&ws()));
+        assert!(!sim.pending().iter().any(|due| due.cmd.forgets()));
+        assert!(!sim.owed().iter().any(|fx| matches!(fx, Effect::Clean { .. })));
+        sim.send(saved(2, base + 2));
+        sim.flush_journals();
+        assert!(sim.pending_matching(changes_rows).is_empty());
+        assert!(sim.pending().iter().any(|due| matches!(due.cmd, Cmd::ReleasePlugins { .. })));
+    }
+}
+
+#[test]
+fn activation_preserves_native_work_and_only_native_answers_settle_it() {
+    let mut sim = Sim::booted();
+    sim.close(close_workspace());
+    sim.drive_leaving(&|cmd| cmd.owner() == Owner::Boards);
+    let id = sim.pending_matching(|cmd| cmd.owner() == Owner::Boards)[0].id;
+    activate(&mut sim, 1);
+    sim.send(applied(1, id, 100));
+    assert!(sim.pending().iter().any(|due| due.id == id));
+    sim.send(Event::Answered { id, outcome: Outcome::Applied { revision: None } });
+    assert!(!sim.pending().iter().any(|due| due.id == id));
+}
+
+#[test]
+fn a_repeated_seat_confirms_the_original_members_without_a_second_start() {
+    let mut sim = Sim::starting(start_facts());
+    activate(&mut sim, 1);
+    sim.intent(seat("1"));
+    let id = sim.pending_matching(|cmd| matches!(cmd, Cmd::AddPane { .. }))[0].id;
+    let seat = |rev| Outcome::Seated {
+        revision: Some(Revision(rev)),
+        panes: vec![PaneId(4)],
+        remote: vec![PaneId(4)],
+    };
+    sim.send(answer(1, id, seat(81)));
+    let run = sim.row(4).unwrap().run;
+    assert_eq!(activate(&mut sim, 2), 81);
+    sim.send(saved(2, 82));
+    assert!(sim.pending().iter().any(|due| due.id == id));
+    sim.send(answer(2, id, Outcome::Unchanged { revision: Some(Revision(83)) }));
+    let sent = &sim.state.ops[&id.op].sent[id.index as usize];
+    assert_eq!(sent.outcome, Some(seat(83)));
+    assert_eq!(sim.row(4).unwrap().run, run);
+    sim.send(saved(2, 83));
+    assert!(!sim.pending().iter().any(|due| due.id == id));
+}
+
+#[test]
+fn only_the_active_page_can_boot_or_acknowledge_the_same_sequence() {
+    for (before_activation, old_first) in [(false, true), (false, false), (true, false)] {
+        let mut sim = Sim::new(Vec::new());
+        activate(&mut sim, 1);
+        for page in [0, 1] {
+            let ask = sim.next_ask();
+            let mut facts = root_facts();
+            facts.seq = 80;
+            let event = PageEvent::Handshake { ask, deck: start_deck(), load: Load::Loaded, starts: Some(facts) };
+            sim.send(Event::Page { page, event });
+            assert_eq!(sim.state.open(), page == 1);
+            if page == 0 {
+                assert_eq!(sim.refusal(ask), Some(Refusal::Busy));
+            }
+        }
+        let old = sim.state.live_roots().0[&ws()].directory.generation;
+        if before_activation {
+            let mut last = root_facts();
+            last.seq = 81;
+            sim.send(Event::Page { page: 1, event: PageEvent::StartFacts { facts: last } });
+        }
+        let seq = if before_activation { 82 } else { 81 };
+        activate(&mut sim, 2);
+        for page in [1, 2, 1 << 53] {
+            let ask = sim.next_ask();
+            sim.send(Event::ActivatePage { ask, page });
+            assert_eq!(sim.refusal(ask), Some(Refusal::Busy));
+        }
+        let send = |sim: &mut Sim, page, seq| {
+            let mut facts = root_facts();
+            facts.seq = seq;
+            facts.deck_rev = Revision(2);
+            if page == 1 {
+                facts.workspaces.clear();
+            } else {
+                let workspace = facts.workspaces.get_mut(&ws()).unwrap();
+                workspace.instance = "ws-a#2".into();
+                workspace.assigned_at = Revision(2);
+            }
+            sim.send(Event::Page { page, event: PageEvent::StartFacts { facts } });
+        };
+        if old_first {
+            send(&mut sim, 1, seq);
+        }
+        let waiting = snapshot(&sim.state);
+        let starts = waiting.starts.unwrap();
+        assert_eq!((waiting.page, starts.page, starts.seq), (2, 1, seq - 1));
+        assert!(sim.state.live_roots().0.is_empty());
+        send(&mut sim, 2, seq);
+        send(&mut sim, 1, seq);
+        send(&mut sim, 1, seq + 1);
+        let starts = snapshot(&sim.state).starts.unwrap();
+        assert_eq!((starts.page, starts.seq), (2, seq));
+        let live = &sim.state.live_roots().0[&ws()];
+        assert_eq!(live.instance, "ws-a#2");
+        assert_eq!(live.directory.assigned_at, 2);
+        assert_ne!(live.directory.generation, old);
+    }
+}

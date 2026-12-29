@@ -47,7 +47,7 @@ fn directory(cwd: &str, assigned_at: u64, next: &mut Counter) -> LiveDirectory {
 pub(super) fn refresh(state: &mut State) {
     let mut assignments = std::mem::take(&mut state.roots);
     let Assignments { live: LiveRoots(roots), next } = &mut assignments;
-    let facts = state.starts.facts.as_ref().filter(|_| state.open() && !state.sessions_down);
+    let facts = state.starts.facts.as_ref().filter(|_| state.page == state.facts_page && state.open() && !state.sessions_down);
     if let Some(facts) = facts {
         let read = Reading::batch(state);
         // Readers keep the old tree. Detach the outer map only for a real

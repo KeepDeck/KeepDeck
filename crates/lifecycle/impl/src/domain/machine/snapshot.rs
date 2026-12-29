@@ -84,6 +84,10 @@ pub struct TeamGates {
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "lifecycle/")]
 pub struct Snapshot {
+    /// Only this page may carry the page-owned commands.
+    #[serde(default)]
+    #[ts(type = "number")]
+    pub page: u64,
     /// The barrier is down.
     pub open: bool,
     pub sessions_down: bool,
@@ -361,6 +365,7 @@ pub fn snapshot(state: &State) -> Snapshot {
     let Reading { workspaces, teams, panes, .. } = read;
     let commands = due_commands(state).map(|(id, cmd)| Due { id, owner: cmd.owner(), cmd: cmd.clone() }).collect();
     Snapshot {
+        page: state.page,
         open: state.open(),
         sessions_down: state.sessions_down,
         forgotten: state.forgotten.clone(),

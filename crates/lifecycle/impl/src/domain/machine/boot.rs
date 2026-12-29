@@ -57,6 +57,7 @@ pub fn handshake(state: &mut State, ask: AskId, deck: DeckFacts, load: Load, sta
     };
     state.world = World::from_facts(&deck);
     state.boot = Boot::Ready { load };
+    state.facts_page = state.page;
     state.starts.facts = starts;
     if !matches!(load, Load::Loaded | Load::Quarantined) {
         return fx.answer(ask, Answer::Booted { finishing: Vec::new() });
@@ -230,7 +231,7 @@ fn restore(state: &mut State, entry: &Entry, journal: &[Entry], closing: &Closin
                 panes.clear();
                 park.clear();
             }
-            Sent { cmd, outcome, lapsed, retries: 0 }
+            Sent { outcome, lapsed, ..Sent::new(cmd) }
         })
         .collect();
     let book = Some(Book { written: Some(entry.clone()), ..Book::default() });

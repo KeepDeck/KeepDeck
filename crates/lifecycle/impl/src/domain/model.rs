@@ -1,7 +1,7 @@
 //! What the lifecycle is asked to do, what it answers, the consent a
 //! destructive operation carries, and what each teardown does.
 
-use crate::domain::command::Why;
+use crate::domain::command::{Revision, Why};
 use crate::domain::machine::start::RestartTarget;
 use crate::domain::dir::Dir;
 use crate::domain::ids::{AttemptId, CommandId, OpId, PaneId, PermitId, TeamId, WorkspaceId};
@@ -477,6 +477,8 @@ pub struct MemberDecision {
 #[serde(tag = "kind", rename_all = "camelCase")]
 #[ts(export, export_to = "lifecycle/")]
 pub enum Answer {
+    /// Begin the new deck above every revision the preceding page reported.
+    PageActivated { #[ts(type = "number")] page: u64, revision: Revision },
     Members { decisions: Vec<MemberDecision> },
     Accepted { op: OpId, minted: Minted },
     Leased { permit: PermitId },

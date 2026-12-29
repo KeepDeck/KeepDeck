@@ -179,6 +179,14 @@ export const replies: Reply[] = [
   },
   {
     "answer": {
+      "kind": "pageActivated",
+      "page": 2,
+      "revision": 80
+    },
+    "kind": "answered"
+  },
+  {
+    "answer": {
       "action": "handled",
       "kind": "exitObserved"
     },
@@ -1202,6 +1210,7 @@ export const versioned: Versioned = {
         2
       ]
     },
+    "page": 0,
     "panes": {
       "pane-1": "live",
       "pane-2": "leaving",
@@ -1221,6 +1230,7 @@ export const versioned: Versioned = {
 };
 
 export const starts: StartProjection = {
+  "page": 0,
   "panes": {
     "pane-1": {
       "actions": {

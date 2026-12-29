@@ -12,6 +12,7 @@ mod boundary;
 mod capture;
 mod create;
 mod launch;
+mod page;
 mod sessions;
 mod rows;
 mod roots;
@@ -34,6 +35,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 pub use boot::Load;
+pub use page::PageEvent;
 pub use create::{Create, CreateStage, Fork, ForkStage};
 pub use sessions::Sessions;
 pub use launch::{Attempt, LaunchOwner, LeaseAsk, Permit, Session, SessionOwner, SessionState};
@@ -95,6 +97,9 @@ pub struct Counters {
 pub struct Sent {
     pub cmd: Cmd,
     pub outcome: Option<Outcome>,
+    /// An earlier page answered, but the write was never confirmed on disk.
+    #[serde(default)]
+    needs_receipt: bool,
     /// Asked in a launch that ended before it was answered, and not asked
     /// again: a plan's build, which nobody in this launch asked for, or what
     /// a fork asked of a team no longer its own. It is settled, with no
@@ -107,7 +112,7 @@ pub struct Sent {
 
 impl Sent {
     pub fn new(cmd: Cmd) -> Sent {
-        Sent { cmd, outcome: None, lapsed: false, retries: 0 }
+        Sent { cmd, outcome: None, needs_receipt: false, lapsed: false, retries: 0 }
     }
 
     /// No answer is awaited for it any more: its owner's came, or it lapsed
@@ -121,6 +126,9 @@ impl Sent {
     pub fn settled(&self, saved: Option<Revision>) -> bool {
         if self.lapsed {
             return true;
+        }
+        if self.needs_receipt {
+            return false;
         }
         match (&self.outcome, self.cmd.owner()) {
             (None, _) => false,
@@ -249,6 +257,12 @@ impl Op {
 /// The lifecycle machine's state.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct State {
+    #[serde(default)]
+    pub page: u64,
+    #[serde(default)]
+    facts_page: u64,
+    #[serde(default)]
+    revision_floor: Option<Revision>,
     pub boot: boot::Boot,
     /// The sessions machine is gone: nothing launches until a restart.
     pub sessions_down: bool,
@@ -291,6 +305,8 @@ pub type StepResult = Result<(), String>;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Event {
+    ActivatePage { ask: AskId, page: u64 },
+    Page { page: u64, event: PageEvent },
     /// The boot handshake: the deck's facts, and how it loaded — and the
     /// page's first facts about its panes, which turn the starts on.
     Handshake {
@@ -434,6 +450,9 @@ impl State {
             boot::forget_closed(&mut forgotten, entry);
         }
         State {
+            page: 0,
+            facts_page: 0,
+            revision_floor: None,
             boot: boot::Boot::Waiting { journal },
             sessions_down: false,
             world: World::default(),
@@ -503,8 +522,11 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
 
 fn step(state: &mut State, event: Event, fx: &mut Fx) {
     match event {
-        Event::Handshake { ask, deck, load, starts } => boot::handshake(state, ask, deck, load, starts, fx),
-        Event::StartFacts { facts } => start::observe(state, facts),
+        Event::ActivatePage { ask, page } => page::activate(state, ask, page, fx),
+        Event::Page { page, event } => page::receive(state, page, event, fx),
+        // Events recorded before pages were numbered belong to page zero.
+        Event::Handshake { ask, deck, load, starts } => page::receive(state, 0, PageEvent::Handshake { ask, deck, load, starts }, fx),
+        Event::StartFacts { facts } => page::receive(state, 0, PageEvent::StartFacts { facts }, fx),
         Event::ExitObserved { ask, report } => start::exit_observed(state, ask, report, fx),
         Event::Intent { ask, intent } => capture::intent(state, ask, intent, fx),
         Event::Lease { ask, lease } => launch::lease(state, ask, lease, fx),
@@ -518,10 +540,8 @@ fn step(state: &mut State, event: Event, fx: &mut Fx) {
         Event::NotStarted { attempt } => {
             state.attempts.remove(&attempt);
         }
-        Event::Answered { id, outcome } => answered(state, id, outcome, fx),
-        Event::DeckSaved { revision } => {
-            state.saved = state.saved.max(Some(revision));
-        }
+        Event::Answered { id, outcome } => answered(state, id, outcome, false, fx),
+        Event::DeckSaved { revision } => page::receive(state, 0, PageEvent::DeckSaved { revision }, fx),
         Event::HookEnded { op } => {
             if let Some(Kind::Fork(fork)) = state.ops.get_mut(&op).map(|op| &mut op.kind) {
                 fork.hook_ended = true;
@@ -551,8 +571,16 @@ fn step(state: &mut State, event: Event, fx: &mut Fx) {
 /// names their start; one naming a pane its command did not add, or one
 /// twice, is not taken for a seat at all: the command reads refused. A
 /// start's step moves its row.
-fn answered(state: &mut State, id: CommandId, outcome: Outcome, fx: &mut Fx) {
+fn answered(state: &mut State, id: CommandId, outcome: Outcome, from_page: bool, fx: &mut Fx) {
     let Some(sent) = state.ops.get_mut(&id.op).and_then(|op| op.sent.get_mut(id.index as usize)) else { return };
+    let native = crate::domain::command::CARRIED.contains(&sent.cmd.owner());
+    if (from_page && native) || (!from_page && !native && state.page != 0) {
+        return;
+    }
+    if sent.needs_receipt {
+        page::confirm(sent, outcome);
+        return;
+    }
     if sent.answered() {
         return;
     }

@@ -618,6 +618,10 @@ fn judge(read: &Reading, pane: PaneId, row: Option<&StartRow>) -> Decision {
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "lifecycle/")]
 pub struct StartProjection {
+    /// The page that supplied the acknowledged set of facts.
+    #[serde(default)]
+    #[ts(type = "number")]
+    pub page: u64,
     pub seq: u32,
     pub teams: BTreeMap<TeamId, super::teams::TeamControls>,
     /// Teams with a member confirmed running in this snapshot, including
@@ -741,7 +745,7 @@ pub(super) fn projection(read: &Reading) -> Option<StartProjection> {
         Some((pane, view))
     }).collect();
     let teams = super::teams::controls(read, facts, &panes);
-    Some(StartProjection { seq: facts.seq, teams, running_teams, panes })
+    Some(StartProjection { page: state.facts_page, seq: facts.seq, teams, running_teams, panes })
 }
 
 pub(super) fn pane_view(read: &Reading, facts: &StartFacts, pane: PaneId) -> Option<StartView> {
@@ -1575,6 +1579,14 @@ fn gone(state: &State, facts: &StartFacts, pane: PaneId) -> bool {
 /// brought none.
 pub fn observe(state: &mut State, facts: StartFacts) {
     if state.starts.facts.as_ref().is_some_and(|known| facts.seq > known.seq) {
+        if state.facts_page != state.page {
+            // A wait for a later publication on the old page cannot outlive
+            // the first complete view of the newly loaded deck.
+            for row in state.starts.rows.values_mut() {
+                row.wait_seq = None;
+            }
+            state.facts_page = state.page;
+        }
         state.starts.facts = Some(facts);
     }
 }
@@ -1585,6 +1597,9 @@ pub fn observe(state: &mut State, facts: StartFacts) {
 /// on, the next pass taking it further. Asked again of the same state, it
 /// does nothing.
 pub fn reconcile(state: &mut State) {
+    if state.facts_page != state.page {
+        return;
+    }
     let Some(facts) = &state.starts.facts else { return };
     let left: Vec<PaneId> = state.starts.rows.keys().copied().filter(|&pane| gone(state, facts, pane)).collect();
     let live: BTreeSet<OpId> = state.ops.keys().copied().collect();

@@ -13,6 +13,10 @@ import type { WorkspacePhase } from "./WorkspacePhase";
 
 export type Snapshot = { 
 /**
+ * Only this page may carry the page-owned commands.
+ */
+page: number, 
+/**
  * The barrier is down.
  */
 open: boolean, sessionsDown: boolean, forgotten: Forgotten, workspaces: { [key in WorkspaceId]: WorkspacePhase }, teams: { [key in TeamId]: TeamPhase }, gates: { [key in TeamId]: TeamGates }, panes: { [key in PaneId]: PanePhase }, 
