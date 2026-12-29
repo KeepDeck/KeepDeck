@@ -473,6 +473,7 @@ fn compose<R: tauri::Runtime>(
             git_operations::git_operations_revoke,
             git_operations::git_operations_discover,
             git_operations::git_operations_snapshot,
+            git_operations::git_operations_commit_requirements,
             git_operations::git_operations_prepare_index,
             git_operations::git_operations_decide_index,
             git_operations::git_operations_graph,

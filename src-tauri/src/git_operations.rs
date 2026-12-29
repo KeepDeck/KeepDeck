@@ -4,10 +4,10 @@
 use crate::window_frame::MAIN;
 use keepdeck_fsm_runtime::At;
 use keepdeck_git_operations::domain::wire::{
-    GitCommitPage, GitCommitRange, GitCommitRequest, GitComparison, GitFailure, GitFile,
-    GitFileRequest, GitGraphPage, GitGraphRequest, GitIndexDecision, GitIndexOutcome, GitIndexPlan,
-    GitIndexRequest, GitLocalRequest, GitNotice, GitScope, GitSearch, GitSnapshot, GitTarget,
-    GitTreeDirectory, GitTreePage,
+    GitCommitPage, GitCommitRange, GitCommitRequest, GitCommitRequirements, GitComparison,
+    GitFailure, GitFile, GitFileRequest, GitGraphPage, GitGraphRequest, GitIndexDecision,
+    GitIndexOutcome, GitIndexPlan, GitIndexRequest, GitLocalRequest, GitNotice, GitScope,
+    GitSearch, GitSnapshot, GitTarget, GitTreeDirectory, GitTreePage,
 };
 use keepdeck_git_operations::domain::Roots;
 use keepdeck_git_operations::infrastructure::GitOperations;
@@ -137,6 +137,17 @@ pub async fn git_operations_snapshot<R: Runtime>(
 ) -> Result<GitSnapshot, GitFailure> {
     main_page(&webview)?;
     git.snapshot(owner, scope).await
+}
+
+#[tauri::command]
+pub async fn git_operations_commit_requirements<R: Runtime>(
+    webview: Webview<R>,
+    git: tauri::State<'_, GitOperations>,
+    owner: String,
+    scope: String,
+) -> Result<GitCommitRequirements, GitFailure> {
+    main_page(&webview)?;
+    git.commit_requirements(owner, scope).await
 }
 
 #[tauri::command]
@@ -332,6 +343,8 @@ mod tests {
                 .unwrap();
                 assert_eq!(opened["head"], json!({"kind":"unborn","branch":"main"}));
                 let check = json!({"owner":owner, "scope":opened["scope"]});
+                let requirements = || call("git_operations_commit_requirements", check.clone());
+                assert_eq!(requirements(), Ok(json!({"hooks":false, "signing":false})));
                 super::page_gone(app, "secondary");
                 use std::os::unix::ffi::OsStrExt;
                 // APFS rejects a raw file name. An unborn HEAD stores its name in a file.
@@ -497,7 +510,14 @@ mod tests {
                     "request":{"version":page["version"],"attempt":2,"commit":row["oid"],"path":tree["entries"][0]["path"]}
                 })).unwrap();
                 assert_eq!(file["file"], diff["after"]);
+                assert!(git()
+                    .args(["config", "commit.gpgSign", "true"])
+                    .status()
+                    .unwrap()
+                    .success());
+                assert_eq!(requirements(), Ok(json!({"hooks":false, "signing":true})));
                 call("git_operations_revoke", json!({"owner":owner})).unwrap();
+                assert_eq!(requirements(), Err(json!("revoked")));
                 assert_eq!(graph(&fresh, 3), Err(json!("revoked")));
                 assert_eq!(
                     call("git_operations_tree", directory),

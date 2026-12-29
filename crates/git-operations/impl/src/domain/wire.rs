@@ -43,6 +43,15 @@ pub struct GitScope {
     pub recovery: Option<GitIndexRecovery>,
 }
 
+/// Checkout configuration observed for display. It grants no write access.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "gitOperations/")]
+pub struct GitCommitRequirements {
+    pub hooks: bool,
+    pub signing: bool,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "gitOperations/")]

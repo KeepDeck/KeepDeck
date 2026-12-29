@@ -11,9 +11,10 @@ mod snapshot;
 mod tree;
 
 use crate::domain::wire::{
-    GitCommitPage, GitCommitRange, GitCommitRequest, GitComparison, GitExtent, GitFailure, GitFile,
-    GitFileRequest, GitGraphPage, GitGraphRequest, GitHead, GitIndexOutcome, GitLocalRequest,
-    GitName, GitNotice, GitScope, GitSearch, GitSnapshot, GitTarget, GitTreeDirectory, GitTreePage,
+    GitCommitPage, GitCommitRange, GitCommitRequest, GitCommitRequirements, GitComparison,
+    GitExtent, GitFailure, GitFile, GitFileRequest, GitGraphPage, GitGraphRequest, GitHead,
+    GitIndexOutcome, GitLocalRequest, GitName, GitNotice, GitScope, GitSearch, GitSnapshot,
+    GitTarget, GitTreeDirectory, GitTreePage,
 };
 use crate::domain::{
     update, work, Effect, Event, Listing, Observed, Read, Reply, Revision, Roots, State, Stream,
@@ -96,6 +97,7 @@ impl GitOperations {
             tree: None,
             local: None,
             comparison: None,
+            requirements: None,
             table: Default::default(),
             changes: None,
             revision: None,
@@ -161,6 +163,25 @@ impl GitOperations {
             .await?
         {
             Observed::Snapshot(snapshot) => Ok(*snapshot),
+            _ => Err(GitFailure::Unavailable),
+        }
+    }
+
+    pub async fn commit_requirements(
+        &self,
+        owner: String,
+        key: String,
+    ) -> Result<GitCommitRequirements, GitFailure> {
+        match self
+            .request(|ask| Event::CommitRequirements {
+                ask,
+                owner,
+                key,
+                roots: (self.latest)(),
+            })
+            .await?
+        {
+            Observed::CommitRequirements(requirements) => Ok(requirements),
             _ => Err(GitFailure::Unavailable),
         }
     }
@@ -357,6 +378,19 @@ impl Reader {
     }
 }
 
+fn read_requirements(pin: &Pin, cancelled: &AtomicBool) -> Reply {
+    let checkout = pin.checkout.get().ok_or(GitFailure::Revoked)?;
+    let Ok(found) = keepdeck_git::commit::requirements(checkout, cancelled) else {
+        // Only a lost checkout invalidates other reads.
+        content::verify(checkout, cancelled)?;
+        return Err(GitFailure::Unavailable);
+    };
+    Ok(Observed::CommitRequirements(GitCommitRequirements {
+        hooks: found.hooks,
+        signing: found.signing,
+    }))
+}
+
 struct Handler {
     latest: Source,
     pending: PendingReplies<u64, Reply>,
@@ -371,13 +405,14 @@ struct Handler {
     tree: Option<tree::Walk>,
     local: Option<Arc<comparison::Local>>,
     comparison: Option<comparison::Pending>,
+    requirements: Option<comparison::Pending>,
     table: Arc<revision::Table>,
     changes: Option<comparison::Pending>,
     revision: Option<comparison::Pending>,
 }
 
 impl Handler {
-    fn read_file(
+    fn read_selected(
         &self,
         events: &Events<Event>,
         ask: u64,
@@ -402,7 +437,7 @@ impl Handler {
             })
             .await
             .unwrap_or(Err(GitFailure::Unavailable));
-            Some(Event::Compared {
+            Some(Event::ReadFinished {
                 ask,
                 key,
                 result,
@@ -437,12 +472,19 @@ impl Effects<Effect, Event> for Handler {
                     .and_then(|(_, pin)| pin.local.lock().unwrap().take());
             }
             Effect::StopComparison => self.comparison = None,
+            Effect::StopRequirements => self.requirements = None,
+            Effect::ReadCommitRequirements { ask, key } => {
+                self.requirements =
+                    Some(self.read_selected(events, ask, key, |pin, _, cancelled| {
+                        read_requirements(pin, cancelled)
+                    }));
+            }
             Effect::StopRevision => self.revision = None,
             Effect::ReadComparison { ask, key, request } => {
                 let local = self.local.clone();
                 self.comparison =
                     Some(
-                        self.read_file(events, ask, key, move |pin, scope, cancelled| {
+                        self.read_selected(events, ask, key, move |pin, scope, cancelled| {
                             local
                                 .ok_or(GitFailure::Stale)?
                                 .read(pin, scope, request, cancelled)
@@ -452,7 +494,7 @@ impl Effects<Effect, Event> for Handler {
             }
             Effect::ReadRevision { ask, key, request } => {
                 let table = self.table.clone();
-                self.revision = Some(self.read_file(
+                self.revision = Some(self.read_selected(
                     events,
                     ask,
                     key,

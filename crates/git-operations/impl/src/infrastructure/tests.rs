@@ -85,6 +85,12 @@ fn dropping_a_walk_interrupts_checkout_verification() {
             let tips = pin.prepared.lock().unwrap().clone().unwrap();
             let read = |reader: Reader| reader.read(&pin, &tips, "scope".into());
 
+            if probe == "before" {
+                let pending = comparison::Pending::default();
+                let cancelled = pending.0.clone();
+                interrupt(home, probe, pending, || read_requirements(&pin, &cancelled));
+            }
+
             let directory = GitTreeDirectory {
                 commit: commit.clone(),
                 path: GitName::Text(String::new()),

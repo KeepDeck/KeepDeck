@@ -46,6 +46,7 @@ struct Selection {
     target: GitTarget,
     generation: u64,
     pending: Option<u64>,
+    requirements: Option<u64>,
     extent: Option<GitExtent>,
     waiting: Option<u64>,
     notice: Notice,
@@ -106,6 +107,7 @@ pub(crate) enum Observed {
     Outcome(wire::GitIndexOutcome),
     Notice(GitNotice),
     Snapshot(Box<GitSnapshot>),
+    CommitRequirements(wire::GitCommitRequirements),
     Page(GitGraphPage),
     Tree(GitTreePage),
     Changes(wire::GitCommitPage),
@@ -166,6 +168,12 @@ pub(crate) enum Event {
         key: String,
         roots: Roots,
     },
+    CommitRequirements {
+        ask: u64,
+        owner: String,
+        key: String,
+        roots: Roots,
+    },
     Compare {
         ask: u64,
         owner: String,
@@ -180,7 +188,7 @@ pub(crate) enum Event {
         request: Revision,
         roots: Roots,
     },
-    Compared {
+    ReadFinished {
         ask: u64,
         key: String,
         roots: Roots,
@@ -252,6 +260,11 @@ pub(crate) enum Effect {
     AcceptGraph(String),
     AcceptLocal(String),
     StopComparison,
+    StopRequirements,
+    ReadCommitRequirements {
+        ask: u64,
+        key: String,
+    },
     StopRevision,
     ReadRevision {
         key: String,
@@ -320,16 +333,20 @@ impl State {
 
     fn clear(&mut self, cause: GitFailure, effects: &mut Vec<Effect>) {
         if let Some(mut old) = self.selected.take() {
-            // Unavailable on a page means only log failed and the scope
-            // remains usable. A failed snapshot has revoked that scope.
-            let graph_cause = if cause == GitFailure::Changed {
+            // Unavailable on an independent read leaves the scope usable.
+            // A failed snapshot has revoked that scope.
+            let scope_cause = if cause == GitFailure::Changed {
                 cause
             } else {
                 GitFailure::Revoked
             };
-            old.index.invalidate(graph_cause, effects);
-            old.graph.stop(graph_cause, effects);
-            old.comparison.stop(graph_cause, effects);
+            old.index.invalidate(scope_cause, effects);
+            old.graph.stop(scope_cause, effects);
+            old.comparison.stop(scope_cause, effects);
+            if let Some(ask) = old.requirements {
+                effects.push(Effect::StopRequirements);
+                effects.push(Effect::Answer(ask, Err(scope_cause)));
+            }
             for ask in [old.pending, old.waiting].into_iter().flatten() {
                 effects.push(Effect::Answer(ask, Err(cause)));
             }
@@ -443,6 +460,7 @@ impl State {
                     target,
                     generation: at.generation,
                     pending: Some(ask),
+                    requirements: None,
                     extent: None,
                     waiting: None,
                     notice: Notice::Quiet,
@@ -518,7 +536,23 @@ impl State {
                 };
                 current.comparison.request(key, ask, request, effects);
             }
-            Event::Compared {
+            Event::CommitRequirements {
+                ask,
+                owner,
+                key,
+                roots,
+            } => {
+                let Some(current) = self.reader(roots, &owner, &key, ask, true, effects) else {
+                    return;
+                };
+                if current.requirements.is_some() {
+                    effects.push(Effect::Answer(ask, Err(GitFailure::Busy)));
+                    return;
+                }
+                current.requirements = Some(ask);
+                effects.push(Effect::ReadCommitRequirements { ask, key });
+            }
+            Event::ReadFinished {
                 ask,
                 key,
                 roots,
@@ -528,7 +562,10 @@ impl State {
                 let Some(current) = self.selected.as_mut().filter(|s| s.key == key) else {
                     return;
                 };
-                if current.comparison.finish(ask, &result) {
+                if current.requirements == Some(ask) {
+                    current.requirements = None;
+                    effects.push(Effect::StopRequirements);
+                } else if current.comparison.finish(ask, &result) {
                     effects.push(Effect::StopComparison);
                 } else if current.graph.finish_file(ask) {
                     effects.push(Effect::StopRevision);
@@ -747,6 +784,87 @@ mod tests {
             .state
             .unwrap();
         update(&bound, discover(n)).state.unwrap()
+    }
+
+    fn requirements(ask: u64, version: u64) -> Event {
+        Event::CommitRequirements {
+            ask,
+            owner: "owner".into(),
+            key: "1".into(),
+            roots: roots(version),
+        }
+    }
+
+    #[test]
+    fn commit_requirements_are_exclusive_and_failure_preserves_a_pending_snapshot() {
+        let opened = update(&reading(1), finish(1, 1)).state.unwrap();
+        let reading = update(
+            &opened,
+            Event::Snapshot {
+                ask: 2,
+                owner: "owner".into(),
+                key: "1".into(),
+                roots: roots(1),
+            },
+        )
+        .state
+        .unwrap();
+        let started = update(&reading, requirements(3, 1));
+        assert!(matches!(
+            started.effects.as_slice(),
+            [Effect::ReadCommitRequirements { ask: 3, .. }]
+        ));
+        let busy = started.state.unwrap();
+        assert_eq!(
+            update(&busy, requirements(4, 1)).effects,
+            [Effect::Answer(4, Err(GitFailure::Busy))]
+        );
+        let failed = update(
+            &busy,
+            Event::ReadFinished {
+                ask: 3,
+                key: "1".into(),
+                roots: roots(1),
+                result: Err(GitFailure::Unavailable),
+            },
+        );
+        assert_eq!(
+            failed.effects,
+            [
+                Effect::StopRequirements,
+                Effect::Answer(3, Err(GitFailure::Unavailable))
+            ]
+        );
+        assert_eq!(failed.state, Some(reading));
+    }
+
+    #[test]
+    fn commit_requirements_check_grants_at_both_ends_and_discard_late_results() {
+        let opened = update(&reading(1), finish(1, 1)).state.unwrap();
+        let revoked = Effect::Answer(2, Err(GitFailure::Revoked));
+        assert!(update(&opened, requirements(2, 2))
+            .effects
+            .contains(&revoked));
+        let busy = update(&opened, requirements(2, 1)).state.unwrap();
+        let done = |version| Event::ReadFinished {
+            ask: 2,
+            key: "1".into(),
+            roots: roots(version),
+            result: Ok(Observed::CommitRequirements(wire::GitCommitRequirements {
+                hooks: true,
+                signing: false,
+            })),
+        };
+        for event in [done(2), Event::Revoke(None), Event::Bound("new".into())] {
+            let stopped = update(&busy, event);
+            assert!(stopped.effects.contains(&Effect::StopRequirements));
+            assert!(stopped.effects.contains(&revoked));
+            assert!(!stopped
+                .effects
+                .iter()
+                .any(|e| matches!(e, Effect::Answer(_, Ok(_)))));
+            assert!(update(&stopped.state.unwrap(), done(1)).effects.is_empty());
+        }
     }
 
     #[test]

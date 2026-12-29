@@ -104,6 +104,53 @@ async fn an_existing_scope_observes_commits_but_never_follows_a_replacement_inde
 }
 
 #[tokio::test]
+async fn commit_requirements_can_retry_without_reopening_but_cannot_follow_a_replaced_checkout() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    git(dir, &["init", "-q", "-b", "main"]);
+    let state = roots(dir);
+    let home = tempfile::tempdir().unwrap();
+    let service = GitOperations::start(
+        home.path().join("git-index.json"),
+        |_, _, _, _| panic!("reading requirements must not request publication"),
+        move || state.clone(),
+        |_, _| None,
+    );
+    let owner = service.bind().unwrap();
+    let scope = service
+        .discover(owner.clone(), target(), 1)
+        .await
+        .unwrap()
+        .scope;
+    let read = || service.commit_requirements(owner.clone(), scope.clone());
+    git(dir, &["config", "commit.gpgSign", "invalid"]);
+    assert_eq!(read().await, Err(GitFailure::Unavailable));
+    git(dir, &["config", "commit.gpgSign", "false"]);
+    service
+        .snapshot(owner.clone(), scope.clone())
+        .await
+        .unwrap();
+
+    let hook = dir.join(".git/hooks/pre-commit");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    std::fs::write(&hook, "#!/bin/sh\ntouch ran-hook\n").unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let requirements = read().await.unwrap();
+    assert!(requirements.hooks && !requirements.signing);
+    assert!(!dir.join("ran-hook").exists());
+
+    std::fs::rename(dir.join(".git"), dir.join("old.git")).unwrap();
+    git(dir, &["init", "-q", "-b", "main"]);
+    assert_eq!(read().await, Err(GitFailure::Changed));
+    assert_eq!(
+        service.snapshot(owner, scope).await,
+        Err(GitFailure::Revoked)
+    );
+}
+
+#[tokio::test]
 async fn discovery_reports_an_unreadable_local_head_and_can_retry_after_repair() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
@@ -188,6 +235,12 @@ async fn a_team_has_its_own_detached_checkout_and_never_uses_a_workspace_fallbac
         .await
         .unwrap();
     assert!(snapshot.repository.is_none());
+    assert_eq!(
+        service
+            .commit_requirements(owner.clone(), scope.scope.clone())
+            .await,
+        Err(GitFailure::NotCheckout)
+    );
     assert_eq!(
         service
             .graph(
@@ -298,6 +351,12 @@ async fn delayed_revocation_cannot_displace_a_new_owner() {
     let owner = service.bind().unwrap();
     service.revoke(old.clone());
     let scope = service.discover(owner.clone(), target(), 1).await.unwrap();
+    assert_eq!(
+        service
+            .commit_requirements(old.clone(), scope.scope.clone())
+            .await,
+        Err(GitFailure::Revoked)
+    );
     assert_eq!(
         service.snapshot(old, scope.scope.clone()).await,
         Err(GitFailure::Revoked)

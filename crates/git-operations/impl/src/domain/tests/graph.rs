@@ -348,7 +348,7 @@ fn replacing_a_commit_cancels_its_diff_but_not_an_independent_file() {
     );
     step(&mut state, file);
     assert!(!step(&mut state, changes(8, 3)).contains(&Effect::StopRevision));
-    let late = Event::Compared {
+    let late = Event::ReadFinished {
         ask: 4,
         key: "1".into(),
         roots: roots(1),
