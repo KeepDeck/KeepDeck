@@ -171,14 +171,17 @@ export const attributeCodexEvent = (payload: unknown): EventAttribution | null =
 
 /** What the shared server says of one thread, whole in every report.
  * `active` is null once it can no longer tell: the connection is gone or the
- * pane has another thread. A goal keeps the thread at work between its turns,
- * where the server has it idle for a moment. */
+ * pane has another thread. So it is after an error: codex calls the thread
+ * failed for one the turn gets over too, and does not say when that turn ends.
+ * A goal keeps the thread at work between its turns, where the server has it
+ * idle for a moment. */
 function decodeServiceStatus(payload: unknown): { session: string; active: boolean | null } | null {
   if (!isJsonRecord(payload) || payload.kind !== "service.status" || payload.event !== undefined) return null;
   const session = asNonEmptyString(payload.session);
   const { active } = payload;
-  return session && (active === null || typeof active === "boolean")
-    ? { session, active: active === false ? payload.goalActive === true : active } : null;
+  if (!session || (active !== null && typeof active !== "boolean")) return null;
+  if (active !== false) return { session, active };
+  return { session, active: payload.goalActive === true || (payload.systemError === true ? null : false) };
 }
 
 /** Where codex's hook payloads name who raised them — the fields its hooks
@@ -320,13 +323,16 @@ function foldServerStatus(previous: DecoderState | undefined, active: boolean | 
 }
 
 function endingLeftBehind(state: DecoderState, active: boolean | null, at: number): AgentStatusEvent | null {
-  if (state.leftOn === "error") return turnFailedEvent(at, "unknown", undefined);
+  // Stop is the turn's own word, the terminal's may be a side chat's.
+  if (state.stopped) return { kind: "turn-end", at };
+  const over = active === false;
+  if (state.leftOn === "error" && (over || !state.confirmedTurn)) return turnFailedEvent(at, "unknown", undefined);
   // Not every turn that completes runs Stop: a refused prompt does not.
-  if (state.stopped || state.leftOn === "done") return { kind: "turn-end", at };
+  if (state.leftOn === "done" && over) return { kind: "turn-end", at };
   // Otherwise Interrupt or the rollout's failure is still to come, and those
   // tell the two apart.
   if (state.confirmedTurn) return null;
-  return { kind: active === false ? "turn-end" : "interrupted", at };
+  return { kind: over ? "turn-end" : "interrupted", at };
 }
 
 export const normalizeCodexStatus: StatusNormalizer = (payload, at, context) => {

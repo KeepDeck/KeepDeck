@@ -23,6 +23,8 @@ type Step =
   | "active" | "inactive" | "unknown"
   /** The same with a goal under way: in a turn, and between two. */
   | "goal" | "goal between"
+  /** It met an error, which need not have ended the turn. */
+  | "system error"
   /** The main chat's hooks and rollout. */
   | "prompt" | "sampling" | "Stop" | "Interrupt" | "ask" | "aborted" | "failed" | "next sampling" | "mail";
 
@@ -46,16 +48,17 @@ function shown(steps: readonly Step[], conversation: string | null | undefined =
     agent: "codex", kind: "store.record",
     record: { timestamp: new Date(at).toISOString(), type: "event_msg", "payload.turn_id": turn, ...fields },
   });
-  const server = (active: boolean | null, goalActive = false) =>
-    send({ agent: "codex", kind: "service.status", session: "main", active, attention: null, goalActive });
+  const server = (active: boolean | null, more: object = {}) =>
+    send({ agent: "codex", kind: "service.status", session: "main", active, attention: null, ...more });
   for (const step of steps) {
     at += 10;
     switch (step) {
       case "active": server(true); break;
       case "inactive": server(false); break;
       case "unknown": server(null); break;
-      case "goal": server(true, true); break;
-      case "goal between": server(false, true); break;
+      case "goal": server(true, { goalActive: true }); break;
+      case "goal between": server(false, { goalActive: true }); break;
+      case "system error": server(false, { systemError: true }); break;
       case "prompt": hook("UserPromptSubmit", { prompt: "build it" }); break;
       case "sampling": hook("PreModelRequest", { kind: "sampling" }); break;
       case "next sampling": turn = "t2"; hook("PreModelRequest", { kind: "sampling" }); break;
@@ -105,8 +108,13 @@ it.each<[string, Step[], string[]]>([
   ["failed behind one", ["working", "prompt", "active", "idle", "inactive", "failed"], ["working", "failed"]],
   ["failed behind one that answered", ["working", "prompt", "active", "idle", "sampling", "working", "done", "inactive", "failed"],
     ["working", "failed"]],
+  // A side chat opened with a message: its first word is its answer's.
+  ["done behind one that failed at once", ["working", "prompt", "active", "error", "Stop", "inactive"], ["working", "done"]],
+  ["failed behind one that answered at once", ["working", "prompt", "active", "done", "system error", "failed", "error"],
+    ["working", "failed"]],
   // A turn no hook speaks of, such as the user's own shell command.
   ["done behind one, with no hook to say so", ["working", "active", "idle", "inactive"], ["working", "done"]],
+  ["failed, with no hook to say so", ["working", "active", "error", "system error"], ["working", "failed"]],
   ["Esc, with neither hooks nor a server", ["working", "idle"], ["working", "interrupted"]],
 ])("ends the main turn once: %s", (_, steps, states) => {
   expect(shown(steps)).toEqual(states);
@@ -137,6 +145,10 @@ it.each<[string, Step[], string[]]>([
 
 it("is ready for its user when a chat with a goal opens at rest", () => {
   expect(shown(["goal between", "idle"])).toEqual(["ready"]);
+});
+
+it("keeps a turn that got over an error through an empty side chat", () => {
+  expect(shown(["working", "prompt", "active", "system error", "idle", "working"])).toEqual(["working"]);
 });
 
 it("forgets what the server said once it no longer knows", () => {

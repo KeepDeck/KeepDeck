@@ -17,8 +17,8 @@ export interface DecoderState {
   readonly stopped?: boolean;
   /** What took the terminal off the running turn while the server had it at
    * work: the turn's own ending, seen before the server told, or a side chat.
-   * A chat comes on screen as "idle" or "working", so only the first word
-   * can be the turn's, and whatever follows it may be a side chat's. */
+   * Only the first word can be the turn's. It still need not be: a side chat
+   * opened with a message says nothing before its answer ends. */
   readonly leftOn?: "done" | "error" | "side";
   /** A main prompt or sampling hook confirmed asyncQuestions.turn. A
    * PostToolUse hook on its own cannot identify the current request. */
