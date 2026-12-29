@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { act, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it } from "vitest";
-import { readManifest, type KeepDeckPlugin } from "@keepdeck/plugin-api";
+import { readManifest, type GitOperations, type KeepDeckPlugin } from "@keepdeck/plugin-api";
 import { present } from "@keepdeck/plugin-api/testing";
 import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtualGeometry.test-support";
 import filesManifest from "../plugins/files/manifest.json";
@@ -112,6 +112,50 @@ it("requires every Git read to finish normally or by revocation before declaring
 
 describe("Files and Git on the host", () => {
   const host = useHost();
+
+  it("revokes a built-in's native Git reads on restart with no dock view mounted", async () => {
+    const h = host();
+    const activations: GitOperations[] = [];
+    const probe: KeepDeckPlugin = {
+      activate(ctx) {
+        activations.push(present(ctx.services.gitOperations, "built-in Git service"));
+      },
+    };
+    const d = await startDeck(h, {}, { plugins: [install("git", gitManifest, probe)] });
+    try {
+      d.gitRepo();
+      const workspace = await d.workspaceUp();
+      const old = present(activations[0], "first activation");
+      const found = await old.discover(workspace);
+      if (!found.ok) throw new Error(found.error);
+      const { scope } = found.value;
+      const held = h.hold({ reply: "git_operations_snapshot" });
+      const read = old.snapshot(scope);
+      try {
+        await held.caught;
+        await d.runtime.plugins.pluginHost.restart(gitManifest.id);
+        await h.until("native Git owner released", () => answersTo(h, "git_operations_revoke").length === 1);
+      } finally {
+        held.release();
+      }
+      const revoked = { ok: false, error: "revoked" };
+      expect(await read).toEqual(revoked);
+      expect(await old.discover(workspace)).toEqual(revoked);
+      const fresh = present(activations[1], "replacement activation");
+      expect(await fresh.snapshot(scope)).toEqual(revoked);
+      writeFileSync(join(h.work, "new.txt"), "after restart\n");
+      const current = await fresh.discover(workspace);
+      if (!current.ok) throw new Error(current.error);
+      expect(await fresh.snapshot(current.value.scope)).toMatchObject({
+        ok: true, value: { changes: expect.arrayContaining([expect.objectContaining({ path: "new.txt" })]) },
+      });
+      expect(callsOf(h, "git_operations_bind")).toHaveLength(2);
+      expect(callsOf(h, "git_operations_snapshot")).toHaveLength(2);
+      expect(callsOf(h, "pty_open")).toHaveLength(0);
+    } finally {
+      d.dispose();
+    }
+  });
 
   it("loads Git on demand, follows edits in the dock and releases even an open comparison when hidden", async () => {
     const h = host();
