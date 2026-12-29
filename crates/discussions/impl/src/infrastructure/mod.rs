@@ -54,7 +54,7 @@ impl<A: Authority> Store<A> {
                 tx.execute("INSERT INTO profile VALUES (1, ?1)", [uuid()])
                     .map_err(unavailable)?;
             }
-            1..=8 => {}
+            1..=9 => {}
             _ => return Err(Failure::Unavailable),
         }
         if version < 2 {
@@ -81,9 +81,13 @@ impl<A: Authority> Store<A> {
             tx.execute_batch(include_str!("history.sql"))
                 .map_err(unavailable)?;
         }
+        if version < 9 {
+            tx.execute_batch(include_str!("assignments.sql"))
+                .map_err(unavailable)?;
+        }
         storage::install(&tx, version < 5).map_err(unavailable)?;
-        if version < 8 {
-            tx.pragma_update(None, "user_version", 8)
+        if version < 9 {
+            tx.pragma_update(None, "user_version", 9)
                 .map_err(unavailable)?;
         }
         let profile: String = tx
@@ -102,6 +106,25 @@ impl<A: Authority> Store<A> {
         })
     }
 
+    /// Recheck an agent response encoded outside execute. The host holds
+    /// the store mutex through the nonblocking send and pins the original
+    /// session inside it, in the same lock order as execute.
+    pub fn with_current_assignment(
+        &self,
+        resource: &keepdeck_discussions_api::Resource,
+        review_uid: &str,
+        assignment_uuid: &str,
+        epoch: &str,
+        send: impl FnOnce() -> bool,
+    ) -> bool {
+        let subject = Subject::Agent {
+            assignment_uuid: assignment_uuid.into(),
+        };
+        rows::assignment(&self.db, resource, review_uid)
+            .is_ok_and(|assignment| subject.may_use(assignment.as_ref(), Some(epoch)))
+            && send()
+    }
+
     /// Synchronous on the database worker. Deliver directly to the trusted
     /// response sink under the guard. The sink must neither block nor reenter
     /// the authority. A lost grant suppresses even errors revealing existence.
@@ -111,19 +134,24 @@ impl<A: Authority> Store<A> {
         operation: &Operation,
         deliver: impl FnOnce(Result<Reply, Failure>),
     ) -> Result<(), Failure> {
-        let lock = || {
+        let lock = |db: &Connection| {
             let (subject, guard) = self
                 .authority
                 .lock(grant, operation)
                 .ok_or(Failure::Denied)?;
-            if let Some((target, review)) = crate::domain::requires_implementer(operation) {
-                if !self.authority.can_present(grant, &guard, target, review) {
+            if let Some((target, review, epoch)) = crate::domain::requires_implementer(operation) {
+                if !self.authority.can_present(grant, &guard, target, review)
+                    || !subject.may_use(
+                        rows::assignment(db, &target.resource, review)?.as_ref(),
+                        epoch,
+                    )
+                {
                     return Err(Failure::Denied);
                 }
             }
             Ok((subject, guard))
         };
-        let (subject, guard) = lock()?;
+        let (subject, guard) = lock(&self.db)?;
         let mut state = State::New;
         let begin = step(&mut state, Event::Begin(operation, subject.clone()), update).pop();
         let reply = match begin {
@@ -151,12 +179,17 @@ impl<A: Authority> Store<A> {
                                 .can_present(grant, &guard, target, review_uid),
                             _ => false,
                         };
-                        let facts = rows::inspect(&tx, operation, &author, can_present)?;
+                        let facts = rows::inspect(
+                            &tx,
+                            operation,
+                            &author,
+                            can_present.then_some(&subject),
+                        )?;
                         let plan = step(&mut state, Event::Loaded(operation, facts), update).pop();
                         let publishing = matches!(plan, Some(Effect::Publish));
                         let result = if let Some(Effect::Notify(item)) = plan {
                             drop(guard);
-                            let (now, send_guard) = lock()?;
+                            let (now, send_guard) = lock(&tx)?;
                             if now != subject {
                                 return Err(Failure::Denied);
                             }
@@ -172,7 +205,7 @@ impl<A: Authority> Store<A> {
                             drop(guard);
                             reply
                         };
-                        let (now, commit_guard) = lock()?;
+                        let (now, commit_guard) = lock(&tx)?;
                         if now != subject {
                             return Err(Failure::Denied);
                         }
@@ -207,7 +240,7 @@ impl<A: Authority> Store<A> {
             }
             _ => return Err(Failure::Denied),
         };
-        let (now, _delivery_guard) = lock()?;
+        let (now, _delivery_guard) = lock(&self.db)?;
         if !matches!(
             step(&mut state, Event::Deliver(now), update).pop(),
             Some(Effect::Deliver)

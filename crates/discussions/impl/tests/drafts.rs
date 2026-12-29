@@ -49,7 +49,7 @@ impl Authority for Owner {
     type Guard<'a> = MutexGuard<'a, Access>;
 
     fn can_present(&self, grant: &Grant, _: &Self::Guard<'_>, _: &Target, _: &str) -> bool {
-        grant.subject == agent(SECOND)
+        matches!(grant.subject, Subject::Agent { .. })
     }
 
     fn presence(

@@ -149,6 +149,34 @@ impl Access {
         self.live_scope(caller, &target.resource.workspace, &target.resource.instance)
     }
 
+    fn live_request<'a>(
+        &'a self,
+        caller: &'a Caller,
+        target: &Target,
+        request: &Request,
+    ) -> Option<(Identity, Live<'a>)> {
+        let (mut identity, live) = self.live(caller, target)?;
+        if let Request::Assign {
+            assignment_uuid, ..
+        } = request
+        {
+            let Caller::User {
+                scope: Some(scope), ..
+            } = caller
+            else {
+                return None;
+            };
+            // Even with the workspace root selected, bind the candidate's
+            // team generation before queuing. A checkout can move away and back.
+            if let Some(uuid) = assignment_uuid {
+                let (_, _, generation) =
+                    review::candidates(scope, &live.state.value).find(|(_, id, _)| *id == uuid)?;
+                identity.team = Some(generation);
+            }
+        }
+        Some((identity, live))
+    }
+
     fn live_scope<'a>(
         &'a self,
         caller: &'a Caller,
@@ -254,10 +282,12 @@ impl Access {
 }
 
 impl Authority for Access {
-    // The local user owns the pinned checkout. A session, even with access
-    // to this diff, is not by itself a grant to present another round.
+    // The guard pins the checkout or the original live agent session.
+    // Discussions also matches the agent and epoch to the public review.
     fn can_present(&self, _: &Grant, guard: &Self::Guard<'_>, _: &Target, _: &str) -> bool {
-        guard.as_ref().is_some_and(|live| live._checkout.is_some() && live.grant.is_none())
+        guard
+            .as_ref()
+            .is_some_and(|live| live._checkout.is_some() || live.grant.is_some())
     }
 
     type Grant = Grant;
@@ -372,7 +402,7 @@ impl Authority for Access {
                 let cancelled = &ticket.active.cancelled;
                 if cancelled.load(Ordering::Acquire)
                     || Instant::now() >= ticket.deadline
-                    || self.live(&ticket.caller, target)?.0 != ticket.identity
+                    || self.live_request(&ticket.caller, target, request)?.0 != ticket.identity
                 {
                     return None;
                 }
@@ -381,7 +411,7 @@ impl Authority for Access {
                 if cancelled.load(Ordering::Acquire) {
                     return None;
                 }
-                let (now, mut live) = self.live(&ticket.caller, target)?;
+                let (now, mut live) = self.live_request(&ticket.caller, target, request)?;
                 if live.sessions.is_none()
                     && matches!(request,Request::Publish{recipients,..} if recipients.iter().any(|who|matches!(who,Author::Agent{..})))
                 {
@@ -479,7 +509,11 @@ impl Discussions {
         request: Request,
         deadline: Instant,
     ) -> Result<(Ticket, Revocation), Failure> {
-        let identity = self.access.live(&caller, &target).ok_or(Failure::Denied)?.0;
+        let identity = self
+            .access
+            .live_request(&caller, &target, &request)
+            .ok_or(Failure::Denied)?
+            .0;
         if Instant::now() >= deadline {
             return Err(Failure::Denied);
         }
@@ -599,6 +633,21 @@ impl Discussions {
         };
         let mut held = self.store.lock().map_err(|_| Failure::Unavailable)?;
         held.as_mut().map_err(|e| *e)?.execute(&grant, op, deliver)
+    }
+
+    fn with_current_assignment(
+        &self,
+        resource: &keepdeck_discussions_api::Resource,
+        review_uid: &str,
+        assignment_uuid: &str,
+        epoch: &str,
+        send: impl FnOnce() -> bool,
+    ) -> bool {
+        self.store.lock().is_ok_and(|held| {
+            held.as_ref().is_ok_and(|store| {
+                store.with_current_assignment(resource, review_uid, assignment_uuid, epoch, send)
+            })
+        })
     }
 
     pub(crate) fn forget(&self, workspace: &str) -> Result<(), String> {

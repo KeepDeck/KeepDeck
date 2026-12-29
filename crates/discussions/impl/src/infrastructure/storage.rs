@@ -25,6 +25,7 @@ const TABLES: &[(&str, &str, &str)] = &[
     ),
     ("anchors", "review thread payload", REVIEW),
     ("review_counters", "workspace", ""),
+    ("review_assignments", "review assignment_uuid epoch", REVIEW),
     ("public_reviews", "review workspace", ""),
     ("publications", "id review author request_key", REVIEW),
     ("published_versions", "publication message", BATCH),

@@ -23,7 +23,8 @@ fn parallel_reviews_have_distinct_numbers_and_discovery_stops_at_the_work_bounda
         let uid = &root.message.review_uid;
         receipt(run(agent(FIRST), t, publish(uid, &key, &[&root])));
         if i == 18 {
-            run(agent(SECOND), &revised(), present(&root, 1, "r2")).unwrap();
+            let epoch = assigned(run(Subject::User, t, assign(&root)));
+            run(agent(SECOND), &revised(), present(&root, 1, "r2", &epoch)).unwrap();
         }
     }
     draft(run(agent(FIRST), &git(), create(None, "private", "other")));
@@ -92,11 +93,12 @@ fn history_is_paged_by_publication_and_excludes_private_or_foreign_content() {
         publish(uid, "p", &batch.iter().rev().collect::<Vec<_>>()),
     ))
     .number;
-    run(agent(SECOND), &revised(), present(&root, 1, "r2")).unwrap();
+    let epoch = assigned(run(Subject::User, &git(), assign(&root)));
+    run(agent(SECOND), &revised(), present(&root, 1, "r2", &epoch)).unwrap();
     run(
         agent(SECOND),
         &revised(),
-        transition(&root, 2, 0, "ready", ThreadAction::Ready),
+        transition(&root, 2, 0, "ready", ThreadAction::Ready, &epoch),
     )
     .unwrap();
     let a = draft(run(agent(SECOND), &revised(), reply(&root, 2, "a")));
@@ -195,8 +197,32 @@ fn history_is_paged_by_publication_and_excludes_private_or_foreign_content() {
     assert_eq!(run(Subject::User, &missing, threads), Err(Failure::Denied));
 }
 
-fn transition(root: &Draft, number: u32, version: u32, key: &str, action: ThreadAction) -> Request {
+fn assign(root: &Draft) -> Request {
+    Request::Assign {
+        current: round(root, 1),
+        expected_epoch: None,
+        assignment_uuid: Some(SECOND.into()),
+    }
+}
+
+fn assigned(result: Result<Reply, Failure>) -> String {
+    let Ok(Reply::Assignment(assignment)) = result else {
+        panic!("{result:?}")
+    };
+    assert_eq!(assignment.assignment_uuid.as_deref(), Some(SECOND));
+    assignment.epoch
+}
+
+fn transition(
+    root: &Draft,
+    number: u32,
+    version: u32,
+    key: &str,
+    action: ThreadAction,
+    epoch: &str,
+) -> Request {
     Request::Transition {
+        assignment_epoch: matches!(action, ThreadAction::Ready).then(|| epoch.into()),
         current: round(root, number),
         thread_id: root.thread_id.clone(),
         expected_version: version,
@@ -215,12 +241,17 @@ fn only_the_author_decides_on_the_ready_round_and_racing_replies_do_not_change_i
     let mut run = |who, t: &Target, r| owner.run(&mut store, who, on(t, r));
     let root = draft(run(agent(FIRST), &git(), create(None, "root", "issue")));
     let uid = &root.message.review_uid;
-    let step = |n, v, k: &str, a| transition(&root, n, v, k, a);
     assert_eq!(
-        run(agent(SECOND), &git(), step(1, 0, "ready", Ready)),
-        Err(Failure::Missing)
+        run(
+            agent(SECOND),
+            &git(),
+            transition(&root, 1, 0, "ready", Ready, "")
+        ),
+        Err(Failure::Denied)
     );
     receipt(run(agent(FIRST), &git(), publish(uid, "publish", &[&root])));
+    let epoch = assigned(run(Subject::User, &git(), assign(&root)));
+    let step = |n, v, k: &str, a| transition(&root, n, v, k, a, &epoch);
     assert_eq!(
         run(agent(FIRST), &git(), step(1, 0, "ready", Ready)),
         Err(Failure::Denied)
@@ -230,7 +261,7 @@ fn only_the_author_decides_on_the_ready_round_and_racing_replies_do_not_change_i
         Err(Failure::Conflict)
     );
     run(agent(SECOND), &git(), step(1, 0, "ready", Ready)).unwrap();
-    run(agent(SECOND), &revised(), present(&root, 1, "r2")).unwrap();
+    run(agent(SECOND), &revised(), present(&root, 1, "r2", &epoch)).unwrap();
     assert_eq!(
         run(agent(FIRST), &revised(), step(2, 1, "accept", Accept)),
         Err(Failure::Conflict)
@@ -320,8 +351,9 @@ fn round(root: &Draft, number: u32) -> ReviewRound {
     }
 }
 
-fn present(root: &Draft, number: u32, key: &str) -> Request {
+fn present(root: &Draft, number: u32, key: &str, epoch: &str) -> Request {
     Request::Present {
+        assignment_epoch: Some(epoch.into()),
         current: round(root, number),
         key: key.into(),
     }
@@ -363,37 +395,38 @@ fn two_authors_reply_across_rounds_without_replacing_the_original_selection() {
         Err(Failure::Missing)
     );
     assert_eq!(
-        run(agent(SECOND), &revised(), present(&root, 1, "r2")),
-        Err(Failure::Missing)
+        run(agent(SECOND), &revised(), present(&root, 1, "r2", "")),
+        Err(Failure::Denied)
     );
     let first = receipt(run(agent(FIRST), &git(), publish(uid, "publish", &[&root])));
+    let epoch = assigned(run(Subject::User, &git(), assign(&root)));
     assert_eq!(
-        run(agent(FIRST), &revised(), present(&root, 1, "r2")),
+        run(agent(FIRST), &revised(), present(&root, 1, "r2", &epoch)),
         Err(Failure::Denied)
     );
     assert_eq!(
-        run(agent(SECOND), &git(), present(&root, 1, "r2")),
+        run(agent(SECOND), &git(), present(&root, 1, "r2", &epoch)),
         Err(Failure::Conflict)
     );
     owner.change(2, None);
     assert_eq!(
-        run(agent(SECOND), &revised(), present(&root, 1, "r2")),
+        run(agent(SECOND), &revised(), present(&root, 1, "r2", &epoch)),
         Err(Failure::Denied)
     );
     owner.change(3, None);
     assert_eq!(
-        run(agent(SECOND), &revised(), present(&root, 1, "r2")),
+        run(agent(SECOND), &revised(), present(&root, 1, "r2", &epoch)),
         Err(Failure::Denied)
     );
     drop(store);
     let mut store = Store::open(&path, owner.clone()).unwrap();
     let mut run = |who, t: &Target, r| owner.run(&mut store, who, on(t, r));
     assert_eq!(
-        run(agent(SECOND), &revised(), present(&root, 1, "new")),
+        run(agent(SECOND), &revised(), present(&root, 1, "new", &epoch)),
         Err(Failure::Conflict)
     );
     assert_eq!(
-        run(agent(SECOND), &revised(), present(&root, 1, "r2")),
+        run(agent(SECOND), &revised(), present(&root, 1, "r2", &epoch)),
         Ok(Reply::Round(round(&root, 2)))
     );
     let a = draft(run(agent(SECOND), &revised(), reply(&root, 2, "reply")));
@@ -421,15 +454,15 @@ fn two_authors_reply_across_rounds_without_replacing_the_original_selection() {
     assert_eq!(messages.len(), 1);
     assert_eq!(messages[0].revision, a);
     assert_eq!(
-        run(agent(SECOND), &git(), present(&root, 2, "r2")),
+        run(agent(SECOND), &git(), present(&root, 2, "r2", &epoch)),
         Err(Failure::Conflict)
     );
     assert_eq!(
-        run(agent(SECOND), &git(), present(&root, 2, "r3")),
+        run(agent(SECOND), &git(), present(&root, 2, "r3", &epoch)),
         Ok(Reply::Round(round(&root, 3)))
     );
     assert_eq!(
-        run(agent(SECOND), &revised(), present(&root, 1, "r2")),
+        run(agent(SECOND), &revised(), present(&root, 1, "r2", &epoch)),
         Ok(Reply::Round(round(&root, 2)))
     );
     assert_eq!(
@@ -464,4 +497,190 @@ fn two_authors_reply_across_rounds_without_replacing_the_original_selection() {
         first.number
     );
     super::storage::checked(&Connection::open(path).unwrap());
+}
+
+#[test]
+fn only_the_user_assigns_one_public_review_and_notices_do_not_grant_rights() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("db");
+    let owner = Owner::default();
+    let mut store = Store::open(&path, owner.clone()).unwrap();
+    let mut run = |who, t: &Target, r| owner.run(&mut store, who, on(t, r));
+    let root = draft(run(Subject::User, &git(), create(None, "root", "issue")));
+    assert_eq!(
+        run(Subject::User, &git(), assign(&root)),
+        Err(Failure::Missing)
+    );
+    receipt(run(
+        Subject::User,
+        &git(),
+        notices::send(
+            &root,
+            vec![keepdeck_discussions_api::Author::Agent {
+                assignment_uuid: FIRST.into(),
+            }],
+        ),
+    ));
+    // A public review migrated from v8 has recipients but no implementer.
+    drop(store);
+    Connection::open(&path)
+        .unwrap()
+        .execute_batch("DROP TABLE review_assignments; PRAGMA user_version=8;")
+        .unwrap();
+    let mut store = Store::open(&path, owner.clone()).unwrap();
+    let mut run = |who, t: &Target, r| owner.run(&mut store, who, on(t, r));
+    let threads = || history(&root, ReviewPage::Threads { after: 0 });
+    let flags = |result| {
+        let Ok(Reply::Review(Review {
+            assignment,
+            items: ReviewItems::Threads(rows),
+            ..
+        })) = result
+        else {
+            panic!()
+        };
+        (assignment, rows[0].can_mark_ready)
+    };
+    assert_eq!(flags(run(agent(FIRST), &git(), threads())), (None, false));
+    assert_eq!(
+        run(agent(SECOND), &git(), assign(&root)),
+        Err(Failure::Denied)
+    );
+    let mut other = git();
+    other.resource.workspace.push('x');
+    assert_eq!(
+        run(Subject::User, &other, assign(&root)),
+        Err(Failure::Missing)
+    );
+    other = git();
+    other.resource.source = Source::Git {
+        repository: "repo".into(),
+        worktree: "another".into(),
+    };
+    assert_eq!(
+        run(Subject::User, &other, assign(&root)),
+        Err(Failure::Missing)
+    );
+    owner.change(2, None);
+    assert_eq!(
+        run(Subject::User, &git(), assign(&root)),
+        Err(Failure::Denied)
+    );
+    let epoch = assigned(run(Subject::User, &git(), assign(&root)));
+    assert_eq!(
+        run(Subject::User, &git(), assign(&root)),
+        Err(Failure::Conflict)
+    );
+    let (active, ready) = flags(run(agent(SECOND), &git(), threads()));
+    assert!(ready);
+    assert_eq!(active.unwrap().epoch, epoch);
+    assert!(!flags(run(agent(FIRST), &git(), threads())).1);
+    assert_eq!(
+        run(agent(FIRST), &revised(), present(&root, 1, "other", &epoch)),
+        Err(Failure::Denied)
+    );
+    assert_eq!(
+        run(agent(SECOND), &other, present(&root, 1, "other", &epoch)),
+        Err(Failure::Denied)
+    );
+    let next = draft(run(Subject::User, &git(), create(None, "next", "other")));
+    receipt(run(
+        Subject::User,
+        &git(),
+        publish(&next.message.review_uid, "new", &[&next]),
+    ));
+    assert_eq!(
+        run(
+            agent(SECOND),
+            &revised(),
+            present(&next, 1, "other", &epoch)
+        ),
+        Err(Failure::Denied)
+    );
+    storage::checked(&Connection::open(&path).unwrap());
+    owner
+        .run(
+            &mut store,
+            Subject::Lifecycle,
+            Operation::ForgetWorkspace {
+                workspace: git().resource.workspace,
+            },
+        )
+        .unwrap();
+    storage::checked(&Connection::open(&path).unwrap());
+}
+
+#[test]
+fn revocation_and_reassignment_invalidate_queued_writes_replays_and_delayed_delivery() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("db");
+    let owner = Owner::default();
+    let mut store = Store::open(&path, owner.clone()).unwrap();
+    let mut run = |who, r| owner.run(&mut store, who, on(&git(), r));
+    let root = draft(run(Subject::User, create(None, "root", "issue")));
+    let uid = &root.message.review_uid;
+    receipt(run(Subject::User, publish(uid, "p", &[&root])));
+    let epoch = assigned(run(Subject::User, assign(&root)));
+    let ready = transition(&root, 1, 0, "ready", ThreadAction::Ready, &epoch);
+    run(agent(SECOND), ready.clone()).unwrap();
+    let queued = on(&revised(), present(&root, 1, "next", &epoch));
+    let grant = owner.issue(agent(SECOND), &queued);
+    let change = |expected: &str, who: Option<&str>| {
+        on(
+            &git(),
+            Request::Assign {
+                current: round(&root, 1),
+                expected_epoch: Some(expected.into()),
+                assignment_uuid: who.map(str::to_owned),
+            },
+        )
+    };
+    let revoke = change(&epoch, None);
+    let Reply::Assignment(revoked) = owner
+        .run(&mut store, Subject::User, revoke.clone())
+        .unwrap()
+    else {
+        panic!()
+    };
+    assert!(revoked.assignment_uuid.is_none());
+    assert_ne!(revoked.epoch, epoch);
+    drop(store);
+    let mut store = Store::open(&path, owner.clone()).unwrap();
+    assert_eq!(
+        owner.run(&mut store, Subject::User, on(&git(), assign(&root))),
+        Err(Failure::Conflict)
+    );
+    let fresh = assigned(owner.run(
+        &mut store,
+        Subject::User,
+        change(&revoked.epoch, Some(SECOND)),
+    ));
+    assert_ne!(fresh, epoch);
+    assert_eq!(
+        owner.run(&mut store, Subject::User, revoke),
+        Err(Failure::Conflict)
+    );
+    assert_eq!(
+        store.execute(&grant, &queued, |_| panic!("old request delivered")),
+        Err(Failure::Denied)
+    );
+    assert_eq!(
+        owner.run(&mut store, agent(SECOND), on(&git(), ready)),
+        Err(Failure::Denied)
+    );
+    assert!(!store
+        .with_current_assignment(&git().resource, uid, SECOND, &epoch, || panic!("late send")));
+    assert!(store.with_current_assignment(&git().resource, uid, SECOND, &fresh, || true));
+    owner
+        .run(
+            &mut store,
+            agent(SECOND),
+            on(&revised(), present(&root, 1, "next", &fresh)),
+        )
+        .unwrap();
+    assert_eq!(
+        owner.run(&mut store, Subject::User, change(&fresh, None)),
+        Err(Failure::Conflict)
+    );
+    storage::checked(&Connection::open(&path).unwrap());
 }

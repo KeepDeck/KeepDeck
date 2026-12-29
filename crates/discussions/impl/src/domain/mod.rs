@@ -4,8 +4,9 @@ pub(crate) mod storage;
 pub(crate) mod thread;
 use keepdeck_discussions_api::anchor::{Anchor, Comparison};
 use keepdeck_discussions_api::{
-    Author, Delivery, DeliveryStatus, Draft, Failure, Message, Notice, Operation, Presentation,
-    Publication, PublishedMessage, Reply, Request, ReviewRound, Revision, Source, Target,
+    Assignment, Author, Delivery, DeliveryStatus, Draft, Failure, Message, Notice, Operation,
+    Presentation, Publication, PublishedMessage, Reply, Request, ReviewRound, Revision, Source,
+    Target,
 };
 use keepdeck_fsm::{stay, to, Next};
 
@@ -80,18 +81,40 @@ pub trait Authority {
     }
 }
 
-pub(crate) fn requires_implementer(op: &Operation) -> Option<(&Target, &str)> {
+impl Subject {
+    pub(crate) fn is_implementer(&self, assignment: Option<&Assignment>) -> bool {
+        match self {
+            Self::User => true,
+            Self::Agent { assignment_uuid } => {
+                assignment.and_then(|a| a.assignment_uuid.as_ref()) == Some(assignment_uuid)
+            }
+            Self::Lifecycle => false,
+        }
+    }
+
+    pub(crate) fn may_use(&self, assignment: Option<&Assignment>, epoch: Option<&str>) -> bool {
+        self.is_implementer(assignment)
+            && (self == &Self::User || assignment.map(|a| a.epoch.as_str()) == epoch)
+    }
+}
+
+pub(crate) fn requires_implementer(op: &Operation) -> Option<(&Target, &str, Option<&str>)> {
     match op {
         Operation::Draft {
             target,
             request:
-                Request::Present { current, .. }
+                Request::Present {
+                    current,
+                    assignment_epoch,
+                    ..
+                }
                 | Request::Transition {
                     current,
+                    assignment_epoch,
                     action: keepdeck_discussions_api::ThreadAction::Ready,
                     ..
                 },
-        } => Some((target, &current.review_uid)),
+        } => Some((target, &current.review_uid, assignment_epoch.as_deref())),
         _ => None,
     }
 }
@@ -120,6 +143,10 @@ pub(crate) struct Candidate {
 }
 
 pub(crate) enum Facts {
+    Assignment {
+        latest: u32,
+        epoch: Option<String>,
+    },
     Storage(storage::Usage),
     Catalog(Vec<keepdeck_discussions_api::ReviewSummary>, Option<u32>),
     History(keepdeck_discussions_api::Review),
@@ -187,6 +214,7 @@ pub(crate) enum Effect {
         body: String,
     },
     RecordDecision(keepdeck_discussions_api::Decision),
+    Assign,
     Present(ReviewRound),
     Publish,
     Notify(Box<Delivery>),
@@ -200,14 +228,14 @@ pub(crate) enum Effect {
 pub(crate) fn update(state: &State, event: Event<'_>) -> Next<State, Effect> {
     match (state, event) {
         (State::New, Event::Begin(operation, subject)) => {
-            let allowed = matches!(
-                (&subject, operation),
-                (
-                    Subject::User | Subject::Agent { .. },
-                    Operation::Draft { .. }
-                ) | (Subject::Lifecycle, Operation::ForgetWorkspace { .. })
-                    | (Subject::User, Operation::Storage(_))
-            );
+            let allowed = match (&subject, operation) {
+                (Subject::User, Operation::Draft { .. } | Operation::Storage(_))
+                | (Subject::Lifecycle, Operation::ForgetWorkspace { .. }) => true,
+                (Subject::Agent { .. }, Operation::Draft { request, .. }) => {
+                    !matches!(request, Request::Assign { .. })
+                }
+                _ => false,
+            };
             if !allowed {
                 return stay();
             }
@@ -331,7 +359,16 @@ fn valid(operation: &Operation) -> bool {
                     && !thread_id.is_empty()
                     && thread::valid(action)
             }
-            Request::Present { current, key } => valid_round(current) && !key.is_empty(),
+            Request::Assign {
+                current,
+                expected_epoch,
+                assignment_uuid,
+            } => {
+                valid_round(current)
+                    && matches!(target.presentation, Presentation::Git { .. })
+                    && (expected_epoch.is_some() || assignment_uuid.is_some())
+            }
+            Request::Present { current, key, .. } => valid_round(current) && !key.is_empty(),
             Request::ReplyDraft {
                 current,
                 key,
@@ -407,6 +444,20 @@ fn decide(request: &Request, facts: Facts) -> Effect {
             Answer(Ok(Reply::Reviews { items, before }))
         }
         (Request::Review { .. }, Facts::History(review)) => Answer(Ok(Reply::Review(review))),
+        (
+            Request::Assign {
+                current,
+                expected_epoch,
+                ..
+            },
+            Facts::Assignment { latest, epoch },
+        ) => {
+            if current.number == latest && *expected_epoch == epoch {
+                Effect::Assign
+            } else {
+                Answer(Err(Failure::Conflict))
+            }
+        }
         (_, Facts::Missing) => Answer(Err(Failure::Missing)),
         (Request::Present { current, .. }, Facts::Presented(receipt)) => {
             if let Some(number) =

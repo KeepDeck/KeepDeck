@@ -1,7 +1,9 @@
 use super::{unavailable, uuid};
 use crate::domain::{storage, valid_anchor, Effect, Facts, Write};
 use keepdeck_discussions_api::anchor::{Anchor, Comparison};
-use keepdeck_discussions_api::{Draft, Failure, Message, Operation, Presentation, Reply, Request};
+use keepdeck_discussions_api::{
+    Assignment, Draft, Failure, Message, Operation, Presentation, Reply, Request, Resource,
+};
 use rusqlite::{params, OptionalExtension, Row, Transaction};
 
 mod history;
@@ -62,11 +64,33 @@ fn draft(row: &Row<'_>) -> rusqlite::Result<Draft> {
     })
 }
 
+pub(super) fn assignment(
+    db: &rusqlite::Connection,
+    resource: &Resource,
+    uid: &str,
+) -> Result<Option<Assignment>, Failure> {
+    let source = serde_json::to_string(&resource.source).map_err(unavailable)?;
+    db.query_row(
+        "SELECT a.assignment_uuid,a.epoch FROM review_assignments a
+         JOIN public_reviews n ON n.review=a.review JOIN reviews r ON r.uid=n.review
+         WHERE n.workspace=?1 AND r.workspace=n.workspace AND r.source=?2 AND r.uid=?3",
+        params![resource.workspace, source, uid],
+        |row| {
+            Ok(Assignment {
+                assignment_uuid: row.get(0)?,
+                epoch: row.get(1)?,
+            })
+        },
+    )
+    .optional()
+    .map_err(unavailable)
+}
+
 pub(super) fn inspect(
     tx: &Transaction<'_>,
     operation: &Operation,
     author: &str,
-    can_present: bool,
+    presenter: Option<&crate::domain::Subject>,
 ) -> Result<Facts, Failure> {
     if matches!(operation, Operation::Storage(_)) {
         return super::storage::inspect(tx)
@@ -106,7 +130,7 @@ pub(super) fn inspect(
         Request::Reviews{before}=>history::catalog(tx,&resource.workspace,&source,*before).map_err(unavailable),
         Request::Review{review_uid,page}=> history::read(tx,&publication::Scope {
             target, source:&source, presentation:&presentation, author
-        },review_uid,page,can_present).map_err(unavailable),
+        },review_uid,page,presenter).map_err(unavailable),
         Request::Transition {current,thread_id,key,..} => thread::inspect(tx, &publication::Scope {
             target, source:&source, presentation:&presentation, author
         },&current.review_uid,thread_id,key).map_err(unavailable),
@@ -144,7 +168,21 @@ pub(super) fn inspect(
                 git_source: None,
             }))
         }
-        Request::Present {current,key} => {
+        Request::Assign { current, expected_epoch, assignment_uuid } => {
+            if !expected_epoch.iter().chain(assignment_uuid).all(|s| super::valid_uuid(s)) {
+                return Err(Failure::Invalid);
+            }
+            tx.query_row(
+                "SELECT t.number,a.epoch FROM public_reviews n
+                 JOIN reviews r ON r.uid=n.review JOIN rounds t ON t.review=n.review
+                 LEFT JOIN review_assignments a ON a.review=n.review
+                 WHERE n.workspace=?1 AND r.workspace=n.workspace AND r.source=?2 AND r.uid=?3
+                 ORDER BY t.number DESC LIMIT 1",
+                params![resource.workspace, source, current.review_uid],
+                |row| Ok(Facts::Assignment { latest: row.get(0)?, epoch: row.get(1)? }),
+            ).optional().map(|f| f.unwrap_or(Facts::Missing)).map_err(unavailable)
+        }
+        Request::Present {current,key,..} => {
             let uid=&current.review_uid;
             let previous=tx.query_row(
                 "SELECT p.round,r.workspace=?1 AND r.source=?2 AND t.presentation=?3 AND p.review=?4
@@ -270,6 +308,29 @@ pub(super) fn apply(
 ) -> Result<Reply, Failure> {
     match (operation, plan) {
         (_, Some(Effect::Answer(reply))) => reply,
+        (
+            Operation::Draft {
+                request:
+                    Request::Assign {
+                        current,
+                        assignment_uuid,
+                        ..
+                    },
+                ..
+            },
+            Some(Effect::Assign),
+        ) => {
+            let epoch = uuid();
+            tx.execute(
+                "INSERT INTO review_assignments(review,assignment_uuid,epoch) VALUES(?1,?2,?3)
+                 ON CONFLICT(review) DO UPDATE SET assignment_uuid=excluded.assignment_uuid,epoch=excluded.epoch",
+                params![current.review_uid,assignment_uuid,epoch],
+            ).map_err(unavailable)?;
+            Ok(Reply::Assignment(Assignment {
+                assignment_uuid: assignment_uuid.clone(),
+                epoch,
+            }))
+        }
         (
             Operation::Draft {
                 request: Request::Transition { key, .. },

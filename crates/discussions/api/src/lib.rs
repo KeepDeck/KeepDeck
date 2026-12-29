@@ -120,8 +120,17 @@ pub enum ReviewItems {
     Rounds(Vec<(u32, Presentation)>),
 }
 
+/// A revoked assignment keeps its epoch so a stale request cannot restore it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Assignment {
+    pub assignment_uuid: Option<String>,
+    pub epoch: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Review {
+    pub assignment: Option<Assignment>,
     pub number: u32,
     pub current: ReviewRound,
     pub presentation: Presentation,
@@ -147,8 +156,14 @@ pub enum Request {
         review_uid: String,
         page: ReviewPage,
     },
+    Assign {
+        current: ReviewRound,
+        expected_epoch: Option<String>,
+        assignment_uuid: Option<String>,
+    },
     Transition {
         current: ReviewRound,
+        assignment_epoch: Option<String>,
         thread_id: String,
         expected_version: u32,
         action: ThreadAction,
@@ -157,6 +172,7 @@ pub enum Request {
     /// Only the verified implementer can present a different snapshot.
     Present {
         current: ReviewRound,
+        assignment_epoch: Option<String>,
         key: String,
     },
     ReplyDraft {
@@ -310,6 +326,7 @@ pub struct Draft {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Reply {
+    Assignment(Assignment),
     Reviews {
         items: Vec<ReviewSummary>,
         before: Option<u32>,

@@ -6,7 +6,7 @@ use keepdeck_git_operations::{
 };
 
 #[tokio::test]
-async fn only_the_pinned_user_can_present_changed_work_and_mark_it_ready() {
+async fn the_pinned_user_can_delegate_ready_and_present_only_to_the_live_checkout_assignment() {
     let dir = tempfile::tempdir().unwrap();
     let repo = working_repo(dir.path());
     let host = Host::with_root(
@@ -92,23 +92,89 @@ async fn only_the_pinned_user_can_present_changed_work_and_mark_it_ready() {
         },
     )
     .unwrap();
-    fs::write(repo.join("a"), "next version\n").unwrap();
-    let present = Request::Present {
+    let assign = |uuid: &str| Request::Assign {
         current: ReviewRound {
             review_uid: uid.clone(),
             number: 1,
         },
-        key: "next".into(),
+        expected_epoch: None,
+        assignment_uuid: Some(uuid.into()),
     };
-    assert_eq!(run(None, present.clone()), Err(Failure::Denied));
-    let Reply::Round(current) = run(Some(scope().await.unwrap()), present).unwrap() else {
+    let run_agent = |session: &Host, req| {
+        let file = opened(&repo);
+        let mut work = target();
+        work.resource.source = file.source().clone();
+        work.presentation = file.presentation();
+        let (ticket, _held) = session
+            .db
+            .agent(grant(), current(), work, req, deadline())?;
+        let (checkout, selection) = working(&repo);
+        let mut out = None;
+        session
+            .db
+            .execute_git(ticket, checkout, selection, |answer| out = Some(answer))?;
+        out.unwrap()
+    };
+    assert_eq!(run_agent(&host, assign(FIRST)), Err(Failure::Denied));
+    assert_eq!(run(None, assign(FIRST)), Err(Failure::Denied));
+    assert_eq!(
+        run(Some(scope().await.unwrap()), assign(OTHER)),
+        Err(Failure::Denied)
+    );
+    let Reply::Assignment(assigned) = run(Some(scope().await.unwrap()), assign(FIRST)).unwrap()
+    else {
         panic!()
     };
-    assert_eq!(current.number, 2);
-    let ready = Request::Transition {
-        current,
+    let agent_ready = Request::Transition {
+        assignment_epoch: Some(assigned.epoch.clone()),
+        current: ReviewRound {
+            review_uid: uid.clone(),
+            number: 1,
+        },
         thread_id: draft["threadId"].as_str().unwrap().into(),
         expected_version: 0,
+        action: ThreadAction::Ready,
+        key: "agent-ready".into(),
+    };
+    let replaced = Host::with_root(
+        dir.path(),
+        OTHER,
+        Forget::default().gate(),
+        7,
+        repo.to_str().unwrap(),
+    );
+    assert_eq!(
+        run_agent(&replaced, agent_ready.clone()),
+        Err(Failure::Denied)
+    );
+    run_agent(&host, agent_ready).unwrap();
+    fs::write(repo.join("a"), "next version\n").unwrap();
+    let present = |number, assignment_epoch| Request::Present {
+        assignment_epoch,
+        current: ReviewRound {
+            review_uid: uid.clone(),
+            number,
+        },
+        key: "next".into(),
+    };
+    assert_eq!(run(None, present(1, None)), Err(Failure::Denied));
+    assert_eq!(run_agent(&host, present(1, None)), Err(Failure::Denied));
+    let agent_present = present(1, Some(assigned.epoch));
+    assert_eq!(
+        run_agent(&replaced, agent_present.clone()),
+        Err(Failure::Denied)
+    );
+    run_agent(&host, agent_present).unwrap();
+    fs::write(repo.join("a"), "third version\n").unwrap();
+    let Reply::Round(current) = run(Some(scope().await.unwrap()), present(2, None)).unwrap() else {
+        panic!()
+    };
+    assert_eq!(current.number, 3);
+    let ready = Request::Transition {
+        assignment_epoch: None,
+        current,
+        thread_id: draft["threadId"].as_str().unwrap().into(),
+        expected_version: 1,
         action: ThreadAction::Ready,
         key: "ready".into(),
     };

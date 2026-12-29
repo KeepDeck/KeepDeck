@@ -16,6 +16,7 @@ const RESTORE_V4: &str = "
     ALTER TABLE messages DROP COLUMN visible_at;
     DROP INDEX thread_root;
     ALTER TABLE messages DROP COLUMN is_reply;
+    DROP TABLE review_assignments;
     DROP TABLE decisions;
     DROP TABLE presentations;
     DROP TABLE workspace_usage;
@@ -34,6 +35,7 @@ fn recount(db: &Connection) -> i64 {
         "revisions",
         "anchors",
         "review_counters",
+        "review_assignments",
         "public_reviews",
         "publications",
         "published_versions",

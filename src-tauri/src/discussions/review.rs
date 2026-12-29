@@ -21,20 +21,21 @@ pub(crate) struct Response {
     recipients: Vec<Recipient>,
 }
 
-// Resolve current seats only. The store checks the UUID again at publication.
-fn recipients(scope: &ReviewAccess, state: &State) -> Vec<Recipient> {
+// The picker and the authority use the same live checkout membership.
+pub(super) fn candidates<'a>(
+    scope: &'a ReviewAccess,
+    state: &'a State,
+) -> impl Iterator<Item = (PaneId, &'a str, u64)> + 'a {
     let target = scope.target();
     let roots = state.live_roots();
-    let Some(root) = roots.0.get(&target.workspace) else {
-        return vec![];
-    };
-    let Some(facts) = state.starts.facts.as_ref() else {
-        return vec![];
-    };
-    facts
-        .panes
+    let root = roots.0.get(&target.workspace);
+    state
+        .starts
+        .facts
         .iter()
-        .filter_map(|(&pane, seat)| {
+        .flat_map(|facts| &facts.panes)
+        .filter_map(move |(&pane, seat)| {
+            let root = root?;
             if seat.workspace != target.workspace
                 || seat.instance != target.instance
                 || state
@@ -50,10 +51,15 @@ fn recipients(scope: &ReviewAccess, state: &State) -> Vec<Recipient> {
             } {
                 return None;
             }
-            Some(Recipient {
-                pane: pane.to_string(),
-                assignment_uuid: state.assignment_uuid(pane)?.to_owned(),
-            })
+            Some((pane, state.assignment_uuid(pane)?, directory.generation))
+        })
+}
+
+fn recipients(scope: &ReviewAccess, state: &State) -> Vec<Recipient> {
+    candidates(scope, state)
+        .map(|(pane, uuid, _)| Recipient {
+            pane: pane.to_string(),
+            assignment_uuid: uuid.to_owned(),
         })
         .collect()
 }

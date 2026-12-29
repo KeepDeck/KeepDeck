@@ -53,21 +53,29 @@ pub(super) fn read(
     scope: &Scope<'_>,
     uid: &str,
     page: &ReviewPage,
-    can_present: bool,
+    presenter: Option<&crate::domain::Subject>,
 ) -> Result<Facts> {
     let header = tx
         .query_row(
-            "SELECT n.number,p.presentation,p.number FROM public_reviews n
+            "SELECT n.number,p.presentation,p.number,a.assignment_uuid,a.epoch FROM public_reviews n
+           LEFT JOIN review_assignments a ON a.review=n.review
            JOIN reviews r ON r.uid=n.review JOIN rounds p ON p.review=r.uid
-          WHERE r.workspace=?1 AND r.source=?2 AND r.uid=?3
+          WHERE n.workspace=?1 AND r.workspace=n.workspace AND r.source=?2 AND r.uid=?3
           ORDER BY p.number DESC LIMIT 1",
             params![scope.target.resource.workspace, scope.source, uid],
-            |row| Ok((row.get(0)?, presentation(row)?, row.get(2)?)),
+            |row| {
+                let assignment_uuid = row.get(3)?;
+                let assignment = row.get::<_, Option<String>>(4)?.map(|epoch| {
+                    super::Assignment { assignment_uuid, epoch }
+                });
+                Ok((row.get(0)?, presentation(row)?, row.get(2)?, assignment))
+            },
         )
         .optional()?;
-    let Some((number, snapshot, latest)) = header else {
+    let Some((number, snapshot, latest, assignment)) = header else {
         return Ok(Facts::Missing);
     };
+    let can_present = presenter.is_some_and(|who| who.is_implementer(assignment.as_ref()));
     let current = ReviewRound {
         review_uid: uid.into(),
         number: latest,
@@ -173,6 +181,7 @@ pub(super) fn read(
         }
     };
     Ok(Facts::History(Review {
+        assignment,
         number,
         current,
         presentation: snapshot,
