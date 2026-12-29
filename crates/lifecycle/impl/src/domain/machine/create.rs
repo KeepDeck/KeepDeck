@@ -433,6 +433,11 @@ pub(super) fn held(state: &State, workspace: &WorkspaceId) -> Held {
             }
         }
     }
+    for writer in state.writers.values() {
+        if counts(mine, space_of(state, &writer.workspace)) {
+            held.branches.extend(writer.branches.iter().cloned());
+        }
+    }
     held
 }
 

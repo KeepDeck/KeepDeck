@@ -77,6 +77,14 @@ pub struct LiveWorkspace {
     pub teams: std::collections::BTreeMap<TeamId, LiveDirectory>,
 }
 
+/// Short local branch names a native writer may change or check out.
+/// Moving HEAD to another ref must not invalidate a team's attachment.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BranchClaim {
+    pub names: Vec<String>,
+    pub changes_attachment: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LiveDirectory {
     pub cwd: String,

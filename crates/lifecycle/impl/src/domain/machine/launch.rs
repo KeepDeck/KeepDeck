@@ -59,6 +59,8 @@ pub struct Permit {
     /// None for a native directory writer.
     pub owner: Option<LaunchOwner>,
     pub dir: Option<Dir>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub branches: Vec<String>,
 }
 
 /// An admitted launch, until its session shows up or the door says it did
@@ -234,7 +236,7 @@ pub(super) fn try_lease(state: &mut State, lease: LeaseAsk) -> Result<PermitId, 
         return Err(refusal);
     }
     let permit = mint_permit(state);
-    state.permits.insert(permit, Permit { workspace, owner, dir });
+    state.permits.insert(permit, Permit { workspace, owner, dir, branches: vec![] });
     Ok(permit)
 }
 
@@ -304,7 +306,7 @@ pub fn begin_arm(state: &mut State, ask: AskId, permit: PermitId, command: Comma
 
 /// Admission and the hold are one step. The lifecycle's own directory is
 /// the one teardown must wait for, even after it stops publishing the root.
-pub(super) fn begin_root_write(state: &mut State, ask: AskId, workspace: WorkspaceId, team: Option<TeamId>, generation: u64, fx: &mut Fx) {
+pub(super) fn begin_root_write(state: &mut State, ask: AskId, workspace: WorkspaceId, team: Option<TeamId>, generation: u64, claim: keepdeck_lifecycle_api::BranchClaim, fx: &mut Fx) {
     let root = state.live_roots().0.get(&workspace).and_then(|ws| match team {
         Some(id) => ws.teams.get(&id),
         None => Some(&ws.directory),
@@ -314,8 +316,20 @@ pub(super) fn begin_root_write(state: &mut State, ask: AskId, workspace: Workspa
         return refused(fx, ask, Refusal::TargetLeaving);
     }
     let dir = Dir::new(&root.cwd);
+    if claim.changes_attachment && state.world.teams.values().any(|row| matches!(
+        &row.at,
+        crate::domain::world::TeamAt::Attached { cwd, branch: Some(_) } if cwd == &dir
+    )) {
+        return refused(fx, ask, Refusal::LocationHeld);
+    }
+    if !claim.names.is_empty() {
+        let held = create::held(state, &workspace);
+        if claim.names.iter().any(|name| held.branches.contains(name)) {
+            return refused(fx, ask, Refusal::LocationHeld);
+        }
+    }
     let permit = mint_permit(state);
-    state.writers.insert(permit, Permit { workspace, owner: None, dir: Some(dir) });
+    state.writers.insert(permit, Permit { workspace, owner: None, dir: Some(dir), branches: claim.names });
     fx.answer(ask, Answer::Leased { permit });
 }
 

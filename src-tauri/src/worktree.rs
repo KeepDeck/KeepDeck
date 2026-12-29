@@ -104,6 +104,7 @@ impl RepoLocks {
             workspace: target.workspace.clone(),
             team: target.team.as_ref().map(|team| team.id.clone()),
             generation,
+            claim: Default::default(),
         }));
         let permit = match reply {
             Response::Replied(Answer::Leased { permit }) => permit,

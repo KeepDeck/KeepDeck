@@ -328,7 +328,11 @@ pub enum Event {
     /// Under the planting lock, immediately before the first write.
     BeginArm { ask: AskId, permit: PermitId, command: CommandId, workspace: WorkspaceId, dir: Dir },
     /// The native worker already holds the repository locks.
-    BeginRootWrite { ask: AskId, workspace: WorkspaceId, team: Option<TeamId>, generation: u64 },
+    BeginRootWrite {
+        ask: AskId, workspace: WorkspaceId, team: Option<TeamId>, generation: u64,
+        #[serde(default)]
+        claim: keepdeck_lifecycle_api::BranchClaim,
+    },
     #[serde(alias = "armEnded")]
     WriteEnded { permit: PermitId },
     /// The spawn door spends a permit, just before the launch.
@@ -532,7 +536,7 @@ fn step(state: &mut State, event: Event, fx: &mut Fx) {
         Event::Lease { ask, lease } => launch::lease(state, ask, lease, fx),
         Event::Release { permit } => launch::release(state, permit),
         Event::BeginArm { ask, permit, command, workspace, dir } => launch::begin_arm(state, ask, permit, command, workspace, dir, fx),
-        Event::BeginRootWrite { ask, workspace, team, generation } => launch::begin_root_write(state, ask, workspace, team, generation, fx),
+        Event::BeginRootWrite { ask, workspace, team, generation, claim } => launch::begin_root_write(state, ask, workspace, team, generation, claim, fx),
         Event::WriteEnded { permit } => {
             state.writers.remove(&permit);
         }
