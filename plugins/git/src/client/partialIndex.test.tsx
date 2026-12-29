@@ -282,7 +282,7 @@ it("keeps revocation available when the assigned agent is no longer in the check
 
 it("distinguishes equally named implementers across assignment, title change, reassignment and revocation", async () => {
   const panes = ["pane-1", "pane-2"].map(id => ({ id, agentType: "codex", name: "Codex" }));
-  const { host, click, git } = await mount(panes);
+  const { host, click, git, rename } = await mount(panes);
   const review = vi.mocked(git.review);
   const current = { reviewUid: "uid", number: 1 };
   const summary = { current, snapshot: "s", number: 3 };
