@@ -17,7 +17,10 @@ use keepdeck_git::{blob::Body, checkout::Checkout};
 use sha2::{Digest, Sha256};
 use std::{
     ops::Range,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        OnceLock,
+    },
 };
 
 #[derive(Clone, serde::Deserialize)]
@@ -41,6 +44,8 @@ pub struct ReviewFile {
     comparison: Comparison,
     snapshot: [u8; 32],
     pair: GitComparison,
+    // Each side is immutable for this request, across all drafts and replies.
+    contents: [OnceLock<[u8; 32]>; 2],
     renamed: bool,
 }
 
@@ -71,10 +76,6 @@ fn hash(source: &Comparison) -> Result<Sha256, GitFailure> {
     hash.update(b"keepdeck/git-review/v1\0");
     serde_json::to_writer(&mut hash, source).map_err(|_| GitFailure::Unavailable)?;
     Ok(hash)
-}
-
-fn digest(text: &str) -> [u8; 32] {
-    Sha256::digest(text).into()
 }
 
 fn pinned(checkout: Checkout) -> Result<(Pin, GitSnapshot), GitFailure> {
@@ -254,6 +255,7 @@ impl ReviewFile {
             comparison,
             snapshot: hash.finalize().into(),
             pair,
+            contents: Default::default(),
             renamed,
         })
     }
@@ -308,6 +310,7 @@ impl ReviewFile {
             comparison,
             snapshot: hash.finalize().into(),
             pair: *pair,
+            contents: Default::default(),
             renamed: table.renamed(index),
         })
     }
@@ -334,6 +337,11 @@ impl ReviewFile {
         })
     }
 
+    fn digest(&self, side: Side, text: &str) -> [u8; 32] {
+        let index = usize::from(side == Side::After);
+        *self.contents[index].get_or_init(|| Sha256::digest(text).into())
+    }
+
     pub fn file(&self) -> &GitComparison {
         &self.pair
     }
@@ -353,7 +361,7 @@ impl ReviewFile {
             self.snapshot,
             side,
             lines,
-            digest,
+            |which, text| self.digest(which, text),
         )
     }
 
@@ -376,6 +384,6 @@ impl ReviewFile {
         } else {
             None
         };
-        anchor::locate(original, current, old, digest)
+        anchor::locate(original, current, old, |text| self.digest(side, text))
     }
 }

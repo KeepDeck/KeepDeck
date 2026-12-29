@@ -98,7 +98,7 @@ pub(crate) fn capture(
     comparison: [u8; 32],
     side: Side,
     lines: Range<u32>,
-    digest: impl Fn(&str) -> [u8; 32],
+    digest: impl Fn(Side, &str) -> [u8; 32],
 ) -> Result<Anchor, GitFailure> {
     let selected = match side {
         Side::Before => &pair.before,
@@ -122,7 +122,7 @@ pub(crate) fn capture(
             path: bytes(&file.path).to_vec(),
             mode: file.mode,
             oid: file.oid.clone(),
-            content: digest(body),
+            content: digest(which, body),
             context: other,
         })
     };

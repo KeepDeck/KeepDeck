@@ -187,6 +187,45 @@ fn commit(dir: &Path) -> ReviewFile {
 }
 
 #[test]
+fn repeated_positions_share_one_digest_per_side_only_for_the_open_file() {
+    let temp = repo();
+    let dir = temp.path();
+    let line = "a".repeat(31) + "\n";
+    fs::write(dir.join("a"), line.repeat(8192)).unwrap();
+    let initial = local(dir, 0, GitLocalView::Working);
+    let note = initial
+        .capture(&initial.presentation(), Side::After, 4..5)
+        .unwrap();
+    let next = local(dir, 0, GitLocalView::Working);
+    assert!(next.contents.iter().all(|cell| cell.get().is_none()));
+    for _ in 0..1024 {
+        assert_eq!(
+            next.locate(initial.source(), &note, Side::After),
+            Position::Exact(4..5)
+        );
+    }
+    assert!(next.contents[0].get().is_none());
+    assert_eq!(
+        next.contents[1].get().unwrap(),
+        initial.contents[1].get().unwrap()
+    );
+    assert_eq!(
+        next.locate(initial.source(), &note, Side::Before),
+        Position::Missing
+    );
+    assert_eq!(
+        next.contents[0].get().unwrap(),
+        initial.contents[0].get().unwrap()
+    );
+    fs::write(dir.join("a"), "changed\n").unwrap();
+    let changed = local(dir, 0, GitLocalView::Working);
+    assert_eq!(
+        changed.locate(initial.source(), &note, Side::After),
+        Position::Missing
+    );
+}
+
+#[test]
 fn the_whole_working_comparison_is_pinned_but_unstaged_edits_do_not_change_the_index_review() {
     let repo = repo();
     let dir = repo.path();
