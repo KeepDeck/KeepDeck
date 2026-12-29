@@ -178,7 +178,11 @@ pub(crate) enum Facts {
         round: Option<u32>,
         git_source: Option<Comparison>,
     },
-    Message(Option<Draft>),
+    Message {
+        draft: Draft,
+        latest_round: u32,
+        published: bool,
+    },
     List(Vec<Draft>, Option<u32>),
     Published(Vec<PublishedMessage>, Option<u32>),
     Selection {
@@ -192,7 +196,6 @@ pub(crate) enum Facts {
         messages: Vec<PublishedMessage>,
     },
     Oversize,
-    AlreadyPublished,
     Cleanup,
 }
 
@@ -669,9 +672,17 @@ fn decide(request: &Request, facts: Facts) -> Effect {
                 body,
                 ..
             },
-            Facts::Message(Some(current)),
+            Facts::Message {
+                draft: current,
+                latest_round,
+                published,
+            },
         ) => {
-            if current.version != *expected_version || current.version == u32::MAX {
+            if published
+                || current.round != latest_round
+                || current.version != *expected_version
+                || current.version == u32::MAX
+            {
                 return Answer(Err(Failure::Conflict));
             }
             let write = Write::Edit {
@@ -687,12 +698,10 @@ fn decide(request: &Request, facts: Facts) -> Effect {
                 body: body.clone(),
             }
         }
-        (Request::Read { .. }, Facts::Message(Some(draft))) => Answer(Ok(Reply::Draft(draft))),
-        (_, Facts::Message(None)) => Answer(Err(Failure::Missing)),
+        (Request::Read { .. }, Facts::Message { draft, .. }) => Answer(Ok(Reply::Draft(draft))),
         (Request::List { .. }, Facts::List(items, before)) => {
             Answer(Ok(Reply::Drafts { items, before }))
         }
-        (Request::Edit { .. }, Facts::AlreadyPublished) => Answer(Err(Failure::Conflict)),
         (Request::Inbox | Request::Deliveries { .. }, Facts::Deliveries(rows)) => {
             Answer(Ok(Reply::Deliveries(rows)))
         }

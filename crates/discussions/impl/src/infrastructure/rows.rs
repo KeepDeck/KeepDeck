@@ -228,17 +228,16 @@ pub(super) fn inspect(
                         message.message_id,
                         version
                     ],
-                    |row| {
-                        if matches!(request, Request::Edit { .. }) && row.get::<_, bool>(9)? {
-                            Ok(Facts::AlreadyPublished)
-                        } else {
-                            Ok(Facts::Message(Some(draft(row)?)))
-                        }
-                    },
+                    |row| Ok(Facts::Message {
+                        draft: draft(row)?,
+                        published: row.get(9)?,
+                        latest_round: tx.query_row("SELECT max(number) FROM rounds WHERE review=?1",
+                            [&message.review_uid], |r| r.get(0))?,
+                    }),
                 )
                 .optional()
                 .map_err(unavailable)?;
-            Ok(found.unwrap_or(Facts::Message(None)))
+            Ok(found.unwrap_or(Facts::Missing))
         }
         Request::Publish {
             review_uid,

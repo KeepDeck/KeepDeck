@@ -286,10 +286,51 @@ fn a_draft_on_a_superseded_round_cannot_be_submitted_even_if_the_snapshot_matche
         Subject::User,
         on(&target(), create(None, "d", "one")),
     ));
+    let change = edit(&first.message, 1, "early", "saved at round one");
+    let first = draft(owner.run(&mut store, Subject::User, on(&target(), change.clone())));
     let uid = &first.message.review_uid;
-    Connection::open(&path).unwrap().execute(
-        "INSERT INTO rounds(review,number,presentation) SELECT review,2,presentation FROM rounds WHERE review=?1",
-        [uid]).unwrap();
+    let db = Connection::open(&path).unwrap();
+    db.execute(
+        "INSERT INTO rounds(review,number,presentation) VALUES(?1,2,?2)",
+        rusqlite::params![
+            uid,
+            serde_json::to_string(&Presentation::Git {
+                snapshot: "s2".into()
+            })
+            .unwrap()
+        ],
+    )
+    .unwrap();
+    db.execute("INSERT INTO rounds(review,number,presentation) SELECT review,3,presentation FROM rounds WHERE review=?1 AND number=1", [uid]).unwrap();
+    assert_eq!(
+        owner.run(&mut store, Subject::User, on(&target(), change)),
+        Ok(Reply::Draft(first.clone()))
+    );
+    assert_eq!(
+        owner.run(
+            &mut store,
+            Subject::User,
+            on(
+                &target(),
+                edit(&first.message, 2, "late-edit", "wrong round")
+            )
+        ),
+        Err(Failure::Conflict)
+    );
+    assert_eq!(
+        owner
+            .run(
+                &mut store,
+                Subject::User,
+                on(&target(), read(&first.message, Some(1)))
+            )
+            .unwrap(),
+        Reply::Draft(Draft {
+            body: "one".into(),
+            version: 1,
+            ..first.clone()
+        })
+    );
     assert_eq!(
         owner.run(
             &mut store,
