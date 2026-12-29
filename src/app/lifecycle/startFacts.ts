@@ -16,9 +16,8 @@
  * The sender hands the machine each newer set, one at a time: none while
  * the last is on its way, the latest one held until the machine's snapshot
  * says it took it, sent again after a wait — from its landing — that grows
- * while it does not. It sends nothing while the machine holds no facts of
- * the page — the handshake brings the first set. A replacement page
- * continues numbering after the set the same machine already holds.
+ * while it does not. The handshake brings the first set. A replacement
+ * page sends its first set directly, continuing the same machine's sequence.
  */
 import { membersOf, paneBranch, paneExecutionCwd, paneResumeSessionId, remoteEndpointOf, type DeckState, type Pane, type PaneIdle, type Workspace } from "../../domain/deck";
 import type { CommandId } from "../../ipc/generated/lifecycle/CommandId";
@@ -372,6 +371,9 @@ export function createStartFacts(sources: StartFactsSources): StartFactsOwner {
 
 export interface StartFactsSenderDeps {
   facts: Pick<StartFactsOwner, "seq" | "current">;
+  /** Begin before the first acknowledgement. A handshake has already
+   * sent its set, a page joining a live machine still owes one. */
+  first?: { kind: "handshake"; seq: number } | { kind: "resume" };
   /** Hand the machine a set. */
   send(facts: StartFacts): Promise<void>;
   /** The number of the set the machine took, as its newest snapshot says;
@@ -403,6 +405,13 @@ export function createStartFactsSender(deps: StartFactsSenderDeps): StartFactsSe
   let queued = false;
   let disposed = false;
 
+  function retry(waitMs: number) {
+    return setTimeout(() => {
+      out = null;
+      if (!disposed) pass(Math.min(waitMs * 2, backoff.maxMs));
+    }, waitMs);
+  }
+
   function send(facts: StartFacts, waitMs: number): void {
     const sent: { seq: number; timer: ReturnType<typeof setTimeout> | null } = { seq: facts.seq, timer: null };
     out = sent;
@@ -418,10 +427,7 @@ export function createStartFactsSender(deps: StartFactsSenderDeps): StartFactsSe
           pass();
           return;
         }
-        sent.timer = setTimeout(() => {
-          out = null;
-          if (!disposed) pass(Math.min(waitMs * 2, backoff.maxMs));
-        }, waitMs);
+        sent.timer = retry(waitMs);
       });
   }
 
@@ -430,15 +436,15 @@ export function createStartFactsSender(deps: StartFactsSenderDeps): StartFactsSe
     queued = false;
     if (disposed) return;
     const taken = deps.taken();
-    if (taken === null) return;
-    if (out && taken >= out.seq) {
+    if (taken === null && !deps.first) return;
+    if (out && taken !== null && taken >= out.seq) {
       if (out.timer) clearTimeout(out.timer);
       out = null;
     }
     if (out || flying) return;
     // A snapshot can just acknowledge an earlier send. Reading seq
     // doesn't materialize a new wire payload when nothing moved.
-    if (deps.facts.seq() > taken) send(deps.facts.current(), waitMs);
+    if (taken === null || deps.facts.seq() > taken) send(deps.facts.current(), waitMs);
   }
 
   // Changes close together make one set.
@@ -447,6 +453,9 @@ export function createStartFactsSender(deps: StartFactsSenderDeps): StartFactsSe
     queued = true;
     queueMicrotask(() => pass());
   });
+  if (deps.first?.kind === "handshake") {
+    out = { seq: deps.first.seq, timer: retry(backoff.firstMs) };
+  }
   pass();
 
   return {

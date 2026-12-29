@@ -1,13 +1,12 @@
 import { expect, it, vi } from "vitest";
 import { createDeckStore } from "../src/app/deckStore";
 import { connectLifecycle, type LifecycleConnectionPorts } from "../src/app/lifecycle/connection";
-import { createStartFacts, createStartFactsSender } from "../src/app/lifecycle/startFacts";
+import { createStartFacts } from "../src/app/lifecycle/startFacts";
 import { createLifecycleSnapshot } from "../src/app/lifecycleSnapshot";
 import { createGitOperations } from "../src/app/plugins/gitOperations";
 import { deckState, workspace } from "../src/domain/deck/reducer.testSupport";
 import { gitOperations } from "../src/ipc/gitOperations";
 import { starts, versioned } from "../src/ipc/generated/lifecycle/examples";
-import type { StartFacts } from "../src/ipc/generated/lifecycle/StartFacts";
 
 it.each(["restart", "reload"])("opens Git only after lifecycle accepts this page's roots on %s", async mode => {
   const ws = workspace("ws", []);
@@ -26,18 +25,18 @@ it.each(["restart", "reload"])("opens Git only after lifecycle accepts this page
     owners: { deck: owner, mail: owner, runState: owner, notices: owner, forkStep: owner, plugins: owner },
     answer: vi.fn(), hookEnded: vi.fn(), warn: vi.fn(),
   });
+  const send = vi.fn<LifecycleConnectionPorts["sendStartFacts"]>().mockResolvedValue(undefined);
+  const page = 2;
   const connection = connectLifecycle({
-    ports: { subscribe, handshake },
+    page, ports: { subscribe, handshake, sendStartFacts: send },
     snapshot,
     loaded: () => ({ workspaces: [ws], load: "loaded" }), subscribeLoaded: () => () => {},
-    starts: facts.current, resumeStarts: facts.resumeAfter, booted: vi.fn(), stopped: vi.fn(), warn: vi.fn(),
+    starts: facts, booted: vi.fn(), stopped: vi.fn(), warn: vi.fn(),
   });
   let version = 0;
-  const notify = (seq: number) => subscribe.mock.calls[0][0]({ kind: "snapshot", versioned: {
-    version: ++version, snapshot: { ...versioned.snapshot, commands: [], open: true, starts: { ...starts, seq } },
+  const notify = (source: number, seq: number) => subscribe.mock.calls[0][0]({ kind: "snapshot", versioned: {
+    version: ++version, snapshot: { ...versioned.snapshot, page, commands: [], open: true, starts: { ...starts, page: source, seq } },
   } });
-  const send = vi.fn<(set: StartFacts) => Promise<void>>().mockResolvedValue(undefined);
-  const sender = createStartFactsSender({ facts, send, taken: connection.taken, subscribe: connection.subscribe, warn: vi.fn() });
   const ipc = {
     ...gitOperations, bind: vi.fn(async () => "owner"), revoke: vi.fn(async () => {}),
     discover: vi.fn<typeof gitOperations.discover>().mockResolvedValue({
@@ -47,20 +46,25 @@ it.each(["restart", "reload"])("opens Git only after lifecycle accepts this page
   const git = createGitOperations(deck.workspaceRoots, ipc, { ...connection, requested: facts.seq })(() => true);
   try {
     const pending = git.service.discover({ id: ws.id, instance: ws.instance });
-    if (mode === "reload") notify(80);
+    if (mode === "reload") notify(1, 80);
     await vi.waitFor(() => expect(send.mock.calls.length + handshake.mock.calls.length).toBe(1));
     expect(ipc.bind).not.toHaveBeenCalled();
     const set = mode === "reload" ? send.mock.calls[0][0] : handshake.mock.calls[0][2];
     expect(set.workspaces[ws.id].instance).toBe(ws.instance);
-    if (mode === "reload") expect(set.seq).toBeGreaterThan(80);
-    notify(set.seq);
+    if (mode === "reload") {
+      expect(set.seq).toBe(81);
+      // The previous page's last publication has the same number as ours.
+      notify(1, 81);
+      expect(connection.taken()).toBeNull();
+      expect(ipc.bind).not.toHaveBeenCalled();
+    }
+    notify(page, set.seq);
     expect(await pending).toMatchObject({ ok: true, value: { scope: "new" } });
     expect(ipc.discover).toHaveBeenCalledExactlyOnceWith("owner", {
       workspace: ws.id, instance: ws.instance, assignedAt: set.workspaces[ws.id].assignedAt, team: null,
     }, 1);
   } finally {
     git.revoke();
-    sender.dispose();
     connection.dispose();
     facts.dispose();
   }

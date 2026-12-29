@@ -2,10 +2,9 @@
  * The page's connection to the lifecycle machine: the subscription first,
  * then — once the deck has loaded — the boot handshake with the deck as it
  * loaded, and the page's first facts about its panes, which turn the
- * machine's starts on. The barrier comes down on the handshake; until then
- * the snapshot says it is up, and whatever waits on it waits silently. The
- * app runs one machine for its whole life. A replacement page joins that
- * machine and continues the sequence of facts it has already taken.
+ * machine's starts on. A replacement page joins the same machine and
+ * continues the sequence of facts it has already taken. Neither page may
+ * carry commands until the machine shows this page's own facts.
  *
  * The order is the rule this owner exists for: a snapshot the machine
  * sends in answer to the handshake must find the subscription already
@@ -17,13 +16,16 @@ import type { Heard } from "../../ipc/generated/lifecycle/Heard";
 import type { Reply } from "../../ipc/generated/lifecycle/Reply";
 import type { StartFacts } from "../../ipc/generated/lifecycle/StartFacts";
 import type { LifecycleSnapshot } from "../lifecycleSnapshot";
+import { createStartFactsSender, type StartFactsOwner } from "./startFacts";
 
 export interface LifecycleConnectionPorts {
   subscribe(onHeard: (heard: Heard) => void): Promise<void>;
   handshake(deck: DeckFacts, load: DeckLoad, starts: StartFacts): Promise<Reply>;
+  sendStartFacts(facts: StartFacts): Promise<void>;
 }
 
 export interface LifecycleConnectionDeps {
+  page: number;
   ports: LifecycleConnectionPorts;
   snapshot: Pick<LifecycleSnapshot, "receive" | "current" | "startDelivery" | "dispose">;
   /** The deck as it loaded, and how — null while it is still loading. */
@@ -32,10 +34,8 @@ export interface LifecycleConnectionDeps {
   subscribeLoaded(listener: () => void): () => void;
   /** The page's facts about its panes as they stand: read beside the deck
    * as it loaded. */
-  starts(): StartFacts;
-  /** Number this page's facts above the last set from a previous page. */
-  resumeStarts(taken: number): void;
-  /** The machine is up and this page can publish facts. */
+  starts: Pick<StartFactsOwner, "current" | "seq" | "resumeAfter" | "subscribe">;
+  /** The machine has confirmed this page's first set. */
   booted(): void;
   /** The machine the page listens to stopped: nothing starts or closes
    * until KeepDeck restarts. */
@@ -52,7 +52,7 @@ export interface LifecycleConnection {
 }
 
 export function connectLifecycle(deps: LifecycleConnectionDeps): LifecycleConnection {
-  let ready = false;
+  let firstSeq: number | null = null;
   let ended = false;
   let disposed = false;
   let taken: number | null = null;
@@ -65,12 +65,28 @@ export function connectLifecycle(deps: LifecycleConnectionDeps): LifecycleConnec
     return !!(snapshot?.open || snapshot?.starts);
   }
 
+  function confirmed() {
+    const snapshot = deps.snapshot.current();
+    if (!snapshot?.open || snapshot.page !== deps.page || snapshot.starts?.page !== deps.page) return null;
+    return snapshot.starts.seq;
+  }
+
   function acknowledge() {
-    if (!ready || ended) return;
-    const seq = deps.snapshot.current()?.starts?.seq ?? null;
-    if (taken === seq) return;
+    if (firstSeq === null || ended) return;
+    const seq = confirmed();
+    if (seq === null || seq < firstSeq || taken === seq) return;
+    const first = taken === null;
     taken = seq;
+    if (first) {
+      deps.booted();
+      deps.snapshot.startDelivery();
+    }
     for (const listener of listeners) listener();
+  }
+
+  function subscribe(listener: () => void) {
+    if (!ended) listeners.add(listener);
+    return () => { listeners.delete(listener); };
   }
 
   function end() {
@@ -87,6 +103,12 @@ export function connectLifecycle(deps: LifecycleConnectionDeps): LifecycleConnec
     if (ended) return;
     end();
     deps.warn(message);
+  }
+
+  function dispose() {
+    disposed = true;
+    deps.snapshot.dispose();
+    end();
   }
 
   /** The deck as it loaded, once it has. */
@@ -110,12 +132,15 @@ export function connectLifecycle(deps: LifecycleConnectionDeps): LifecycleConnec
       // Taking a version does not yet let an owner write the loading deck.
       if (disposed) return;
       if (heard.kind === "stopped") {
-        disposed = true;
-        deps.snapshot.dispose();
-        end();
+        dispose();
         deps.stopped();
         return;
       }
+      // Activation is monotonic. A replacement owns even the commands
+      // that were outstanding on this page. Stop before handing them over.
+      const { page } = heard.versioned.snapshot;
+      if (page > deps.page) return dispose();
+      if (page !== deps.page) return;
       deps.snapshot.receive(heard.versioned);
       if (confirmBoot && hasBoot()) confirmBoot();
       acknowledge();
@@ -123,23 +148,28 @@ export function connectLifecycle(deps: LifecycleConnectionDeps): LifecycleConnec
     if (ended) return;
     const { workspaces, load } = await whenLoaded();
     if (ended) return;
-    let reconnect = hasBoot();
-    if (!reconnect) {
-      const reply = await deps.ports.handshake(deckFactsOf(workspaces), load, deps.starts());
+    let handshakeSeq: number | null = null;
+    if (!hasBoot()) {
+      const facts = deps.starts.current();
+      const reply = await deps.ports.handshake(deckFactsOf(workspaces), load, facts).catch((error: unknown) => {
+        // A transport failure can follow the snapshot proving this exact
+        // handshake landed. An explicit refusal still wins below.
+        if (confirmed() !== facts.seq) throw error;
+        return null;
+      });
       if (ended) return;
-      if (reply.kind !== "answered") return fail(`lifecycle: the boot handshake got no answer (${reply.kind})`);
-      if (reply.answer.kind === "refused") {
+      if (reply && reply.kind !== "answered") return fail(`lifecycle: the boot handshake got no answer (${reply.kind})`);
+      if (reply?.answer.kind === "refused") {
         const reason = reply.answer.refusal.kind;
         if (reason !== "busy") return fail(`lifecycle: the boot handshake was refused (${reason})`);
-        reconnect = true;
-      } else if (reply.answer.kind !== "booted") {
+      } else if (reply && reply.answer.kind !== "booted") {
         return fail(`lifecycle: unexpected handshake answer ${reply.answer.kind}`);
       } else if (load !== "loaded" && load !== "quarantined") {
         // The machine records the failed load and answers Booted with its barrier still up.
         return fail(`lifecycle: cannot boot with deck load ${load}`);
-      }
+      } else handshakeSeq = facts.seq;
     }
-    if (reconnect) {
+    if (handshakeSeq === null) {
       // Busy can beat the subscription's first snapshot. An earlier
       // closed barrier is not evidence that the machine took any facts.
       if (load !== "loaded") return fail(`lifecycle: cannot resume with deck load ${load}`);
@@ -150,12 +180,25 @@ export function connectLifecycle(deps: LifecycleConnectionDeps): LifecycleConnec
       if (ended) return;
       const snapshot = deps.snapshot.current();
       if (!snapshot?.open || !snapshot.starts) return fail("lifecycle: no active start facts to resume");
-      deps.resumeStarts(snapshot.starts.seq);
+      deps.starts.resumeAfter(snapshot.starts.seq);
     }
-    ready = true;
-    deps.booted();
-    deps.snapshot.startDelivery();
+    firstSeq = handshakeSeq ?? deps.starts.seq();
     acknowledge();
+    if (ended) return;
+    const sender = createStartFactsSender({
+      facts: deps.starts,
+      first: handshakeSeq === null ? { kind: "resume" } : { kind: "handshake", seq: handshakeSeq },
+      send: deps.ports.sendStartFacts,
+      taken: () => taken,
+      subscribe(listener) {
+        const stopFacts = deps.starts.subscribe(listener);
+        const stopConnection = subscribe(listener);
+        return () => { stopFacts(); stopConnection(); };
+      },
+      warn: deps.warn,
+    });
+    if (ended) sender.dispose();
+    else stops.push(sender.dispose);
   }
 
   void connect().catch((error: unknown) => fail(`lifecycle: connecting failed — ${String(error)}`));
@@ -163,14 +206,7 @@ export function connectLifecycle(deps: LifecycleConnectionDeps): LifecycleConnec
   return {
     taken: () => taken,
     failed: () => ended,
-    subscribe(listener) {
-      if (!ended) listeners.add(listener);
-      return () => { listeners.delete(listener); };
-    },
-    dispose() {
-      disposed = true;
-      deps.snapshot.dispose();
-      end();
-    },
+    subscribe,
+    dispose,
   };
 }
