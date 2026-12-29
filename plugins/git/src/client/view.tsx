@@ -377,7 +377,8 @@ function Panel({ session, graph, git, preview, clipboard }: {
           </div>
         )}
         {state.cancellation ? <Button size="sm" disabled={state.cancellation === "requested" || !interactive}
-          onClick={session.cancelCommit}>{state.cancellation === "requested" ? "Cancelling…" : "Cancel commit"}</Button> :
+          onClick={session.cancelCommit}>{state.cancellation === "requested" ? "Cancelling…"
+            : state.cancellation === "failed" ? "Retry cancellation" : "Cancel commit"}</Button> :
         reviewing ? <><strong>Commit preview</strong>{commitButton}</> :
         <div className="kdg-toolbar-actions">
           {canBrowse && !!scope?.pendingPushes?.length &&

@@ -650,6 +650,41 @@ it("retries a checkout replacement once and never reclaims a revoked scope", asy
   session.dispose();
 });
 
+it("retries a rejected cancellation only while the same signing request is pending", async () => {
+  const git = staged();
+  git.commitRequirements.mockResolvedValue(ok({ hooks: false, signing: false }));
+  const plan = { token: "approved", version: "version", scope: "root", fingerprint: "key", amend: null, tree: "e".repeat(40) };
+  git.planCommit.mockResolvedValue(ok(plan));
+  const publication = deferred<Awaited<ReturnType<GitOperations["publishCommit"]>>>();
+  git.publishCommit.mockReturnValueOnce(publication.promise);
+  const retry = deferred<void>();
+  git.cancelCommit.mockRejectedValueOnce(new Error("IPC")).mockReturnValueOnce(retry.promise);
+  const session = createSession(git, panel);
+  await until(session, state => !!state.snapshot);
+  session.setDraft("Keep signing");
+  session.setCommitOptions({ amend: false, sign: true });
+  await until(session, state => typeof state.requirements === "object");
+  const current = session.getSnapshot().snapshot;
+  if (!current) throw new Error("Missing snapshot");
+  await session.prepareCommit(current, "ssh-ed25519 " + "A".repeat(68));
+  const done = session.commit(current, new MouseEvent("click"), plan);
+  session.cancelCommit();
+  session.cancelCommit();
+  expect(git.cancelCommit).toHaveBeenCalledOnce();
+  await until(session, state => state.cancellation === "failed");
+  expect(session.getSnapshot()).toMatchObject({ committing: true, draft: "Keep signing" });
+  session.cancelCommit();
+  expect(git.cancelCommit).toHaveBeenCalledTimes(2);
+  expect(git.cancelCommit).toHaveBeenLastCalledWith("root", "approved");
+  publication.resolve(ok({ kind: "committed" as const, oid: "c".repeat(40) }));
+  await done;
+  retry.reject(new Error("Late reply"));
+  await Promise.resolve();
+  expect(session.getSnapshot()).toMatchObject({ committing: false, draft: "", cancellation: undefined });
+  expect(git.publishCommit).toHaveBeenCalledOnce();
+  session.dispose();
+});
+
 it("retires a late signing plan on hide without falling back to an unsigned commit", async () => {
   const git = staged();
   git.commitRequirements.mockResolvedValue(ok({ hooks: false, signing: false }));

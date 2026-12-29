@@ -21,7 +21,7 @@ export interface SessionState {
   committing?: boolean;
   options?: CommitOptions;
   commitReview?: { kind: "preparing" } | { kind: "failed"; error: GitFailure } | { kind: "ready"; plan: GitCommitPlan };
-  cancellation?: "available" | "requested";
+  cancellation?: "available" | "requested" | "failed";
   applying?: Operation;
   requirements?: GitCommitRequirements | "checking" | "unavailable";
   loading: boolean;
@@ -288,7 +288,11 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     const request = active?.publication;
     if (!request || request.cancelling) return;
     request.cancelling = true;
-    void git.cancelCommit(request.scope, request.token).catch(() => undefined);
+    void git.cancelCommit(request.scope, request.token).catch(() => {
+      if (disposed || active?.publication !== request) return;
+      request.cancelling = false;
+      publish({ cancellation: "failed" });
+    });
     // The publication reply alone decides whether HEAD moved.
     if (!disposed) publish({ cancellation: "requested" });
   }
