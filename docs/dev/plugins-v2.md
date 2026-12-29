@@ -204,7 +204,7 @@ Call `saveResolution(scope, version, index, token, text, click)` from the Save b
 
 For a clean, attached checkout, call `planIntegration(scope, version, kind, target, reference)` with merge or rebase, a full commit ID from the graph and an optional full branch ref. The plan names both tips and lists incoming commits for a merge or fast-forward and commits to replay for a divergent rebase. The published flag reflects local remote-tracking refs. Plans over 256 commits or 512 KiB of log output, shallow history and nonlinear replays are unsupported.
 
-Revision 104 adds two worktree failure codes. On `worktreePathUnresolved`, check the selected directory. On `worktreeArchived`, refresh the worktree list.
+Revision 104 adds two worktree failure codes. On `worktreePathUnresolved`, check workspace and team paths for broken links, including archived workspaces. On `worktreeArchived`, restore the archived workspace before opening that folder.
 
 For interactive rebase, pass a rewrite request as the sixth argument to `planIntegration`. New plans are preview-only. For a verified pause, review a `resume` request with the pause ID and base commit. Respect `canContinue` and `canAbort` on every refresh, even if the snapshot version stays the same. A blocked step means Git refused a change and the checkpoint stayed intact. Only abort is available.
 
