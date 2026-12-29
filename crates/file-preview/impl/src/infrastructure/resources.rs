@@ -1,4 +1,4 @@
-use super::{regular, Document, Error, Request, Result};
+use super::{regular, relative_to_root, Document, Error, Request, Result};
 use crate::domain::{self, page, Binding, IMAGE_LIMIT, TEXT_LIMIT};
 use keepdeck_fs::beneath::{stat_beneath, stat_of, Stat};
 use std::collections::BTreeMap;
@@ -80,8 +80,8 @@ impl<'a> Resources<'a> {
         if !self.allowed(&target) {
             return None;
         }
-        let relative = target.strip_prefix(&self.binding.directory.cwd).ok()?;
-        let (mut file, stat) = regular(&self.doc.dir, relative).ok()?;
+        let relative = relative_to_root(self.binding, &target).ok()?;
+        let (mut file, stat) = regular(&self.doc.dir, &relative).ok()?;
         if stat.len > limit as u64 || self.seen.get(&target).is_some_and(|s| *s != stat) {
             return None;
         }
@@ -120,10 +120,8 @@ impl<'a> Resources<'a> {
             if !self.allowed(path) {
                 return Err(Error::Denied);
             }
-            let relative = path
-                .strip_prefix(&self.binding.directory.cwd)
-                .map_err(|_| Error::Denied)?;
-            if stat_beneath(&self.doc.dir, relative).ok() != Some(*stat) {
+            let relative = relative_to_root(self.binding, path)?;
+            if stat_beneath(&self.doc.dir, &relative).ok() != Some(*stat) {
                 return Err(Error::Changed);
             }
         }

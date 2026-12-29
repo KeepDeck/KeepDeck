@@ -149,6 +149,25 @@ describe("terminal link ownership", () => {
     files.dispose();
   });
 
+  it.each(["tmp", "var", "etc"])("matches macOS /%s names without changing the owner", async alias => {
+    const short = "/" + alias;
+    const full = "/private" + short;
+    const outer = workspace("ws", short + "/project");
+    const inner = workspace("inner", full + "/project/nested");
+    const deck = createDeckStore({ ...initialDeckState, activeId: outer.id, workspaces: [outer, inner] });
+    const files = createFileAccess(deck);
+    expect(files.capture(full + "/project/a").target?.workspace).toBe(outer.id);
+    expect(files.capture(full + "-other/project/a").target).toBeUndefined();
+    const system = vi.fn(async () => {});
+    const chain = createFileOpenManager(() => [], system, vi.fn(), files);
+    const path = short + "/project/nested/a";
+    expect((await chain.open({ path })).via).toBe("superseded");
+    expect(system).not.toHaveBeenCalled();
+    deck.dispatch({ type: "selectWorkspace", id: inner.id });
+    expect(files.capture(path).target?.workspace).toBe(inner.id);
+    files.dispose();
+  });
+
   it("uses only the unique owner in the active workspace, including nested roots", async () => {
     const outer = workspace("outer", "/repo");
     const inner = workspace("inner", "/repo/nested");

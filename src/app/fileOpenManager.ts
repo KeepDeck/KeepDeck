@@ -23,6 +23,12 @@ export interface FileOpenOutcome {
   declined: boolean;
 }
 
+// Files lists canonical names for these macOS directories. Match only a
+// complete first component and keep the original spelling for the pane grant.
+function pathName(path: string) {
+  return /^\/(?:tmp|var|etc)(?:\/|$)/.test(path) ? "/private" + path : path;
+}
+
 /** Capture the deck assignment at the gesture. Rust still chooses the live
  * owner independently. A path outside every workspace can go to the system,
  * a conflicting owner cannot. */
@@ -59,14 +65,15 @@ export function createFileAccess(deck: Pick<DeckStore, "getSnapshot" | "workspac
     workspaceAtClick: Workspace | undefined,
     visible: ReadonlyMap<string, object>,
   ): Owner | null | undefined {
+    const name = pathName(path);
     let depth = 0;
     let selected: Owner | null | undefined = null;
     for (const [workspace, root] of roots) {
-      const home = root.cwd.replace(/\/+$/, "");
+      const home = pathName(root.cwd).replace(/\/+$/, "");
       const consider = (team: string | null, cwd: string, assignedAt: number) => {
-        const dir = cwd.replace(/\/+$/, "");
+        const dir = pathName(cwd).replace(/\/+$/, "");
         if (!dir || (team !== null && dir === home) || dir.length < depth) return;
-        if (path !== dir && !path.startsWith(dir + "/")) return;
+        if (name !== dir && !name.startsWith(dir + "/")) return;
         const grant = visible.get(cwd);
         selected = dir.length > depth && workspaceAtClick?.id === workspace
           && workspaceAtClick.instance === root.instance && grant

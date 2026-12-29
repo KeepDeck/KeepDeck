@@ -211,14 +211,8 @@ fn root_dir(cwd: &str) -> Result<File> {
     if !normal(cwd) {
         return Err(Error::Denied);
     }
-    let mut path = PathBuf::from(cwd);
-    if cfg!(target_os = "macos")
-        && ["/tmp", "/var", "/etc"]
-            .iter()
-            .any(|alias| path.starts_with(alias))
-    {
-        path = Path::new("/private").join(&cwd[1..]);
-    }
+    let name = domain::path_name(cwd);
+    let path = Path::new(name.as_ref());
     let base = open_dir(Path::new("/")).map_err(|_| Error::Denied)?;
     let dir = open_beneath(&base, path.strip_prefix("/").map_err(|_| Error::Denied)?)
         .map_err(|_| Error::Denied)?;
@@ -250,14 +244,20 @@ fn regular(dir: &File, rel: &Path) -> Result<(File, Stat)> {
     Ok((file, expected))
 }
 
+fn relative_to_root(binding: &Binding, path: &Path) -> Result<PathBuf> {
+    let name = domain::path_name(path.to_str().ok_or(Error::Denied)?);
+    let cwd = domain::path_name(&binding.directory.cwd);
+    Path::new(name.as_ref())
+        .strip_prefix(cwd.as_ref())
+        .map(Path::to_owned)
+        .map_err(|_| Error::Denied)
+}
+
 impl Document {
     fn open(binding: &Binding, path: &str) -> Result<Self> {
         let cwd = &binding.directory.cwd;
         let dir = root_dir(cwd)?;
-        let relative = Path::new(path)
-            .strip_prefix(cwd)
-            .map_err(|_| Error::Denied)?
-            .to_owned();
+        let relative = relative_to_root(binding, Path::new(path))?;
         if !relative
             .components()
             .all(|c| matches!(c, Component::Normal(_)))

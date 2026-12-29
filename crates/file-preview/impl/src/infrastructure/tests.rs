@@ -66,6 +66,38 @@ fn nearest_unique_owner_including_shared_team_directories() {
     assert_eq!(domain::select(&live, "/work/site/a"), Err(Error::Denied));
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_aliases_keep_the_same_owner_for_listed_documents_and_styles() {
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let short = dir.path();
+    let full = short.canonicalize().unwrap();
+    fs::write(short.join("style.css"), "p { color: red }").unwrap();
+    fs::write(
+        short.join("page.html"),
+        r#"<link rel="stylesheet" href="style.css"><p>hello</p>"#,
+    )
+    .unwrap();
+    for (root, listed) in [(short, full.as_path()), (full.as_path(), short)] {
+        let html = render_html(&service(root), &listed.join("page.html")).unwrap();
+        assert!(html.contains("p{color:red;}"));
+    }
+    let mut live = roots(short);
+    let teams = &mut ws(&mut live).teams;
+    teams.insert(TeamId("shared".into()), attachment(&full, 2));
+    teams.insert(TeamId("inner".into()), attachment(&full.join("site"), 3));
+    let path = short.join("site/a");
+    let name = path.to_str().unwrap();
+    assert_eq!(domain::select(&live, name).unwrap().directory.generation, 3);
+    ws(&mut live).teams.insert(
+        TeamId("duplicate".into()),
+        attachment(&short.join("site"), 4),
+    );
+    assert_eq!(domain::select(&live, name), Err(Error::Denied));
+    let other = roots(Path::new("/tmp"));
+    assert_eq!(domain::select(&other, "/private/tmp-other/a"), Err(Error::Denied));
+}
+
 #[test]
 fn the_clicked_assignment_must_match_the_nearest_owner_before_reading() {
     let mut live = roots(Path::new("/work"));

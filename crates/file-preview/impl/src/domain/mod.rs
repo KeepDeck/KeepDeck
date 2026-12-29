@@ -159,25 +159,39 @@ pub(crate) struct Binding {
     pub directory: LiveDirectory,
 }
 
+/// Only Darwin's fixed aliases are interchangeable with the names returned
+/// by directory listings. User-controlled links never confer ownership.
+pub(crate) fn path_name(path: &str) -> std::borrow::Cow<'_, str> {
+    if cfg!(target_os = "macos")
+        && path.starts_with('/')
+        && matches!(path.split('/').nth(1), Some("tmp" | "var" | "etc"))
+    {
+        format!("/private{path}").into()
+    } else {
+        path.into()
+    }
+}
+
 // Input paths are absolute and normalized by the descriptor adapter.
 // A workspace and its teams can intentionally share the workspace directory.
 // A separate worktree, even a nested one, owns its own dependencies.
 pub(crate) fn select(roots: &LiveRoots, path: &str) -> Result<Binding, PreviewFailure> {
+    let path = path_name(path);
     let mut best = None;
     let mut depth = 0;
     for (id, ws) in roots.0.iter() {
-        let home = ws.directory.cwd.trim_end_matches('/');
+        let home = path_name(ws.directory.cwd.trim_end_matches('/'));
         let teams = ws
             .teams
             .iter()
-            .filter(|(_, dir)| dir.cwd.trim_end_matches('/') != home)
+            .filter(|(_, dir)| path_name(dir.cwd.trim_end_matches('/')) != home)
             .map(|(team, dir)| (Some(team.0.clone()), dir));
         for (team, directory) in std::iter::once((None, &ws.directory)).chain(teams) {
-            let root = directory.cwd.trim_end_matches('/');
+            let root = path_name(directory.cwd.trim_end_matches('/'));
             if root.is_empty()
                 || root.len() < depth
                 || !path
-                    .strip_prefix(root)
+                    .strip_prefix(root.as_ref())
                     .is_some_and(|tail| tail.starts_with('/'))
             {
                 continue;
