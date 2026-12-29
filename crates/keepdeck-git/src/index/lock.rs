@@ -1,42 +1,53 @@
 //! Use the same two independent locks as other Git writers. Never move a
 //! ref, and never unlink an index.lock left by somebody else.
 use super::{
-    cmd, guarded_command, Base, Changed, Error, Layout, TooLarge, Unavailable, INDEX_BYTES,
+    cmd, evidence::stable_digest, guarded_command, Base, Changed, Error, TooLarge, Unavailable,
+    INDEX_BYTES,
 };
-use std::fs::{self, File, OpenOptions, Permissions};
+use keepdeck_fs::beneath::{stat_beneath, stat_of, Kind, Stat};
+use rustix::fs::{openat, renameat, unlinkat, AtFlags, Mode, OFlags};
+use std::fs::{File, Permissions};
 use std::io::{self, Read, Write};
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
-use std::path::{Path, PathBuf};
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
 use std::process::Stdio;
 use std::sync::mpsc;
 use std::time::Instant;
 
 pub(super) struct Index {
-    path: PathBuf,
+    private: File,
     file: File,
 }
 
+const LOCK: &str = "index.lock";
+
 impl Index {
-    pub fn acquire(layout: &Layout) -> Result<Self, Error> {
-        let path = layout.private.join("index.lock");
-        let file = OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .mode(0o666)
-            .open(&path)
-            .map_err(|e| {
-                if e.kind() == io::ErrorKind::AlreadyExists {
-                    Error::Busy
-                } else {
-                    Unavailable
-                }
-            })?;
-        Ok(Self { path, file })
+    pub fn acquire(private: &File) -> Result<Self, Error> {
+        // Keep creation, rename, cleanup and sync on the same directory.
+        let private = private.try_clone()?;
+        let file = openat(
+            &private,
+            LOCK,
+            OFlags::CREATE | OFlags::EXCL | OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::from_raw_mode(0o666),
+        )
+        .map_err(|e| match e {
+            rustix::io::Errno::EXIST => Error::Busy,
+            _ => Unavailable,
+        })?;
+        Ok(Self {
+            private,
+            file: file.into(),
+        })
     }
 
-    fn owned(&self) -> bool {
-        matches!((self.file.metadata(), fs::symlink_metadata(&self.path)),
-            (Ok(held), Ok(at)) if at.is_file() && held.dev() == at.dev() && held.ino() == at.ino())
+    fn owned(&self) -> Result<Stat, Error> {
+        let held = stat_of(&self.file)?;
+        let at = stat_beneath(&self.private, Path::new(LOCK)).map_err(|_| Changed)?;
+        if at.kind != Kind::File || (held.dev, held.ino) != (at.dev, at.ino) {
+            return Err(Changed);
+        }
+        Ok(at)
     }
 
     pub fn write(&mut self, source: &Path, mode: Option<u32>) -> Result<(), Error> {
@@ -52,19 +63,31 @@ impl Index {
         Ok(())
     }
 
-    pub fn publish(self) -> Result<(), Error> {
-        if !self.owned() {
+    pub fn digest(&mut self) -> Result<(Stat, [u8; 32]), Error> {
+        let stamp = self.owned()?;
+        Ok((stamp, stable_digest(&mut self.file, stamp)?))
+    }
+
+    pub fn verify(&mut self, stamp: Stat, digest: [u8; 32]) -> Result<(), Error> {
+        if stable_digest(&mut self.file, stamp)? != digest {
             return Err(Changed);
         }
-        fs::rename(&self.path, self.path.with_file_name("index"))?;
         Ok(())
+    }
+
+    pub fn publish(self, stamp: Stat) -> Result<(), Error> {
+        if self.owned()? != stamp {
+            return Err(Changed);
+        }
+        renameat(&self.private, LOCK, &self.private, "index").map_err(|_| Unavailable)?;
+        self.private.sync_all().map_err(|_| Error::Uncertain)
     }
 }
 
 impl Drop for Index {
     fn drop(&mut self) {
-        if self.owned() {
-            let _ = fs::remove_file(&self.path);
+        if self.owned().is_ok() {
+            let _ = unlinkat(&self.private, LOCK, AtFlags::empty());
         }
     }
 }

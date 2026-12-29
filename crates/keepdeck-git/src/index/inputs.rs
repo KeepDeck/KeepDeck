@@ -12,7 +12,7 @@ use std::time::SystemTime;
 
 #[derive(Debug)]
 pub(super) struct Inputs {
-    private: File,
+    pub(super) private: File,
     root: File,
     copy: File,
     index: Option<Stat>,
@@ -30,7 +30,35 @@ fn inspect(dir: &File, path: &Path) -> Result<Option<Stat>, Error> {
     }
 }
 
+pub(super) fn index_stat(private: &File) -> Result<Option<Stat>, Error> {
+    let index = inspect(private, Path::new("index"))?;
+    if let Some(stat) = index {
+        if stat.kind != Kind::File {
+            return Err(Unsupported);
+        }
+        if stat.len > INDEX_BYTES as u64 {
+            return Err(TooLarge);
+        }
+    }
+    Ok(index)
+}
+
+pub(super) fn verify_directory(dir: &File, path: &Path) -> Result<(), Error> {
+    let at = fs::symlink_metadata(path)?;
+    let held = dir.metadata()?;
+    if !at.is_dir() || (at.dev(), at.ino()) != (held.dev(), held.ino()) {
+        return Err(Changed);
+    }
+    Ok(())
+}
+
 impl Inputs {
+    pub fn index_digest(&mut self) -> Result<Option<[u8; 32]>, Error> {
+        self.index
+            .map(|stat| super::evidence::digest(&mut self.copy, stat.len))
+            .transpose()
+    }
+
     // A partial edit has exactly one file, immediately after the saved
     // index. Compare against that capture, not a second read of the path.
     pub fn check_working(&mut self, bytes: &[u8], mode: u32) -> Result<(), Error> {
@@ -55,17 +83,11 @@ impl Inputs {
     pub fn capture(layout: &Layout, action: Action, paths: &[Vec<u8>]) -> Result<Self, Error> {
         let private = open_dir(&layout.private)?;
         let root = open_dir(&layout.root)?;
-        let index = inspect(&private, Path::new("index"))?;
+        let index = index_stat(&private)?;
         let mut copy = tempfile::tempfile()?;
         let mut modified = None;
         let mut mode = None;
         if let Some(stat) = index {
-            if stat.kind != Kind::File {
-                return Err(Unsupported);
-            }
-            if stat.len > INDEX_BYTES as u64 {
-                return Err(TooLarge);
-            }
             let file = open_beneath(&private, Path::new("index"))?;
             let meta = file.metadata()?;
             modified = Some(meta.modified()?);
@@ -104,13 +126,8 @@ impl Inputs {
     }
 
     pub fn verify(&mut self, layout: &Layout, paths: &[Vec<u8>]) -> Result<(), Error> {
-        for (dir, path) in [(&self.private, &layout.private), (&self.root, &layout.root)] {
-            let at = fs::symlink_metadata(path)?;
-            let held = dir.metadata()?;
-            if !at.is_dir() || (at.dev(), at.ino()) != (held.dev(), held.ino()) {
-                return Err(Changed);
-            }
-        }
+        verify_directory(&self.private, &layout.private)?;
+        verify_directory(&self.root, &layout.root)?;
         self.copy.rewind()?;
         let name = Path::new("index");
         if inspect(&self.private, name)? != self.index {

@@ -3,10 +3,12 @@
 //! No lock or subprocess while waiting for confirmation.
 
 mod edit;
+mod evidence;
 mod inputs;
 mod lock;
 mod partial;
 
+pub use evidence::{evidence, Evidence};
 pub use partial::Partial;
 
 use crate::{
@@ -46,6 +48,8 @@ pub enum Error {
     Busy,
     TooLarge,
     Unsupported,
+    /// The rename succeeded but the directory sync failed.
+    Uncertain,
 }
 
 impl From<io::Error> for Error {
@@ -178,12 +182,22 @@ impl Candidate {
     /// Consumes the preview even on conflict. Git coordinates the index and
     /// refs. Other programs can still edit working files at any time, so
     /// compare the inputs again and publish only the approved blob IDs.
-    pub fn apply(mut self, checkout: &Checkout) -> Result<(), Error> {
+    pub fn apply(self, checkout: &Checkout) -> Result<(), Error> {
+        self.apply_recorded(checkout, |_| Ok(()))
+    }
+
+    /// Record the digest of the synced lock file before publishing it. A
+    /// recording failure aborts the edit. Never retry an uncertain result.
+    pub fn apply_recorded(
+        mut self,
+        checkout: &Checkout,
+        prepared: impl FnOnce([u8; 32]) -> Result<(), Error>,
+    ) -> Result<(), Error> {
         if checkout.selected() != self.base.layout.root || checkout.layout() != &self.base.layout {
             return Err(Changed);
         }
         self.base.verify(checkout)?;
-        let mut index = lock::Index::acquire(&self.base.layout)?;
+        let mut index = lock::Index::acquire(&self.inputs.private)?;
         let mut head = lock::Head::acquire(&self.base)?;
         self.base.verify(checkout)?;
         let paths: Vec<_> = self.changes.iter().map(|c| c.path.clone()).collect();
@@ -193,9 +207,12 @@ impl Candidate {
             return Err(Changed);
         }
         index.write(&edit.index, self.inputs.mode)?;
+        let (stamp, digest) = index.digest()?;
+        prepared(digest)?;
+        index.verify(stamp, digest)?;
         self.base.verify(checkout)?;
         self.inputs.verify(&self.base.layout, &paths)?;
         head.verify()?;
-        index.publish()
+        index.publish(stamp)
     }
 }

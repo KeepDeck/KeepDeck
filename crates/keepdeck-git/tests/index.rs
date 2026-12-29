@@ -2,8 +2,11 @@
 mod support;
 
 use keepdeck_git::checkout::Checkout;
-use keepdeck_git::index::{prepare, prepare_partial, Action::*, Error, Partial, MAX_PATHS};
+use keepdeck_git::index::{
+    evidence, prepare, prepare_partial, Action::*, Error, Partial, MAX_PATHS,
+};
 use keepdeck_git::status::Stage as Entry;
+use sha2::{Digest, Sha256};
 use std::fs;
 use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::Path;
@@ -42,7 +45,10 @@ fn preview_is_private_and_unborn_unstage_removes_exact_byte_paths() {
     for name in [":(glob)*", "-new\nfile", "leave"] {
         fs::write(root.join(name), name).unwrap();
     }
-    let stage = prepare(&checkout, Stage, &paths).unwrap();
+    let mut stage = prepare(&checkout, Stage, &paths).unwrap();
+    let before = stage.evidence().unwrap();
+    assert_eq!(before.index, None);
+    assert_eq!(evidence(&checkout).unwrap(), before);
     let oid = stage.changes()[0].after.as_ref().unwrap().oid.clone();
     assert_eq!(oid.len(), 64);
     assert!(!root.join(".git/index").exists());
@@ -229,6 +235,108 @@ fn two_previews_cannot_overwrite_each_other_even_for_disjoint_paths() {
         git(root, &["diff", "--cached", "--name-status"], b""),
         "D\tother"
     );
+}
+
+#[test]
+fn evidence_keeps_the_preview_and_distinguishes_head_and_operation_changes() {
+    let (dir, checkout) = committed();
+    let root = dir.path();
+    let mut preview = prepare(&checkout, Stage, &[b"file".to_vec()]).unwrap();
+    let before = evidence(&checkout).unwrap();
+    assert_eq!(before.index, Some(Sha256::digest(index(root)).into()));
+    git(root, &["add", "file"], b"");
+    let staged = evidence(&checkout).unwrap();
+    assert_ne!(before.index, staged.index);
+    assert_eq!(before.context, staged.context);
+    let oid = git(root, &["rev-parse", "HEAD"], b"");
+    git(root, &["branch", "same"], b"");
+    git(root, &["symbolic-ref", "HEAD", "refs/heads/same"], b"");
+    let branch = evidence(&checkout).unwrap();
+    assert_ne!(branch.context, before.context);
+    assert_eq!(preview.evidence().unwrap(), before);
+    git(root, &["update-ref", "--no-deref", "HEAD", &oid], b"");
+    let detached = evidence(&checkout).unwrap();
+    assert_ne!(detached.context, branch.context);
+    let tree = git(root, &["rev-parse", "HEAD^{tree}"], b"");
+    let next = git(root, &["commit-tree", &tree, "-p", &oid], b"next");
+    git(root, &["update-ref", "HEAD", &next], b"");
+    let moved = evidence(&checkout).unwrap();
+    assert_ne!(moved.context, detached.context);
+    let marker = root.join(".git/MERGE_HEAD");
+    fs::write(&marker, &oid).unwrap();
+    let merge = evidence(&checkout).unwrap();
+    assert_ne!(merge.context, moved.context);
+    fs::write(&marker, next).unwrap();
+    assert_ne!(evidence(&checkout).unwrap().context, merge.context);
+    fs::remove_file(marker).unwrap();
+    assert_eq!(evidence(&Checkout::open(root).unwrap()).unwrap(), moved);
+}
+
+#[test]
+fn recovery_never_follows_the_index_or_touches_a_foreign_lock() {
+    let (dir, checkout) = committed();
+    let private = dir.path().join(".git");
+    let original = evidence(&checkout).unwrap();
+    let lock = private.join("index.lock");
+    fs::write(&lock, "another writer").unwrap();
+    assert_eq!(evidence(&checkout).unwrap(), original);
+    let path = private.join("index");
+    fs::rename(&path, private.join("saved")).unwrap();
+    symlink("saved", &path).unwrap();
+    assert_eq!(evidence(&checkout), Err(Error::Unsupported));
+    fs::remove_file(&path).unwrap();
+    fs::File::create(&path)
+        .unwrap()
+        .set_len(64 * 1024 * 1024 + 1)
+        .unwrap();
+    assert_eq!(evidence(&checkout), Err(Error::TooLarge));
+    assert_eq!(fs::read(lock).unwrap(), b"another writer");
+    fs::rename(&private, dir.path().join("old")).unwrap();
+    git(dir.path(), &["init", "-q"], b"");
+    assert_eq!(evidence(&checkout), Err(Error::Changed));
+}
+
+#[test]
+fn recording_can_veto_publication_and_cannot_bypass_final_checks() {
+    let (dir, checkout) = committed();
+    let root = dir.path();
+    let original = index(root);
+    let lock = root.join(".git/index.lock");
+    let plan = || prepare(&checkout, Stage, &[b"file".to_vec()]).unwrap();
+    assert_eq!(
+        plan().apply_recorded(&checkout, |_| Err(Error::Unavailable)),
+        Err(Error::Unavailable)
+    );
+    assert!(!lock.exists());
+    assert!(!root.join(".git/HEAD.lock").exists());
+    let marker = root.join(".git/MERGE_HEAD");
+    let oid = git(root, &["rev-parse", "HEAD"], b"");
+    let merging = plan().apply_recorded(&checkout, |_| {
+        fs::write(&marker, oid)?;
+        Ok(())
+    });
+    assert_eq!(merging, Err(Error::Changed));
+    fs::remove_file(marker).unwrap();
+    let edited = plan().apply_recorded(&checkout, |_| {
+        fs::write(root.join("file"), b"changed during recording")?;
+        Ok(())
+    });
+    assert_eq!(edited, Err(Error::Changed));
+    let tampered = plan().apply_recorded(&checkout, |_| {
+        let mut bytes = fs::read(&lock)?;
+        bytes[0] ^= 1;
+        fs::write(&lock, bytes)?;
+        Ok(())
+    });
+    assert_eq!(tampered, Err(Error::Changed));
+    let replaced = plan().apply_recorded(&checkout, |_| {
+        fs::remove_file(&lock)?;
+        fs::write(&lock, b"foreign")?;
+        Ok(())
+    });
+    assert_eq!(replaced, Err(Error::Changed));
+    assert_eq!(fs::read(lock).unwrap(), b"foreign");
+    assert_eq!(index(root), original);
 }
 
 #[test]
@@ -476,7 +584,7 @@ fn partial_stage_and_unstage_keep_exact_crlf_eof_and_unselected_edits() {
     let original = index(root);
     let selected = b"A\r\nB\r\nCC";
     let oid = git(root, &["hash-object", "--no-filters", "--stdin"], selected);
-    let stage = prepare_partial(
+    let mut stage = prepare_partial(
         &checkout,
         Stage,
         b"file",
@@ -487,7 +595,22 @@ fn partial_stage_and_unstage_keep_exact_crlf_eof_and_unselected_edits() {
     assert_eq!(index(root), original);
     assert_not_stored(root, selected);
     assert_not_stored(root, working);
-    stage.apply(&checkout).unwrap();
+    let before = stage.evidence().unwrap();
+    assert_eq!(before.index, Some(Sha256::digest(&original).into()));
+    let mut recorded = None;
+    stage
+        .apply_recorded(&checkout, |digest| {
+            assert_eq!(index(root), original);
+            let lock = fs::read(root.join(".git/index.lock"))?;
+            assert_eq!(digest, <[u8; 32]>::from(Sha256::digest(lock)));
+            recorded = Some(digest);
+            Ok(())
+        })
+        .unwrap();
+    let after = evidence(&checkout).unwrap();
+    assert_ne!(after.index, before.index);
+    assert_eq!(after.index, recorded);
+    assert_eq!(after.context, before.context);
     assert_not_stored(root, working);
     assert_eq!(git(root, &["rev-parse", ":file"], b""), oid);
     assert_eq!(fs::read(&file).unwrap(), working);
