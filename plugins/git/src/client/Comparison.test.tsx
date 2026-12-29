@@ -44,6 +44,74 @@ async function choose(mode: string) {
   });
 }
 
+function step(direction: "Previous" | "Next") {
+  const control = present(host.querySelector<HTMLButtonElement>(`[title="${direction} change"]`), direction);
+  act(() => control.click());
+}
+
+function currentLines() {
+  return [...host.querySelectorAll("[data-current-change] .kd-code__text")].map(node => node.textContent);
+}
+
+it.each(["Hunks", "Inline", "Split"])("cycles by edit in %s even when several ranges fit on screen", async mode => {
+  const left = file({ kind: "text", text: "old\nolder\na\ngone\nb\n" });
+  const right = file({ kind: "text", text: "new\na\nb\nadded\n" });
+  await show(left, right, [
+    { before: 0, after: 0, removed: 2, added: 1 },
+    { before: 3, after: 2, removed: 1, added: 0 },
+    { before: 5, after: 3, removed: 0, added: 1 },
+  ]);
+  await choose(mode);
+  step("Next");
+  expect(currentLines()).toEqual(["gone"]);
+  step("Next");
+  expect(currentLines()).toEqual(["added"]);
+  step("Next");
+  expect(currentLines().sort()).toEqual(["new", "old", "older"]);
+  step("Previous");
+  expect(currentLines()).toEqual(["added"]);
+  await choose("File");
+  expect(host.querySelector(".kdg-change-steps, [data-current-change]")).toBeNull();
+  await show(null, file({ kind: "text", text: "another\n" }), [{ before: 0, after: 0, removed: 0, added: 1 }]);
+  await choose("Hunks");
+  expect(currentLines()).toEqual([]);
+});
+
+it("follows the reading position through folded and expanded context without changing text selection", async () => {
+  const gap = "context\n".repeat(90);
+  await show(file({ kind: "text", text: "first\n" + gap + "middle\n" + gap + "last\n" }),
+    file({ kind: "text", text: gap + gap }), [
+      { before: 0, after: 0, removed: 1, added: 0 },
+      { before: 91, after: 90, removed: 1, added: 0 },
+      { before: 182, after: 180, removed: 1, added: 0 },
+    ]);
+  const panel = present(host.querySelector<HTMLElement>(".kdg-comparison-scroll"), "scroll panel");
+  const scroll = () => act(() => { panel.dispatchEvent(new Event("scroll")); });
+  step("Previous");
+  scroll();
+  expect(currentLines()).toEqual(["last"]);
+  expect(host.querySelectorAll(".kd-diff__expand")).toHaveLength(2);
+  await choose("Inline");
+  scroll();
+  expect(currentLines()).toEqual(["last"]);
+  panel.scrollTop = 40 * 20;
+  scroll();
+  step("Next");
+  scroll();
+  expect(currentLines()).toEqual(["middle"]);
+  expect(panel.scrollTop).toBeLessThanOrEqual(91 * 20);
+  expect(panel.scrollTop + panel.clientHeight).toBeGreaterThan(91 * 20);
+  act(() => {
+    panel.dispatchEvent(new KeyboardEvent("keydown", { key: "a", metaKey: true }));
+  });
+  step("Previous");
+  scroll();
+  expect(currentLines()).toEqual(["first"]);
+  const clipboardData = new DataTransfer();
+  panel.dispatchEvent(new ClipboardEvent("copy", { clipboardData, cancelable: true }));
+  expect(clipboardData.getData("text/plain")).toBe(gap + gap);
+});
+
 it("keeps the original source available across modes for a deleted file", async () => {
   await show(file({ kind: "text", text: "removed\n" }), null, [{ before: 0, after: 0, removed: 1, added: 0 }]);
   expect(host.querySelector('[data-side="before"]')?.textContent).toBe("removed");
@@ -89,6 +157,6 @@ it("reports both sizes when a comparison has no edits available and never invent
   await show(file({ kind: "binary", size: 128 }), file({ kind: "tooLarge", size: 2097152 }), null);
   expect(host.textContent).toContain("128 bytes");
   expect(host.textContent).toContain("2097152 bytes");
-  expect(host.querySelector('[role="radiogroup"], .kdg-wrap')).toBeNull();
+  expect(host.querySelector('[role="radiogroup"], .kdg-wrap, .kdg-change-steps')).toBeNull();
   expect(host.querySelector(".kd-diff")).toBeNull();
 });

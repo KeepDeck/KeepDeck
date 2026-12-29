@@ -38,3 +38,19 @@
 
 /* Preserve space for both code columns alongside their fixed gutters. */
 .kdg-comparison-scroll .kd-diff--split.kd-code--wrap { min-width: 40ch; }
+
+.kdg-change-steps {
+  display: flex;
+  flex: none;
+  gap: 2px;
+}
+
+.kdg-comparison-scroll [data-current-change] .kd-code__number {
+  box-shadow: inset 3px 0 var(--kd-focus);
+  color: var(--kd-text);
+}
+
+@container comparison (width < 620px) {
+  .kdg-change-steps { grid-area: path; justify-self: end; }
+  .kdg-preview > header:has(.kdg-change-steps) .kdg-target { margin-inline-end: 50px; }
+}

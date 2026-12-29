@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref, type RefObject } from "react";
 import { sourceFile, useHighlights, type SourceFile } from "@keepdeck/code-kit";
 import { CodeLine } from "./CodeLine";
 import { diffIndex, diffKey, diffRows, type DiffMode, type DiffRow, type LineChange } from "./diffRows";
@@ -8,6 +8,7 @@ import { useCodeSelection } from "./useCodeSelection";
 import { useRowWindow } from "./useRowWindow";
 
 export type { DiffMode, LineChange };
+export type StepChange = (direction: 1 | -1) => void;
 
 interface DiffViewProps {
   before: string;
@@ -17,6 +18,7 @@ interface DiffViewProps {
   wrap: boolean;
   mode: DiffMode;
   scrollRef: RefObject<HTMLElement | null>;
+  stepRef?: Ref<StepChange>;
 }
 
 type Side = SourceSelection["side"];
@@ -32,7 +34,7 @@ export function DiffView(props: DiffViewProps) {
   return <Revision key={current.revision} {...props} sources={sources} />;
 }
 
-function Revision({ sources, changes, mode, scrollRef, wrap, lang }: DiffViewProps & { sources: Sources }) {
+function Revision({ sources, changes, mode, scrollRef, stepRef, wrap, lang }: DiffViewProps & { sources: Sources }) {
   const [side, setSide] = useState<Side>(sources.after.text ? "after" : "before");
   // File follows the inspected revision, including deleted lines.
   const showOriginal = mode === "file" && side === "before";
@@ -45,12 +47,28 @@ function Revision({ sources, changes, mode, scrollRef, wrap, lang }: DiffViewPro
     return diffRows(sources.before, sources.after, changes, mode, opened);
   }, [sources, changes, mode, opened, showOriginal]);
   if (!model) return <p role="alert">Changes do not match these files.</p>;
-  return <WindowedDiff {...{ lines: model, sources, mode, scrollRef, wrap, lang, side, setSide }}
+  return <WindowedDiff {...{ lines: model, sources, mode, scrollRef, stepRef, changes, wrap, lang, side, setSide }}
     expand={(start) => setOpened((last) => new Set(last).add(start))} />;
 }
 
-function WindowedDiff({ lines, sources, mode, scrollRef, wrap, lang, side, setSide, expand }:
-  Pick<DiffViewProps, "mode" | "scrollRef" | "wrap" | "lang"> & {
+// Anchor each edit to its first changed line in the rendered model. A
+// replacement spans both sides in Inline and just one range in Split.
+function editRanges(lines: DiffRow[], changes: readonly LineChange[]) {
+  const ranges: { start: number; end: number }[] = [];
+  lines.forEach((row, index) => {
+    if (row.kind !== "change") return;
+    const next = changes[ranges.length];
+    if (next && (next.removed ? row.before === next.before : row.after === next.after)) {
+      ranges.push({ start: index, end: index });
+    } else {
+      ranges[ranges.length - 1].end = index;
+    }
+  });
+  return ranges;
+}
+
+function WindowedDiff({ lines, sources, mode, scrollRef, stepRef, changes, wrap, lang, side, setSide, expand }:
+  Pick<DiffViewProps, "mode" | "scrollRef" | "stepRef" | "changes" | "wrap" | "lang"> & {
     lines: DiffRow[];
     sources: Sources;
     side: Side;
@@ -59,6 +77,9 @@ function WindowedDiff({ lines, sources, mode, scrollRef, wrap, lang, side, setSi
   }) {
   const colors = useHighlights([sources.before.text, sources.after.text], lang);
   const rows = useRowWindow({ rows: lines, keyOf: diffKey, estimate: LINE_HEIGHT, scrollRef });
+  const ranges = useMemo(() => stepRef && mode !== "file" ? editRanges(lines, changes) : [], [lines, changes, stepRef, mode]);
+  const [chosen, setChosen] = useState(-1);
+  const active = ranges[chosen];
   const adjusting = useRef<{ lines: DiffRow[]; index: number; top: number; width: number; height: number } | null>(null);
   // Check for a reader's scroll before useCodeLayout compensates for newly
   // measured rows above the viewport. That compensation can also move it.
@@ -94,6 +115,34 @@ function WindowedDiff({ lines, sources, mode, scrollRef, wrap, lang, side, setSi
       return null;
     },
   });
+  function showEdit(panel: HTMLElement, index: number) {
+    adjusting.current = null;
+    revealCodeLine(rows, panel, index);
+    if (wrap && !findBar && !rows.items.some(item => item.index === index)) {
+      adjusting.current = { lines, index, top: panel.scrollTop, width: panel.clientWidth, height: panel.clientHeight };
+    }
+  }
+  useImperativeHandle(stepRef, () => (direction: 1 | -1) => {
+    const panel = scrollRef.current;
+    if (!panel || !ranges.length || panel.closest("[inert]")) return;
+    const top = rows.rowAt(panel.scrollTop)?.index ?? 0;
+    const bottom = rows.rowAt(panel.scrollTop + panel.clientHeight - 1)?.index ?? top;
+    // Keep an explicit stop when multiple edits fit together. After a
+    // manual scroll, resume at the visible edit or step out of the gap.
+    let lo = 0;
+    let hi = ranges.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (ranges[mid].end < top) lo = mid + 1;
+      else hi = mid;
+    }
+    const current = active && active.start <= bottom && active.end >= top ? chosen : lo;
+    const next = direction === 1 && ranges[current]?.start <= bottom ? current + 1
+      : direction === 1 ? current : current - 1;
+    const target = (next + ranges.length) % ranges.length;
+    setChosen(target);
+    showEdit(panel, ranges[target].start);
+  });
   useLayoutEffect(() => {
     const panel = scrollRef.current;
     // A parent ref can attach before the virtualizer mounts its first
@@ -113,12 +162,7 @@ function WindowedDiff({ lines, sources, mode, scrollRef, wrap, lang, side, setSi
         if (edit?.before !== undefined) index = diffIndex(lines, "before", edit.before);
         else if (edit?.after !== undefined) index = diffIndex(lines, "after", edit.after);
         else if (mode !== "hunks" && (!last || last.mode === "hunks")) index = lines.findIndex(row => row.kind === "change");
-        if (index >= 0) {
-          revealCodeLine(rows, panel, index);
-          if (wrap && !findBar && !rows.items.some(item => item.index === index)) {
-            adjusting.current = { lines, index, top: panel.scrollTop, width: panel.clientWidth, height: panel.clientHeight };
-          }
-        }
+        if (index >= 0) showEdit(panel, index);
       }
     } else if (adjusting.current && rows.items.some(item => item.index === adjusting.current?.index)) {
       // One correction when the target window mounts. A long wrapped line
@@ -132,7 +176,8 @@ function WindowedDiff({ lines, sources, mode, scrollRef, wrap, lang, side, setSi
     const bottom = top + panel.clientHeight;
     const visible = mode !== "file" && rows.items.find(({ index, start, end }) =>
       start < bottom && end > top && lines[index].kind === "change");
-    previous.current = { mode, edit: visible ? lines[visible.index] : undefined };
+    const edit = active && rows.shownOf(active.start) > 0 ? lines[active.start] : visible ? lines[visible.index] : undefined;
+    previous.current = { mode, edit };
   });
 
   const split = mode === "split";
@@ -168,7 +213,8 @@ function WindowedDiff({ lines, sources, mode, scrollRef, wrap, lang, side, setSi
       {rows.items.map(({ index, key, start }) => {
         const row = lines[index];
         return (
-          <div className="kd-code__row" key={key} data-index={index} ref={rows.measure} style={{ top: start }}>
+          <div className="kd-code__row" key={key} data-index={index} ref={rows.measure} style={{ top: start }}
+            data-current-change={active && index >= active.start && index <= active.end ? "true" : undefined}>
             {row.kind === "hidden" ? (
               <button type="button" className="kd-diff__expand" onClick={() => expand(row.after)}>
                 Show {row.count} unchanged {row.count === 1 ? "line" : "lines"}

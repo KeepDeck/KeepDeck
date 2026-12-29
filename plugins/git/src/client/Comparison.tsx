@@ -1,8 +1,8 @@
 import { useRef, useState, type Ref } from "react";
 import { langFor } from "@keepdeck/code-kit";
 import type { GitComparison, GitFileVersion } from "@keepdeck/plugin-api";
-import { Button, CloseIcon } from "@keepdeck/ui-kit";
-import { DiffView, type DiffMode } from "@keepdeck/ui-kit/DiffView";
+import { Button, ChevronDownIcon, ChevronUpIcon, CloseIcon } from "@keepdeck/ui-kit";
+import { DiffView, type DiffMode, type StepChange } from "@keepdeck/ui-kit/DiffView";
 import { Segmented } from "@keepdeck/ui-kit/Segmented";
 import { gitName } from "./names";
 import "./comparison.css";
@@ -64,6 +64,7 @@ interface ComparisonProps {
 export function Comparison({ comparison, path, versionLabel, closeRef, onClose }: ComparisonProps) {
   const [mode, setMode] = useState<DiffMode>("hunks");
   const [wrap, setWrap] = useState(true);
+  const step = useRef<StepChange>(null);
   const left = textOf(comparison?.before ?? null);
   const right = textOf(comparison?.after ?? null);
   const available = !!comparison?.edits && left !== undefined && right !== undefined && !!(left || right);
@@ -75,6 +76,16 @@ export function Comparison({ comparison, path, versionLabel, closeRef, onClose }
         {available && <Segmented className="kdg-modes" ariaLabel="Diff view" size="sm"
           options={modes} value={mode} onChange={setMode} />}
         <div className="kdg-options">
+          {available && mode !== "file" && !!comparison.edits?.length && (
+            <div className="kdg-change-steps" role="group" aria-label="Change navigation">
+              <Button size="sm" variant="ghost" title="Previous change" onClick={() => step.current?.(-1)}>
+                <ChevronUpIcon />
+              </Button>
+              <Button size="sm" variant="ghost" title="Next change" onClick={() => step.current?.(1)}>
+                <ChevronDownIcon />
+              </Button>
+            </div>
+          )}
           {available && <Button className="kdg-wrap" size="sm" pressed={wrap}
             onClick={() => setWrap(value => !value)}>Wrap</Button>}
           <span className="kdg-version">{versionLabel}</span>
@@ -83,13 +94,13 @@ export function Comparison({ comparison, path, versionLabel, closeRef, onClose }
           <CloseIcon />
         </Button>
       </header>
-      {comparison && <Content comparison={comparison} left={left} right={right} mode={mode} wrap={wrap} />}
+      {comparison && <Content key={path} comparison={comparison} left={left} right={right} mode={mode} wrap={wrap} stepRef={step} />}
     </>
   );
 }
 
-function Content({ comparison, left, right, mode, wrap }: {
-  comparison: GitComparison; left?: string; right?: string; mode: DiffMode; wrap: boolean;
+function Content({ comparison, left, right, mode, wrap, stepRef }: {
+  comparison: GitComparison; left?: string; right?: string; mode: DiffMode; wrap: boolean; stepRef: Ref<StepChange>;
 }) {
   const scroll = useRef<HTMLDivElement>(null);
   const { before, after, edits } = comparison;
@@ -118,7 +129,7 @@ function Content({ comparison, left, right, mode, wrap }: {
     <div className="kdg-comparison">
       {summary && <bdi className="kdg-comparison-summary" title={summary} dir="ltr">{summary}</bdi>}
       <div className="kdg-comparison-scroll" role="region" aria-label="File comparison" tabIndex={0} ref={scroll}>
-        <DiffView before={left} after={right} changes={edits} mode={mode} wrap={wrap} lang={lang} scrollRef={scroll} />
+        <DiffView before={left} after={right} changes={edits} mode={mode} wrap={wrap} lang={lang} scrollRef={scroll} stepRef={stepRef} />
       </div>
     </div>
   );
