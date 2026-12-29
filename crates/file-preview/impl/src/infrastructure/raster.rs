@@ -17,7 +17,7 @@ fn failure(error: ImageError) -> Failure {
 
 // Codecs can have additional internal allocations. Budget the known concurrent
 // surfaces separately from the input, encoded data and codec-specific limits.
-fn pixels(bytes: &[u8], max_pixels: u64) -> Result<DynamicImage, Failure> {
+fn pixels(bytes: &[u8], max_pixels: u64) -> Result<image::RgbaImage, Failure> {
     if bytes.len() as u64 > IMAGE_LIMIT {
         return Err(Failure::TooLarge);
     }
@@ -30,7 +30,13 @@ fn pixels(bytes: &[u8], max_pixels: u64) -> Result<DynamicImage, Failure> {
     limits.max_image_height = Some(SIDE);
     limits.max_alloc = Some(WORKING_BYTES);
     let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
-    reader.limits(limits.clone());
+    // PNG's iCCP chunk expands before icc_profile() copies it. Bound
+    // the decoder's metadata separately from the decoded pixel surface.
+    let mut initial = limits.clone();
+    if format == ImageFormat::Png {
+        initial.max_alloc = Some(IMAGE_LIMIT);
+    }
+    reader.limits(initial);
     let mut decoder = reader.into_decoder().map_err(failure)?;
     let (width, height) = decoder.dimensions();
     let area = u64::from(width) * u64::from(height);
@@ -64,9 +70,58 @@ fn pixels(bytes: &[u8], max_pixels: u64) -> Result<DynamicImage, Failure> {
     } else {
         decoder.orientation().map_err(failure)?
     };
+    let profile = if decoder.color_type().has_color() {
+        decoder
+            .icc_profile()
+            .ok()
+            .flatten()
+            .and_then(|bytes| rgb_profile(&bytes))
+    } else {
+        None
+    };
     let mut image = DynamicImage::from_decoder(decoder).map_err(failure)?;
     image.apply_orientation(orientation);
-    Ok(image)
+    let mut rgba = image.into_rgba8();
+    if let Some(profile) = profile {
+        to_srgb(&mut rgba, profile)?;
+    }
+    Ok(rgba)
+}
+
+// Only bounded RGB matrix/TRC profiles (including Display P3). Keep the
+// previous untagged interpretation for absent or unsupported metadata.
+fn rgb_profile(bytes: &[u8]) -> Option<moxcms::ColorProfile> {
+    let options = moxcms::ParsingOptions {
+        max_profile_size: 64 * 1024,
+        max_allowed_clut_size: 0,
+        max_allowed_trc_size: 4096,
+    };
+    let profile = moxcms::ColorProfile::new_from_slice_with_options(bytes, options).ok()?;
+    (profile.is_matrix_shaper()
+        && profile.lut_a_to_b_perceptual.is_none()
+        && profile.lut_a_to_b_colorimetric.is_none()
+        && profile.lut_a_to_b_saturation.is_none())
+        .then_some(profile)
+}
+
+fn to_srgb(rgba: &mut image::RgbaImage, profile: moxcms::ColorProfile) -> Result<(), Failure> {
+    use moxcms::{ColorProfile, Layout, TransformOptions};
+    let Ok(transform) = profile.create_transform_8bit(
+        Layout::Rgba,
+        &ColorProfile::new_srgb(),
+        Layout::Rgba,
+        TransformOptions::default(),
+    ) else {
+        return Ok(());
+    };
+    let mut scratch = vec![0; rgba.width() as usize * 4];
+    for row in rgba.as_mut().chunks_exact_mut(scratch.len()) {
+        transform
+            .transform(row, &mut scratch)
+            .map_err(|_| Failure::Invalid)?;
+        row.copy_from_slice(&scratch);
+    }
+    Ok(())
 }
 
 #[derive(Default)]
@@ -100,7 +155,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Raster, Failure> {
 }
 
 pub(super) fn decode_with_limit(bytes: &[u8], max_pixels: u64) -> Result<Raster, Failure> {
-    encode(pixels(bytes, max_pixels)?.into_rgba8())
+    encode(pixels(bytes, max_pixels)?)
 }
 
 // A whole-image encoder can buffer the complete compressed image before
@@ -233,7 +288,7 @@ mod tests {
             ]);
             encoder.set_exif_metadata(exif).unwrap();
             encoder.write_image(pixels.as_raw(), 2, 1, image::ExtendedColorType::Rgba8).unwrap();
-            let rotated = super::pixels(&bytes, PIXELS).unwrap().into_rgba8();
+            let rotated = super::pixels(&bytes, PIXELS).unwrap();
             assert_eq!(rotated.dimensions(), (1, 2));
             assert_eq!(rotated.as_raw(), pixels.as_raw());
         }
@@ -252,6 +307,32 @@ mod tests {
         let end = bytes.windows(4).position(|w| w == b"IDAT").unwrap() + 4;
         assert_eq!(decode_with_limit(&bytes[..end], 15).err(), Some(Failure::Invalid));
         assert_eq!(decode_with_limit(&bytes[..end], 14).err(), Some(Failure::TooLarge));
+    }
+
+    #[test]
+    fn display_p3_is_converted_to_srgb_before_stripping_metadata() {
+        use image::codecs::png::PngEncoder;
+        let mut bytes = vec![];
+        let mut encoder = PngEncoder::new(&mut bytes);
+        let profile = moxcms::ColorProfile::new_display_p3().encode().unwrap();
+        encoder.set_icc_profile(profile).unwrap();
+        let input = [192, 128, 64, 255, 64, 128, 192, 80];
+        encoder.write_image(&input, 2, 1, image::ExtendedColorType::Rgba8).unwrap();
+        let preview = decode(&bytes).unwrap();
+        assert_eq!((preview.width, preview.height), (2, 1));
+        let png = STANDARD
+            .decode(preview.src.strip_prefix("data:image/png;base64,").unwrap())
+            .unwrap();
+        let mut decoder = image::codecs::png::PngDecoder::new(Cursor::new(&png)).unwrap();
+        assert!(decoder.icc_profile().unwrap().is_none());
+        let actual = DynamicImage::from_decoder(decoder).unwrap().into_rgba8();
+        // Independent reference: undo the sRGB transfer, convert linear
+        // Display P3 through XYZ D65 to linear sRGB and reapply the transfer.
+        let expected = [203, 124, 47, 255, 32, 130, 197, 80];
+        for (i, (&value, reference)) in actual.as_raw().iter().zip(expected).enumerate() {
+            let tolerance = if i % 4 == 3 { 0 } else { 2 };
+            assert!(value.abs_diff(reference) <= tolerance, "{i}: {value} vs {reference}");
+        }
     }
 
     #[test]
