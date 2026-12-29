@@ -329,6 +329,10 @@ pub(super) fn inspect(
             token: uuid::Uuid::new_v4().to_string(),
             name: plan.name.clone(),
             heads: download.heads() as u32,
+            tip: match &plan.purpose {
+                GitContactPurpose::Pull { reference } => download.incoming().get(reference).cloned(),
+                _ => None,
+            },
             prune,
             changes: download
                 .changes()

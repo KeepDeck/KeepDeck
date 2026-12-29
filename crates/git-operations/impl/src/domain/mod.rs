@@ -1550,6 +1550,7 @@ mod tests {
                     scope: "1".into(),
                     version: "v".into(),
                     heads: 1,
+                    tip: None,
                     prune: false,
                     changes,
                 },

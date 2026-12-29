@@ -83,6 +83,9 @@ pub enum GitContactPurpose {
     Check,
     Fetch,
     Prune,
+    Pull {
+        reference: String,
+    },
     PublishBranch {
         branch: String,
         oid: String,
@@ -114,6 +117,7 @@ impl std::fmt::Debug for GitContactPurpose {
             Self::Check => "Check",
             Self::Fetch => "Fetch",
             Self::Prune => "Prune",
+            Self::Pull { .. } => "Pull",
             Self::PublishBranch { .. } => "PublishBranch",
             Self::PublishTag { .. } => "PublishTag",
             Self::DeleteTag { .. } => "DeleteTag",
@@ -129,6 +133,12 @@ impl GitContactPurpose {
             Self::Check => true,
             Self::ReconcilePush { .. } => direction == GitDirection::Push,
             Self::Fetch | Self::Prune => direction == GitDirection::Fetch,
+            Self::Pull { reference } => {
+                direction == GitDirection::Fetch
+                    && reference
+                        .strip_prefix("refs/heads/")
+                        .is_some_and(|s| !s.is_empty())
+            }
             Self::PublishBranch { .. }
             | Self::PublishTag { .. }
             | Self::DeleteTag { .. }
@@ -261,6 +271,11 @@ pub struct GitFetchPlan {
     pub token: String,
     pub name: String,
     pub heads: u32,
+    /// Exact advertised head requested by Pull, including unchanged refs.
+    /// Absence never licenses integration of a stale local tracking ref.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub tip: Option<String>,
     pub prune: bool,
     pub changes: Vec<GitTrackingChange>,
     #[serde(skip)]

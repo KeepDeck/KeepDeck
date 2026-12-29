@@ -519,6 +519,7 @@ export interface GitPushCheck {
 }
 
 export type GitContactPurpose = "check" | "fetch" | "prune"
+  | { pull: { reference: string } }
   | { publishBranch: { branch: string; oid: string; reference: string; force?: { token: string; expected: string } } }
   | { publishTag: { name: string; oid: string } }
   | { reconcilePush: { id: string } }
@@ -555,6 +556,8 @@ export interface GitFetchPlan {
   token: string;
   name: string;
   heads: number;
+  /** Requested refs/heads/* tip observed during Pull, absent if not advertised. */
+  tip?: string;
   prune: boolean;
   changes: GitTrackingChange[];
 }

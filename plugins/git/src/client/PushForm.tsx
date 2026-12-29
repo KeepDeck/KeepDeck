@@ -8,7 +8,7 @@ import type { PushTarget } from "./objectMenu";
 import { resolveTracking } from "./tracking";
 import type { Session } from "./session";
 
-export type PushPurpose = Exclude<GitContactPurpose, string | { reconcilePush: unknown }>;
+export type PushPurpose = Exclude<GitContactPurpose, string | { reconcilePush: unknown } | { pull: unknown }>;
 
 export function PushForm({ session, git, snapshot, target, busy, leaving, close }: {
   session: Session;
