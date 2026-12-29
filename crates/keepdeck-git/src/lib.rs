@@ -26,6 +26,7 @@ pub mod blob;
 pub mod branch;
 #[cfg(unix)]
 pub mod checkout;
+pub mod compare;
 pub mod diff;
 pub mod exclude;
 pub mod fork;
