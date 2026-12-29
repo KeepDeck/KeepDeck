@@ -205,7 +205,7 @@ const original: GitGraphRow = {
 };
 const origin = { ...original, oid: "e".repeat(40), parents: [], subject: "Original version", author: "Bob" };
 
-async function inspect(change: GitCommitChange, local: GitChange[] = []) {
+async function inspect(change: GitCommitChange, local: GitChange[] = [], rows = [original]) {
   const { git, changes } = fixture();
   const head = { kind: "detached" as const, oid: commit };
   git.discover = async () => ({ ok: true, value: { scope: "scope", head, extent: "checkout", linked: false } });
@@ -214,7 +214,7 @@ async function inspect(change: GitCommitChange, local: GitChange[] = []) {
     repository: { graphVersion: "refs", refs: [], upstream: null, ahead: null, behind: null, resolved: [], operation: { kind: "none" } },
   } });
   git.waitForChange = () => new Promise(() => {});
-  git.graph = async () => ({ ok: true, value: { scope: "scope", version: "refs", rows: [original], next: null } });
+  git.graph = async () => ({ ok: true, value: { scope: "scope", version: "refs", rows, next: null } });
   changes.mockImplementation(async (_scope, _version, range) => page(range, [change]));
   vi.mocked(git.file).mockImplementation(async (scope, version, _commit, path) => ({
     ok: true, value: { scope, version, file: { ...side(path), content: { kind: "text", text: "first\nsecond\n" } } },
@@ -232,8 +232,8 @@ async function inspect(change: GitCommitChange, local: GitChange[] = []) {
   return git;
 }
 
-async function commitAction(label: string) {
-  act(() => { present(host.querySelector(".kdg-commit"), "commit")
+async function commitAction(label: string, index = 0) {
+  act(() => { present(host.querySelectorAll(".kdg-commit")[index], "commit")
     .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
   const command = present([...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
     .find(node => node.textContent === label), label);
@@ -251,6 +251,18 @@ it("replaces the entire file list when comparing the same working tree twice", a
   expect(host.querySelectorAll(".kdg-detail .kdg-change")).toHaveLength(1);
   await click("Export patch…");
   expect(git.exportPatch).toHaveBeenCalledExactlyOnceWith("scope", "refs", "second", expect.any(MouseEvent));
+});
+
+it("leaves a comparison when showing details for the already selected target", async () => {
+  const git = await inspect(added(0), [], [original, origin]);
+  vi.mocked(git.range).mockResolvedValue(page({ commit, parent: origin.oid }, []));
+  await commitAction("Select for comparison", 1);
+  await commitAction("Compare " + origin.oid.slice(0, 10) + " → this commit");
+  expect(host.textContent).toContain("End comparison");
+  await commitAction("Show commit details");
+  expect(host.textContent).not.toContain("End comparison");
+  expect(host.querySelector(".kdg-meta code")?.textContent).toBe(commit);
+  expect(git.changes).toHaveBeenCalledTimes(2);
 });
 
 it("compares tracked WIP first and exports only the newly selected list after opting in", async () => {

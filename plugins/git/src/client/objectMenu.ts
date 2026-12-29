@@ -1,7 +1,6 @@
 import type { GitBranchAction, GitIntegrationKind, GitRewriteRequest, GitGraphRow, GitRangeChoice, GitRemote, GitWorktree, WorkspaceSnapshot } from "@keepdeck/plugin-api";
 import type { MenuAction } from "@keepdeck/ui-kit";
 import { canOpenWorktree, type NavigationItem } from "./navigationModel";
-import type { GraphModel } from "./graphModel";
 import { branchLabels, remoteLabels, remoteRefusals, worktreeLabels, worktreeRefusals } from "./activity";
 
 export type GitItem = NavigationItem | GitGraphRow;
@@ -22,7 +21,7 @@ export type RemoteSelection = RemoteTarget | { kind: "contact"; remote: GitRemot
 export type WorktreeTarget = { kind: "create"; commit: string; branch: string | null }
   | { kind: "open" | "move" | "lock" | "unlock" | "remove"; tree: GitWorktree };
 
-export function actionsFor(item: GitItem, workspace: WorkspaceSnapshot, graph: GraphModel,
+export function actionsFor(item: GitItem, workspace: WorkspaceSnapshot, inspect: (row: GitGraphRow) => void,
   activate: (item: NavigationItem) => void, copy: (value: string) => void,
   plan?: (target: PlanTarget) => void,
   branches?: { reset?(oid: string | null): void; push?(target: PushTarget): void; tag?(target: TagTarget): void; track?(target: TrackingTarget): void; current: string | null; open(target: BranchTarget): void; reflog(reference: string | null): void },
@@ -69,7 +68,7 @@ export function actionsFor(item: GitItem, workspace: WorkspaceSnapshot, graph: G
     { id: "rebase", label: "Rebase current branch onto this…", onSelect: () => plan({ kind: "rebase", oid, reference }) },
   ];
   if ("parents" in item) return [
-    { id: "inspect", label: "Show commit details", onSelect: () => graph.history.select(item) },
+    { id: "inspect", label: "Show commit details", onSelect: () => inspect(item) },
     ...compare(item.oid),
     ...branchActions(item.oid, null),
     ...createWorktree(item.oid, null),

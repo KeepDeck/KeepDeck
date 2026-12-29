@@ -206,13 +206,22 @@ function Panel({ session, graph, git, preview, clipboard }: {
     setDrawer(false);
     toggle.current?.focus({ preventScroll: true });
   }
+  function leaveComparison() {
+    preview.close();
+    setRevision(undefined);
+    setComparison(undefined);
+  }
+  function inspect(row: GitGraphRow) {
+    leaveComparison();
+    graph.history.select(row);
+  }
   function activate(item: NavigationItem) {
     integration.close();
     setForm(undefined);
     if (!interactive) return;
     if (!wide) dismissDrawer();
     if ("oid" in item) {
-      preview.close();
+      leaveComparison();
       if (item.commit) graph.openTip(item.commit);
     } else if (!("remote" in item) && !item.standalone) session.select(item.teamId);
   }
@@ -680,7 +689,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
       <GitActivity key={targetOf(facts, teamId)} index={state.index} recent={state.recent} loading={loading}
         cancel={session.cancelIndex} refresh={session.refresh} showCommit={showCommit} />
       {interactive && menu && <ContextMenu owner={menu.owner} at={menu.point} ariaLabel="Git actions"
-        actions={actionsFor(menu.item, workspace, graph, activate, copy,
+        actions={actionsFor(menu.item, workspace, inspect, activate, copy,
           repo?.operation.kind === "none" && head?.kind === "branch" && !actions.busy && !preview.hasDrafts()
             ? target => { enterBody(); integration.open(target); } : undefined,
           canPlan && !actions.busy ? { current, open: action => openForm({ type: "branch", action }),
