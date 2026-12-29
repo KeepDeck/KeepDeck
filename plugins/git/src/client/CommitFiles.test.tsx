@@ -323,10 +323,10 @@ it("returns from an off-graph blame commit to the same byte path, page and scrol
   expect(host.querySelector('[aria-label="Line authors"]')?.textContent).toContain("first");
 });
 
-it("opens the deleted file at the chosen parent and includes the deletion in its history", async () => {
+it("opens the deleted file and traces history and blame from the chosen merge parent", async () => {
   const git = await inspect({ ...added(0), kind: "deleted", after: null, before: side("gone") });
   vi.mocked(git.fileTrace).mockImplementation(async (scope, version) => ({
-    ok: true, value: { scope, version, rows: [original, origin], lines: [], nextOffset: null },
+    ok: true, value: { scope, version, rows: [origin], lines: [0], nextOffset: null },
   }));
   act(() => present(pickerNamed("Compare with", host), "parent picker").click());
   await act(async () => present(document.querySelectorAll<HTMLButtonElement>('[role="option"]')[1], "second parent").click());
@@ -335,13 +335,16 @@ it("opens the deleted file at the chosen parent and includes the deletion in its
   expect(document.activeElement?.getAttribute("aria-label")).toBe("Close revision browser");
   expect(git.file).toHaveBeenCalledWith("scope", "refs", parents[1], "gone");
   await click("History");
-  expect(git.fileTrace).toHaveBeenCalledWith("scope", "refs", commit, "gone", "history", 0);
-  const list = present(host.querySelector('[aria-label="File history"]'), "file history");
-  expect(list.textContent).toContain("Selected");
-  await act(async () => present(list.querySelectorAll("button")[1], "prior commit").click());
+  expect(git.fileTrace).toHaveBeenCalledWith("scope", "refs", parents[1], "gone", "history", 0);
+  expect(host.querySelector(".kdg-revision")?.textContent).toContain("Deleted at " + commit.slice(0, 9));
+  expect(host.querySelector('[aria-label="File history"]')?.textContent).toContain("Original version");
+  await click("Blame");
+  expect(git.fileTrace).toHaveBeenLastCalledWith("scope", "refs", parents[1], "gone", "blame", 0);
+  const list = present(host.querySelector('[aria-label="Line authors"]'), "blame");
+  await act(async () => present(list.querySelector("button"), "prior commit").click());
   expect(host.querySelector(".kdg-meta code")?.textContent).toBe(origin.oid);
   await click("Back to file");
-  expect(host.querySelector('[aria-label="File history"]')).toBe(list);
+  expect(host.querySelector('[aria-label="Line authors"]')).toBe(list);
   expect(document.activeElement?.closest(".kdg-revision")).toBeTruthy();
   expect(git.changes).toHaveBeenLastCalledWith("scope", "refs", { commit, parent: parents[1] });
   expect(pickerNamed("Compare with", host)?.textContent).toContain("Parent 2");

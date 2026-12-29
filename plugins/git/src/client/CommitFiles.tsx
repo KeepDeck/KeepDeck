@@ -48,7 +48,7 @@ function pathOf({ kind, before, after }: GitCommitChange) {
 // The index is the host's immutable file ID within this comparison.
 const keyOf = (change: GitCommitChange) => String(change.index);
 
-function FileList({ git, scope, version, row: { oid }, choice, parent, invalidate, open, browse, browser, navigation, retry }: Props & {
+function FileList({ git, scope, version, row: { oid, parents }, choice, parent, invalidate, open, browse, browser, navigation, retry }: Props & {
   parent: string | null;
   retry(): void;
 }) {
@@ -116,7 +116,7 @@ function FileList({ git, scope, version, row: { oid }, choice, parent, invalidat
   const previous = selected && files.rows.at(selected.index - 1);
   const change = selected && files.rows.at(selected.index);
   const file = change?.after ? { path: change.after.path }
-    : change?.before && parent ? { path: change.before.path, before: parent } : undefined;
+    : change?.before && parent ? { path: change.before.path, before: parent, mergeDeletion: parents.length > 1 } : undefined;
   const next = selected && files.rows.at(selected.index + 1);
   function advance() {
     if (next) show(next);

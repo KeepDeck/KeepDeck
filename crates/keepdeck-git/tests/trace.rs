@@ -63,6 +63,31 @@ fn the_selected_revision_survives_rename_deletion_and_worktree_edits() {
 }
 
 #[test]
+fn a_merge_deletion_can_trace_the_second_parents_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let run = |args: &[&str]| git(root, args, b"");
+    run(&["init", "-qb", "main"]);
+    run(&["commit", "--allow-empty", "-qm", "root"]);
+    run(&["switch", "-qc", "other"]);
+    fs::write(root.join("gone"), "second parent\n").unwrap();
+    run(&["add", "gone"]);
+    run(&["commit", "-qm", "add-gone"]);
+    let added = run(&["rev-parse", "HEAD"]);
+    run(&["switch", "main"]);
+    run(&["merge", "--no-ff", "-s", "ours", "-m", "merge", "other"]);
+    let parent = run(&["rev-parse", "HEAD^2"]);
+    assert_eq!(run(&["diff", "--name-status", &parent, "HEAD"]), "D\tgone");
+    let repo = layout::discover(root).unwrap();
+    let stop = AtomicBool::new(false);
+    let history = trace::history(&repo, &parent, b"gone", 0, &stop).unwrap();
+    assert_eq!(history.rows.len(), 1);
+    assert_eq!(history.rows[0].commit.sha, added);
+    let blame = trace::blame(&repo, &parent, b"gone", 0, &stop).unwrap();
+    assert_eq!(blame.rows[0].commit.sha, added);
+}
+
+#[test]
 fn raw_path_and_line_numbers_are_literal_across_pages() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

@@ -18,6 +18,7 @@ export interface RevisionFile {
   path: GitName;
   /** Only a deletion reads content and line attribution at the selected parent. */
   before?: string;
+  mergeDeletion?: boolean;
 }
 
 interface Props {
@@ -62,7 +63,9 @@ function TracePage(props: Props & {
   previous?(): void; next(offset: number): void;
 }) {
   const { git, scope, version, commit, file, mode, offset, visit, previous, next, line } = props;
-  const target = mode === "blame" && file.before ? file.before : commit;
+  // --follow from a merge can omit the deletion or follow a different
+  // parent. Keep the deletion in the header and trace the chosen side.
+  const target = file.before && (mode === "blame" || file.mergeDeletion) ? file.before : commit;
   const read = useCallback(() => git.fileTrace(scope, version, target, file.path, mode, offset),
     [git, scope, version, target, file.path, mode, offset]);
   const { value, status } = useRead(props, read);
@@ -126,7 +129,8 @@ function FileView(props: Props & { file: RevisionFile }) {
           { value: "file", label: "File" }, { value: "history", label: "History", disabled: pending },
           { value: "blame", label: "Blame", disabled: !text },
         ]} />
-        {file.before && <span>{mode === "history" ? "Deleted at " + commit.slice(0, 9)
+        {file.before && <span>{mode === "history"
+          ? "Deleted at " + commit.slice(0, 9) + (file.mergeDeletion ? " · History from " + target.slice(0, 9) : "")
           : "Before deletion · " + target.slice(0, 9)}</span>}
       </div>
       {mode === "file" ? status ?? (text ? (
