@@ -80,7 +80,10 @@ function WindowedDiff({ lines, sources, mode, scrollRef, stepRef, changes, wrap,
   const ranges = useMemo(() => stepRef && mode !== "file" ? editRanges(lines, changes) : [], [lines, changes, stepRef, mode]);
   const [chosen, setChosen] = useState(-1);
   const active = ranges[chosen];
-  const adjusting = useRef<{ lines: DiffRow[]; index: number; top: number; width: number; height: number } | null>(null);
+  const adjusting = useRef<{
+    lines: DiffRow[]; index: number; top: number; width: number; height: number;
+    selection: SourceSelection | null; finding: boolean;
+  } | null>(null);
   // Check for a reader's scroll before useCodeLayout compensates for newly
   // measured rows above the viewport. That compensation can also move it.
   useLayoutEffect(() => {
@@ -118,8 +121,11 @@ function WindowedDiff({ lines, sources, mode, scrollRef, stepRef, changes, wrap,
   function showEdit(panel: HTMLElement, index: number) {
     adjusting.current = null;
     revealCodeLine(rows, panel, index);
-    if (wrap && !findBar && !rows.items.some(item => item.index === index)) {
-      adjusting.current = { lines, index, top: panel.scrollTop, width: panel.clientWidth, height: panel.clientHeight };
+    if (wrap && !rows.items.some(item => item.index === index)) {
+      adjusting.current = {
+        lines, index, top: panel.scrollTop, width: panel.clientWidth, height: panel.clientHeight,
+        selection, finding: !!findBar,
+      };
     }
   }
   useImperativeHandle(stepRef, () => (direction: 1 | -1) => {
@@ -152,7 +158,10 @@ function WindowedDiff({ lines, sources, mode, scrollRef, stepRef, changes, wrap,
     const last = previous.current;
     const pending = waiting.current;
     waiting.current = null;
-    if (pending || selection || findBar) adjusting.current = null;
+    // A selection that predates the step stays intact. A new selection
+    // or search takes over the viewport before the destination is measured.
+    const target = adjusting.current;
+    if (pending || (target && (target.selection !== selection || target.finding !== !!findBar))) adjusting.current = null;
     if (pending) reveal(pending.side, pending.line);
     else if (last?.mode !== mode) {
       if (selection) reveal(selection.side, rowFor(selection.source, selection.focus));

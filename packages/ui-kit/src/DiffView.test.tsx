@@ -2,7 +2,7 @@
 import { act, createRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { DiffView, type DiffMode, type LineChange } from "./DiffView";
+import { DiffView, type DiffMode, type LineChange, type StepChange } from "./DiffView";
 import { installResizeObserver, pinListViewport } from "./virtualGeometry.test-support";
 
 describe("DiffView", () => {
@@ -114,6 +114,32 @@ describe("DiffView", () => {
       panel.dispatchEvent(new Event("scroll"));
     });
     expect(panel.scrollTop).toBe(1380);
+  });
+
+  it("reaches a distant deletion in one step with a selection already in place", async () => {
+    const rect = Element.prototype.getBoundingClientRect;
+    Element.prototype.getBoundingClientRect = function () {
+      return this.matches('.kd-code--wrap [data-index="91"]') ? new DOMRect(0, 0, 800, 650) : rect.call(this);
+    };
+    const gap = "same\n".repeat(90) + "wide ".repeat(300) + "\n";
+    const tail = "same\n".repeat(80);
+    const step = createRef<StepChange>();
+    await act(async () => {
+      root.render(<DiffView before={"first\n" + gap + "deleted\n" + tail} after={gap + tail}
+        changes={[{ before: 0, after: 0, removed: 1, added: 0 }, { before: 92, after: 91, removed: 1, added: 0 }]}
+        lang={null} mode="inline" wrap scrollRef={{ current: panel }} stepRef={step} />);
+    });
+    key("a");
+    act(() => { step.current?.(1); });
+    act(() => { panel.dispatchEvent(new Event("scroll")); });
+    act(() => { panel.dispatchEvent(new Event("scroll")); });
+    const row = panel.querySelector<HTMLElement>("[data-current-change]");
+    if (!row) throw new Error("Missing deletion");
+    expect(row.textContent).toContain("deleted");
+    const top = Number.parseFloat(row.style.top);
+    expect(top).toBeGreaterThanOrEqual(panel.scrollTop);
+    expect(top + row.offsetHeight).toBeLessThanOrEqual(panel.scrollTop + panel.clientHeight);
+    expect(copy()).toBe(gap + tail);
   });
 
   it("keeps the visible edit when leaving collapsed hunks, even with another edit just above the viewport", async () => {
