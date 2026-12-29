@@ -123,6 +123,7 @@ pub(crate) enum Observed {
     Resolution(wire::GitResolutionOutcome),
     OperationResult(wire::GitConflictOutcome),
     Approved(Approval),
+    CommitApproved(Arc<wire::GitCommitPlan>),
     Selected(GitScope),
     Plan(wire::GitIndexPlan),
     Outcome(wire::GitIndexOutcome),
@@ -146,6 +147,12 @@ pub(crate) enum Observed {
 pub(crate) enum Read {
     Open(String),
     Snapshot { include_shared: bool, preload: bool },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum CommitIntent {
+    Direct(wire::GitLocalCommitRequest),
+    Approved(wire::GitStartRequest),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -208,6 +215,13 @@ pub(crate) enum Event {
         roots: Roots,
         request: wire::GitLocalCommitRequest,
     },
+    PublishCommit {
+        ask: u64,
+        owner: String,
+        key: String,
+        roots: Roots,
+        request: wire::GitStartRequest,
+    },
     Committed {
         ask: u64,
         key: String,
@@ -242,6 +256,11 @@ pub(crate) enum Event {
     ExpireIndex(String),
     Bound(String),
     Revoke(Option<String>),
+    CancelCommit {
+        owner: String,
+        key: String,
+        token: String,
+    },
     Roots(Roots),
     Discover {
         selection: u64,
@@ -372,7 +391,7 @@ pub(crate) enum Effect {
         key: String,
         target: GitTarget,
         generation: u64,
-        request: wire::GitLocalCommitRequest,
+        request: CommitIntent,
     },
     PrepareIndex {
         ask: u64,
@@ -427,6 +446,7 @@ pub(crate) enum Effect {
         read: Read,
     },
     Release(String),
+    CancelCommit(String),
     Listen(String),
     Check {
         key: String,
@@ -591,6 +611,17 @@ impl State {
                     selected.commit(ask, request, effects);
                 }
             }
+            Event::PublishCommit {
+                ask,
+                owner,
+                key,
+                roots,
+                request,
+            } => {
+                if let Some(selected) = self.reader(roots, &owner, &key, ask, true, effects) {
+                    selected.publish_commit(ask, request, effects);
+                }
+            }
             Event::Committed { ask, key, result } => {
                 // As with index publication, the reply survives a change of view.
                 if let Some(selected) = self.selected.as_mut().filter(|s| s.key == key) {
@@ -648,6 +679,13 @@ impl State {
                 self.clear(GitFailure::Revoked, effects);
                 self.owner = Some(owner);
                 self.last_selection = 0;
+            }
+            Event::CancelCommit { owner, key, token } => {
+                if self.owner.as_ref() == Some(&owner)
+                    && self.selected.as_ref().is_some_and(|s| s.key == key)
+                {
+                    effects.push(Effect::CancelCommit(token));
+                }
             }
             Event::Revoke(owner) => {
                 if owner.is_none() || self.owner == owner {

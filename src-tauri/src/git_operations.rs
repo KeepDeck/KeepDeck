@@ -5,6 +5,7 @@ use crate::window_frame::MAIN;
 use keepdeck_fsm_runtime::At;
 use keepdeck_git_operations::domain::wire::{
     GitBranchPlan, GitBranchRequest, GitRemote, GitRemotePlan, GitRemoteRequest,
+    GitCommitPlan, GitCommitPlanRequest,
     GitCommitPage, GitCommitRange, GitCommitRequest, GitCommitRequirements, GitCommitResult,
     GitConflictActionRequest, GitConflictOutcome, GitIntegrationPlan, GitPlanRequest, GitStartRequest,
     GitComparison, GitConflictFile, GitConflictRequest, GitFailure, GitFile, GitFileRequest,
@@ -163,6 +164,43 @@ pub async fn git_operations_commit_requirements<R: Runtime>(
 ) -> Result<GitCommitRequirements, GitFailure> {
     main_page(&webview)?;
     git.commit_requirements(owner, scope).await
+}
+
+#[tauri::command]
+pub async fn git_operations_plan_commit<R: Runtime>(
+    webview: Webview<R>,
+    git: tauri::State<'_, GitOperations>,
+    owner: String,
+    scope: String,
+    request: GitCommitPlanRequest,
+) -> Result<std::sync::Arc<GitCommitPlan>, GitFailure> {
+    main_page(&webview)?;
+    git.plan_commit(owner, scope, request).await
+}
+
+#[tauri::command]
+pub async fn git_operations_publish_commit<R: Runtime>(
+    webview: Webview<R>,
+    git: tauri::State<'_, GitOperations>,
+    owner: String,
+    scope: String,
+    request: GitStartRequest,
+) -> Result<GitCommitResult, GitFailure> {
+    main_page(&webview)?;
+    git.publish_commit(owner, scope, request).await
+}
+
+#[tauri::command]
+pub fn git_operations_cancel_commit<R: Runtime>(
+    webview: Webview<R>,
+    git: tauri::State<'_, GitOperations>,
+    owner: String,
+    scope: String,
+    token: String,
+) -> Result<(), GitFailure> {
+    main_page(&webview)?;
+    git.cancel_commit(owner, scope, token);
+    Ok(())
 }
 
 #[tauri::command]

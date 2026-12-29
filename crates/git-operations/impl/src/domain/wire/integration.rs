@@ -18,6 +18,55 @@ pub enum GitRelation {
     Diverged,
 }
 
+#[derive(Clone, Eq, PartialEq, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export, export_to = "gitOperations/")]
+pub struct GitCommitPlanRequest {
+    pub version: String,
+    pub message: String,
+    pub amend: bool,
+    pub public_key: Option<String>,
+    #[ts(type = "number")]
+    pub attempt: u64,
+}
+
+impl std::fmt::Debug for GitCommitPlanRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GitCommitPlanRequest")
+            .field("attempt", &self.attempt)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "gitOperations/")]
+pub struct GitAmend {
+    pub replaced: String,
+    pub parents: Vec<String>,
+    pub published: bool,
+}
+
+#[derive(Clone, Eq, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "gitOperations/")]
+pub struct GitCommitPlan {
+    pub scope: String,
+    pub token: String,
+    pub version: String,
+    pub tree: String,
+    pub amend: Option<GitAmend>,
+    pub fingerprint: Option<String>,
+}
+
+impl std::fmt::Debug for GitCommitPlan {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GitCommitPlan")
+            .field("amend", &self.amend)
+            .finish_non_exhaustive()
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[ts(export, export_to = "gitOperations/")]

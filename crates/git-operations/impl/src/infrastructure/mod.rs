@@ -21,12 +21,12 @@ pub use worktree::failure as worktree_failure;
 use crate::domain::wire::{
     GitCommitPage, GitCommitRange, GitCommitRequest, GitCommitRequirements, GitComparison,
     GitExtent, GitFailure, GitFile, GitFileRequest, GitGraphPage, GitGraphRequest, GitHead,
-    GitLocalRequest, GitName, GitNotice, GitScope, GitSearch, GitSnapshot, GitTarget, GitTracePage,
-    GitRangeChoice, GitRangeExport, GitTraceRequest, GitTreeDirectory, GitTreePage,
+    GitLocalRequest, GitName, GitNotice, GitRangeChoice, GitRangeExport, GitScope, GitSearch,
+    GitSnapshot, GitTarget, GitTracePage, GitTraceRequest, GitTreeDirectory, GitTreePage,
 };
 use crate::domain::{
-    update, work, Catalog, ChangeSource, Effect, Event, Listing, Observed, Read, Reply, Revision, Roots, State,
-    Stream,
+    update, work, Catalog, ChangeSource, Effect, Event, Listing, Observed, Read, Reply, Revision,
+    Roots, State, Stream,
 };
 use keepdeck_fsm_runtime::request::{PendingReplies, Requester, Response};
 use keepdeck_fsm_runtime::{supervised, Effects, Events, Runtime};
@@ -82,6 +82,7 @@ type Watch = Arc<dyn Fn(&Checkout, Signal) -> Option<Subscription> + Send + Sync
 #[derive(Default)]
 struct Pin {
     checkout: OnceLock<Checkout>,
+    commit: Mutex<Option<commit::Prepared>>,
     prepared: Mutex<Option<Arc<graph::Tips>>>,
     local: Mutex<Option<Arc<comparison::Local>>>,
     subscription: Mutex<Option<Subscription>>,
@@ -148,6 +149,7 @@ impl GitOperations {
             comparison: None,
             conflict: None,
             plan: None,
+            publishing: None,
             requirements: None,
             catalogs: BTreeMap::new(),
             table: Default::default(),
@@ -311,7 +313,12 @@ impl GitOperations {
         range: GitCommitRange,
     ) -> Result<GitCommitPage, GitFailure> {
         match self
-            .page(owner, key, request, Listing::Changes(ChangeSource::Parent(range)))
+            .page(
+                owner,
+                key,
+                request,
+                Listing::Changes(ChangeSource::Parent(range)),
+            )
             .await?
         {
             Observed::Changes(page) => Ok(page),
@@ -326,7 +333,15 @@ impl GitOperations {
         request: GitGraphRequest,
         choice: GitRangeChoice,
     ) -> Result<GitCommitPage, GitFailure> {
-        match self.page(owner, key, request, Listing::Changes(ChangeSource::Range(choice))).await? {
+        match self
+            .page(
+                owner,
+                key,
+                request,
+                Listing::Changes(ChangeSource::Range(choice)),
+            )
+            .await?
+        {
             Observed::Changes(page) => Ok(page),
             _ => Err(GitFailure::Unavailable),
         }
@@ -498,6 +513,7 @@ struct Handler {
     comparison: Option<comparison::Pending>,
     conflict: Option<comparison::Pending>,
     plan: Option<comparison::Pending>,
+    publishing: Option<(String, comparison::Pending)>,
     requirements: Option<comparison::Pending>,
     catalogs: BTreeMap<Catalog, comparison::Pending>,
     table: Arc<revision::Table>,
@@ -558,6 +574,10 @@ impl Effects<Effect, Event> for Handler {
             }
             Effect::StopConflict => self.conflict = None,
             Effect::ReadPlan { ask, key, request } => {
+                self.plan = None;
+                if let Some(pin) = self.checkout_pin(&key) {
+                    pin.commit.lock().unwrap().take();
+                }
                 self.plan =
                     Some(
                         self.read_selected(events, ask, key, move |pin, scope, cancelled| {
@@ -758,8 +778,12 @@ impl Effects<Effect, Event> for Handler {
                     pin.gate.queued.store(false, Ordering::Release);
                 }
             }
+            Effect::CancelCommit(token) => {
+                self.publishing.take_if(|(active, _)| *active == token);
+            }
             Effect::Release(key) => {
                 if self.pin.as_ref().is_some_and(|(active, _)| *active == key) {
+                    self.publishing = None;
                     self.preload = None;
                     self.walk = None;
                     self.tree = None;

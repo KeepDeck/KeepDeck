@@ -157,6 +157,93 @@ async fn commit_requirements_can_retry_without_reopening_but_cannot_follow_a_rep
 }
 
 #[tokio::test]
+async fn amend_confirmation_is_bound_to_the_index_and_cannot_authorize_other_operations() {
+    use keepdeck_git_operations::domain::wire::{GitCommitPlanRequest, GitStartRequest};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    git(dir, &["init", "-q", "-b", "main"]);
+    git(dir, &["config", "user.name", "Local"]);
+    git(dir, &["config", "user.email", "local@example.invalid"]);
+    git(dir, &["commit", "-q", "--allow-empty", "-m", "root"]);
+    git(dir, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    let state = roots(dir);
+    let home = tempfile::tempdir().unwrap();
+    let service = GitOperations::start(
+        |_, _, _| unreachable!(),
+        home.path().join("git-index.json"),
+        |_, _, _, publish| publish(),
+        move || state.clone(),
+        |_, _| None,
+    );
+    let owner = service.bind().unwrap();
+    let key = service
+        .discover(owner.clone(), target(), 1)
+        .await
+        .unwrap()
+        .scope;
+    let snapshot = || service.snapshot(owner.clone(), key.clone());
+    let preview = |version, attempt| {
+        service.plan_commit(
+            owner.clone(),
+            key.clone(),
+            GitCommitPlanRequest {
+                version,
+                attempt,
+                amend: true,
+                public_key: None,
+                message: "Amended root".into(),
+            },
+        )
+    };
+    let request = |token: &str| GitStartRequest {
+        id: uuid::Uuid::new_v4().to_string(),
+        token: token.to_owned(),
+    };
+    let publish = |token: &str| service.publish_commit(owner.clone(), key.clone(), request(token));
+    let before = snapshot().await.unwrap();
+    let GitHead::Branch { oid, .. } = before.head else {
+        panic!()
+    };
+    let first = preview(before.version, 1).await.unwrap();
+    let info = first.amend.as_ref().unwrap();
+    assert_eq!(info.replaced, oid);
+    assert!(info.parents.is_empty() && info.published);
+    assert_eq!(
+        service
+            .start_plan(owner.clone(), key.clone(), request(&first.token))
+            .await,
+        Err(GitFailure::Stale)
+    );
+    let GitCommitResult::Committed { oid: new } = publish(&first.token).await.unwrap() else {
+        panic!()
+    };
+    assert_ne!(new, oid);
+    assert_eq!(publish(&first.token).await, Err(GitFailure::Stale));
+    let next = snapshot().await.unwrap();
+    let obsolete = preview(next.version, 2).await.unwrap();
+    std::fs::write(dir.join("file"), "staged").unwrap();
+    git(dir, &["add", "file"]);
+    assert_eq!(publish(&obsolete.token).await, Err(GitFailure::Stale));
+    let staged = snapshot().await.unwrap();
+    let last = preview(staged.version, 3).await.unwrap();
+    assert_eq!(last.amend.as_ref().unwrap().replaced, new);
+    assert_ne!(last.tree, first.tree);
+    assert!(matches!(
+        publish(&last.token).await.unwrap(),
+        GitCommitResult::Committed { .. }
+    ));
+    let show = command(dir)
+        .args(["show", "-s", "--format=%T %s%P", "HEAD"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        show.stdout,
+        format!("{} Amended root\n", last.tree).as_bytes()
+    );
+}
+
+#[tokio::test]
 async fn local_commit_rechecks_the_branch_and_index_and_keeps_unstaged_edits() {
     use keepdeck_git_operations::infrastructure::Write;
     let tmp = tempfile::tempdir().unwrap();
@@ -219,7 +306,7 @@ async fn local_commit_rechecks_the_branch_and_index_and_keeps_unstaged_edits() {
     git(dir, &["config", "commit.gpgSign", "true"]);
     assert_eq!(
         commit(staged.version.clone(), 3).await,
-        Err(GitFailure::CommitUnsupported)
+        Err(GitFailure::CommitSigning)
     );
     git(dir, &["config", "commit.gpgSign", "false"]);
     let GitCommitResult::Committed { oid } = commit(staged.version, 4).await.unwrap() else {

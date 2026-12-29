@@ -178,7 +178,7 @@ impl Selection {
                 key: self.key.clone(),
                 target: self.target.clone(),
                 generation: self.generation,
-                request,
+                request: super::CommitIntent::Direct(request),
             });
         }
     }

@@ -143,6 +143,8 @@ pub enum GitFailure {
     CommitMessage,
     CommitIdentity,
     CommitUnsupported,
+    CommitCancelled,
+    CommitSigning,
     ResolutionUnsupported,
     ResolutionTooLarge,
     OperationDirty,
