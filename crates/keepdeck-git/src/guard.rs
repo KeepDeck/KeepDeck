@@ -1,0 +1,123 @@
+//! Git commands for reading status and editing a private index.
+use crate::{cmd, GitError};
+use std::collections::HashSet;
+use std::ffi::OsStr;
+#[cfg(unix)]
+use std::os::unix::ffi::OsStrExt;
+use std::path::Path;
+use std::process::{Command, Stdio};
+
+// Git must not run a post-index-change or reference-transaction hook for
+// scratch files or a verify-only transaction. Keep object lookups local.
+pub(crate) fn command(dir: &Path, args: &[&str]) -> (Command, Vec<String>) {
+    let (mut git, shown) = cmd::git_command(
+        dir,
+        [
+            "--no-optional-locks",
+            "--no-replace-objects",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "core.splitIndex=false",
+        ]
+        .into_iter()
+        .chain(args.iter().copied()),
+    );
+    git.env("GIT_ALLOW_PROTOCOL", "")
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .env_remove("GIT_ICASE_PATHSPECS")
+        .env_remove("GIT_LITERAL_PATHSPECS")
+        .env_remove("GIT_GLOB_PATHSPECS")
+        .env_remove("GIT_NOGLOB_PATHSPECS");
+    (git, shown)
+}
+
+// Writing an index can rehash a racily clean file outside the selected
+// paths. Status also hashes working files. Fail if Git needs a clean driver
+// rather than silently comparing unfiltered bytes. Only request key names.
+pub(crate) fn guarded_command(
+    dir: &Path,
+    args: &[&str],
+) -> Result<(Command, Vec<String>), GitError> {
+    let (mut git, shown) = command(dir, args);
+    // Prove that this Git honors our environment overrides in the same
+    // process that lists driver names. A config file cannot supply command
+    // scope. A missing probe or truncated listing must never mean no filters.
+    let (mut probe, probe_args) = command(
+        dir,
+        &[
+            "config",
+            "--includes",
+            "-z",
+            "--show-scope",
+            "--name-only",
+            "--get-regexp",
+            r"^filter\.",
+        ],
+    );
+    const PROBE: &str = "filter.keepdeck.guard";
+    probe
+        .env("GIT_CONFIG_COUNT", "1")
+        .env("GIT_CONFIG_KEY_0", PROBE)
+        .env("GIT_CONFIG_VALUE_0", "1");
+    let keys = run(probe, probe_args, 16 * 1024)?;
+    let invalid = || GitError::InvalidInput("filter configuration".into());
+    if keys.truncated {
+        return Err(invalid());
+    }
+    let mut fields = keys
+        .bytes
+        .strip_suffix(&[0])
+        .ok_or_else(invalid)?
+        .split(|b| *b == 0);
+    let mut supported = false;
+    let mut drivers = HashSet::new();
+    while let Some(scope) = fields.next() {
+        let key = fields.next().ok_or_else(invalid)?;
+        if scope == b"command" && key == PROBE.as_bytes() {
+            supported = true;
+        } else if let Some(driver) = key
+            .strip_suffix(b".clean")
+            .or_else(|| key.strip_suffix(b".process"))
+        {
+            drivers.insert(driver);
+        }
+    }
+    // Bound the environment passed to exec. Using separate keys and values
+    // preserves driver names byte-for-byte, including dots and '='.
+    if !supported || drivers.len() > 128 {
+        return Err(invalid());
+    }
+    let mut n = 0;
+    for driver in drivers {
+        for (suffix, value) in [(".clean", ""), (".process", ""), (".required", "true")] {
+            let key = [driver, suffix.as_bytes()].concat();
+            #[cfg(unix)]
+            let key = OsStr::from_bytes(&key);
+            #[cfg(not(unix))]
+            let key = OsStr::new(std::str::from_utf8(&key).map_err(|_| invalid())?);
+            git.env(format!("GIT_CONFIG_KEY_{n}"), key)
+                .env(format!("GIT_CONFIG_VALUE_{n}"), value);
+            n += 1;
+        }
+    }
+    git.env("GIT_CONFIG_COUNT", n.to_string());
+    Ok((git, shown))
+}
+
+pub(crate) fn run(
+    git: Command,
+    shown: Vec<String>,
+    cap: usize,
+) -> Result<cmd::CappedBytes, GitError> {
+    cmd::run_interruptible(
+        git,
+        Stdio::null(),
+        shown,
+        Some(cap),
+        Some(cmd::GIT_TIMEOUT),
+        None,
+    )
+}

@@ -62,9 +62,9 @@ fn updates_mm_on_another_edit_a_new_index_blob_and_replacement() {
     fs::write(&file, "first\n").unwrap();
     let before = keepdeck_git::spawns();
     let first = read(&checkout, true).unwrap();
-    // Two identity checks bracket both passes. Each reads status, HEAD,
-    // refs and the marker format, without a separate prefix or index scan.
-    assert_eq!(keepdeck_git::spawns() - before, 10);
+    // Two identity checks, two passes over filter keys, status, HEAD,
+    // refs and marker format, and just one scan of modes for this index.
+    assert_eq!(keepdeck_git::spawns() - before, 13);
     assert_eq!(read(&checkout, true).unwrap(), first);
     let entry = &first.status.entries[0];
     assert_eq!((entry.staged, entry.unstaged), ('M', 'M'));
@@ -342,4 +342,68 @@ fn absent_non_utf8_index_paths_stay_distinct_under_the_selected_folder() {
         .iter()
         .all(|e| matches!(&e.kind, StatusKind::Ordinary(pair) if pair.worktree_mode == 0)));
     assert_eq!(read(&checkout, true).unwrap(), result);
+}
+
+#[test]
+fn report_unchecked_submodules_in_scope_without_running_their_filters() {
+    use keepdeck_git::index::{prepare, Action};
+    use keepdeck_git::snapshot::read_for_index;
+    use keepdeck_git::status::status;
+
+    let dir = committed();
+    let root = dir.path();
+    let lib = root.join("lib");
+    fs::create_dir(&lib).unwrap();
+    git(&lib, &["init", "-q", "-b", "main"]);
+    fs::write(lib.join("nested"), "original").unwrap();
+    git(&lib, &["add", "nested"]);
+    git(&lib, &["commit", "-qm", "base"]);
+    let oid = git(&lib, &["rev-parse", "HEAD"]);
+    // No .gitmodules. The gitlink in the index is authoritative.
+    git(
+        root,
+        &[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            &format!("160000,{oid},lib"),
+        ],
+    );
+    git(root, &["commit", "-qm", "link"]);
+    git(&lib, &["commit", "--allow-empty", "-qm", "advance"]);
+    let next = git(&lib, &["rev-parse", "HEAD"]);
+    git(&lib, &["update-ref", "HEAD", &oid]);
+    fs::write(lib.join(".gitattributes"), "nested filter=inner\n").unwrap();
+    git(
+        &lib,
+        &["config", "filter.inner.clean", "echo ran > .git/ran; cat"],
+    );
+    fs::write(lib.join("nested"), "changed").unwrap();
+    fs::write(lib.join("untracked"), "new").unwrap();
+
+    let checkout = Checkout::open(root).unwrap();
+    let app = Checkout::open(&root.join("app")).unwrap();
+    let initial = read(&checkout, true).unwrap();
+    assert!(initial.status.entries.is_empty() && initial.status.submodules_unchecked);
+    assert_eq!(initial.status, status(root).unwrap());
+    assert!(!read(&app, false).unwrap().status.submodules_unchecked);
+    assert!(!status(app.selected()).unwrap().submodules_unchecked);
+    assert!(read_for_index(&app).is_err());
+
+    fs::write(root.join("app/file"), "edited").unwrap();
+    for action in [Action::Stage, Action::Unstage] {
+        let displayed = read(&checkout, true).unwrap();
+        let plan = prepare(&checkout, action, &[b"app/file".to_vec()]).unwrap();
+        assert_eq!(read_for_index(&checkout).unwrap(), displayed);
+        plan.apply(&checkout).unwrap();
+    }
+    git(&lib, &["update-ref", "HEAD", &next]);
+    git(root, &["config", "diff.ignoreSubmodules", "all"]);
+    let moved = read(&checkout, true).unwrap();
+    assert!(moved.status.submodules_unchecked);
+    assert!(
+        matches!(&moved.status.entries[1].kind, StatusKind::Ordinary(pair)
+        if pair.sub == *b"SC.." && pair.index.mode == 0o160000)
+    );
+    assert!(!lib.join(".git/ran").exists());
 }

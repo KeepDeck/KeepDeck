@@ -262,6 +262,9 @@ fn preview_never_runs_the_filter_of_an_unselected_racy_entry() {
         .set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(60))
         .unwrap();
     let old = index(root);
+    assert!(keepdeck_git::status::status(root).is_err());
+    assert!(snapshot::read(&checkout, true).is_err());
+    assert!(!marker.exists());
     for action in [Stage, Unstage] {
         let result = prepare(&checkout, action, &name);
         assert!(!marker.exists(), "{action:?} ran the clean driver");
@@ -277,7 +280,10 @@ fn preview_never_runs_the_filter_of_an_unselected_racy_entry() {
         ],
         b"",
     );
+    git(root, &["config", "filter.Case.trace.required", "true"], b"");
     assert!(snapshot::read_for_index(&checkout).is_err());
+    assert!(snapshot::read(&checkout, false).is_err());
+    assert!(keepdeck_git::status::status(root).is_err());
     assert!(!marker.exists());
     assert_eq!(index(root), old);
 

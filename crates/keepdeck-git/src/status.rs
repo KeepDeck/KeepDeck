@@ -1,7 +1,8 @@
 use std::path::Path;
 use std::str;
 
-use crate::cmd::{probe_paths, run_git_capped_bytes, CappedBytes};
+use crate::cmd::{probe_paths, CappedBytes};
+use crate::guard;
 use crate::head::is_commit_sha;
 use crate::GitError;
 
@@ -67,6 +68,9 @@ pub struct RepoStatus {
     pub upstream: Option<Box<[u8]>>,
     pub ahead: Option<u32>,
     pub behind: Option<u32>,
+    /// The selection contains a gitlink or we could not rule one out.
+    /// Its commit is visible, but status never checks nested working files.
+    pub submodules_unchecked: bool,
     pub entries: Vec<StatusEntry>,
 }
 
@@ -77,56 +81,77 @@ fn invalid() -> GitError {
 /// Read without refreshing the index or taking index.lock. A truncated
 /// listing must never make the missing paths appear clean.
 pub fn status(path: &Path) -> Result<RepoStatus, GitError> {
-    read(path, false)
+    read(path, false, None)
 }
 
-pub(crate) fn read(path: &Path, known_root: bool) -> Result<RepoStatus, GitError> {
-    let args = ["--no-optional-locks", "status"]
-        .into_iter()
-        .chain(STATUS.iter().copied());
-    parse_output(
-        path,
-        known_root,
-        run_git_capped_bytes(path, args, MAX_BYTES)?,
-    )
+/// Only a complete listing of ordinary modes establishes that the selection
+/// has no gitlinks. Older Git may lack --format. Never retry with recursion.
+fn submodules_unchecked(path: &Path) -> bool {
+    let list = |format| {
+        let (git, args) = guard::command(path, &["ls-files", format, "-z", "--", "."]);
+        guard::run(git, args, MAX_BYTES)
+    };
+    match list("--format=%(objectmode)") {
+        Ok(output) => unchecked_modes(&output),
+        // Git older than --format exits with usage. The same byte cap
+        // applies to the wider listing, including every conflict stage.
+        Err(GitError::Command {
+            status: Some(129), ..
+        }) => match list("--stage") {
+            Ok(output) => unchecked_stages(&output),
+            Err(_) => true,
+        },
+        Err(_) => true,
+    }
 }
 
-const STATUS: &[&str] = &[
-    "--porcelain=v2",
-    "--branch",
-    "-z",
-    "--untracked-files=all",
-    "--find-renames=50%",
-    "--ahead-behind",
-    "--no-show-stash",
-    "--",
-    ".",
-];
-
-#[cfg(unix)]
-pub(crate) fn read_for_index(path: &Path) -> Result<RepoStatus, GitError> {
-    use crate::cmd::{run_interruptible, GIT_TIMEOUT};
-    // Do not descend into a submodule with its own filter configuration.
-    // Any resulting difference from the displayed snapshot revokes the plan.
-    let (mut git, shown) =
-        crate::index::guarded_command(path, &["status", "--ignore-submodules=dirty"])?;
-    git.args(STATUS);
-    let output = run_interruptible(
-        git,
-        std::process::Stdio::null(),
-        shown,
-        Some(MAX_BYTES),
-        Some(GIT_TIMEOUT),
-        None,
-    )?;
-    parse_output(path, true, output)
+fn unchecked_stages(output: &CappedBytes) -> bool {
+    if output.truncated || output.bytes.is_empty() {
+        return output.truncated;
+    }
+    let Some(bytes) = output.bytes.strip_suffix(&[0]) else {
+        return true;
+    };
+    let mut width = None;
+    bytes.split(|b| *b == 0).any(|mut record| {
+        !matches!(mode(&mut record), Some(0o100644 | 0o100755 | 0o120000))
+            || field(&mut record)
+                .and_then(|oid| object_id(oid, &mut width))
+                .is_none()
+            || !matches!(record, [b'0'..=b'3', b'\t', _, ..])
+    })
 }
 
-fn parse_output(
+fn unchecked_modes(output: &CappedBytes) -> bool {
+    output.truncated
+        || output
+            .bytes
+            .chunks(7)
+            .any(|mode| !matches!(mode, b"100644\0" | b"100755\0" | b"120000\0"))
+}
+
+pub(crate) fn read(
     path: &Path,
     known_root: bool,
-    output: CappedBytes,
+    cached_modes: Option<bool>,
 ) -> Result<RepoStatus, GitError> {
+    let (git, args) = guard::guarded_command(
+        path,
+        &[
+            "status",
+            "--ignore-submodules=dirty",
+            "--porcelain=v2",
+            "--branch",
+            "-z",
+            "--untracked-files=all",
+            "--find-renames=50%",
+            "--ahead-behind",
+            "--no-show-stash",
+            "--",
+            ".",
+        ],
+    )?;
+    let output = guard::run(git, args, MAX_BYTES)?;
     // Only headers on a clean checkout. Otherwise names are relative to
     // the checkout root even when Git limits the result to a pathspec.
     let response;
@@ -142,6 +167,7 @@ fn parse_output(
         response.strip_suffix(b"\n").ok_or_else(invalid)?
     };
     let mut result = parse_status(&output, prefix)?;
+    result.submodules_unchecked = cached_modes.unwrap_or_else(|| submodules_unchecked(path));
     // A real branch can also be named "(detached)".
     if result.branch.as_deref() == Some(b"(detached)") {
         let branch = crate::repo::current_branch_bytes(path)?;
@@ -186,6 +212,7 @@ fn parse_status(output: &CappedBytes, prefix: &[u8]) -> Result<RepoStatus, GitEr
         upstream: None,
         ahead: None,
         behind: None,
+        submodules_unchecked: true,
         entries: Vec::new(),
     };
     if let Some(name) = records
@@ -360,6 +387,28 @@ fn parse_entry(mut rest: &[u8], prefix: &[u8], width: &mut Option<usize>) -> Opt
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn incomplete_or_unknown_modes_never_certify_the_absence_of_submodules() {
+        let mut output = CappedBytes {
+            bytes: b"100644\x00100755\x00120000\0".to_vec(),
+            truncated: false,
+        };
+        assert!(!unchecked_modes(&output));
+        output.truncated = true;
+        assert!(unchecked_modes(&output));
+        output.truncated = false;
+        output.bytes.extend_from_slice(b"10064");
+        assert!(unchecked_modes(&output));
+        output.bytes = b"040000\0".to_vec();
+        assert!(unchecked_modes(&output));
+        output.bytes = format!("100644 {A} 0\tlib\nname\0").into_bytes();
+        assert!(!unchecked_stages(&output));
+        output
+            .bytes
+            .extend_from_slice(format!("160000 {B} 2\tlib\0").as_bytes());
+        assert!(unchecked_stages(&output));
+    }
 
     const HEAD: &str =
         "# branch.oid 1234567890123456789012345678901234567890\0# branch.head main\0";

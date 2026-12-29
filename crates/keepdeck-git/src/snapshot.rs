@@ -68,40 +68,44 @@ impl Shallow {
     }
 }
 
-#[derive(Clone, Copy)]
-enum View {
-    Local,
-    Shared,
-    Index,
-}
-
 /// Revalidate a full checkout before offering an index edit. A required
 /// external clean conversion makes this observation unavailable.
 pub fn read_for_index(checkout: &Checkout) -> Result<Snapshot, SnapshotError> {
     if checkout.selected() != checkout.layout().root {
         return Err(Unavailable);
     }
-    read_view(checkout, View::Index)
+    read(checkout, true)
 }
 
 /// Only a full checkout can include refs and operation markers. A selection
 /// below it always keeps the original status pathspec, whatever the caller asks.
 pub fn read(checkout: &Checkout, include_shared: bool) -> Result<Snapshot, SnapshotError> {
-    read_view(
-        checkout,
-        if include_shared {
-            View::Shared
-        } else {
-            View::Local
-        },
-    )
-}
-
-fn read_view(checkout: &Checkout, view: View) -> Result<Snapshot, SnapshotError> {
     checkout.verify().map_err(|_| Changed)?;
+    let private = open_dir(&checkout.layout().private).map_err(|_| Unavailable)?;
+    let mut modes: Option<(Stat, bool)> = None;
     let result = open_dir(checkout.selected())
         .map_err(|_| Unavailable)
-        .and_then(|dir| twice(|files| observe(checkout, &dir, view, files)));
+        .and_then(|dir| {
+            twice(|files| {
+                // Share only the mode scan between these two observations.
+                // Neither the status nor its filter configuration is cached.
+                let stamp = || {
+                    stat_beneath(&private, Path::new("index"))
+                        .ok()
+                        .filter(|s| s.kind == Kind::File)
+                };
+                let before = stamp();
+                let cached = modes
+                    .filter(|(stat, _)| Some(*stat) == before)
+                    .map(|(_, value)| value);
+                let item = observe(checkout, &dir, include_shared, cached, files)?;
+                if before != stamp() {
+                    return Err(Changed);
+                }
+                modes = before.map(|stat| (stat, item.status.submodules_unchecked));
+                Ok(item)
+            })
+        });
     checkout.verify().map_err(|_| Changed)?;
     result
 }
@@ -124,22 +128,19 @@ fn twice(
 fn observe(
     checkout: &Checkout,
     dir: &File,
-    view: View,
+    include_shared: bool,
+    cached_modes: Option<bool>,
     files: Option<&mut Vec<WorktreeFile>>,
 ) -> Result<Snapshot, SnapshotError> {
     let path = checkout.selected();
     let root = path == checkout.layout().root;
-    let status = match view {
-        View::Index => status::read_for_index(path),
-        View::Local | View::Shared => status::read(path, root),
-    }
-    .map_err(|_| Unavailable)?;
+    let status = status::read(path, root, cached_modes).map_err(|_| Unavailable)?;
     // A ref alone doesn't guarantee its commit still exists. None is valid
     // for an unborn branch only.
     if repo::head_commit(path).map_err(|_| Unavailable)? != status.oid {
         return Err(Changed);
     }
-    let (refs, operation) = if root && !matches!(view, View::Local) {
+    let (refs, operation) = if root && include_shared {
         let refs = refs::read(path).map_err(|_| Unavailable)?;
         if let Some(branch) = status.branch.as_deref() {
             let current = refs
@@ -171,7 +172,7 @@ fn observe(
         format!("{:016x}", hash.finish())
     });
     // HEAD plus the visible changes carry the staged modes, OIDs and conflict
-    // stages. Avoid listing the entire index on every refresh.
+    // stages. The unchecked flag is part of the visible status too.
     (&status, &operation).hash(&mut hash);
     hash_worktree(dir, &status.entries, &mut hash, files)?;
     Ok(Snapshot {
@@ -283,7 +284,7 @@ mod tests {
         let file = path.join("new");
         fs::write(&file, "first").unwrap();
         let result = twice(|files| {
-            let item = observe(&checkout, &dir, View::Local, files)?;
+            let item = observe(&checkout, &dir, false, None, files)?;
             fs::write(&file, "longer").unwrap();
             Ok(item)
         });

@@ -21,6 +21,7 @@
 
 mod cmd;
 mod error;
+mod guard;
 
 pub mod blob;
 pub mod branch;
