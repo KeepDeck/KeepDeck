@@ -1,222 +1,371 @@
 import { describe, expect, it, vi } from "vitest";
-import { makeWatchFanout } from "./pluginManager";
+import { log } from "../ipc/log";
+import { makeWatchFanout } from "./watchFanout";
 
-/** A fake watcher family: exposes the handler the fanout subscribed with, so a
- * test can push a change the way the backend would.
- *
- * `landed` records the order backend operations COMPLETE in — the subject of
- * the ordering tests. `holdStarts()` makes every `start` hang until released,
- * which is the real-world window (the Rust watch command is async, unwatch is
- * not) a dispose can slip into. */
+function signal() {
+  let resolve!: () => void;
+  let reject!: (error: Error) => void;
+  const promise = new Promise<void>((done, fail) => {
+    resolve = done;
+    reject = fail;
+  });
+  return { promise, resolve, reject };
+}
+
 function fakeBackend() {
   let emit: ((path: string) => void) | undefined;
   const landed: string[] = [];
-  const gates: Array<() => void> = [];
-  let holding = false;
-  return {
-    landed,
-    fire: (path: string) => emit?.(path),
-    holdStarts: () => {
-      holding = true;
-    },
-    releaseStarts: () => {
-      holding = false;
-      for (const open of gates.splice(0)) open();
-    },
-    backend: {
-      label: "fs",
-      subscribe: async (handler: (path: string) => void) => {
-        emit = handler;
-        return () => {};
-      },
-      start: vi.fn(async (path: string) => {
-        if (holding) await new Promise<void>((r) => gates.push(r));
-        landed.push(`start:${path}`);
-      }),
-      stop: vi.fn(async (path: string) => {
-        landed.push(`stop:${path}`);
-      }),
-    },
+  const stopped = signal();
+  const backend = {
+    label: "fs",
+    subscribe: vi.fn(async (handler: (path: string) => void) => {
+      emit = handler;
+      return () => {};
+    }),
+    start: vi.fn(async (path: string, _roots: string[], _everywhere: boolean, join: boolean) => {
+      if (!join) landed.push(`start:${path}`);
+    }),
+    stop: vi.fn(async (path: string) => {
+      landed.push(`stop:${path}`);
+      stopped.resolve();
+    }),
   };
+  function holdNext() {
+    const entered = signal();
+    const gate = signal();
+    backend.start.mockImplementationOnce(async (path, _roots, _everywhere, join) => {
+      entered.resolve();
+      await gate.promise;
+      if (!join) landed.push(`start:${path}`);
+    });
+    return { entered: entered.promise, allow: gate.resolve, deny: gate.reject };
+  }
+  return { backend, landed, stopped: stopped.promise, holdNext, fire: (path: string) => emit?.(path) };
 }
 
-/** The fanout attaches its backend subscription lazily via a promise chain;
- * let those microtasks run before firing. */
-const settle = () => new Promise((r) => setTimeout(r, 0));
-
 describe("watch fanout", () => {
-  it("delivers a change to every subscriber on the path", async () => {
-    const { backend, fire } = fakeBackend();
+  it("checks each handle even for the same callback and releases only the last one", async () => {
+    const { backend, fire, stopped, landed } = fakeBackend();
     const watch = makeWatchFanout(backend);
-    const first = vi.fn();
-    const second = vi.fn();
-    watch("/repo", "workspace", first);
-    watch("/repo", "workspace", second);
-    await settle();
+    const cb = vi.fn();
+    const first = watch("/repo", "workspace", cb);
+    const second = watch("/repo", "workspace", cb);
+    await Promise.all([first.ready, second.ready]);
+    expect(backend.start.mock.calls).toEqual([
+      ["/repo", [], false, false],
+      ["/repo", [], false, true],
+    ]);
 
     fire("/repo");
-
-    expect(first).toHaveBeenCalledTimes(1);
-    expect(second).toHaveBeenCalledTimes(1);
-    // Two subscribers on one path share a single OS watcher.
-    expect(backend.start).toHaveBeenCalledTimes(1);
-  });
-
-  it("a throwing subscriber does not strand the ones after it", async () => {
-    const { backend, fire } = fakeBackend();
-    const watch = makeWatchFanout(backend);
-    const throws = vi.fn(() => {
-      throw new Error("subscriber blew up");
-    });
-    const after = vi.fn();
-    watch("/repo", "workspace", throws);
-    watch("/repo", "workspace", after);
-    await settle();
-
-    expect(() => fire("/repo")).not.toThrow();
-    expect(after).toHaveBeenCalledTimes(1);
-  });
-
-  it("one throwing subscriber does not halt delivery on other paths", async () => {
-    const { backend, fire } = fakeBackend();
-    const watch = makeWatchFanout(backend);
-    watch("/repo", "workspace", () => {
-      throw new Error("subscriber blew up");
-    });
-    const elsewhere = vi.fn();
-    watch("/other", "workspace", elsewhere);
-    await settle();
-
-    // A single module-lifetime listener feeds the whole family: an error
-    // escaping one path's fanout must not take the listener down with it.
-    fire("/repo");
-    fire("/other");
-
-    expect(elsewhere).toHaveBeenCalledTimes(1);
-  });
-
-  it("stops the OS watcher only once the last subscriber leaves", async () => {
-    const { backend } = fakeBackend();
-    const watch = makeWatchFanout(backend);
-    const first = watch("/repo", "workspace", vi.fn());
-    const second = watch("/repo", "workspace", vi.fn());
-    await settle();
-
+    expect(cb).toHaveBeenCalledTimes(2);
     first.dispose();
-    await settle();
-    expect(backend.stop).not.toHaveBeenCalled();
-
-    // The stop is queued behind this path's chain rather than fired inline,
-    // so it reaches the backend a turn later.
+    first.dispose();
+    fire("/repo");
+    expect(cb).toHaveBeenCalledTimes(3);
     second.dispose();
-    await settle();
-    expect(backend.stop).toHaveBeenCalledWith("/repo");
-  });
-
-  /** The backend's watch is async and its unwatch is not, so an unchained
-   * pair can land out of order. Stop-before-start leaves the OS watcher
-   * running with nobody left to close it. */
-  it("never stops a watcher the backend has not started yet", async () => {
-    const { backend, landed, holdStarts, releaseStarts } = fakeBackend();
-    const watch = makeWatchFanout(backend);
-    holdStarts();
-
-    const handle = watch("/repo", "workspace", vi.fn());
-    handle.dispose();
-    releaseStarts();
-    await settle();
-
+    second.dispose();
+    await stopped;
     expect(landed).toEqual(["start:/repo", "stop:/repo"]);
   });
 
-  /** Subscribe → dispose → subscribe again is StrictMode's mount/cleanup/mount
-   * (and any fast toggle). The re-watch's start must be the LAST word, or the
-   * late stop kills a watcher that is supposed to be live. */
-  it("does not let a late stop undo a re-watch's start", async () => {
-    const { backend, landed, holdStarts, releaseStarts } = fakeBackend();
-    const watch = makeWatchFanout(backend);
-    holdStarts();
-
-    watch("/repo", "workspace", vi.fn()).dispose();
-    watch("/repo", "workspace", vi.fn());
-    releaseStarts();
-    await settle();
-
-    expect(landed).toEqual(["start:/repo", "stop:/repo", "start:/repo"]);
-  });
-
-  it("ignores a disposed subscriber", async () => {
+  it("isolates throwing subscribers and skips a handle disposed during dispatch", async () => {
     const { backend, fire } = fakeBackend();
     const watch = makeWatchFanout(backend);
     const gone = vi.fn();
-    const handle = watch("/repo", "workspace", gone);
     const stays = vi.fn();
-    watch("/repo", "workspace", stays);
-    await settle();
+    const first = watch("/repo", "workspace", () => {
+      second.dispose();
+      throw new Error("subscriber blew up");
+    });
+    const second = watch("/repo", "workspace", gone);
+    const third = watch("/repo", "workspace", stays);
+    const other = watch("/other", "workspace", stays);
+    await Promise.all([first.ready, second.ready, third.ready, other.ready]);
 
-    handle.dispose();
     fire("/repo");
-
+    fire("/other");
     expect(gone).not.toHaveBeenCalled();
-    expect(stays).toHaveBeenCalledTimes(1);
+    expect(stays).toHaveBeenCalledTimes(2);
+    expect(backend.subscribe).toHaveBeenCalledOnce();
   });
 
-  /** The backend arms the OS watcher asynchronously, so a refusal (a path
-   * outside the roots, a watcher limit) lands AFTER the handle was handed
-   * back. It used to be logged and forgotten: the subscriber kept a handle
-   * that would never fire and the path kept a callback set, so even a later
-   * watch of the same path joined the phantom instead of asking again. */
-  it("rejects `ready` when the backend refuses, and lets a later watch ask again", async () => {
-    const { backend } = fakeBackend();
-    backend.start.mockRejectedValueOnce(new Error("path is outside the workspace"));
+  it("orders a pending start, stop and re-watch without forwarding old events", async () => {
+    const { backend, landed, holdNext, fire } = fakeBackend();
     const watch = makeWatchFanout(backend);
+    const first = holdNext();
+    const handle = watch("/repo", "workspace", vi.fn());
+    await first.entered;
+    handle.dispose();
+    const change = vi.fn();
+    const next = watch("/repo", "workspace", change);
+    fire("/repo");
+    first.allow();
+    await next.ready;
+    expect(landed).toEqual(["start:/repo", "stop:/repo", "start:/repo"]);
+    expect(change).not.toHaveBeenCalled();
+    fire("/repo");
+    expect(change).toHaveBeenCalledOnce();
+  });
 
-    const refused = watch("/repo", "workspace", vi.fn());
-    await expect(refused.ready).rejects.toThrow("outside the workspace");
-
-    // The retry is a NEW watch: the backend is asked a second time, and this
-    // time the watch is live.
-    const again = watch("/repo", "workspace", vi.fn());
-    await expect(again.ready).resolves.toBeUndefined();
-    expect(backend.start).toHaveBeenCalledTimes(2);
-
-    // Disposing the dead handle neither stops the live watcher nor throws.
-    refused.dispose();
-    await settle();
+  it("rejects a failed listener before starting and retries the subscription", async () => {
+    const { backend, fire } = fakeBackend();
+    backend.subscribe.mockRejectedValueOnce(new Error("listen failed"));
+    const watch = makeWatchFanout(backend);
+    await expect(watch("/repo", "workspace", vi.fn()).ready).rejects.toThrow("listen failed");
+    expect(backend.start).not.toHaveBeenCalled();
+    const change = vi.fn();
+    await watch("/repo", "workspace", change).ready;
+    fire("/repo");
+    expect(change).toHaveBeenCalledOnce();
     expect(backend.stop).not.toHaveBeenCalled();
   });
 
-  it("gives a subscriber that joins a start still in flight the same `ready`", async () => {
-    const { backend, holdStarts, releaseStarts } = fakeBackend();
+  it("shares a registration refusal only with equal waiters and permits a fresh retry", async () => {
+    const { backend, fire } = fakeBackend();
     backend.start.mockRejectedValueOnce(new Error("no watchers left"));
     const watch = makeWatchFanout(backend);
-    holdStarts();
-
-    const first = watch("/repo", "workspace", vi.fn());
-    const second = watch("/repo", "workspace", vi.fn());
-    releaseStarts();
-
-    // One refusal, heard by both — from the one start made for both.
+    const cb = vi.fn();
+    const first = watch("/repo", "workspace", cb);
+    const second = watch("/repo", "workspace", cb);
     await expect(first.ready).rejects.toThrow("no watchers left");
     await expect(second.ready).rejects.toThrow("no watchers left");
-    expect(backend.start).toHaveBeenCalledTimes(1);
+    expect(backend.start).toHaveBeenCalledOnce();
+
+    await watch("/repo", "workspace", cb).ready;
+    first.dispose();
+    second.dispose();
+    fire("/repo");
+    expect(cb).toHaveBeenCalledOnce();
+    expect(backend.start).toHaveBeenLastCalledWith("/repo", [], false, false);
+    expect(backend.stop).not.toHaveBeenCalled();
   });
 
-  it("resolves `ready` once the backend has armed the watch", async () => {
-    const { backend, holdStarts, releaseStarts } = fakeBackend();
+  it("lets a different scope establish the watcher after a denied first start", async () => {
+    const { backend, fire, holdNext } = fakeBackend();
+    const watch = makeWatchFanout(backend, (scope) => scope === "workspace" ? ["/other"] : []);
+    const start = holdNext();
+    const refused = vi.fn();
+    const allowed = vi.fn();
+    const first = watch("/repo", "workspace", refused);
+    const second = watch("/repo", "everywhere", allowed);
+    const third = watch("/repo", "everywhere", allowed);
+    await start.entered;
+    start.deny(new Error("outside"));
+    await expect(first.ready).rejects.toThrow("outside");
+    await Promise.all([second.ready, third.ready]);
+    expect(backend.start.mock.calls).toEqual([
+      ["/repo", ["/other"], false, false],
+      ["/repo", [], true, false],
+      ["/repo", [], true, true],
+    ]);
+    fire("/repo");
+    expect(refused).not.toHaveBeenCalled();
+    expect(allowed).toHaveBeenCalledTimes(2);
+    expect(backend.stop).not.toHaveBeenCalled();
+  });
+
+  it("withholds events during start and join and coalesces changes once admitted", async () => {
+    const { backend, fire, holdNext } = fakeBackend();
     const watch = makeWatchFanout(backend);
-    holdStarts();
+    const start = holdNext();
+    const join = holdNext();
+    const a = vi.fn();
+    const b = vi.fn();
+    const first = watch("/repo", "everywhere", a);
+    const second = watch("/repo", "workspace", b);
+    await start.entered;
+    fire("/repo");
+    expect(backend.start).toHaveBeenCalledOnce();
+    expect(a).not.toHaveBeenCalled();
+    start.allow();
+    await first.ready;
+    await join.entered;
+    expect(a).toHaveBeenCalledOnce();
+    fire("/repo");
+    expect(a).toHaveBeenCalledTimes(2);
+    expect(b).not.toHaveBeenCalled();
+    join.allow();
+    await second.ready;
+    expect(b).toHaveBeenCalledOnce();
+  });
 
-    const handle = watch("/repo", "workspace", vi.fn());
-    let armed = false;
-    void handle.ready.then(() => {
-      armed = true;
-    });
-    await settle();
-    expect(armed).toBe(false);
+  it("refuses a narrow join without exposing the path or retiring a wider watch", async () => {
+    const { backend, fire, holdNext, stopped } = fakeBackend();
+    const watch = makeWatchFanout(backend, (scope) => scope === "workspace" ? ["/other"] : []);
+    const active = vi.fn();
+    const denied = vi.fn();
+    const first = watch("/private", "everywhere", active);
+    await first.ready;
+    const join = holdNext();
+    const second = watch("/private", "workspace", denied);
+    await join.entered;
+    expect(backend.start).toHaveBeenLastCalledWith("/private", ["/other"], false, true);
+    fire("/private");
+    const warn = vi.spyOn(log, "warn").mockImplementation(() => {});
+    try {
+      join.deny(new Error("outside /private"));
+      await expect(second.ready).rejects.toThrow("outside");
+      expect(JSON.stringify(warn.mock.calls)).not.toContain("/private");
+    } finally {
+      warn.mockRestore();
+    }
+    second.dispose();
+    fire("/private");
+    expect(denied).not.toHaveBeenCalled();
+    expect(active).toHaveBeenCalledTimes(2);
+    expect(backend.stop).not.toHaveBeenCalled();
+    first.dispose();
+    await stopped;
+    expect(backend.stop).toHaveBeenCalledOnce();
+  });
 
-    releaseStarts();
-    await handle.ready;
-    expect(armed).toBe(true);
+  it("stops a successful start when its only remaining join is refused", async () => {
+    const { backend, holdNext, stopped, landed } = fakeBackend();
+    const watch = makeWatchFanout(backend);
+    const first = watch("/repo", "everywhere", vi.fn());
+    await first.ready;
+    const join = holdNext();
+    const second = watch("/repo", "workspace", vi.fn());
+    await join.entered;
+    first.dispose();
+    join.deny(new Error("outside"));
+    await expect(second.ready).rejects.toThrow("outside");
+    await stopped;
+    expect(landed).toEqual(["start:/repo", "stop:/repo"]);
+  });
+
+  it("never confirms an abandoned join that did not get its own check", async () => {
+    const { backend, fire, holdNext } = fakeBackend();
+    const watch = makeWatchFanout(backend);
+    const start = holdNext();
+    const first = watch("/repo", "everywhere", vi.fn());
+    const cb = vi.fn();
+    const abandoned = watch("/repo", "workspace", cb);
+    await start.entered;
+    abandoned.dispose();
+    start.allow();
+    await first.ready;
+    await expect(abandoned.ready).rejects.toThrow("watch_disposed");
+    fire("/repo");
+    expect(cb).not.toHaveBeenCalled();
+    expect(backend.start).toHaveBeenCalledOnce();
+  });
+
+  it("ignores a late refusal after disposal and a new registration with the same callback", async () => {
+    const { backend, fire, holdNext, landed } = fakeBackend();
+    const watch = makeWatchFanout(backend);
+    const cb = vi.fn();
+    const first = watch("/repo", "everywhere", vi.fn());
+    await first.ready;
+    const join = holdNext();
+    const old = watch("/repo", "workspace", cb);
+    await join.entered;
+    fire("/repo");
+    first.dispose();
+    old.dispose();
+    await watch("/repo", "workspace", cb).ready;
+    join.deny(new Error("late"));
+    await expect(old.ready).rejects.toThrow("late");
+    old.dispose();
+    fire("/repo");
+    expect(cb).toHaveBeenCalledOnce();
+    expect(landed).toEqual(["start:/repo", "stop:/repo", "start:/repo"]);
+  });
+
+  it("rechecks live roots after both registration and join before settling ready", async () => {
+    const { backend, fire, holdNext, stopped } = fakeBackend();
+    const roots = ["/one"];
+    const watch = makeWatchFanout(backend, () => roots);
+    const start = holdNext();
+    const join = holdNext();
+    const final = holdNext();
+    const change = vi.fn();
+    const handle = watch("/repo", "workspace", change);
+    const ready = vi.fn();
+    void handle.ready.then(ready, ready);
+    await start.entered;
+    roots[0] = "/two";
+    start.allow();
+    await join.entered;
+    roots.length = 0;
+    fire("/repo");
+    join.allow();
+    await final.entered;
+    expect(ready).not.toHaveBeenCalled();
+    expect(backend.start.mock.calls).toEqual([
+      ["/repo", ["/one"], false, false],
+      ["/repo", ["/two"], false, true],
+      ["/repo", [], false, true],
+    ]);
+    final.deny(new Error("revoked"));
+    await expect(handle.ready).rejects.toThrow("revoked");
+    await stopped;
+    expect(change).not.toHaveBeenCalled();
+  });
+
+  it("checks a new root set on delivery once and buffers events through another change", async () => {
+    const { backend, fire, holdNext } = fakeBackend();
+    let roots = ["/repo"];
+    const watch = makeWatchFanout(backend, () => roots);
+    const delivered = signal();
+    const change = vi.fn(delivered.resolve);
+    await watch("/repo", "workspace", change).ready;
+    const pending = holdNext();
+    const latest = holdNext();
+    roots = ["/repo", "/two"];
+    fire("/repo");
+    await pending.entered;
+    roots = ["/repo", "/three"];
+    watch.rootsChanged();
+    fire("/repo");
+    pending.allow();
+    await latest.entered;
+    expect(change).not.toHaveBeenCalled();
+    expect(backend.start).toHaveBeenLastCalledWith("/repo", roots, false, true);
+    latest.allow();
+    await delivered.promise;
+    expect(change).toHaveBeenCalledOnce();
+    fire("/repo");
+    expect(change).toHaveBeenCalledTimes(2);
+    expect(backend.start).toHaveBeenCalledTimes(3);
+  });
+
+  it("retires a revoked workspace watch on deck change without waiting for a file event", async () => {
+    const { backend, fire, stopped, holdNext } = fakeBackend();
+    let roots = ["/repo"];
+    const watch = makeWatchFanout(backend, () => roots);
+    const change = vi.fn();
+    await watch("/repo", "workspace", change).ready;
+    const join = holdNext();
+    roots = [];
+    watch.rootsChanged();
+    await join.entered;
+    fire("/repo");
+    join.deny(new Error("revoked"));
+    await stopped;
+    roots = ["/repo"];
+    watch.rootsChanged();
+    fire("/repo");
+    expect(change).not.toHaveBeenCalled();
+    expect(backend.stop).toHaveBeenCalledOnce();
+    expect(backend.start).toHaveBeenCalledTimes(2);
+  });
+
+  it("projects roots once per scope per broadcast and ignores equivalent sets", async () => {
+    const { backend, fire } = fakeBackend();
+    let roots = ["/repo", "/other"];
+    const project = vi.fn(() => roots);
+    const watch = makeWatchFanout(backend, project);
+    const cb = vi.fn();
+    await Promise.all(["/repo", "/repo", "/other"].map((p) => watch(p, "workspace", cb).ready));
+    project.mockClear();
+    roots = ["/other", "/repo", "/repo"];
+    watch.rootsChanged();
+    expect(project).toHaveBeenCalledOnce();
+    expect(cb).not.toHaveBeenCalled();
+    fire("/repo");
+    expect(project).toHaveBeenCalledTimes(2);
+    expect(cb).toHaveBeenCalledTimes(2);
+    expect(backend.start).toHaveBeenCalledTimes(3);
   });
 });

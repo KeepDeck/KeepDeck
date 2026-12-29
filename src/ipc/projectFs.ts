@@ -55,14 +55,15 @@ export function projectFsReadImage(
  * PROJECT_FS_CHANGE_EVENT in src-tauri/src/project_fs.rs. */
 export const PROJECT_FS_CHANGE_EVENT = "deck://project-fs/change";
 
-/** Start watching one directory for entry changes (scoped by `roots` unless
- * `everywhere`). Idempotent per path; changes arrive via {@link onProjectFsChange}. */
+/** Watch a directory or, with `join`, check access to the existing watch
+ * without replacing it. Changes arrive via {@link onProjectFsChange}. */
 export function projectFsWatch(
   path: string,
   roots: string[],
   everywhere: boolean,
+  join: boolean,
 ): Promise<void> {
-  return invoke("project_fs_watch", { path, roots, everywhere });
+  return invoke("project_fs_watch", { path, roots, everywhere, join });
 }
 
 /** Stop watching a directory. */

@@ -28,7 +28,6 @@ import {
   type DownloadRequest,
   type DownloadTarget,
   type Disposable,
-  type WatchHandle,
   type KeepDeckPlugin,
   type PluginCategory,
   type PluginManifest,
@@ -85,6 +84,7 @@ import { openPath, openPathWith, openUrl } from "../ipc/app";
 import { voiceDevices, voiceEngines, voiceCaptureStart } from "../ipc/voice";
 import { writePluginValue } from "./pluginValues";
 import { log } from "../ipc/log";
+import { makeWatchFanout } from "./watchFanout";
 import { createAgentBins } from "./plugins/agentBins";
 import {
   binOfAgent,
@@ -132,123 +132,6 @@ export interface DeckUiAccess {
   reveal(workspace: WorkspaceRef, registration: ViewRegistration): void;
 }
 
-/** Build a path-watch fan-out over one backend watcher family. Each call owns
- * its subscription and listener map; `rootsForScope` binds app-runtime state
- * without turning the helper into a service locator. */
-export function makeWatchFanout(
-  backend: {
-    label: string;
-    subscribe: (handler: (path: string) => void) => Promise<() => void>;
-    start: (path: string, roots: string[], everywhere: boolean) => Promise<void>;
-    stop: (path: string) => Promise<void>;
-  },
-  rootsForScope: (scope: FsScope) => string[] = () => [],
-) {
-  const watchCbs = new Map<string, Set<() => void>>();
-  // Each path's `start` outcome, for as long as the path is watched: every
-  // subscriber's `ready` IS this promise, so one that joins while the start
-  // is still in flight learns of a refusal the same way the first one does.
-  const armed = new Map<string, Promise<void>>();
-  let changeListener: Promise<() => void> | null = null;
-
-  // One serialized chain of backend calls per path. `start` is async while
-  // `stop` is not, so issuing them unchained lets them land out of order:
-  // stop-before-start strands an OS watcher nobody will ever close, and a
-  // stop that overtakes a re-watch's start kills a watcher that should be
-  // live. Both are reachable from a subscribe-then-immediately-dispose —
-  // StrictMode's mount/cleanup/mount, or a fast toggle.
-  const chains = new Map<string, Promise<void>>();
-
-  /** Queue one backend call behind whatever is already in flight for `path`.
-   * Returns that call's own outcome; the chain logs a failure and moves on,
-   * so the call queued behind a refused one still runs. */
-  function enqueue(path: string, what: string, op: () => Promise<void>): Promise<void> {
-    const outcome = (chains.get(path) ?? Promise.resolve()).then(op);
-    const next = outcome
-      .catch((e) =>
-        log.warn(
-          "web:plugins",
-          `${backend.label} ${what} ${path} failed: ${errorMessage(e)}`,
-        ),
-      )
-      .finally(() => {
-        // Nothing queued behind us: drop the chain so the map holds live
-        // work only, instead of a settled promise per path ever watched.
-        if (chains.get(path) === next) chains.delete(path);
-      });
-    chains.set(path, next);
-    return outcome;
-  }
-
-  return function watchPath(
-    path: string,
-    scope: FsScope,
-    onChange: () => void,
-  ): WatchHandle {
-    changeListener ??= backend
-      .subscribe((changed) => {
-        const cbs = watchCbs.get(changed);
-        if (!cbs) return;
-        for (const cb of [...cbs]) {
-          try {
-            cb();
-          } catch (error) {
-            log.warn(
-              "web:plugins",
-              `${backend.label} subscriber for ${changed} threw: ${errorMessage(error)}`,
-            );
-          }
-        }
-      })
-      .catch((error) => {
-        log.warn(
-          "web:plugins",
-          `${backend.label} change listener failed: ${errorMessage(error)}`,
-        );
-        return () => {};
-      });
-
-    let set = watchCbs.get(path);
-    if (!set) {
-      const fresh = new Set<() => void>();
-      set = fresh;
-      watchCbs.set(path, fresh);
-      const start = enqueue(path, "watch", () =>
-        backend.start(path, rootsForScope(scope), scope === "everywhere"),
-      );
-      armed.set(path, start);
-      // A refused start leaves nothing that will ever fire. Forget the set,
-      // so the next watch of this path asks the backend again instead of
-      // silently joining a watcher that never came to be — the subscribers
-      // already on it hear the refusal through `ready` and retry that way.
-      start.catch(() => {
-        if (watchCbs.get(path) !== fresh) return;
-        watchCbs.delete(path);
-        armed.delete(path);
-      });
-    }
-    set.add(onChange);
-    const ready = armed.get(path) ?? Promise.resolve();
-
-    let live = true;
-    return {
-      ready,
-      dispose() {
-        if (!live) return;
-        live = false;
-        const current = watchCbs.get(path);
-        if (!current) return;
-        current.delete(onChange);
-        if (current.size === 0) {
-          watchCbs.delete(path);
-          armed.delete(path);
-          enqueue(path, "unwatch", () => backend.stop(path));
-        }
-      },
-    };
-  };
-}
-
 /** Where the built-in plugins come from: the app's own — from source in dev,
  * the prebuilt bundles in a build — or the ones a host test runs the page
  * with, which must not be whatever CLIs this machine happens to have. */
@@ -289,6 +172,7 @@ export function createPluginManager(
 
   function wireDeckAccess(access: DeckAccess): void {
     deckAccess = access;
+    refreshWatchRoots();
     pluginViews.removeStale();
   }
 
@@ -374,7 +258,10 @@ export function createPluginManager(
       workspace: PluginWorkspaceRef;
       paneId: string | null;
     }) => paneSelected.emit(e),
-    emitDeckChanged: () => deckChanged.emit(),
+    emitDeckChanged: () => {
+      refreshWatchRoots();
+      deckChanged.emit();
+    },
   };
 
   /** What the host knows about the agent CLIs on this machine — installed,
@@ -427,6 +314,11 @@ export function createPluginManager(
     },
     fsRoots,
   );
+
+  function refreshWatchRoots(): void {
+    watchProjectDir.rootsChanged();
+    watchProjectGit.rootsChanged();
+  }
 
   function pluginTarget(
     pluginId: string,
