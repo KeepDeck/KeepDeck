@@ -245,6 +245,7 @@ fn working_review_streams_large_neighbors_and_never_follows_their_links() {
     use std::os::unix::fs::symlink;
     let repo = repo();
     let dir = repo.path();
+    git(dir, &["config", "core.excludesFile", ""], b"");
     let outside = tempfile::tempdir().unwrap();
     let target = outside.path().join("target");
     let link = dir.join("link");
