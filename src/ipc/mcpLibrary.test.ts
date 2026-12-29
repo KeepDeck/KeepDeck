@@ -46,6 +46,12 @@ describe("the MCP library invoke-key contract", () => {
     });
 
     // An agent's write names it, as the store's gate reads a writer.
+    await ipcMcpStorage.save({ kind: "global" }, "github", "after", false, null, "before");
+    expect(tauri.invoke).toHaveBeenLastCalledWith("mcp_library_save", {
+      scope: "global", wsId: null, name: "github", expectNew: false, writer: null,
+      content: { expected: "before", replacement: "after" },
+    });
+
     await saveMcpServer({ kind: "workspace", wsId: "ws-2" }, "fresh", "{}", true, { workspace: "ws-2", team: "team-1", pane: "pane-4" });
     expect(tauri.invoke).toHaveBeenLastCalledWith("mcp_library_save", {
       scope: "workspace",

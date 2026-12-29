@@ -10,12 +10,9 @@
  * spawned server's variables under the names the server itself expects
  * (declared as a passthrough for the one CLI that filters its children's
  * environment), and an endpoint's token under a name this module mints.
- *
- * WHICH fields are secrets is the domain's statement (`mcpServerSummary`);
- * this module reads that answer rather than making its own.
  */
 import type { McpServerSpec } from "@keepdeck/plugin-api";
-import { mcpConnectionOptions, mcpServerSummary, type McpServerBody } from "../../domain/mcp";
+import { mcpConnectionOptions, type McpServerBody } from "../../domain/mcp";
 import type { McpInjectable } from "./injection";
 
 /**
@@ -34,36 +31,31 @@ export function bearerTokenVar(name: string): string {
 }
 
 export function injectableOf(name: string, body: McpServerBody): McpInjectable {
-  const summary = mcpServerSummary(body);
-  const connection = mcpConnectionOptions(summary.shareConnection);
-  if (body.transport === "stdio" && summary.transport === "stdio") {
+  const connection = mcpConnectionOptions(body.shareConnection);
+  if (body.transport === "stdio") {
+    const variables = Object.keys(body.env);
     const spec: McpServerSpec = {
       name,
       transport: "stdio",
       ...connection,
       command: body.command,
       args: body.args,
-      ...(summary.env.length > 0 ? { envPassthrough: summary.env } : {}),
+      ...(variables.length > 0 ? { envPassthrough: variables } : {}),
     };
-    return { spec, env: summary.env.map((variable) => [variable, body.env[variable] ?? ""]) };
+    return { spec, env: variables.map((variable) => [variable, body.env[variable] ?? ""]) };
   }
-  if (body.transport === "http" && summary.transport === "http") {
-    const tokenVar = summary.bearerToken ? bearerTokenVar(name) : null;
-    const spec: McpServerSpec = {
-      name,
-      transport: "http",
-      ...connection,
-      url: body.url,
-      ...(Object.keys(body.headers).length > 0 ? { headers: body.headers } : {}),
-      ...(tokenVar ? { bearerTokenEnv: tokenVar } : {}),
-    };
-    return {
-      spec,
-      ...(body.oauth && { oauth: body.oauth }),
-      env: tokenVar && body.bearerToken !== undefined ? [[tokenVar, body.bearerToken]] : [],
-    };
-  }
-  // The two unions move together; a transport the summary does not know is
-  // a bug at the domain, not a value to render.
-  throw new Error(`unsupported MCP transport: ${String(body.transport)}`);
+  const tokenVar = body.bearerToken === undefined ? null : bearerTokenVar(name);
+  const spec: McpServerSpec = {
+    name,
+    transport: "http",
+    ...connection,
+    url: body.url,
+    ...(Object.keys(body.headers).length > 0 ? { headers: body.headers } : {}),
+    ...(tokenVar ? { bearerTokenEnv: tokenVar } : {}),
+  };
+  return {
+    spec,
+    ...(body.oauth && { oauth: body.oauth }),
+    env: tokenVar && body.bearerToken !== undefined ? [[tokenVar, body.bearerToken]] : [],
+  };
 }

@@ -50,7 +50,8 @@ export interface LibraryMcpServer {
  * gate to refuse one the lifecycle has forgotten. */
 export interface McpStorage {
   fetch(): Promise<LibraryMcpServer[]>;
-  save(scope: McpScope, name: string, content: string, expectNew: boolean, writer: WriteSource | null): Promise<void>;
+  /** A partial edit requires the original file to match under the write lock. */
+  save(scope: McpScope, name: string, content: string, expectNew: boolean, writer: WriteSource | null, expected?: string): Promise<void>;
   rename(scope: McpScope, from: string, to: string, writer: WriteSource | null): Promise<void>;
   remove(scope: McpScope, name: string, writer: WriteSource | null): Promise<void>;
 }
@@ -93,7 +94,7 @@ export interface McpLibrary extends McpServerSource {
   create(scope: McpScope, draft: McpServerDraft, writer: WriteSource | null): Promise<void>;
   /** Overwrite an existing server — refused if there is none by that name,
    * so an update can never turn into a create. */
-  update(scope: McpScope, draft: McpServerDraft, writer: WriteSource | null): Promise<void>;
+  update(scope: McpScope, draft: McpServerDraft | { name: string; shareConnection: boolean }, writer: WriteSource | null): Promise<void>;
   /** Rename by moving the file. Refused if `to` is taken, or reserved. */
   rename(scope: McpScope, from: string, to: string, writer: WriteSource | null): Promise<void>;
   /** Remove a server. Refused if there is none by that name: the storage
@@ -218,7 +219,14 @@ export function createMcpLibrary(ports: McpLibraryPorts): McpLibrary {
     },
 
     update: async (scope, draft, writer) => {
-      (await library(scope)).existing(draft.name);
+      const stored = (await library(scope)).existing(draft.name);
+      if ("shareConnection" in draft) {
+        const content = authoredFile({
+          name: draft.name,
+          body: { ...draftOf(stored).body, shareConnection: draft.shareConnection },
+        });
+        return writeThenNotify(() => ports.storage.save(scope, draft.name, content, false, writer, stored.content));
+      }
       const content = authoredFile(draft);
       await writeThenNotify(() => ports.storage.save(scope, draft.name, content, false, writer));
     },

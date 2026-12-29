@@ -331,6 +331,31 @@ pub fn mcp_library_list(lock: tauri::State<'_, McpLibraryLock>) -> Result<Vec<Mc
     Ok(rows)
 }
 
+/// Full saves use the original string wire format. A partial edit must still
+/// be based on the file the library read when it composed the replacement.
+#[derive(serde::Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum ServerWrite {
+    Full(String),
+    Checked { expected: String, replacement: String },
+}
+
+impl ServerWrite {
+    fn resolve(self, dir: &Path, name: &str) -> io::Result<String> {
+        match self {
+            Self::Full(content) => Ok(content),
+            Self::Checked { expected, replacement } => {
+                require_safe(name, "server name").map_err(io::Error::other)?;
+                let path = server_file(dir, name);
+                if !fs::symlink_metadata(&path)?.is_file() || fs::read(&path)? != expected.as_bytes() {
+                    return Err(io::Error::from(ErrorKind::InvalidData));
+                }
+                Ok(replacement)
+            }
+        }
+    }
+}
+
 /// Write one server's file (content is composed and validated by the webview;
 /// this side refuses unsafe path segments — and, when the caller says this is
 /// a CREATE, a name that is already taken).
@@ -343,12 +368,13 @@ pub fn mcp_library_save<R: tauri::Runtime>(
     scope: String,
     ws_id: Option<String>,
     name: String,
-    content: String,
+    content: ServerWrite,
     expect_new: bool,
 ) -> Result<(), String> {
     use tauri::Manager;
     let (lock, gate) = (app.state::<McpLibraryLock>(), app.state::<Gate>());
     write_in(&lock, &gate, &library_root()?, writer.as_ref(), &scope, ws_id.as_deref(), |dir| {
+        let content = content.resolve(dir, &name)?;
         lock.1.commit(dir, &name, Some(&content), writer.is_some(), || {
             if expect_new {
                 create(dir, &name, &content)
@@ -513,6 +539,22 @@ mod tests {
         assert!(scope_dir(&root, "workspace", Some("../up")).is_err());
         assert!(scope_dir(&root, "workspace", None).is_err());
         assert!(scope_dir(&root, "other", None).is_err());
+    }
+
+    #[test]
+    fn a_partial_update_cannot_revert_an_intervening_edit_or_recreate_a_deleted_server() {
+        let (_temp, dir) = root();
+        let change = || serde_json::from_str::<ServerWrite>(
+            r#"{"expected":"original","replacement":"shared"}"#,
+        ).unwrap();
+        let full = serde_json::from_str::<ServerWrite>(r#""original""#).unwrap();
+        save(&dir, "server", &full.resolve(&dir, "server").unwrap()).unwrap();
+        assert_eq!(change().resolve(&dir, "server").unwrap(), "shared");
+        save(&dir, "server", "rotated").unwrap();
+        assert!(change().resolve(&dir, "server").is_err());
+        assert_eq!(fs::read_to_string(server_file(&dir, "server")).unwrap(), "rotated");
+        delete(&dir, "server").unwrap();
+        assert!(change().resolve(&dir, "server").is_err());
     }
 
     #[test]

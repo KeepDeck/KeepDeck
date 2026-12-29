@@ -102,6 +102,10 @@ For both OpenCode plugins, a stored `sharedServer=false`, missing KeepDeck conne
 
 The [library](../../src/app/mcpLibrary.ts) resolves Global and Workspace definitions by name when a pane starts. A workspace replacement has its own identity, including when its settings match the global entry. **Share connection** is on for a new server, whether a person or an agent (`mcp.create`) creates it; a file without the key stays private, as 0.38.0 wrote it. Change it on the library entry and relaunch the affected panes to apply it.
 
+Agents can use `mcp.list` and `mcp.read` to see the name, transport, sharing setting and sign-in state. The commands omit launch arguments, URLs, headers, environment variables and credential references. A malformed entry has a name and a diagnostic.
+
+To change sharing, pass just `{"shareConnection":true}` or `{"shareConnection":false}` as the JSON string in `mcp.update`'s `spec`. KeepDeck preserves the other fields and rejects an edit if the file changed during the operation. A full spec replaces the definition and keeps the existing sharing setting when omitted. Agents cannot edit entries that use browser sign-in.
+
 - A local CLI using its own MCP client keeps its native transport for private entries unless they use browser sign-in. For shared entries it starts the existing KeepDeck shim with a library selector. Each pane has its own shim, but compatible shims use one upstream connection.
 - Codex receives one stdio shim per selected entry for each conversation. Each shim names the library entry and uses the scoped client credential. The library retains the upstream credentials and decides whether to share a connection.
 - A Codex connection can list tools while its terminal is still starting. That first list contains only common commands. After initialization, a change to the terminal's built-in tools triggers `notifications/tools/list_changed`. Clients that handle it can fetch the current list on the same connection. A client that ignores it keeps its earlier list until it asks again. Every call still needs admission from the current thread.

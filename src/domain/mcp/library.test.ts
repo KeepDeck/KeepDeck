@@ -7,7 +7,6 @@ import {
   mcpScopeOf,
   mcpServerBodyProblem,
   mcpServerNameProblem,
-  mcpServerSummary,
   parseMcpServerFile,
   parseMcpServerSpec,
   sameMcpScope,
@@ -106,40 +105,13 @@ describe("the spec shape in words", () => {
   });
 });
 
-describe("the summary a door may hand out", () => {
-  it("names a spawned server's variables and never their values", () => {
-    expect(mcpServerSummary(stdio)).toEqual({
-      transport: "stdio",
-      command: "npx",
-      args: ["-y", "@modelcontextprotocol/server-github"],
-      env: ["GITHUB_PERSONAL_ACCESS_TOKEN"],
-      shareConnection: false,
-    });
-  });
-
-  it("says whether an endpoint has a token, never what it is", () => {
-    expect(mcpServerSummary(http)).toEqual({
-      transport: "http",
-      url: "https://api.githubcopilot.com/mcp/",
-      headers: { "X-Org": "keepdeck" },
-      bearerToken: true,
-      shareConnection: false,
-    });
-    expect(mcpServerSummary({ ...http, bearerToken: undefined })).toMatchObject({
-      bearerToken: false,
-    });
-  });
-});
-
 describe("the stored file", () => {
   it.each([stdio, http])("stores only an explicit sharing opt-in for $transport", (body) => {
     const shared = { ...body, shareConnection: true };
     const off = { ...body, shareConnection: false };
     expect(parseMcpServerFile(composeMcpServerFile(shared))).toStrictEqual({ kind: "ok", body: shared });
-    expect(mcpServerSummary(shared)).toHaveProperty("shareConnection", true);
     expect(parseMcpServerFile(JSON.stringify(off))).toStrictEqual({ kind: "ok", body });
     expect(composeMcpServerFile(off)).toBe(composeMcpServerFile(body));
-    expect(mcpServerSummary(off)).toHaveProperty("shareConnection", false);
   });
 
   it.each([stdio, http])("fills a caller's unstated sharing, never a stated one, for $transport", (body) => {
