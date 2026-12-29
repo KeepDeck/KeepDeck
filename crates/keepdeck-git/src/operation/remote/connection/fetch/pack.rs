@@ -66,7 +66,7 @@ impl Drop for Owned {
     }
 }
 
-pub(super) struct Keep(Option<Owned>);
+pub(in crate::operation::remote) struct Keep(Option<Owned>);
 
 impl Keep {
     // When even the final observation failed, leave the pack protected.
@@ -170,23 +170,32 @@ impl Prepared {
             &flag,
             deadline,
         )?;
-        let base = format!("pack-{hash}");
-        let source = staging.root().join("objects/pack");
-        let common = open_dir(&self.layout.common).map_err(io_error)?;
-        let dir = open_beneath(&common, Path::new("objects/pack")).map_err(|_| Unsupported)?;
-        checkout.verify().map_err(|_| Changed)?;
-        objects::space(&self.layout.common)?;
+        install(checkout, &staging, &hash, deadline).map(Some)
+    }
+}
+
+pub(super) fn install(
+    checkout: &Checkout,
+    staging: &crate::trusted::Scratch,
+    hash: &str,
+    deadline: Instant,
+) -> Result<Keep, Error> {
+    let base = format!("pack-{hash}");
+    let source = staging.root().join("objects/pack");
+    let common = open_dir(&checkout.layout().common).map_err(io_error)?;
+    let dir = open_beneath(&common, Path::new("objects/pack")).map_err(|_| Unsupported)?;
+    checkout.verify().map_err(|_| Changed)?;
+    objects::space(&checkout.layout().common)?;
+    if Instant::now() >= deadline {
+        return Err(Timeout);
+    }
+    let keep = Keep::protect(&dir, &base)?;
+    for suffix in ["pack", "idx"] {
         if Instant::now() >= deadline {
             return Err(Timeout);
         }
-        let keep = Keep::protect(&dir, &base)?;
-        for suffix in ["pack", "idx"] {
-            if Instant::now() >= deadline {
-                return Err(Timeout);
-            }
-            place(&dir, &source, &format!("{base}.{suffix}"))?;
-        }
-        dir.sync_all().map_err(io_error)?;
-        Ok(Some(keep))
+        place(&dir, &source, &format!("{base}.{suffix}"))?;
     }
+    dir.sync_all().map_err(io_error)?;
+    Ok(keep)
 }

@@ -60,6 +60,67 @@ impl Prepared {
     }
 }
 
+pub(in crate::operation::remote) struct GitlinkPack {
+    pub(in crate::operation::remote) store: Scratch,
+    hash: String,
+}
+
+impl GitlinkPack {
+    pub(in crate::operation::remote) fn import(
+        &self,
+        checkout: &Checkout,
+    ) -> Result<pack::Keep, Error> {
+        pack::install(
+            checkout,
+            &self.store,
+            &self.hash,
+            Instant::now() + crate::cmd::GIT_TIMEOUT,
+        )
+    }
+}
+
+impl Contact {
+    // The submodule owner rechecks its registration around this isolated
+    // fetch. Never expose the parent repository or rely on its refspecs.
+    pub(in crate::operation::remote) fn gitlink(
+        &self,
+        target: &str,
+        cancelled: &AtomicBool,
+    ) -> Result<GitlinkPack, Error> {
+        self.gitlink_with(target, cancelled, Contact::command)
+    }
+
+    pub(in crate::operation::remote) fn gitlink_with(
+        &self,
+        target: &str,
+        cancelled: &AtomicBool,
+        command: impl FnOnce(&Contact, &Scratch) -> Result<Command, Error>,
+    ) -> Result<GitlinkPack, Error> {
+        let deadline = Instant::now() + crate::cmd::GIT_TIMEOUT;
+        check(cancelled, deadline)?;
+        let scratch = Scratch::new(self.width, cancelled)?;
+        let git = command(self, &scratch)?;
+        receive::heads(&scratch, git, self.width, cancelled, deadline)?;
+        check(cancelled, deadline)?;
+        let mut verify = scratch.git();
+        verify.args(["cat-file", "-t", target]);
+        if crate::trusted::run_until(verify, std::process::Stdio::null(), 32, cancelled, deadline)?
+            != b"commit\n"
+        {
+            return Err(Unsupported);
+        }
+        let (store, hash) = super::objects::stage(
+            &scratch,
+            None,
+            std::iter::once(target),
+            self.width,
+            cancelled,
+            deadline,
+        )?;
+        Ok(GitlinkPack { store, hash })
+    }
+}
+
 #[derive(Clone, Eq, PartialEq)]
 struct Local {
     direct: Tips,

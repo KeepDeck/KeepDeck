@@ -21,6 +21,7 @@ pub enum Error {
     Unsupported,
     Unavailable,
     Missing,
+    Transport(connection::Error),
 }
 
 impl From<GitError> for Error {
@@ -200,6 +201,14 @@ fn clean(child: &Checkout, expected: Option<&str>) -> Result<String, Error> {
 }
 
 pub fn preview(c: &Checkout, version: &str, selection: Selection) -> Result<Plan, Error> {
+    let plan = pin(c, version, selection)?;
+    if !plan.available() {
+        return Err(Missing);
+    }
+    Ok(plan)
+}
+
+fn pin(c: &Checkout, version: &str, selection: Selection) -> Result<Plan, Error> {
     let registration = parent(c, version, &selection)?;
     let child = submodule::child(c, &selection.path)?.ok_or(Changed)?;
     let child_version = clean(&child, selection.current.as_deref())?;
@@ -209,11 +218,6 @@ pub fn preview(c: &Checkout, version: &str, selection: Selection) -> Result<Plan
         .is_none_or(|oid| oid.len() != selection.index.len())
     {
         return Err(Unsupported);
-    }
-    if !operation::git(child.selected(), &["cat-file", "-t", &selection.index])
-        .is_ok_and(|v| v == b"commit\n")
-    {
-        return Err(Missing);
     }
     Ok(Plan {
         version: version.into(),
@@ -225,6 +229,14 @@ pub fn preview(c: &Checkout, version: &str, selection: Selection) -> Result<Plan
 }
 
 impl Plan {
+    fn available(&self) -> bool {
+        operation::git(
+            self.child.selected(),
+            &["cat-file", "-t", &self.selection.index],
+        )
+        .is_ok_and(|v| v == b"commit\n")
+    }
+
     pub fn checkout(&self) -> &Checkout {
         &self.child
     }
@@ -239,6 +251,13 @@ impl Plan {
         if parent(c, &self.version, &self.selection)? != self.registration {
             return Err(Changed);
         }
+        self.verify_child(c)?;
+        head.verify()?;
+        lock.owned()?;
+        self.detach()
+    }
+
+    fn verify_child(&self, c: &Checkout) -> Result<(), Error> {
         let current = submodule::child(c, &self.selection.path)?.ok_or(Changed)?;
         self.child.verify().map_err(|_| Changed)?;
         if current.layout() != self.child.layout()
@@ -246,12 +265,206 @@ impl Plan {
         {
             return Err(Changed);
         }
-        head.verify()?;
-        lock.owned()?;
+        Ok(())
+    }
+
+    fn detach(&self) -> Result<Outcome, Error> {
         Ok(branch::detach_gitlink(
             &self.child,
             &self.child_version,
             &self.selection.index,
         )?)
+    }
+}
+
+use super::connection::{self, fetch::GitlinkPack, Access, Contact, Direction};
+use std::sync::atomic::{AtomicBool, Ordering};
+mod init;
+#[cfg(test)]
+mod tests;
+
+impl From<connection::Error> for Error {
+    fn from(error: connection::Error) -> Self {
+        Self::Transport(error)
+    }
+}
+
+impl From<super::Error> for Error {
+    fn from(error: super::Error) -> Self {
+        match error {
+            super::Error::Changed => Changed,
+            super::Error::Busy => Busy,
+            super::Error::Unavailable => Unavailable,
+            _ => Unsupported,
+        }
+    }
+}
+
+pub struct Download {
+    version: String,
+    selection: Selection,
+    registration: Registration,
+    contact: Contact,
+    access: Access,
+    target: Target,
+}
+
+enum Target {
+    Init(init::Destination),
+    Update(Box<Plan>),
+}
+
+fn network_config(c: &Checkout, url: &str, child: bool) -> Result<(), Error> {
+    let raw = config_rows(c, &["config", "--includes", "-z", "--list"])?;
+    for item in std::str::from_utf8(&raw)
+        .map_err(|_| Unsupported)?
+        .split_terminator('\0')
+    {
+        let (key, value) = item.split_once('\n').unwrap_or((item, ""));
+        if key.starts_with("url.") || (child && key == "remote.origin.url" && value != url) {
+            return Err(Unsupported);
+        }
+    }
+    Ok(())
+}
+
+pub fn contact(
+    c: &Checkout,
+    version: &str,
+    selection: Selection,
+    requested: Option<Access>,
+) -> Result<Download, Error> {
+    let registration = parent(c, version, &selection)?.ok_or(Unsupported)?;
+    let url = &registration.url;
+    network_config(c, url, false)?;
+    let access = requested.unwrap_or(if url.starts_with("https://") {
+        Access::Anonymous
+    } else {
+        Access::SshAgent
+    });
+    let contact = Contact::endpoint(
+        c,
+        registration.name.clone(),
+        url.clone(),
+        Direction::Fetch,
+        access,
+    )?;
+    let target = if selection.current.is_none() {
+        Target::Init(init::Destination::inspect(c, &selection, &registration)?)
+    } else {
+        let plan = pin(c, version, selection.clone())?;
+        if plan.available() {
+            return Err(Changed);
+        }
+        // A checkout the detach guard cannot identify must not trigger a download.
+        branch::worktrees::check(plan.checkout(), &[])?;
+        network_config(plan.checkout(), url, true)?;
+        Target::Update(Box::new(plan))
+    };
+    Ok(Download {
+        version: version.into(),
+        selection,
+        registration,
+        contact,
+        access,
+        target,
+    })
+}
+
+impl Download {
+    pub fn endpoint(&self) -> (&str, Access) {
+        (self.contact.address(), self.access)
+    }
+
+    fn verify(&self, c: &Checkout) -> Result<(), Error> {
+        c.verify().map_err(|_| Changed)?;
+        if parent(c, &self.version, &self.selection)?.as_ref() != Some(&self.registration) {
+            return Err(Changed);
+        }
+        match &self.target {
+            Target::Init(dest) => dest.verify(c, &self.selection),
+            Target::Update(plan) => {
+                network_config(plan.checkout(), self.contact.address(), true)?;
+                plan.verify_child(c)
+            }
+        }
+    }
+
+    /// The caller consumes a one-shot approval before this contact, then
+    /// releases the result unless a second approval authorizes publication.
+    pub fn fetch(self, c: &Checkout, cancelled: &AtomicBool) -> Result<Prepared, Error> {
+        self.fetch_with(c, cancelled, Contact::gitlink)
+    }
+
+    fn fetch_with(
+        self,
+        c: &Checkout,
+        cancelled: &AtomicBool,
+        receive: impl FnOnce(&Contact, &str, &AtomicBool) -> Result<GitlinkPack, connection::Error>,
+    ) -> Result<Prepared, Error> {
+        self.verify(c)?;
+        let pack = receive(&self.contact, &self.selection.index, cancelled)?;
+        if let Target::Init(dest) = &self.target {
+            dest.stage(
+                c,
+                &pack,
+                &self.selection.index,
+                self.contact.address(),
+                cancelled,
+            )?;
+        }
+        self.verify(c)?;
+        if cancelled.load(Ordering::Acquire) {
+            return Err(Transport(connection::Error::Cancelled));
+        }
+        Ok(Prepared {
+            request: self,
+            pack,
+        })
+    }
+}
+
+pub struct Prepared {
+    request: Download,
+    pack: GitlinkPack,
+}
+
+impl Prepared {
+    pub fn checkout(&self) -> Option<&Checkout> {
+        match &self.request.target {
+            Target::Update(plan) => Some(plan.checkout()),
+            Target::Init(_) => None,
+        }
+    }
+
+    pub fn publish(self, c: &Checkout) -> Result<Outcome, Error> {
+        let private = open_dir(&c.layout().private).map_err(|_| Changed)?;
+        let lock = index::FileLock::index(&private)?;
+        let base = index::Base::read(c)?;
+        let mut head = index::Head::acquire(&base)?;
+        let request = self.request;
+        request.verify(c)?;
+        head.verify()?;
+        lock.owned()?;
+        match &request.target {
+            Target::Update(plan) => {
+                let _keep = self.pack.import(plan.checkout())?;
+                request.verify(c)?;
+                head.verify()?;
+                lock.owned()?;
+                plan.detach()
+            }
+            Target::Init(dest) => {
+                let name = &request.registration.name;
+                let cfg = super::publish::prepare(c, &super::contents(c)?, |edit| {
+                    edit(&[&format!("submodule.{name}.url"), request.contact.address()])?;
+                    edit(&[&format!("submodule.{name}.active"), "true"])
+                })?;
+                request.verify(c)?;
+                head.verify()?;
+                lock.owned()?;
+                dest.publish(c, &request.selection, cfg)
+            }
+        }
     }
 }

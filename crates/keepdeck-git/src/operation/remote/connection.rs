@@ -125,6 +125,19 @@ impl Contact {
             Direction::Push => info.push.or(info.url),
         }
         .ok_or(Error::Unsupported)?;
+        Self::endpoint(checkout, info.name, address, direction, access)
+    }
+
+    pub(super) fn endpoint(
+        checkout: &Checkout,
+        name: String,
+        address: String,
+        direction: Direction,
+        access: Access,
+    ) -> Result<Self, Error> {
+        if !config::valid_url(&address) {
+            return Err(Error::Unsupported);
+        }
         let agent = match (address.starts_with("https://"), access) {
             (true, Access::Anonymous) => None,
             (true, Access::SystemCredentials) => {
@@ -146,7 +159,7 @@ impl Contact {
         }
         root(checkout)?;
         Ok(Self {
-            name: info.name,
+            name,
             address,
             direction,
             access,
@@ -317,12 +330,12 @@ fn parse(
     Ok(tips)
 }
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use std::os::unix::net::UnixListener;
 
     // Only the test can replace the approved endpoint with a private file transport.
-    pub(super) fn peer(client: &Scratch, dir: &Path) -> Command {
+    pub(in crate::operation::remote) fn peer(client: &Scratch, dir: &Path) -> Command {
         let mut git = client.git();
         git.env("GIT_ALLOW_PROTOCOL", "file")
             .env("GIT_CONFIG_COUNT", "1")
