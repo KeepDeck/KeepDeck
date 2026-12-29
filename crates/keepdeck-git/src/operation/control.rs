@@ -536,7 +536,18 @@ fn outcome(checkout: &Checkout, plan: &Plan, action: Action, exit: bool) -> Outc
 // Refuse a non-local worktree HEAD and symbolic users outside the
 // namespaces in the snapshot, including another remote's HEAD.
 pub(crate) fn check_symbolic_users(checkout: &Checkout, reference: &str) -> Result<(), Error> {
-    super::branch::worktrees::check(checkout, &[]).map_err(|_| Unsupported)?;
+    use super::branch::{folded, worktrees};
+    worktrees::check(checkout, &[]).map_err(|_| Unsupported)?;
+    let target = folded(reference);
+    let same_ref = |name: &[u8]| {
+        if name.is_empty() {
+            return false;
+        }
+        name.eq_ignore_ascii_case(reference.as_bytes())
+            || (!name.is_ascii() || !reference.is_ascii())
+                && std::str::from_utf8(name).is_ok_and(|s| folded(s) == target)
+    };
+    worktrees::check_private_users(checkout, same_ref).map_err(|_| Unsupported)?;
     let links = guard::read(
         checkout.selected(),
         &["for-each-ref", "--format=%(symref)"],
@@ -546,7 +557,7 @@ pub(crate) fn check_symbolic_users(checkout: &Checkout, reference: &str) -> Resu
         || links
             .bytes
             .split(|b| *b == b'\n')
-            .any(|name| name.eq_ignore_ascii_case(reference.as_bytes()))
+            .any(same_ref)
     {
         return Err(Unsupported);
     }

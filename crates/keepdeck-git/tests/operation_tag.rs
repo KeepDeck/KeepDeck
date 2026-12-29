@@ -174,6 +174,18 @@ fn same_commit_does_not_authorize_another_annotation_or_symbolic_reference() {
     );
     assert_eq!(preview(&c, &version(&c), &action), Err(Error::Unsupported));
     git(dir, &["symbolic-ref", "-d", "refs/notes/alias"], b"");
+    let other = tempfile::tempdir().unwrap();
+    let linked = other.path().join("linked");
+    git(dir, &["worktree", "add", "-qb", "linked", linked.to_str().unwrap()], b"");
+    let linked = Checkout::open(&linked).unwrap();
+    let version_before = version(&linked);
+    let plan = preview(&linked, &version_before, &action).unwrap();
+    let alias = "refs/worktree/tag-alias";
+    git(dir, &["symbolic-ref", alias, "refs/tags/rel"], b"");
+    assert_eq!(preview(&linked, &version(&linked), &action), Err(Error::Unsupported));
+    assert!(run(&linked, &version_before, &action, &plan.evidence()).is_err());
+    assert_eq!(git(dir, &["rev-parse", alias], b""), replacement.oid);
+    git(dir, &["symbolic-ref", "-d", alias], b"");
     git(
         dir,
         &["update-ref", "refs/tags/other", &replacement.oid],

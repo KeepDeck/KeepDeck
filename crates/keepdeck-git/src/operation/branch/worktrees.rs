@@ -37,10 +37,30 @@ fn reserved(dir: &File, names: &[&str]) -> Result<bool, Error> {
 // Stay under the common Git directory. Never follow a registered worktree
 // path to inspect a different checkout.
 fn reservations(checkout: &Checkout, main: &Path, names: &[&str]) -> Result<(), Error> {
+    each_admin(checkout, |admin, primary| {
+        if !reserved(admin, names)? {
+            return Ok(());
+        }
+        if primary {
+            return Err(Occupied(main.to_owned()));
+        }
+        let pointer = marker(admin, "gitdir", 8192)?.ok_or(Busy)?;
+        let path = Path::new(OsStr::from_bytes(
+            pointer.strip_suffix(b"\n").unwrap_or(&pointer),
+        ));
+        if !path.is_absolute() || !path.ends_with(".git") {
+            return Err(Busy);
+        }
+        Err(Occupied(path.parent().ok_or(Busy)?.to_owned()))
+    })
+}
+
+fn each_admin(
+    checkout: &Checkout,
+    mut visit: impl FnMut(&File, bool) -> Result<(), Error>,
+) -> Result<(), Error> {
     let common = open_dir(&checkout.layout().common).map_err(|_| Changed)?;
-    if reserved(&common, names)? {
-        return Err(Occupied(main.to_owned()));
-    }
+    visit(&common, true)?;
     if !exists(&common, "worktrees", Kind::Dir)? {
         return Ok(());
     }
@@ -59,15 +79,74 @@ fn reservations(checkout: &Checkout, main: &Path, names: &[&str]) -> Result<(), 
         }
         let admin =
             open_beneath(&links, Path::new(OsStr::from_bytes(name))).map_err(|_| Unavailable)?;
-        if reserved(&admin, names)? {
-            let pointer = marker(&admin, "gitdir", 8192)?.ok_or(Busy)?;
-            let path = Path::new(OsStr::from_bytes(
-                pointer.strip_suffix(b"\n").unwrap_or(&pointer),
-            ));
-            if !path.is_absolute() || !path.ends_with(".git") {
-                return Err(Busy);
+        visit(&admin, false)?;
+    }
+    Ok(())
+}
+
+// for-each-ref only sees the selected checkout's private refs. These
+// namespaces live under each admin directory, even for an offline tree.
+pub(in crate::operation) fn check_private_users(
+    checkout: &Checkout,
+    matches: impl Fn(&[u8]) -> bool,
+) -> Result<(), Error> {
+    let mut budget = 1024 * 1024;
+    each_admin(checkout, |admin, _| {
+        for name in ["refs/worktree", "refs/bisect", "refs/rewritten"] {
+            if exists(admin, name, Kind::Dir)? {
+                let dir = open_beneath(admin, Path::new(name)).map_err(|_| Unsupported)?;
+                check_links(&dir, &matches, &mut budget, 0)?;
             }
-            return Err(Occupied(path.parent().ok_or(Busy)?.to_owned()));
+        }
+        Ok(())
+    })
+}
+
+fn check_links(
+    dir: &File,
+    matches: &impl Fn(&[u8]) -> bool,
+    budget: &mut usize,
+    depth: usize,
+) -> Result<(), Error> {
+    use keepdeck_fs::beneath::{stat_at, stat_of};
+    use std::io::Read;
+
+    if depth >= 64 {
+        return Err(Unsupported);
+    }
+    for entry in rustix::fs::Dir::read_from(dir).map_err(|_| Unsupported)? {
+        let entry = entry.map_err(|_| Unavailable)?;
+        let leaf = entry.file_name().to_bytes();
+        if matches!(leaf, b"." | b"..") {
+            continue;
+        }
+        *budget = budget.checked_sub(64 + leaf.len()).ok_or(Unsupported)?;
+        let name = OsStr::from_bytes(leaf);
+        let before = stat_at(dir, name).map_err(|_| Changed)?;
+        if !matches!(before.kind, Kind::Dir | Kind::File) {
+            return Err(Unsupported);
+        }
+        let file = open_beneath(dir, Path::new(name)).map_err(|_| Unsupported)?;
+        if stat_of(&file).map_err(|_| Changed)? != before {
+            return Err(Changed);
+        }
+        match before.kind {
+            Kind::Dir => check_links(&file, matches, budget, depth + 1)?,
+            Kind::File if before.len <= 4096 + 8 => {
+                *budget = budget.checked_sub(before.len as usize).ok_or(Unsupported)?;
+                let mut bytes = Vec::new();
+                (&file).take(before.len + 1).read_to_end(&mut bytes).map_err(|_| Unavailable)?;
+                if bytes.len() as u64 != before.len {
+                    return Err(Changed);
+                }
+                if bytes.strip_prefix(b"ref:").is_some_and(|target| matches(target.trim_ascii())) {
+                    return Err(Unsupported);
+                }
+            }
+            _ => return Err(Unsupported),
+        }
+        if stat_at(dir, name).map_err(|_| Changed)? != before {
+            return Err(Changed);
         }
     }
     Ok(())

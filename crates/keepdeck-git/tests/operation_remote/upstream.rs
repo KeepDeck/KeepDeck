@@ -81,6 +81,18 @@ fn forget_rejects_moved_or_redirected_refs_and_symbolic_users() {
     git(dir, &["symbolic-ref", "refs/notes/alias", main], b"");
     assert_eq!(run(), Err(Error::Unsupported));
     git(dir, &["symbolic-ref", "-d", "refs/notes/alias"], b"");
+    let other = tempfile::tempdir().unwrap();
+    let linked = other.path().join("linked");
+    git(dir, &["worktree", "add", "-qb", "linked", linked.to_str().unwrap()], b"");
+    let alias = "refs/worktree/nested/alias";
+    let v = version(&c);
+    let proof = preview().unwrap().evidence();
+    git(&linked, &["symbolic-ref", alias, main], b"");
+    assert_eq!(preview(), Err(Error::Unsupported));
+    assert!(forget::run(&c, &v, "origin", merge, &proof).is_err());
+    assert_eq!(git(&linked, &["rev-parse", alias], b""), git(dir, &["rev-parse", main], b""));
+    git(&linked, &["symbolic-ref", "-d", alias], b"");
+    assert!(preview().is_ok());
     git(dir, &["symbolic-ref", main, merge], b"");
     assert!(run().is_err());
     assert_eq!(preview(), Err(Error::Unsupported));
