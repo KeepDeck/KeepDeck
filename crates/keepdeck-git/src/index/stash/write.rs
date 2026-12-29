@@ -47,21 +47,6 @@ fn paths(files: &[File]) -> Vec<Vec<u8>> {
     files.iter().map(|f| f.path.clone()).collect()
 }
 
-fn working(edit: &Edit<'_>, image: Option<&discard::Image>) -> Result<Option<Stage>, Error> {
-    image
-        .map(|f| {
-            Ok(Stage {
-                mode: if f.mode & 0o100 != 0 {
-                    0o100755
-                } else {
-                    0o100644
-                },
-                oid: edit.stash_object(&f.data, false)?.into(),
-            })
-        })
-        .transpose()
-}
-
 fn build(c: &Checkout, version: &str, action: &Action, seconds: Option<u64>) -> Result<Job, Error> {
     let snap = current(c, version)?;
     if snap.operation != Some(operation::Operation::None) || snap.status.submodules_unchecked {
@@ -148,7 +133,7 @@ fn build(c: &Checkout, version: &str, action: &Action, seconds: Option<u64>) -> 
                 }
                 Err(e) => return Err(e),
             };
-            let live = working(&edit, original.as_ref())?;
+            let live = discard::working_stage(&edit, original.as_ref())?;
             if save {
                 if file.untracked != (before.is_none() && at_head.is_none())
                     || !file.untracked && before.is_none() && live.is_some()
@@ -314,7 +299,7 @@ pub fn run(c: &Checkout, version: &str, action: &Action, expected: &str) -> Resu
                 }
                 let edit = Edit::publishing(&base, &mut inputs, &head)?.durable();
                 for (file, entry) in job.plan.files.iter().zip(&job.work) {
-                    if working(&edit, entry.original.as_ref())? != file.working {
+                    if discard::working_stage(&edit, entry.original.as_ref())? != file.working {
                         return Err(Changed);
                     }
                 }

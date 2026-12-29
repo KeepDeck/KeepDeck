@@ -153,7 +153,7 @@ pub(in crate::operation) fn parse(bytes: &[u8]) -> Result<Vec<Entry<'_>>, Error>
     Ok(entries)
 }
 
-pub(in crate::operation) fn check(checkout: &Checkout, names: &[&str]) -> Result<Vec<u8>, Error> {
+pub(crate) fn check(checkout: &Checkout, names: &[&str]) -> Result<Vec<u8>, Error> {
     let bytes = listing(checkout)?;
     let entries = parse(&bytes)?;
     let mut selected = false;

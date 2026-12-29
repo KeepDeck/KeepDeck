@@ -8,6 +8,7 @@ mod evidence;
 mod inputs;
 mod lock;
 mod partial;
+pub mod reset;
 pub mod stash;
 
 pub(crate) use evidence::state_digest;

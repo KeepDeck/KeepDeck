@@ -108,7 +108,7 @@ impl Candidate {
     }
 }
 
-fn identity(checkout: &Checkout) -> Result<[u8; 32], Error> {
+pub(super) fn identity(checkout: &Checkout) -> Result<[u8; 32], Error> {
     let layout = checkout.layout();
     let mut hash = Sha256::new();
     for dir in [&layout.root, &layout.private, &layout.common] {
@@ -169,6 +169,24 @@ pub(super) fn working(
     Ok(Some(Image { mode, data }))
 }
 
+pub(super) fn working_stage(
+    edit: &Edit<'_>,
+    image: Option<&Image>,
+) -> Result<Option<Stage>, Error> {
+    image
+        .map(|f| {
+            Ok(Stage {
+                mode: if f.mode & 0o100 != 0 {
+                    0o100755
+                } else {
+                    0o100644
+                },
+                oid: edit.stash_object(&f.data, false)?.into(),
+            })
+        })
+        .transpose()
+}
+
 pub(super) fn target(
     edit: &Edit<'_>,
     stage: &Stage,
@@ -190,7 +208,7 @@ pub(super) fn target(
     Ok(Image { mode, data })
 }
 
-fn snapshot(checkout: &Checkout, version: &str) -> Result<snapshot::Snapshot, Error> {
+pub(super) fn snapshot(checkout: &Checkout, version: &str) -> Result<snapshot::Snapshot, Error> {
     let snap = snapshot::read_for_index(checkout).map_err(|e| match e {
         snapshot::SnapshotError::Changed => Changed,
         snapshot::SnapshotError::Unavailable => Unavailable,

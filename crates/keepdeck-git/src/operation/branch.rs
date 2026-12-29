@@ -1,6 +1,6 @@
 //! Local branch changes under the caller's repository lock. A preview is
 //! process-local evidence, never authority to run an arbitrary Git command.
-pub(super) mod worktrees;
+pub(crate) mod worktrees;
 
 use super::control::{self, Outcome};
 use super::{exists, fingerprint, git, oid, plan, Operation};

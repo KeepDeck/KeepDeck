@@ -71,7 +71,7 @@ fn observe(checkout: &Checkout, version: &str) -> Result<Snapshot, Error> {
     Ok(snap)
 }
 
-pub(super) fn check_history(checkout: &Checkout) -> Result<(), Error> {
+pub(crate) fn check_history(checkout: &Checkout) -> Result<(), Error> {
     // A boundary or graft can change ancestry without moving either tip.
     let common = open_dir(&checkout.layout().common).map_err(|_| Unavailable)?;
     for file in ["shallow", "info/grafts"] {
