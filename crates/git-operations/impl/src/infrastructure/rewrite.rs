@@ -137,6 +137,7 @@ pub(super) fn acknowledge_plan(
             groups: Vec::new(),
             resume: None,
             acknowledge: Some(id.to_owned()),
+            needs_message: None,
         },
     ))
 }
@@ -212,6 +213,9 @@ pub(super) fn run(
     approved: &GitIntegrationPlan,
 ) -> Result<Outcome, Failure> {
     let plan = approved.rewrite.as_ref().ok_or(Failure::Stale)?;
+    if plan.needs_message == Some(true) {
+        return Err(Failure::CommitMessage);
+    }
     if let Some(receipt) = &plan.acknowledge {
         // Already inside the repository write permit. No Git operation
         // or new publication receipt is needed for this acknowledgement.

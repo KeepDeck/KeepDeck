@@ -199,13 +199,16 @@ async fn empty_original_message_is_refused_before_detach_unless_reworded() {
     );
     let tip = read(root, &["rev-parse", "HEAD"]);
     steps[2].oid = tip.clone();
-    steps[2].action = Action::Edit;
     let session = Session::open(root).await;
+    let draft = session.preview(&base, 1, Request::Plan { steps: None }).await.unwrap();
+    // A caller bypassing both the plugin and the host must not be able to
+    // use a draft token, even with a fresh operation ID.
+    assert_eq!(session.start(&id(), &draft).await, Err(GitFailure::Stale));
     assert_eq!(
         session
             .preview(
                 &base,
-                1,
+                2,
                 Request::Plan {
                     steps: Some(steps.clone())
                 }
@@ -216,11 +219,21 @@ async fn empty_original_message_is_refused_before_detach_unless_reworded() {
     assert_eq!(read(root, &["rev-parse", "HEAD"]), tip);
     assert_eq!(read(root, &["symbolic-ref", "HEAD"]), "refs/heads/main");
     assert!(!home.path().join("journal").exists());
-    steps[2].message = Some("Reworded".into());
-    session
-        .preview(&base, 2, Request::Plan { steps: Some(steps) })
+    steps[2].action = Action::Drop;
+    let dropped = session
+        .preview(&base, 3, Request::Plan { steps: Some(steps.clone()) })
         .await
         .unwrap();
+    steps[2].action = Action::Pick;
+    steps[2].message = Some("Reworded".into());
+    let reworded = session
+        .preview(&base, 4, Request::Plan { steps: Some(steps) })
+        .await
+        .unwrap();
+    assert_eq!(session.start(&id(), &dropped).await, Err(GitFailure::Stale));
+    assert_eq!(session.start(&id(), &reworded).await, Ok(Outcome::Completed));
+    assert_eq!(read(root, &["log", "-1", "--format=%s"]), "Reworded");
+    assert_eq!(read(root, &["show", "HEAD:one"]), "third");
 }
 
 #[tokio::test]

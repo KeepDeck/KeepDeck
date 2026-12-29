@@ -146,7 +146,9 @@ impl Planner {
             Ok(Observed::Contact(plan)) => Some(Grant::Contact(plan.clone())),
             Ok(Observed::CommitApproved(plan)) => Some(Grant::Commit(plan.clone())),
             Ok(Observed::Approved(Approval::Integration(p)))
-                if p.relation == GitRelation::Current && p.rewrite.is_none() =>
+                if p.rewrite.as_ref().map_or(p.relation == GitRelation::Current, |r| {
+                    r.needs_message == Some(true)
+                }) =>
             {
                 None
             }

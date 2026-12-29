@@ -208,6 +208,10 @@ pub struct GitRewritePlan {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub acknowledge: Option<String>,
+    /// A read-only initial draft or legacy stop needs a replacement message.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub needs_message: Option<bool>,
 }
 
 #[derive(Clone, Eq, PartialEq, Deserialize, Serialize, TS)]

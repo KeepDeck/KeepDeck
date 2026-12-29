@@ -21,6 +21,7 @@ pub(crate) fn arrange<'a>(
 ) -> Result<GitRewritePlan, GitFailure> {
     let invalid = GitFailure::OperationUnsupported;
     let originals: Vec<_> = originals.collect();
+    let initial = steps.is_none();
     let steps = steps.unwrap_or_else(|| {
         originals
             .iter()
@@ -65,9 +66,10 @@ pub(crate) fn arrange<'a>(
                 }
             }
         }
-        if groups
-            .last()
-            .is_some_and(|group| group.message.len() > MAX_MESSAGE)
+        if !initial
+            && groups
+                .last()
+                .is_some_and(|group| group.message.len() > MAX_MESSAGE)
         {
             return Err(GitFailure::CommitMessage);
         }
@@ -77,14 +79,16 @@ pub(crate) fn arrange<'a>(
     }
     // Validate the effective message after folding. An empty original can
     // still be dropped, reworded or combined with a meaningful message.
-    for group in &groups {
-        check_message(&group.message)?;
+    let invalid_message = groups.iter().any(|g| check_message(&g.message).is_err());
+    if invalid_message && !initial {
+        return Err(GitFailure::CommitMessage);
     }
     Ok(GitRewritePlan {
         steps,
         groups,
         resume: None,
         acknowledge: None,
+        needs_message: invalid_message.then_some(true),
     })
 }
 
@@ -150,11 +154,12 @@ impl Cursor {
             return Err(GitFailure::Stale);
         }
         let group = plan.groups.get_mut(self.group).ok_or(GitFailure::Stale)?;
-        if !abort {
-            check_message(message.as_deref().unwrap_or(&group.message))?;
-        }
+        plan.needs_message = None;
         if let Some(text) = message {
+            check_message(&text)?;
             group.message = text;
+        } else if !abort && check_message(&group.message).is_err() {
+            plan.needs_message = Some(true);
         }
         Ok(())
     }
@@ -265,6 +270,25 @@ mod tests {
         ));
     }
     #[test]
+    fn initial_empty_messages_require_a_reviewed_replacement_or_drop() {
+        let originals = || [("a", ""), ("b", "Two")].into_iter();
+        let draft = arrange(originals(), None).unwrap();
+        assert_eq!(draft.needs_message, Some(true));
+        assert_eq!(draft.groups[0].message, "");
+        let mut steps = draft.steps;
+        steps[0].message = Some(" ".into());
+        assert!(matches!(
+            arrange(originals(), Some(steps.clone())),
+            Err(GitFailure::CommitMessage)
+        ));
+        steps[0].action = Drop;
+        steps[0].message = None;
+        let dropped = arrange(originals(), Some(steps)).unwrap();
+        assert_eq!(dropped.needs_message, None);
+        assert_eq!(dropped.groups[0].message, "Two");
+    }
+
+    #[test]
     fn a_legacy_empty_message_allows_abort_or_reword_but_not_implicit_continue() {
         let mut saved = plan(&[("a", Edit, None), ("b", Drop, None), ("c", Drop, None)]).unwrap();
         saved.groups[0].message.clear();
@@ -272,15 +296,19 @@ mod tests {
             phase: Phase::Edit,
             ..Cursor::default()
         };
+        cursor.resume(&mut saved, false, None, true, true).unwrap();
+        assert_eq!(saved.needs_message, Some(true));
         assert_eq!(
-            cursor.resume(&mut saved, false, None, true, true),
+            cursor.resume(&mut saved, false, Some(" ".into()), true, true),
             Err(GitFailure::CommitMessage)
         );
         assert!(cursor.resume(&mut saved, true, None, true, false).is_ok());
+        assert_eq!(saved.needs_message, None);
         cursor
             .resume(&mut saved, false, Some("Reworded".into()), true, true)
             .unwrap();
         assert_eq!(saved.groups[0].message, "Reworded");
+        assert_eq!(saved.needs_message, None);
     }
 
     #[test]
