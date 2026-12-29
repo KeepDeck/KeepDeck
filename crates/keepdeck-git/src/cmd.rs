@@ -462,24 +462,28 @@ pub(crate) struct StderrDrain {
 }
 
 impl StderrDrain {
-    pub(crate) fn start(mut pipe: ChildStderr) -> Self {
+    pub(crate) fn start(pipe: ChildStderr) -> Self {
+        Self::drain(pipe, cfg!(unix))
+    }
+
+    fn drain(mut pipe: ChildStderr, can_poll: bool) -> Self {
         let owner = Arc::new(());
         let live = Arc::downgrade(&owner);
         let (tx, prefix) = mpsc::channel();
         std::thread::spawn(move || {
             // One extra byte distinguishes an exact fit from a cut.
             let limit = STDERR_MAX_BYTES + 1;
-            let mut head = Vec::with_capacity(limit);
+            let mut head = Some(Vec::with_capacity(limit));
             let mut buf = [0; 8192];
             loop {
                 let finished = live.strong_count() == 0;
-                if finished && head.len() == limit {
+                if finished && head.as_ref().is_none_or(|bytes| bytes.len() == limit) {
                     break;
                 }
                 // A writer outside the helper group can keep the pipe open
                 // forever. After exit, collect only bytes already available.
                 #[cfg(unix)]
-                {
+                if can_poll {
                     use rustix::event::{poll, PollFd, PollFlags, Timespec};
                     let mut fds = [PollFd::new(&pipe, PollFlags::IN)];
                     let timeout = Timespec {
@@ -495,13 +499,25 @@ impl StderrDrain {
                 }
                 match pipe.read(&mut buf) {
                     Ok(0) => break,
-                    Ok(n) => head.extend_from_slice(&buf[..n.min(limit - head.len())]),
+                    Ok(n) => {
+                        if let Some(bytes) = &mut head {
+                            bytes.extend_from_slice(&buf[..n.min(limit - bytes.len())]);
+                            // A blocking read may never return again. Send the final
+                            // prefix now, then keep draining while the owner lives.
+                            if !can_poll && bytes.len() == limit {
+                                let _ = tx.send(std::mem::take(bytes));
+                                head = None;
+                            }
+                        }
+                    }
                     Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
                     Err(_) => break,
                 }
             }
             drop(pipe);
-            let _ = tx.send(head);
+            if let Some(bytes) = head {
+                let _ = tx.send(bytes);
+            }
         });
         Self { owner, prefix }
     }
@@ -731,6 +747,37 @@ mod tests {
         assert_eq!(
             writer.write(b"more").unwrap_err().kind(),
             std::io::ErrorKind::BrokenPipe
+        );
+    }
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn blocking_drain_delivers_a_full_prefix_before_eof_and_keeps_reading() {
+        use std::io::Write;
+        let (reader, mut writer) = std::io::pipe().unwrap();
+        #[cfg(unix)]
+        let pipe = std::os::fd::OwnedFd::from(reader);
+        #[cfg(windows)]
+        let pipe = std::os::windows::io::OwnedHandle::from(reader);
+        let drain = StderrDrain::drain(ChildStderr::from(pipe), false);
+        writer.write_all(&[b'x'; STDERR_MAX_BYTES + 1]).unwrap();
+        let prefix = drain.prefix.recv_timeout(STDERR_GRACE).unwrap();
+        assert_eq!(prefix, [b'x'; STDERR_MAX_BYTES + 1]);
+        // A live process can still write more than the pipe capacity. Keep
+        // the writer open until the caller releases ownership.
+        let (tx, rx) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let result = writer.write_all(&[b'y'; 8192].repeat(256));
+            let _ = tx.send((result, writer));
+        });
+        let (result, writer) = rx.recv_timeout(GIT_TIMEOUT).unwrap();
+        result.unwrap();
+        drop(drain.owner);
+        drop(writer);
+        worker.join().unwrap();
+        assert_eq!(
+            drain.prefix.recv_timeout(STDERR_GRACE),
+            Err(RecvTimeoutError::Disconnected)
         );
     }
 
