@@ -1,10 +1,9 @@
-import { memo, useMemo, useState, useSyncExternalStore } from "react";
+import { memo, useState, useSyncExternalStore } from "react";
 import type { GitGraphRow, GitSnapshot } from "@keepdeck/plugin-api";
 import { Button, CloseIcon, Dropdown, noAutoCorrect } from "@keepdeck/ui-kit";
 import { FixedList } from "@keepdeck/ui-kit/VirtualList";
 import type { LaneRow } from "./lanes";
 import { Lane } from "./Lane";
-import { gitName } from "./names";
 import type { GraphModel, SearchMode } from "./graphModel";
 
 const modes = [
@@ -20,23 +19,6 @@ const keyOf = (row: GitGraphRow) => row.oid;
 export function commitDate(seconds: number) {
   const date = new Date(seconds * 1000);
   return Number.isNaN(date.getTime()) ? "Unknown date" : dates.format(date);
-}
-
-function references({ repository, head }: GitSnapshot) {
-  const refs = new Map<string, string[]>();
-  function add(oid: string, label: string) {
-    const labels = refs.get(oid);
-    if (labels) labels.push(label);
-    else refs.set(oid, [label]);
-  }
-  if (head.kind !== "unborn") add(head.oid, "HEAD");
-  const upstream = repository?.upstream && "refs/remotes/" + gitName(repository.upstream);
-  for (const ref of repository?.refs ?? []) {
-    const full = gitName(ref.name);
-    const label = full.replace(/^refs\/(heads|remotes)\//, "").replace(/^refs\/tags\//, "tag ");
-    add(ref.oid, full === upstream ? "↑ " + label : label);
-  }
-  return refs;
 }
 
 function SearchBox({ graph }: { graph: GraphModel }) {
@@ -108,12 +90,11 @@ const Commit = memo(function Commit({ row, selected, tabIndex, refs, line, width
   );
 });
 
-function Commits({ graph, snapshot, matches }: { graph: GraphModel; snapshot: GitSnapshot; matches: boolean }) {
+function Commits({ graph, matches }: { graph: GraphModel; matches: boolean }) {
   const { history } = graph;
   const walk = useSyncExternalStore(history.subscribe, history.getSnapshot);
   const results = useSyncExternalStore(graph.subscribe, graph.getSnapshot);
   const { rows, loading, failure } = results ?? walk;
-  const labels = useMemo(() => references(snapshot), [snapshot]);
   const more = results ? graph.more : history.more;
   return (
     <>
@@ -132,7 +113,7 @@ function Commits({ graph, snapshot, matches }: { graph: GraphModel; snapshot: Gi
             const line = matches ? undefined : graph.line(row);
             return (
               <Commit row={row} selected={row.oid === walk.selected?.oid} tabIndex={tabIndex}
-                refs={labels.get(row.oid)} line={line} width={graph.width()} select={history.select} />
+                refs={graph.labels(row.oid)} line={line} width={graph.width()} select={history.select} />
             );
           }}
         />
@@ -160,7 +141,7 @@ export const Graph = memo(function Graph({ graph, snapshot }: { graph: GraphMode
       <button type="button" className="kdg-wip" aria-pressed={!selected} onClick={() => history.select(null)}>
         Working tree <span>{snapshot.changes.length} {snapshot.changes.length === 1 ? "file" : "files"}</span>
       </button>
-      <Commits key={results ? results.mode + ":" + results.text : "graph"} graph={graph} snapshot={snapshot} matches={!!results} />
+      <Commits key={results ? results.mode + ":" + results.text : "graph"} graph={graph} matches={!!results} />
     </div>
   );
 });

@@ -1,4 +1,5 @@
-import type { GitFailure, GitGraphRow, GitOperations, GitSearch } from "@keepdeck/plugin-api";
+import type { GitFailure, GitGraphRow, GitOperations, GitSearch, GitSnapshot } from "@keepdeck/plugin-api";
+import { gitName } from "./names";
 import { createRows, emptyRows, type Rows } from "./rows";
 import { createHistory } from "./history";
 import { createLanes, type LaneRow } from "./lanes";
@@ -12,6 +13,23 @@ interface Results {
   loading: boolean;
   next?: string;
   failure?: GitFailure;
+}
+
+function references({ repository, head }: GitSnapshot) {
+  const refs = new Map<string, string[]>();
+  function add(oid: string, label: string) {
+    const labels = refs.get(oid);
+    if (labels) labels.push(label);
+    else refs.set(oid, [label]);
+  }
+  if (head.kind !== "unborn") add(head.oid, "HEAD");
+  const upstream = repository?.upstream && "refs/remotes/" + gitName(repository.upstream);
+  for (const ref of repository?.refs ?? []) {
+    const full = gitName(ref.name);
+    const label = full.replace(/^refs\/(heads|remotes)\//, "").replace(/^refs\/tags\//, "tag ");
+    add(ref.oid, full === upstream ? "↑ " + label : label);
+  }
+  return refs;
 }
 
 export type GraphModel = ReturnType<typeof createGraphModel>;
@@ -29,6 +47,8 @@ export function createGraphModel(git: GitOperations, session: Session) {
   let matchPlace: number | undefined;
   let lanes = createLanes();
   let lines = new WeakMap<GitGraphRow, LaneRow>();
+  let labels = new Map<string, string[]>();
+  let upstream: string | undefined;
   let processed = 0;
   let width = 0;
 
@@ -69,16 +89,26 @@ export function createGraphModel(git: GitOperations, session: Session) {
     if (!result.ok) {
       publish({ ...pending, loading: false, failure: result.error });
       if (result.error === "revoked" || result.error === "changed") session.invalidate(scope, result.error);
+      else if (result.error === "stale") session.refresh();
       return;
     }
     const { rows, next } = result.value;
+    history.restoreFromMatches(rows);
     publish({ mode, text, rows: matches.append(rows), loading: false, next: next ?? undefined });
   }
 
   function sync() {
     const snapshot = session.getSnapshot().snapshot;
     const current = snapshot?.repository?.graphVersion;
-    if (scope === snapshot?.scope && version === current) return;
+    const sameGraph = scope === snapshot?.scope && version === current;
+    // The upstream setting can change without moving any of the tips.
+    const tracking = snapshot?.repository?.upstream;
+    const remote = tracking ? gitName(tracking) : undefined;
+    if (!sameGraph || upstream !== remote) {
+      labels = snapshot?.repository ? references(snapshot) : new Map<string, string[]>();
+      upstream = remote;
+    }
+    if (sameGraph) return;
     const repeat = scope === snapshot?.scope && current && results;
     scope = snapshot?.scope;
     version = current;
@@ -97,6 +127,7 @@ export function createGraphModel(git: GitOperations, session: Session) {
     history,
     line: (row: GitGraphRow) => lines.get(row),
     width: () => width,
+    labels: (oid: string) => labels.get(oid),
     place: (matches: boolean) => matches ? matchPlace : graphPlace,
     remember(matches: boolean, place: number) {
       if (matches) matchPlace = place;
@@ -116,7 +147,12 @@ export function createGraphModel(git: GitOperations, session: Session) {
     clear() {
       if (!results) return;
       if (scope && version && (results.loading || results.next)) {
-        void git.search(scope, version, { kind: "clear" }).catch(() => {});
+        const closing = scope;
+        void git.search(closing, version, { kind: "clear" }).then(result => {
+          if (!result.ok && (result.error === "changed" || result.error === "revoked")) {
+            session.invalidate(closing, result.error);
+          }
+        }, () => {});
       }
       matchPlace = undefined;
       matches = createRows<GitGraphRow>();

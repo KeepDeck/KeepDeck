@@ -32,6 +32,7 @@ it("keeps the Git draft through a document move but drops it when the workspace 
   const roots = new Map([["ws", { instance: "one", cwd: "/repo", assignedAt: 1, teams: {} }]]);
   let number = 0;
   let path = "first.txt";
+  const refName = vi.fn((name: string) => name);
   const commits = Array.from({ length: 128 }, (_, i) => ({
     oid: i ? i.toString(16).padStart(40, "0") : head.oid,
     subject: "Commit number " + i, timestamp: 1700000000 - i, author: "Alice", authorTruncated: false,
@@ -45,7 +46,7 @@ it("keeps the Git draft through a document move but drops it when the workspace 
     snapshot: vi.fn(async (_owner: string, scope: string): Promise<GitSnapshot> => ({
       scope, version: scope, head,
       repository: { graphVersion: "v", refs: ["refs/heads/topic", "refs/remotes/origin/topic"].map(name =>
-        ({ name, oid: head.oid, symbolic: null, upstream: null })), upstream: "origin/topic", ahead: 1, behind: 0, operation: { kind: "none" } },
+        ({ get name() { return refName(name); }, oid: head.oid, symbolic: null, upstream: null })), upstream: "origin/topic", ahead: 1, behind: 0, operation: { kind: "none" } },
       changes: [{ path, staged: "?", unstaged: "?", detail: { kind: "untracked" } }],
     })),
     wait: vi.fn(() => new Promise<never>(() => {})),
@@ -139,6 +140,8 @@ it("keeps the Git draft through a document move but drops it when the workspace 
     await act(async () => { secondWindow.dispatchEvent(new secondWindow.Event("focus")); });
     expect(host.textContent).toContain("renamed.txt");
     expect(ipc.snapshot).toHaveBeenCalledTimes(2);
+    // Search, document moves and WIP all reuse the same tips.
+    expect(refName).toHaveBeenCalledTimes(2);
     expect(ipc.wait).toHaveBeenCalledTimes(1);
     await act(async () => views.present(null));
     await act(async () => { secondWindow.dispatchEvent(new secondWindow.Event("focus")); });

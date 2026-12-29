@@ -42,6 +42,11 @@ export function createHistory(git: GitOperations, session: Session) {
     session.refresh();
   }
 
+  function restored(rows: readonly GitGraphRow[]) {
+    const oid = active && selections.get(active.target);
+    return state.selected ?? (oid ? rows.find(row => row.oid === oid) ?? null : null);
+  }
+
   async function read(walk: Walk) {
     const { scope, version, next } = walk;
     walk.next = undefined;
@@ -59,8 +64,7 @@ export function createHistory(git: GitOperations, session: Session) {
     const page = result.value;
     walk.next = page.next ?? undefined;
     walk.pages++;
-    const oid = selections.get(walk.target);
-    const selected = state.selected ?? (oid ? page.rows.find((row) => row.oid === oid) ?? null : null);
+    const selected = restored(page.rows);
     publish({ rows: walk.rows.append(page.rows), selected, loading: false, more: page.next !== null });
   }
 
@@ -111,6 +115,10 @@ export function createHistory(git: GitOperations, session: Session) {
       }
     },
     select,
+    restoreFromMatches(rows: readonly GitGraphRow[]) {
+      const selected = restored(rows);
+      if (selected !== state.selected) publish({ ...state, selected });
+    },
     dispose() {
       disposed = true;
       unsubscribe();
