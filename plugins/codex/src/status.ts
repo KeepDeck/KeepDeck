@@ -334,14 +334,15 @@ export const normalizeCodexProgram: NonNullable<AgentStatus["program"]>["normali
   const program = state?.program;
   const fold = (edge: AgentStatusEvent | null, next?: DecoderState["program"], from = state) =>
     codexQuestionStatus({ ...from, program: next }, { edge, receivedAt: at });
-  // Whether the turn a first report belongs to is already known.
   const running = state?.questions?.ended === false;
   switch (report.state) {
     case "working":
       if (program === "working") return null;
-      // Also after a "clear": an editor can take the terminal while a prompt
-      // stands, and give it back with the prompt gone.
-      return fold({ kind: program || running ? "resumed" : "turn-observed", at }, "working");
+      if (program === "blocked") return fold({ kind: "resumed", at }, "working");
+      // An approval may have closed while an editor held the terminal.
+      // A first working report cannot answer a Plan question from the rollout.
+      if (running) return fold({ kind: "resumed", reason: "permission", at }, "working");
+      return fold({ kind: "turn-observed", at }, "working");
     case "blocked": {
       const wait: AgentStatusEvent = { kind: "waiting", at, reason: report.reason === "question" ? "question" : "permission" };
       if (program || running) return fold(wait, "blocked");

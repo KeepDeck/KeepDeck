@@ -424,12 +424,12 @@ describe("Codex terminal lifecycle", () => {
   });
 
   it.each([
-    ["a chat that has said nothing", [] as const],
+    ["an empty side chat", ["working", "idle"] as const],
     ["a side chat that finished", ["working", "done"] as const],
     ["one whose result was seen", ["working", "done", "idle"] as const],
   ])("shows an approval though the terminal never said working: after %s", async (_, before) => {
-    // Verified live on codex 0.180.0: /side ends with "done", and the parent
-    // chat it returns to is already "blocked".
+    // On Codex 0.180.0 an empty /side reports idle and a finished one
+    // reports done. Returning to the parent can go straight to blocked.
     const h = await setup(codex, false);
     before.forEach((state, index) => h.program(state, 110 + index * 10));
     h.states.length = 0;
