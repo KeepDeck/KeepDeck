@@ -356,7 +356,6 @@ pub(crate) async fn review_notices<R: tauri::Runtime>(
     }
     let deadline = Instant::now() + Duration::from_secs(15);
     let page = service.access.lifecycle.borrow().value.page;
-    let reading = matches!(action, Action::Threads { .. } | Action::Thread { .. });
     let scope = git
         .review_access(owner.clone(), key.clone())
         .await
@@ -381,15 +380,9 @@ pub(crate) async fn review_notices<R: tauri::Runtime>(
     } else {
         operation.await?
     };
-    if reading || task.is_some() {
-        let scope = git.review_access(owner, key).await.map_err(|_| ())?;
-        let state = service.access.lifecycle.borrow();
-        let _held = scope.hold(state.value.live_roots()).ok_or(())?;
-        if state.value.page != page || Instant::now() >= deadline {
-            return Err(());
-        }
-    }
-    Ok(result)
+    review::on_page(&git, &service, owner, key, page, deadline, |_, _| Ok(result))
+        .await
+        .map_err(|_| ())
 }
 
 #[cfg(test)]

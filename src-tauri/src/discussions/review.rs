@@ -160,6 +160,27 @@ pub(crate) async fn review_git<R: tauri::Runtime>(
         tauri::async_runtime::spawn_blocking(move || run(&db, scope, page, query, deadline))
             .await
             .map_err(|_| Failure::Unavailable)?;
+    on_page(&git, &service, owner, key, page, deadline, |scope, state| {
+        Ok(Response {
+            answer: result?,
+            recipients: recipients(scope, state),
+        })
+    })
+    .await
+}
+
+/// A worker's pinned transaction does not pin the page receiving its answer.
+/// Recheck the selection once the last await is over, including for notices
+/// read without an open diff. Keep the guards only while projecting the reply.
+pub(super) async fn on_page<T>(
+    git: &GitOperations,
+    service: &Discussions,
+    owner: String,
+    key: String,
+    page: u64,
+    deadline: Instant,
+    reply: impl FnOnce(&ReviewAccess, &State) -> Result<T, Failure>,
+) -> Result<T, Failure> {
     let scope = git
         .review_access(owner, key)
         .await
@@ -171,8 +192,5 @@ pub(crate) async fn review_git<R: tauri::Runtime>(
     if state.value.page != page || Instant::now() >= deadline {
         return Err(Failure::Denied);
     }
-    Ok(Response {
-        answer: result?,
-        recipients: recipients(&scope, &state.value),
-    })
+    reply(&scope, &state.value)
 }

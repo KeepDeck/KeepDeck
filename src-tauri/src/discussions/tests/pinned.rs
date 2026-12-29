@@ -5,17 +5,7 @@ use keepdeck_git_operations::{
     infrastructure::GitOperations,
 };
 
-#[tokio::test]
-async fn the_pinned_user_can_delegate_ready_and_present_only_to_the_live_checkout_assignment() {
-    let dir = tempfile::tempdir().unwrap();
-    let repo = working_repo(dir.path());
-    let host = Host::with_root(
-        dir.path(),
-        FIRST,
-        Forget::default().gate(),
-        7,
-        repo.to_str().unwrap(),
-    );
+async fn select(host: &Host, dir: &Path) -> (GitOperations, String, String) {
     let roots = Roots {
         version: 1,
         live: host.lifecycle.borrow().value.live_roots().clone(),
@@ -28,7 +18,7 @@ async fn the_pinned_user_can_delegate_ready_and_present_only_to_the_live_checkou
     };
     let git = GitOperations::start(
         |_, _, _| unreachable!(),
-        dir.path().join("operations"),
+        dir.join("operations"),
         |_, _, _, act| act(),
         move || roots.clone(),
         |_, _| None,
@@ -39,6 +29,49 @@ async fn the_pinned_user_can_delegate_ready_and_present_only_to_the_live_checkou
         .await
         .unwrap()
         .scope;
+    (git, owner, key)
+}
+
+#[tokio::test]
+async fn the_last_notice_projection_needs_the_page_and_checkout_that_started_the_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = working_repo(dir.path());
+    let host = Host::with_root(
+        dir.path(),
+        FIRST,
+        Forget::default().gate(),
+        7,
+        repo.to_str().unwrap(),
+    );
+    let (git, owner, key) = select(&host, dir.path()).await;
+    let page = host.page();
+    let deliver = |page, due| {
+        review::on_page(&git, &host.db, owner.clone(), key.clone(), page, due, |_, _| {
+            Ok(bridge::Answer::Open(Vec::new()))
+        })
+    };
+    assert!(matches!(deliver(page, deadline()).await, Ok(bridge::Answer::Open(_))));
+    assert!(matches!(deliver(page, Instant::now()).await, Err(Failure::Denied)));
+    // A worker has returned. Replace only the page before its result is projected.
+    host.lifecycle.send_modify(|at| at.value.page += 1);
+    assert!(matches!(deliver(page, deadline()).await, Err(Failure::Denied)));
+    assert!(deliver(host.page(), deadline()).await.is_ok());
+    git.revoke(owner.clone());
+    assert!(matches!(deliver(host.page(), deadline()).await, Err(Failure::Denied)));
+}
+
+#[tokio::test]
+async fn the_pinned_user_can_delegate_ready_and_present_only_to_the_live_checkout_assignment() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = working_repo(dir.path());
+    let host = Host::with_root(
+        dir.path(),
+        FIRST,
+        Forget::default().gate(),
+        7,
+        repo.to_str().unwrap(),
+    );
+    let (git, owner, key) = select(&host, dir.path()).await;
     let query = |value| serde_json::from_value::<review::Query>(value).unwrap();
     let (_, selection) = working(&repo);
     let Selection::Local(local) = selection else {
