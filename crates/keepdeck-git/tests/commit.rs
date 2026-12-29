@@ -3,7 +3,7 @@ mod support;
 
 use keepdeck_git::checkout::Checkout;
 use keepdeck_git::commit::{
-    prepare, requirements, Candidate, Error, Requirements, MAX_MESSAGE_BYTES,
+    prepare, prepare_amend, requirements, Candidate, Error, Requirements, MAX_MESSAGE_BYTES,
 };
 use keepdeck_git::{index, spawns, GitError};
 use std::fs;
@@ -215,6 +215,123 @@ fn version(checkout: &Checkout) -> String {
 
 fn plan(checkout: &Checkout) -> Candidate {
     prepare(checkout, &version(checkout), "local message").unwrap()
+}
+
+#[test]
+fn amend_only_the_message_of_a_published_root_keeps_authorship_and_unstaged_bytes() {
+    let (dir, checkout) = staged();
+    let root = dir.path();
+    assert!(matches!(
+        prepare_amend(&checkout, &version(&checkout), "initial"),
+        Err(Error::Unsupported)
+    ));
+    let tree = git(root, &["write-tree"], b"");
+    let author = "Original Author <author@example.invalid> 953323200 -0345";
+    let commit =
+        format!("tree {tree}\nauthor {author}\ncommitter {author}\n\nsubject\n\nparent fake");
+    let oid = git(
+        root,
+        &["hash-object", "-w", "-t", "commit", "--stdin"],
+        commit.as_bytes(),
+    );
+    git(root, &["update-ref", "HEAD", &oid], b"");
+    let remote = git(
+        root,
+        &["commit-tree", &tree, "-p", &oid, "-m", "remote"],
+        b"",
+    );
+    git(
+        root,
+        &["update-ref", "refs/remotes/origin/shared", &remote],
+        b"",
+    );
+    let before = fs::read(root.join(".git/index")).unwrap();
+    let candidate = prepare_amend(&checkout, &version(&checkout), "new subject").unwrap();
+    let amend = candidate.amend().unwrap();
+    assert!(amend.parents.is_empty() && amend.published);
+    assert_eq!(amend.replaced, oid);
+    assert_eq!(candidate.tree(), tree);
+    let approval = candidate.into_approval().unwrap();
+    let candidate = approval.resume(&checkout).unwrap();
+    let updated = candidate.apply(&checkout, |_| Ok(())).unwrap();
+    assert_ne!(updated, oid);
+    let raw = git(root, &["cat-file", "commit", "HEAD"], b"");
+    assert!(raw.starts_with(&format!(
+        "tree {tree}\nauthor {author}\ncommitter Test Author "
+    )));
+    assert!(raw.ends_with("\n\nnew subject"));
+    assert_eq!(git(root, &["rev-parse", "origin/shared"], b""), remote);
+    assert_eq!(fs::read(root.join(".git/index")).unwrap(), before);
+    assert_eq!(fs::read(root.join("file")).unwrap(), b"working");
+}
+
+#[test]
+fn amend_a_merge_reuses_both_parents_in_order_and_replaces_the_tree() {
+    let (dir, checkout) = staged();
+    let root = dir.path();
+    let left = plan(&checkout).apply(&checkout, |_| Ok(())).unwrap();
+    let tree = git(root, &["rev-parse", "HEAD^{tree}"], b"");
+    let right = git(root, &["commit-tree", &tree, "-m", "second"], b"");
+    let merge = git(
+        root,
+        &[
+            "commit-tree",
+            &tree,
+            "-p",
+            &right,
+            "-p",
+            &left,
+            "-m",
+            "merge",
+        ],
+        b"",
+    );
+    git(root, &["update-ref", "HEAD", &merge], b"");
+    git(root, &["add", "file"], b"");
+    let candidate = prepare_amend(&checkout, &version(&checkout), "amended merge").unwrap();
+    let info = candidate.amend().unwrap();
+    assert_eq!(info.replaced, merge);
+    assert!(!info.published);
+    assert_eq!(info.parents, [right.clone(), left.clone()]);
+    assert_ne!(candidate.tree(), tree);
+    candidate.apply(&checkout, |_| Ok(())).unwrap();
+    assert_eq!(
+        git(root, &["log", "-1", "--format=%P"], b""),
+        format!("{right} {left}")
+    );
+    assert_eq!(git(root, &["show", "HEAD:file"], b""), "working");
+}
+
+#[test]
+fn amend_rechecks_the_index_post_rewrite_hook_and_publication_before_cas() {
+    let (dir, checkout) = staged();
+    let root = dir.path();
+    let old = plan(&checkout).apply(&checkout, |_| Ok(())).unwrap();
+    let amend = || prepare_amend(&checkout, &version(&checkout), "new subject");
+    let approval = amend().unwrap().into_approval().unwrap();
+    git(root, &["add", "file"], b"");
+    assert!(matches!(approval.resume(&checkout), Err(Error::Changed)));
+    let candidate = amend().unwrap();
+    fs::create_dir_all(root.join(".git/hooks")).unwrap();
+    let hook = root.join(".git/hooks/post-rewrite");
+    executable(&hook);
+    assert!(matches!(amend(), Err(Error::Hooks)));
+    assert_eq!(candidate.apply(&checkout, |_| panic!()), Err(Error::Hooks));
+    assert!(!read(&checkout).hooks);
+    assert!(!root.join("ran").exists());
+    fs::remove_file(hook).unwrap();
+    let before = index::evidence(&checkout).unwrap();
+    let result = amend().unwrap().apply(&checkout, |_| {
+        git(
+            root,
+            &["update-ref", "refs/remotes/origin/published", &old],
+            b"",
+        );
+        Ok(())
+    });
+    assert_eq!(result, Err(Error::Changed));
+    assert_eq!(git(root, &["rev-parse", "HEAD"], b""), old);
+    assert_eq!(index::evidence(&checkout).unwrap(), before);
 }
 
 #[test]

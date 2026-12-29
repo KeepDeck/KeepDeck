@@ -2,7 +2,9 @@
 //! or grant permission to execute a later commit.
 
 mod publish;
-pub use publish::{prepare, Candidate, Error, Prepared, MAX_MESSAGE_BYTES};
+pub use publish::{
+    prepare, prepare_amend, Amend, Approval, Candidate, Error, Prepared, MAX_MESSAGE_BYTES,
+};
 
 use crate::{checkout::Checkout, cmd, guard, GitError};
 use rustix::fs::{access, Access};
@@ -35,6 +37,21 @@ fn unavailable() -> GitError {
 /// Query from the worktree root even when discovery started in a subdirectory.
 /// Neither config values nor Git diagnostics leave this boundary.
 pub fn requirements(checkout: &Checkout, cancelled: &AtomicBool) -> Result<Requirements, GitError> {
+    requirements_for(checkout, cancelled, false)
+}
+
+fn events(amend: bool) -> impl Iterator<Item = &'static str> {
+    EVENTS
+        .iter()
+        .copied()
+        .chain(amend.then_some("post-rewrite"))
+}
+
+fn requirements_for(
+    checkout: &Checkout,
+    cancelled: &AtomicBool,
+    amend: bool,
+) -> Result<Requirements, GitError> {
     let read = || {
         checkout.verify_with_cancel(Some(cancelled))?;
         let root = &checkout.layout().root;
@@ -56,8 +73,8 @@ pub fn requirements(checkout: &Checkout, cancelled: &AtomicBool) -> Result<Requi
             Some(b"false\n") => false,
             _ => return Err(unavailable()),
         };
-        let files = file_hooks(root, cancelled)?;
-        let named = configured_hooks(root, cancelled)?;
+        let files = file_hooks(root, cancelled, amend)?;
+        let named = configured_hooks(root, cancelled, amend)?;
         checkout.verify_with_cancel(Some(cancelled))?;
         Ok(Requirements {
             hooks: files || named,
@@ -100,7 +117,7 @@ fn probe(root: &Path, args: &[&str], cancelled: &AtomicBool) -> Result<Option<Ve
     }
 }
 
-fn file_hooks(root: &Path, cancelled: &AtomicBool) -> Result<bool, GitError> {
+fn file_hooks(root: &Path, cancelled: &AtomicBool, amend: bool) -> Result<bool, GitError> {
     let output = probe(
         root,
         &["rev-parse", "--path-format=absolute", "--git-path", "hooks"],
@@ -116,7 +133,7 @@ fn file_hooks(root: &Path, cancelled: &AtomicBool) -> Result<bool, GitError> {
         return Ok(false);
     }
     let mut found = false;
-    for event in EVENTS {
+    for event in events(amend) {
         let path = dir.join(event);
         let entry = match path.symlink_metadata() {
             Err(error) if error.kind() == ErrorKind::NotFound => continue,
@@ -139,7 +156,7 @@ fn file_hooks(root: &Path, cancelled: &AtomicBool) -> Result<bool, GitError> {
     Ok(found)
 }
 
-fn configured_hooks(root: &Path, cancelled: &AtomicBool) -> Result<bool, GitError> {
+fn configured_hooks(root: &Path, cancelled: &AtomicBool, amend: bool) -> Result<bool, GitError> {
     let Some(keys) = probe(
         root,
         &[
@@ -163,7 +180,7 @@ fn configured_hooks(root: &Path, cancelled: &AtomicBool) -> Result<bool, GitErro
     if !builtins.split(|b| *b == b'\n').any(|name| name == b"hook") {
         return Err(unavailable());
     }
-    for event in EVENTS {
+    for event in events(amend) {
         if let Some(list) = probe(root, &["hook", "list", "-z", event], cancelled)? {
             // Hook names are arbitrary bytes. A prefix like "disabled\t"
             // could be part of a name, so it cannot establish absence.

@@ -364,11 +364,19 @@ impl<'a> Edit<'a> {
 
 // write-tree may refresh the cache-tree and run post-index-change. Use
 // the same guarded scratch index even when writing real tree objects.
-pub(crate) fn write_tree(base: &Base, inputs: &mut Inputs, publish: bool) -> Result<String, Error> {
+pub(crate) fn write_tree(
+    base: &Base,
+    inputs: &mut Inputs,
+    publish: bool,
+    amend: bool,
+) -> Result<String, Error> {
+    if amend && base.oid.is_none() {
+        return Err(Unsupported);
+    }
     let edit = Edit::new(base, inputs, publish)?;
     edit.standalone()?;
     let tree = parse_oid(edit.git(&["write-tree"], &[], 65)?)?;
-    if !publish {
+    if !publish && !amend {
         let parent_tree = match base.oid.as_deref() {
             Some(parent) => parse_oid(edit.git(
                 &["rev-parse", "--verify", &format!("{parent}^{{tree}}")],
