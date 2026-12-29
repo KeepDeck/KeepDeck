@@ -10,7 +10,7 @@ pub(super) mod publication;
 // share the same four predicates. The workspace instance lives in the grant.
 const PRIVATE: &str = "SELECT review, message, thread, round, version, body, opened_review, git_source, payload,
     EXISTS(SELECT 1 FROM published_versions pv WHERE pv.message=d.message)
-    FROM anchored_drafts d WHERE workspace = ?1 AND source = ?2 AND presentation = ?3 AND author = ?4";
+    , original_presentation, is_reply FROM anchored_drafts d WHERE workspace = ?1 AND source = ?2 AND presentation = ?3 AND author = ?4";
 const LATEST: &str =
     "version = (SELECT max(v.version) FROM revisions v WHERE v.message = d.message)";
 
@@ -28,12 +28,15 @@ fn git_source(row: &Row<'_>, index: usize) -> rusqlite::Result<Option<Comparison
         .transpose()
 }
 
-fn draft(row: &Row<'_>, presentation: &Presentation) -> rusqlite::Result<Draft> {
+fn draft(row: &Row<'_>) -> rusqlite::Result<Draft> {
     let anchor = row
         .get::<_, Option<String>>(8)?
         .map(|value| {
             let anchor: Anchor = serde_json::from_str(&value).map_err(|_| damaged(8))?;
-            if !valid_anchor(&anchor, presentation) {
+            let presentation: Presentation =
+                serde_json::from_str(&row.get::<_, String>("original_presentation")?)
+                    .map_err(|_| damaged(8))?;
+            if !valid_anchor(&anchor, &presentation) {
                 return Err(damaged(8));
             }
             if let Anchor::GitV1(git) = &anchor {
@@ -73,7 +76,10 @@ pub(super) fn inspect(
     let resource = &target.resource;
     let source = serde_json::to_string(&resource.source).map_err(unavailable)?;
     let presentation = serde_json::to_string(&target.presentation).map_err(unavailable)?;
-    if let Request::Create { key, .. } | Request::Edit { key, .. } = request {
+    if let Request::Create { key, .. }
+    | Request::Edit { key, .. }
+    | Request::ReplyDraft { key, .. } = request
+    {
         let sql = format!("{PRIVATE} AND request_key = ?5");
         let previous = tx
             .query_row(
@@ -81,7 +87,8 @@ pub(super) fn inspect(
                 params![resource.workspace, source, presentation, author, key],
                 |row| {
                     Ok(Facts::Previous {
-                        draft: draft(row, &target.presentation)?,
+                        draft: draft(row)?,
+                        is_reply: row.get("is_reply")?,
                         opened_review: row.get(6)?,
                     })
                 },
@@ -94,13 +101,13 @@ pub(super) fn inspect(
     }
     match request {
         Request::Create {
-            review_uid: None, ..
+            review: None, ..
         } => Ok(Facts::Review {
             round: None,
             git_source: None,
         }),
         Request::Create {
-            review_uid: Some(uid),
+            review: Some(expected),
             ..
         } => {
             // Explicit admission by review UID. Until the first publication
@@ -112,7 +119,7 @@ pub(super) fn inspect(
                        AND p.number=(SELECT max(number) FROM rounds WHERE review=r.uid)
                        AND (EXISTS(SELECT 1 FROM public_reviews WHERE review=r.uid)
                          OR EXISTS(SELECT 1 FROM messages WHERE review=r.uid AND author=?4))",
-                    params![resource.workspace, source, presentation, author, uid],
+                    params![resource.workspace, source, presentation, author, expected.review_uid],
                     |row| {
                         Ok(Facts::Review {
                             round: Some(row.get(0)?),
@@ -126,6 +133,33 @@ pub(super) fn inspect(
                 round: None,
                 git_source: None,
             }))
+        }
+        Request::Present {current,key} => {
+            let uid=&current.review_uid;
+            let previous=tx.query_row(
+                "SELECT p.round,r.workspace=?1 AND r.source=?2 AND t.presentation=?3 AND p.review=?4
+                 FROM presentations p JOIN rounds t ON t.review=p.review AND t.number=p.round
+                 JOIN reviews r ON r.uid=p.review WHERE p.author=?5 AND p.request_key=?6",
+                params![resource.workspace,source,presentation,uid,author,key],
+                |row| Ok(Facts::Presented(row.get::<_,bool>(1)?.then_some(row.get(0)?)))
+            ).optional().map_err(unavailable)?;
+            if let Some(previous)=previous {return Ok(previous);}
+            tx.query_row("SELECT t.number,t.presentation=?3 FROM public_reviews n
+                JOIN reviews r ON r.uid=n.review JOIN rounds t ON t.review=n.review
+                WHERE r.workspace=?1 AND r.source=?2 AND r.uid=?4 ORDER BY t.number DESC LIMIT 1",
+                params![resource.workspace,source,presentation,uid],
+                |row| Ok(Facts::Presentation {latest:row.get(0)?,same:row.get(1)?})
+            ).optional().map(|f| f.unwrap_or(Facts::Missing)).map_err(unavailable)
+        }
+        Request::ReplyDraft {current,thread_id,..} => {
+            tx.query_row("SELECT d.review,d.message,d.thread,d.round,d.version,d.body,d.opened_review,
+                d.git_source,d.payload,d.original_presentation,t.number
+                FROM anchored_drafts d JOIN published_versions v ON v.message=d.message AND v.version=d.version
+                JOIN rounds t ON t.review=d.review AND t.number=(SELECT max(number) FROM rounds WHERE review=d.review)
+                WHERE d.workspace=?1 AND d.source=?2 AND t.presentation=?3 AND d.review=?4 AND d.thread=?5 AND d.is_reply=0",
+                params![resource.workspace,source,presentation,current.review_uid,thread_id],
+                |row| Ok(Facts::Root {round:row.get(10)?, anchor:draft(row)?.anchor})
+            ).optional().map(|f| f.unwrap_or(Facts::Missing)).map_err(unavailable)
         }
         Request::Read { message, .. } | Request::Edit { message, .. } => {
             let version = match request {
@@ -150,7 +184,7 @@ pub(super) fn inspect(
                         if matches!(request, Request::Edit { .. }) && row.get::<_, bool>(9)? {
                             Ok(Facts::AlreadyPublished)
                         } else {
-                            Ok(Facts::Message(Some(draft(row, &target.presentation)?)))
+                            Ok(Facts::Message(Some(draft(row)?)))
                         }
                     },
                 )
@@ -200,7 +234,7 @@ pub(super) fn inspect(
             let found = query
                 .query_map(
                     params![resource.workspace, source, presentation, author],
-                    |row| draft(row, &target.presentation),
+                    draft,
                 )
                 .map_err(unavailable)?
                 .collect::<rusqlite::Result<Vec<_>>>()
@@ -232,6 +266,26 @@ pub(super) fn apply(
         ) => {
             super::storage::configure(tx, *version, &report)?;
             Ok(Reply::Storage(report))
+        }
+        (
+            Operation::Draft {
+                target,
+                request: Request::Present { key, .. },
+            },
+            Some(Effect::Present(round)),
+        ) => {
+            let value = serialized(serde_json::to_string(&target.presentation))?;
+            tx.execute(
+                "INSERT INTO rounds(review,number,presentation) VALUES(?1,?2,?3)",
+                params![round.review_uid, round.number, value],
+            )
+            .map_err(unavailable)?;
+            tx.execute(
+                "INSERT INTO presentations(review,round,author,request_key) VALUES(?1,?2,?3,?4)",
+                params![round.review_uid, round.number, author, key],
+            )
+            .map_err(unavailable)?;
+            Ok(Reply::Round(round))
         }
         (_, Some(Effect::Record(item))) => super::notices::record(tx, *item, author),
         (
@@ -281,6 +335,7 @@ pub(super) fn apply(
             );
             let draft = match write {
                 Write::Create {
+                    thread,
                     review_uid,
                     round,
                     version,
@@ -307,10 +362,11 @@ pub(super) fn apply(
                         review_uid,
                         message_id: uuid(),
                     };
-                    let thread_id = uuid();
-                    tx.execute("INSERT INTO messages (id,review,round,thread,author) VALUES (?1,?2,?3,?4,?5)",
-                        params![message.message_id, message.review_uid, round, thread_id, author]).map_err(unavailable)?;
-                    if let Some(selection) = &anchor {
+                    let is_reply = thread.is_some();
+                    let thread_id = thread.unwrap_or_else(uuid);
+                    tx.execute("INSERT INTO messages (id,review,round,thread,author,is_reply) VALUES (?1,?2,?3,?4,?5,?6)",
+                        params![message.message_id, message.review_uid, round, thread_id, author,is_reply]).map_err(unavailable)?;
+                    if let Some(selection) = anchor.as_ref().filter(|_| !is_reply) {
                         if let Anchor::GitV1(git) = selection {
                             tx.execute(
                                 "UPDATE rounds SET git_source = ?3

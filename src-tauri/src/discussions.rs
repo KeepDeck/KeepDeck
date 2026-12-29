@@ -244,6 +244,12 @@ impl Access {
 }
 
 impl Authority for Access {
+    // The local user owns the pinned checkout. A session, even with access
+    // to this diff, is not by itself a grant to present another round.
+    fn can_present(&self, _: &Grant, guard: &Self::Guard<'_>, _: &Target, _: &str) -> bool {
+        guard.as_ref().is_some_and(|live| live._checkout.is_some() && live.grant.is_none())
+    }
+
     type Grant = Grant;
     type Guard<'a> = Option<Live<'a>>;
 

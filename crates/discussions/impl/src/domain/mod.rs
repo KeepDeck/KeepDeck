@@ -4,7 +4,7 @@ pub(crate) mod storage;
 use keepdeck_discussions_api::anchor::{Anchor, Comparison};
 use keepdeck_discussions_api::{
     Author, Delivery, DeliveryStatus, Draft, Failure, Message, Notice, Operation, Presentation,
-    Publication, PublishedMessage, Reply, Request, Revision, Source, Target,
+    Publication, PublishedMessage, Reply, Request, ReviewRound, Revision, Source, Target,
 };
 use keepdeck_fsm::{stay, to, Next};
 
@@ -45,6 +45,17 @@ pub trait Authority {
         operation: &Operation,
     ) -> Option<(Subject, Self::Guard<'a>)>;
 
+    /// Separate permission for this work, checked with the original grant at every gate.
+    fn can_present(
+        &self,
+        _grant: &Self::Grant,
+        _guard: &Self::Guard<'_>,
+        _target: &Target,
+        _review: &str,
+    ) -> bool {
+        false
+    }
+
     /// Confirm membership under the commit guard. Missing means no route.
     fn presence(
         &self,
@@ -65,6 +76,16 @@ pub trait Authority {
         _notice: &Notice,
     ) -> Option<Ack> {
         None
+    }
+}
+
+pub(crate) fn requires_implementer(op: &Operation) -> Option<(&Target, &str)> {
+    match op {
+        Operation::Draft {
+            target,
+            request: Request::Present { current, .. },
+        } => Some((target, &current.review_uid)),
+        _ => None,
     }
 }
 
@@ -93,7 +114,18 @@ pub(crate) struct Candidate {
 
 pub(crate) enum Facts {
     Storage(storage::Usage),
+    Presentation {
+        latest: u32,
+        same: bool,
+    },
+    Presented(Option<u32>),
+    Root {
+        round: u32,
+        anchor: Option<Anchor>,
+    },
+    Missing,
     Previous {
+        is_reply: bool,
         draft: Draft,
         opened_review: bool,
     },
@@ -121,6 +153,7 @@ pub(crate) enum Facts {
 
 pub(crate) enum Write {
     Create {
+        thread: Option<String>,
         review_uid: Option<String>,
         round: u32,
         version: u32,
@@ -142,6 +175,7 @@ pub(crate) enum Effect {
         key: String,
         body: String,
     },
+    Present(ReviewRound),
     Publish,
     Notify(Box<Delivery>),
     Record(Box<Delivery>),
@@ -226,6 +260,10 @@ pub(crate) fn valid_anchor(anchor: &Anchor, presentation: &Presentation) -> bool
     }
 }
 
+fn valid_round(review: &ReviewRound) -> bool {
+    !review.review_uid.is_empty() && review.number > 0
+}
+
 fn valid(operation: &Operation) -> bool {
     let (target, request) = match operation {
         Operation::Storage(request) => return storage::valid(request),
@@ -268,8 +306,21 @@ fn valid(operation: &Operation) -> bool {
     };
     presented
         && match request {
-            Request::Create { key, anchor, .. } => {
-                !key.is_empty()
+            Request::Present { current, key } => valid_round(current) && !key.is_empty(),
+            Request::ReplyDraft {
+                current,
+                key,
+                thread_id,
+                ..
+            } => valid_round(current) && !key.is_empty() && !thread_id.is_empty(),
+            Request::Create {
+                key,
+                anchor,
+                review,
+                ..
+            } => {
+                review.as_ref().is_none_or(valid_round)
+                    && !key.is_empty()
                     && anchor
                         .as_ref()
                         .is_none_or(|a| valid_anchor(a, &target.presentation))
@@ -313,6 +364,52 @@ fn decide(request: &Request, facts: Facts) -> Effect {
         return Answer(Err(Failure::Invalid));
     }
     match (request, facts) {
+        (_, Facts::Missing) => Answer(Err(Failure::Missing)),
+        (Request::Present { current, .. }, Facts::Presented(receipt)) => {
+            if let Some(number) =
+                receipt.filter(|number| current.number.checked_add(1) == Some(*number))
+            {
+                Answer(Ok(Reply::Round(ReviewRound {
+                    review_uid: current.review_uid.clone(),
+                    number,
+                })))
+            } else {
+                Answer(Err(Failure::Conflict))
+            }
+        }
+        (Request::Present { current, .. }, Facts::Presentation { latest, same }) => {
+            if latest != current.number || latest == u32::MAX || same {
+                return Answer(Err(Failure::Conflict));
+            }
+            Effect::Present(ReviewRound {
+                review_uid: current.review_uid.clone(),
+                number: latest + 1,
+            })
+        }
+        (
+            Request::ReplyDraft {
+                current,
+                key,
+                thread_id,
+                body,
+            },
+            Facts::Root { round, anchor },
+        ) => {
+            if round != current.number {
+                return Answer(Err(Failure::Conflict));
+            }
+            Effect::Append {
+                write: Write::Create {
+                    review_uid: Some(current.review_uid.clone()),
+                    thread: Some(thread_id.clone()),
+                    round,
+                    version: 1,
+                },
+                anchor,
+                key: key.clone(),
+                body: body.clone(),
+            }
+        }
         // Replays precede the optimistic version check. They return exactly
         // the original revision, even if a later edit has already landed.
         (
@@ -320,22 +417,37 @@ fn decide(request: &Request, facts: Facts) -> Effect {
             Facts::Previous {
                 draft,
                 opened_review,
+                is_reply,
             },
         ) => {
             let same = match request {
                 Request::Create {
-                    review_uid,
+                    review,
                     body,
                     anchor,
                     ..
                 } => {
-                    draft.version == 1
+                    !is_reply
+                        && draft.version == 1
                         && *anchor == draft.anchor
                         && *body == draft.body
-                        && opened_review == review_uid.is_none()
-                        && review_uid
-                            .as_ref()
-                            .is_none_or(|uid| *uid == draft.message.review_uid)
+                        && opened_review == review.is_none()
+                        && review.as_ref().is_none_or(|r| {
+                            r.review_uid == draft.message.review_uid && r.number == draft.round
+                        })
+                }
+                Request::ReplyDraft {
+                    current,
+                    thread_id,
+                    body,
+                    ..
+                } => {
+                    is_reply
+                        && draft.version == 1
+                        && *body == draft.body
+                        && *thread_id == draft.thread_id
+                        && current.number == draft.round
+                        && current.review_uid == draft.message.review_uid
                 }
                 Request::Edit {
                     message,
@@ -358,15 +470,16 @@ fn decide(request: &Request, facts: Facts) -> Effect {
         }
         (
             Request::Create {
-                review_uid,
+                review,
                 key,
                 body,
                 anchor,
             },
             Facts::Review { round, git_source },
         ) => {
-            let round = match (review_uid, round) {
-                (Some(_), Some(round)) => round,
+            let round = match (review, round) {
+                (Some(expected), Some(round)) if expected.number == round => round,
+                (Some(_), Some(_)) => return Answer(Err(Failure::Conflict)),
                 (None, None) => 1,
                 _ => return Answer(Err(Failure::Missing)),
             };
@@ -378,7 +491,8 @@ fn decide(request: &Request, facts: Facts) -> Effect {
             Effect::Append {
                 anchor: anchor.clone(),
                 write: Write::Create {
-                    review_uid: review_uid.clone(),
+                    review_uid: review.as_ref().map(|r| r.review_uid.clone()),
+                    thread: None,
                     round,
                     version: 1,
                 },

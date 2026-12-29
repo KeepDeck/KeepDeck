@@ -1,10 +1,10 @@
 use super::*;
 use keepdeck_discussions_api::{Author, Publication, Revision};
 
-fn publish(uid: &str, key: &str, items: &[&Draft]) -> Request {
+pub(super) fn publish(uid: &str, key: &str, items: &[&Draft]) -> Request {
     Request::Publish {
         review_uid: uid.into(),
-        round: 1,
+        round: items.first().map_or(1, |d| d.round),
         key: key.into(),
         recipients: vec![],
         selected: items
@@ -17,13 +17,13 @@ fn publish(uid: &str, key: &str, items: &[&Draft]) -> Request {
     }
 }
 
-fn published(uid: &str) -> Request {
+pub(super) fn published(uid: &str) -> Request {
     Request::Published {
         review_uid: uid.into(),
     }
 }
 
-fn receipt(result: Result<Reply, Failure>) -> Publication {
+pub(super) fn receipt(result: Result<Reply, Failure>) -> Publication {
     let Reply::Publication(receipt) = result.unwrap() else {
         panic!()
     };

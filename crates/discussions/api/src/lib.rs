@@ -49,10 +49,27 @@ pub struct Message {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReviewRound {
+    pub review_uid: String,
+    pub number: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Request {
+    /// Only the verified implementer can present a different snapshot.
+    Present {
+        current: ReviewRound,
+        key: String,
+    },
+    ReplyDraft {
+        current: ReviewRound,
+        thread_id: String,
+        key: String,
+        body: String,
+    },
     /// None opens a parallel review. Some adds a separate private thread.
     Create {
-        review_uid: Option<String>,
+        review: Option<ReviewRound>,
         /// The source owner verifies the selection against the exact target.
         anchor: Option<Anchor>,
         key: String,
@@ -187,6 +204,7 @@ pub struct Draft {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Reply {
     Storage(StorageReport),
+    Round(ReviewRound),
     Draft(Draft),
     Drafts(Vec<Draft>),
     Publication(Publication),

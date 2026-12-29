@@ -58,7 +58,7 @@ fn a_restarted_agent_collects_the_original_link_without_a_diff_and_only_a_receiv
         reply.unwrap().unwrap()
     };
     let Reply::Draft(saved) = save(Request::Create {
-        review_uid: None,
+        review: None,
         anchor: Some(original.clone()),
         key: "draft".into(),
         body: "one".into(),

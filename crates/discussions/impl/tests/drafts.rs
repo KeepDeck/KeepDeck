@@ -12,6 +12,8 @@ mod anchors;
 mod notices;
 #[path = "drafts/publication.rs"]
 mod publication;
+#[path = "drafts/rounds.rs"]
+mod rounds;
 #[path = "drafts/storage.rs"]
 mod storage;
 
@@ -45,6 +47,10 @@ struct Grant {
 impl Authority for Owner {
     type Grant = Grant;
     type Guard<'a> = MutexGuard<'a, Access>;
+
+    fn can_present(&self, grant: &Grant, _: &Self::Guard<'_>, _: &Target, _: &str) -> bool {
+        grant.subject == agent(SECOND)
+    }
 
     fn presence(
         &self,
@@ -141,7 +147,10 @@ fn on(target: &Target, request: Request) -> Operation {
 
 fn create(review: Option<&str>, key: &str, body: &str) -> Request {
     Request::Create {
-        review_uid: review.map(String::from),
+        review: review.map(|uid| keepdeck_discussions_api::ReviewRound {
+            review_uid: uid.into(),
+            number: 1,
+        }),
         anchor: None,
         key: key.into(),
         body: body.into(),

@@ -3,9 +3,12 @@ use keepdeck_discussions_api::anchor::{
     Anchor, Comparison, Context, Excerpt, File, GitAnchor, Location, Side,
 };
 
-fn anchored(review: Option<&str>, key: &str, anchor: Anchor) -> Request {
+pub(super) fn anchored(review: Option<&str>, key: &str, anchor: Anchor) -> Request {
     Request::Create {
-        review_uid: review.map(String::from),
+        review: review.map(|uid| keepdeck_discussions_api::ReviewRound {
+            review_uid: uid.into(),
+            number: 1,
+        }),
         anchor: Some(anchor),
         key: key.into(),
         body: "note".into(),
@@ -87,7 +90,7 @@ fn reopened_original_quotes_can_be_located_in_a_later_projection_without_moving_
     }
 }
 
-fn git() -> Target {
+pub(super) fn git() -> Target {
     Target {
         presentation: Presentation::Git {
             snapshot: "ab".repeat(32),
@@ -96,7 +99,7 @@ fn git() -> Target {
     }
 }
 
-fn selection(path: &[u8], line: u32) -> Anchor {
+pub(super) fn selection(path: &[u8], line: u32) -> Anchor {
     let file = File {
         path: path.into(),
         mode: Some(0o100644),

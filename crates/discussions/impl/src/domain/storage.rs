@@ -18,9 +18,10 @@ const WARNING_PERCENT: u64 = 80;
 pub(crate) fn bounded(request: &Request) -> bool {
     const KEY: usize = 1024;
     match request {
-        Request::Create { key, body, .. } | Request::Edit { key, body, .. } => {
-            key.len() <= KEY && body.len() <= 64 * 1024
-        }
+        Request::Create { key, body, .. }
+        | Request::Edit { key, body, .. }
+        | Request::ReplyDraft { key, body, .. } => key.len() <= KEY && body.len() <= 64 * 1024,
+        Request::Present { key, .. } => key.len() <= KEY,
         Request::Publish {
             key,
             selected,
@@ -43,7 +44,7 @@ impl Growth {
         let percent = if matches!(
             operation,
             Operation::Draft {
-                request: Request::Create { .. } | Request::Edit { .. },
+                request: Request::Create { .. } | Request::Edit { .. } | Request::ReplyDraft { .. },
                 ..
             }
         ) {

@@ -5,11 +5,24 @@ use keepdeck_discussions_api::{
 };
 use rusqlite::types::ValueRef;
 
+const RESTORE_V4: &str = "
+    DROP VIEW anchored_drafts;
+    CREATE VIEW anchored_drafts AS SELECT d.*, p.git_source, a.payload
+        FROM drafts d JOIN rounds p ON p.review=d.review AND p.number=d.round
+        LEFT JOIN anchors a ON a.review=d.review AND a.thread=d.thread;
+    DROP INDEX thread_root;
+    ALTER TABLE messages DROP COLUMN is_reply;
+    DROP TABLE presentations;
+    DROP TABLE workspace_usage;
+    DROP TABLE storage_policy;
+    PRAGMA user_version=4;";
+
 // Independent oracle. Walk the stored values, not SQL expressions or views.
 fn recount(db: &Connection) -> i64 {
     let mut total = 0;
     for table in [
         "reviews",
+        "presentations",
         "rounds",
         "messages",
         "revisions",
@@ -39,7 +52,7 @@ fn recount(db: &Connection) -> i64 {
     total
 }
 
-fn checked(db: &Connection) -> i64 {
+pub(super) fn checked(db: &Connection) -> i64 {
     let actual = recount(db);
     for sql in [
         "SELECT used FROM storage_policy",
@@ -74,7 +87,7 @@ fn old_artifact_history_and_undelivered_links_survive_migration_and_other_worksp
     artifact.presentation = Presentation::Artifact { version: 1 };
     let quote = "Решение";
     let request = Request::Create {
-        review_uid: None,
+        review: None,
         anchor: Some(Anchor::ArtifactV1(
             Excerpt::capture(quote, 0..quote.len(), 0..quote.len()).unwrap(),
         )),
@@ -107,10 +120,7 @@ fn old_artifact_history_and_undelivered_links_survive_migration_and_other_worksp
         on(&target(), create(None, "second", "keep")),
     ));
     drop(store);
-    db.execute_batch(
-        "DROP TABLE workspace_usage; DROP TABLE storage_policy; PRAGMA user_version=4;",
-    )
-    .unwrap();
+    db.execute_batch(RESTORE_V4).unwrap();
     let mut store = Store::open(&path, owner.clone()).unwrap();
     assert!(checked(&db) > original);
     assert_eq!(
@@ -259,10 +269,7 @@ fn the_notice_that_crosses_the_limit_rolls_back_the_whole_publication() {
         rusqlite::params![legacy, padding.message.message_id],
     )
     .unwrap();
-    db.execute_batch(
-        "DROP TABLE workspace_usage; DROP TABLE storage_policy; PRAGMA user_version=4;",
-    )
-    .unwrap();
+    db.execute_batch(RESTORE_V4).unwrap();
     let mut store = Store::open(&path, owner.clone()).unwrap();
     db.execute("UPDATE storage_policy SET profile_mib=1", [])
         .unwrap();

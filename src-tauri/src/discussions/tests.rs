@@ -234,7 +234,7 @@ fn target() -> Target {
 
 fn create() -> Request {
     Request::Create {
-        review_uid: None,
+        review: None,
         anchor: None,
         key: "one".into(),
         body: "private".into(),
@@ -461,7 +461,7 @@ fn git_rechecks_the_file_and_selection_before_writing() {
                 host.page(),
                 target.clone(),
                 Request::Create {
-                    review_uid: None,
+                    review: None,
                     anchor: Some(anchor),
                     key: "selected".into(),
                     body: "comment".into(),
