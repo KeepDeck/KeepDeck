@@ -64,7 +64,7 @@ it("keeps the Git draft through a document move but drops it when the workspace 
       scope, version: replaying ? "rewrite" : conflict ? "conflict" : inserted ? "new-version" : refreshed ? "refreshed" : scope,
       head: replaying ? { kind: "detached", oid: head.oid } : head,
       submodulesUnchecked: true,
-      repository: { graphVersion: "v", refs: [
+      repository: { graphVersion: replaying ? "rewrite" : "v", refs: [
         ...["refs/heads/topic", "refs/remotes/origin/topic"].map(name =>
           ({ get name() { return refName(name); }, oid: head.oid, commit: head.oid, symbolic: null, upstream: null })),
         { name: "refs/tags/release", oid: "d".repeat(40), commit: match.oid, symbolic: null, upstream: null },
@@ -80,7 +80,9 @@ it("keeps the Git draft through a document move but drops it when the workspace 
         ({ path, staged: "?", unstaged: "?", detail: { kind: "untracked" } })),
     })),
     wait: vi.fn(() => new Promise<never>(() => {})),
-    graph: vi.fn(async (_key: string, scope: string): Promise<GitGraphPage> => ({ scope, version: "v", rows: commits, next: null })),
+    graph: vi.fn(async (_key: string, scope: string, { version }: { version: string }): Promise<GitGraphPage> => ({
+      scope, version, rows: commits, next: null,
+    })),
     search: vi.fn(async (_key: string, scope: string, _request: unknown, query: GitSearch) => ({
       scope, version: "v", rows: query.kind === "clear" ? [] : [match], next: null,
     })),
@@ -121,6 +123,7 @@ it("keeps the Git draft through a document move but drops it when the workspace 
   try {
     expect(registration.entry.detachable).toBe(true);
     expect(ipc.bind).not.toHaveBeenCalled();
+    ipc.graph.mockResolvedValueOnce({ scope: "scope-1", version: "v", rows: commits, next: "old-cursor" });
     await show("panel");
     expect(host.textContent).toContain("first.txt");
     expect(host.querySelector(".kdg-wip")?.textContent).toMatch(/2 files.*submodule/i);
@@ -365,7 +368,7 @@ it("keeps the Git draft through a document move but drops it when the workspace 
     expect(ipc.revoke).toHaveBeenCalledWith("owner-1");
     await move(document);
     path = "second.txt";
-    // Reach the bottom of the cached page before Git hands us the new cursor.
+    // A scrolled graph releases its pages on hide. Rebuild the window in the new scope.
     let resume!: (page: GitGraphPage) => void;
     ipc.graph.mockReturnValueOnce(new Promise<GitGraphPage>(resolve => { resume = resolve; }))
       .mockResolvedValueOnce({ scope: "scope-2", version: "v", rows: [match], next: null });
@@ -375,15 +378,20 @@ it("keeps the Git draft through a document move but drops it when the workspace 
       direction: "fetch", access: "anonymous", address: "https://example.test/old" }));
     expect(host.querySelector(".kdg-contact-form")).toBeNull();
     expect(ipc.inspectContact).not.toHaveBeenCalled();
+    expect(host.querySelector(".kdg-commits")).toBeNull();
+    expect(ipc.graph).toHaveBeenCalledTimes(2);
+    expect(ipc.graph).toHaveBeenLastCalledWith("owner-2", "scope-2", expect.objectContaining({ version: "v", next: null }));
+    await act(async () => { resume({ scope: "scope-2", version: "v", rows: commits, next: "new-cursor" }); });
     const reopened = present(host.querySelector<HTMLElement>(".kdg-commits"), "reopened graph");
-    expect(reopened.textContent).toContain(commits[0].subject);
+    expect(reopened.scrollTop).toBe(34 * 40);
+    expect(reopened.querySelector('[data-index="40"] .kdg-subject')?.textContent).toBe(commits[40].subject);
+    expect(ipc.graph).toHaveBeenCalledTimes(2);
     await act(async () => {
       reopened.scrollTop = reopened.scrollHeight - reopened.clientHeight;
       reopened.dispatchEvent(new Event("scroll"));
     });
-    expect(ipc.graph).toHaveBeenCalledTimes(2);
-    await act(async () => { resume({ scope: "scope-2", version: "v", rows: commits, next: "new-cursor" }); });
     expect(ipc.graph).toHaveBeenCalledTimes(3);
+    expect(ipc.graph).toHaveBeenLastCalledWith("owner-2", "scope-2", expect.objectContaining({ version: "v", next: "new-cursor" }));
     expect(reopened.textContent).toContain(match.subject);
     await act(async () => change().click());
     const neighbor = present(host.querySelector<HTMLElement>('[data-change-index="1"]'), "neighbor");
@@ -461,7 +469,8 @@ it("keeps the Git draft through a document move but drops it when the workspace 
     expect(ipc.startPlan).not.toHaveBeenCalled();
     replaying = false;
     await act(async () => { window.dispatchEvent(new Event("focus")); });
-    // A restored commit can be opened before Git finishes the new walk.
+    // The rewrite changed graph versions, so this fresh, unscrolled graph
+    // can preview a restored commit before Git finishes the new walk.
     // Losing the restored selection must not leave its diff beside WIP.
     await act(async () => first().click());
     const restoredOid = present(host.querySelector(".kdg-meta code"), "selected commit").textContent;
