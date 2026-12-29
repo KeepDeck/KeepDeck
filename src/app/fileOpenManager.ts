@@ -23,16 +23,19 @@ export interface FileOpenOutcome {
   declined: boolean;
 }
 
-// Files lists canonical names for these macOS directories. Match only a
-// complete first component and keep the original spelling for the pane grant.
-function pathName(path: string) {
-  return /^\/(?:tmp|var|etc)(?:\/|$)/.test(path) ? "/private" + path : path;
-}
-
 /** Capture the deck assignment at the gesture. Rust still chooses the live
  * owner independently. A path outside every workspace can go to the system,
  * a conflicting owner cannot. */
-export function createFileAccess(deck: Pick<DeckStore, "getSnapshot" | "workspaceRoots" | "subscribe">) {
+export function createFileAccess(
+  deck: Pick<DeckStore, "getSnapshot" | "workspaceRoots" | "subscribe">,
+  platform = globalThis.navigator?.platform ?? "",
+) {
+  // Files lists canonical names for these macOS directories. Match only a
+  // complete first component and keep the original spelling for the pane grant.
+  function pathName(path: string) {
+    return platform.startsWith("Mac") && /^\/(?:tmp|var|etc)(?:\/|$)/.test(path)
+      ? "/private" + path : path;
+  }
   let disposed = false;
   let active = deck.getSnapshot().activeId;
   let epoch = 0;

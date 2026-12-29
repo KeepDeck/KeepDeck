@@ -155,7 +155,7 @@ describe("terminal link ownership", () => {
     const outer = workspace("ws", short + "/project");
     const inner = workspace("inner", full + "/project/nested");
     const deck = createDeckStore({ ...initialDeckState, activeId: outer.id, workspaces: [outer, inner] });
-    const files = createFileAccess(deck);
+    const files = createFileAccess(deck, "MacIntel");
     expect(files.capture(full + "/project/a").target?.workspace).toBe(outer.id);
     expect(files.capture(full + "-other/project/a").target).toBeUndefined();
     const system = vi.fn(async () => {});
@@ -165,6 +165,15 @@ describe("terminal link ownership", () => {
     expect(system).not.toHaveBeenCalled();
     deck.dispatch({ type: "selectWorkspace", id: inner.id });
     expect(files.capture(path).target?.workspace).toBe(inner.id);
+    files.dispose();
+  });
+
+  it.each(["Linux x86_64", ""])("keeps /tmp and /private/tmp separate on platform %s", platform => {
+    const ws = workspace("ws", "/tmp");
+    const deck = createDeckStore({ ...initialDeckState, activeId: ws.id, workspaces: [ws] });
+    const files = createFileAccess(deck, platform);
+    expect(files.capture("/tmp/a").target?.workspace).toBe(ws.id);
+    expect(files.capture("/private/tmp/a").target).toBeUndefined();
     files.dispose();
   });
 
