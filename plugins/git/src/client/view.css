@@ -1,0 +1,83 @@
+.kdg-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  flex: 1;
+  color: var(--kd-text);
+  font-size: var(--kd-font-small);
+}
+
+.kdg-toolbar, .kdg-branch, .kdg-working-group, .kdg-change {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.kdg-toolbar, .kdg-branch {
+  flex: none;
+  padding: 5px 8px;
+}
+
+.kdg-target, .kdg-branch strong, .kdg-upstream {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kdg-target { flex: 1; }
+.kdg-branch { color: var(--kd-text-2); padding-bottom: 9px; }
+.kdg-branch strong { color: var(--kd-text); }
+.kdg-branch svg { flex: none; }
+.kdg-ahead, .kdg-behind { flex: none; font-variant-numeric: tabular-nums; }
+.kdg-ahead, .kdg-status:is([data-code="A"], [data-code="?"]) { color: var(--kd-ok-strong); }
+.kdg-behind, .kdg-status:is([data-code="R"], [data-code="C"]) { color: var(--kd-info); }
+.kdg-note, .kdg-status { color: var(--kd-warn-strong); }
+.kdg-status[data-code="D"], .kdg-change[data-group="conflict"] .kdg-status { color: var(--kd-err-strong); }
+.kdg-note { padding: 8px; margin: 0; background: var(--kd-warn-tint); }
+
+.kdg-clean, .kdg-working { flex: 1; min-height: 0; overflow: auto; }
+.kdg-clean { color: var(--kd-text-2); padding: 12px 8px; margin: 0; }
+.kdg-working-list { margin: 0; padding: 0; list-style: none; }
+
+.kdg-working-group {
+  margin: 0;
+  padding: 0 9px;
+  height: 30px;
+  background: var(--kd-hover);
+  box-shadow: inset 0 1px var(--kd-seam);
+  font: inherit;
+  font-weight: 600;
+}
+
+.kdg-working-count { color: var(--kd-text-2); font-variant-numeric: tabular-nums; }
+.kdg-change { height: 28px; padding: 0 8px; }
+.kdg-change:hover { background: var(--kd-hover); }
+.kdg-status { width: 2ch; flex: none; text-align: center; font-family: var(--kd-font-mono); }
+.kdg-path { min-width: 0; overflow: hidden; white-space: pre; text-overflow: ellipsis; }
+
+.kdg-draft {
+  flex: none;
+  display: grid;
+  gap: 6px;
+  padding: 10px 8px 8px;
+  border-top: 1px solid var(--kd-seam);
+  color: var(--kd-text-2);
+}
+
+.kdg-draft textarea {
+  min-width: 0;
+  padding: 7px 9px;
+  border: 1px solid var(--kd-seam-strong);
+  border-radius: var(--kd-radius-control);
+  background: var(--kd-tile);
+  color: var(--kd-text);
+  font: inherit;
+  resize: none;
+}
+
+.kdg-working-group:focus-visible, .kdg-change:focus-visible {
+  outline: 1px solid var(--kd-info);
+  outline-offset: -1px;
+}
