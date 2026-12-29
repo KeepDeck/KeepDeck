@@ -22,6 +22,8 @@
 mod cmd;
 mod error;
 mod guard;
+#[cfg(unix)]
+mod trusted;
 
 pub mod blob;
 pub mod branch;

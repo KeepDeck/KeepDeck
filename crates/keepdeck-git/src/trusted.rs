@@ -1,0 +1,165 @@
+//! Private Git configuration and object store for operations allowed to use
+//! an external service. No live checkout, user Git config, helpers or
+//! alternates are inherited. Only the specific adapter can opt into access.
+use crate::{cmd, guard, GitError};
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use tempfile::TempDir;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Error {
+    Cancelled,
+    Timeout,
+    TooLarge,
+    Unavailable,
+    Failed,
+}
+
+/// Never pass command arguments or diagnostics back across this boundary.
+pub(crate) fn run(
+    command: Command,
+    input: Stdio,
+    cap: usize,
+    cancelled: &AtomicBool,
+) -> Result<Vec<u8>, Error> {
+    let output = cmd::run_interruptible(
+        command,
+        input,
+        Vec::new(),
+        Some(cap),
+        Some(cmd::GIT_TIMEOUT),
+        Some(cancelled),
+    );
+    if cancelled.load(Ordering::Acquire) {
+        return Err(Error::Cancelled);
+    }
+    match output {
+        Ok(out) if out.truncated => Err(Error::TooLarge),
+        Ok(out) => Ok(out.bytes),
+        Err(GitError::Timeout { .. }) => Err(Error::Timeout),
+        Err(GitError::Spawn(_)) => Err(Error::Unavailable),
+        Err(_) => Err(Error::Failed),
+    }
+}
+
+pub(crate) struct Scratch(TempDir);
+
+impl Scratch {
+    pub(crate) fn new(oid_len: usize, cancelled: &AtomicBool) -> Result<Self, Error> {
+        let format = match oid_len {
+            40 => "--object-format=sha1",
+            64 => "--object-format=sha256",
+            _ => return Err(Error::Unavailable),
+        };
+        let dir = Self(tempfile::tempdir().map_err(|_| Error::Unavailable)?);
+        let mut init = dir.git();
+        init.args(["init", "--bare", "--quiet", "--template=", format, "."]);
+        run(init, Stdio::null(), 1024, cancelled)?;
+        Ok(dir)
+    }
+
+    pub(crate) fn root(&self) -> &Path {
+        self.0.path()
+    }
+
+    fn program(&self, path: &str) -> Command {
+        let mut command = Command::new(path);
+        command
+            .current_dir(self.root())
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOME", self.root())
+            .env("TMPDIR", self.root())
+            .env("LC_ALL", "C");
+        command
+    }
+
+    pub(crate) fn git(&self) -> Command {
+        let mut git = self.program("/usr/bin/git");
+        guard::local_only(&mut git);
+        git.env("GIT_DIR", self.root())
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_ATTR_NOSYSTEM", "1")
+            .env("GIT_PROTOCOL_FROM_USER", "0")
+            .args([
+                "--no-replace-objects",
+                "--no-optional-locks",
+                "-c",
+                "core.hooksPath=/dev/null",
+                "-c",
+                "core.fsmonitor=false",
+                "-c",
+                "gc.auto=0",
+                "-c",
+                "maintenance.auto=false",
+            ]);
+        git
+    }
+
+    pub(crate) fn signer(&self) -> Command {
+        self.program("/usr/bin/ssh-keygen")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::OsStr;
+
+    #[test]
+    fn temporary_service_repository_has_no_user_git_configuration_or_live_objects() {
+        let cancelled = AtomicBool::new(false);
+        for (width, format) in [(40, "sha1"), (64, "sha256")] {
+            let scratch = Scratch::new(width, &cancelled).unwrap();
+            let root = scratch.root().to_path_buf();
+            assert!(!root.join("objects/info/alternates").exists());
+            assert!(!root.join("hooks").exists());
+            std::fs::write(root.join(".gitconfig"), "[user]\nname = private-token\n").unwrap();
+            let mut probe = scratch.git();
+            assert_eq!(probe.get_program(), OsStr::new("/usr/bin/git"));
+            probe.args(["rev-parse", "--show-object-format", "--is-bare-repository"]);
+            assert_eq!(
+                run(probe, Stdio::null(), 128, &cancelled).unwrap(),
+                format!("{format}\ntrue\n").into_bytes()
+            );
+            let mut settings = scratch.git();
+            settings.args(["config", "--get", "user.name"]);
+            assert_eq!(
+                run(settings, Stdio::null(), 128, &cancelled),
+                Err(Error::Failed)
+            );
+            let signer = scratch.signer();
+            assert_eq!(signer.get_program(), OsStr::new("/usr/bin/ssh-keygen"));
+            assert!(!signer.get_envs().any(|(key, _)| key == "SSH_AUTH_SOCK"));
+            drop(scratch);
+            assert!(!root.exists());
+        }
+    }
+
+    #[test]
+    fn refusals_and_truncation_never_return_arguments_or_partial_output() {
+        let cancelled = AtomicBool::new(false);
+        let scratch = Scratch::new(40, &cancelled).unwrap();
+        let mut cap = scratch.git();
+        cap.args(["rev-parse", "--git-dir"]);
+        assert_eq!(run(cap, Stdio::null(), 1, &cancelled), Err(Error::TooLarge));
+        let mut fail = scratch.git();
+        fail.args(["rev-parse", "--verify", "private-token"]);
+        assert_eq!(
+            run(fail, Stdio::null(), 256, &cancelled),
+            Err(Error::Failed)
+        );
+        let mut write = scratch.git();
+        write.args(["config", "user.name", "unpublished"]);
+        cancelled.store(true, Ordering::Release);
+        assert_eq!(
+            run(write, Stdio::null(), 128, &cancelled),
+            Err(Error::Cancelled)
+        );
+        assert!(!std::fs::read_to_string(scratch.root().join("config"))
+            .unwrap()
+            .contains("unpublished"));
+    }
+}
