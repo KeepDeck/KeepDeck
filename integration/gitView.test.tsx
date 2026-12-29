@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
-import type { GitCommitRange, GitHead, GitSearch, GitSnapshot, ViewContribution, VisibleView } from "@keepdeck/plugin-api";
+import type { GitCommitRange, GitComparison, GitHead, GitSearch, GitSnapshot, ViewContribution, VisibleView } from "@keepdeck/plugin-api";
 import { present } from "@keepdeck/plugin-api/testing";
 import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtualGeometry.test-support";
 import { gitView } from "../plugins/git/src/client/view";
@@ -14,6 +14,7 @@ it("keeps the Git draft through a document move but drops it when the workspace 
   installResizeObserver();
   const restore = pinListViewport("kdg-working", 300, 360, 28);
   const restoreGraph = pinListViewport("kdg-commits", 204, 640, 34);
+  const restoreDiff = pinListViewport("kdg-comparison-scroll", 300, 640, 20);
   const frame = document.createElement("iframe");
   document.body.append(frame);
   const detached = present(frame.contentDocument, "detached document");
@@ -32,6 +33,7 @@ it("keeps the Git draft through a document move but drops it when the workspace 
   const roots = new Map([["ws", { instance: "one", cwd: "/repo", assignedAt: 1, teams: {} }]]);
   let number = 0;
   let path = "first.txt";
+  let inserted = false;
   const refName = vi.fn((name: string) => name);
   const commits = Array.from({ length: 128 }, (_, i) => ({
     oid: i ? i.toString(16).padStart(40, "0") : head.oid,
@@ -39,15 +41,22 @@ it("keeps the Git draft through a document move but drops it when the workspace 
     subjectTruncated: false, parents: [(i + 1).toString(16).padStart(40, "0")],
   }));
   const match = { ...commits[0], oid: "c".repeat(40), subject: "Missing from the first page" };
+  function comparison(scope: string, version: string, name: string): GitComparison {
+    return {
+      scope, version, before: null, edits: [{ before: 0, after: 0, removed: 0, added: 1 }],
+      after: { path: name, oid: null, mode: 33188, content: { kind: "text", text: "contents of " + name } },
+    };
+  }
   const ipc = {
     bind: vi.fn(async () => "owner-" + ++number),
     revoke: vi.fn(async () => {}),
     discover: vi.fn(async () => ({ scope: "scope-" + number, extent: "checkout" as const, head, linked: false })),
     snapshot: vi.fn(async (_owner: string, scope: string): Promise<GitSnapshot> => ({
-      scope, version: scope, head,
+      scope, version: inserted ? "new-version" : scope, head,
       repository: { graphVersion: "v", refs: ["refs/heads/topic", "refs/remotes/origin/topic"].map(name =>
         ({ get name() { return refName(name); }, oid: head.oid, symbolic: null, upstream: null })), upstream: "origin/topic", ahead: 1, behind: 0, operation: { kind: "none" } },
-      changes: [{ path, staged: "?", unstaged: "?", detail: { kind: "untracked" } }],
+      changes: (inserted ? ["a.txt", path] : [path]).map(path =>
+        ({ path, staged: "?", unstaged: "?", detail: { kind: "untracked" } })),
     })),
     wait: vi.fn(() => new Promise<never>(() => {})),
     graph: vi.fn(async (_key: string, scope: string) => ({ scope, version: "v", rows: commits, next: null })),
@@ -60,7 +69,9 @@ it("keeps the Git draft through a document move but drops it when the workspace 
         after: { path: "committed.txt", mode: 33188, oid: "b".repeat(40) },
       }],
     })),
-    tree: vi.fn(), compareCommit: vi.fn(), file: vi.fn(), compareLocal: vi.fn(),
+    tree: vi.fn(), file: vi.fn(),
+    compareCommit: vi.fn(async (_key: string, scope: string) => comparison(scope, "v", "committed.txt")),
+    compareLocal: vi.fn(async (_key: string, scope: string, request: { version: string }) => comparison(scope, request.version, path)),
   };
   const activation = createGitOperations(() => roots, ipc)(() => true);
   const registry = createContributionRegistry<ViewContribution>();
@@ -91,6 +102,15 @@ it("keeps the Git draft through a document move but drops it when the workspace 
       set.call(field(), "A draft");
       field().dispatchEvent(new Event("input", { bubbles: true }));
     });
+    const change = () => present(host.querySelector<HTMLButtonElement>(".kdg-change"), "changed file");
+    const back = () => present(host.querySelector<HTMLButtonElement>('[aria-label="Back to files"]'), "back");
+    await act(async () => change().click());
+    expect(ipc.compareLocal).toHaveBeenCalledWith("owner-1", "scope-1",
+      { version: "scope-1", index: 0, view: { kind: "working" }, attempt: 1 });
+    expect(host.querySelector(".kdg-preview")?.textContent).toContain("contents of first.txt");
+    await act(async () => back().click());
+    expect(document.activeElement).toBe(change());
+    expect(field().value).toBe("A draft");
     const first = () => present(host.querySelector<HTMLButtonElement>(".kdg-commit"), "commit");
     expect(first().textContent).toContain("HEAD · topic · ↑ origin/topic");
     expect(first().querySelector("svg")).not.toBeNull();
@@ -101,6 +121,13 @@ it("keeps the Git draft through a document move but drops it when the workspace 
     expect(host.querySelector(".kdg-detail .kdg-path")?.textContent).toBe("committed.txt");
     expect(ipc.changes).toHaveBeenCalledWith("owner-1", "scope-1", expect.anything(),
       { commit: head.oid, parent: commits[0].parents[0] });
+    await act(async () => change().click());
+    expect(ipc.compareCommit).toHaveBeenCalledWith("owner-1", "scope-1",
+      { version: "v", selection: "selection", index: 0, attempt: 1 });
+    expect(host.querySelector(".kdg-preview")?.textContent).toContain("contents of committed.txt");
+    await act(async () => { back().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+    expect(document.activeElement).toBe(change());
+    expect(first().getAttribute("aria-pressed")).toBe("true");
     await act(async () => first().click());
     expect(field().value).toBe("A draft");
     const list = present(host.querySelector<HTMLElement>(".kdg-commits"), "graph");
@@ -152,6 +179,13 @@ it("keeps the Git draft through a document move but drops it when the workspace 
     path = "second.txt";
     await show("panel");
     expect(host.textContent).toContain("second.txt");
+    await act(async () => change().click());
+    inserted = true;
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    expect(ipc.compareLocal).toHaveBeenLastCalledWith(expect.anything(), expect.anything(),
+      expect.objectContaining({ version: "new-version", index: 1 }));
+    await act(async () => back().click());
+    expect(document.activeElement?.textContent).toContain("second.txt");
     expect(field().value).toBe("A draft");
     roots.set("ws", { instance: "two", cwd: "/repo", assignedAt: 2, teams: {} });
     await act(async () => views.removeStale());
@@ -166,6 +200,7 @@ it("keeps the Git draft through a document move but drops it when the workspace 
     });
     host.remove();
     frame.remove();
+    restoreDiff();
     restoreGraph();
     restore();
   }

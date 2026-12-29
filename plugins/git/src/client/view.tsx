@@ -1,6 +1,8 @@
-import { memo, useEffect, useRef, useSyncExternalStore } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import type { GitFailure, GitHead, GitOperations, ViewContribution, WorkspaceSnapshot } from "@keepdeck/plugin-api";
-import { Button, Dropdown, GitBranchIcon, noAutoCorrect, RefreshIcon } from "@keepdeck/ui-kit";
+import { BackIcon, Button, Dropdown, GitBranchIcon, noAutoCorrect, RefreshIcon } from "@keepdeck/ui-kit";
+import { Comparison } from "./Comparison";
+import { createFilePreview, type FilePreview, type FileSource } from "./filePreview";
 import { CommitFiles } from "./CommitFiles";
 import { commitDate, Graph } from "./Graph";
 import { createGraphModel, type GraphModel } from "./graphModel";
@@ -38,13 +40,40 @@ function targets(workspace: WorkspaceSnapshot, selected?: string) {
   return options;
 }
 
-function Panel({ session, graph, git }: { session: Session; graph: GraphModel; git: GitOperations }) {
+function fileLabel(source: FileSource) {
+  if (source.kind === "commit") return source.oid.slice(0, 10);
+  if (source.view.kind === "staged") return "Staged";
+  if (source.view.kind === "working") return "Unstaged";
+  return "Ours → Theirs";
+}
+
+function Panel({ session, graph, git, preview }: {
+  session: Session; graph: GraphModel; git: GitOperations; preview: FilePreview;
+}) {
+  const file = useSyncExternalStore(preview.subscribe, preview.getSnapshot);
+  const back = useRef<HTMLButtonElement>(null);
+  const previous = useRef<FileSource | null>(null);
   const { selected } = useSyncExternalStore(graph.history.subscribe, graph.history.getSnapshot);
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const { facts, snapshot, scope, failure, loading, watchLost, teamId } = state;
   // A rename above the watched root can escape the native watcher. Listen
   // in the document that owns this renderer, including a detached window.
   const panel = useRef<HTMLElement>(null);
+  const source = file?.source;
+  useLayoutEffect(() => {
+    const old = previous.current;
+    previous.current = source ?? null;
+    if (source) {
+      if (!old) back.current?.focus({ preventScroll: true });
+    } else if (old && snapshot?.scope === old.scope) {
+      const current = old.kind === "local" ? snapshot.version : snapshot.repository?.graphVersion;
+      if (current !== old.version) return;
+      const group = old.kind === "commit" ? "" : '[data-group="' +
+        (old.view.kind === "working" ? "unstaged" : old.view.kind) + '"]';
+      panel.current?.querySelector<HTMLElement>('[data-change-index="' + old.index + '"]' + group)
+        ?.focus({ preventScroll: true });
+    }
+  }, [source, snapshot?.scope, snapshot?.version, snapshot?.repository?.graphVersion]);
   useEffect(() => {
     const owner = panel.current?.ownerDocument.defaultView;
     if (!owner) return;
@@ -60,9 +89,10 @@ function Panel({ session, graph, git }: { session: Session; graph: GraphModel; g
   return (
     <section ref={panel} className="kdg-panel" aria-label="Git" inert={!interactive}
       onKeyDown={event => {
-        if (event.key === "Escape" && selected && !event.defaultPrevented && !event.nativeEvent.isComposing) {
+        if (event.key === "Escape" && (file || selected) && !event.defaultPrevented && !event.nativeEvent.isComposing) {
           event.stopPropagation();
-          graph.history.select(null);
+          if (file) preview.close();
+          else graph.history.select(null);
         }
       }}>
       <header className="kdg-toolbar">
@@ -87,32 +117,48 @@ function Panel({ session, graph, git }: { session: Session; graph: GraphModel; g
       {failure ? <p className="kdg-note" role="status">{problems[failure]}</p>
         : watchLost && <p className="kdg-note" role="status">Automatic updates stopped. Refresh to reconnect.</p>}
       {snapshot ? (
-        <div className="kdg-body">
-          {repo && <Graph key={snapshot.scope} graph={graph} snapshot={snapshot} />}
-          <div className="kdg-inspector">
-            {repo && selected ? (
-              <section className="kdg-detail" aria-label="Commit details">
-                <header className="kdg-meta">
-                  <strong>{selected.subject || "(no subject)"}{selected.subjectTruncated && "…"}</strong>
-                  <span>{selected.author}{selected.authorTruncated && "…"} · {commitDate(selected.timestamp)}</span>
-                  <code>{selected.oid}</code>
-                </header>
-                <CommitFiles key={[snapshot.scope, repo.graphVersion, selected.oid].join(":")}
-                  git={git} scope={snapshot.scope} version={repo.graphVersion} row={selected} invalidate={session.invalidate} />
-              </section>
-            ) : (
-              <>
-                <Changes snapshot={snapshot} />
-                {repo && (
-                  <label className="kdg-draft">
-                    Commit message
-                    <textarea rows={2} {...noAutoCorrect} disabled={!interactive} value={state.draft}
-                      placeholder="Describe the staged changes" onChange={event => session.setDraft(event.currentTarget.value)} />
-                  </label>
-                )}
-              </>
-            )}
+        <div className="kdg-stage">
+          <div className="kdg-body" inert={!!file}>
+            {repo && <Graph key={snapshot.scope} graph={graph} snapshot={snapshot} />}
+            <div className="kdg-inspector">
+              {repo && selected ? (
+                <section className="kdg-detail" aria-label="Commit details">
+                  <header className="kdg-meta">
+                    <strong>{selected.subject || "(no subject)"}{selected.subjectTruncated && "…"}</strong>
+                    <span>{selected.author}{selected.authorTruncated && "…"} · {commitDate(selected.timestamp)}</span>
+                    <code>{selected.oid}</code>
+                  </header>
+                  <CommitFiles key={[snapshot.scope, repo.graphVersion, selected.oid].join(":")}
+                    git={git} scope={snapshot.scope} version={repo.graphVersion} row={selected} invalidate={session.invalidate} open={preview.open} />
+                </section>
+              ) : (
+                <>
+                  <Changes snapshot={snapshot} open={preview.open} />
+                  {repo && (
+                    <label className="kdg-draft">
+                      Commit message
+                      <textarea rows={2} {...noAutoCorrect} disabled={!interactive} value={state.draft}
+                        placeholder="Describe the staged changes" onChange={event => session.setDraft(event.currentTarget.value)} />
+                    </label>
+                  )}
+                </>
+              )}
+            </div>
           </div>
+          {file && (
+            <section className="kdg-preview" aria-label="Changes in file">
+              <header className="kdg-toolbar">
+                <Button ref={back} size="sm" variant="ghost" title="Back to files" onClick={preview.close}>
+                  <BackIcon />
+                </Button>
+                <bdi dir="ltr" className="kdg-target" title={file.source.path}>{file.source.path}</bdi>
+                <span>{fileLabel(file.source)}</span>
+              </header>
+              {file.comparison ? <Comparison comparison={file.comparison} />
+                : file.failure ? <p className="kdg-note" role="status">{problems[file.failure]}</p>
+                : <p className="kdg-clean" role="status">Reading file…</p>}
+            </section>
+          )}
         </div>
       ) : loading && <p className="kdg-clean" role="status">Reading working tree…</p>}
     </section>
@@ -127,10 +173,11 @@ export function gitView(git: GitOperations): ViewContribution {
     create(initial) {
       const session = createSession(git, initial);
       const graph = createGraphModel(git, session);
+      const preview = createFilePreview(git, session);
       return {
         update: session.update,
-        dispose() { graph.dispose(); session.dispose(); },
-        Component: () => <Panel session={session} graph={graph} git={git} />,
+        dispose() { preview.dispose(); graph.dispose(); session.dispose(); },
+        Component: () => <Panel session={session} graph={graph} git={git} preview={preview} />,
       };
     },
   };

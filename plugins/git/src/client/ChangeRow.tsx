@@ -11,21 +11,25 @@ interface ChangeRowProps {
   code: string;
   path: string;
   tabIndex?: number;
+  onOpen(): void;
 }
 
-export function ChangeRow({ group, label, index, code, path, tabIndex }: ChangeRowProps) {
+export function ChangeRow({ group, label, index, code, path, tabIndex, onOpen }: ChangeRowProps) {
   const status = statuses[code] ?? code;
   return (
-    <div
+    <button type="button"
       className="kdg-change"
       data-group={group}
       data-change-index={index}
-      role="group"
+      onClick={event => {
+        event.currentTarget.focus({ preventScroll: true });
+        onOpen();
+      }}
       aria-label={[label, status, path].filter(Boolean).join(", ")}
-      tabIndex={tabIndex}
+      tabIndex={tabIndex ?? -1}
     >
       <span className="kdg-status" data-code={code} title={status} aria-hidden="true">{code}</span>
       <bdi className="kdg-path" dir="ltr" title={path}>{path}</bdi>
-    </div>
+    </button>
   );
 }

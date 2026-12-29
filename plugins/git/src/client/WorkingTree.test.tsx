@@ -4,7 +4,7 @@ import { present } from "@keepdeck/plugin-api/testing";
 import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtualGeometry.test-support";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { gitName } from "./names";
 import { WorkingTree } from "./WorkingTree";
 
@@ -40,11 +40,13 @@ function show(changes: GitChange[], folder = false) {
       graphVersion: "history", ahead: null, behind: null, upstream: null, refs: [], operation: { kind: "none" },
     },
   };
-  act(() => root.render(<WorkingTree snapshot={snapshot} />));
+  const open = vi.fn();
+  act(() => root.render(<WorkingTree snapshot={snapshot} open={open} />));
+  return open;
 }
 
 it("keeps the snapshot index on both sides of MM and shows an unmerged file only once", () => {
-  show([
+  const open = show([
     { path: "both", staged: "M", unstaged: "M", detail: tracked },
     {
       path: "conflicted", staged: "U", unstaged: "U",
@@ -53,6 +55,13 @@ it("keeps the snapshot index on both sides of MM and shows an unmerged file only
     { path: "new", staged: ".", unstaged: ".", detail: { kind: "untracked" } },
   ]);
   const files = [...host.querySelectorAll<HTMLElement>("[data-change-index]")];
+  files.forEach(file => file.click());
+  expect(open.mock.calls.map(([source]) => source)).toEqual([
+    expect.objectContaining({ index: 1, view: { kind: "conflict", before: "ours", after: "theirs" } }),
+    expect.objectContaining({ index: 0, view: { kind: "working" } }),
+    expect.objectContaining({ index: 2, view: { kind: "working" } }),
+    expect.objectContaining({ index: 0, view: { kind: "staged" } }),
+  ]);
   expect(files.map((file) => [file.dataset.changeIndex, file.getAttribute("aria-label")])).toEqual([
     ["1", "Conflicts, Both modified, conflicted"],
     ["0", "Unstaged, Modified, both"],

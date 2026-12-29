@@ -49,7 +49,7 @@ function fixture() {
     const row: GitGraphRow = {
       oid: commit, parents, subject: "Commit", timestamp: 0, author: "A", subjectTruncated: false, authorTruncated: false,
     };
-    root.render(<CommitFiles git={git} scope="scope" version="refs" row={row} invalidate={invalidate} />);
+    root.render(<CommitFiles git={git} scope="scope" version="refs" row={row} invalidate={invalidate} open={vi.fn()} />);
   });
   return { show, changes, invalidate };
 }
@@ -101,7 +101,7 @@ it("restarts an expired comparison and invalidates only a current checkout failu
     .mockResolvedValueOnce({ ok: false, error: "changed" });
   await show([parents[0]]);
   expect(invalidate).not.toHaveBeenCalled();
-  await act(async () => present(host.querySelector("button"), "retry").click());
+  await act(async () => present(host.querySelector<HTMLButtonElement>(".kdg-note button"), "retry").click());
   expect(changes.mock.calls[2]).toEqual(["scope", "refs", range]);
   expect(host.querySelector(".kdg-change")).toBeNull();
   expect(invalidate).toHaveBeenCalledWith("scope", "changed");

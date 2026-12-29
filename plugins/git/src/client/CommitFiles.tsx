@@ -5,6 +5,7 @@ import { FixedList } from "@keepdeck/ui-kit/VirtualList";
 import { ChangeRow } from "./ChangeRow";
 import { gitName } from "./names";
 import { createRows, emptyRows, type Rows } from "./rows";
+import type { OpenFile } from "./filePreview";
 import type { Session } from "./session";
 
 interface Props {
@@ -13,10 +14,12 @@ interface Props {
   version: string;
   row: GitGraphRow;
   invalidate: Session["invalidate"];
+  open: OpenFile;
 }
 
 interface Files {
   rows: Rows<GitCommitChange>;
+  selection?: string;
   loading: boolean;
   next?: string;
   failure?: GitFailure;
@@ -37,7 +40,7 @@ function pathOf({ kind, before, after }: GitCommitChange) {
 // The index is the host's immutable file ID within this comparison.
 const keyOf = (change: GitCommitChange) => String(change.index);
 
-function FileList({ git, scope, version, row: { oid }, parent, invalidate, retry }: Props & {
+function FileList({ git, scope, version, row: { oid }, parent, invalidate, open, retry }: Props & {
   parent: string | null;
   retry(): void;
 }) {
@@ -55,12 +58,12 @@ function FileList({ git, scope, version, row: { oid }, parent, invalidate, retry
       if (!current) return;
       if (!result.ok) {
         const failure = result.error;
-        setFiles(previous => ({ rows: previous.rows, loading: false, failure }));
+        setFiles(previous => ({ ...previous, loading: false, failure }));
         if (failure === "changed" || failure === "revoked") invalidate(scope, failure);
         return;
       }
       const { changes, next } = result.value;
-      setFiles({ rows: table.append(changes), loading: false, next: next ?? undefined });
+      setFiles({ selection: result.value.selection, rows: table.append(changes), loading: false, next: next ?? undefined });
     });
     return () => { current = false; };
   }, [git, scope, version, oid, parent, cursor, table, invalidate]);
@@ -68,7 +71,7 @@ function FileList({ git, scope, version, row: { oid }, parent, invalidate, retry
   function more() {
     if (files.next === undefined) return;
     setCursor(files.next);
-    setFiles({ rows: files.rows, loading: true });
+    setFiles({ ...files, next: undefined, loading: true });
   }
 
   return (
@@ -77,7 +80,12 @@ function FileList({ git, scope, version, row: { oid }, parent, invalidate, retry
         <FixedList className="kdg-working" ariaLabel="Changed files" items={files.rows} itemKey={keyOf}
           rowHeight={28} onReachEnd={files.next === undefined ? undefined : more}
           render={(change, _index, tabIndex) => (
-            <ChangeRow index={change.index} code={codes[change.kind]} path={pathOf(change)} tabIndex={tabIndex} />
+            <ChangeRow index={change.index} code={codes[change.kind]} path={pathOf(change)} tabIndex={tabIndex}
+              onOpen={() => {
+                const side = change.after ?? change.before;
+                if (side && files.selection) open({ kind: "commit", scope, version, oid, selection: files.selection,
+                  index: change.index, path: gitName(side.path) });
+              }} />
           )}
         />
       )}
