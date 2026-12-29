@@ -359,6 +359,86 @@ mod tests {
     }
 
     #[test]
+    fn recovery_detects_external_merge_and_rebase_changes_with_identical_index_bytes() {
+        let (home, checkout, path) = fixture();
+        let root = checkout.selected();
+        let private = &checkout.layout().private;
+        fs::write(root.join("file"), "base").unwrap();
+        git(root, &["add", "file"], b"");
+        git(root, &["commit", "-qm", "base"], b"");
+        let other = git(
+            root,
+            &["commit-tree", "HEAD^{tree}", "-p", "HEAD"],
+            b"other",
+        );
+        let original = fs::read(private.join("index")).unwrap();
+        fs::write(root.join("file"), "external edit").unwrap();
+        fs::write(private.join("index.lock"), "foreign").unwrap();
+
+        // Interrupt before publication, then change only the operation markers.
+        let interrupt = || {
+            let journal = Journal::new(path.clone());
+            let id = Uuid::new_v4().to_string();
+            let evidence = index::evidence(&checkout).unwrap();
+            let _pending = journal
+                .begin(
+                    &checkout,
+                    evidence,
+                    id.clone(),
+                    GitIndexAction::Stage,
+                    1,
+                    false,
+                )
+                .unwrap();
+            id
+        };
+        let check = |id: String| {
+            let saved = fs::read(&path).unwrap();
+            let reopened = Checkout::open(root).unwrap();
+            assert!(matches!(
+                recover(&reopened, &Journal::new(path.clone())),
+                Some(GitIndexRecovery::Receipt { id: found, status: GitIndexStatus::Diverged, .. })
+                    if found == id
+            ));
+            assert_eq!(fs::read(&path).unwrap(), saved);
+            assert_eq!(fs::read(private.join("index")).unwrap(), original);
+            assert_eq!(fs::read(private.join("index.lock")).unwrap(), b"foreign");
+            assert_eq!(fs::read(root.join("file")).unwrap(), b"external edit");
+        };
+
+        for (marker, files) in [
+            ("MERGE_HEAD", vec![("MERGE_HEAD", other.as_str())]),
+            (
+                "rebase-merge",
+                vec![("rebase-merge/msgnum", "1"), ("rebase-merge/end", "2")],
+            ),
+            (
+                "rebase-apply",
+                vec![
+                    ("rebase-apply/next", "1"),
+                    ("rebase-apply/last", "2"),
+                    ("rebase-apply/rebasing", ""),
+                ],
+            ),
+        ] {
+            let before = interrupt();
+            for (file, value) in &files {
+                let file = private.join(file);
+                fs::create_dir_all(file.parent().unwrap()).unwrap();
+                fs::write(file, value).unwrap();
+            }
+            check(before);
+            for (file, value) in files {
+                assert_eq!(fs::read_to_string(private.join(file)).unwrap(), value);
+            }
+            let during = interrupt();
+            fs::rename(private.join(marker), home.path().join(marker)).unwrap();
+            check(during);
+            assert!(!private.join(marker).exists());
+        }
+    }
+
+    #[test]
     fn receipts_follow_neither_linked_checkouts_nor_a_replacement_at_the_same_name() {
         let (home, checkout, path) = fixture();
         let root = checkout.selected();
