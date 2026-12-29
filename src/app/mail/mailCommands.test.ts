@@ -466,14 +466,19 @@ describe("mail.inbox", () => {
     carrier.dispose();
   });
 
-  it("drops a review when the session changes while checking the receipt", async () => {
-    const { port, carrier, read, replace } = reviewFixture();
+  it.each([false, true])("protects the entire inbox when the owner changes during a receipt check (all=%s)", async all => {
+    const { port, carrier, mail, pane, read, replace } = reviewFixture();
     await vi.waitFor(() => expect(port.received).toHaveBeenCalledTimes(1));
     port.delivered.mockImplementationOnce(async () => {
+      mail.clear(pane.id);
       replace();
+      pane.team.assignmentUuid = "second";
+      mail.announce(pane.id, "note", "For the next owner");
       return ["notice"];
     });
-    expect(await read(7, true)).toEqual([]);
+    expect(await read(7, all)).toEqual([]);
+    expect(await read(8)).toMatchObject([{ body: "For the next owner" }]);
+    expect(await read(8)).toEqual([]);
     carrier.dispose();
   });
 
