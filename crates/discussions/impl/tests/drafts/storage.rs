@@ -10,7 +10,7 @@ const RESTORE_V4: &str = "
     CREATE VIEW anchored_drafts AS SELECT d.*, p.git_source, a.payload
         FROM drafts d JOIN rounds p ON p.review=d.review AND p.number=d.round
         LEFT JOIN anchors a ON a.review=d.review AND a.thread=d.thread;
-    DROP INDEX private_positions; DROP INDEX author_position; ALTER TABLE messages DROP COLUMN draft_position;
+    DROP INDEX private_positions; ALTER TABLE messages DROP COLUMN draft_scope; DROP INDEX author_position; ALTER TABLE messages DROP COLUMN draft_position;
     DROP INDEX review_position;
     DROP INDEX review_roots;
     DROP INDEX thread_history;

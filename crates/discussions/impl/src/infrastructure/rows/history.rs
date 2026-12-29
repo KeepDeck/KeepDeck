@@ -13,6 +13,54 @@ fn presentation(row: &rusqlite::Row<'_>) -> Result<Presentation> {
     serde_json::from_str(&row.get::<_, String>("presentation")?).map_err(|_| damaged(1))
 }
 
+// This fixed-size key only narrows the index scan. Verify the persisted
+// target as well as the grant on every page, even on a key collision.
+pub(super) fn draft_scope(workspace: &str, source: &str, presentation: &str) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    let mut digest = Sha256::new();
+    for field in [workspace, source, presentation] {
+        digest.update((field.len() as u64).to_le_bytes());
+        digest.update(field.as_bytes());
+    }
+    digest.finalize().into()
+}
+
+pub(in crate::infrastructure) fn index_drafts(tx: &Transaction<'_>) -> Result<()> {
+    tx.execute_batch(
+        "DROP INDEX private_positions;
+         ALTER TABLE messages ADD COLUMN draft_scope BLOB;",
+    )?;
+    {
+        // Stream one presentation at a time without loading draft texts.
+        let mut rounds = tx.prepare(
+            "SELECT p.review,p.number,r.workspace,r.source,p.presentation
+             FROM rounds p JOIN reviews r ON r.uid=p.review
+             WHERE EXISTS(SELECT 1 FROM messages m
+                         WHERE m.review=p.review AND m.round=p.number AND m.visible_at IS NULL)",
+        )?;
+        let mut update = tx.prepare(
+            "UPDATE messages SET draft_scope=?3 WHERE review=?1 AND round=?2 AND visible_at IS NULL",
+        )?;
+        let mut rows = rounds.query([])?;
+        while let Some(row) = rows.next()? {
+            let key = draft_scope(
+                &row.get::<_, String>(2)?,
+                &row.get::<_, String>(3)?,
+                &row.get::<_, String>(4)?,
+            );
+            update.execute(params![
+                row.get::<_, String>(0)?,
+                row.get::<_, i64>(1)?,
+                key
+            ])?;
+        }
+    }
+    tx.execute_batch(
+        "CREATE INDEX private_positions ON messages(author,draft_scope,draft_position,review,round,id)
+         WHERE visible_at IS NULL;",
+    )
+}
+
 pub(super) fn drafts(
     tx: &Transaction<'_>,
     workspace: &str,
@@ -28,7 +76,7 @@ pub(super) fn drafts(
            FROM messages m INDEXED BY private_positions
            CROSS JOIN reviews r ON r.uid=m.review
            CROSS JOIN rounds p ON p.review=m.review AND p.number=m.round
-          WHERE m.author=?4 AND m.visible_at IS NULL AND m.draft_position<?5
+          WHERE m.author=?4 AND m.draft_scope=?7 AND m.visible_at IS NULL AND m.draft_position<?5
             AND r.workspace=?1 AND r.source=?2 AND p.presentation=?3
             AND NOT EXISTS(SELECT 1 FROM published_versions pv WHERE pv.message=m.id)
           ORDER BY m.draft_position DESC LIMIT ?6",
@@ -40,7 +88,8 @@ pub(super) fn drafts(
         presentation,
         author,
         ceiling,
-        PAGE + 1
+        PAGE + 1,
+        draft_scope(workspace, source, presentation)
     ])?;
     let mut read = tx.prepare(&format!(
         "{} AND message=?5 AND {}",

@@ -7,6 +7,7 @@ use keepdeck_discussions_api::{
 use rusqlite::{params, OptionalExtension, Row, Transaction};
 
 mod history;
+pub(super) use history::index_drafts;
 pub(super) mod publication;
 mod thread;
 
@@ -435,12 +436,14 @@ pub(super) fn apply(
                     round,
                     version,
                 } => {
+                    let source = serialized(serde_json::to_string(&target.resource.source))?;
+                    let presentation = serialized(serde_json::to_string(&target.presentation))?;
+                    let scope =
+                        history::draft_scope(&target.resource.workspace, &source, &presentation);
                     let review_uid = if let Some(existing) = review_uid {
                         existing
                     } else {
                         let uid = uuid();
-                        let source = serialized(serde_json::to_string(&target.resource.source))?;
-                        let presentation = serialized(serde_json::to_string(&target.presentation))?;
                         tx.execute(
                             "INSERT INTO reviews (uid,workspace,source) VALUES (?1,?2,?3)",
                             params![uid, target.resource.workspace, source],
@@ -459,9 +462,12 @@ pub(super) fn apply(
                     };
                     let is_reply = thread.is_some();
                     let thread_id = thread.unwrap_or_else(uuid);
-                    tx.execute("INSERT INTO messages (id,review,round,thread,author,is_reply,draft_position)
-                        VALUES (?1,?2,?3,?4,?5,?6,(SELECT coalesce(max(draft_position),0)+1 FROM messages WHERE author=?5))",
-                        params![message.message_id, message.review_uid, round, thread_id, author,is_reply]).map_err(unavailable)?;
+                    tx.execute(
+                        "INSERT INTO messages (id,review,round,thread,author,is_reply,draft_scope,draft_position)
+                         VALUES (?1,?2,?3,?4,?5,?6,?7,
+                            (SELECT coalesce(max(draft_position),0)+1 FROM messages WHERE author=?5))",
+                        params![message.message_id, message.review_uid, round, thread_id, author, is_reply, scope],
+                    ).map_err(unavailable)?;
                     if let Some(selection) = anchor.as_ref().filter(|_| !is_reply) {
                         if let Anchor::GitV1(git) = selection {
                             tx.execute(

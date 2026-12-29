@@ -210,7 +210,7 @@ fn private_pages_survive_migration_and_publication_but_not_revocation() {
     Connection::open(&path)
         .unwrap()
         .execute_batch(
-            "DROP INDEX private_positions; DROP INDEX author_position;
+            "DROP INDEX private_positions; ALTER TABLE messages DROP COLUMN draft_scope; DROP INDEX author_position;
          ALTER TABLE messages DROP COLUMN draft_position; PRAGMA user_version=10;",
         )
         .unwrap();
@@ -232,11 +232,35 @@ fn private_pages_survive_migration_and_publication_but_not_revocation() {
         )
         .unwrap();
     drop(store);
+    // A v11 database already has cursors. Rebuilding the target index must not
+    // renumber them or bring published rows back into the private list.
     Connection::open(&path)
         .unwrap()
-        .execute_batch("VACUUM")
+        .execute_batch(
+            "DROP INDEX private_positions;
+             ALTER TABLE messages DROP COLUMN draft_scope;
+             CREATE INDEX private_positions ON messages(author,draft_position,review,round,id)
+                WHERE visible_at IS NULL;
+             PRAGMA user_version=11;
+             VACUUM",
+        )
         .unwrap();
     let mut store = Store::open(&path, owner.clone()).unwrap();
+    let conn = Connection::open(&path).unwrap();
+    let counts = conn
+        .query_row(
+            "SELECT count(DISTINCT draft_scope),count(draft_scope),count(*) FROM messages",
+            [],
+            |row| {
+                Ok((
+                    row.get::<_, u32>(0)?,
+                    row.get::<_, u32>(1)?,
+                    row.get::<_, u32>(2)?,
+                ))
+            },
+        )
+        .unwrap();
+    assert_eq!(counts, (2, 53, 54));
     let next = list(Some(cursor));
     let grant = owner.issue(agent(FIRST), &next);
     owner.0.lock().unwrap().generation += 1;
