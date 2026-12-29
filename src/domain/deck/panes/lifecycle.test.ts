@@ -127,11 +127,10 @@ describe("paneSessionHandle", () => {
       paneSessionHandle(ws, {
         id: "p",
         agentType: "codex",
-        yolo: true,
         session: { id: "s-1", boundAt: "t" },
         team: { roleId: null, teamId: "team-1", role: "lead" },
       }),
-    ).toEqual({ agent: "codex", sessionId: "s-1", cwd: "/wt/a", branch: "kd/a", yolo: true });
+    ).toEqual({ agent: "codex", sessionId: "s-1", cwd: "/wt/a", branch: "kd/a" });
   });
 
   it("is null with nothing bound, or no directory yet to have run it in", () => {
