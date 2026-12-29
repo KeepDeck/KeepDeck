@@ -11,6 +11,7 @@ use crate::{
 use keepdeck_fs::beneath::{open_dir, stat_beneath};
 use std::io::{BufWriter, ErrorKind, Seek, Write};
 use std::path::Path;
+use std::sync::atomic::AtomicBool;
 
 use Error::{Busy, Changed, Dirty, Unavailable, Unsupported};
 
@@ -93,7 +94,7 @@ pub(super) fn check_history(checkout: &Checkout) -> Result<(), Error> {
     Ok(())
 }
 
-fn direct(refs: &[Reference], name: &str, expected: &str) -> Result<(), Error> {
+pub(super) fn direct(refs: &[Reference], name: &str, expected: &str) -> Result<(), Error> {
     if !name.starts_with("refs/heads/") && !name.starts_with("refs/remotes/") {
         return Err(Unsupported);
     }
@@ -167,28 +168,68 @@ fn entries(
     exclude: &str,
     linear_base: Option<&str>,
 ) -> Result<Vec<Entry>, Error> {
-    let result = guard::read(
-        root,
-        &[
-            "log",
-            "--topo-order",
-            "--reverse",
-            &format!("--max-count={}", MAX_COMMITS + 1),
-            "-z",
-            "--no-decorate",
-            "--no-notes",
-            "--no-color",
-            "--no-show-signature",
-            "--no-patch",
-            "--no-ext-diff",
-            "--no-textconv",
-            "--encoding=UTF-8",
-            "--format=%H%x00%P%x00%s",
-            tip,
-            &format!("^{exclude}"),
-            "--",
-        ],
-        MAX_BYTES,
+    // Merge and rebase previews require the entire range. Ask for one
+    // extra record so an overflow cannot look like a complete list.
+    read_entries(root, tip, Some(exclude), linear_base, MAX_COMMITS + 1, None)
+}
+
+/// Show the newest bounded window, parents first. An independent count
+/// makes truncation explicit, including a new branch's full history.
+pub(super) fn window(
+    root: &Path,
+    tip: &str,
+    exclude: Option<&str>,
+    total: u64,
+    cancelled: &AtomicBool,
+) -> Result<Vec<Entry>, Error> {
+    let count = total.min(MAX_COMMITS as u64) as usize;
+    if count == 0 {
+        return Ok(Vec::new());
+    }
+    let entries = read_entries(root, tip, exclude, None, count, Some(cancelled))?;
+    if entries.len() != count {
+        return Err(Changed);
+    }
+    Ok(entries)
+}
+
+fn read_entries(
+    root: &Path,
+    tip: &str,
+    exclude: Option<&str>,
+    linear_base: Option<&str>,
+    count: usize,
+    cancelled: Option<&AtomicBool>,
+) -> Result<Vec<Entry>, Error> {
+    let limit = format!("--max-count={count}");
+    let excluded = exclude.map(|id| format!("^{id}"));
+    let mut args = vec![
+        "log",
+        "--topo-order",
+        "--reverse",
+        &limit,
+        "-z",
+        "--no-decorate",
+        "--no-notes",
+        "--no-color",
+        "--no-show-signature",
+        "--no-patch",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--encoding=UTF-8",
+        "--format=%H%x00%P%x00%s",
+        tip,
+    ];
+    args.extend(excluded.as_deref());
+    args.push("--");
+    let (git, shown) = guard::command(root, &args);
+    let result = cmd::run_interruptible(
+        git,
+        std::process::Stdio::null(),
+        shown,
+        Some(MAX_BYTES),
+        Some(cmd::GIT_TIMEOUT),
+        cancelled,
     )?;
     if result.truncated {
         return Err(Unsupported);

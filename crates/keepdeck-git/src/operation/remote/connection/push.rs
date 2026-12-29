@@ -15,6 +15,9 @@ use std::{
 use ContactError::*;
 use Error::*;
 
+mod history;
+pub use history::{BranchError, History};
+
 #[cfg(test)]
 mod tests;
 

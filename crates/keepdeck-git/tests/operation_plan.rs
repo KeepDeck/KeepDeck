@@ -6,11 +6,16 @@ use keepdeck_git::{
     operation::{
         control::Error,
         plan::{preview, Entry, Kind, Relation},
+        remote::connection::{
+            push::{BranchError, Error as PushError, History},
+            Error as ContactError,
+        },
     },
     snapshot,
 };
 use std::fs;
 use std::path::Path;
+use std::sync::atomic::AtomicBool;
 use support::git;
 
 fn version(c: &Checkout) -> String {
@@ -200,6 +205,59 @@ fn refuses_missing_or_ambiguous_bases_and_non_linear_replay() {
 }
 
 #[test]
+fn push_comparison_pins_both_sides_and_requires_visible_unmodified_history() {
+    let (dir, c, base) = setup();
+    let repo = dir.path();
+    let local = commit(repo, "local", &[&base]);
+    let remote = commit(repo, "peer", &[&base]);
+    git(repo, &["update-ref", "refs/heads/topic", &local], b"");
+    let cancelled = AtomicBool::new(false);
+    let read = |old: &str| History::read(&c, &version(&c), "topic", &local, Some(old), &cancelled);
+    for unavailable in [&"1".repeat(40), &remote] {
+        assert_eq!(
+            read(unavailable),
+            Err(BranchError::NeedFetch(unavailable.clone()))
+        );
+    }
+    let stale = version(&c);
+    git(
+        repo,
+        &["update-ref", "refs/remotes/team/fork/main", &remote],
+        b"",
+    );
+    let changed = BranchError::Push(PushError::Contact(ContactError::Changed));
+    assert_eq!(
+        History::read(&c, &stale, "topic", &local, None, &cancelled),
+        Err(changed.clone())
+    );
+    assert_eq!(
+        History::read(&c, &version(&c), "main", &local, None, &cancelled),
+        Err(changed)
+    );
+    assert_eq!(
+        read(&local),
+        Err(BranchError::Push(PushError::AlreadyCurrent))
+    );
+    let ff = read(&base).unwrap();
+    assert_eq!((ff.outgoing_total, ff.lost_total), (1, 0));
+    let comparison = read(&remote).unwrap();
+    assert_eq!(comparison.before.as_ref(), Some(&remote));
+    assert_eq!((comparison.outgoing_total, comparison.lost_total), (1, 1));
+    assert_eq!(comparison.outgoing[0].oid, local);
+    assert_eq!(comparison.lost[0].oid, remote);
+    let unsupported = BranchError::Push(PushError::Contact(ContactError::Unsupported));
+    for path in ["shallow", "info/grafts"] {
+        let path = repo.join(".git").join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, format!("{remote}\n")).unwrap();
+        assert_eq!(read(&remote), Err(unsupported.clone()));
+        fs::remove_file(path).unwrap();
+    }
+    git(repo, &["replace", &remote, &local], b"");
+    assert_eq!(read(&remote), Err(unsupported));
+}
+
+#[test]
 fn oversized_preview_is_refused_instead_of_showing_a_partial_list() {
     let (dir, c, base) = setup();
     let repo = dir.path();
@@ -232,4 +290,12 @@ fn oversized_preview_is_refused_instead_of_showing_a_partial_list() {
         preview(&c, &v, Kind::Merge, &tip, None),
         Err(Error::Unsupported)
     );
+
+    let cancelled = AtomicBool::new(false);
+    let new = History::read(&c, &v, "long", &tip, None, &cancelled).unwrap();
+    assert_eq!((new.outgoing_total, new.outgoing.len()), (258, 256));
+    assert_eq!(new.outgoing.last().unwrap().oid, tip);
+    let rewind = History::read(&c, &v, "main", &base, Some(&tip), &cancelled).unwrap();
+    assert_eq!((rewind.lost_total, rewind.lost.len()), (257, 256));
+    assert_eq!(rewind.lost.last().unwrap().oid, tip);
 }
