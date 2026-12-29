@@ -11,7 +11,13 @@ pub(crate) enum Listing {
     History,
     Search(GitSearch),
     Tree(GitTreeDirectory),
-    Changes(GitCommitRange),
+    Changes(ChangeSource),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ChangeSource {
+    Parent(GitCommitRange),
+    Range(super::wire::GitRangeChoice),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,6 +31,7 @@ pub(crate) enum Stream {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Revision {
     Change(GitCommitRequest),
+    Export(super::wire::GitRangeExport),
     File(GitFileRequest),
     Trace(super::wire::GitTraceRequest),
 }
@@ -96,6 +103,13 @@ impl Graph {
         let (version, attempt, valid) = match &request {
             Revision::File(r) => (&r.version, r.attempt, true),
             Revision::Trace(r) => (&r.version, r.attempt, true),
+            Revision::Export(r) => (
+                &r.version,
+                r.attempt,
+                self.selection
+                    .as_ref()
+                    .is_some_and(|(id, count)| id == &r.selection && *count > 0),
+            ),
             Revision::Change(r) => (
                 &r.version,
                 r.attempt,
@@ -112,7 +126,7 @@ impl Graph {
         self.revision_attempt = attempt;
         self.revision = Some(OpenFile {
             ask,
-            from_changes: matches!(request, Revision::Change(_)),
+            from_changes: matches!(request, Revision::Change(_) | Revision::Export(_)),
         });
         effects.push(Effect::ReadRevision { key, ask, request });
     }

@@ -58,7 +58,7 @@ pub(super) fn worktree(
     })
 }
 
-fn read(
+pub(super) fn read(
     cancelled: &AtomicBool,
     load: impl FnOnce() -> Result<Body, GitFailure>,
 ) -> Result<GitContent, GitFailure> {

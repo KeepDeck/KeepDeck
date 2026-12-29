@@ -22,10 +22,10 @@ use crate::domain::wire::{
     GitCommitPage, GitCommitRange, GitCommitRequest, GitCommitRequirements, GitComparison,
     GitExtent, GitFailure, GitFile, GitFileRequest, GitGraphPage, GitGraphRequest, GitHead,
     GitLocalRequest, GitName, GitNotice, GitScope, GitSearch, GitSnapshot, GitTarget, GitTracePage,
-    GitTraceRequest, GitTreeDirectory, GitTreePage,
+    GitRangeChoice, GitRangeExport, GitTraceRequest, GitTreeDirectory, GitTreePage,
 };
 use crate::domain::{
-    update, work, Catalog, Effect, Event, Listing, Observed, Read, Reply, Revision, Roots, State,
+    update, work, Catalog, ChangeSource, Effect, Event, Listing, Observed, Read, Reply, Revision, Roots, State,
     Stream,
 };
 use keepdeck_fsm_runtime::request::{PendingReplies, Requester, Response};
@@ -311,10 +311,35 @@ impl GitOperations {
         range: GitCommitRange,
     ) -> Result<GitCommitPage, GitFailure> {
         match self
-            .page(owner, key, request, Listing::Changes(range))
+            .page(owner, key, request, Listing::Changes(ChangeSource::Parent(range)))
             .await?
         {
             Observed::Changes(page) => Ok(page),
+            _ => Err(GitFailure::Unavailable),
+        }
+    }
+
+    pub async fn range(
+        &self,
+        owner: String,
+        key: String,
+        request: GitGraphRequest,
+        choice: GitRangeChoice,
+    ) -> Result<GitCommitPage, GitFailure> {
+        match self.page(owner, key, request, Listing::Changes(ChangeSource::Range(choice))).await? {
+            Observed::Changes(page) => Ok(page),
+            _ => Err(GitFailure::Unavailable),
+        }
+    }
+
+    pub async fn export_patch(
+        &self,
+        owner: String,
+        key: String,
+        request: GitRangeExport,
+    ) -> Result<Vec<u8>, GitFailure> {
+        match self.revision(owner, key, Revision::Export(request)).await? {
+            Observed::Patch(bytes) => Ok(bytes),
             _ => Err(GitFailure::Unavailable),
         }
     }
@@ -410,7 +435,7 @@ impl GitOperations {
 enum Reader {
     History(Arc<graph::Shared>, Option<GitSearch>),
     Tree(tree::Reader, GitTreeDirectory),
-    Changes(Arc<revision::Table>, GitCommitRange, Arc<AtomicBool>),
+    Changes(Arc<revision::Table>, ChangeSource, Arc<AtomicBool>),
 }
 
 impl Reader {

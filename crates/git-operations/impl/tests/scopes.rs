@@ -2,7 +2,7 @@ use keepdeck_git_operations::domain::wire::{
     GitCommitRange, GitCommitRequest, GitCommitResult, GitContent, GitExtent, GitFailure,
     GitFileRequest, GitGraphPage, GitGraphRequest, GitHead, GitIndexSelection, GitLineEdit,
     GitLocalCommitRequest, GitLocalRequest, GitLocalView, GitName, GitTarget, GitTeam,
-    GitTraceMode, GitTraceRequest, GitTreeDirectory,
+    GitRangeChoice, GitRangeExport, GitTraceMode, GitTraceRequest, GitTreeDirectory,
 };
 use keepdeck_git_operations::domain::Roots;
 use keepdeck_git_operations::infrastructure::GitOperations;
@@ -833,6 +833,39 @@ async fn open_history(dir: &Path) -> (GitOperations, String, GitGraphPage) {
         .unwrap();
     assert_eq!(page.version, version);
     (ops, owner, page)
+}
+
+#[tokio::test]
+async fn range_export_rechecks_working_tree_and_rejects_replaced_selections() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    git(dir, &["init", "-q", "-b", "main"]);
+    std::fs::write(dir.join("file"), "first").unwrap();
+    git(dir, &["add", "file"]);
+    git(dir, &["commit", "-qm", "root"]);
+    std::fs::write(dir.join("file"), "dirty").unwrap();
+    let (ops, owner, graph) = open_history(dir).await;
+    let snapshot = ops.snapshot(owner.clone(), graph.scope.clone()).await.unwrap();
+    let head = graph.rows[0].oid.clone();
+    let page = ops.range(owner.clone(), graph.scope.clone(), request(&graph.version, 1, None),
+        GitRangeChoice::Working { left: head.clone(), version: snapshot.version, untracked: false },
+    ).await.unwrap();
+    assert_eq!(page.range.parent.as_ref(), Some(&head));
+    let comparison = ops.compare_commit(owner.clone(), graph.scope.clone(), GitCommitRequest {
+        version: graph.version.clone(), attempt: 1, selection: page.selection.clone(), index: 0,
+    }).await.unwrap();
+    assert_eq!(comparison.after.unwrap().content, GitContent::Text { text: "dirty".into() });
+    let export = |attempt, selection: &str| ops.export_patch(owner.clone(), graph.scope.clone(),
+        GitRangeExport { version: graph.version.clone(), attempt, selection: selection.into() });
+    let patch = export(2, &page.selection).await.unwrap();
+    assert!(patch.windows(6).any(|s| s == b"+dirty"));
+    assert_eq!(export(2, &page.selection).await, Err(GitFailure::Stale));
+    std::fs::write(dir.join("file"), "later").unwrap();
+    assert_eq!(export(3, &page.selection).await, Err(GitFailure::Stale));
+    let parent = ops.changes(owner.clone(), graph.scope.clone(), request(&graph.version, 2, None),
+        GitCommitRange { commit: head, parent: None }).await.unwrap();
+    assert_eq!(export(4, &page.selection).await, Err(GitFailure::Stale));
+    assert!(export(5, &parent.selection).await.is_ok());
 }
 
 #[tokio::test]

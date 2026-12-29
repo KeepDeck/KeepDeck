@@ -482,6 +482,8 @@ fn compose<R: tauri::Runtime>(
             git_operations::git_operations_search,
             git_operations::git_operations_tree,
             git_operations::git_operations_changes,
+            git_operations::git_operations_range,
+            git_operations::git_operations_export_patch,
             git_operations::git_operations_compare_commit,
             git_operations::git_operations_file,
             git_operations::git_operations_file_trace,

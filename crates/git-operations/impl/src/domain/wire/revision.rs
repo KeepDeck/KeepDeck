@@ -3,6 +3,35 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export, export_to = "gitOperations/")]
+pub enum GitRangeChoice {
+    Direct {
+        left: String,
+        right: String,
+    },
+    MergeBase {
+        left: String,
+        right: String,
+    },
+    Working {
+        left: String,
+        version: String,
+        untracked: bool,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export, export_to = "gitOperations/")]
+pub struct GitRangeExport {
+    pub version: String,
+    #[ts(type = "number")]
+    pub attempt: u64,
+    pub selection: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[ts(export, export_to = "gitOperations/")]
 pub struct GitCommitRange {

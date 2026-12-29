@@ -8,6 +8,7 @@ use keepdeck_git_operations::domain::wire::{
     GitCommitPage, GitCommitRange, GitCommitRequest, GitCommitRequirements, GitCommitResult,
     GitConflictActionRequest, GitConflictOutcome, GitIntegrationPlan, GitPlanRequest, GitStartRequest,
     GitComparison, GitConflictFile, GitConflictRequest, GitFailure, GitFile, GitFileRequest,
+    GitRangeChoice, GitRangeExport,
     GitGraphPage, GitGraphRequest, GitIndexDecision, GitIndexOutcome, GitIndexPlan,
     GitIndexRequest, GitLocalCommitRequest, GitLocalRequest, GitNotice, GitResolutionOutcome,
     GitResolutionRequest, GitScope, GitSearch, GitSnapshot, GitTarget, GitTreeDirectory,
@@ -404,6 +405,48 @@ pub async fn git_operations_changes<R: Runtime>(
 ) -> Result<GitCommitPage, GitFailure> {
     main_page(&webview)?;
     git.changes(owner, scope, request, range).await
+}
+
+#[tauri::command]
+pub async fn git_operations_range<R: Runtime>(
+    webview: Webview<R>,
+    git: tauri::State<'_, GitOperations>,
+    owner: String,
+    scope: String,
+    request: GitGraphRequest,
+    choice: GitRangeChoice,
+) -> Result<GitCommitPage, GitFailure> {
+    main_page(&webview)?;
+    git.range(owner, scope, request, choice).await
+}
+
+#[tauri::command]
+pub async fn git_operations_export_patch<R: Runtime>(
+    webview: Webview<R>,
+    git: tauri::State<'_, GitOperations>,
+    owner: String,
+    scope: String,
+    request: GitRangeExport,
+) -> Result<&'static str, GitFailure> {
+    use tauri_plugin_dialog::DialogExt;
+    main_page(&webview)?;
+    // No path from IPC. Do not retain bytes or a checkout lock across the dialog.
+    let (send, receive) = tokio::sync::oneshot::channel();
+    webview.dialog().file()
+        .set_title("Export Git patch to a new file")
+        .set_file_name("changes.patch")
+        .add_filter("Git patch", &["patch"])
+        .save_file(move |path| { let _ = send.send(path); });
+    let Some(file) = receive.await.map_err(|_| GitFailure::Unavailable)? else {
+        return Ok("cancelled");
+    };
+    let path = file.into_path().map_err(|_| GitFailure::PatchDestination)?;
+    main_page(&webview)?;
+    let bytes = git.export_patch(owner, scope, request).await?;
+    tokio::task::spawn_blocking(move || keepdeck_git::compare::range::save_patch(&path, &bytes))
+        .await.map_err(|_| GitFailure::Unavailable)?
+        .map_err(|_| GitFailure::PatchDestination)?;
+    Ok("saved")
 }
 
 #[tauri::command]

@@ -9,7 +9,7 @@ mod graph;
 pub(crate) mod index;
 mod integration;
 pub(crate) mod journal;
-pub(crate) use graph::{Listing, Revision, Stream};
+pub(crate) use graph::{ChangeSource, Listing, Revision, Stream};
 pub mod wire;
 
 pub(crate) const GRAPH_PAGE_SIZE: usize = 128;
@@ -135,6 +135,7 @@ pub(crate) enum Observed {
     Page(GitGraphPage),
     Tree(GitTreePage),
     Changes(wire::GitCommitPage),
+    Patch(Vec<u8>),
     File(Box<wire::GitFile>),
     Trace(wire::GitTracePage),
     Comparison(Box<GitComparison>),

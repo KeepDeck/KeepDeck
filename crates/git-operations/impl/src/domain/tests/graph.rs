@@ -280,7 +280,7 @@ fn replacing_a_commit_cancels_its_diff_but_not_an_independent_file() {
     let changes = |ask, attempt| {
         let mut event = read(ask, attempt, None);
         if let Event::Graph { listing, .. } = &mut event {
-            *listing = Listing::Changes(range.clone());
+            *listing = Listing::Changes(crate::domain::ChangeSource::Parent(range.clone()));
         }
         event
     };

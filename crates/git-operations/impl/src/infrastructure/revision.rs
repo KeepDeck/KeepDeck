@@ -1,11 +1,13 @@
 //! One immutable comparison per selected commit and parent. Keep the table
 //! after the cursor closes so earlier pages can still open their files.
 use super::{content, Pin};
+use crate::domain::wire::GitRangeChoice;
 use crate::domain::wire::{
     GitCommitChange, GitCommitKind, GitCommitPage, GitCommitRange, GitCommitSide, GitComparison,
     GitFailure, GitFile, GitFileVersion, GitName, GitTraceMode, GitTracePage,
 };
-use crate::domain::{Observed, Reply, Revision, GRAPH_PAGE_SIZE};
+use crate::domain::{ChangeSource, Observed, Reply, Revision, GRAPH_PAGE_SIZE};
+use keepdeck_git::compare::range::{self, Choice};
 use keepdeck_git::{checkout::Checkout, compare, graph::trace, tree};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -19,8 +21,43 @@ pub(super) struct Table {
 
 struct Data {
     selection: String,
-    range: GitCommitRange,
-    entries: Vec<compare::Change>,
+    comparison: ChangeSource,
+    prepared: range::Prepared,
+}
+
+fn choice(input: &ChangeSource) -> Choice<'_> {
+    match input {
+        ChangeSource::Parent(r) => Choice::Parent {
+            commit: &r.commit,
+            parent: r.parent.as_deref(),
+        },
+        ChangeSource::Range(GitRangeChoice::Direct { left, right }) => {
+            Choice::Direct { left, right }
+        }
+        ChangeSource::Range(GitRangeChoice::MergeBase { left, right }) => {
+            Choice::MergeBase { left, right }
+        }
+        ChangeSource::Range(GitRangeChoice::Working {
+            left,
+            version,
+            untracked,
+        }) => Choice::Working {
+            left,
+            version,
+            untracked: *untracked,
+        },
+    }
+}
+
+fn failure(error: range::Error) -> GitFailure {
+    match error {
+        range::Error::NoBase => GitFailure::RangeNoBase,
+        range::Error::MultipleBases => GitFailure::RangeMultipleBases,
+        range::Error::Stale => GitFailure::Stale,
+        range::Error::Unsupported => GitFailure::RangeUnsupported,
+        range::Error::TooLarge => GitFailure::RangeTooLarge,
+        range::Error::Unavailable => GitFailure::Unavailable,
+    }
 }
 
 fn checked<T>(
@@ -44,37 +81,39 @@ impl Table {
         pin: &Pin,
         scope: String,
         version: String,
-        range: GitCommitRange,
+        comparison: ChangeSource,
         cancelled: &AtomicBool,
     ) -> Result<GitCommitPage, GitFailure> {
         checked(pin, cancelled, |checkout| {
             let mut offset = self.offset.try_lock().map_err(|_| GitFailure::Stale)?;
             if self.data.get().is_none() {
-                let entries = compare::read(
-                    checkout.selected(),
-                    &range.commit,
-                    range.parent.as_deref(),
-                    cancelled,
-                )
-                .map_err(|_| GitFailure::Unavailable)?;
+                let prepared = range::prepare(checkout, &version, choice(&comparison), cancelled)
+                    .map_err(failure)?;
                 self.data
                     .set(Data {
                         selection: Uuid::new_v4().to_string(),
-                        range: range.clone(),
-                        entries,
+                        comparison: comparison.clone(),
+                        prepared,
                     })
                     .map_err(|_| GitFailure::Stale)?;
             }
             let data = self
                 .data
                 .get()
-                .filter(|d| d.range == range)
+                .filter(|d| d.comparison == comparison)
                 .ok_or(GitFailure::Stale)?;
+            let range = match comparison {
+                ChangeSource::Parent(r) => r,
+                ChangeSource::Range(_) => GitCommitRange {
+                    commit: data.prepared.target().into(),
+                    parent: Some(data.prepared.base().into()),
+                },
+            };
+            let entries = data.prepared.entries();
             let mut changes = Vec::new();
             // The raw byte name can expand to six JSON characters per byte.
             let mut remaining = 512 * 1024 - 1024;
-            for (index, change) in data
-                .entries
+            for (index, change) in entries
                 .iter()
                 .enumerate()
                 .skip(*offset)
@@ -116,7 +155,7 @@ impl Table {
                 range,
                 selection: data.selection.clone(),
                 changes,
-                next: (*offset < data.entries.len()).then(|| Uuid::new_v4().to_string()),
+                next: (*offset < entries.len()).then(|| Uuid::new_v4().to_string()),
             })
         })
     }
@@ -138,18 +177,47 @@ impl Table {
                 })
             };
             match request {
-                Revision::Change(r) => {
-                    let change = self
+                Revision::Export(r) => {
+                    let data = self
                         .data
                         .get()
                         .filter(|d| d.selection == r.selection)
-                        .and_then(|d| d.entries.get(r.index as usize))
+                        .ok_or(GitFailure::Stale)?;
+                    data.prepared
+                        .patch(checkout, cancelled)
+                        .map(Observed::Patch)
+                        .map_err(failure)
+                }
+                Revision::Change(r) => {
+                    let data = self
+                        .data
+                        .get()
+                        .filter(|d| d.selection == r.selection)
+                        .ok_or(GitFailure::Stale)?;
+                    let change = data
+                        .prepared
+                        .entries()
+                        .get(r.index as usize)
                         .ok_or(GitFailure::Stale)?;
                     Ok(Observed::Comparison(Box::new(GitComparison::new(
                         scope,
                         r.version,
                         change.before.as_ref().map(side).map(load).transpose()?,
-                        change.after.as_ref().map(side).map(load).transpose()?,
+                        change
+                            .after
+                            .as_ref()
+                            .map(|s| {
+                                let content = content::read(cancelled, || {
+                                    data.prepared.after(checkout, s, cancelled).map_err(failure)
+                                })?;
+                                Ok::<_, GitFailure>(GitFileVersion {
+                                    content,
+                                    oid: Some(s.oid.clone()),
+                                    mode: Some(s.mode),
+                                    path: s.path.clone().into(),
+                                })
+                            })
+                            .transpose()?,
                         || !cancelled.load(Ordering::Acquire),
                     ))))
                 }
