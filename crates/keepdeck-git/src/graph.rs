@@ -5,6 +5,8 @@ mod record;
 mod stream;
 #[cfg(test)]
 mod tests;
+#[cfg(unix)]
+pub mod trace;
 
 use crate::{cmd, guard, head::is_commit_sha, Commit, GitError};
 use std::collections::{HashSet, VecDeque};

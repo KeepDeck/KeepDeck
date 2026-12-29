@@ -75,6 +75,19 @@ fn component(name: &[u8]) -> bool {
     !matches!(name, b"" | b"." | b"..") && !name.contains(&0)
 }
 
+// History may start at a deletion, where the path has no entry.
+pub(crate) fn file_commit(
+    dir: &Path,
+    oid: &str,
+    path: &[u8],
+    cancelled: &AtomicBool,
+) -> Result<String, GitError> {
+    if path.len() > PATH_BYTES || !path.split(|b| *b == b'/').all(component) {
+        return Err(invalid());
+    }
+    peel(dir, oid, "commit", cancelled)
+}
+
 // Read the entry from its parent without opening the object it names.
 fn lookup(
     dir: &Path,
@@ -82,10 +95,7 @@ fn lookup(
     path: &[u8],
     cancelled: &AtomicBool,
 ) -> Result<(String, Entry), GitError> {
-    if path.len() > PATH_BYTES || !path.split(|b| *b == b'/').all(component) {
-        return Err(invalid());
-    }
-    let commit = peel(dir, oid, "commit", cancelled)?;
+    let commit = file_commit(dir, oid, path, cancelled)?;
     let record = read(
         dir,
         &[
