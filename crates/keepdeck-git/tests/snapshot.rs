@@ -489,8 +489,10 @@ fn status_reads_both_checkouts_with_relative_worktree_links() {
         &["worktree", "add", "--relative-paths", "-qb", "linked", linked.to_str().unwrap()],
     );
     // Git before relative worktree links reports an unknown option.
+    let diagnostic = String::from_utf8_lossy(&result.stderr);
     if result.status.code() == Some(129)
-        && String::from_utf8_lossy(&result.stderr).contains("unknown option 'relative-paths'")
+        && (diagnostic.contains("unknown option 'relative-paths'")
+            || diagnostic.contains("unknown option `relative-paths'"))
     {
         return;
     }
