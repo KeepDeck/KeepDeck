@@ -25,7 +25,7 @@ use std::io;
 
 pub(crate) use edit::{parse_oid, write_tree, Edit};
 pub(crate) use inputs::Inputs;
-pub(crate) use lock::{Head, Index};
+pub(crate) use lock::{FileLock, Head};
 use Error::{Changed, Invalid, TooLarge, Unavailable, Unsupported};
 
 /// One bounded stdin batch. Never offer a successful prefix of a selection.
@@ -201,7 +201,7 @@ impl Candidate {
             return Err(Changed);
         }
         self.base.verify(checkout)?;
-        let mut index = lock::Index::acquire(&self.inputs.private)?;
+        let mut index = FileLock::index(&self.inputs.private)?;
         let mut head = lock::Head::acquire(&self.base)?;
         self.base.verify(checkout)?;
         let paths: Vec<_> = self.changes.iter().map(|c| c.path.clone()).collect();

@@ -3,17 +3,13 @@
 mod worktrees;
 
 use super::control::{self, Outcome};
-use super::{exists, git, oid, plan, Operation};
+use super::{exists, fingerprint, git, oid, plan, Operation};
 use crate::checkout::Checkout;
 use crate::refs::Reference;
 use crate::{cmd, compare, guard, head, snapshot, status, GitError};
 use keepdeck_fs::beneath::{open_dir, stat_beneath, Kind};
-use std::collections::hash_map::RandomState;
-use std::hash::{BuildHasher, Hash};
-use std::io::{Seek, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
-use std::sync::OnceLock;
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub enum Action {
@@ -100,19 +96,12 @@ fn check_name(root: &Path, name: &str) -> Result<(), Error> {
     }
 }
 
-fn conflicts(existing: &[u8], name: &[u8]) -> bool {
+pub(super) fn conflicts(existing: &[u8], name: &[u8]) -> bool {
     let n = existing.len().min(name.len());
     existing[..n].eq_ignore_ascii_case(&name[..n])
         && (existing.len() == name.len()
             || existing.get(n) == Some(&b'/')
             || name.get(n) == Some(&b'/'))
-}
-
-// Include values in comparisons without exposing credentials, paths or
-// descriptions in a Plan or its Debug output.
-fn fingerprint(value: impl Hash) -> u64 {
-    static SEED: OnceLock<RandomState> = OnceLock::new();
-    SEED.get_or_init(RandomState::new).hash_one(value)
 }
 
 fn config(root: &Path) -> Result<Vec<u8>, Error> {
@@ -404,28 +393,12 @@ fn create(root: &Path, name: &str, plan: &Plan, reference: Option<&str>) -> Resu
     // All names are existing full ref names or checked by check-ref-format.
     // The ref transaction compares a tag object's own id, then creates the
     // branch at the peeled commit. Neither ref may be silently dereferenced.
-    let mut input = tempfile::tempfile().map_err(|_| Unavailable)?;
-    writeln!(input, "start").map_err(|_| Unavailable)?;
+    let mut edits = String::new();
     if let (Some(reference), Some(oid)) = (reference, &plan.source) {
-        writeln!(input, "verify {reference} {oid}").map_err(|_| Unavailable)?;
+        edits.push_str(&format!("verify {reference} {oid}\n"));
     }
-    writeln!(
-        input,
-        "create refs/heads/{name} {}\nprepare\ncommit",
-        plan.target
-    )
-    .map_err(|_| Unavailable)?;
-    input.rewind().map_err(|_| Unavailable)?;
-    let (cmd, shown) = control::command(root, &["update-ref", "--no-deref", "--stdin"])?;
-    Ok(cmd::run_interruptible(
-        cmd,
-        input.into(),
-        shown,
-        Some(128),
-        Some(cmd::GIT_TIMEOUT),
-        None,
-    )
-    .is_ok_and(|out| !out.truncated && out.bytes == b"start: ok\nprepare: ok\ncommit: ok\n"))
+    edits.push_str(&format!("create refs/heads/{name} {}\n", plan.target));
+    Ok(control::transaction(root, &edits)?)
 }
 
 /// Repeat the complete preview under the caller's common and private locks.

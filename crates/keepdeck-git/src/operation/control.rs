@@ -536,6 +536,26 @@ pub(super) fn command(root: &Path, args: &[&str]) -> Result<(Command, Vec<String
     Ok((git, shown))
 }
 
+/// Edits use only validated full ref names and exact object ids. After
+/// dispatch any missing acknowledgement has an uncertain outcome.
+pub(super) fn transaction(root: &Path, edits: &str) -> Result<bool, Error> {
+    use crate::cmd;
+    use std::io::{Seek, Write};
+    let mut input = tempfile::tempfile().map_err(|_| Unavailable)?;
+    writeln!(input, "start\n{edits}prepare\ncommit").map_err(|_| Unavailable)?;
+    input.rewind().map_err(|_| Unavailable)?;
+    let (cmd, shown) = command(root, &["update-ref", "--no-deref", "--stdin"])?;
+    Ok(cmd::run_interruptible(
+        cmd,
+        input.into(),
+        shown,
+        Some(128),
+        Some(cmd::GIT_TIMEOUT),
+        None,
+    )
+    .is_ok_and(|out| !out.truncated && out.bytes == b"start: ok\nprepare: ok\ncommit: ok\n"))
+}
+
 pub(super) fn dispatch(
     (git, shown): (Command, Vec<String>),
     verify: impl FnOnce(bool) -> Outcome,

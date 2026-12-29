@@ -1,5 +1,4 @@
-//! Use the same two independent locks as other Git writers. Only a commit
-//! moves a ref. Never unlink an index.lock left by somebody else.
+//! Use Git's file and ref locks. Never unlink another writer's lock.
 use super::{
     cmd, evidence::stable_digest, guarded_command, Base, Changed, Error, TooLarge, Unavailable,
     INDEX_BYTES,
@@ -14,22 +13,35 @@ use std::process::Stdio;
 use std::sync::mpsc;
 use std::time::Instant;
 
-pub(crate) struct Index {
+pub(crate) struct FileLock {
     private: File,
     file: File,
+    lock: &'static str,
+    target: &'static str,
 }
 
-const LOCK: &str = "index.lock";
+impl FileLock {
+    pub fn index(private: &File) -> Result<Self, Error> {
+        Self::acquire(private, "index.lock", "index", Mode::from_raw_mode(0o666))
+    }
 
-impl Index {
-    pub fn acquire(private: &File) -> Result<Self, Error> {
+    pub fn config(common: &File) -> Result<Self, Error> {
+        Self::acquire(common, "config.lock", "config", Mode::from_raw_mode(0o600))
+    }
+
+    fn acquire(
+        private: &File,
+        lock: &'static str,
+        target: &'static str,
+        mode: Mode,
+    ) -> Result<Self, Error> {
         // Keep creation, rename, cleanup and sync on the same directory.
         let private = private.try_clone()?;
         let file = openat(
             &private,
-            LOCK,
+            lock,
             OFlags::CREATE | OFlags::EXCL | OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-            Mode::from_raw_mode(0o666),
+            mode,
         )
         .map_err(|e| match e {
             rustix::io::Errno::EXIST => Error::Busy,
@@ -38,12 +50,14 @@ impl Index {
         Ok(Self {
             private,
             file: file.into(),
+            lock,
+            target,
         })
     }
 
     pub(crate) fn owned(&self) -> Result<Stat, Error> {
         let held = stat_of(&self.file)?;
-        let at = stat_beneath(&self.private, Path::new(LOCK)).map_err(|_| Changed)?;
+        let at = stat_beneath(&self.private, Path::new(self.lock)).map_err(|_| Changed)?;
         if at.kind != Kind::File || (held.dev, held.ino) != (at.dev, at.ino) {
             return Err(Changed);
         }
@@ -87,7 +101,7 @@ impl Index {
         if self.owned()? != stamp {
             return Err(Changed);
         }
-        renameat(&self.private, LOCK, &self.private, "index").map_err(|_| Unavailable)?;
+        renameat(&self.private, self.lock, &self.private, self.target).map_err(|_| Unavailable)?;
         sync_directory(&self.private).map_err(|_| Error::Uncertain)
     }
 }
@@ -98,7 +112,7 @@ fn directory_sync_failure_after_rename_leaves_the_new_index_in_place() {
     let dir = File::open(temp.path()).unwrap();
     let path = temp.path().join("index");
     std::fs::write(&path, "old").unwrap();
-    let mut lock = Index::acquire(&dir).unwrap();
+    let mut lock = FileLock::index(&dir).unwrap();
     lock.file.write_all(b"new").unwrap();
     let (stamp, _) = lock.digest().unwrap();
     let result = lock.publish_with_sync(stamp, |_| {
@@ -107,13 +121,13 @@ fn directory_sync_failure_after_rename_leaves_the_new_index_in_place() {
     });
     assert_eq!(result, Err(Error::Uncertain));
     assert_eq!(std::fs::read(path).unwrap(), b"new");
-    assert!(!temp.path().join(LOCK).exists());
+    assert!(!temp.path().join("index.lock").exists());
 }
 
-impl Drop for Index {
+impl Drop for FileLock {
     fn drop(&mut self) {
         if self.owned().is_ok() {
-            let _ = unlinkat(&self.private, LOCK, AtFlags::empty());
+            let _ = unlinkat(&self.private, self.lock, AtFlags::empty());
         }
     }
 }

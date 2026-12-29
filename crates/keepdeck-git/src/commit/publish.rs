@@ -241,7 +241,7 @@ impl Candidate {
             return Err(Changed);
         }
         checkout.verify().map_err(|_| Changed)?;
-        let index = index::Index::acquire(&self.inputs.private)?;
+        let index = index::FileLock::index(&self.inputs.private)?;
         self.verify(checkout)?;
         if index::write_tree(&self.base, &mut self.inputs, true)? != self.tree {
             return Err(Changed);

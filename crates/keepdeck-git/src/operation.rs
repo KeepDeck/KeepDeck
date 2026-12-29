@@ -4,6 +4,7 @@
 pub mod branch;
 pub mod control;
 pub mod plan;
+pub mod remote;
 pub mod start;
 
 use crate::checkout::Checkout;
@@ -15,6 +16,16 @@ use std::fs::File;
 use std::io::{ErrorKind, Read};
 use std::path::Path;
 use std::str;
+
+// Process-local change detector for plans. Configuration values never
+// need to leave this adapter to compare two observations.
+fn fingerprint(value: impl std::hash::Hash) -> u64 {
+    use std::collections::hash_map::RandomState;
+    use std::hash::BuildHasher;
+    use std::sync::OnceLock;
+    static SEED: OnceLock<RandomState> = OnceLock::new();
+    SEED.get_or_init(RandomState::new).hash_one(value)
+}
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq, Hash)]
 pub enum RebaseBackend {

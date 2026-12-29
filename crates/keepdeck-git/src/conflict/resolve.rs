@@ -235,7 +235,7 @@ pub fn resolve(
     let active = AtomicBool::new(false);
     let base = index::Base::read(checkout)?;
     let private = open_dir(&layout.private)?;
-    let mut lock = index::Index::acquire(&private)?;
+    let mut lock = index::FileLock::index(&private)?;
     let mut head = index::Head::acquire(&base)?;
     let mut inputs = index::Inputs::index_only(layout)?;
     let original_index = open_beneath(&private, Path::new("index"))?;

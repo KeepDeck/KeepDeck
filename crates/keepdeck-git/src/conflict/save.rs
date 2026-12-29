@@ -274,7 +274,7 @@ pub fn save(
     }
     checkout.verify().map_err(|_| Changed)?;
     let private = open_dir(&checkout.layout().private)?;
-    let lock = index::Index::acquire(&private).map_err(|e| match e {
+    let lock = index::FileLock::index(&private).map_err(|e| match e {
         index::Error::Busy => Error::Busy,
         _ => Unavailable,
     })?;
