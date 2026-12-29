@@ -7,6 +7,7 @@ const unfaked = (what: string) => new Error(`${what}: not faked in this test`);
  * where an absent method would be a bare "is not a function". Spread the
  * methods a test does fake over it. */
 export function fsOf(fake: Partial<PluginFs> = {}): PluginFs {
+  const read = fake.readFile;
   return {
     readDir: async (): Promise<never> => {
       throw unfaked("fs.readDir");
@@ -17,6 +18,14 @@ export function fsOf(fake: Partial<PluginFs> = {}): PluginFs {
     watch: (): never => {
       throw unfaked("fs.watch");
     },
+    ...(read && {
+      async preview(path: string) {
+        const file = await read(path);
+        return { file, kind: file.isBinary ? "binary" as const : "text" as const, render: async (): Promise<never> => {
+          throw unfaked("fs.preview.render");
+        } };
+      },
+    }),
     ...fake,
   };
 }

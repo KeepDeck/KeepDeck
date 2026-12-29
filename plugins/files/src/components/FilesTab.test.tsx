@@ -11,7 +11,7 @@ import type {
   WorkspaceSnapshot,
 } from "@keepdeck/plugin-api";
 import { setRuntime, type FilesPorts } from "../runtime";
-import { inertPorts } from "../filesPorts.test-support";
+import { fsOf, inertPorts } from "../filesPorts.test-support";
 import { createFilesView } from "./FilesTab";
 import { FilesOverlay } from "./FilesOverlay";
 import {
@@ -74,6 +74,7 @@ function makeFs() {
           isBinary: false,
           size: 0,
           truncated: false,
+          readBytes: 0,
         },
     ),
     watch: vi.fn((path: string, onChange: () => void) => {
@@ -94,7 +95,7 @@ function makeFs() {
 function makeCtx(fs: ReturnType<typeof makeFs>): FilesPorts {
   return inertPorts({
     services: {
-      fs: { readDir: fs.readDir, readFile: fs.readFile, watch: fs.watch },
+      fs: fsOf({ readDir: fs.readDir, readFile: fs.readFile, watch: fs.watch }),
       opener: fs.opener,
     },
     log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },

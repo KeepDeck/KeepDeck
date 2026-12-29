@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   subscribeOpenRequests,
   takeOpenRequest,
@@ -16,12 +16,13 @@ import { FileViewer } from "./FileViewer";
  * leaves the layout exactly as it was. Empty until a request arrives.
  */
 export function FilesOverlay() {
-  const [request, setRequest] = useState<OpenRequest | null>(null);
+  const sequence = useRef(0);
+  const [request, setRequest] = useState<(OpenRequest & { serial: number }) | null>(null);
 
   useEffect(() => {
     const consume = () => {
       const next = takeOpenRequest();
-      if (next) setRequest(next);
+      if (next) setRequest({ ...next, serial: ++sequence.current });
     };
     // A request may predate this mount (activation and render are async to
     // the click); the take-based consume is naturally StrictMode-safe — a
@@ -54,6 +55,7 @@ export function FilesOverlay() {
   if (!request) return null;
   return (
     <FileViewer
+      serial={request.serial}
       path={request.path}
       root={request.root ?? ""}
       onClose={() => {

@@ -3,7 +3,7 @@ import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtual
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { FsFile } from "@keepdeck/plugin-api";
+import type { FsFile, FsPreview } from "@keepdeck/plugin-api";
 import { setRuntime, type FilesPorts } from "../runtime";
 import { fsOf, inertPorts } from "../filesPorts.test-support";
 import { FileViewer } from "./FileViewer";
@@ -91,6 +91,83 @@ describe("FileViewer", () => {
     act(() => root.unmount());
     restore();
     setRuntime(null);
+  });
+
+  async function show(path: string, preview: NonNullable<FilesPorts["services"]["fs"]["preview"]>, serial = 1) {
+    const ctx = makeCtx({});
+    ctx.services.fs.preview = preview;
+    setRuntime(ctx);
+    await act(async () => root.render(createElement(FileViewer, { path, serial, root: "/repo", onClose: vi.fn() })));
+    return ctx;
+  }
+
+  const press = async (label: string) => {
+    const target = Array.from(host.querySelectorAll("button")).find(button =>
+      button.getAttribute("aria-label") === label || button.textContent === label);
+    await act(async () => present(target, label).click());
+  };
+
+  it.each(["htm", "HTML"])("shows source first for %s and renders only the sandboxed host response", async ext => {
+    const path = "/repo/page." + ext;
+    const file = fsFile(path, "<html>source</html>");
+    const render = vi.fn<FsPreview["render"]>()
+      .mockResolvedValueOnce({ kind: "html", html: "<h1>safe</h1>" })
+      .mockRejectedValueOnce("changed");
+    await show(path, async () => ({ file, kind: "text", render }));
+    expect(render).not.toHaveBeenCalled();
+    expect(rowTexts()).toContain(file.text);
+    await press("Preview");
+    const frame = present(host.querySelector("iframe"), "HTML frame");
+    expect(frame.getAttribute("sandbox")).toBe("");
+    expect(frame.getAttribute("referrerpolicy")).toBe("no-referrer");
+    expect(frame.srcdoc).toBe("<h1>safe</h1>");
+    await press("Source");
+    expect(host.querySelector("iframe")).toBeNull();
+    await press("Preview");
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("changed");
+    await press("Source");
+    expect(rowTexts()).toContain(file.text);
+  });
+
+  it("keeps a partial HTML document in source and never submits a render request", async () => {
+    const path = "/repo/partial.html";
+    const render = vi.fn();
+    await show(path, async () => ({ file: { ...fsFile(path, "<h1>"), truncated: true }, kind: "text", render }));
+    expect(host.querySelector('[aria-label="HTML view"]')).toBeNull();
+    expect(host.textContent).toContain("truncated");
+    expect(render).not.toHaveBeenCalled();
+  });
+
+  it("drops the old image on same-path reopen and clears the active image on close", async () => {
+    const path = "/repo/unknown";
+    const file = { ...fsFile(path, ""), text: null, isBinary: true };
+    const image = { kind: "image" as const, width: 1200, height: 900, src: "data:image/png;base64,AAAA" };
+    let finish!: () => void;
+    const render = vi.fn<FsPreview["render"]>()
+      .mockImplementationOnce(() => new Promise(resolve => {
+        finish = () => resolve({ ...image, width: 10 });
+      })).mockResolvedValueOnce(image);
+    const open = async () => ({ file, kind: "image" as const, render });
+    await show(path, open);
+    await show(path, open, 2);
+    expect(render.mock.calls[0][1]?.aborted).toBe(true);
+    await act(async () => finish());
+    await press("100%");
+    const img = present(host.querySelector("img"), "raster");
+    expect(img.style.width).toBe("1200px");
+    await press("Zoom in");
+    expect(img.style.width).toBe("1800px");
+    await press("Fit");
+    expect(host.querySelector('[aria-pressed="true"]')?.textContent).toBe("Fit");
+    act(() => root.render(null));
+    expect(render.mock.calls[1][1]?.aborted).toBe(true);
+    expect(host.querySelector("img")).toBeNull();
+  });
+
+  it("does not fall back to a second read when the host refuses the file", async () => {
+    const ctx = await show("/repo/private", async () => { throw "denied"; });
+    expect(ctx.services.fs.readFile).not.toHaveBeenCalled();
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("outside");
   });
 
   it("colors a known language's lines without changing their text", async () => {
