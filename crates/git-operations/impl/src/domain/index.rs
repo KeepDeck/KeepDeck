@@ -9,7 +9,7 @@ pub(super) struct Index {
     attempt: u64,
     phase: Option<Phase>,
     commit_attempt: u64,
-    committing: Option<u64>,
+    writing: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -78,9 +78,25 @@ pub(crate) fn paths(
 }
 
 impl Index {
-    pub(super) fn finish_commit(&mut self, ask: u64) {
-        if self.committing == Some(ask) {
-            self.committing = None;
+    fn busy(&self) -> bool {
+        self.writing.is_some()
+            || matches!(
+                self.phase,
+                Some(Phase::Preparing(_) | Phase::Ready(_) | Phase::Applying(..))
+            )
+    }
+
+    pub(super) fn begin_write(&mut self, ask: u64) -> bool {
+        if self.busy() {
+            return false;
+        }
+        self.writing = Some(ask);
+        true
+    }
+
+    pub(super) fn finish_write(&mut self, ask: u64) {
+        if self.writing == Some(ask) {
+            self.writing = None;
         }
     }
 
@@ -152,17 +168,11 @@ impl Selection {
         }
         // A delayed duplicate must not become eligible after a refusal.
         self.index.commit_attempt = request.attempt;
-        if self.index.committing.is_some()
-            || matches!(
-                self.index.phase,
-                Some(Phase::Preparing(_) | Phase::Ready(_) | Phase::Applying(..))
-            )
-        {
-            effects.push(Effect::Answer(ask, Err(GitFailure::Busy)));
-        } else if !self.comparison.matches(&request.version) {
+        if !self.comparison.matches(&request.version) {
             effects.push(Effect::Answer(ask, Err(GitFailure::Stale)));
+        } else if !self.index.begin_write(ask) {
+            effects.push(Effect::Answer(ask, Err(GitFailure::Busy)));
         } else {
-            self.index.committing = Some(ask);
             effects.push(Effect::Commit {
                 ask,
                 key: self.key.clone(),
@@ -182,7 +192,7 @@ impl Selection {
         let Index {
             phase,
             attempt,
-            committing,
+            writing,
             ..
         } = &mut self.index;
         if request.attempt <= *attempt
@@ -193,8 +203,7 @@ impl Selection {
             return;
         }
         *attempt = request.attempt;
-        if committing.is_some() || matches!(phase, Some(Phase::Applying(..) | Phase::Preparing(_)))
-        {
+        if writing.is_some() || matches!(phase, Some(Phase::Applying(..) | Phase::Preparing(_))) {
             effects.push(Effect::Answer(ask, Err(GitFailure::Busy)));
             return;
         }

@@ -76,6 +76,81 @@ fn commit(attempt: u64) -> Event {
 }
 
 #[test]
+fn only_the_latest_conflict_can_authorize_a_write_on_the_live_checkout() {
+    let read = |ask| Event::Conflict {
+        ask,
+        owner: "owner".into(),
+        key: "1".into(),
+        roots: roots(1),
+        request: wire::GitConflictRequest {
+            version: "v".into(),
+            index: 0,
+            attempt: ask,
+        },
+    };
+    let done = |ask| Event::ReadFinished {
+        ask,
+        key: "1".into(),
+        roots: roots(1),
+        result: Ok(Observed::Conflict {
+            file: Box::new(wire::GitConflictFile {
+                scope: "1".into(),
+                version: "v".into(),
+                index: 0,
+                token: ask.to_string(),
+                working: String::new(),
+                blocks: vec![],
+            }),
+            stamp: "private stamp".into(),
+        }),
+    };
+    let save = |generation| Event::SaveResolution {
+        ask: 7,
+        owner: "owner".into(),
+        key: "1".into(),
+        roots: roots(generation),
+        request: wire::GitResolutionRequest {
+            version: "v".into(),
+            index: 0,
+            token: "6".into(),
+            text: "private draft".into(),
+        },
+    };
+    let first = update(&selected(), read(5)).state.unwrap();
+    let next = update(&first, read(6));
+    assert!(next.effects.contains(&Effect::StopConflict));
+    assert!(next
+        .effects
+        .contains(&Effect::Answer(5, Err(GitFailure::Stale))));
+    let open = update(&next.state.unwrap(), done(6)).state.unwrap();
+    let late = update(&open, done(5));
+    assert!(late.state.is_none() && late.effects.is_empty());
+    assert!(update(&open, save(2))
+        .effects
+        .contains(&Effect::Answer(7, Err(GitFailure::Revoked))));
+    let committing = update(&open, commit(1)).state.unwrap();
+    assert_eq!(
+        update(&committing, save(1)).effects,
+        [Effect::Answer(7, Err(GitFailure::Busy))]
+    );
+    let writing = update(&open, save(1));
+    assert!(
+        matches!(writing.effects.as_slice(), [Effect::SaveResolution { request, .. }]
+        if request.token == "private stamp")
+    );
+    assert!(!format!("{:?}", writing.effects).contains("private draft"));
+    let running = writing.state.unwrap();
+    assert_eq!(
+        update(&running, prepare_event()).effects,
+        [Effect::Answer(2, Err(GitFailure::Busy))]
+    );
+    assert_eq!(
+        update(&running, commit(1)).effects,
+        [Effect::Answer(4, Err(GitFailure::Busy))]
+    );
+}
+
+#[test]
 fn commit_requires_the_live_checkout_and_its_accepted_snapshot() {
     let active = selected();
     let mut folder = active.clone();

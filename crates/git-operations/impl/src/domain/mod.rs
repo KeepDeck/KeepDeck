@@ -2,6 +2,7 @@
 //! snapshots, including at the two ends of every disk request.
 
 pub(crate) mod comparison;
+mod conflict;
 mod graph;
 pub(crate) mod index;
 pub(crate) mod journal;
@@ -52,6 +53,7 @@ struct Selection {
     notice: Notice,
     graph: graph::Graph,
     comparison: comparison::Comparison,
+    conflict: conflict::Conflict,
     index: index::Index,
 }
 
@@ -102,6 +104,11 @@ pub(crate) struct State {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Observed {
+    Conflict {
+        file: Box<wire::GitConflictFile>,
+        stamp: String,
+    },
+    Resolution(wire::GitResolutionOutcome),
     Selected(GitScope),
     Plan(wire::GitIndexPlan),
     Outcome(wire::GitIndexOutcome),
@@ -125,6 +132,25 @@ pub(crate) enum Read {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Event {
+    Conflict {
+        ask: u64,
+        owner: String,
+        key: String,
+        roots: Roots,
+        request: wire::GitConflictRequest,
+    },
+    SaveResolution {
+        ask: u64,
+        owner: String,
+        key: String,
+        roots: Roots,
+        request: wire::GitResolutionRequest,
+    },
+    ResolutionSaved {
+        ask: u64,
+        key: String,
+        result: Result<wire::GitResolutionOutcome, GitFailure>,
+    },
     Commit {
         ask: u64,
         owner: String,
@@ -257,6 +283,19 @@ pub(crate) type Reply = Result<Observed, GitFailure>;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Effect {
+    ReadConflict {
+        ask: u64,
+        key: String,
+        request: wire::GitConflictRequest,
+    },
+    StopConflict,
+    SaveResolution {
+        ask: u64,
+        key: String,
+        target: GitTarget,
+        generation: u64,
+        request: wire::GitResolutionRequest,
+    },
     Commit {
         ask: u64,
         key: String,
@@ -363,6 +402,7 @@ impl State {
             old.index.invalidate(scope_cause, effects);
             old.graph.stop(scope_cause, effects);
             old.comparison.stop(scope_cause, effects);
+            old.conflict.stop(scope_cause, effects);
             if let Some(ask) = old.requirements {
                 effects.push(Effect::StopRequirements);
                 effects.push(Effect::Answer(ask, Err(scope_cause)));
@@ -390,6 +430,34 @@ impl State {
 
     fn step(&mut self, event: Event, effects: &mut Vec<Effect>) {
         match event {
+            Event::Conflict {
+                ask,
+                owner,
+                key,
+                roots,
+                request,
+            } => {
+                if let Some(selected) = self.reader(roots, &owner, &key, ask, true, effects) {
+                    selected.open_conflict(ask, request, effects);
+                }
+            }
+            Event::SaveResolution {
+                ask,
+                owner,
+                key,
+                roots,
+                request,
+            } => {
+                if let Some(selected) = self.reader(roots, &owner, &key, ask, true, effects) {
+                    selected.save_resolution(ask, request, effects);
+                }
+            }
+            Event::ResolutionSaved { ask, key, result } => {
+                if let Some(selected) = self.selected.as_mut().filter(|s| s.key == key) {
+                    selected.index.finish_write(ask);
+                }
+                effects.push(Effect::Answer(ask, result.map(Observed::Resolution)));
+            }
             Event::Commit {
                 ask,
                 owner,
@@ -404,7 +472,7 @@ impl State {
             Event::Committed { ask, key, result } => {
                 // As with index publication, the reply survives a change of view.
                 if let Some(selected) = self.selected.as_mut().filter(|s| s.key == key) {
-                    selected.index.finish_commit(ask);
+                    selected.index.finish_write(ask);
                 }
                 effects.push(Effect::Answer(ask, result.map(Observed::CommitResult)));
             }
@@ -504,6 +572,7 @@ impl State {
                     notice: Notice::Quiet,
                     graph: graph::Graph::default(),
                     comparison: comparison::Comparison::default(),
+                    conflict: conflict::Conflict::default(),
                     index: index::Index::default(),
                 });
                 effects.push(Effect::Probe {
@@ -603,6 +672,8 @@ impl State {
                 if current.requirements == Some(ask) {
                     current.requirements = None;
                     effects.push(Effect::StopRequirements);
+                } else if current.conflict.finish(ask, &result) {
+                    effects.push(Effect::StopConflict);
                 } else if current.comparison.finish(ask, &result) {
                     effects.push(Effect::StopComparison);
                 } else if current.graph.finish_file(ask) {
@@ -715,6 +786,7 @@ impl State {
                 if let Ok(Observed::Snapshot(snapshot)) = &result {
                     if !current.comparison.matches(&snapshot.version) {
                         current.index.invalidate(GitFailure::Stale, effects);
+                        current.conflict.stop(GitFailure::Stale, effects);
                     }
                     current.comparison.accept(&key, &snapshot.version, effects);
                     if let Some(repo) = &snapshot.repository {

@@ -5,9 +5,10 @@ use crate::window_frame::MAIN;
 use keepdeck_fsm_runtime::At;
 use keepdeck_git_operations::domain::wire::{
     GitCommitPage, GitCommitRange, GitCommitRequest, GitCommitRequirements, GitCommitResult,
-    GitComparison, GitFailure, GitFile, GitFileRequest, GitGraphPage, GitGraphRequest,
-    GitIndexDecision, GitIndexOutcome, GitIndexPlan, GitIndexRequest, GitLocalCommitRequest,
-    GitLocalRequest, GitNotice, GitScope, GitSearch, GitSnapshot, GitTarget, GitTreeDirectory,
+    GitComparison, GitConflictFile, GitConflictRequest, GitFailure, GitFile, GitFileRequest,
+    GitGraphPage, GitGraphRequest, GitIndexDecision, GitIndexOutcome, GitIndexPlan,
+    GitIndexRequest, GitLocalCommitRequest, GitLocalRequest, GitNotice, GitResolutionOutcome,
+    GitResolutionRequest, GitScope, GitSearch, GitSnapshot, GitTarget, GitTreeDirectory,
     GitTreePage,
 };
 use keepdeck_git_operations::domain::Roots;
@@ -161,6 +162,30 @@ pub async fn git_operations_commit<R: Runtime>(
 ) -> Result<GitCommitResult, GitFailure> {
     main_page(&webview)?;
     git.commit(owner, scope, request).await
+}
+
+#[tauri::command]
+pub async fn git_operations_conflict<R: Runtime>(
+    webview: Webview<R>,
+    git: tauri::State<'_, GitOperations>,
+    owner: String,
+    scope: String,
+    request: GitConflictRequest,
+) -> Result<GitConflictFile, GitFailure> {
+    main_page(&webview)?;
+    git.conflict(owner, scope, request).await
+}
+
+#[tauri::command]
+pub async fn git_operations_save_resolution<R: Runtime>(
+    webview: Webview<R>,
+    git: tauri::State<'_, GitOperations>,
+    owner: String,
+    scope: String,
+    request: GitResolutionRequest,
+) -> Result<GitResolutionOutcome, GitFailure> {
+    main_page(&webview)?;
+    git.save_resolution(owner, scope, request).await
 }
 
 #[tauri::command]
@@ -562,6 +587,72 @@ mod tests {
                 assert_eq!(receipt["id"], id);
                 assert_eq!(receipt["oid"], written["oid"]);
                 assert!(receipt["at"].is_number());
+
+                let path = repo.join("test.txt");
+                assert!(git()
+                    .args(["config", "commit.gpgSign", "false"])
+                    .status()
+                    .unwrap()
+                    .success());
+                assert!(git().args(["branch", "topic"]).status().unwrap().success());
+                for (branch, text) in [("topic", "theirs\n"), ("main", "ours\n")] {
+                    assert!(git()
+                        .args(["checkout", "-q", branch])
+                        .status()
+                        .unwrap()
+                        .success());
+                    std::fs::write(&path, text).unwrap();
+                    assert!(git()
+                        .args(["commit", "-qam", branch])
+                        .status()
+                        .unwrap()
+                        .success());
+                }
+                assert_eq!(
+                    git()
+                        .args(["merge", "topic"])
+                        .output()
+                        .unwrap()
+                        .status
+                        .code(),
+                    Some(1)
+                );
+                let index = || std::fs::read(repo.join(".git/index")).unwrap();
+                let before = index();
+                let scope = &reopened["scope"];
+                let snapshot = call(
+                    "git_operations_snapshot",
+                    json!({"owner":owner, "scope":scope}),
+                )
+                .unwrap();
+                let file = call(
+                    "git_operations_conflict",
+                    json!({
+                        "owner":owner, "scope":scope,
+                        "request":{"version":snapshot["version"], "index":0, "attempt":1}
+                    }),
+                )
+                .unwrap();
+                assert_eq!(
+                    file["blocks"],
+                    json!([{
+                        "kind":"conflict", "base":"first", "ours":"ours\n", "theirs":"theirs\n"
+                    }])
+                );
+                let save = json!({
+                    "owner":owner, "scope":scope,
+                    "request":{"version":file["version"], "index":0, "token":file["token"], "text":"merged"}
+                });
+                assert_eq!(
+                    call("git_operations_save_resolution", save.clone()),
+                    Ok(json!("saved"))
+                );
+                assert_eq!(
+                    call("git_operations_save_resolution", save),
+                    Err(json!("stale"))
+                );
+                assert_eq!(std::fs::read_to_string(path).unwrap(), "merged");
+                assert_eq!(index(), before);
                 super::page_gone(app, window.label());
                 assert_eq!(
                     call(

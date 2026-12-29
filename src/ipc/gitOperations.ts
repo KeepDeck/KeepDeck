@@ -5,6 +5,10 @@ import type { GitCommitPage } from "./generated/gitOperations/GitCommitPage";
 import type { GitCommitRange } from "./generated/gitOperations/GitCommitRange";
 import type { GitCommitRequest } from "./generated/gitOperations/GitCommitRequest";
 import type { GitComparison } from "./generated/gitOperations/GitComparison";
+import type { GitConflictFile } from "./generated/gitOperations/GitConflictFile";
+import type { GitConflictRequest } from "./generated/gitOperations/GitConflictRequest";
+import type { GitResolutionRequest } from "./generated/gitOperations/GitResolutionRequest";
+import type { GitResolutionOutcome } from "./generated/gitOperations/GitResolutionOutcome";
 import type { GitFile } from "./generated/gitOperations/GitFile";
 import type { GitFileRequest } from "./generated/gitOperations/GitFileRequest";
 import type { GitGraphPage } from "./generated/gitOperations/GitGraphPage";
@@ -55,4 +59,8 @@ export const gitOperations = {
     invoke<GitIndexOutcome>("git_operations_decide_index", { owner, scope, id, decision }),
   compareLocal: (owner: string, scope: string, request: GitLocalRequest) =>
     invoke<GitComparison>("git_operations_compare_local", { owner, scope, request }),
+  conflict: (owner: string, scope: string, request: GitConflictRequest) =>
+    invoke<GitConflictFile>("git_operations_conflict", { owner, scope, request }),
+  saveResolution: (owner: string, scope: string, request: GitResolutionRequest) =>
+    invoke<GitResolutionOutcome>("git_operations_save_resolution", { owner, scope, request }),
 };

@@ -86,12 +86,16 @@ impl RepoLocks {
         write: impl FnOnce() -> Result<T, GitFailure>,
     ) -> Result<T, GitFailure> {
         let layout = match kind {
-            GitWrite::Index(layout) | GitWrite::Commit(layout) => layout,
+            GitWrite::Index(layout) | GitWrite::Resolution(layout) | GitWrite::Commit(layout) => {
+                layout
+            }
         };
         let common = self.common.for_key(identity(&layout.common).map_err(|_| GitFailure::Unavailable)?);
         let private = self.private.for_key(identity(&layout.private).map_err(|_| GitFailure::Unavailable)?);
         let (_shared, _exclusive) = match kind {
-            GitWrite::Index(_) => (Some(common.try_read().map_err(lock_failure)?), None),
+            GitWrite::Index(_) | GitWrite::Resolution(_) => {
+                (Some(common.try_read().map_err(lock_failure)?), None)
+            }
             GitWrite::Commit(_) => (None, Some(common.try_write().map_err(lock_failure)?)),
         };
         let _index = private.try_lock().map_err(lock_failure)?;

@@ -1,4 +1,6 @@
 mod comparison;
+mod conflict;
+pub use conflict::*;
 mod index;
 pub use index::*;
 mod revision;
@@ -133,6 +135,8 @@ pub enum GitFailure {
     CommitMessage,
     CommitIdentity,
     CommitUnsupported,
+    ResolutionUnsupported,
+    ResolutionTooLarge,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS)]

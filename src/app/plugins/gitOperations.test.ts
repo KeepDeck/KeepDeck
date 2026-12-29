@@ -3,13 +3,14 @@ import { invoke } from "@tauri-apps/api/core";
 import { describe, expect, expectTypeOf, it, vi } from "vitest";
 import type {
   GitCommitPage, GitCommitRange, GitCommitRequirements, GitCommitResult, GitComparison, GitFailure, GitFile, GitGraphPage, GitLineRange, GitLocalView, GitTreePage,
-  GitTreeDirectory, GitNotice, GitScope, GitSearch, GitSnapshot,
+  GitConflictFile, GitTreeDirectory, GitNotice, GitScope, GitSearch, GitSnapshot,
 } from "@keepdeck/plugin-api";
 import type { GitCommitPage as WireCommitPage } from "../../ipc/generated/gitOperations/GitCommitPage";
 import type { GitCommitResult as WireCommitResult } from "../../ipc/generated/gitOperations/GitCommitResult";
 import type { GitCommitRequirements as WireRequirements } from "../../ipc/generated/gitOperations/GitCommitRequirements";
 import type { GitCommitRange as WireCommitRange } from "../../ipc/generated/gitOperations/GitCommitRange";
 import type { GitComparison as WireComparison } from "../../ipc/generated/gitOperations/GitComparison";
+import type { GitConflictFile as WireConflictFile } from "../../ipc/generated/gitOperations/GitConflictFile";
 import type { GitFile as WireFile } from "../../ipc/generated/gitOperations/GitFile";
 import type { GitLineRange as WireLineRange } from "../../ipc/generated/gitOperations/GitLineRange";
 import type { GitLocalView as WireLocalView } from "../../ipc/generated/gitOperations/GitLocalView";
@@ -29,6 +30,10 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 const workspace = { id: "ws", instance: "instance" };
 const revoked = { ok: false, error: "revoked" };
 const stale = { ok: false, error: "stale" };
+const conflict = (scope: string): GitConflictFile => ({
+  scope, version: "v", index: 0, token: "grant", working: "draft",
+  blocks: [{ kind: "conflict", base: "base", ours: "a", theirs: "b" }],
+});
 const result = (scope: string): GitScope => ({
   scope, extent: "checkout", linked: false, head: { kind: "unborn", branch: "main" },
 });
@@ -92,6 +97,8 @@ function fixture() {
     commitRequirements: vi.fn<typeof gitOperations.commitRequirements>(),
     prepareIndex: vi.fn(), decideIndex: vi.fn(),
     compareLocal: vi.fn<typeof gitOperations.compareLocal>(),
+    conflict: vi.fn<typeof gitOperations.conflict>(),
+    saveResolution: vi.fn<typeof gitOperations.saveResolution>(),
   };
   const open = createGitOperations(() => roots, ipc);
   const first = open(() => true);
@@ -99,6 +106,70 @@ function fixture() {
 }
 
 describe("Git activation and scope", () => {
+  it("only accepts the latest conflict for the selected checkout, snapshot and row", async () => {
+    const { ipc, service, root } = fixture();
+    await service.discover(workspace);
+    await service.snapshot("first");
+    const read = () => service.conflict("first", "v", 0);
+    expect(await read()).toEqual({ ok: false, error: "notCheckout" });
+    ipc.snapshot.mockResolvedValue(checkout("first"));
+    await service.snapshot("first");
+    expect(await service.conflict("first", "refs", 0)).toEqual(stale);
+    expect(await service.conflict("first", "v", 2)).toEqual(stale);
+    expect(ipc.conflict).not.toHaveBeenCalled();
+    const old = deferred<GitConflictFile>();
+    const late = deferred<GitConflictFile>();
+    const file = conflict("first");
+    ipc.conflict.mockReturnValueOnce(old.promise)
+      .mockResolvedValueOnce(file)
+      .mockResolvedValueOnce({ ...file, index: 1 })
+      .mockRejectedValueOnce("resolutionTooLarge")
+      .mockReturnValueOnce(late.promise);
+    const first = read();
+    expect(await read()).toEqual({ ok: true, value: file });
+    old.resolve(file);
+    expect(await first).toEqual(stale);
+    expect(await read()).toEqual(stale);
+    expect(await read()).toEqual({ ok: false, error: "resolutionTooLarge" });
+    const pending = read();
+    root.assignedAt++;
+    late.resolve(file);
+    expect(await pending).toEqual(revoked);
+  });
+
+  it("consumes the resolution token on dispatch even if the reply is lost", async () => {
+    const { ipc, service } = fixture();
+    ipc.snapshot.mockResolvedValue(checkout("first"));
+    ipc.conflict.mockResolvedValue(conflict("first"));
+    ipc.saveResolution.mockRejectedValue(new Error("lost reply"));
+    await service.discover(workspace);
+    await service.snapshot("first");
+    await service.conflict("first", "v", 0);
+    const button = document.createElement("button");
+    document.body.append(button);
+    function save(text = "draft") {
+      const click = new MouseEvent("click", { bubbles: true });
+      Object.defineProperty(click, "isTrusted", { value: true });
+      let reply: ReturnType<typeof service.saveResolution> | undefined;
+      button.onclick = event => { reply = service.saveResolution("first", "v", 0, "grant", text, event); };
+      button.dispatchEvent(click);
+      return reply;
+    }
+    try {
+      button.dataset.gitCommit = "";
+      expect(await save()).toEqual(revoked);
+      button.dataset.gitResolution = "";
+      expect(await save("中".repeat(350_000))).toEqual({ ok: false, error: "resolutionTooLarge" });
+      expect(await save("a\0b")).toEqual({ ok: false, error: "resolutionUnsupported" });
+      expect(await save("")).toEqual({ ok: true, value: "unknown" });
+      expect(await save()).toEqual(stale);
+      expect(ipc.saveResolution).toHaveBeenCalledExactlyOnceWith("owner", "first",
+        { version: "v", index: 0, token: "grant", text: "" });
+    } finally {
+      button.remove();
+    }
+  });
+
   it("isolates a failed commit check and discards its reply after reassignment", async () => {
     const { ipc, root, service } = fixture();
     ipc.discover.mockResolvedValueOnce({ ...result("folder"), extent: "folder" });
@@ -144,6 +215,14 @@ describe("Git activation and scope", () => {
       button.click();
       expect(await commit).toEqual(revoked);
       expect(ipc.commit).not.toHaveBeenCalled();
+      ipc.conflict.mockResolvedValue(conflict("first"));
+      await service.conflict("first", "v", 0);
+      button.dataset.gitResolution = "";
+      let save: ReturnType<typeof service.saveResolution> | undefined;
+      button.onclick = event => { save = service.saveResolution("first", "v", 0, "grant", "draft", event); };
+      button.click();
+      expect(await save).toEqual(revoked);
+      expect(ipc.saveResolution).not.toHaveBeenCalled();
     } finally {
       button.remove();
     }
@@ -225,6 +304,7 @@ describe("Git activation and scope", () => {
     expectTypeOf<GitCommitPage>().toEqualTypeOf<WireCommitPage>();
     expectTypeOf<GitFile>().toEqualTypeOf<WireFile>();
     expectTypeOf<GitComparison>().toEqualTypeOf<WireComparison>();
+    expectTypeOf<GitConflictFile>().toEqualTypeOf<WireConflictFile>();
     expectTypeOf<GitLineRange>().toEqualTypeOf<WireLineRange>();
     expectTypeOf<GitLocalView>().toEqualTypeOf<WireLocalView>();
     expectTypeOf<GitScope>().toEqualTypeOf<WireScope>();
@@ -239,7 +319,8 @@ describe("Git activation and scope", () => {
       .mockResolvedValueOnce(comparison("b"))
       .mockResolvedValueOnce(changePage("b", "list"))
       .mockResolvedValueOnce(commitComparison("b"))
-      .mockResolvedValueOnce(file("b"));
+      .mockResolvedValueOnce(file("b"))
+      .mockResolvedValueOnce(conflict("b"));
     const { service } = createGitOperations(() => roots)(() => true);
     const supplied = { ...workspace, cwd: "/forged", owner: "forged", assignedAt: 300 };
     expect(await service.discover(supplied, "review")).toEqual({ ok: true, value: result("a") });
@@ -254,6 +335,7 @@ describe("Git activation and scope", () => {
     expect((await service.changes("b", "refs", range)).ok).toBe(true);
     expect((await service.compareCommit("b", "refs", "list", 0)).ok).toBe(true);
     expect(await service.file("b", "refs", range.commit, side.path)).toEqual({ ok: true, value: file("b") });
+    expect(await service.conflict("b", "v", 0)).toEqual({ ok: true, value: conflict("b") });
     const target = { workspace: "ws", instance: "instance", assignedAt: 4 };
     expect(bridge.mock.calls).toEqual([
       ["git_operations_bind"],
@@ -274,6 +356,7 @@ describe("Git activation and scope", () => {
       ["git_operations_file", {
         owner: "owner", scope: "b", request: { version: "refs", attempt: 2, commit: range.commit, path: side.path },
       }],
+      ["git_operations_conflict", { owner: "owner", scope: "b", request: { version: "v", attempt: 1, index: 0 } }],
     ]);
   });
 

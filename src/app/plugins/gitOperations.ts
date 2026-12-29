@@ -1,6 +1,6 @@
 import type {
   GitIndexAction, GitCommitPage, GitComparison, GitFile, GitGraphPage, GitTreePage, GitNotice, GitOperations, GitResult,
-  GitScope, GitSnapshot, WorkspaceRef,
+  GitConflictFile, GitScope, GitSnapshot, WorkspaceRef,
 } from "@keepdeck/plugin-api";
 import type { GitFailure } from "../../ipc/generated/gitOperations/GitFailure";
 import type { GitIndexSelection as WireSelection } from "../../ipc/generated/gitOperations/GitIndexSelection";
@@ -18,10 +18,15 @@ export interface GitRootPublication {
 }
 type Page = GitGraphPage | GitTreePage | GitCommitPage;
 type PageStream = "history" | "search" | "tree" | "changes";
-type Attempt = { attempt: number; next?: string; rows?: { selection: string; count: number } };
+type Attempt = {
+  attempt: number;
+  next?: string;
+  rows?: { selection: string; count: number };
+  resolution?: { index: number; token: string };
+};
 type Source =
   | { stream: PageStream; next: string | undefined }
-  | { stream: "local"; index: number }
+  | { stream: "local" | "conflict"; index: number }
   | { stream: "compareCommit"; selection: string; index: number }
   | { stream: "file" };
 type Selection = {
@@ -42,19 +47,26 @@ type Selection = {
   changes?: Attempt;
   file?: Attempt;
   local?: Attempt;
+  conflict?: Attempt;
 };
+
+const maxResolutionBytes = 1_048_576;
 
 // A real mouse or keyboard activation of a mounted button. The event path
 // disappears after dispatch. Use the DOM method across adopted windows.
 const consumed = new WeakSet<Event>();
-function takeClick(click: MouseEvent, action: GitIndexAction | "commit") {
+function takeClick(click: MouseEvent, action: GitIndexAction | "commit" | "resolution") {
   if (!click?.isTrusted || click.type !== "click" || click.defaultPrevented || consumed.has(click)) return false;
   try {
     const path = Event.prototype.composedPath.call(click);
     const button = path.find((node): node is HTMLButtonElement =>
       "localName" in node && node.localName === "button" && "dataset" in node);
-    if (!button?.isConnected || (action === "commit" ? button.dataset.gitCommit !== "" : button.dataset.gitIndex !== action) ||
-        button.matches(":disabled") || button.closest("[inert], [aria-disabled=true]")) return false;
+    if (!button?.isConnected || button.matches(":disabled") || button.closest("[inert], [aria-disabled=true]")) return false;
+    switch (action) {
+      case "resolution": if (button.dataset.gitResolution !== "") return false; break;
+      case "commit": if (button.dataset.gitCommit !== "") return false; break;
+      default: if (button.dataset.gitIndex !== action) return false;
+    }
   } catch {
     return false;
   }
@@ -79,6 +91,8 @@ function failure(error: unknown): { ok: false; error: GitFailure } {
     case "commitIdentity":
     case "commitUnsupported":
     case "commitMessage":
+    case "resolutionUnsupported":
+    case "resolutionTooLarge":
     case "indexUnsupported":
     case "unavailable":
       return { ok: false, error: error satisfies GitFailure };
@@ -126,7 +140,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
     let sequence = 0;
     // Do not retain file text after the plugin releases a comparison.
     const compared = new WeakMap<GitComparison, Attempt>();
-    const attempts = { history: 0, search: 0, tree: 0, changes: 0, file: 0, local: 0 };
+    const attempts = { history: 0, search: 0, tree: 0, changes: 0, file: 0, local: 0, conflict: 0 };
     let revoked = false;
 
     function current(selection: Selection) {
@@ -196,7 +210,10 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
         if (typeof value === "object") {
           selection.scope = value.scope;
           if ("repository" in value) {
-            if (value.version !== selection.snapshot?.version) selection.local = undefined;
+            if (value.version !== selection.snapshot?.version) {
+              selection.local = undefined;
+              selection.conflict = undefined;
+            }
             selection.snapshot = { version: value.version, count: value.changes.length };
             const version = value.repository?.graphVersion ?? null;
             if (version !== selection.graphVersion) {
@@ -240,7 +257,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
       }
     }
 
-    async function versioned<T extends Page | GitComparison | GitFile>(
+    async function versioned<T extends Page | GitComparison | GitFile | GitConflictFile>(
       source: Source,
       scope: string,
       version: string,
@@ -250,7 +267,8 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
       if (!owner || !selection || !current(selection) || typeof scope !== "string" || selection.scope !== scope) {
         return failure("revoked");
       }
-      if (source.stream === "local") {
+      if (source.stream === "local" || source.stream === "conflict") {
+        if (source.stream === "conflict" && selection.graphVersion === null) return failure("notCheckout");
         const { snapshot } = selection;
         if (!snapshot || snapshot.version !== version || !validIndex(source.index, snapshot.count)) return failure("stale");
       } else {
@@ -276,6 +294,10 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
         if (!current(selection)) return failure("revoked");
         if (!latest() || value.scope !== scope || value.version !== version) return failure("stale");
         if (source.stream === "local" && "edits" in value) compared.set(value, pending);
+        if (source.stream === "conflict") {
+          if (!("token" in value) || value.index !== source.index || !value.token) return failure("stale");
+          pending.resolution = { index: value.index, token: value.token };
+        }
         if ("selection" in value) {
           if (pending.rows && pending.rows.selection !== value.selection) return failure("stale");
           pending.rows = { selection: value.selection, count: (pending.rows?.count ?? 0) + value.changes.length };
@@ -377,6 +399,37 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
         (key, attempt) => ipc.file(key, scope, { version, attempt, commit, path })),
       compareLocal: (scope, version, index, view) => versioned({ stream: "local", index }, scope, version,
         (key, attempt) => ipc.compareLocal(key, scope, { version, index, view, attempt })),
+      conflict: (scope, version, index) => versioned({ stream: "conflict", index }, scope, version,
+        (key, attempt) => ipc.conflict(key, scope, { version, index, attempt })),
+      async saveResolution(scope, version, index, token, text, click) {
+        const selection = selected;
+        const key = owner;
+        if (!key || !selection || !current(selection) || selection.scope !== scope || !takeClick(click, "resolution")) {
+          return failure("revoked");
+        }
+        if (selection.writing) return failure("busy");
+        if (selection.graphVersion == null) return failure("notCheckout");
+        const grant = selection.conflict?.resolution;
+        if (!grant || grant.index !== index || grant.token !== token || selection.snapshot?.version !== version) {
+          return failure("stale");
+        }
+        if (typeof text !== "string" || text.includes("\0")) return failure("resolutionUnsupported");
+        if (text.length > maxResolutionBytes || new TextEncoder().encode(text).length > maxResolutionBytes) {
+          return failure("resolutionTooLarge");
+        }
+        selection.conflict = undefined;
+        selection.writing = true;
+        try {
+          const value = await ipc.saveResolution(key, scope, { version, index, token, text });
+          return { ok: true, value: value === "saved" ? "saved" : "unknown" };
+        } catch (error) {
+          const result = failure(error);
+          if (result.error === "unavailable" && error !== "unavailable") return { ok: true, value: "unknown" };
+          return result;
+        } finally {
+          selection.writing = false;
+        }
+      },
       async commit(scope, version, message, click) {
         const selection = selected;
         const key = owner;

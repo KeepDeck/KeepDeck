@@ -3,6 +3,7 @@
 
 mod commit;
 mod comparison;
+mod conflict;
 mod content;
 mod graph;
 mod index;
@@ -33,6 +34,7 @@ type Source = Arc<dyn Fn() -> Roots + Send + Sync>;
 /// A commit publishes a shared ref as well as reserving the private index.
 pub enum Write<'a> {
     Index(&'a keepdeck_git::layout::Layout),
+    Resolution(&'a keepdeck_git::layout::Layout),
     Commit(&'a keepdeck_git::layout::Layout),
 }
 
@@ -123,6 +125,7 @@ impl GitOperations {
             tree: None,
             local: None,
             comparison: None,
+            conflict: None,
             requirements: None,
             table: Default::default(),
             changes: None,
@@ -431,6 +434,7 @@ struct Handler {
     tree: Option<tree::Walk>,
     local: Option<Arc<comparison::Local>>,
     comparison: Option<comparison::Pending>,
+    conflict: Option<comparison::Pending>,
     requirements: Option<comparison::Pending>,
     table: Arc<revision::Table>,
     changes: Option<comparison::Pending>,
@@ -480,6 +484,24 @@ impl Handler {
 impl Effects<Effect, Event> for Handler {
     fn run(&mut self, effect: Effect, events: &Events<Event>) {
         match effect {
+            Effect::ReadConflict { ask, key, request } => {
+                self.conflict = Some(self.read_selected(
+                    events,
+                    ask,
+                    key,
+                    move |pin, scope, cancelled| conflict::read(pin, scope, request, cancelled),
+                ));
+            }
+            Effect::StopConflict => self.conflict = None,
+            Effect::SaveResolution {
+                ask,
+                key,
+                target,
+                generation,
+                request,
+            } => {
+                self.save_resolution(events, key, ask, target, generation, request);
+            }
             Effect::Commit {
                 ask,
                 key,

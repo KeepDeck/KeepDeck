@@ -1135,6 +1135,96 @@ async fn rebase_snapshot_keeps_resolved_paths_outside_status_and_inside_checkout
 }
 
 #[tokio::test]
+async fn conflict_resolution_requires_a_fresh_read_and_preserves_every_index_stage() {
+    use keepdeck_git_operations::domain::wire::{
+        GitConflictBlock, GitConflictRequest, GitResolutionOutcome, GitResolutionRequest,
+    };
+    use keepdeck_git_operations::infrastructure::Write;
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    conflicting_merge(dir);
+    let file = dir.join("file");
+    let index = || std::fs::read(dir.join(".git/index")).unwrap();
+    let original = index();
+    let state = roots(dir);
+    let home = tempfile::tempdir().unwrap();
+    let ops = GitOperations::start(
+        home.path().join("git-index.json"),
+        |selected, generation, write, publish| {
+            assert_eq!(selected, &target());
+            assert_eq!(generation, 1);
+            assert!(matches!(write, Write::Resolution(_)));
+            publish()
+        },
+        move || state.clone(),
+        |_, _| None,
+    );
+    let owner = ops.bind().unwrap();
+    let scope = ops
+        .discover(owner.clone(), target(), 1)
+        .await
+        .unwrap()
+        .scope;
+    let snapshot = || ops.snapshot(owner.clone(), scope.clone());
+    let read = |version: &str, attempt| {
+        ops.conflict(
+            owner.clone(),
+            scope.clone(),
+            GitConflictRequest {
+                version: version.into(),
+                index: 0,
+                attempt,
+            },
+        )
+    };
+    let text = "ours\r\nmanual edit";
+    let save = |version: &str, token: &str| {
+        ops.save_resolution(
+            owner.clone(),
+            scope.clone(),
+            GitResolutionRequest {
+                version: version.into(),
+                index: 0,
+                token: token.into(),
+                text: text.into(),
+            },
+        )
+    };
+    let version = snapshot().await.unwrap().version;
+    let first = read(&version, 1).await.unwrap();
+    assert_eq!(first.working, std::fs::read_to_string(&file).unwrap());
+    assert!(
+        matches!(first.blocks.as_slice(), [GitConflictBlock::Conflict { ours, base, theirs }]
+        if ours == "ours\n" && base.is_empty() && theirs == "theirs\n")
+    );
+    let second = read(&version, 2).await.unwrap();
+    assert_ne!(first.token, second.token);
+    assert_eq!(save(&version, &first.token).await, Err(GitFailure::Stale));
+    std::fs::write(&file, "external edit").unwrap();
+    assert_eq!(save(&version, &second.token).await, Err(GitFailure::Stale));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "external edit");
+
+    let version = snapshot().await.unwrap().version;
+    let current = read(&version, 3).await.unwrap();
+    assert_eq!(current.working, "external edit");
+    assert_eq!(
+        save(&version, &current.token).await,
+        Ok(GitResolutionOutcome::Saved)
+    );
+    assert_eq!(save(&version, &current.token).await, Err(GitFailure::Stale));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+    let version = snapshot().await.unwrap().version;
+    let reopened = read(&version, 4).await.unwrap();
+    assert_eq!(reopened.working, text);
+    ops.revoke(owner.clone());
+    assert_eq!(
+        save(&version, &reopened.token).await,
+        Err(GitFailure::Revoked)
+    );
+    assert_eq!(index(), original);
+}
+
+#[tokio::test]
 async fn conflict_compares_selected_stages_and_distinguishes_a_missing_base() {
     use keepdeck_git_operations::domain::wire::GitConflictSide::{Base, Ours, Theirs, Working};
     let tmp = tempfile::tempdir().unwrap();
