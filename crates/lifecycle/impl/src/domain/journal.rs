@@ -12,6 +12,7 @@ use super::dir::Dir;
 use super::ids::{OpId, PaneId, TeamId, WorkspaceId};
 use super::model::{Consent, SessionKey};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 /// The worktree a creation makes: written before `git worktree add`, so a
 /// checkout found there after a crash is this ticket's.
@@ -41,6 +42,10 @@ pub struct Removal {
     pub repo: Dir,
     pub path: Dir,
     pub branches: Vec<String>,
+    /// Only a tip from the same observation that proved the branch's
+    /// origin can authorize deletion. Older plans reserve names only.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub tips: BTreeMap<String, String>,
 }
 
 /// One step of an operation's tail that is done. What is not done yet is the

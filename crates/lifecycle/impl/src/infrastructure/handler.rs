@@ -55,7 +55,7 @@ const STORE_CLEAN_LIMIT: Duration = Duration::from_secs(30);
 /// the step is left owed for the next launch, never counted as done.
 fn clean_limit(how: &Clean) -> Option<Duration> {
     match how {
-        Clean::Checkout { .. } | Clean::Branch { .. } | Clean::TagHead { .. } => None,
+        Clean::Checkout { .. } | Clean::Branch { .. } | Clean::BranchAt { .. } | Clean::TagHead { .. } => None,
         Clean::Disarm { .. } | Clean::Stores { .. } | Clean::Retain { .. } | Clean::Discard { .. } => Some(STORE_CLEAN_LIMIT),
     }
 }

@@ -368,7 +368,7 @@ pub enum Event {
     /// — nothing there, or another branch's checkout (`Ok(false)`) — or git
     /// could not read the repository, and nothing is known (`Err`).
     Found { op: OpId, found: Result<bool, String> },
-    BranchesRead { op: OpId, path: Dir, result: Result<Vec<String>, String> },
+    BranchesRead { op: OpId, path: Dir, result: Result<Vec<(String, String)>, String> },
     StepDone { op: OpId, step: Step, result: StepResult },
     /// The spawn door's start boundary, for the attempts a Close took over.
     Cancelled { op: OpId, started: Vec<AttemptId> },
@@ -451,8 +451,10 @@ pub enum Clean {
     /// it — the consent of a close, or a checkout KeepDeck made and takes
     /// back. Without it, a checkout found dirty is refused and stays.
     Checkout { repo: Dir, path: Dir, discard: bool },
-    /// A branch the consent covers; kept if it is checked out elsewhere.
+    /// Rollback of a branch created by a provisioning ticket.
     Branch { repo: Dir, name: String },
+    /// A close can delete only the observed tip of an attributed branch.
+    BranchAt { repo: Dir, name: String, oid: String },
     Disarm { dir: Dir },
     /// This workspace's data, out of the stores of Rust.
     Stores { workspace: WorkspaceId },

@@ -271,6 +271,33 @@ fn invalid_names_hidden_objects_moved_refs_and_replaced_checkouts_are_rejected()
 }
 
 #[test]
+fn cleanup_compares_the_observed_branch_tip_and_keeps_reused_or_attached_names() {
+    use keepdeck_git::operation::branch::delete_observed;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let old = init(root);
+    git(root, &["branch", "topic"], b"");
+    let checkout = Checkout::open(root).unwrap();
+    commit(root, "later");
+    git(root, &["branch", "-f", "topic", "HEAD"], b"");
+    let tip = git(root, &["rev-parse", TOPIC], b"");
+    assert!(!delete_observed(&checkout, "topic", &old).unwrap());
+    assert_eq!(git(root, &["rev-parse", TOPIC], b""), tip);
+    assert!(!delete_observed(&checkout, "main", &tip).unwrap());
+    git(root, &["symbolic-ref", TOPIC, MAIN], b"");
+    assert!(!delete_observed(&checkout, "topic", &tip).unwrap());
+    assert_eq!(git(root, &["symbolic-ref", TOPIC], b""), MAIN);
+    git(root, &["symbolic-ref", "--delete", TOPIC], b"");
+    git(root, &["branch", "topic"], b"");
+    git(root, &["config", "branch.topic.description", "retain"], b"");
+    assert!(!delete_observed(&checkout, "topic", &tip).unwrap());
+    git(root, &["config", "--remove-section", "branch.topic"], b"");
+    assert!(delete_observed(&checkout, "topic", &tip).unwrap());
+    assert!(!delete_observed(&checkout, "topic", &tip).unwrap());
+}
+
+#[test]
 fn an_unborn_branch_in_another_checkout_holds_both_sides_of_a_ref_prefix() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();

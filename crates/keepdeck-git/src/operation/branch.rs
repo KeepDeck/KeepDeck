@@ -5,7 +5,7 @@ pub(crate) mod worktrees;
 use super::control::{self, Outcome};
 use super::{exists, fingerprint, git, oid, plan, Operation};
 use crate::checkout::Checkout;
-use crate::refs::Reference;
+use crate::refs::{self, transaction, Reference};
 use crate::{cmd, compare, guard, head, reflog, snapshot, status, GitError};
 use keepdeck_fs::beneath::{open_dir, stat_beneath, Kind};
 use std::path::{Path, PathBuf};
@@ -41,6 +41,16 @@ use Error::*;
 impl From<GitError> for Error {
     fn from(_: GitError) -> Self {
         Unavailable
+    }
+}
+
+impl From<transaction::Error> for Error {
+    fn from(error: transaction::Error) -> Self {
+        match error {
+            transaction::Error::Refused => Changed,
+            transaction::Error::Unsupported => Unsupported,
+            _ => Unavailable,
+        }
     }
 }
 
@@ -480,6 +490,38 @@ fn create(
         )?);
     }
     Ok(control::transaction(root, &edits)?)
+}
+
+/// Delete only the direct, unoccupied tip observed before checkout removal.
+/// A conditional ref transaction cannot also remove a config section. Keep
+/// configured branches intact rather than leaving settings for a future ref.
+pub fn delete_observed(checkout: &Checkout, name: &str, expected: &str) -> Result<bool, Error> {
+    let root = checkout.selected();
+    check_name(root, name)?;
+    if !head::is_commit_sha(expected) {
+        return Err(InvalidName);
+    }
+    let full = format!("refs/heads/{name}");
+    let verify = || -> Result<(), Error> {
+        checkout.verify().map_err(|_| Changed)?;
+        let rows = refs::read(root)?;
+        let row = source(&rows, Some(&full), Some(expected))?.ok_or(Changed)?;
+        if row.oid != expected || section(&config(root)?, name).is_some() {
+            return Err(Changed);
+        }
+        if crate::repo::current_branch_bytes(root)?.as_deref() == Some(name.as_bytes()) {
+            return Err(Active);
+        }
+        worktrees::check(checkout, &[&full])?;
+        Ok(())
+    };
+    let edits = format!("delete {full} {expected}\n");
+    let deadline = std::time::Instant::now() + cmd::GIT_TIMEOUT;
+    match verify().and_then(|_| transaction::write_checked(checkout, edits, deadline, verify)) {
+        Err(Changed | Occupied(_) | Active | Unsupported | Busy) => Ok(false),
+        Ok(false) => Err(Unavailable),
+        result => result,
+    }
 }
 
 /// Repeat the complete preview under the caller's common and private locks.

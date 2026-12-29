@@ -96,7 +96,7 @@ mod tests {
         fn find_worktree(&self, _ticket: &Ticket) -> Result<bool, String> {
             Ok(true)
         }
-        fn read_branches(&self, _repo: &Dir, _path: &Dir) -> Result<Vec<String>, String> {
+        fn read_branches(&self, _repo: &Dir, _path: &Dir) -> Result<Vec<(String, String)>, String> {
             Ok(Vec::new())
         }
         fn clean(&self, how: &Clean) -> Result<(), String> {

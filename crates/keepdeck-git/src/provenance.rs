@@ -197,21 +197,6 @@ fn reflog(dir: &Path, reference: &str) -> Result<Vec<ReflogEntry>, GitError> {
     }
 }
 
-/// When a branch was created AND at which commit — the pair, because both are
-/// load-bearing: `is_created_here` demands the birth entry agree on the second
-/// and on the sha, and dropping either half widens what may be deleted. Read
-/// from its reflog's oldest entry,
-/// counted only when that entry is a creation record with a trusted source
-/// ([`trusted_creation`]; an expired reflog whose tail was cut is no evidence
-/// either). `None` when the reflog is gone entirely; every case collapses to
-/// "cannot attribute" — an answer, not an error.
-fn creation_stamp(repo_path: &Path, branch: &str) -> Result<Option<(u64, String)>, GitError> {
-    Ok(reflog(repo_path, branch)?
-        .last()
-        .filter(|e| trusted_creation(&e.message))
-        .map(|e| (e.ts, e.new_sha.clone())))
-}
-
 /// What a worktree's HEAD can testify to: its reflog, plus the branch to fall
 /// back on when the log alone doesn't name one. The three readers below all
 /// answer in this shape, so it is named once.
@@ -290,6 +275,18 @@ fn admin_evidence(
 /// externally (the admin record carries the evidence until a prune) — but
 /// always BEFORE `git worktree remove`/`prune`, which destroy that record.
 pub fn created_branches(repo_path: &Path, worktree: &Path) -> Result<Vec<String>, GitError> {
+    Ok(created_branch_tips(repo_path, worktree)?
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect())
+}
+
+/// Return the latest OID from the very log that proves the birth. Looking up
+/// a name again later could authorize a different branch after name reuse.
+pub fn created_branch_tips(
+    repo_path: &Path,
+    worktree: &Path,
+) -> Result<Vec<(String, String)>, GitError> {
     let Some((head_log, fallback)) = head_evidence(repo_path, worktree)? else {
         return Ok(Vec::new());
     };
@@ -312,11 +309,15 @@ pub fn created_branches(repo_path: &Path, worktree: &Path) -> Result<Vec<String>
         if !wanted.contains(branch.as_str()) {
             continue;
         }
-        let Some((ts, sha)) = creation_stamp(repo_path, &branch)? else {
+        let log = reflog(repo_path, &format!("refs/heads/{branch}"))?;
+        let (Some(tip), Some(birth)) = (log.first(), log.last()) else {
             continue;
         };
-        if is_created_here(&head_log, initial, &branch, (ts, &sha)) {
-            created.push(branch);
+        if trusted_creation(&birth.message)
+            && is_created_here(&head_log, initial, &branch, (birth.ts, &birth.new_sha))
+            && head::is_commit_sha(&tip.new_sha)
+        {
+            created.push((branch, tip.new_sha.clone()));
         }
     }
     Ok(created)

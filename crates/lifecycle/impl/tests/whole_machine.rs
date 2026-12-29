@@ -216,7 +216,7 @@ impl World {
                 self.mail.push_back(Event::Found { op, found });
             }
             Effect::ReadBranches { op, path, .. } => {
-                let result = if fail { Err("no".to_string()) } else { Ok(vec!["kd/x/1".to_string()]) };
+                let result = if fail { Err("no".to_string()) } else { Ok(vec![("kd/x/1".to_string(), "a".repeat(40))]) };
                 self.mail.push_back(Event::BranchesRead { op, path, result });
             }
             Effect::Clean { op, step, .. } => self.mail.push_back(Event::StepDone { op, step, result: result(fail) }),

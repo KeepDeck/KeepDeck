@@ -466,13 +466,13 @@ fn at_ticket(repo_path: &Path, path: &Path, branch: &str) -> Result<AtTicket, St
 /// The branches born in a checkout, read from its reflog — before it is
 /// removed, which erases that evidence. A checkout that is not there is an
 /// error: the plan then records it absent.
-pub(crate) fn born_branches(locks: &RepoLocks, repo_path: &Path, path: &Path) -> Result<Vec<String>, String> {
+pub(crate) fn born_branches(locks: &RepoLocks, repo_path: &Path, path: &Path) -> Result<Vec<(String, String)>, String> {
     let lock = locks.for_repo(repo_path)?;
     let _guard = lock.write().expect("repository lock poisoned");
     if !path.exists() && is_registered_worktree(repo_path, path) != Some(true) {
         return Err(format!("{} is not a checkout of {}", path.display(), repo_path.display()));
     }
-    provenance::created_branches(repo_path, path).map_err(|e| e.to_string())
+    provenance::created_branch_tips(repo_path, path).map_err(|e| e.to_string())
 }
 
 /// Remove a checkout by its plan. `discard`: its uncommitted work may go —
@@ -493,7 +493,18 @@ pub(crate) fn remove_planned_checkout(locks: &RepoLocks, repo_path: &Path, path:
     }
 }
 
-/// Delete a branch the consent covers, under git's own ref lock. A branch
+pub(crate) fn remove_observed_branch(locks: &RepoLocks, repo_path: &Path, name: &str, oid: &str) -> Result<(), String> {
+    let lock = locks.for_repo(repo_path)?;
+    let _guard = lock.write().expect("repository lock poisoned");
+    let checkout = keepdeck_git::checkout::Checkout::open(repo_path).map_err(|e| e.to_string())?;
+    let deleted = keepdeck_git::operation::branch::delete_observed(&checkout, name, oid).map_err(|e| format!("{e:?}"))?;
+    if !deleted {
+        log::warn!("worktree: skipped conditional removal of {name:?} at {oid}");
+    }
+    Ok(())
+}
+
+/// Roll back a branch created by a ticket, under git's own ref lock. A branch
 /// checked out elsewhere is somebody's and is kept; one already gone is done.
 pub(crate) fn remove_planned_branch(locks: &RepoLocks, repo_path: &Path, name: &str) -> Result<(), String> {
     let lock = locks.for_repo(repo_path)?;
@@ -1141,8 +1152,8 @@ mod tests {
         git(&wt, &["switch", "-q", "visitor"]);
 
         let born = born_branches(&RepoLocks::default(), &repo, &wt).expect("read");
-        assert!(born.contains(&"kd/side-branch".to_string()) && !born.contains(&"visitor".to_string()), "{born:?}");
-        let mut plan: Vec<&str> = born.iter().map(String::as_str).collect();
+        assert!(born.iter().any(|(b, _)| b == "kd/side-branch") && !born.iter().any(|(b, _)| b == "visitor"), "{born:?}");
+        let mut plan: Vec<&str> = born.iter().map(|(b, _)| b.as_str()).collect();
         if !plan.contains(&branch.as_str()) {
             plan.push(&branch);
         }
@@ -1355,8 +1366,8 @@ mod tests {
         std::fs::remove_dir_all(&wt).unwrap();
 
         let born = born_branches(&RepoLocks::default(), &repo, &wt).expect("read from the admin record");
-        assert!(born.contains(&"kd/side-branch".to_string()), "{born:?}");
-        let plan: Vec<&str> = born.iter().map(String::as_str).collect();
+        assert!(born.iter().any(|(b, _)| b == "kd/side-branch"), "{born:?}");
+        let plan: Vec<&str> = born.iter().map(|(b, _)| b.as_str()).collect();
         planned_removal(&repo, &wt, &plan).expect("a gone dir must not abort the removal");
         for gone in [branch.as_str(), "kd/side-branch"] {
             let out = git_out(&repo, &["branch", "--list", gone]);
@@ -1838,7 +1849,8 @@ mod tests {
         let locks = RepoLocks::default();
         let mut born = born_branches(&locks, &repo, &wt).expect("read");
         born.sort();
-        assert_eq!(born, ["kd/born-side".to_string(), branch]);
+        let oid = git_out(&wt, &["rev-parse", "HEAD"]).trim().to_owned();
+        assert_eq!(born, [("kd/born-side".to_string(), oid.clone()), (branch, oid)]);
 
         let nowhere = repo.with_file_name("keepdeck-door-born-nowhere");
         assert!(born_branches(&locks, &repo, &nowhere).is_err(), "not a checkout");

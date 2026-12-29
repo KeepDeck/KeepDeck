@@ -315,6 +315,14 @@ impl Sim {
         panic!("the machine did not settle: {:#?}", self.state.ops);
     }
 
+    fn observed_branches(&self, op: OpId, path: Dir) -> Event {
+        let names = self.state.ops[&op].teardown().unwrap().consent.folders.iter()
+            .filter(|f| f.path == path)
+            .filter_map(|f| f.branch.clone().map(|name| (name, "a".repeat(40))))
+            .collect();
+        Event::BranchesRead { op, path, result: Ok(names) }
+    }
+
     fn round_answering(&mut self, step: &dyn Fn(&Clean) -> StepResult, answered: &dyn Fn(&Cmd) -> bool) -> bool {
         let before = self.state.clone();
         self.write_journals();
@@ -323,7 +331,7 @@ impl Sim {
                 Effect::Probe { op, path, .. } => Event::Probed { op, path, taken: false },
                 Effect::CreateWorktree { op, .. } => Event::Created { op, result: Ok(()) },
                 Effect::FindWorktree { op, .. } => Event::Found { op, found: Ok(true) },
-                Effect::ReadBranches { op, path, .. } => Event::BranchesRead { op, path, result: Ok(Vec::new()) },
+                Effect::ReadBranches { op, path, .. } => self.observed_branches(op, path),
                 Effect::Clean { op, step: done, how, .. } => {
                     let result = step(&how);
                     if result.is_ok() && !self.cleaned.contains(&how) {
@@ -829,7 +837,7 @@ fn a_disband_deletes_its_folder_by_consent_and_forgets_its_tasks_and_mail() {
     let (repo, path) = (Dir::new("/repo"), Dir::new("/wt/kd-app-1"));
     assert!(sim.cleaned.contains(&Clean::Disarm { dir: path.clone() }));
     assert!(sim.cleaned.contains(&Clean::Checkout { repo: repo.clone(), path, discard: true }));
-    assert!(sim.cleaned.contains(&Clean::Branch { repo, name: "kd/app/1".into() }));
+    assert!(sim.cleaned.contains(&Clean::BranchAt { repo, name: "kd/app/1".into(), oid: "a".repeat(40) }));
     assert!(!sim.cleaned.iter().any(|clean| matches!(clean, Clean::Stores { .. })), "a team's close leaves the workspace's stores alone");
     assert!(!sim.carried.contains(&Cmd::DeleteTeamTasks { workspace: ws(), team: team("1") }));
     assert!(sim.carried.contains(&Cmd::ForgetPaneMail { workspace: ws(), pane: PaneId(1) }));
@@ -857,15 +865,17 @@ fn a_close_plans_each_folder_before_its_first_step_and_removes_the_checkout_befo
     let op = *sim.state.ops.keys().next().unwrap();
     let reads: Vec<Effect> = sim.owed().into_iter().filter(|effect| matches!(effect, Effect::ReadBranches { .. })).collect();
     assert_eq!(reads.len(), 1, "the plan is read first: {:?}", sim.owed());
-    sim.send(Event::BranchesRead { op, path: Dir::new("/wt/kd-app-1"), result: Ok(vec!["feature".into()]) });
+    sim.send(Event::BranchesRead { op, path: Dir::new("/wt/kd-app-1"), result: Ok(vec![("feature".into(), "b".repeat(40))]) });
     assert!(!sim.owed().iter().any(|effect| matches!(effect, Effect::Clean { how: Clean::Checkout { .. }, .. })), "not before the plan is on disk");
     sim.flush_journals();
     let Some(Entry { work: Work::Close { removals, .. }, .. }) = sim.disk.get(&op) else { panic!("an entry") };
     assert_eq!(removals[0].branches, ["feature", "kd/app/1"]);
+    assert_eq!(removals[0].tips["feature"], "b".repeat(40));
+    assert!(!removals[0].tips.contains_key("kd/app/1"), "consent alone proves no tip");
     // Plantings first, then the checkout, then its branches.
     let owed = sim.owed();
     assert!(owed.iter().any(|effect| matches!(effect, Effect::Clean { how: Clean::Disarm { .. }, .. })));
-    assert!(!owed.iter().any(|effect| matches!(effect, Effect::Clean { how: Clean::Checkout { .. } | Clean::Branch { .. }, .. })));
+    assert!(!owed.iter().any(|effect| matches!(effect, Effect::Clean { how: Clean::Checkout { .. } | Clean::BranchAt { .. }, .. })));
     for effect in owed {
         if let Effect::Clean { op, step, how: Clean::Disarm { .. }, .. } = effect {
             sim.send(Event::StepDone { op, step, result: Ok(()) });
@@ -873,7 +883,10 @@ fn a_close_plans_each_folder_before_its_first_step_and_removes_the_checkout_befo
     }
     let owed = sim.owed();
     assert!(owed.iter().any(|effect| matches!(effect, Effect::Clean { how: Clean::Checkout { .. }, .. })));
-    assert!(!owed.iter().any(|effect| matches!(effect, Effect::Clean { how: Clean::Branch { .. }, .. })), "branches wait for the checkout");
+    assert!(!owed.iter().any(|effect| matches!(effect, Effect::Clean { how: Clean::BranchAt { .. }, .. })), "branches wait for the checkout");
+    sim.drive();
+    assert!(sim.cleaned.iter().any(|step| matches!(step, Clean::BranchAt { name, oid, .. } if name == "feature" && oid == &"b".repeat(40))));
+    assert!(!sim.cleaned.iter().any(|step| matches!(step, Clean::BranchAt { name, .. } if name == "kd/app/1")));
 }
 
 #[test]
@@ -894,7 +907,7 @@ fn a_branch_waits_for_its_own_checkout_not_the_first_of_its_repository() {
         sim.write_journals();
         for effect in sim.owed() {
             let event = match effect {
-                Effect::ReadBranches { op, path, .. } => Event::BranchesRead { op, path, result: Ok(Vec::new()) },
+                Effect::ReadBranches { op, path, .. } => sim.observed_branches(op, path),
                 Effect::Stop { session, .. } => Event::SessionEnded { session },
                 // The first checkout of the repository goes; the second stays.
                 Effect::Clean { op, step, how: Clean::Checkout { path, .. }, .. } if path == Dir::new("/wt/kd-app-1") => Event::StepDone { op, step, result: Ok(()) },
@@ -2702,7 +2715,7 @@ fn a_branch_a_closed_workspaces_cleanup_still_owes_stays_held_within_its_reposit
         sim.write_journals();
         for effect in sim.owed() {
             let event = match effect {
-                Effect::ReadBranches { op, path, .. } => Event::BranchesRead { op, path, result: Ok(Vec::new()) },
+                Effect::ReadBranches { op, path, .. } => sim.observed_branches(op, path),
                 Effect::Stop { session, .. } => Event::SessionEnded { session },
                 // The branch's step is still owed.
                 Effect::Clean { step, .. } if step == branch => continue,
@@ -2737,20 +2750,22 @@ fn a_restored_close_holds_its_branches_by_the_repository_its_entry_keeps() {
             teams: vec![team("1")],
             panes: vec![],
             consent: consent_for_team_1(),
-            removals: vec![crate::domain::journal::Removal { repo: Dir::new("/repo"), path: Dir::new("/wt/kd-app-1"), branches: vec!["feature".into()] }],
+            removals: vec![crate::domain::journal::Removal { repo: Dir::new("/repo"), path: Dir::new("/wt/kd-app-1"), branches: vec!["feature".into()], tips: Default::default() }],
             space: Some(Dir::new("/repo/.git")),
         },
         joined: vec![],
         commands: vec![],
         done: vec![],
     };
-    let sim = Sim::booted_with(facts, vec![close]);
+    let mut sim = Sim::booted_with(facts, vec![close]);
     assert!(sim.state.ops.contains_key(&OpId(7)), "restored, its cleanup owed");
     for branch in ["feature", "kd/app/1"] {
         let typed = Place { path: Dir::new("/elsewhere/kd-other-1"), branch: branch.into() };
         assert!(super::queries::check(&sim.state, &twin, &typed).is_some(), "{branch}: held in its repository");
         assert_eq!(super::queries::check(&sim.state, &other, &typed), None, "{branch}: not in an unrelated one");
     }
+    sim.drive();
+    assert!(!sim.cleaned.iter().any(|step| matches!(step, Clean::BranchAt { .. } | Clean::Branch { .. })), "a legacy name has no observed tip");
 }
 
 #[test]
@@ -9591,7 +9606,7 @@ fn a_delayed_branch_read_blocks_new_names_until_its_plan_holds_the_observed_name
             continue;
         }
         assert_eq!(begin(&mut sim, "feature"), Answer::refused(Refusal::Busy));
-        sim.send(Event::BranchesRead { op, path, result: Ok(vec!["feature".into()]) });
+        sim.send(Event::BranchesRead { op, path, result: Ok(vec![("feature".into(), "a".repeat(40))]) });
         assert_eq!(begin(&mut sim, "feature"), Answer::refused(Refusal::LocationHeld));
         assert!(matches!(begin(&mut sim, "free"), Answer::Leased { .. }));
     }
