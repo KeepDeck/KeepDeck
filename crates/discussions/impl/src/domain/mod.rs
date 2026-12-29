@@ -403,9 +403,11 @@ fn valid(operation: &Operation) -> bool {
             Request::Edit { key, .. } => !key.is_empty(),
             Request::Read { version, .. } => version.is_none_or(|v| v > 0),
             Request::List | Request::Inbox => true,
-            Request::Deliveries { publication_id } | Request::Deliver { publication_id } => {
-                !publication_id.is_empty()
-            }
+            Request::Deliveries { publication_id } => !publication_id.is_empty(),
+            Request::Deliver {
+                publication_id,
+                notice_id,
+            } => !publication_id.is_empty() && !notice_id.is_empty(),
             Request::Open { link }
             | Request::NoticeThread { link, .. }
             | Request::LinkTask { link, .. } => {
@@ -672,7 +674,9 @@ fn decide(request: &Request, facts: Facts) -> Effect {
         (Request::Deliveries { .. }, Facts::Deliveries(rows)) if !rows.is_empty() => {
             Answer(Ok(Reply::Deliveries(rows)))
         }
-        (Request::Deliver { .. }, Facts::Deliveries(mut rows)) if rows.len() == 1 => {
+        (Request::Deliver { notice_id, .. }, Facts::Deliveries(mut rows))
+            if rows.len() == 1 && rows[0].notice.id == *notice_id =>
+        {
             let item = rows.remove(0);
             if item.status == DeliveryStatus::Delivered {
                 Answer(Ok(Reply::Delivery(item)))

@@ -250,6 +250,7 @@ fn draft_reserve_stops_growth_but_publication_and_receipts_still_fit() {
         &work,
         Request::Deliver {
             publication_id: items[0].notice.link.publication_id.clone(),
+            notice_id: items[0].notice.id.clone(),
         },
     )
     .unwrap() else {

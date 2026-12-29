@@ -83,9 +83,6 @@ fn a_restarted_agent_collects_the_original_link_without_a_diff_and_only_a_receiv
     }) else {
         panic!()
     };
-    let deliver = Request::Deliver {
-        publication_id: batch.id.clone(),
-    };
     let report = Request::Deliveries {
         publication_id: batch.id.clone(),
     };
@@ -99,6 +96,16 @@ fn a_restarted_agent_collects_the_original_link_without_a_diff_and_only_a_receiv
         panic!()
     };
     assert_eq!(rows.len(), 2);
+    let deliver = Request::Deliver {
+        publication_id: batch.id.clone(),
+        notice_id: rows
+            .iter()
+            .find(|row| row.recipient == Author::User)
+            .unwrap()
+            .notice
+            .id
+            .clone(),
+    };
     assert!(rows.iter().any(
         |d| d.status == DeliveryStatus::Stopped && matches!(d.recipient, Author::Agent { .. })
     ));
@@ -184,6 +191,11 @@ fn a_restarted_agent_collects_the_original_link_without_a_diff_and_only_a_receiv
     assert_eq!(inbox.len(), 1);
     let notice = &inbox[0].notice;
     assert_ne!(notice.id, person.notice.id);
+    assert_eq!(collect(deliver, Some(unexpected())), Err(Failure::Missing));
+    let deliver = Request::Deliver {
+        publication_id: batch.id.clone(),
+        notice_id: notice.id.clone(),
+    };
     assert_eq!(notice.link.publication_id, batch.id);
     let Reply::Linked { messages, changed } = collect(
         Request::Open {
@@ -255,6 +267,13 @@ fn a_restarted_agent_collects_the_original_link_without_a_diff_and_only_a_receiv
     assert!(receipt().is_err());
     assert!(matches!(check(), Ok(Response::Delivered(ids)) if ids.is_empty()));
     allow_ack.store(true, Ordering::Release);
+    assert!(read(Action::Receipt {
+        route: key.clone(),
+        id: person.notice.id.clone(),
+        publication: batch.id.clone(),
+        accepted: false,
+    })
+    .is_err());
     assert!(matches!(receipt(), Ok(Response::Receipt)));
     assert!(matches!(check(), Ok(Response::Delivered(ids)) if ids == [notice.id.clone()]));
     assert!(matches!(pending(), Ok(Response::Inbox { items, .. }) if items.is_empty()));

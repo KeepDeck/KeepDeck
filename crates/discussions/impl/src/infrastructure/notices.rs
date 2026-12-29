@@ -127,7 +127,7 @@ pub(super) fn inspect(
     }
     let (publisher, batch) = match request {
         Request::Deliveries { publication_id } => (true, Some(publication_id)),
-        Request::Deliver { publication_id } => (false, Some(publication_id)),
+        Request::Deliver { publication_id, .. } => (false, Some(publication_id)),
         Request::Inbox => (false, None),
         _ => return Err(rusqlite::Error::InvalidQuery),
     };

@@ -258,12 +258,9 @@ fn collect(
             accepted,
         } => {
             receiver = Some(Box::new(move |to, item| {
-                if accepted
-                    && matches!(to, Destination::InApp { page: p } if p == page)
-                    && item.id == id
-                {
+                if accepted && matches!(to, Destination::InApp { page: p } if p == page) {
                     Ack::Accepted {
-                        notice_id: id.clone(),
+                        notice_id: item.id.clone(),
                     }
                 } else {
                     Ack::Refused
@@ -271,6 +268,7 @@ fn collect(
             }));
             Request::Deliver {
                 publication_id: publication,
+                notice_id: id,
             }
         }
     };

@@ -157,8 +157,9 @@ pub(super) fn collect(
             route,
             Request::Deliver {
                 publication_id: publication,
+                notice_id: id,
             },
-            Some((id, accepted)),
+            Some(accepted),
         ),
     };
     let route = service
@@ -190,18 +191,17 @@ pub(super) fn collect(
     };
     let uuid = assignment_uuid.clone();
     ticket.active = route.active.clone();
-    let receiver = receipt.map(|(id, accepted)| {
+    let receiver = receipt.map(|accepted| {
         let expected = uuid.clone();
         let pane_id = grant.pane.clone();
         let session_id = grant.session;
         Box::new(move |to: Destination, item: &Notice| {
             if accepted
-                && item.id == id
                 && matches!(to, Destination::Mail { pane, session, assignment_uuid }
                 if pane == pane_id && session == session_id && assignment_uuid == expected)
             {
                 Ack::Accepted {
-                    notice_id: id.clone(),
+                    notice_id: item.id.clone(),
                 }
             } else {
                 Ack::Refused

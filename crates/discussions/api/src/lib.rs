@@ -221,9 +221,10 @@ pub enum Request {
     },
     /// This recipient's links for the authorized work, across snapshots.
     Inbox,
-    /// Attempt delivery only to the authenticated recipient.
+    /// A receipt applies only to this recipient's notice in this publication.
     Deliver {
         publication_id: String,
+        notice_id: String,
     },
     Open {
         link: ReviewLink,

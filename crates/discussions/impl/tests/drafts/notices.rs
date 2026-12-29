@@ -198,12 +198,26 @@ fn refusal_is_retryable_and_lost_acknowledgement_reuses_the_receiving_channels_k
     else {
         panic!()
     };
-    let deliver = on(
-        &target(),
-        Request::Deliver {
-            publication_id: batch.id.clone(),
-        },
+    let before = inbox(owner.run(&mut store, agent(FIRST), on(&target(), Request::Inbox)));
+    let delivery = |notice_id| {
+        on(
+            &target(),
+            Request::Deliver {
+                publication_id: batch.id.clone(),
+                notice_id,
+            },
+        )
+    };
+    let mismatched = delivery("other-notice".into());
+    assert_eq!(
+        owner.run(&mut store, agent(FIRST), mismatched.clone()),
+        Err(Failure::Missing)
     );
+    assert_eq!(
+        inbox(owner.run(&mut store, agent(FIRST), on(&target(), Request::Inbox))),
+        before
+    );
+    let deliver = delivery(before[0].notice.id.clone());
     let status = on(
         &target(),
         Request::Deliveries {
@@ -245,6 +259,10 @@ fn refusal_is_retryable_and_lost_acknowledgement_reuses_the_receiving_channels_k
     };
     assert_eq!(done.status, DeliveryStatus::Delivered);
     assert_eq!(done.notice, refused.notice);
+    assert_eq!(
+        owner.run(&mut store, agent(FIRST), mismatched),
+        Err(Failure::Missing)
+    );
     assert_eq!(attempt(&mut store), Ok(Reply::Delivery(done.clone())));
     assert_eq!(
         inbox(owner.run(&mut store, Subject::User, status)),
