@@ -93,6 +93,45 @@ export interface GitTreePage {
   next: string | null;
 }
 
+export interface GitCommitRange {
+  commit: string;
+  /** Full parent ID, or null for a root commit. */
+  parent: string | null;
+}
+
+export type GitCommitKind = "added" | "deleted" | "modified" | "typeChanged" | "renamed" | "copied";
+
+export interface GitCommitSide {
+  path: GitName;
+  mode: number;
+  oid: string;
+}
+
+export interface GitCommitChange {
+  /** Absolute index in this selection across all pages. */
+  index: number;
+  kind: GitCommitKind;
+  score: number | null;
+  before: GitCommitSide | null;
+  after: GitCommitSide | null;
+}
+
+export interface GitCommitPage {
+  scope: string;
+  version: string;
+  range: GitCommitRange;
+  /** Opaque handle shared by all pages of this change list. */
+  selection: string;
+  changes: GitCommitChange[];
+  next: string | null;
+}
+
+export interface GitFile {
+  scope: string;
+  version: string;
+  file: GitFileVersion;
+}
+
 export interface GitChange {
   path: GitName;
   /** Porcelain v2 X and Y codes. Untracked paths have a separate kind. */
@@ -164,6 +203,13 @@ export interface GitOperations {
   /** One directory at repository.graphVersion. Pass the same directory
    * with its single-use continuation. A new directory leaves graph intact. */
   tree(scope: string, version: string, directory: GitTreeDirectory, next?: string): Promise<GitResult<GitTreePage>>;
+  /** List changes at repository.graphVersion. Omit next to replace the current list. */
+  changes(scope: string, version: string, range: GitCommitRange, next?: string): Promise<GitResult<GitCommitPage>>;
+  /** Supply the list's selection and the change's original index. */
+  compareCommit(scope: string, version: string, selection: string, index: number): Promise<GitResult<GitComparison>>;
+  /** Read the literal checkout-relative path at a commit. File reads and
+   * commit comparisons supersede each other at the same graph version. */
+  file(scope: string, version: string, commit: string, path: GitName): Promise<GitResult<GitFile>>;
   /** Use snapshot.version and the original index in snapshot.changes,
    * including for a folder. A new comparison supersedes the pending one. */
   compareLocal(scope: string, version: string, index: number, view: GitLocalView): Promise<GitResult<GitComparison>>;

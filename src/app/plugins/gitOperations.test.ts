@@ -1,9 +1,13 @@
 import { invoke } from "@tauri-apps/api/core";
 import { describe, expect, expectTypeOf, it, vi } from "vitest";
 import type {
-  GitComparison, GitFailure, GitGraphPage, GitLocalView, GitTreePage, GitTreeDirectory, GitNotice, GitScope, GitSnapshot,
+  GitCommitPage, GitCommitRange, GitComparison, GitFailure, GitFile, GitGraphPage, GitLocalView, GitTreePage,
+  GitTreeDirectory, GitNotice, GitScope, GitSnapshot,
 } from "@keepdeck/plugin-api";
+import type { GitCommitPage as WireCommitPage } from "../../ipc/generated/gitOperations/GitCommitPage";
+import type { GitCommitRange as WireCommitRange } from "../../ipc/generated/gitOperations/GitCommitRange";
 import type { GitComparison as WireComparison } from "../../ipc/generated/gitOperations/GitComparison";
+import type { GitFile as WireFile } from "../../ipc/generated/gitOperations/GitFile";
 import type { GitLocalView as WireLocalView } from "../../ipc/generated/gitOperations/GitLocalView";
 import type { GitTreePage as WireTree } from "../../ipc/generated/gitOperations/GitTreePage";
 import type { GitTreeDirectory as WireDirectory } from "../../ipc/generated/gitOperations/GitTreeDirectory";
@@ -34,6 +38,19 @@ const comparison = (scope: string): GitComparison => ({
   after: { path: "b", mode: null, oid: null, content: { kind: "text", text: "" } },
 });
 
+const range: GitCommitRange = { commit: "a".repeat(40), parent: null };
+const side = { path: { bytes: [255] }, mode: 0o100644, oid: "c".repeat(40) };
+const file = (scope: string): GitFile => ({
+  scope, version: "refs", file: { ...side, content: { kind: "binary", size: 12 } },
+});
+const commitComparison = (scope: string): GitComparison => ({
+  scope, version: "refs", before: null, after: file(scope).file,
+});
+const changePage = (scope: string, selection: string, index = 0, next: string | null = null): GitCommitPage => ({
+  scope, version: "refs", range, selection, next,
+  changes: [{ index, kind: "added", score: null, before: null, after: side }],
+});
+
 function checkout(scope: string, graphVersion = "refs"): GitSnapshot {
   return {
     ...snapshot(scope),
@@ -62,6 +79,9 @@ function fixture() {
     snapshot: vi.fn<typeof gitOperations.snapshot>().mockResolvedValue(snapshot("first")),
     graph: vi.fn<typeof gitOperations.graph>(),
     tree: vi.fn<typeof gitOperations.tree>(),
+    changes: vi.fn<typeof gitOperations.changes>(),
+    compareCommit: vi.fn<typeof gitOperations.compareCommit>(),
+    file: vi.fn<typeof gitOperations.file>(),
     compareLocal: vi.fn<typeof gitOperations.compareLocal>(),
   };
   const open = createGitOperations(() => roots, ipc);
@@ -76,6 +96,9 @@ describe("Git activation and scope", () => {
     expectTypeOf<GitGraphPage>().toEqualTypeOf<WirePage>();
     expectTypeOf<GitTreePage>().toEqualTypeOf<WireTree>();
     expectTypeOf<GitTreeDirectory>().toEqualTypeOf<WireDirectory>();
+    expectTypeOf<GitCommitRange>().toEqualTypeOf<WireCommitRange>();
+    expectTypeOf<GitCommitPage>().toEqualTypeOf<WireCommitPage>();
+    expectTypeOf<GitFile>().toEqualTypeOf<WireFile>();
     expectTypeOf<GitComparison>().toEqualTypeOf<WireComparison>();
     expectTypeOf<GitLocalView>().toEqualTypeOf<WireLocalView>();
     expectTypeOf<GitScope>().toEqualTypeOf<WireScope>();
@@ -85,7 +108,10 @@ describe("Git activation and scope", () => {
     bridge.mockResolvedValueOnce("owner").mockResolvedValueOnce(result("a")).mockResolvedValueOnce(result("b"))
       .mockResolvedValueOnce(checkout("b")).mockResolvedValueOnce("changed")
       .mockResolvedValueOnce({ scope: "b", version: "refs", rows: [], next: null })
-      .mockResolvedValueOnce(comparison("b"));
+      .mockResolvedValueOnce(comparison("b"))
+      .mockResolvedValueOnce(changePage("b", "list"))
+      .mockResolvedValueOnce(commitComparison("b"))
+      .mockResolvedValueOnce(file("b"));
     const { service } = createGitOperations(() => roots)(() => true);
     const supplied = { ...workspace, cwd: "/forged", owner: "forged", assignedAt: 300 };
     expect(await service.discover(supplied, "review")).toEqual({ ok: true, value: result("a") });
@@ -94,6 +120,9 @@ describe("Git activation and scope", () => {
     expect(await service.waitForChange("b")).toEqual({ ok: true, value: "changed" });
     expect((await service.graph("b", "refs")).ok).toBe(true);
     expect(await service.compareLocal("b", "v", 1, { kind: "working" })).toEqual({ ok: true, value: comparison("b") });
+    expect((await service.changes("b", "refs", range)).ok).toBe(true);
+    expect((await service.compareCommit("b", "refs", "list", 0)).ok).toBe(true);
+    expect(await service.file("b", "refs", range.commit, side.path)).toEqual({ ok: true, value: file("b") });
     const target = { workspace: "ws", instance: "instance", assignedAt: 4 };
     expect(bridge.mock.calls).toEqual([
       ["git_operations_bind"],
@@ -104,6 +133,13 @@ describe("Git activation and scope", () => {
       ["git_operations_graph", { owner: "owner", scope: "b", request: { version: "refs", attempt: 1, next: null } }],
       ["git_operations_compare_local", {
         owner: "owner", scope: "b", request: { version: "v", attempt: 1, index: 1, view: { kind: "working" } },
+      }],
+      ["git_operations_changes", { owner: "owner", scope: "b", request: { version: "refs", attempt: 1, next: null }, range }],
+      ["git_operations_compare_commit", {
+        owner: "owner", scope: "b", request: { version: "refs", attempt: 1, selection: "list", index: 0 },
+      }],
+      ["git_operations_file", {
+        owner: "owner", scope: "b", request: { version: "refs", attempt: 2, commit: range.commit, path: side.path },
       }],
     ]);
   });
@@ -323,6 +359,95 @@ describe("Git local comparisons", () => {
   });
 });
 
+describe("Git commit changes and file versions", () => {
+  async function selectedCommit() {
+    const { ipc, service } = fixture();
+    await service.discover(workspace);
+    ipc.snapshot.mockResolvedValue(checkout("first"));
+    await service.snapshot("first");
+    const changes = (next?: string) => service.changes("first", "refs", range, next);
+    const compare = (index: number) => service.compareCommit("first", "refs", "list", index);
+    const open = () => service.file("first", "refs", range.commit, side.path);
+    ipc.changes.mockResolvedValueOnce(changePage("first", "list", 0, "more"));
+    expect((await changes()).ok).toBe(true);
+    return { ipc, service, changes, compare, open };
+  }
+
+  it("keeps earlier rows across pages but expires comparisons as soon as the list restarts", async () => {
+    const { ipc, changes, compare } = await selectedCommit();
+    expect(await compare(1)).toEqual(stale);
+    const first = deferred<GitComparison>();
+    const second = deferred<GitComparison>();
+    ipc.compareCommit.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    const reading = compare(0);
+    ipc.changes.mockResolvedValueOnce(changePage("first", "list", 1));
+    expect((await changes("more")).ok).toBe(true);
+    first.resolve(commitComparison("first"));
+    expect((await reading).ok).toBe(true);
+    const later = compare(1);
+    const replacement = deferred<GitCommitPage>();
+    ipc.changes.mockReturnValueOnce(replacement.promise);
+    const restarting = changes();
+    expect(await compare(0)).toEqual(stale);
+    second.reject("changed");
+    expect(await later).toEqual(stale);
+    replacement.resolve(changePage("first", "replacement"));
+    expect((await restarting).ok).toBe(true);
+    expect(await compare(0)).toEqual(stale);
+    expect(ipc.compareCommit.mock.calls.map(([, , request]) => request.index)).toEqual([0, 1]);
+    expect(ipc.changes.mock.calls.map(([, , request]) => request.attempt)).toEqual([1, 1, 2]);
+  });
+
+  it("shares the open file between comparisons and tree reads independently of local changes", async () => {
+    const { ipc, service, compare, open } = await selectedCommit();
+    ipc.compareCommit.mockResolvedValue(commitComparison("first"));
+    ipc.file.mockResolvedValue(file("first"));
+    ipc.compareLocal.mockResolvedValue(comparison("first"));
+    const local = service.compareLocal("first", "v", 1, { kind: "working" });
+    const previous = compare(0);
+    const reading = open();
+    const current = compare(0);
+    expect(await previous).toEqual(stale);
+    expect(await reading).toEqual(stale);
+    expect((await current).ok).toBe(true);
+    expect((await local).ok).toBe(true);
+  });
+
+  it("expires a continuation without losing comparisons for already delivered rows", async () => {
+    const { ipc, changes, compare } = await selectedCommit();
+    const file = deferred<GitComparison>();
+    ipc.compareCommit.mockReturnValueOnce(file.promise).mockResolvedValueOnce(commitComparison("first"));
+    const reading = compare(0);
+    ipc.changes.mockRejectedValueOnce("stale");
+    expect(await changes("more")).toEqual(stale);
+    file.resolve(commitComparison("first"));
+    expect((await reading).ok).toBe(true);
+    expect((await compare(0)).ok).toBe(true);
+    expect(await changes("more")).toEqual(stale);
+    expect(ipc.changes).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps a file across a list restart and discards both reads when graph versions cycle", async () => {
+    const { ipc, service, changes, compare, open } = await selectedCommit();
+    const late = deferred<GitFile>();
+    ipc.file.mockResolvedValueOnce(file("first")).mockReturnValueOnce(late.promise);
+    const reading = open();
+    const page = deferred<GitCommitPage>();
+    ipc.changes.mockReturnValueOnce(page.promise);
+    const pending = changes();
+    expect((await reading).ok).toBe(true);
+    const another = open();
+    ipc.snapshot.mockResolvedValueOnce(checkout("first", "other"));
+    await service.snapshot("first");
+    await service.snapshot("first");
+    page.resolve(changePage("first", "list"));
+    late.resolve(file("first"));
+    expect(await pending).toEqual(stale);
+    expect(await another).toEqual(stale);
+    expect(await compare(0)).toEqual(stale);
+  });
+});
+
 describe("Git graph delivery", () => {
   const root = {
     oid: "a".repeat(40), parents: [], author: "Alice", timestamp: 123, subject: "Initial",
@@ -338,8 +463,15 @@ describe("Git graph delivery", () => {
     ipc.discover.mockResolvedValueOnce({ ...result("first"), extent: "folder" });
     await service.discover(workspace);
     await service.snapshot("first");
-    expect(await service.graph("first", "refs")).toEqual({ ok: false, error: "notCheckout" });
+    const refused = { ok: false, error: "notCheckout" };
+    expect(await service.graph("first", "refs")).toEqual(refused);
+    expect(await service.changes("first", "refs", range)).toEqual(refused);
+    expect(await service.compareCommit("first", "refs", "list", 0)).toEqual(refused);
+    expect(await service.file("first", "refs", range.commit, side.path)).toEqual(refused);
     expect(ipc.graph).not.toHaveBeenCalled();
+    expect(ipc.changes).not.toHaveBeenCalled();
+    expect(ipc.compareCommit).not.toHaveBeenCalled();
+    expect(ipc.file).not.toHaveBeenCalled();
   });
 
   it("keeps history when a byte-named directory replaces a pending tree, but retires both on new tips", async () => {

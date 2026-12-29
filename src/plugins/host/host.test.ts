@@ -461,6 +461,9 @@ describe("PluginHost", () => {
       snapshot: vi.fn(),
       graph: vi.fn(),
       tree: vi.fn(),
+      changes: vi.fn(),
+      compareCommit: vi.fn(),
+      file: vi.fn(),
       compareLocal: vi.fn(),
       wait: vi.fn(),
     };

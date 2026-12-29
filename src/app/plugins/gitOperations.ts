@@ -1,5 +1,6 @@
 import type {
-  GitComparison, GitGraphPage, GitTreePage, GitNotice, GitOperations, GitResult, GitScope, GitSnapshot, WorkspaceRef,
+  GitCommitPage, GitComparison, GitFile, GitGraphPage, GitTreePage, GitNotice, GitOperations, GitResult,
+  GitScope, GitSnapshot, WorkspaceRef,
 } from "@keepdeck/plugin-api";
 import type { GitFailure } from "../../ipc/generated/gitOperations/GitFailure";
 import type { GitGraphRequest } from "../../ipc/generated/gitOperations/GitGraphRequest";
@@ -8,8 +9,14 @@ import { gitOperations } from "../../ipc/gitOperations";
 import type { DeckStore } from "../deckStore";
 
 type Roots = DeckStore["workspaceRoots"];
-type Attempt = { attempt: number; next?: string };
-type Source = { stream: "history" | "tree"; next: string | undefined } | { stream: "local"; index: number };
+type Page = GitGraphPage | GitTreePage | GitCommitPage;
+type PageStream = "history" | "tree" | "changes";
+type Attempt = { attempt: number; next?: string; rows?: { selection: string; count: number } };
+type Source =
+  | { stream: PageStream; next: string | undefined }
+  | { stream: "local"; index: number }
+  | { stream: "compareCommit"; selection: string; index: number }
+  | { stream: "file" };
 type Selection = {
   target: GitTarget;
   scope?: string;
@@ -20,8 +27,14 @@ type Selection = {
   snapshot?: { version: string; count: number };
   history?: Attempt;
   tree?: Attempt;
+  changes?: Attempt;
+  file?: Attempt;
   local?: Attempt;
 };
+
+function validIndex(index: number, count: number) {
+  return Number.isInteger(index) && index >= 0 && index < count;
+}
 
 function failure(error: unknown): { ok: false; error: GitFailure } {
   switch (error) {
@@ -74,7 +87,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations) {
     let selected: Selection | undefined;
     // Rust can receive concurrent invocations out of order.
     let sequence = 0;
-    const attempts = { history: 0, tree: 0, local: 0 };
+    const attempts = { history: 0, tree: 0, changes: 0, file: 0, local: 0 };
     let revoked = false;
 
     function current(selection: Selection) {
@@ -125,6 +138,8 @@ export function createGitOperations(roots: Roots, ipc = gitOperations) {
             if (version !== selection.graphVersion) {
               selection.history = undefined;
               selection.tree = undefined;
+              selection.changes = undefined;
+              selection.file = undefined;
             }
             selection.graphVersion = version;
           } else if (value.extent === "folder") selection.graphVersion = null;
@@ -160,7 +175,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations) {
       }
     }
 
-    async function versioned<T extends GitGraphPage | GitTreePage | GitComparison>(
+    async function versioned<T extends Page | GitComparison | GitFile>(
       source: Source,
       scope: string,
       version: string,
@@ -170,42 +185,53 @@ export function createGitOperations(roots: Roots, ipc = gitOperations) {
       if (!owner || !selection || !current(selection) || typeof scope !== "string" || selection.scope !== scope) {
         return failure("revoked");
       }
-      const { stream } = source;
-      if (stream === "local") {
+      if (source.stream === "local") {
         const { snapshot } = selection;
-        if (!snapshot || snapshot.version !== version || !Number.isInteger(source.index)
-          || source.index < 0 || source.index >= snapshot.count) return failure("stale");
+        if (!snapshot || snapshot.version !== version || !validIndex(source.index, snapshot.count)) return failure("stale");
       } else {
         if (selection.graphVersion === null) return failure("notCheckout");
         if (typeof version !== "string" || selection.graphVersion !== version) return failure("stale");
       }
+      // Only a commit comparison depends on the active change list. A
+      // continuation keeps its attempt, even while the next page is in flight.
+      const list = source.stream === "compareCommit" ? selection.changes : undefined;
+      if (source.stream === "compareCommit" && (!list?.rows || list.rows.selection !== source.selection
+        || !validIndex(source.index, list.rows.count))) return failure("stale");
+      const stream = source.stream === "compareCommit" ? "file" : source.stream;
       // A new request can overtake a reply in either direction across IPC,
       // even at the same version. Consume a continuation before sending.
-      const next = stream === "local" ? undefined : source.next;
+      const next = "next" in source ? source.next : undefined;
       const pending: Attempt | undefined = next === undefined ? { attempt: ++attempts[stream] } : selection[stream];
       if (!pending || pending.next !== next) return failure("stale");
       pending.next = undefined;
       selection[stream] = pending;
+      const latest = () => selection[stream] === pending && (!list || selection.changes === list);
       try {
         const value = await execute(owner, pending.attempt);
         if (!current(selection)) return failure("revoked");
-        if (selection[stream] !== pending || value.scope !== scope || value.version !== version) return failure("stale");
+        if (!latest() || value.scope !== scope || value.version !== version) return failure("stale");
+        if ("selection" in value) {
+          if (pending.rows && pending.rows.selection !== value.selection) return failure("stale");
+          pending.rows = { selection: value.selection, count: (pending.rows?.count ?? 0) + value.changes.length };
+        }
         if ("next" in value) pending.next = value.next ?? undefined;
         return { ok: true, value };
       } catch (error) {
         // An unavailable page or comparison permits retrying on the same scope.
         // A failed snapshot has already retired that scope.
         if (!current(selection)) return failure(selection.failure === "changed" ? "changed" : "revoked");
-        if (selection[stream] !== pending) return failure("stale");
-        selection[stream] = undefined;
+        if (!latest()) return failure("stale");
+        // A failed continuation consumes its token. Earlier change rows
+        // remain available until the list is replaced or the graph changes.
+        if (!pending.rows) selection[stream] = undefined;
         const result = failure(error);
         if (result.error === "revoked" || result.error === "changed") invalidate(selection, result.error);
         return result;
       }
     }
 
-    function page<T extends GitGraphPage | GitTreePage>(
-      stream: "history" | "tree",
+    function page<T extends Page>(
+      stream: PageStream,
       scope: string,
       version: string,
       next: string | undefined,
@@ -231,6 +257,12 @@ export function createGitOperations(roots: Roots, ipc = gitOperations) {
       graph: (scope, version, next) => page("history", scope, version, next, ipc.graph),
       tree: (scope, version, directory, next) => page("tree", scope, version, next,
         (key, selectedScope, request) => ipc.tree(key, selectedScope, request, directory)),
+      changes: (scope, version, range, next) => page("changes", scope, version, next,
+        (key, selectedScope, request) => ipc.changes(key, selectedScope, request, range)),
+      compareCommit: (scope, version, selection, index) => versioned({ stream: "compareCommit", selection, index },
+        scope, version, (key, attempt) => ipc.compareCommit(key, scope, { version, attempt, selection, index })),
+      file: (scope, version, commit, path) => versioned({ stream: "file" }, scope, version,
+        (key, attempt) => ipc.file(key, scope, { version, attempt, commit, path })),
       compareLocal: (scope, version, index, view) => versioned({ stream: "local", index }, scope, version,
         (key, attempt) => ipc.compareLocal(key, scope, { version, index, view, attempt })),
       waitForChange: (scope) => read(scope, "waiting", ipc.wait),

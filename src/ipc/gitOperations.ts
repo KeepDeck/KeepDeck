@@ -1,5 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { GitCommitPage } from "./generated/gitOperations/GitCommitPage";
+import type { GitCommitRange } from "./generated/gitOperations/GitCommitRange";
+import type { GitCommitRequest } from "./generated/gitOperations/GitCommitRequest";
 import type { GitComparison } from "./generated/gitOperations/GitComparison";
+import type { GitFile } from "./generated/gitOperations/GitFile";
+import type { GitFileRequest } from "./generated/gitOperations/GitFileRequest";
 import type { GitGraphPage } from "./generated/gitOperations/GitGraphPage";
 import type { GitGraphRequest } from "./generated/gitOperations/GitGraphRequest";
 import type { GitLocalRequest } from "./generated/gitOperations/GitLocalRequest";
@@ -24,6 +29,12 @@ export const gitOperations = {
     invoke<GitGraphPage>("git_operations_graph", { owner, scope, request }),
   tree: (owner: string, scope: string, request: GitGraphRequest, directory: GitTreeDirectory) =>
     invoke<GitTreePage>("git_operations_tree", { owner, scope, request, directory }),
+  changes: (owner: string, scope: string, request: GitGraphRequest, range: GitCommitRange) =>
+    invoke<GitCommitPage>("git_operations_changes", { owner, scope, request, range }),
+  compareCommit: (owner: string, scope: string, request: GitCommitRequest) =>
+    invoke<GitComparison>("git_operations_compare_commit", { owner, scope, request }),
+  file: (owner: string, scope: string, request: GitFileRequest) =>
+    invoke<GitFile>("git_operations_file", { owner, scope, request }),
   compareLocal: (owner: string, scope: string, request: GitLocalRequest) =>
     invoke<GitComparison>("git_operations_compare_local", { owner, scope, request }),
 };
