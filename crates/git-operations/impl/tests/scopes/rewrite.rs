@@ -330,6 +330,69 @@ async fn abort_discards_only_an_unchanged_stop_and_reattaches_the_original_branc
 }
 
 #[tokio::test]
+async fn dropping_a_prerequisite_of_a_deletion_leaves_an_abort_only_pause() {
+    let home = tempfile::tempdir().unwrap();
+    let root = &home.path().join("repo");
+    let (_, mut steps) = fixture(root);
+    let base = steps[1].oid.clone();
+    let mut prerequisite = steps.pop().unwrap();
+    prerequisite.action = Action::Drop;
+    git(root, &["rm", "-q", "one"]);
+    git(root, &["commit", "-qm", "remove"]);
+    let tip = read(root, &["rev-parse", "HEAD"]);
+    let remove = GitRewriteStep {
+        oid: tip.clone(),
+        action: Action::Pick,
+        message: None,
+    };
+    let session = Session::open(root).await;
+    let token = session
+        .preview(
+            &base,
+            1,
+            Request::Plan {
+                steps: Some(vec![prerequisite, remove]),
+            },
+        )
+        .await
+        .unwrap();
+    let start = id();
+    assert_eq!(session.start(&start, &token).await, Ok(Outcome::Paused));
+    assert_eq!(read(root, &["rev-parse", "main"]), tip);
+    assert_eq!(read(root, &["rev-parse", "HEAD"]), base);
+    assert_eq!(read(root, &["--no-optional-locks", "status", "--short"]), "");
+    drop(session);
+    let session = Session::open(root).await;
+    assert!(matches!(
+        session.status().await,
+        GitOperation::Rewrite {
+            status: Status::Paused {
+                blocked: true,
+                conflict: false,
+                can_abort: true,
+                can_continue: false,
+                ..
+            }
+        }
+    ));
+    let resume = |abort| Request::Resume {
+        id: start.clone(),
+        abort,
+        message: None,
+    };
+    assert_eq!(
+        session.preview(&base, 1, resume(false)).await,
+        Err(GitFailure::Stale)
+    );
+    let token = session.preview(&base, 2, resume(true)).await.unwrap();
+    assert_eq!(session.start(&id(), &token).await, Ok(Outcome::Completed));
+    assert_eq!(read(root, &["rev-parse", "HEAD"]), tip);
+    assert_eq!(read(root, &["symbolic-ref", "HEAD"]), "refs/heads/main");
+    assert!(!root.join("one").exists());
+    assert_eq!(session.status().await, GitOperation::None);
+}
+
+#[tokio::test]
 async fn ignored_collision_invalidates_abort_before_a_new_receipt() {
     let home = tempfile::tempdir().unwrap();
     let root = &home.path().join("repo");

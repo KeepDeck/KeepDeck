@@ -42,10 +42,10 @@ fn reordered_groups_keep_their_parent_tree_author_and_literal_message() {
         .prepare(&version, &base, &[a.clone(), b.clone(), c.clone()])
         .unwrap();
     let start = replay.detach(&version, &base).unwrap();
-    let next = replay.apply(&start, &b).unwrap();
+    let next = replay.apply(&start, &b).unwrap().unwrap();
     let first = replay.commit(&next, &b, "B\n").unwrap();
-    let second = replay.apply(&first, &a).unwrap();
-    let last = replay.apply(&second, &c).unwrap();
+    let second = replay.apply(&first, &a).unwrap().unwrap();
+    let last = replay.apply(&second, &c).unwrap().unwrap();
     let msg = "A and C\n\nexec touch injected\n";
     let ready = replay.commit(&last, &a, msg).unwrap();
     assert_eq!(git(root, &["rev-parse", "main"], b""), c);
@@ -76,7 +76,7 @@ fn abort_restores_only_the_recorded_conflict_and_rejects_an_external_todo() {
     };
     let version = snapshot::read_for_index(&checkout).unwrap().version;
     let start = replay.detach(&version, &base).unwrap();
-    let stop = replay.apply(&start, &c).unwrap();
+    let stop = replay.apply(&start, &c).unwrap().unwrap();
     assert!(stop.conflict);
     let foreign = root.join(".git/rebase-merge");
     fs::create_dir(&foreign).unwrap();
@@ -103,7 +103,7 @@ fn a_refreshed_conflict_cannot_restore_an_unrelated_deleted_file() {
     };
     let version = snapshot::read_for_index(&checkout).unwrap().version;
     let start = replay.detach(&version, &base).unwrap();
-    let stop = replay.apply(&start, &c).unwrap();
+    let stop = replay.apply(&start, &c).unwrap().unwrap();
     assert!(stop.conflict);
     fs::remove_file(root.join("keep")).unwrap();
     let refreshed = replay.observe(&base).unwrap();
@@ -125,7 +125,7 @@ fn moved_branch_and_worktree_edits_are_never_reset() {
     };
     let version = snapshot::read_for_index(&checkout).unwrap().version;
     let start = replay.detach(&version, &base).unwrap();
-    let stop = replay.apply(&start, &a).unwrap();
+    let stop = replay.apply(&start, &a).unwrap().unwrap();
     fs::write(root.join("one"), "mine").unwrap();
     assert!(replay.restore(&stop, stop.proof).is_err());
     git(root, &["update-ref", "refs/heads/main", &a], b"");

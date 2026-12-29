@@ -202,7 +202,9 @@ impl Replay<'_> {
         Ok(())
     }
 
-    pub fn apply(&self, before: &Point, id: &str) -> Result<Point, Error> {
+    /// None means Git refused the patch without changing the verified
+    /// checkpoint. Only this case permits an abort-only pause.
+    pub fn apply(&self, before: &Point, id: &str) -> Result<Option<Point>, Error> {
         self.validate(id)?;
         if !before.staged_only() {
             return Err(Dirty);
@@ -234,9 +236,9 @@ impl Replay<'_> {
         control::protect_untracked(root, None, &[id.to_owned()])?;
         self.verify(before)?;
         if delta.bytes.is_empty() {
-            return Ok(before.clone());
+            return Ok(Some(before.clone()));
         }
-        let conflict = match run(
+        let failed = match run(
             control::command(
                 root,
                 &["apply", "--3way", "--index", "--whitespace=nowarn", "-"],
@@ -250,10 +252,13 @@ impl Replay<'_> {
             Err(_) => return Err(Unavailable),
         };
         let after = self.observe(&before.tip)?;
-        if after.conflict != conflict || (!conflict && !after.staged_only()) {
+        if failed && &after == before {
+            return Ok(None);
+        }
+        if after.conflict != failed || (!failed && !after.staged_only()) {
             return Err(Changed);
         }
-        Ok(after)
+        Ok(Some(after))
     }
 
     pub fn commit(&self, before: &Point, first: &str, message: &str) -> Result<Point, Error> {

@@ -102,6 +102,7 @@ pub(crate) enum Phase {
     #[default]
     Ready,
     Applying,
+    Blocked,
     Conflict,
     Edit,
     Committing,
@@ -110,6 +111,7 @@ pub(crate) enum Phase {
 
 pub(crate) enum Event {
     Start,
+    Blocked,
     Applied { conflict: bool },
     Resume { abort: bool },
     Committed,
@@ -125,7 +127,11 @@ pub(crate) enum Effect {
 
 impl Cursor {
     pub(crate) fn paused(&self) -> bool {
-        matches!(self.phase, Phase::Edit | Phase::Conflict)
+        matches!(self.phase, Phase::Edit | Phase::Conflict | Phase::Blocked)
+    }
+
+    pub(crate) fn can_continue(&self, resolved: bool) -> bool {
+        resolved && matches!(self.phase, Phase::Edit | Phase::Conflict)
     }
 
     pub(crate) fn resume(
@@ -136,7 +142,10 @@ impl Cursor {
         unchanged: bool,
         resolved: bool,
     ) -> Result<(), GitFailure> {
-        if !self.paused() || (abort && (!unchanged || message.is_some())) || (!abort && !resolved) {
+        if !self.paused()
+            || (abort && (!unchanged || message.is_some()))
+            || (!abort && !self.can_continue(resolved))
+        {
             return Err(GitFailure::Stale);
         }
         let group = plan.groups.get_mut(self.group).ok_or(GitFailure::Stale)?;
@@ -160,7 +169,11 @@ pub(crate) fn update(plan: &GitRewritePlan, state: Cursor, event: Event) -> Next
             next.phase = Phase::Applying;
             Effect::Apply
         }
-        (Phase::Edit | Phase::Conflict, Event::Resume { abort: true }) => {
+        (Phase::Applying, Event::Blocked) => {
+            next.phase = Phase::Blocked;
+            Effect::Pause
+        }
+        (Phase::Edit | Phase::Conflict | Phase::Blocked, Event::Resume { abort: true }) => {
             next.phase = Phase::Finished;
             Effect::Restore
         }

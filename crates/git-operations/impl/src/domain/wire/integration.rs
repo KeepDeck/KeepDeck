@@ -232,6 +232,7 @@ pub enum GitRewriteStatus {
         oid: String,
         message: String,
         conflict: bool,
+        blocked: bool,
         can_abort: bool,
         can_continue: bool,
     },

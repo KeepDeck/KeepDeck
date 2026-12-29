@@ -88,10 +88,11 @@ impl Checkpoint {
             oid: group.members.get(cursor.member)?.clone(),
             message: group.message.clone(),
             conflict: cursor.phase == Phase::Conflict,
+            blocked: cursor.phase == Phase::Blocked,
             can_abort: replay(checkout, &self.plan)
                 .check_restore(point, self.proof)
                 .is_ok(),
-            can_continue: point.staged_only(),
+            can_continue: cursor.can_continue(point.staged_only()),
         })
     }
 }
@@ -279,17 +280,15 @@ impl Checkpoint {
             let digest = self.save(journal, git.checkout)?;
             event = match next.effects.first().ok_or(Failure::Stale)? {
                 Effect::Apply => {
-                    point = git
-                        .apply(
-                            &point,
-                            group
-                                .members
-                                .get(self.cursor.member)
-                                .ok_or(Failure::Stale)?,
-                        )
-                        .map_err(failure)?;
-                    Event::Applied {
-                        conflict: point.conflict,
+                    let member = group.members.get(self.cursor.member).ok_or(Failure::Stale)?;
+                    match git.apply(&point, member).map_err(failure)? {
+                        Some(after) => {
+                            point = after;
+                            Event::Applied {
+                                conflict: point.conflict,
+                            }
+                        }
+                        None => Event::Blocked,
                     }
                 }
                 Effect::Commit => {
