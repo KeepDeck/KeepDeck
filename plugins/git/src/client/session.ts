@@ -8,6 +8,7 @@ import type { Group } from "./navigationModel";
 
 export interface SessionState {
   settingsRevision?: number;
+  worktreeRevision?: number;
   sidebarCollapsed?: boolean;
   folded?: ReadonlySet<Group>;
   facts: ViewFacts;
@@ -239,7 +240,11 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     selection.waiting = false;
     if (!result.ok) return fail(selection, result.error);
     if (result.value === "lost") publish({ watchLost: true });
-    else void read(selection, scope);
+    else {
+      // Registration and lock changes need not move any graph or index tip.
+      publish({ worktreeRevision: (state.worktreeRevision ?? 0) + 1 });
+      void read(selection, scope);
+    }
   }
 
   function setCommitOptions(next: CommitOptions) {

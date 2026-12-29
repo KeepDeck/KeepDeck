@@ -291,6 +291,7 @@ async function client(refs: GitReference[] = [], configured: GitRemote[] = [], r
   const inspectContact = vi.fn<GitOperations["inspectContact"]>();
   const cancelContact = vi.fn<GitOperations["cancelContact"]>().mockResolvedValue(undefined);
   const reflog = vi.fn<GitOperations["reflog"]>();
+  let changed!: () => void;
   const git: GitOperations = {
     tag: vi.fn(), planTag: vi.fn(), submodules: vi.fn(), planSubmodule: vi.fn(), stashes: vi.fn(), planStash: vi.fn(), resetPoints: vi.fn(), planReset: vi.fn(), reflog, worktrees, openWorktree, pickWorktreeParent, planWorktree,
     remotes, planRemote, planContact, inspectContact, cancelContact, acknowledgePush: vi.fn(),
@@ -298,7 +299,8 @@ async function client(refs: GitReference[] = [], configured: GitRemote[] = [], r
     graph: async () => ({ ok: true, value: { scope: state.scope, version: "v", rows: parents ? [{
       oid: "d".repeat(40), parents, subject: "Selected change", subjectTruncated: false, author: "Test", authorTruncated: false, timestamp: 1,
     }] : [], next: null } }),
-    waitForChange: () => new Promise(() => {}), close: vi.fn(), planIntegration: vi.fn(), commit: vi.fn(),
+    waitForChange: () => new Promise(resolve => { changed = () => resolve({ ok: true, value: "changed" }); }),
+    close: vi.fn(), planIntegration: vi.fn(), commit: vi.fn(),
     commitRequirements: vi.fn(), applyConflict: vi.fn(), conflict: vi.fn(), saveResolution: vi.fn(),
     changeIndex: vi.fn(), search: vi.fn(), tree: vi.fn(), changes: vi.fn(), file: vi.fn(), fileTrace: vi.fn(), planCommit: vi.fn(), publishCommit: vi.fn(), cancelCommit: vi.fn(),
     range: vi.fn(), exportPatch: vi.fn(), compareCommit: vi.fn(), review: vi.fn(), compareLocal: vi.fn(),
@@ -331,7 +333,8 @@ async function client(refs: GitReference[] = [], configured: GitRemote[] = [], r
     await act(async () => button.click());
   }
   return { add, confirm, menu, review, open, panel, view, reflog, planBranch, startPlan, discover, remotes, planRemote,
-    worktrees, openWorktree, pickWorktreeParent, planWorktree, git, writeText, planContact, inspectContact, cancelContact };
+    worktrees, openWorktree, pickWorktreeParent, planWorktree, git, writeText, planContact, inspectContact, cancelContact,
+    changed: () => changed() };
 }
 
 it("creates from HEAD with no listed branches, discards edited plans and consumes a real click once", async () => {
@@ -1279,6 +1282,18 @@ it("reviews a local branch without creating it and shows the occupied branch ref
   });
   expect(host.textContent).toContain("checked out in another working directory");
   expect(confirm()).toBeNull();
+});
+
+it("refreshes worktree locks after an external change even when the snapshot version stays put", async () => {
+  const { worktrees, changed, menu } = await client([], [], [linked]);
+  expect(menu("team")("Move worktree").getAttribute("aria-disabled")).not.toBe("true");
+  worktrees.mockResolvedValueOnce({ ok: true, value: [{ ...linked, id: "locked", locked: true }] });
+  await act(async () => changed());
+  expect(worktrees).toHaveBeenCalledTimes(2);
+  expect(document.querySelector('[role="menuitem"]')).toBeNull();
+  const locked = menu("team");
+  expect(locked("Move worktree").getAttribute("aria-disabled")).toBe("true");
+  expect(locked("Unlock worktree")).toBeTruthy();
 });
 
 it("protects main and locked worktrees and checks both lock transitions without exposing removal", async () => {

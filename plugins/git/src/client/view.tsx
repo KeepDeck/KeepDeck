@@ -192,7 +192,8 @@ function Panel({ session, graph, git, preview, clipboard }: {
     return () => observer.disconnect();
   }, []);
   useLayoutEffect(() => { setDrawer(false); }, [wide, interactive, facts.place]);
-  useLayoutEffect(() => { setMenu(undefined); }, [facts, version, snapshot?.scope, visible, state.settingsRevision]);
+  const worktreeRevision = (state.settingsRevision ?? 0) + (state.worktreeRevision ?? 0);
+  useLayoutEffect(() => { setMenu(undefined); }, [facts, version, snapshot?.scope, visible, worktreeRevision]);
   const openMenu: OpenMenu = useCallback((point, item) => {
     if (panel.current && interactive) setMenu({ point, item, owner: panel.current });
   }, [interactive]);
@@ -442,7 +443,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
             kind: "create", commit: head.oid, branch: head.kind === "branch" && typeof head.branch === "string" ? head.branch : null,
           } }) : undefined}
           worktrees={canBrowse && snapshot ? {
-            read: session.worktrees, scope: snapshot.scope, revision: state.settingsRevision ?? 0,
+            read: session.worktrees, scope: snapshot.scope, revision: worktreeRevision,
             cwd: directory?.cwd, open: tree => openForm({ type: "worktree", action: { kind: "open", tree } }),
           } : undefined}
           remotes={canBrowse && snapshot ? {
@@ -478,7 +479,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
             ? <FetchForm session={session} git={git} snapshot={snapshot} busy={actions.busy} leaving={leaving} close={closeForm} />
             : target.type === "worktree"
             ? <WorktreeForm git={git} snapshot={snapshot} target={target.action} busy={actions.busy}
-                leaving={leaving} revision={state.settingsRevision ?? 0} close={closeForm} start={startPlan} />
+                leaving={leaving} revision={worktreeRevision} close={closeForm} start={startPlan} />
             : target.type === "push"
             ? <PushForm git={git} snapshot={snapshot} session={session} target={target.action}
                 busy={actions.busy} leaving={leaving} close={closeForm} />
