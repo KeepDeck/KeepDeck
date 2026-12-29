@@ -1,0 +1,263 @@
+//! Exact local tracking settings. The caller owns the repository and checkout
+//! permits. No inference from a short ref name and no network access.
+use super::{
+    branch, config,
+    connection::{Contact, Direction},
+    contents, control, exists, fingerprint, publish, root, tracking, Checkout, Error, Operation,
+    Outcome, Reference, Settings,
+};
+use crate::{operation::git, refs, snapshot::Snapshot};
+use keepdeck_fs::beneath::{open_dir, Kind};
+use Error::*;
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Current {
+    pub branch: String,
+    pub head: String,
+    pub target: Target,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Target {
+    pub remote: String,
+    /// Full refs/heads/* on the server.
+    pub merge: String,
+    /// Full local refs/remotes/*, even when gone.
+    pub reference: String,
+    pub oid: Option<String>,
+    /// Same evidence as a Fetch contact, without consulting credentials.
+    pub destination: String,
+}
+
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub enum Action {
+    Set {
+        branch: String,
+        remote: String,
+        merge: String,
+    },
+    Unset {
+        branch: String,
+    },
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Plan {
+    pub before: Option<Target>,
+    pub after: Option<Target>,
+    pub local_oid: String,
+    evidence: u64,
+}
+
+impl Plan {
+    pub fn evidence(&self) -> String {
+        format!("{:016x}", self.evidence)
+    }
+}
+
+struct State<'a> {
+    checkout: &'a Checkout,
+    settings: Settings,
+    refs: Vec<Reference>,
+    bytes: Vec<u8>,
+}
+
+impl<'a> State<'a> {
+    fn new(checkout: &'a Checkout, refs: Vec<Reference>) -> Result<Self, Error> {
+        root(checkout)?;
+        let bytes = contents(checkout)?;
+        let settings = Settings::read(checkout)?;
+        Ok(Self {
+            checkout,
+            settings,
+            refs,
+            bytes,
+        })
+    }
+
+    fn verify(&self) -> Result<(), Error> {
+        if contents(self.checkout)? != self.bytes {
+            return Err(Changed);
+        }
+        root(self.checkout)
+    }
+
+    fn target(&self, remote: &str, merge: &str) -> Result<Target, Error> {
+        let short = merge.strip_prefix("refs/heads/").ok_or(InvalidName)?;
+        let dir = self.checkout.selected();
+        branch::check_name(dir, short).map_err(|_| InvalidName)?;
+        let settings = &self.settings;
+        let info = settings.remotes.get(remote).ok_or(Unsupported)?;
+        settings.check_namespace(remote)?;
+        if !settings.fetched.contains(remote) {
+            return Err(Unsupported);
+        }
+        config::effective(dir, info)?;
+        let destination =
+            Contact::destination(Direction::Fetch, info.url.as_deref().ok_or(Unsupported)?);
+        let reference = format!("refs/remotes/{remote}/{short}");
+        let mut oid = None;
+        for entry in tracking(self.checkout, &self.refs, remote)? {
+            if entry.name == reference.as_bytes() {
+                if entry.symbolic.is_some() || entry.commit.as_ref() != Some(&entry.oid) {
+                    return Err(Unsupported);
+                }
+                oid = Some(entry.oid);
+            } else if branch::conflicts(&entry.name, reference.as_bytes()) {
+                return Err(Unsupported);
+            }
+        }
+        // A dangling symref is omitted by for-each-ref, but is not gone.
+        if oid.is_none() {
+            let common = open_dir(&self.checkout.layout().common).map_err(|_| Changed)?;
+            if exists(&common, &reference, Kind::File)? {
+                return Err(Unsupported);
+            }
+        }
+        Ok(Target {
+            remote: remote.into(),
+            merge: merge.into(),
+            reference,
+            oid,
+            destination,
+        })
+    }
+
+    fn local(&self, name: &str) -> Result<(String, Option<Target>), Error> {
+        branch::check_name(self.checkout.selected(), name).map_err(|_| InvalidName)?;
+        let full = format!("refs/heads/{name}");
+        let entry = self
+            .refs
+            .iter()
+            .find(|row| row.name == full.as_bytes())
+            .ok_or(Changed)?;
+        if entry.symbolic.is_some() || entry.commit.as_ref() != Some(&entry.oid) {
+            return Err(Unsupported);
+        }
+        let row = self.settings.tracking.get(name);
+        let target = match (
+            row.and_then(|r| r.remote.as_deref()),
+            row.and_then(|r| r.merge.as_deref()),
+        ) {
+            (None, None) => None,
+            (Some(remote), Some(merge)) => Some(self.target(remote, merge)?),
+            _ => return Err(Unsupported),
+        };
+        if entry.upstream.as_deref() != target.as_ref().map(|t| t.reference.as_bytes()) {
+            return Err(Changed);
+        }
+        Ok((entry.oid.clone(), target))
+    }
+}
+
+fn current(checkout: &Checkout, version: &str) -> Result<Snapshot, Error> {
+    root(checkout)?;
+    let snap = control::current(checkout, version)?;
+    if snap.operation != Some(Operation::None) {
+        return Err(Busy);
+    }
+    Ok(snap)
+}
+
+/// None means an attached, existing branch without an upstream. A missing
+/// tracking tip still has a configured target and can be fetched.
+pub fn read(checkout: &Checkout, version: &str) -> Result<Option<Current>, Error> {
+    let snap = current(checkout, version)?;
+    let branch = String::from_utf8(snap.status.branch.ok_or(Unsupported)?.into_vec())
+        .map_err(|_| Unsupported)?;
+    let state = State::new(checkout, snap.refs.ok_or(Unsupported)?)?;
+    let (head, target) = state.local(&branch)?;
+    if Some(&head) != snap.status.oid.as_ref()
+        || git(
+            checkout.selected(),
+            &["symbolic-ref", "--no-recurse", "HEAD"],
+        )? != format!("refs/heads/{branch}\n").as_bytes()
+    {
+        return Err(Changed);
+    }
+    state.verify()?;
+    Ok(target.map(|target| Current {
+        branch,
+        head,
+        target,
+    }))
+}
+
+fn inspect(checkout: &Checkout, version: &str, action: &Action) -> Result<(Plan, Vec<u8>), Error> {
+    let snap = current(checkout, version)?;
+    let state = State::new(checkout, snap.refs.ok_or(Unsupported)?)?;
+    let (branch, after) = match action {
+        Action::Set {
+            branch,
+            remote,
+            merge,
+        } => {
+            let target = state.target(remote, merge)?;
+            if target.oid.is_none() {
+                return Err(Changed);
+            }
+            (branch, Some(target))
+        }
+        Action::Unset { branch } => (branch, None),
+    };
+    let (local_oid, before) = state.local(branch)?;
+    if before == after {
+        return Err(Changed);
+    }
+    state.verify()?;
+    let evidence = fingerprint((version, action, &checkout.layout().common, &state.bytes));
+    Ok((
+        Plan {
+            before,
+            after,
+            local_oid,
+            evidence,
+        },
+        state.bytes,
+    ))
+}
+
+pub fn preview(checkout: &Checkout, version: &str, action: &Action) -> Result<Plan, Error> {
+    Ok(inspect(checkout, version, action)?.0)
+}
+
+pub fn run(
+    checkout: &Checkout,
+    version: &str,
+    action: &Action,
+    expected: &str,
+) -> Result<Outcome, Error> {
+    let (plan, bytes) = inspect(checkout, version, action)?;
+    if plan.evidence() != expected {
+        return Err(Changed);
+    }
+    let (Action::Set { branch, .. } | Action::Unset { branch }) = action;
+    let config = publish::prepare(checkout, &bytes, |edit| {
+        let remote = format!("branch.{branch}.remote");
+        let merge = format!("branch.{branch}.merge");
+        if let Some(target) = &plan.after {
+            edit(&[&remote, &target.remote])?;
+            edit(&[&merge, &target.merge])
+        } else {
+            edit(&["--unset", &remote])?;
+            edit(&["--unset", &merge])
+        }
+    })?;
+    if preview(checkout, version, action)? != plan || contents(checkout)? != bytes {
+        return Err(Changed);
+    }
+    let publish = || -> Result<(), Error> {
+        config.publish()?;
+        let state = State::new(checkout, refs::read(checkout.selected())?)?;
+        let (oid, target) = state.local(branch)?;
+        if target != plan.after || oid != plan.local_oid {
+            return Err(Changed);
+        }
+        state.verify()
+    };
+    Ok(if publish().is_ok() {
+        Outcome::Completed
+    } else {
+        Outcome::Unknown
+    })
+}

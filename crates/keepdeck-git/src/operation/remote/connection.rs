@@ -139,7 +139,7 @@ impl Contact {
         Self::destination(self.direction, &self.address)
     }
 
-    fn destination(direction: Direction, address: &str) -> String {
+    pub(super) fn destination(direction: Direction, address: &str) -> String {
         let mut hash = Sha256::new();
         hash.update(match direction {
             Direction::Fetch => b"fetch\0".as_slice(),

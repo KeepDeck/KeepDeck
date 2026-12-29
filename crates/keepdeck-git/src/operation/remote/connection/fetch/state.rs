@@ -3,7 +3,7 @@ use super::{Change, Contact, Direction, Error, Local, Settings, Tips, MAX_BYTES,
 use crate::{
     checkout::Checkout,
     operation::{
-        self, branch, exists, marker,
+        self, exists, marker,
         remote::{config, root, tracking},
     },
     refs,
@@ -59,13 +59,7 @@ impl Local {
         name: &str,
         settings: &Settings,
     ) -> Result<Self, Error> {
-        if settings
-            .remotes
-            .keys()
-            .any(|other| other != name && branch::conflicts(other.as_bytes(), name.as_bytes()))
-        {
-            return Err(Unsupported);
-        }
+        settings.check_namespace(name)?;
         // A prune can lock and rewrite packed-refs. Refuse links outside
         // the pinned common directory even if Git can read through them.
         let common = open_dir(&checkout.layout().common).map_err(|_| Changed)?;

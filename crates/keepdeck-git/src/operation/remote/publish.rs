@@ -5,21 +5,14 @@ use super::{
     Outcome, Settings,
 };
 use crate::{guard, index::FileLock, refs};
-use keepdeck_fs::beneath::{open_beneath, open_dir};
+use keepdeck_fs::beneath::{open_beneath, open_dir, Stat};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
-fn stage(checkout: &Checkout, action: &Action, input: &Inputs, file: &Path) -> Result<(), Error> {
-    fs::write(file, &input.bytes).map_err(|_| Unavailable)?;
-    let path = file.to_str().ok_or(Unsupported)?;
-    let edit = |args: &[&str]| {
-        let mut command = vec!["config", "--file", path, "--no-includes"];
-        command.extend_from_slice(args);
-        guard::read(checkout.selected(), &command, 1024)
-            .map(|_| ())
-            .map_err(|_| Unavailable)
-    };
+type Edit<'a> = dyn Fn(&[&str]) -> Result<(), Error> + 'a;
+
+fn stage(action: &Action, input: &Inputs, edit: &Edit<'_>) -> Result<(), Error> {
     let name = action.name();
     let prefix = format!("remote.{name}");
     match action {
@@ -56,7 +49,7 @@ fn stage(checkout: &Checkout, action: &Action, input: &Inputs, file: &Path) -> R
             let prefix = format!("branch.{branch}");
             if row.remote.as_deref() == Some(name) {
                 redirect(&format!("{prefix}.remote"))?;
-                if row.merge && action.clears(&input.plan) {
+                if row.merge.is_some() && action.clears(&input.plan) {
                     edit(&["--unset", &format!("{prefix}.merge")])?;
                 }
             }
@@ -156,20 +149,43 @@ fn confirmed(checkout: &Checkout, action: &Action, input: &Inputs) -> Result<(),
     root(checkout)
 }
 
-pub(super) fn apply(
+pub(super) struct Config {
+    lock: FileLock,
+    stamp: Stat,
+    digest: [u8; 32],
+}
+
+impl Config {
+    pub(super) fn publish(mut self) -> Result<(), Error> {
+        self.lock.verify(self.stamp, self.digest)?;
+        self.lock.publish(self.stamp)?;
+        Ok(())
+    }
+}
+
+pub(super) fn prepare(
     checkout: &Checkout,
-    version: &str,
-    action: &Action,
-    input: &Inputs,
-) -> Result<Outcome, Error> {
-    let dir = checkout.selected();
+    bytes: &[u8],
+    stage: impl FnOnce(&Edit<'_>) -> Result<(), Error>,
+) -> Result<Config, Error> {
     // The full config may contain credentials unrelated to this remote.
     let scratch = tempfile::Builder::new()
         .permissions(fs::Permissions::from_mode(0o700))
         .tempdir()
         .map_err(|_| Unavailable)?;
     let file = scratch.path().join("config");
-    stage(checkout, action, input, &file)?;
+    fs::write(&file, bytes).map_err(|_| Unavailable)?;
+    let path = file.to_str().ok_or(Unsupported)?;
+    stage(&|args| {
+        let mut command = vec!["config", "--file", path, "--no-includes"];
+        command.extend_from_slice(args);
+        guard::read(checkout.selected(), &command, 1024)
+            .map(|_| ())
+            .map_err(|_| Unavailable)
+    })?;
+    if fs::metadata(&file).map_err(|_| Unavailable)?.len() > super::MAX_CONFIG {
+        return Err(Unsupported);
+    }
     let common = open_dir(&checkout.layout().common).map_err(|_| Changed)?;
     let mut lock = FileLock::config(&common)?;
     let mode = open_beneath(&common, Path::new("config"))
@@ -180,6 +196,21 @@ pub(super) fn apply(
         & 0o777;
     lock.write(&file, Some(mode))?;
     let (stamp, digest) = lock.digest()?;
+    Ok(Config {
+        lock,
+        stamp,
+        digest,
+    })
+}
+
+pub(super) fn apply(
+    checkout: &Checkout,
+    version: &str,
+    action: &Action,
+    input: &Inputs,
+) -> Result<Outcome, Error> {
+    let dir = checkout.selected();
+    let config = prepare(checkout, &input.bytes, |edit| stage(action, input, edit))?;
     if inspect(checkout, version, action)?.plan != input.plan {
         return Err(Changed);
     }
@@ -217,8 +248,7 @@ pub(super) fn apply(
             return Err(Changed);
         }
         check_refs(checkout, action, input)?;
-        lock.verify(stamp, digest)?;
-        lock.publish(stamp)?;
+        config.publish()?;
         confirmed(checkout, action, input)
     };
     Ok(if publish().is_ok() {

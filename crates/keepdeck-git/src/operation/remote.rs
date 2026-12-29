@@ -3,6 +3,7 @@
 mod config;
 pub mod connection;
 mod publish;
+pub mod upstream;
 
 use super::control::{self, Outcome};
 use super::{branch, exists, fingerprint, marker, Operation};
@@ -268,13 +269,7 @@ fn inspect(checkout: &Checkout, version: &str, action: &Action) -> Result<Inputs
     if !matches!(action, Action::Add { .. }) {
         config::effective(checkout.selected(), old.ok_or(Changed)?)?;
     }
-    if settings
-        .remotes
-        .keys()
-        .any(|s| s != name && branch::conflicts(s.as_bytes(), name.as_bytes()))
-    {
-        return Err(Unsupported);
-    }
+    settings.check_namespace(name)?;
     let tracking = tracking(checkout, &refs, name)?;
     if !tracking.is_empty() && !settings.fetched.contains(name) {
         return Err(Unsupported);

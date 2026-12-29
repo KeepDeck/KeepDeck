@@ -1,6 +1,6 @@
 //! Only unambiguous settings owned by this common config can be edited.
 //! Raw settings and Git diagnostics stay inside the adapter.
-use super::{Error, Error::*, Remote};
+use super::{branch, Error, Error::*, Remote};
 use crate::{checkout::Checkout, cmd, guard};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -87,7 +87,7 @@ pub(super) fn fetch(name: &str) -> String {
 pub(super) struct Tracking {
     pub remote: Option<String>,
     pub push: Option<String>,
-    pub merge: bool,
+    pub merge: Option<String>,
 }
 
 #[derive(Default)]
@@ -147,10 +147,7 @@ impl Settings {
                 match field {
                     "remote" => set(&mut branch.remote, value),
                     "pushremote" => set(&mut branch.push, value),
-                    "merge" if !branch.merge && value.starts_with("refs/heads/") => {
-                        branch.merge = true;
-                        Ok(())
-                    }
+                    "merge" if value.starts_with("refs/heads/") => set(&mut branch.merge, value),
                     _ => Err(Unsupported),
                 }
             }
@@ -205,6 +202,19 @@ impl Settings {
             return Err(Unsupported);
         }
         Ok(settings)
+    }
+
+    // A remote name may itself contain slashes. Never let two fetch
+    // refspecs claim the same namespace, including case aliases.
+    pub fn check_namespace(&self, name: &str) -> Result<(), Error> {
+        if self
+            .remotes
+            .keys()
+            .any(|other| other != name && branch::conflicts(other.as_bytes(), name.as_bytes()))
+        {
+            return Err(Unsupported);
+        }
+        Ok(())
     }
 
     pub fn affected(&self, name: &str) -> Vec<String> {

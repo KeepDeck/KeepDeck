@@ -1,5 +1,7 @@
 #![cfg(unix)]
 mod support;
+#[path = "operation_remote/upstream.rs"]
+mod upstream;
 
 use keepdeck_git::checkout::Checkout;
 use keepdeck_git::operation::{
