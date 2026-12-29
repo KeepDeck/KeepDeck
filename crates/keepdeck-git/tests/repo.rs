@@ -78,29 +78,75 @@ fn the_branch_listing_stops_at_its_cap_in_refname_order() {
     fs::remove_dir_all(&dir).ok();
 }
 
+#[cfg(unix)]
 #[test]
-fn ignore_rules_are_read_the_way_status_reads_them() {
-    let dir = init_unborn();
-    commit_readme(&dir);
-    fs::write(dir.join(".gitignore"), "target/\n*.log\n").unwrap();
-    fs::create_dir_all(dir.join("target")).unwrap();
-    fs::create_dir_all(dir.join("src")).unwrap();
-    fs::write(dir.join("target/keep.txt"), "kept\n").unwrap();
+fn build_batches_keep_forced_files_and_recheck_ignores_for_each_worktree() {
+    use keepdeck_git::repo::watch::Filter;
+    use std::sync::{mpsc, Arc};
+    use std::time::Duration;
 
-    assert!(repo::is_ignored(&dir, "target").unwrap());
-    assert!(repo::is_ignored(&dir, "target/out.o").unwrap());
-    assert!(repo::is_ignored(&dir, "build.log").unwrap());
-    assert!(!repo::is_ignored(&dir, "src").unwrap());
-    // A tracked file is never ignored, whatever the pattern says.
-    assert!(!repo::is_ignored(&dir, "README.md").unwrap());
-
-    assert!(!repo::has_tracked_files(&dir, "target").unwrap());
-    git(&dir, &["add", "-f", "target/keep.txt"]);
-    assert!(repo::has_tracked_files(&dir, "target").unwrap());
-    assert!(repo::has_tracked_files(&dir, "README.md").unwrap());
-    assert!(!repo::has_tracked_files(&dir, "src").unwrap());
-
-    fs::remove_dir_all(&dir).ok();
+    let temp = tempfile::tempdir().unwrap();
+    let main = temp.path().canonicalize().unwrap();
+    git(&main, &["init", "-qb", "main"]);
+    fs::write(main.join(".gitignore"), "target/\n").unwrap();
+    commit_readme(&main);
+    let other = tempfile::tempdir().unwrap();
+    let side = other.path().canonicalize().unwrap();
+    git(
+        &main,
+        &["worktree", "add", "-qb", "side", side.to_str().unwrap()],
+    );
+    let open = |path: &Path| {
+        let dirs = keepdeck_git::layout::discover(path).unwrap();
+        fs::create_dir_all(path.join("target/sub")).unwrap();
+        Filter::open(path, &dirs.private, &dirs.common).unwrap()
+    };
+    let a = open(&main);
+    let b = open(&side);
+    let duplicate = open(&main);
+    let (tx, rx) = mpsc::channel();
+    let signal = |id| {
+        let tx = tx.clone();
+        let callback: Arc<dyn Fn(bool) + Send + Sync> = Arc::new(move |lost| {
+            let _ = tx.send((id, lost));
+        });
+        callback
+    };
+    let primary = signal(1);
+    let linked = signal(2);
+    let stale = signal(3);
+    type Callback = Arc<dyn Fn(bool) + Send + Sync>;
+    let batch = |worker: &Filter, root: &Path, cb: &Callback, paths: [&str; 2]| {
+        let before = keepdeck_git::spawns();
+        for path in paths {
+            assert!(worker.defer(&root.join(path), cb));
+        }
+        assert_eq!(keepdeck_git::spawns(), before);
+    };
+    for path in ["", "target", "target/.gitignore", "target/é", "../escape/x"] {
+        assert!(!a.defer(&main.join(path), &primary));
+    }
+    let kept = "target/sub/kept";
+    let noise = "target/build";
+    batch(&a, &main, &primary, [noise, kept]);
+    assert!(rx.recv_timeout(Duration::from_secs(1)).is_err());
+    fs::write(main.join(kept), "kept").unwrap();
+    git(&main, &["add", "-f", kept]);
+    batch(&duplicate, &main, &stale, [kept, noise]);
+    drop(stale);
+    drop(duplicate);
+    batch(&b, &side, &linked, [kept, noise]);
+    for paths in [[noise, kept], [kept, noise], [noise, "target/sub"]] {
+        batch(&a, &main, &primary, paths);
+        assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), (1, false));
+        fs::remove_file(main.join(kept)).ok();
+    }
+    // The forced entry does not make its ignored siblings visible.
+    batch(&a, &main, &primary, [noise, "target/sub/kept.o"]);
+    assert!(rx.recv_timeout(Duration::from_secs(1)).is_err());
+    fs::write(side.join(".gitignore"), "").unwrap();
+    batch(&b, &side, &linked, [kept, noise]);
+    assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), (2, false));
 }
 
 #[test]
