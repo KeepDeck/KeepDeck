@@ -3,5 +3,5 @@
 mod domain;
 mod infrastructure;
 
-pub use domain::{Authority, Subject};
+pub use domain::{Ack, Authority, Presence, Subject};
 pub use infrastructure::Store;

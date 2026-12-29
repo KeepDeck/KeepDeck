@@ -8,6 +8,8 @@ use tempfile::tempdir;
 
 #[path = "drafts/anchors.rs"]
 mod anchors;
+#[path = "drafts/notices.rs"]
+mod notices;
 #[path = "drafts/publication.rs"]
 mod publication;
 
@@ -26,6 +28,7 @@ struct Access {
     checks: usize,
     change_at: Option<usize>,
     replace_with: Option<Subject>,
+    receiver: notices::Receiver,
 }
 
 #[derive(Default, Clone)]
@@ -40,6 +43,24 @@ struct Grant {
 impl Authority for Owner {
     type Grant = Grant;
     type Guard<'a> = MutexGuard<'a, Access>;
+
+    fn presence(
+        &self,
+        guard: &Self::Guard<'_>,
+        _: &Target,
+        who: &keepdeck_discussions_api::Author,
+    ) -> Option<keepdeck_discussions::Presence> {
+        guard.receiver.presence(who)
+    }
+
+    fn notify(
+        &self,
+        _: &Grant,
+        guard: &Self::Guard<'_>,
+        notice: &keepdeck_discussions_api::Notice,
+    ) -> Option<keepdeck_discussions::Ack> {
+        Some(guard.receiver.receive(notice))
+    }
 
     fn lock<'a>(
         &'a self,
@@ -262,6 +283,7 @@ fn another_workspace_checkout_generation_or_presentation_cannot_reuse_a_review()
         match &mut presented.presentation {
             Presentation::Git { snapshot } => *snapshot = "s2".into(),
             Presentation::Artifact { version } => *version = 2,
+            Presentation::Unavailable => unreachable!(),
         }
         for other in [workspace, resource, presented] {
             let mut run = |request| owner.run(&mut store, Subject::User, on(&other, request));

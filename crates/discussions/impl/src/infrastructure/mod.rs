@@ -6,6 +6,7 @@ use std::path::Path;
 use std::time::Duration;
 use uuid::Uuid;
 
+mod notices;
 mod rows;
 
 pub struct Store<A> {
@@ -52,7 +53,7 @@ impl<A: Authority> Store<A> {
                 tx.execute("INSERT INTO profile VALUES (1, ?1)", [uuid()])
                     .map_err(unavailable)?;
             }
-            1..=3 => {}
+            1..=4 => {}
             _ => return Err(Failure::Unavailable),
         }
         if version < 2 {
@@ -61,6 +62,10 @@ impl<A: Authority> Store<A> {
         }
         if version < 3 {
             tx.execute_batch(include_str!("publications.sql"))
+                .map_err(unavailable)?;
+        }
+        if version < 4 {
+            tx.execute_batch(include_str!("notices.sql"))
                 .map_err(unavailable)?;
         }
         let profile: String = tx
@@ -109,14 +114,42 @@ impl<A: Authority> Store<A> {
                     .and_then(|tx| {
                         let facts = rows::inspect(&tx, operation, &author)?;
                         let plan = step(&mut state, Event::Loaded(operation, facts), update).pop();
-                        let result = rows::apply(&tx, operation, &author, plan)?;
-                        drop(guard);
-                        let (now, _commit_guard) = lock()?;
+                        let publishing = matches!(plan, Some(Effect::Publish));
+                        let result = if let Some(Effect::Notify(item)) = plan {
+                            drop(guard);
+                            let (now, send_guard) = lock()?;
+                            if now != subject {
+                                return Err(Failure::Denied);
+                            }
+                            let ack = self
+                                .authority
+                                .notify(grant, &send_guard, &item.notice)
+                                .ok_or(Failure::Denied)?;
+                            let plan =
+                                step(&mut state, Event::Acknowledged(item, ack), update).pop();
+                            rows::apply(&tx, operation, &author, plan)?
+                        } else {
+                            let reply = rows::apply(&tx, operation, &author, plan)?;
+                            drop(guard);
+                            reply
+                        };
+                        let (now, commit_guard) = lock()?;
                         if !matches!(
                             step(&mut state, Event::Commit(now), update).pop(),
                             Some(Effect::Commit)
                         ) {
                             return Err(Failure::Denied);
+                        }
+                        if publishing {
+                            notices::enqueue(
+                                &tx,
+                                operation,
+                                &result,
+                                &self.profile,
+                                |target, recipient| {
+                                    self.authority.presence(&commit_guard, target, recipient)
+                                },
+                            )?;
                         }
                         tx.commit().map_err(unavailable)?;
                         Ok(result)

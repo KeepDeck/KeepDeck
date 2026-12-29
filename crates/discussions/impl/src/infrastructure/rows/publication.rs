@@ -1,6 +1,7 @@
+use super::super::notices;
 use super::{damaged, draft, uuid, Facts, LATEST, PRIVATE};
 use crate::domain::Candidate;
-use keepdeck_discussions_api::{Author, Publication, PublishedMessage, Revision, Target};
+use keepdeck_discussions_api::{Publication, PublishedMessage, Revision, Target};
 use rusqlite::{params, OptionalExtension, Result, Transaction};
 
 pub(super) struct Scope<'a> {
@@ -62,6 +63,7 @@ impl Scope<'_> {
                     })
                 })?
                 .collect::<Result<Vec<_>>>()?;
+            let recipients = notices::recipients(tx, &id)?;
             return Ok(Facts::Replay(Some((
                 Publication {
                     id,
@@ -70,6 +72,7 @@ impl Scope<'_> {
                     number,
                 },
                 saved,
+                recipients,
             ))));
         }
 
@@ -166,12 +169,13 @@ pub(super) fn publish(
     })
 }
 
-pub(super) fn read(
+pub(in crate::infrastructure) fn read(
     tx: &Transaction<'_>,
     target: &Target,
     source: &str,
     presentation: &str,
     review: &str,
+    batch: Option<&str>,
 ) -> Result<Facts> {
     let mut query = tx.prepare(
         "SELECT d.review,d.message,d.thread,d.round,d.version,d.body,d.opened_review,
@@ -181,27 +185,22 @@ pub(super) fn read(
          JOIN published_versions v ON v.publication=p.id
          JOIN anchored_drafts d ON d.message=v.message AND d.version=v.version
             AND d.review=p.review AND d.round=p.round AND d.author=p.author
-         WHERE d.workspace=?1 AND d.source=?2 AND d.presentation=?3 AND p.review=?4
+         WHERE d.workspace=?1 AND d.source=?2 AND d.presentation=?3 AND p.review=?4 AND (?5 IS NULL OR p.id=?5)
          ORDER BY p.rowid,v.rowid",
     )?;
     let mut rows = query.query(params![
         target.resource.workspace,
         source,
         presentation,
-        review
+        review,
+        batch
     ])?;
     let mut messages = Vec::new();
     let mut number = None;
     while let Some(row) = rows.next()? {
         number = Some(row.get(11)?);
         let stored: String = row.get(10)?;
-        let author = match stored.split_once(':') {
-            Some(("user", id)) if super::super::valid_uuid(id) => Author::User,
-            Some(("agent", id)) if super::super::valid_uuid(id) => Author::Agent {
-                assignment_uuid: id.into(),
-            },
-            _ => return Err(damaged(10)),
-        };
+        let author = notices::author(&stored).ok_or_else(|| damaged(10))?;
         messages.push(PublishedMessage {
             publication_id: row.get(9)?,
             author,

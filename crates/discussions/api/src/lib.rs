@@ -16,10 +16,16 @@ pub enum Source {
     },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
 pub enum Presentation {
-    Git { snapshot: String },
-    Artifact { version: u32 },
+    /// An authorized work with no open comparison. Limited to notice routes.
+    Unavailable,
+    Git {
+        snapshot: String,
+    },
+    Artifact {
+        version: u32,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -70,10 +76,27 @@ pub enum Request {
         review_uid: String,
         round: u32,
         selected: Vec<Revision>,
+        /// A set of identities, never transient addresses or session IDs.
+        recipients: Vec<Author>,
         key: String,
     },
     /// Public messages on the authorized presentation only.
-    Published { review_uid: String },
+    Published {
+        review_uid: String,
+    },
+    /// Publisher's view of one batch.
+    Deliveries {
+        publication_id: String,
+    },
+    /// This recipient's links for the authorized work, across snapshots.
+    Inbox,
+    /// Attempt delivery only to the authenticated recipient.
+    Deliver {
+        publication_id: String,
+    },
+    Open {
+        link: ReviewLink,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -91,10 +114,43 @@ pub struct Publication {
     pub number: u32,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Author {
     User,
     Agent { assignment_uuid: String },
+}
+
+/// Internal KeepDeck navigation only. No path, text or capability.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReviewLink {
+    pub workspace: String,
+    pub review_uid: String,
+    pub publication_id: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Notice {
+    /// Stable deduplication key, including after a lost acknowledgement.
+    pub id: String,
+    pub link: ReviewLink,
+    pub number: u32,
+    pub round: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeliveryStatus {
+    Pending,
+    Stopped,
+    Refused,
+    Delivered,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Delivery {
+    pub notice: Notice,
+    pub recipient: Author,
+    pub status: DeliveryStatus,
+    pub changed: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -132,6 +188,12 @@ pub enum Reply {
     Publication(Publication),
     Published {
         number: u32,
+        messages: Vec<PublishedMessage>,
+    },
+    Deliveries(Vec<Delivery>),
+    Delivery(Delivery),
+    Linked {
+        changed: bool,
         messages: Vec<PublishedMessage>,
     },
     Forgotten,

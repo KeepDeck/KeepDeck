@@ -2,8 +2,8 @@
 //! grant, even one for that same subject, cannot substitute for the original.
 use keepdeck_discussions_api::anchor::{Anchor, Comparison};
 use keepdeck_discussions_api::{
-    Draft, Failure, Message, Operation, Presentation, Publication, PublishedMessage, Reply,
-    Request, Revision, Source,
+    Author, Delivery, DeliveryStatus, Draft, Failure, Message, Notice, Operation, Presentation,
+    Publication, PublishedMessage, Reply, Request, Revision, Source, Target,
 };
 use keepdeck_fsm::{stay, to, Next};
 
@@ -12,6 +12,18 @@ pub enum Subject {
     User,
     Agent { assignment_uuid: String },
     Lifecycle,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Presence {
+    Ready,
+    Stopped,
+}
+
+/// Returned synchronously by the receiving channel, never by the client.
+pub enum Ack {
+    Accepted { notice_id: String },
+    Refused,
 }
 
 /// The host binds a grant to the original caller, live session, generation,
@@ -31,11 +43,34 @@ pub trait Authority {
         grant: &'a Self::Grant,
         operation: &Operation,
     ) -> Option<(Subject, Self::Guard<'a>)>;
+
+    /// Confirm membership under the commit guard. Missing means no route.
+    fn presence(
+        &self,
+        _guard: &Self::Guard<'_>,
+        _target: &Target,
+        _recipient: &Author,
+    ) -> Option<Presence> {
+        None
+    }
+
+    /// The caller is the recipient, authenticated at this gate. A channel
+    /// must accept at most once per notice ID and acknowledge repeats.
+    /// No waiting, callbacks to the store or live agent startup.
+    fn notify(
+        &self,
+        _grant: &Self::Grant,
+        _guard: &Self::Guard<'_>,
+        _notice: &Notice,
+    ) -> Option<Ack> {
+        None
+    }
 }
 
 pub(crate) enum State {
     New,
     Reading(Subject),
+    Notifying(Subject),
     Prepared(Subject),
     Committed(Subject),
     Closed,
@@ -44,6 +79,7 @@ pub(crate) enum State {
 pub(crate) enum Event<'a> {
     Begin(&'a Operation, Subject),
     Loaded(&'a Operation, Facts),
+    Acknowledged(Box<Delivery>, Ack),
     Commit(Subject),
     Deliver(Subject),
 }
@@ -70,7 +106,12 @@ pub(crate) enum Facts {
         current: Option<u32>,
         found: Vec<Candidate>,
     },
-    Replay(Option<(Publication, Vec<Revision>)>),
+    Replay(Option<(Publication, Vec<Revision>, Vec<Author>)>),
+    Deliveries(Vec<Delivery>),
+    Linked {
+        changed: bool,
+        messages: Vec<PublishedMessage>,
+    },
     AlreadyPublished,
     Cleanup,
 }
@@ -98,6 +139,8 @@ pub(crate) enum Effect {
         body: String,
     },
     Publish,
+    Notify(Box<Delivery>),
+    Record(Box<Delivery>),
     Delete,
     Answer(Result<Reply, Failure>),
     Commit,
@@ -129,7 +172,20 @@ pub(crate) fn update(state: &State, event: Event<'_>) -> Next<State, Effect> {
                 Operation::Draft { request, .. } => decide(request, facts),
                 Operation::ForgetWorkspace { .. } => Effect::Delete,
             };
-            to(State::Prepared(subject.clone())).run(effect)
+            if matches!(effect, Effect::Notify(_)) {
+                to(State::Notifying(subject.clone())).run(effect)
+            } else {
+                to(State::Prepared(subject.clone())).run(effect)
+            }
+        }
+        (State::Notifying(subject), Event::Acknowledged(mut delivery, ack)) => {
+            delivery.status = match ack {
+                Ack::Accepted { notice_id } if notice_id == delivery.notice.id => {
+                    DeliveryStatus::Delivered
+                }
+                _ => DeliveryStatus::Refused,
+            };
+            to(State::Prepared(subject.clone())).run(Effect::Record(delivery))
         }
         (State::Prepared(subject), Event::Commit(now)) if *subject == now => {
             to(State::Committed(now)).run(Effect::Commit)
@@ -176,6 +232,23 @@ fn valid(operation: &Operation) -> bool {
                 repository,
                 worktree,
             },
+            Presentation::Unavailable,
+        ) => {
+            !repository.is_empty()
+                && !worktree.is_empty()
+                && matches!(
+                    request,
+                    Request::Deliveries { .. }
+                        | Request::Inbox
+                        | Request::Deliver { .. }
+                        | Request::Open { .. }
+                )
+        }
+        (
+            Source::Git {
+                repository,
+                worktree,
+            },
             Presentation::Git { snapshot },
         ) => !repository.is_empty() && !worktree.is_empty() && !snapshot.is_empty(),
         (Source::Artifact { slug, generation }, Presentation::Artifact { version }) => {
@@ -193,13 +266,22 @@ fn valid(operation: &Operation) -> bool {
             }
             Request::Edit { key, .. } => !key.is_empty(),
             Request::Read { version, .. } => version.is_none_or(|v| v > 0),
-            Request::List => true,
+            Request::List | Request::Inbox => true,
+            Request::Deliveries { publication_id } | Request::Deliver { publication_id } => {
+                !publication_id.is_empty()
+            }
+            Request::Open { link } => {
+                link.workspace == resource.workspace
+                    && !link.review_uid.is_empty()
+                    && !link.publication_id.is_empty()
+            }
             Request::Published { review_uid } => !review_uid.is_empty(),
             Request::Publish {
                 review_uid,
                 round,
                 selected,
                 key,
+                ..
             } => {
                 let mut ids = std::collections::BTreeSet::new();
                 !review_uid.is_empty()
@@ -318,13 +400,39 @@ fn decide(request: &Request, facts: Facts) -> Effect {
         (_, Facts::Message(None)) => Answer(Err(Failure::Missing)),
         (Request::List, Facts::List(drafts)) => Answer(Ok(Reply::Drafts(drafts))),
         (Request::Edit { .. }, Facts::AlreadyPublished) => Answer(Err(Failure::Conflict)),
-        (Request::Publish { selected, .. }, Facts::Replay(replay)) => {
-            let Some((receipt, saved)) = replay else {
+        (Request::Inbox, Facts::Deliveries(rows)) => Answer(Ok(Reply::Deliveries(rows))),
+        (Request::Deliveries { .. }, Facts::Deliveries(rows)) if !rows.is_empty() => {
+            Answer(Ok(Reply::Deliveries(rows)))
+        }
+        (Request::Deliver { .. }, Facts::Deliveries(mut rows)) if rows.len() == 1 => {
+            let item = rows.remove(0);
+            if item.status == DeliveryStatus::Delivered {
+                Answer(Ok(Reply::Delivery(item)))
+            } else {
+                Effect::Notify(Box::new(item))
+            }
+        }
+        (Request::Open { .. }, Facts::Linked { changed, messages }) if !messages.is_empty() => {
+            Answer(Ok(Reply::Linked { changed, messages }))
+        }
+        (_, Facts::Deliveries(_) | Facts::Linked { .. }) => Answer(Err(Failure::Missing)),
+        (
+            Request::Publish {
+                selected,
+                recipients,
+                ..
+            },
+            Facts::Replay(replay),
+        ) => {
+            let Some((receipt, saved, original)) = replay else {
                 return Answer(Err(Failure::Conflict));
             };
             let mut requested = selected.clone();
             requested.sort_unstable();
-            if requested == saved {
+            let mut addressed = recipients.clone();
+            addressed.sort_unstable();
+            addressed.dedup();
+            if requested == saved && addressed == original {
                 Answer(Ok(Reply::Publication(receipt)))
             } else {
                 Answer(Err(Failure::Conflict))

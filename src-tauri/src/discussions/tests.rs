@@ -543,6 +543,7 @@ fn a_git_change_before_commit_rejects_the_batch_and_after_commit_only_blocks_del
             review_uid: uid.clone(),
             round: saved.round,
             key: "publish".into(),
+            recipients: vec![],
             selected: vec![keepdeck_discussions_api::Revision {
                 message_id: saved.message.message_id,
                 version: saved.version,

@@ -4,7 +4,7 @@ use keepdeck_discussions_api::anchor::{Anchor, Comparison};
 use keepdeck_discussions_api::{Draft, Failure, Message, Operation, Presentation, Reply, Request};
 use rusqlite::{params, OptionalExtension, Row, Transaction};
 
-mod publication;
+pub(super) mod publication;
 
 // All paths into private content, including retry and publication,
 // share the same four predicates. The workspace instance lives in the grant.
@@ -158,6 +158,7 @@ pub(super) fn inspect(
             round,
             selected,
             key,
+            ..
         } => publication::Scope {
             target,
             source: &source,
@@ -167,7 +168,15 @@ pub(super) fn inspect(
         .selection(tx, review_uid, *round, selected, key)
         .map_err(unavailable),
         Request::Published { review_uid } => {
-            publication::read(tx, target, &source, &presentation, review_uid).map_err(unavailable)
+            publication::read(tx, target, &source, &presentation, review_uid, None)
+                .map_err(unavailable)
+        }
+        Request::Inbox
+        | Request::Deliveries { .. }
+        | Request::Deliver { .. }
+        | Request::Open { .. } => {
+            super::notices::inspect(tx, target, &source, &presentation, author, request)
+                .map_err(unavailable)
         }
         Request::List => {
             let sql = format!(
@@ -197,6 +206,7 @@ pub(super) fn apply(
 ) -> Result<Reply, Failure> {
     match (operation, plan) {
         (_, Some(Effect::Answer(reply))) => reply,
+        (_, Some(Effect::Record(item))) => super::notices::record(tx, *item, author),
         (
             Operation::Draft {
                 target,
@@ -206,6 +216,7 @@ pub(super) fn apply(
                         round,
                         selected,
                         key,
+                        ..
                     },
             },
             Some(Effect::Publish),
