@@ -83,6 +83,7 @@ impl Prepared {
         if self.current(checkout)? != self.receipt.before {
             return Err(Changed);
         }
+        super::check_spelling(checkout, &self.changes)?;
         check_logs(checkout, self.changes.iter().map(|c| c.reference.as_str()))?;
         if Instant::now() >= deadline {
             return Err(Timeout);

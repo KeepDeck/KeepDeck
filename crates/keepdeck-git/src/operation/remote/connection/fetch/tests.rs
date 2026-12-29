@@ -238,10 +238,32 @@ fn file_limit_constrains_index_pack_without_changing_parent_or_other_commands() 
 }
 
 #[test]
+fn fetch_keeps_exact_packed_source_names_or_refuses_before_prune() {
+    let local = tempfile::tempdir().unwrap();
+    let (checkout, old) = init(local.path(), "--object-format=sha1");
+    let remote = tempfile::tempdir().unwrap();
+    let repo = remote.path();
+    let tip = server(repo, "--object-format=sha1");
+    git(repo, &["config", "core.precomposeunicode", "false"], b"");
+    git(local.path(), &["config", "core.precomposeunicode", "false"], b"");
+    let name = "cafe\u{301}";
+    fs::write(repo.join("packed-refs"), format!("{tip} refs/heads/{name}\n")).unwrap();
+    let first = fetch(&checkout, repo, true).unwrap();
+    assert_eq!(first.incoming().get(&format!("refs/heads/{name}")), Some(&tip));
+    assert!(!first.scratch.root().join("FETCH_HEAD").exists());
+    fs::write(repo.join("packed-refs"), format!(
+        "{tip} refs/heads/Feature/ui\n{tip} refs/heads/feature/api\n"
+    )).unwrap();
+    assert_eq!(fetch(&checkout, repo, true).err(), Some(Unsupported));
+    assert_eq!(git(local.path(), &["rev-parse", MAIN], b""), old);
+    assert!(!local.path().join(".git/FETCH_HEAD").exists());
+}
+
+#[test]
 fn the_combined_plan_rejects_aliases_and_limits_names_and_deletions_together() {
     let oid = "a".repeat(40);
     let incoming = Tips::from([("topic".to_string(), oid.clone())]);
-    for name in ["Topic", "topic/child"] {
+    for name in ["Topic", "topic/child", "Topic/child"] {
         let local = Local {
             direct: Tips::from([(format!("refs/remotes/origin/{name}"), oid.clone())]),
             head: None,

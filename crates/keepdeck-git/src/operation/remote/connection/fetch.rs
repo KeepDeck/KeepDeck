@@ -162,6 +162,7 @@ impl Contact {
             return Err(Changed);
         }
         let changes = before.changes(&self.name, &incoming, prune)?;
+        check_spelling(checkout, &changes)?;
         let receipt = before.plan(&self, &changes)?;
         checkout.verify().map_err(|_| Changed)?;
         check(cancelled, deadline)?;
@@ -183,6 +184,16 @@ impl Contact {
         let settings = Settings::read_with_cancel(checkout, cancelled)?;
         Local::read(checkout, &self.name, &settings)
     }
+}
+
+fn check_spelling(checkout: &Checkout, changes: &[Change]) -> Result<(), Error> {
+    // The setting applies to the whole checkout. Query it at most once.
+    if let Some(row) = changes.iter().find(|row| !unicode_normalization::is_nfc(&row.reference)) {
+        if !branch::representable(checkout.selected(), &row.reference) {
+            return Err(Unsupported);
+        }
+    }
+    Ok(())
 }
 
 impl Local {
@@ -217,7 +228,7 @@ impl Local {
                 return Err(Unsupported);
             }
             if names
-                .insert(short.to_lowercase(), full)
+                .insert(branch::folded(short), full)
                 .is_some_and(|prior| prior != full)
             {
                 return Err(Unsupported);
@@ -225,7 +236,14 @@ impl Local {
         }
         let mut changes = Vec::new();
         let mut bytes = 0;
+        // A normalized directory's descendants are contiguous. Adjacent
+        // rows expose any change of spelling without a quadratic scan.
+        let mut previous: Option<&str> = None;
         for (key, full) in &names {
+            if previous.is_some_and(|prior| branch::conflicts(prior.as_bytes(), full.as_bytes())) {
+                return Err(Unsupported);
+            }
+            previous = Some(full);
             let child = format!("{key}/");
             if names
                 .range(child.clone()..)
