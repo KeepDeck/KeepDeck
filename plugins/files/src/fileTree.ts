@@ -58,8 +58,8 @@ export function createFileTree(initial: VisibleView, { services: { fs }, log }: 
     clearTimeout(current?.timer);
     try {
       current?.handle?.dispose();
-    } catch (error) {
-      log.warn(errorMessage(error));
+    } catch {
+      log.warn("Directory watch cleanup failed");
     }
   }
 
@@ -75,10 +75,10 @@ export function createFileTree(initial: VisibleView, { services: { fs }, log }: 
     if (watches.has(path)) return;
     const current: Watch = {};
     watches.set(path, current);
-    const refused = (cause: unknown) => {
+    const refused = () => {
       if (watches.get(path) !== current) return;
       unwatch(path);
-      log.warn(`watch refused for ${path}: ${errorMessage(cause)}`);
+      log.warn("Directory watch refused");
     };
     try {
       current.handle = fs.watch(path, () => {
@@ -89,8 +89,8 @@ export function createFileTree(initial: VisibleView, { services: { fs }, log }: 
         }, 250);
       });
       void current.handle.ready.catch(refused);
-    } catch (cause) {
-      refused(cause);
+    } catch {
+      refused();
     }
   }
 

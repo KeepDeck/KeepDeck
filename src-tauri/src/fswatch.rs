@@ -100,7 +100,8 @@ pub(crate) struct ProjectWatch<W> {
     _watcher: W,
 }
 
-fn unavailable() -> String {
+/// A refusal must not disclose a path or whether another caller watches it.
+pub(crate) fn unavailable() -> String {
     "watch_unavailable".into()
 }
 
@@ -268,6 +269,12 @@ mod tests {
                         )
                     };
                     let denied = Err(json!("watch_unavailable"));
+                    let first = call(
+                        &watch,
+                        json!({"path": link, "roots": [], "everywhere": false, "join": false}),
+                    );
+                    assert_eq!(first, denied);
+                    assert_eq!(join(&link, &[root]), denied);
                     // Legacy callers omit join. A new subscriber needs its own grant.
                     call(
                         &watch,

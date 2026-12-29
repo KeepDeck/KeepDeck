@@ -181,16 +181,39 @@ describe("Files view lifetime", () => {
     tree.update(hidden);
     tree.update(facts);
     reject(new Error("stale"));
-    fs.watch.mockImplementationOnce(() => ({ ready: Promise.reject(new Error("limit")), dispose: vi.fn() }));
+    const dispose = vi.fn();
+    fs.watch.mockImplementationOnce(() => ({
+      ready: Promise.reject(new Error("watch limit for /private/target")), dispose,
+    }));
     fs.request("/a").resolve([]);
     await Promise.resolve();
     await Promise.resolve();
-    expect(warn).toHaveBeenCalledTimes(1);
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining("limit"));
+    expect(dispose).toHaveBeenCalledOnce();
+    expect(warn).toHaveBeenCalledExactlyOnceWith("Directory watch refused");
     tree.refresh();
     fs.request("/a").resolve([]);
     await Promise.resolve();
     expect(current().state.nodes["/a"].loading).toBe(false);
     expect(fs.live.size).toBe(1);
+  });
+
+  it("keeps paths out of synchronous watch and cleanup failures", async () => {
+    fs.watch.mockImplementationOnce(() => { throw new Error("denied /private/target"); });
+    fs.request("/a").resolve([]);
+    await Promise.resolve();
+    expect(warn).toHaveBeenCalledExactlyOnceWith("Directory watch refused");
+
+    fs.watch.mockImplementationOnce(() => ({
+      ready: Promise.resolve(),
+      dispose() { throw new Error("cannot stop /private/target"); },
+    }));
+    tree.refresh();
+    fs.request("/a").resolve([]);
+    await Promise.resolve();
+    tree.update(hidden);
+    expect(warn.mock.calls).toEqual([
+      ["Directory watch refused"],
+      ["Directory watch cleanup failed"],
+    ]);
   });
 });

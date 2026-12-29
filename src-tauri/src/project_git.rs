@@ -724,6 +724,7 @@ pub fn project_git_watch<R: tauri::Runtime>(
     arm_watch(&watchers.0, path, &roots, everywhere, move |registered| {
         let _ = emitter.emit(PROJECT_GIT_CHANGE_EVENT, &ProjectGitChange { path: registered });
     })
+    .map_err(|_| fswatch::unavailable())
 }
 
 /// Resolve, wire and register the watcher set for `path` — or, when the

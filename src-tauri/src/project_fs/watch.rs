@@ -76,19 +76,29 @@ pub fn project_fs_watch<R: tauri::Runtime>(
     if join.unwrap_or(false) {
         return watchers.0.join(&path, &roots, everywhere);
     }
-    // The same reading of the path string as its read siblings and the git
-    // backend — `resolve_within` expands `~/` for all of them.
-    let dir = resolve_within(&path, &roots, everywhere)?;
-    let emitter = app.clone();
-    let watcher = fswatch::ProjectWatch::start(dir, |dir| {
+    arm_watch(&watchers.0, &path, &roots, everywhere, |dir| {
         spawn_project_watch(dir, path.clone(), move |registered| {
-            let _ = emitter.emit(
+            let _ = app.emit(
                 PROJECT_FS_CHANGE_EVENT,
                 &ProjectFsChange { path: registered },
             );
         })
-    })?;
-    watchers.0.insert(path, watcher);
+    })
+}
+
+fn arm_watch(
+    registry: &fswatch::ProjectWatches,
+    path: &str,
+    roots: &[String],
+    everywhere: bool,
+    spawn: impl FnOnce(&Path) -> Result<notify::RecommendedWatcher, String>,
+) -> Result<(), String> {
+    // Both containment and OS diagnostics may name private paths. Only a
+    // successful start may replace an existing registration.
+    let watcher = resolve_within(path, roots, everywhere)
+        .and_then(|dir| fswatch::ProjectWatch::start(dir, spawn))
+        .map_err(|_| fswatch::unavailable())?;
+    registry.insert(path.to_owned(), watcher);
     Ok(())
 }
 
@@ -106,6 +116,31 @@ mod tests {
     use std::fs;
     use std::sync::mpsc;
     use std::time::Duration;
+
+    #[test]
+    fn failed_starts_hide_paths_and_leave_the_registry_unchanged() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("private-dir");
+        let path = dir.to_str().unwrap();
+        let roots = [root.path().to_str().unwrap().to_owned()];
+        let registry = fswatch::ProjectWatches::default();
+        let start = |roots: &[String]| {
+            arm_watch(&registry, path, roots, false, |dir| {
+                spawn_project_watch(dir, path.to_owned(), |_| {})
+            })
+        };
+        let denied = Err("watch_unavailable".to_owned());
+        assert_eq!(start(&roots), denied);
+        fs::create_dir(&dir).unwrap();
+        assert_eq!(registry.join(path, &roots, false), denied);
+
+        start(&roots).unwrap();
+        let failed = arm_watch(&registry, path, &roots, false, |dir| {
+            Err(format!("cannot watch {}", dir.display()))
+        });
+        assert_eq!(failed, denied);
+        registry.join(path, &roots, false).unwrap();
+    }
 
     #[test]
     fn structural_change_excludes_content_and_access() {
