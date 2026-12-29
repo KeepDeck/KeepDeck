@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 use Error::*;
 
-pub(super) const FILE_BYTES: u64 = 128 * 1024 * 1024;
+pub(crate) const FILE_BYTES: u64 = 128 * 1024 * 1024;
 const DISK_BYTES: u64 = 2 * FILE_BYTES;
 const LOGICAL_BYTES: u64 = 1024 * 1024 * 1024;
 const OBJECTS: usize = 200_000;
@@ -107,6 +107,28 @@ pub(super) fn stage<'a>(
     let mut pack = tempfile::tempfile().map_err(io_error)?;
     pack.write_all(&bytes).map_err(io_error)?;
     drop(bytes);
+    unpack(pack, width, cancelled, deadline)
+}
+
+/// Opening a local recovery pack must prove completeness without using
+/// the checkout as an alternate, just as a received pack does.
+pub(crate) fn open_pack(bytes: &[u8], width: usize) -> Result<(Scratch, String), Error> {
+    let deadline = Instant::now() + crate::cmd::GIT_TIMEOUT;
+    let cancelled = &AtomicBool::new(false);
+    let mut pack = tempfile::tempfile().map_err(io_error)?;
+    pack.write_all(bytes).map_err(io_error)?;
+    let (scratch, hash) = unpack(pack, width, cancelled, deadline)?;
+    disk(scratch.root(), cancelled, deadline)?;
+    verify(&scratch, None, cancelled, deadline)?;
+    Ok((scratch, hash))
+}
+
+fn unpack(
+    mut pack: fs::File,
+    width: usize,
+    cancelled: &AtomicBool,
+    deadline: Instant,
+) -> Result<(Scratch, String), Error> {
     pack.rewind().map_err(io_error)?;
     let staging = Scratch::new(width, cancelled)?;
     let mut import = staging.git();

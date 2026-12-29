@@ -7,7 +7,7 @@ use std::process::Command;
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
-mod pack;
+pub(crate) mod pack;
 mod publish;
 mod receive;
 mod state;

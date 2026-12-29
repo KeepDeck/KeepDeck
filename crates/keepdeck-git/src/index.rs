@@ -2,6 +2,7 @@
 //! rebuilds the edits under Git's locks and publishes only the same result.
 //! No lock or subprocess while waiting for confirmation.
 
+mod archive;
 pub mod discard;
 mod edit;
 mod evidence;

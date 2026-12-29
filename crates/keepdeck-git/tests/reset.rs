@@ -85,3 +85,143 @@ fn refuse_hidden_index_state_and_untracked_replacements_before_confirmation() {
     assert!(matches!(preview(), Err(Error::Unsupported)));
     assert_eq!(fs::read(dir.join("file")).unwrap(), b"C\0");
 }
+
+fn private() -> tempfile::TempDir {
+    use std::os::unix::fs::PermissionsExt;
+    tempfile::Builder::new()
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir()
+        .unwrap()
+}
+
+fn run(c: &Checkout, target: &str, mode: Mode, path: &Path) {
+    let v = version(c);
+    let plan = reset::preview(c, &v, target, mode).unwrap();
+    reset::run(c, &v, target, mode, &plan.evidence, path).unwrap();
+}
+
+#[test]
+fn recover_history_and_the_only_staged_copy_after_restart_refresh_and_pruning() {
+    for mode in [Mode::Mixed, Mode::Hard, Mode::Soft] {
+        let home = tempfile::tempdir().unwrap();
+        let storage = private();
+        let path = storage.path().join("point");
+        let dir = home.path();
+        let format = if mode == Mode::Mixed {
+            "--object-format=sha256"
+        } else {
+            "--object-format=sha1"
+        };
+        let (c, target) = setup(dir, format);
+        let head = git(dir, &["rev-parse", "HEAD"], b"");
+        let original = if mode == Mode::Mixed {
+            &b"A"[..]
+        } else {
+            b"C\0"
+        };
+        fs::write(dir.join("file"), original).unwrap();
+        fs::write(dir.join("untouched"), b"private").unwrap();
+        run(&c, &target, mode, &path);
+        drop(c);
+        git(dir, &["status", "--short"], b"");
+        assert_eq!(git(dir, &["rev-parse", "HEAD"], b""), target);
+        assert_eq!(
+            git(dir, &["show", ":file"], b""),
+            if mode == Mode::Soft { "B" } else { "T" }
+        );
+        assert_eq!(
+            fs::read(dir.join("file")).unwrap(),
+            if mode == Mode::Hard { b"T" } else { original }
+        );
+        git(dir, &["reflog", "expire", "--expire=now", "--all"], b"");
+        git(dir, &["prune", "--expire=now"], b"");
+        let c = Checkout::open(dir).unwrap();
+        let point = reset::point(&c, &path).unwrap();
+        assert_eq!(point.before, head);
+        let v = version(&c);
+        let back = reset::preview_restore(&c, &v, &path).unwrap();
+        assert_eq!(back.after, head);
+        assert_eq!(
+            back.files[0].next_index.as_ref().unwrap().oid.as_ref(),
+            git(dir, &["hash-object", "--stdin"], b"B")
+        );
+        reset::restore(&c, &v, &path, &back.evidence).unwrap();
+        assert_eq!(git(dir, &["rev-parse", "HEAD"], b""), head);
+        assert_eq!(git(dir, &["show", ":file"], b""), "B");
+        assert_eq!(fs::read(dir.join("file")).unwrap(), original);
+        assert_eq!(fs::read(dir.join("untouched")).unwrap(), b"private");
+    }
+}
+
+#[test]
+fn no_publication_without_a_new_private_archive_or_with_a_stale_approval() {
+    let home = tempfile::tempdir().unwrap();
+    let dir = home.path();
+    let (c, target) = setup(dir, "--object-format=sha1");
+    let storage = private();
+    let path = storage.path().join("point");
+    let v = version(&c);
+    let p = reset::preview(&c, &v, &target, Mode::Hard).unwrap();
+    let apply = || reset::run(&c, &v, &target, Mode::Hard, &p.evidence, &path);
+    fs::write(&path, b"existing").unwrap();
+    assert_eq!(apply(), Err(Error::Recording));
+    assert_eq!(fs::read(&path).unwrap(), b"existing");
+    fs::remove_file(&path).unwrap();
+    assert_eq!(git(dir, &["show", ":file"], b""), "B");
+    assert_eq!(git(dir, &["rev-parse", "HEAD"], b""), p.before);
+    assert_eq!(fs::read(dir.join("file")).unwrap(), b"C\0");
+    fs::write(dir.join("file"), b"Z\0").unwrap();
+    assert_eq!(apply(), Err(Error::Changed));
+    fs::write(dir.join("file"), b"C\0").unwrap();
+    let check = || {
+        let v = version(&c);
+        let plan = reset::preview(&c, &v, &target, Mode::Mixed).unwrap();
+        (v, plan.evidence)
+    };
+    let (v, expected) = check();
+    git(dir, &["add", "file"], b"");
+    assert_eq!(
+        reset::run(&c, &v, &target, Mode::Mixed, &expected, &path),
+        Err(Error::Changed)
+    );
+    let (v, expected) = check();
+    git(dir, &["update-ref", "HEAD", &target], b"");
+    assert_eq!(
+        reset::run(&c, &v, &target, Mode::Mixed, &expected, &path),
+        Err(Error::Changed)
+    );
+    assert!(!path.exists());
+}
+
+#[test]
+fn partial_hard_reset_can_be_reversed_but_later_edits_and_broken_archives_are_refused() {
+    let home = tempfile::tempdir().unwrap();
+    let storage = private();
+    let path = storage.path().join("point");
+    let dir = home.path();
+    let (c, target) = setup(dir, "--object-format=sha1");
+    let head = git(dir, &["rev-parse", "HEAD"], b"");
+    fs::write(dir.join("added"), b"new").unwrap();
+    git(dir, &["add", "added"], b"");
+    run(&c, &target, Mode::Hard, &path);
+    assert!(!dir.join("added").exists());
+    // Simulate interruption after installing the index, before updating HEAD.
+    git(dir, &["update-ref", "HEAD", &head], b"");
+    let c = Checkout::open(dir).unwrap();
+    let v = version(&c);
+    let p = reset::preview_restore(&c, &v, &path).unwrap();
+    fs::write(dir.join("added"), b"later").unwrap();
+    assert!(reset::restore(&c, &v, &path, &p.evidence).is_err());
+    assert_eq!(fs::read(dir.join("added")).unwrap(), b"later");
+    fs::remove_file(dir.join("added")).unwrap();
+    let bytes = fs::read(&path).unwrap();
+    fs::write(&path, &bytes[..bytes.len() - 1]).unwrap();
+    assert!(reset::preview_restore(&c, &version(&c), &path).is_err());
+    fs::write(&path, bytes).unwrap();
+    let v = version(&c);
+    let p = reset::preview_restore(&c, &v, &path).unwrap();
+    reset::restore(&c, &v, &path, &p.evidence).unwrap();
+    assert_eq!(fs::read(dir.join("added")).unwrap(), b"new");
+    assert_eq!(git(dir, &["show", ":file"], b""), "B");
+    assert_eq!(fs::read(dir.join("file")).unwrap(), b"C\0");
+}

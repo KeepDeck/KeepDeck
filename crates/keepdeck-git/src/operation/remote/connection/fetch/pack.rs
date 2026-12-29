@@ -66,7 +66,7 @@ impl Drop for Owned {
     }
 }
 
-pub(in crate::operation::remote) struct Keep(Option<Owned>);
+pub(crate) struct Keep(Option<Owned>);
 
 impl Keep {
     // When even the final observation failed, leave the pack protected.
@@ -174,7 +174,7 @@ impl Prepared {
     }
 }
 
-pub(super) fn install(
+pub(crate) fn install(
     checkout: &Checkout,
     staging: &crate::trusted::Scratch,
     hash: &str,

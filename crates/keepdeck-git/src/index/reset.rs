@@ -1,11 +1,17 @@
 //! Reset has three independent inputs. HEAD alone cannot reconstruct a
 //! staged blob, even when the working file looks exactly like HEAD.
+mod apply;
+mod restore;
+mod saved;
 use super::{
-    discard, validate_paths, Base, Checkout, Edit, Error, Inputs, Invalid, Stage, TooLarge,
-    Unsupported, INDEX_BYTES, NAME_BYTES, WORK_BYTES,
+    discard, validate_paths, Base, Changed, Checkout, Edit, Error, Inputs, Invalid, Stage,
+    TooLarge, Unsupported, INDEX_BYTES, NAME_BYTES, WORK_BYTES,
 };
 use crate::{commit, compare, operation, snapshot::Snapshot, status::StatusKind};
+pub use apply::{restore, run};
 use keepdeck_fs::beneath::open_dir;
+pub use restore::preview_restore;
+pub use saved::{point, Point};
 use std::collections::{BTreeSet, HashSet};
 use std::sync::atomic::AtomicBool;
 
@@ -154,7 +160,20 @@ fn stages(edit: &Edit<'_>, paths: &[Vec<u8>], oid: &str) -> Result<Vec<Option<St
     Ok(stages)
 }
 
+struct Job {
+    plan: Plan,
+    tree: String,
+    next_tree: String,
+    work: Vec<discard::Entry>,
+    digest: [u8; 32],
+    config: [u8; 32],
+}
+
 pub fn preview(c: &Checkout, version: &str, target: &str, mode: Mode) -> Result<Plan, Error> {
+    Ok(build(c, version, target, mode)?.plan)
+}
+
+fn build(c: &Checkout, version: &str, target: &str, mode: Mode) -> Result<Job, Error> {
     let snap = discard::snapshot(c, version)?;
     let base = Base::read(c)?;
     context(c, &base)?;
@@ -168,6 +187,11 @@ pub fn preview(c: &Checkout, version: &str, target: &str, mode: Mode) -> Result<
     let index = inspect(&mut edit, &paths, &tree)?;
     let from = stages(&edit, &paths, head)?;
     let to = stages(&edit, &paths, target)?;
+    let next_tree = if mode == Mode::Soft {
+        tree.clone()
+    } else {
+        edit.tree()?
+    };
     let root = open_dir(c.selected())?;
     let mut remaining = WORK_BYTES;
     let mut files = Vec::new();
@@ -214,6 +238,7 @@ pub fn preview(c: &Checkout, version: &str, target: &str, mode: Mode) -> Result<
             discarded,
         });
     }
+    let config = edit.fingerprint();
     let proof = operation::fingerprint((
         discard::identity(c)?,
         version,
@@ -229,12 +254,20 @@ pub fn preview(c: &Checkout, version: &str, target: &str, mode: Mode) -> Result<
     inputs.verify(&base.layout, &[])?;
     base.verify(c)?;
     discard::snapshot(c, version)?;
-    Ok(Plan {
+    let plan = Plan {
         mode,
         branch: base.branch,
         before: head.into(),
         after: target.into(),
         files,
         evidence: format!("{proof:016x}"),
+    };
+    Ok(Job {
+        plan,
+        tree,
+        next_tree,
+        digest,
+        config,
+        work,
     })
 }

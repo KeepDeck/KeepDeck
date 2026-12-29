@@ -1,7 +1,7 @@
 //! A contact is a local preview. Inspection, fetch and push use the approved
 //! endpoint only from an isolated bare repository.
 pub mod fetch;
-mod objects;
+pub(crate) mod objects;
 pub mod push;
 use super::{config, root, Settings};
 use crate::{

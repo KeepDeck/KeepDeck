@@ -119,6 +119,37 @@ impl<'a> Edit<'a> {
         self.run(args, stdin, None, cap)
     }
 
+    pub(super) fn pack(&self, head: &str, tree: &str) -> Result<Vec<u8>, Error> {
+        let mut input = tempfile::tempfile()?;
+        writeln!(input, "{head}\n{tree}")?;
+        input.rewind()?;
+        self.run(
+            &[
+                "pack-objects",
+                "--stdout",
+                "--revs",
+                "--threads=1",
+                "--window-memory=32m",
+                "--no-reuse-delta",
+                "--no-reuse-object",
+            ],
+            input.into(),
+            None,
+            crate::operation::remote::connection::objects::FILE_BYTES as usize,
+        )
+    }
+
+    pub(super) fn include(&self, store: &crate::trusted::Scratch) -> Result<(), Error> {
+        let objects = store.root().join("objects");
+        if self.publish || objects.as_os_str().as_bytes().contains(&b'\n') {
+            return Err(Unsupported);
+        }
+        let info = self.scratch.path().join("objects/info");
+        fs::create_dir_all(&info)?;
+        fs::write(info.join("alternates"), objects.as_os_str().as_bytes())?;
+        Ok(())
+    }
+
     fn run(
         &self,
         args: &[&str],
