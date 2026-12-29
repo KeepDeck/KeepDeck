@@ -32,7 +32,7 @@ it("keeps the Git draft through a document move but drops it when the workspace 
   const head: GitHead = { kind: "branch", branch: "topic", oid: "a".repeat(40) };
   const roots = new Map([["ws", { instance: "one", cwd: "/repo", assignedAt: 1, teams: {} }]]);
   let number = 0;
-  let path = "first.txt";
+  let path = "deep-directory/".repeat(12) + "first.txt";
   let inserted = false;
   const refName = vi.fn((name: string) => name);
   const commits = Array.from({ length: 128 }, (_, i) => ({
@@ -103,12 +103,20 @@ it("keeps the Git draft through a document move but drops it when the workspace 
       field().dispatchEvent(new Event("input", { bubbles: true }));
     });
     const change = () => present(host.querySelector<HTMLButtonElement>(".kdg-change"), "changed file");
-    const back = () => present(host.querySelector<HTMLButtonElement>('[aria-label="Back to files"]'), "back");
+    const closeDiff = () => present(host.querySelector<HTMLButtonElement>('[aria-label="Close diff"]'), "close diff");
+    const checkHeader = (name: string, label: string) => {
+      const header = present(host.querySelector(".kdg-preview > header"), "diff header");
+      expect([...header.children].map(child => child.getAttribute("title") ?? child.textContent))
+        .toEqual([name, label, "Close diff"]);
+      expect(header.lastElementChild).toBe(closeDiff());
+      expect(document.activeElement).toBe(closeDiff());
+    };
     await act(async () => change().click());
     expect(ipc.compareLocal).toHaveBeenCalledWith("owner-1", "scope-1",
       { version: "scope-1", index: 0, view: { kind: "working" }, attempt: 1 });
-    expect(host.querySelector(".kdg-preview")?.textContent).toContain("contents of first.txt");
-    await act(async () => back().click());
+    checkHeader(path, "Unstaged");
+    expect(host.querySelector(".kdg-preview")?.textContent).toContain("contents of " + path);
+    await act(async () => closeDiff().click());
     expect(document.activeElement).toBe(change());
     expect(field().value).toBe("A draft");
     const first = () => present(host.querySelector<HTMLButtonElement>(".kdg-commit"), "commit");
@@ -125,7 +133,8 @@ it("keeps the Git draft through a document move but drops it when the workspace 
     expect(ipc.compareCommit).toHaveBeenCalledWith("owner-1", "scope-1",
       { version: "v", selection: "selection", index: 0, attempt: 1 });
     expect(host.querySelector(".kdg-preview")?.textContent).toContain("contents of committed.txt");
-    await act(async () => { back().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+    checkHeader("committed.txt", head.oid.slice(0, 10));
+    await act(async () => { closeDiff().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
     expect(document.activeElement).toBe(change());
     expect(first().getAttribute("aria-pressed")).toBe("true");
     await act(async () => first().click());
@@ -193,8 +202,8 @@ it("keeps the Git draft through a document move but drops it when the workspace 
     await act(async () => retry.click());
     expect(host.querySelector(".kdg-preview")?.textContent).toContain("contents of second.txt");
     expect(wrap().getAttribute("aria-pressed")).toBe("false");
-    expect(document.activeElement).toBe(back());
-    await act(async () => { back().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+    expect(document.activeElement).toBe(closeDiff());
+    await act(async () => { closeDiff().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
     const working = present(host.querySelector<HTMLElement>(".kdg-working"), "working tree");
     expect(working.scrollTop).toBeGreaterThan(0);
     // happy-dom does not dispatch scroll after a programmatic reveal.

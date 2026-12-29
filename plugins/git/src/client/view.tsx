@@ -1,6 +1,6 @@
 import { memo, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import type { GitFailure, GitHead, GitOperations, ViewContribution, WorkspaceSnapshot } from "@keepdeck/plugin-api";
-import { BackIcon, Button, Dropdown, GitBranchIcon, noAutoCorrect, RefreshIcon } from "@keepdeck/ui-kit";
+import { Button, CloseIcon, Dropdown, GitBranchIcon, noAutoCorrect, RefreshIcon } from "@keepdeck/ui-kit";
 import { Comparison } from "./Comparison";
 import { createFilePreview, type FilePreview, type FileSource } from "./filePreview";
 import { CommitFiles } from "./CommitFiles";
@@ -51,7 +51,7 @@ function Panel({ session, graph, git, preview }: {
   session: Session; graph: GraphModel; git: GitOperations; preview: FilePreview;
 }) {
   const file = useSyncExternalStore(preview.subscribe, preview.getSnapshot);
-  const back = useRef<HTMLButtonElement>(null);
+  const closeDiff = useRef<HTMLButtonElement>(null);
   const previous = useRef<FileSource | null>(null);
   const { selected } = useSyncExternalStore(graph.history.subscribe, graph.history.getSnapshot);
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
@@ -64,8 +64,8 @@ function Panel({ session, graph, git, preview }: {
     const old = previous.current;
     previous.current = source ?? null;
     if (source) {
-      const doc = back.current?.ownerDocument;
-      if (!old || (doc && doc.activeElement === doc.body)) back.current?.focus({ preventScroll: true });
+      const doc = closeDiff.current?.ownerDocument;
+      if (!old || (doc && doc.activeElement === doc.body)) closeDiff.current?.focus({ preventScroll: true });
     } else if (old?.kind === "commit" && snapshot?.scope === old.scope && snapshot.repository?.graphVersion === old.version) {
       panel.current?.querySelector<HTMLElement>('[data-change-index="' + old.index + '"]')
         ?.focus({ preventScroll: true });
@@ -146,11 +146,11 @@ function Panel({ session, graph, git, preview }: {
           {file && (
             <section className="kdg-preview" aria-label="Changes in file">
               <header className="kdg-toolbar">
-                <Button ref={back} size="sm" variant="ghost" title="Back to files" onClick={preview.close}>
-                  <BackIcon />
-                </Button>
                 <bdi dir="ltr" className="kdg-target" title={file.source.path}>{file.source.path}</bdi>
                 <span>{fileLabel(file.source)}</span>
+                <Button ref={closeDiff} size="sm" variant="ghost" title="Close diff" onClick={preview.close}>
+                  <CloseIcon />
+                </Button>
               </header>
               <Comparison comparison={file.comparison} />
               {file.failure ? (

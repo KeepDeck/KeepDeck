@@ -184,7 +184,13 @@
   border-top: 1px solid var(--kd-seam);
 }
 .kdg-preview > header { border-bottom: 1px solid var(--kd-seam); }
-.kdg-preview > header span { color: var(--kd-text-2); }
+.kdg-preview > header > span {
+  color: var(--kd-text-2);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.kdg-preview > header > button { flex: none; }
 .kdg-change {
   width: 100%;
   border: 0;

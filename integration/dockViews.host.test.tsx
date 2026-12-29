@@ -181,7 +181,7 @@ describe("Files and Git on the host", () => {
       const committed = trackedRow();
       await click(".kdg-detail .kdg-change", "tracked.unknown");
       await until("the original file opened", () => shows("original"));
-      await click('[aria-label="Back to files"]');
+      await click('[aria-label="Close diff"]');
       expect(document.activeElement).toBe(committed);
       await click(".kdg-wip");
 
@@ -216,7 +216,7 @@ describe("Files and Git on the host", () => {
         expect(answersTo(h, "git_operations_snapshot", diffMark).length).toBeGreaterThan(0);
         expect(callsOf(h, "git_operations_graph", diffMark)).toHaveLength(0);
         expect(callsOf(h, "project_fs_read_dir", diffMark)).toHaveLength(0);
-        await click('[aria-label="Back to files"]');
+        await click('[aria-label="Close diff"]');
         expect(document.activeElement).toBe(trackedRow());
         // Hide a live comparison on the next pass as well as a plain list.
         if (cycle === 1) await openLocal(`changed-${cycle}`);
