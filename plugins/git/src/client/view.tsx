@@ -28,6 +28,7 @@ import { BranchForm } from "./BranchForm";
 import { NavigationForm } from "./NavigationForm";
 import { ConflictEditor } from "./ConflictEditor";
 import { Comparison } from "./Comparison";
+import { ReviewAccess } from "./ReviewAccess";
 import { createFilePreview, type FilePreview, type FileSource } from "./filePreview";
 import type { Steps } from "./FileSteps";
 import { CommitFiles } from "./CommitFiles";
@@ -170,6 +171,18 @@ function Panel({ session, graph, git, preview, clipboard }: {
   useLayoutEffect(() => {
     if (review && !reviewing) setReview(undefined);
   }, [review, reviewing]);
+  const accessButton = useRef<HTMLButtonElement>(null);
+  const [access, setAccess] = useState<typeof scope>();
+  // Scope objects belong to a single discovery, even if a test host reuses
+  // an opaque key after the workspace or team changes.
+  const accessOpen = !!access && access === scope && interactive && !reviewing && !state.cancellation;
+  useLayoutEffect(() => {
+    if (access && !accessOpen) setAccess(undefined);
+  }, [access, accessOpen]);
+  function closeAccess() {
+    setAccess(undefined);
+    accessButton.current?.focus({ preventScroll: true });
+  }
   const formKey = JSON.stringify([facts.place, snapshot?.scope, snapshot?.version, version]);
   const checkoutKey = JSON.stringify([facts.place, snapshot?.scope]);
   function keyFor(target?: FormTarget) {
@@ -391,6 +404,11 @@ function Panel({ session, graph, git, preview, clipboard }: {
     <section ref={panel} className="kdg-panel" aria-label="Git" inert={!interactive}
       onKeyDown={event => {
         if (event.key === "Escape" && !event.defaultPrevented && !event.nativeEvent.isComposing) {
+          if (accessOpen && !menu && event.target === accessButton.current) {
+            event.stopPropagation();
+            closeAccess();
+            return;
+          }
           if (form && !menu) {
             event.stopPropagation();
             closeForm();
@@ -439,6 +457,9 @@ function Panel({ session, graph, git, preview, clipboard }: {
             : state.cancellation === "failed" ? "Retry cancellation" : "Cancel commit"}</Button> :
         reviewing ? <><strong>Commit preview</strong>{commitButton}</> :
         <div className="kdg-toolbar-actions">
+          {scope?.extent === "checkout" &&
+            <Button ref={accessButton} size="sm" variant="ghost" disabled={!interactive} expanded={accessOpen}
+              onClick={() => accessOpen ? closeAccess() : setAccess(scope)}>Review access</Button>}
           {canBrowse && !!scope?.pendingPushes?.length &&
             <Button size="sm" variant="ghost" disabled={actions.busy} expanded={form?.target.type === "recovery"}
               onClick={() => form?.target.type === "recovery" ? closeForm() : openForm({ type: "recovery" })}>
@@ -463,6 +484,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
           <RefreshIcon />
         </Button></div>}
       </header>
+      {accessOpen && <ReviewAccess git={git} scope={access.scope} panes={workspace.panes} close={closeAccess} />}
       {scope?.extent === "folder" && <p className="kdg-note">
         <bdi className="kd-selectable">{directory?.cwd && gitName(directory.cwd)}</bdi> · Only changes in this folder are shown. Open the working tree root for repository actions.
       </p>}

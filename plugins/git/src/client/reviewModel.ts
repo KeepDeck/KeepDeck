@@ -1,6 +1,6 @@
 import { sourceFile, type SourceFile } from "@keepdeck/code-kit";
 import type {
-  GitComparison, GitOperations, GitReviewAction, GitReviewFailure, ReviewAnchor, ReviewAssignment, ReviewDecision,
+  GitComparison, GitOperations, GitReviewAccessAction, GitReviewAction, GitReviewFailure, ReviewAnchor, ReviewAssignment, ReviewDecision,
   ReviewDraft, ReviewPage, ReviewPost, ReviewReceipt, ReviewRecipient, ReviewRound, ReviewSummary, ReviewThread, ReviewTransition,
 } from "@keepdeck/plugin-api";
 
@@ -47,6 +47,95 @@ const emptyReview = { ...emptyThread, assignment: undefined, threads: [], next: 
 const initial: State = {
   ...emptyReview, open: false, seats: [], drafts: [], draftCursors: [], catalog: [], body: "", recovered: [],
 };
+
+export function mergeCatalog(existing: ReviewSummary[], incoming: ReviewSummary[]) {
+  const seen = new Set(existing.map(item => item.current.reviewUid));
+  return [...existing, ...incoming.filter(item => !seen.has(item.current.reviewUid))];
+}
+
+type Access = {
+  catalog: ReviewSummary[];
+  before?: number | null;
+  selected?: string;
+  seats: ReviewRecipient[];
+  assignment?: ReviewAssignment | null;
+  loading?: boolean;
+  failure?: GitReviewFailure;
+  revoked?: boolean;
+};
+const empty: Access = { catalog: [], seats: [] };
+
+/** One explicit visit to the public review catalog. No comparison, draft
+ * text or grant operation is retained by this controller. */
+export function createReviewAccess(git: Pick<GitOperations, "reviewAccess">, scope: string) {
+  let state = empty;
+  let active = false;
+  let pending: GitReviewAccessAction | undefined;
+  const listeners = new Set<() => void>();
+  function set(value: Access) {
+    state = value;
+    for (const listener of listeners) listener();
+  }
+
+  async function request(action: GitReviewAccessAction) {
+    if (!active || pending) return;
+    pending = action;
+    const earlier = action.kind === "reviews" && action.before !== undefined;
+    set({
+      ...(action.kind === "reviews" && !earlier ? empty : state),
+      ...(action.kind === "review" && { selected: action.reviewUid }),
+      loading: true, assignment: earlier ? state.assignment : undefined, failure: undefined, revoked: false,
+    });
+    const answer = await git.reviewAccess(scope, action)
+      .catch(() => ({ ok: false, error: "unavailable" } as const));
+    if (pending !== action) return;
+    pending = undefined;
+    const done = { ...state, loading: false };
+    // A refused or lost write is never replayed. Require a fresh read of
+    // the round and assignment before exposing another Revoke button.
+    if (!answer.ok) return set({
+      ...(answer.error === "denied" ? empty : done), assignment: undefined, failure: answer.error,
+    });
+    const { result, recipients: seats } = answer;
+    if (action.kind === "reviews" && result.kind === "reviews") {
+      return set({ ...done, catalog: mergeCatalog(state.catalog, result.items), before: result.before, seats });
+    }
+    if (action.kind === "review" && result.kind === "review" && result.review.current.reviewUid === action.reviewUid) {
+      const catalog = state.catalog.map(item => item.current.reviewUid === action.reviewUid ? result.review : item);
+      return set({ ...done, catalog, seats, assignment: result.assignment });
+    }
+    if (action.kind === "assign" && result.kind === "assignment" && result.assignment.assignmentUuid === null) {
+      return set({ ...done, seats, assignment: result.assignment, revoked: true });
+    }
+    set({ ...done, assignment: undefined, failure: "conflict" });
+  }
+
+  return {
+    subscribe(fn: () => void) { listeners.add(fn); return () => { listeners.delete(fn); }; },
+    getSnapshot: () => state,
+    start() {
+      active = true;
+      void request({ kind: "reviews" });
+      return () => { active = false; pending = undefined; state = empty; };
+    },
+    refresh() { return request({ kind: "reviews" }); },
+    earlier() {
+      if (state.before != null) return request({ kind: "reviews", before: state.before });
+    },
+    select(reviewUid: string) {
+      if (state.catalog.some(item => item.current.reviewUid === reviewUid)) {
+        return request({ kind: "review", reviewUid, page: { kind: "rounds", after: 0 } });
+      }
+    },
+    revoke() {
+      const { selected, assignment, catalog } = state;
+      const current = catalog.find(item => item.current.reviewUid === selected)?.current;
+      if (current && assignment?.assignmentUuid) {
+        return request({ kind: "assign", current, expectedEpoch: assignment.epoch, assignmentUuid: null });
+      }
+    },
+  };
+}
 
 export function currentSummary(state: State) {
   return state.catalog.find(item => item.current.reviewUid === state.current?.reviewUid);
@@ -199,8 +288,7 @@ export function createReview(git: Pick<GitOperations, "review">, file: GitCompar
     const result = await request(id, { kind: "reviews", before });
     if (result?.kind !== "reviews") return;
     const items = before ? state.catalog : [];
-    const seen = new Set(items.map(item => item.current.reviewUid));
-    const rows = [...items, ...result.items.filter(item => !seen.has(item.current.reviewUid))];
+    const rows = mergeCatalog(items, result.items);
     // Keep an older public selection visible while reloading its threads.
     // Otherwise the browser displays "New review" with an old UID still set.
     const pinned = currentSummary(state);

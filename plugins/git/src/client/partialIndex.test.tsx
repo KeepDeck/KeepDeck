@@ -348,6 +348,69 @@ it("checks a past publication in place and keeps retry available if the first re
     .toEqual(Array(2).fill({ kind: "deliveries", publicationId: "past" }));
 });
 
+it("revokes a public assignment from an older catalog page with no changes or diff", async () => {
+  const { host, click, button, git, pairs, update, refresh } = await mount();
+  update("clean", []);
+  await refresh();
+  const access = vi.mocked(git.reviewAccess);
+  const scope = { ok: true as const, recipients: [{ pane: "active", assignmentUuid: "other" }] };
+  const current = { reviewUid: "older", number: 2 };
+  const older = { current, number: 7, snapshot: "s" };
+  const recent = { ...older, current: { ...current, reviewUid: "recent" }, number: 11 };
+  access.mockResolvedValueOnce({ ...scope, result: { kind: "reviews", items: [recent], before: 11 } })
+    .mockResolvedValueOnce({ ...scope, result: { kind: "reviews", items: [recent, older], before: null } })
+    .mockResolvedValueOnce({ ...scope, result: {
+      kind: "review", review: older, assignment: { assignmentUuid: "retired", epoch: "old" },
+      items: { kind: "rounds", rows: [] }, next: null,
+    } })
+    .mockResolvedValueOnce({ ...scope, result: { kind: "assignment", assignment: { assignmentUuid: null, epoch: "new" } } });
+  expect(access).not.toHaveBeenCalled();
+  await click("Review access");
+  await click("Earlier reviews");
+  const field = present(host.querySelector<HTMLSelectElement>('[aria-label="Public review"]'), "public reviews");
+  expect([...field.options].map(item => item.value)).toEqual(["", "recent", "older"]);
+  await act(async () => {
+    field.value = "older";
+    field.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  const panel = present(host.querySelector(".kdg-review-access"), "assignments");
+  expect(panel.textContent).toContain("retired");
+  expect(panel.querySelector('[aria-label="Choose implementer"],textarea')).toBeNull();
+  expect(panel.textContent).not.toContain("New review");
+  await click("Revoke");
+  expect(panel.textContent).toContain("Assignment revoked");
+  expect(panel.textContent).not.toContain("Revoke");
+  expect(access.mock.calls).toEqual([
+    ["scope", { kind: "reviews" }],
+    ["scope", { kind: "reviews", before: 11 }],
+    ["scope", { kind: "review", reviewUid: "older", page: { kind: "rounds", after: 0 } }],
+    ["scope", { kind: "assign", current, expectedEpoch: "old", assignmentUuid: null }],
+  ]);
+  expect(git.review).not.toHaveBeenCalled();
+  expect(pairs).toEqual([]);
+  await click("Close review access");
+  expect(panel.isConnected).toBe(false);
+  expect(document.activeElement).toBe(button("Review access"));
+});
+
+it("retires the public catalog on workspace replacement even when the scope key is reused", async () => {
+  const { host, click, git, switchWorkspace } = await mount();
+  let resolve!: (value: Awaited<ReturnType<GitOperations["reviewAccess"]>>) => void;
+  const access = vi.mocked(git.reviewAccess)
+    .mockImplementationOnce(() => new Promise(done => { resolve = done; }))
+    .mockResolvedValueOnce({ ok: true, recipients: [], result: { kind: "reviews", items: [], before: null } });
+  await click("Review access");
+  await switchWorkspace();
+  expect(host.querySelector(".kdg-review-access")).toBeNull();
+  await click("Review access");
+  await act(async () => resolve({ ok: true, recipients: [], result: {
+    kind: "reviews", items: [{ current: { reviewUid: "old", number: 1 }, number: 55, snapshot: "s" }], before: null,
+  } }));
+  expect(host.textContent).toContain("No public reviews");
+  expect(host.textContent).not.toContain("Review #55");
+  expect(access).toHaveBeenCalledTimes(2);
+});
+
 it("keeps revocation available when the assigned agent is no longer in the checkout", async () => {
   const { host, click, button, git, pairs } = await mount();
   const review = vi.mocked(git.review);

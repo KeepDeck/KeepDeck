@@ -7,6 +7,12 @@
   border-top: 1px solid var(--kd-seam-strong);
   background: var(--kd-tile);
 }
+.kdg-review-access {
+  flex: 0 1 auto;
+  overflow: auto;
+  border-bottom: 1px solid var(--kd-seam);
+}
+.kdg-review-access .kdg-review-body { flex: none; }
 .kdg-review-bar, .kdg-review-row, .kdg-draft-row {
   display: flex;
   align-items: center;

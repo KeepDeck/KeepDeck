@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type {
-  GitReviewFailure, PaneSnapshot, ReviewAnchor, ReviewAuthor, ReviewPage, ReviewPost, ReviewRound,
+  GitReviewFailure, PaneSnapshot, ReviewAnchor, ReviewAuthor, ReviewPage, ReviewPost, ReviewRecipient, ReviewRound, ReviewSummary,
 } from "@keepdeck/plugin-api";
 import { Button, CloseIcon } from "@keepdeck/ui-kit";
 import { Markdown } from "@keepdeck/ui-kit/Markdown";
@@ -9,7 +9,7 @@ import { currentSummary, reviewDrafts, type ReviewModel } from "./reviewModel";
 import { gitName } from "./names";
 import "./review.css";
 
-const errors: Record<GitReviewFailure, string> = {
+export const reviewErrors: Record<GitReviewFailure, string> = {
   quotaExceeded: "Review storage is full. Check storage limits in Settings.",
   denied: "Access expired. Reopen the diff and check the review before retrying.",
   conflict: "The code or review changed. Refresh before continuing.",
@@ -56,15 +56,28 @@ function Location({ anchor, model }: { anchor: ReviewAnchor | null; model: Revie
   );
 }
 
-function Implementer({ model, name, locked }: {
-  model: ReviewModel;
+export function authorName(author: ReviewAuthor, seats: ReviewRecipient[], panes: PaneSnapshot[]) {
+  if (author.kind === "user") return "User";
+  const seat = seats.find(item => item.assignmentUuid === author.assignmentUuid);
+  const pane = panes.find(item => item.id === seat?.pane);
+  if (pane) return pane.name + " · " + pane.id;
+  return "Agent · " + (seat?.pane ?? author.assignmentUuid.slice(0, 8));
+}
+
+export function PublicOptions({ catalog }: { catalog: ReviewSummary[] }) {
+  return <>{catalog.map(item =>
+    <option key={item.current.reviewUid} value={item.current.reviewUid}>Review #{item.number} · Round {item.current.number}</option>)}</>;
+}
+
+export function Implementer({ active, grant, revoke, name, locked }: {
+  active?: string | null;
+  grant?: Pick<ReviewModel, "getSnapshot" | "assign">;
+  revoke(): void;
   name: (author: ReviewAuthor) => string;
   locked: boolean;
 }) {
-  const { seats, assignment } = model.getSnapshot();
   const [candidate, setCandidate] = useState("");
-  const active = assignment?.assignmentUuid;
-  const candidates = seats.filter(seat => seat.assignmentUuid !== active);
+  const candidates = grant?.getSnapshot().seats.filter(seat => seat.assignmentUuid !== active) ?? [];
   const target = candidates.find(seat => seat.assignmentUuid === candidate);
   if (!active && !candidates.length) return null;
   return (
@@ -72,9 +85,9 @@ function Implementer({ model, name, locked }: {
       <strong>Implementer</strong>
       {active && <>
         <span>{name({ kind: "agent", assignmentUuid: active })}</span>
-        <Button size="sm" variant="ghost" disabled={locked} onClick={() => void model.assign(null)}>Revoke</Button>
+        <Button size="sm" variant="ghost" disabled={locked} onClick={revoke}>Revoke</Button>
       </>}
-      {!!candidates.length && <>
+      {grant && !!candidates.length && <>
         <select aria-label="Choose implementer" disabled={locked} value={target?.assignmentUuid ?? ""}
           onChange={event => setCandidate(event.target.value)}>
           <option value="">Choose agent…</option>
@@ -82,7 +95,7 @@ function Implementer({ model, name, locked }: {
             {name({ kind: "agent", assignmentUuid })}
           </option>)}
         </select>
-        <Button size="sm" disabled={locked || !target} onClick={() => target && void model.assign(target.assignmentUuid)}>
+        <Button size="sm" disabled={locked || !target} onClick={() => target && void grant.assign(target.assignmentUuid)}>
           {active ? "Reassign" : "Assign"}
         </Button>
       </>}
@@ -112,13 +125,7 @@ export function ReviewPanel({ model, panes, copy, close }: PanelProps) {
     }
   }
 
-  function name(author: ReviewAuthor) {
-    if (author.kind === "user") return "User";
-    const seat = seats.find(item => item.assignmentUuid === author.assignmentUuid);
-    const pane = panes.find(item => item.id === seat?.pane);
-    if (pane) return pane.name + " · " + pane.id;
-    return "Agent · " + (seat?.pane ?? author.assignmentUuid.slice(0, 8));
-  }
+  const name = (author: ReviewAuthor) => authorName(author, seats, panes);
   function message(text: string) {
     return <Markdown className="kd-md" text={text} mode="message" onCopyCode={copy} onOpenUrl={url => void copy(url)} />;
   }
@@ -167,15 +174,14 @@ export function ReviewPanel({ model, panes, copy, close }: PanelProps) {
             <option value="">New review</option>
             {[...privateReviews.values()].map((item, index) =>
               <option key={item.reviewUid} value={item.reviewUid}>Private draft {index + 1} · Round {item.number}</option>)}
-            {state.catalog.map(item =>
-              <option key={item.current.reviewUid} value={item.current.reviewUid}>Review #{item.number} · Round {item.current.number}</option>)}
+            <PublicOptions catalog={state.catalog} />
           </select>}
         {!!state.before && !thread && <Button size="sm" disabled={locked} onClick={() => void model.earlier()}>Earlier reviews</Button>}
         <Button size="sm" variant="ghost" disabled={locked} onClick={() => void model.refresh()}>Refresh</Button>
         <Button size="sm" variant="ghost" label="Close review" onClick={close}><CloseIcon /></Button>
       </div>
       <div className="kdg-review-body" aria-busy={loading}>
-        {state.failure && <div role="alert">{errors[state.failure]}</div>}
+        {state.failure && <div role="alert">{reviewErrors[state.failure]}</div>}
         {loading && <span role="status">Updating review…</span>}
         {!thread && (state.olderDrafts || state.draftCursors.length > 0) && (
           <div className="kdg-review-row">
@@ -189,7 +195,8 @@ export function ReviewPanel({ model, panes, copy, close }: PanelProps) {
         {state.notice === "saved" && <span role="status">Draft saved · Only visible to you</span>}
         {state.notice === "published" && <span role="status">Published in KeepDeck</span>}
         {summary && !thread && state.assignment !== undefined &&
-          <Implementer key={state.assignment?.epoch ?? summary.current.reviewUid} model={model} name={name} locked={!!locked} />}
+          <Implementer key={state.assignment?.epoch ?? summary.current.reviewUid} active={state.assignment?.assignmentUuid}
+            grant={model} revoke={() => void model.assign(null)} name={name} locked={!!locked} />}
         {anotherSnapshot && (
           <div className="kdg-review-row">This round covers another snapshot.
             <Button size="sm" disabled={locked} onClick={() => void model.submit()}>Present as next round</Button>

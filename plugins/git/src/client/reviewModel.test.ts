@@ -1,6 +1,6 @@
 import type { GitComparison, GitOperations, GitReviewResult, ReviewDraft, ReviewThread } from "@keepdeck/plugin-api";
 import { expect, it, vi } from "vitest";
-import { createReview, type ReviewInputs } from "./reviewModel";
+import { createReview, createReviewAccess, type ReviewInputs } from "./reviewModel";
 
 const file: GitComparison = {
   scope: "scope", version: "version", before: null, edits: [],
@@ -266,4 +266,39 @@ it("retries a failed receipt check with the same publication, including on Refre
   expect(actions.filter(a => a.kind === "deliveries")).toEqual(
     Array(3).fill({ kind: "deliveries", publicationId: "batch" }),
   );
+});
+
+it.each(["denied", "conflict", "unavailable"] as const)("does not replay a %s public revocation", async error => {
+  const reply = { ok: true as const, recipients: [] };
+  const catalog = { ...reply, result: { kind: "reviews" as const, items: [summary], before: null } };
+  const reviewAccess = vi.fn<GitOperations["reviewAccess"]>()
+    .mockResolvedValueOnce(catalog)
+    .mockResolvedValueOnce({ ...reply, result: {
+      kind: "review", review: summary, assignment: { assignmentUuid: "prior", epoch: "old" },
+      items: { kind: "rounds", rows: [] }, next: null,
+    } })
+    .mockResolvedValueOnce({ ok: false, error })
+    .mockResolvedValueOnce(catalog);
+  const model = createReviewAccess({ reviewAccess }, "scope");
+  const ready = new Promise<void>(resolve => {
+    const stop = model.subscribe(() => {
+      if (!model.getSnapshot().loading) { stop(); resolve(); }
+    });
+  });
+  const close = model.start();
+  await ready;
+  expect(model.getSnapshot().catalog).toHaveLength(1);
+  await model.select("other");
+  await model.select("uid");
+  await Promise.all([model.revoke(), model.revoke()]);
+  expect(model.getSnapshot().failure).toBe(error);
+  expect(model.getSnapshot().assignment).toBeUndefined();
+  if (error === "denied") expect(model.getSnapshot().catalog).toEqual([]);
+  await model.revoke();
+  await model.refresh();
+  await model.revoke();
+  expect(reviewAccess.mock.calls.map(([, action]) => action.kind)).toEqual(["reviews", "review", "assign", "reviews"]);
+  close();
+  await model.refresh();
+  expect(reviewAccess).toHaveBeenCalledTimes(4);
 });
