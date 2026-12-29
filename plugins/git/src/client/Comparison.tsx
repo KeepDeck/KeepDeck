@@ -1,4 +1,4 @@
-import { useRef, useState, type Ref } from "react";
+import { useRef, useState, type Ref, type RefObject } from "react";
 import { langFor } from "@keepdeck/code-kit";
 import type { GitComparison, GitFileVersion } from "@keepdeck/plugin-api";
 import { Button, ChevronDownIcon, ChevronUpIcon, CloseIcon } from "@keepdeck/ui-kit";
@@ -58,16 +58,17 @@ interface ComparisonProps {
   path: string;
   versionLabel: string;
   closeRef: Ref<HTMLButtonElement>;
+  stepRef: RefObject<StepChange | null>;
   onClose(): void;
 }
 
-export function Comparison({ comparison, path, versionLabel, closeRef, onClose }: ComparisonProps) {
+export function Comparison({ comparison, path, versionLabel, closeRef, stepRef, onClose }: ComparisonProps) {
   const [mode, setMode] = useState<DiffMode>("hunks");
   const [wrap, setWrap] = useState(true);
-  const step = useRef<StepChange>(null);
   const left = textOf(comparison?.before ?? null);
   const right = textOf(comparison?.after ?? null);
   const available = !!comparison?.edits && left !== undefined && right !== undefined && !!(left || right);
+  const canStep = available && mode !== "file" && !!comparison.edits?.length;
 
   return (
     <>
@@ -76,12 +77,14 @@ export function Comparison({ comparison, path, versionLabel, closeRef, onClose }
         {available && <Segmented className="kdg-modes" ariaLabel="Diff view" size="sm"
           options={modes} value={mode} onChange={setMode} />}
         <div className="kdg-options">
-          {available && mode !== "file" && !!comparison.edits?.length && (
+          {canStep && (
             <div className="kdg-change-steps" role="group" aria-label="Change navigation">
-              <Button size="sm" variant="ghost" title="Previous change" onClick={() => step.current?.(-1)}>
+              <Button size="sm" variant="ghost" label="Previous change" title="Previous change (⌥↑)"
+                keyShortcuts="Alt+ArrowUp" onClick={() => stepRef.current?.(-1)}>
                 <ChevronUpIcon />
               </Button>
-              <Button size="sm" variant="ghost" title="Next change" onClick={() => step.current?.(1)}>
+              <Button size="sm" variant="ghost" label="Next change" title="Next change (⌥↓)"
+                keyShortcuts="Alt+ArrowDown" onClick={() => stepRef.current?.(1)}>
                 <ChevronDownIcon />
               </Button>
             </div>
@@ -94,7 +97,8 @@ export function Comparison({ comparison, path, versionLabel, closeRef, onClose }
           <CloseIcon />
         </Button>
       </header>
-      {comparison && <Content key={path} comparison={comparison} left={left} right={right} mode={mode} wrap={wrap} stepRef={step} />}
+      {comparison && <Content key={path} comparison={comparison} left={left} right={right} mode={mode} wrap={wrap}
+        stepRef={canStep ? stepRef : null} />}
     </>
   );
 }

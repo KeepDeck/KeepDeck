@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { GitFailure, GitHead, GitOperations, PluginClipboard, ViewContribution } from "@keepdeck/plugin-api";
 import { Button, ContextMenu, GitBranchIcon, noAutoCorrect, RefreshIcon } from "@keepdeck/ui-kit";
+import type { StepChange } from "@keepdeck/ui-kit/DiffView";
 import { Navigation } from "./Navigation";
 import type { NavigationItem } from "./navigationModel";
 import { actionsFor, type GitItem, type OpenMenu } from "./objectMenu";
@@ -105,6 +106,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
     preview.open(file);
   }, [graph, preview]);
   const steps = useRef<Steps | null>(null);
+  const stepChange = useRef<StepChange>(null);
   const navigation = source && { source, close: preview.close, steps };
   useLayoutEffect(() => {
     const old = previous.current;
@@ -180,14 +182,18 @@ function Panel({ session, graph, git, preview, clipboard }: {
         {snapshot ? (
           <div className="kdg-body" onPointerDownCapture={() => setDrawer(false)}
             onFocusCapture={() => setDrawer(false)} onKeyDownCapture={event => {
-              if (!source || event.defaultPrevented || event.nativeEvent.isComposing ||
-                  event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+              if (!source || !interactive || menu || event.defaultPrevented || event.nativeEvent.isComposing ||
+                  event.ctrlKey || event.metaKey || event.shiftKey) return;
               const element = event.currentTarget.ownerDocument.defaultView?.Element;
               const target = event.target;
               if (!element || !(target instanceof element) ||
-                  !target.closest(".kdg-preview, .kdg-file-steps, .kdg-change") ||
-                  target.closest("input, textarea, select, [contenteditable]")) return;
-              if (event.key === "ArrowLeft") {
+                  target.closest("input, textarea, select, [contenteditable], [role=textbox], [role=combobox], [role=menu], [role=menuitem]")) return;
+              if (!target.closest(".kdg-preview, .kdg-file-steps") &&
+                  !target.closest(event.altKey ? ".kdg-working" : ".kdg-change")) return;
+              if (event.altKey) {
+                if (!stepChange.current || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return;
+                stepChange.current(event.key === "ArrowUp" ? -1 : 1);
+              } else if (event.key === "ArrowLeft") {
                 if (target.closest('[role="radiogroup"]') || (source.kind === "local" && source.view.kind === "conflict")) return;
                 preview.close();
               } else if (event.key === "ArrowUp" || event.key === "ArrowDown") {
@@ -207,7 +213,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
                 {file && (
                   <section className="kdg-preview" aria-label="Changes in file">
                     <Comparison comparison={file.comparison} path={file.source.path} versionLabel={fileLabel(file.source)}
-                      closeRef={closeDiff} onClose={preview.close} />
+                      closeRef={closeDiff} stepRef={stepChange} onClose={preview.close} />
                     {file.failure ? (
                       <div className="kdg-note" role="status">
                         {file.failure === "stale" ? "The comparison is out of date." : problems[file.failure]}{" "}

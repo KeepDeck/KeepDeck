@@ -1,16 +1,18 @@
 // @vitest-environment happy-dom
-import { act } from "react";
+import { act, createRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as codeKit from "@keepdeck/code-kit";
 import type { GitComparison, GitContent, GitFileVersion, GitName } from "@keepdeck/plugin-api";
 import { present } from "@keepdeck/plugin-api/testing";
+import type { StepChange } from "@keepdeck/ui-kit/DiffView";
 import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtualGeometry.test-support";
 import { Comparison } from "./Comparison";
 
 let host: HTMLDivElement;
 let root: Root;
 let restore: () => void;
+const stepRef = createRef<StepChange>();
 
 beforeEach(() => {
   installResizeObserver();
@@ -33,7 +35,7 @@ function file(content: GitContent, path: GitName = "notes", mode = 0o100644): Gi
 function show(before: GitFileVersion | null, after: GitFileVersion | null, edits: GitComparison["edits"]) {
   return act(async () => {
     root.render(<Comparison comparison={{ scope: "scope", version: "v", before, after, edits }}
-      path="notes" versionLabel="Unstaged" closeRef={null} onClose={() => {}} />);
+      path="notes" versionLabel="Unstaged" closeRef={null} stepRef={stepRef} onClose={() => {}} />);
   });
 }
 
@@ -44,14 +46,33 @@ async function choose(mode: string) {
   });
 }
 
+function changeButton(direction: "Previous" | "Next") {
+  return present(host.querySelector<HTMLButtonElement>(`[aria-label="${direction} change"]`), direction);
+}
+
 function step(direction: "Previous" | "Next") {
-  const control = present(host.querySelector<HTMLButtonElement>(`[title="${direction} change"]`), direction);
-  act(() => control.click());
+  act(() => changeButton(direction).click());
 }
 
 function currentLines() {
   return [...host.querySelectorAll("[data-current-change] .kd-code__text")].map(node => node.textContent);
 }
+
+it("advertises shortcuts only while change navigation is available", async () => {
+  const text = file({ kind: "text", text: "new\n" });
+  await show(null, text, [{ before: 0, after: 0, removed: 0, added: 1 }]);
+  expect(changeButton("Previous").title).toBe("Previous change (⌥↑)");
+  expect(changeButton("Previous").getAttribute("aria-keyshortcuts")).toBe("Alt+ArrowUp");
+  expect(changeButton("Next").title).toBe("Next change (⌥↓)");
+  expect(changeButton("Next").getAttribute("aria-keyshortcuts")).toBe("Alt+ArrowDown");
+  await choose("File");
+  expect(stepRef.current).toBeNull();
+  await choose("Inline");
+  expect(stepRef.current).toBeTypeOf("function");
+  await show(text, text, []);
+  expect(stepRef.current).toBeNull();
+  expect(host.querySelector("[aria-keyshortcuts]")).toBeNull();
+});
 
 it.each(["Hunks", "Inline", "Split"])("cycles by edit in %s even when several ranges fit on screen", async mode => {
   const left = file({ kind: "text", text: "old\nolder\na\ngone\nb\n" });
