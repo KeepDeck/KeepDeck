@@ -81,6 +81,29 @@ const HELPER: &str = "/usr/bin/git credential-osxkeychain";
 #[cfg(not(target_os = "macos"))]
 const HELPER: &str = "/usr/lib/git-core/git-credential-libsecret";
 
+fn https(git: &mut Command) {
+    git.env("GIT_ALLOW_PROTOCOL", "https").args([
+        "-c",
+        "http.followRedirects=false",
+        "-c",
+        "http.sslVerify=true",
+        "-c",
+        "credential.useHttpPath=true",
+        "-c",
+        "credential.interactive=false",
+    ]);
+}
+
+pub(crate) fn public_clone(scratch: &Scratch, address: &str) -> Option<Command> {
+    if !address.starts_with("https://") || !config::valid_url(address) {
+        return None;
+    }
+    let mut git = scratch.git();
+    git.args(["-c", "credential.helper="]);
+    https(&mut git);
+    Some(git)
+}
+
 impl Contact {
     /// Resolve includes and rewrites without asking a helper for credentials.
     /// The agent socket can only be drawn from the host's own environment.
@@ -167,16 +190,7 @@ impl Contact {
             .args(["-c", "credential.helper="]);
         match self.access {
             Access::Anonymous | Access::SystemCredentials => {
-                git.env("GIT_ALLOW_PROTOCOL", "https").args([
-                    "-c",
-                    "http.followRedirects=false",
-                    "-c",
-                    "http.sslVerify=true",
-                    "-c",
-                    "credential.useHttpPath=true",
-                    "-c",
-                    "credential.interactive=false",
-                ]);
+                https(&mut git);
                 if self.access == Access::SystemCredentials {
                     // Git also requests store/erase. A failed operation must
                     // never edit the system keychain. No user-supplied shell text.

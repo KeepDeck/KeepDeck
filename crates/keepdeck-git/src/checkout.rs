@@ -1,6 +1,8 @@
 //! Keep the identity of a selected directory and its Git checkout across
 //! asynchronous reads. An open directory keeps its inode from being reused.
 
+pub mod setup;
+
 use crate::layout::{discover, discover_with_cancel, Layout};
 use crate::GitError;
 use std::fs::{self, File};

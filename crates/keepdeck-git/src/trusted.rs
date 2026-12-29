@@ -123,18 +123,21 @@ impl Agent {
 pub(crate) struct Scratch(TempDir);
 
 impl Scratch {
+    pub(crate) fn empty() -> Result<Self, Error> {
+        tempfile::Builder::new()
+            .permissions(std::fs::Permissions::from_mode(0o700))
+            .tempdir()
+            .map(Self)
+            .map_err(|_| Error::Unavailable)
+    }
+
     pub(crate) fn new(oid_len: usize, cancelled: &AtomicBool) -> Result<Self, Error> {
         let format = match oid_len {
             40 => "--object-format=sha1",
             64 => "--object-format=sha256",
             _ => return Err(Error::Unavailable),
         };
-        let dir = Self(
-            tempfile::Builder::new()
-                .permissions(std::fs::Permissions::from_mode(0o700))
-                .tempdir()
-                .map_err(|_| Error::Unavailable)?,
-        );
+        let dir = Self::empty()?;
         let mut init = dir.git();
         init.args(["init", "--bare", "--quiet", "--template=", format, "."]);
         run(init, Stdio::null(), 1024, cancelled)?;
