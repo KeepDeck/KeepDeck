@@ -497,6 +497,52 @@ fn the_tokenizer_bounds_pending_tags_and_keeps_split_utf8_text() {
 }
 
 #[test]
+fn repeated_resources_decode_once_and_charge_each_copy_before_publish() {
+    let dir = tempfile::tempdir().unwrap();
+    let service = service(dir.path());
+    let path = dir.path().join("page.html");
+    fs::write(&path, "page").unwrap();
+    for name in ["big", "small", "bad"] {
+        fs::write(dir.path().join(name), name).unwrap();
+    }
+    let req = request(&service, &path);
+    let State::Reading(binding) = &req.state else {
+        unreachable!();
+    };
+    let doc = Document::open(binding, &req.path).unwrap();
+    let mut resources = resources::Resources::new(&req, &doc, binding);
+    let raster = |width, height| domain::Raster {
+        src: "pixels".into(),
+        width,
+        height,
+    };
+    let big = resources.image_with(&path, "big", |_, limit| {
+        assert_eq!(limit, 8_000_000);
+        Ok(raster(2500, 2000))
+    });
+    assert!(big.is_some());
+    let never = |_: &[u8], _: u64| -> Result<domain::Raster> { panic!("decoded twice") };
+    for _ in 0..12 {
+        assert!(resources.image_with(&path, "./big?cache", never).is_none());
+    }
+    assert!(resources
+        .image_with(&path, "bad", |_, limit| {
+            assert_eq!(limit, 3_000_000);
+            Err(Error::TooLarge)
+        })
+        .is_none());
+    assert!(resources.image_with(&path, "bad", never).is_none());
+    let small = resources.image_with(&path, "small", |_, _| Ok(raster(1000, 1000)));
+    assert!(small.is_some());
+    assert_eq!(resources.image_with(&path, "small#x", never), small);
+    assert_eq!(resources.image_with(&path, "small", never), small);
+    assert!(resources.image_with(&path, "small", never).is_none());
+    assert!(resources.finish().is_ok());
+    fs::write(dir.path().join("small"), "replacement").unwrap();
+    assert_eq!(resources.finish(), Err(Error::Changed));
+}
+
+#[test]
 fn the_document_and_styles_share_one_budget_and_images_have_a_request_limit() {
     let dir = tempfile::tempdir().unwrap();
     let service = service(dir.path());
