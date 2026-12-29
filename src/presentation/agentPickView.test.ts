@@ -58,7 +58,10 @@ describe("sourceAgentBlock", () => {
     expect(sourceAgentBlock([claude], false, "codex", "fork")).toContain("“codex” is not available");
     expect(sourceAgentBlock([claude, gone], false, "codex", "fork")).toContain("CODEX is not installed");
     expect(sourceAgentBlock([claude, agent("codex", ["session.new"])], false, "codex", "fork")).toBe("CODEX cannot fork a session");
-    // No CLI found at all: the catalog offers every agent, so this one too.
+    // No CLI that forks found at all: each that could is offered, whatever
+    // else is installed.
     expect(sourceAgentBlock([gone], false, "codex", "fork")).toBeNull();
+    expect(sourceAgentBlock([agent("claude", ["session.new"]), gone], false, "codex", "fork")).toBeNull();
+    expect(sourceAgentBlock([agent("claude", ["session.new"]), gone], false, "codex", "new")).toContain("CODEX is not installed");
   });
 });

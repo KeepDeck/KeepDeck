@@ -71,12 +71,14 @@ export interface AgentInfo {
   path: string | null;
 }
 
-/** Agents that can create a fresh pane. Within that launchable set, prefer
- * installed CLIs but keep the full set when none resolve ([F1]). */
-export function selectableAgents(agents: AgentInfo[]): AgentInfo[] {
-  const launchable = agents.filter((agent) =>
-    hasAgentFeature(agent.features, AGENT_FEATURE.newSession),
-  );
+/** Agents that can start a pane by `feature` — a fresh one unless said.
+ * Within that launchable set, prefer installed CLIs but keep the full set
+ * when none resolve ([F1]). */
+export function selectableAgents(
+  agents: AgentInfo[],
+  feature: string = AGENT_FEATURE.newSession,
+): AgentInfo[] {
+  const launchable = agents.filter((agent) => hasAgentFeature(agent.features, feature));
   const installed = launchable.filter((agent) => agent.installed);
   return installed.length > 0 ? installed : launchable;
 }

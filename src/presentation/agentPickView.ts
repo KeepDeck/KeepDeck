@@ -1,6 +1,6 @@
 import {
-  agentSessionCapabilities,
-  agentSupportsNew,
+  AGENT_FEATURE,
+  agentHasFeature,
   selectableAgents,
   type AgentInfo,
   type AgentType,
@@ -42,14 +42,21 @@ export function agentPickView(
   return { kind: "pick", value: selected, options };
 }
 
+/** What an agent's plugin declares to be started each way. */
+const STARTS_BY: Record<SessionStartMode, string> = {
+  new: AGENT_FEATURE.newSession,
+  resume: AGENT_FEATURE.resumeSession,
+  fork: AGENT_FEATURE.forkSession,
+};
+
 /** Whether `agent`'s plugin declares what starting it this way takes. */
 export function agentStartsBy(agents: AgentInfo[], agent: AgentType | null, mode: SessionStartMode): boolean {
-  return mode === "new" ? agentSupportsNew(agents, agent) : agentSessionCapabilities(agents, agent)[mode];
+  return agentHasFeature(agents, agent, STARTS_BY[mode]);
 }
 
 /** Why the agent of the session the dialog opened on cannot start this way,
- * said under the Agent field — null when it can. With no CLI found at all
- * the catalog offers every agent ([`selectableAgents`]), and so does this. */
+ * said under the Agent field — null when it can. The words send the person
+ * back through the dialog: CLIs are looked for as it opens. */
 export function sourceAgentBlock(
   agents: AgentInfo[],
   loading: boolean,
@@ -58,11 +65,15 @@ export function sourceAgentBlock(
 ): string | null {
   const agent = agents.find((candidate) => candidate.id === source);
   if (!agent) {
-    return loading ? LOOKING : `“${source}” is not available — install its CLI and enable its plugin, or pick another agent`;
+    return loading
+      ? LOOKING
+      : `“${source}” is not available — install its CLI, enable its plugin in Settings → Plugins and reopen this dialog, or pick another agent`;
   }
-  if (!agent.installed && agents.some((other) => other.installed)) {
-    return `${agent.label} is not installed — install its CLI, or pick another agent`;
+  if (!agentStartsBy(agents, source, mode)) {
+    return mode === "new" ? `${agent.label} cannot start a new session` : `${agent.label} cannot ${mode} a session`;
   }
-  if (agentStartsBy(agents, source, mode)) return null;
-  return mode === "new" ? `${agent.label} cannot start a new session` : `${agent.label} cannot ${mode} a session`;
+  if (!selectableAgents(agents, STARTS_BY[mode]).includes(agent)) {
+    return `${agent.label} is not installed — install its CLI and reopen this dialog, or pick another agent`;
+  }
+  return null;
 }
