@@ -1268,6 +1268,33 @@ it("switches from a branch form to a worktree and binds a single child to the re
   expect(worktrees).toHaveBeenCalledTimes(2);
 });
 
+it("offers only free local branches from the worktree header and reviews the selected tip", async () => {
+  const commit = "b".repeat(40);
+  const { planWorktree, confirm, worktrees, changed } = await client([
+    ref("refs/heads/topic"), ref("refs/heads/taken"), ref("refs/remotes/origin/free"),
+    { ...ref("refs/heads/free"), oid: commit, commit },
+  ], [], [{ ...linked, branch: "taken", locked: true }]);
+  act(() => present(host.querySelector<HTMLButtonElement>('[data-create="worktree"]'), "create worktree").click());
+  act(() => worktreeButton("Existing").click());
+  await act(async () => worktreeButton("Choose parent").click());
+  worktreeField("Directory name", "copy");
+  expect(worktreeButton("Review").disabled).toBe(true);
+  const select = present(host.querySelector<HTMLSelectElement>(".kdg-worktree-form select"), "existing branch");
+  expect([...select.options].map(option => option.value)).toEqual(["", "free"]);
+  act(() => { select.value = "free"; select.dispatchEvent(new Event("change", { bubbles: true })); });
+  expect(host.querySelector(".kdg-worktree-form code")?.textContent).toBe(commit);
+  await act(async () => worktreeButton("Review").click());
+  expect(planWorktree).toHaveBeenCalledExactlyOnceWith("scope", "status",
+    { kind: "create", branch: "free", newBranch: false, commit, path: "/parent/copy" });
+  expect(confirm()).not.toBeNull();
+  worktrees.mockResolvedValueOnce({ ok: true, value: [
+    { ...linked, branch: "taken" }, { ...linked, id: "another", path: "/another", branch: "free" },
+  ] });
+  await act(async () => changed());
+  expect(confirm()).toBeNull();
+  expect(host.textContent).toContain("No free local branches");
+});
+
 it("reviews a local branch without creating it and shows the occupied branch refusal", async () => {
   const { menu, planWorktree, confirm } = await client([ref("refs/heads/topic/nested")]);
   const create = menu("topic/nested")("Create worktree");

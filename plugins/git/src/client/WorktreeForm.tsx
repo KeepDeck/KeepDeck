@@ -1,13 +1,14 @@
 import type {
-  GitFailure, GitOperations, GitResult, GitSnapshot, GitWorktreeAction, GitWorktreePlan,
+  GitFailure, GitOperations, GitResult, GitSnapshot, GitWorktree, GitWorktreeAction, GitWorktreePlan,
 } from "@keepdeck/plugin-api";
 import { Button, noAutoCorrect } from "@keepdeck/ui-kit";
 import { Segmented } from "@keepdeck/ui-kit/Segmented";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { worktreeLabels } from "./activity";
 import { reasons } from "./GitActivity";
 import { gitName } from "./names";
 import { ConfirmPlan } from "./NavigationForm";
+import { freeBranches } from "./navigationModel";
 import type { WorktreeTarget } from "./objectMenu";
 
 type Mode = "new" | "existing" | "detached";
@@ -38,9 +39,10 @@ function consequence(action: GitWorktreeAction) {
   }
 }
 
-export function WorktreeForm({ git, snapshot, target, busy, leaving, close, start, revision }: {
+export function WorktreeForm({ git, snapshot, trees, target, busy, leaving, close, start, revision }: {
   git: Pick<GitOperations, "pickWorktreeParent" | "openWorktree" | "planWorktree">;
   snapshot: GitSnapshot;
+  trees?: GitResult<GitWorktree[]>;
   target: WorktreeTarget;
   busy: boolean;
   leaving: boolean;
@@ -51,13 +53,18 @@ export function WorktreeForm({ git, snapshot, target, busy, leaving, close, star
   const { scope, version } = snapshot;
   const { kind } = target;
   const tree = kind === "create" ? undefined : target.tree;
-  const sourceBranch = kind === "create" ? target.branch : target.tree.branch;
   const label = kind === "open" ? "Open as workspace" : worktreeLabels[kind];
   const destination = kind === "create" || kind === "move";
   const [parent, setParent] = useState<string>();
   const [name, setName] = useState(kind === "move" ? target.tree.path.split("/").pop() ?? "" : "");
   const [branch, setBranch] = useState("");
   const [mode, setMode] = useState<Mode>("new");
+  const [existing, setExisting] = useState(kind === "create" ? target.branch ?? "" : "");
+  const choices = useMemo(() => mode === "existing" && trees?.ok ? freeBranches(snapshot, trees.value) : undefined,
+    [mode, snapshot, trees]);
+  const tip = choices?.get(existing);
+  const sourceBranch = mode === "existing" ? undefined : kind === "create" ? target.branch : target.tree.branch;
+  const sourceCommit = mode === "existing" ? tip : kind === "create" ? target.commit : target.tree.head;
   const [review, setReview] = useState<GitWorktreeAction | undefined>(
     kind === "lock" || kind === "unlock" || kind === "remove" ? { kind, id: target.tree.id } : undefined,
   );
@@ -77,6 +84,10 @@ export function WorktreeForm({ git, snapshot, target, busy, leaving, close, star
   useLayoutEffect(() => {
     setResult(undefined);
     if (!review || leaving) return;
+    if (review.kind === "create" && !review.newBranch && review.commit !== tip) {
+      setReview(undefined);
+      return;
+    }
     let active = true;
     const action = review;
     function accept(value: GitResult<GitWorktreePlan>) {
@@ -86,7 +97,7 @@ export function WorktreeForm({ git, snapshot, target, busy, leaving, close, star
     }
     void git.planWorktree(scope, version, action).then(accept, () => accept({ ok: false, error: "unavailable" }));
     return () => { active = false; };
-  }, [git, scope, version, target, leaving, review, revision]);
+  }, [git, scope, version, target, leaving, review, revision, tip]);
 
   function reset() {
     setResult(undefined);
@@ -124,7 +135,8 @@ export function WorktreeForm({ git, snapshot, target, busy, leaving, close, star
   const disabled = busy || leaving || waiting;
   const valid = name && name.trim() === name && !name.includes("/") && !name.includes("\0") && name !== "." && name !== "..";
   const path = parent && valid ? (parent.endsWith("/") ? parent : parent + "/") + name : undefined;
-  const canReview = !disabled && path && path !== tree?.path && (kind !== "create" || mode !== "new" || !!branch.trim());
+  const canReview = !disabled && path && path !== tree?.path
+    && (kind !== "create" || (mode === "new" ? !!branch.trim() : mode === "detached" || !!tip));
   function check() {
     if (!canReview || !path || review) return;
     if (kind === "move") setReview({ kind, path, id: target.tree.id });
@@ -132,7 +144,7 @@ export function WorktreeForm({ git, snapshot, target, busy, leaving, close, star
     const { commit } = target;
     if (mode === "detached") setReview({ kind: "detach", path, commit });
     else if (mode === "new") setReview({ kind, path, commit, branch, newBranch: true });
-    else if (target.branch) setReview({ kind, path, commit, branch: target.branch, newBranch: false });
+    else if (tip) setReview({ kind, path, commit: tip, branch: existing, newBranch: false });
   }
   return (
     <section ref={form} className="kdg-plan-form kdg-worktree-form" aria-label={label}
@@ -148,7 +160,7 @@ export function WorktreeForm({ git, snapshot, target, busy, leaving, close, star
       <div className="kdg-plan-source kd-selectable">
         {tree && <><span>Current directory</span><bdi>{gitName(tree.path)}</bdi></>}
         {sourceBranch && <><span>Source branch</span><bdi>{gitName(sourceBranch)}</bdi></>}
-        <code>{kind === "create" ? target.commit : target.tree.head}</code>
+        {sourceCommit && <code>{sourceCommit}</code>}
       </div>
       {kind === "open" && <>
         {waiting ? <p role="status">Opening workspace…</p>
@@ -162,12 +174,20 @@ export function WorktreeForm({ git, snapshot, target, busy, leaving, close, star
           setMode(value);
         }} options={[
           { value: "new", label: "New branch" },
-          { value: "existing", label: "Existing", disabled: !target.branch },
+          { value: "existing", label: "Existing" },
           { value: "detached", label: "Detached" },
         ]} />
         {mode === "new" && <label>New branch
           <input {...noAutoCorrect} value={branch} onChange={event => setBranch(event.currentTarget.value)} />
         </label>}
+        {mode === "existing" && (!trees ? <p role="status">Checking local branches…</p>
+          : !trees.ok ? <p role="alert">{reasons[trees.error]}</p>
+          : choices?.size ? <label>Existing branch
+            <select value={tip ? existing : ""} disabled={disabled} onChange={event => setExisting(event.currentTarget.value)}>
+              <option value="" disabled>Choose a free local branch</option>
+              {[...choices.keys()].map(name => <option key={name} value={name}>{gitName(name)}</option>)}
+            </select>
+          </label> : <p role="status">No free local branches. Create a new branch or use Detached.</p>)}
       </>}
       {destination && <>
         <button type="button" className="kd-btn kd-btn--sm kd-btn--secondary" data-git-parent=""

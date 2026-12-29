@@ -5,18 +5,13 @@ import { VirtualList } from "@keepdeck/ui-kit/VirtualList";
 import {
   canOpenWorktree, directories, navigationRows, remoteEntry, type Entry, type Group, type NavigationItem, type NavigationRow, type ReferenceGroups,
 } from "./navigationModel";
+import { useSettings, type Source } from "./useSettings";
 import "./navigation.css";
 
 interface AddControl {
   expanded: boolean;
   disabled: boolean;
   toggle(): void;
-}
-
-interface Source<T> {
-  read(scope: string, wanted: () => boolean): Promise<GitResult<T[]>>;
-  scope: string;
-  revision: number;
 }
 
 interface Props {
@@ -33,7 +28,12 @@ interface Props {
   addWorktree?: AddControl;
   addTag?: AddControl;
   remotes?: Source<GitRemote> & { edit(remote: GitRemote): void };
-  worktrees?: Source<GitWorktree> & { cwd?: string; open(tree: GitWorktree): void };
+  worktrees?: {
+    list?: GitResult<GitWorktree[]>;
+    visible(show: boolean): void;
+    cwd?: string;
+    open(tree: GitWorktree): void;
+  };
   covered?: boolean;
   dismissForm?(): void;
 }
@@ -41,21 +41,6 @@ interface Props {
 const height = 26;
 const keyOf = (row: NavigationRow) => row.key;
 const byKey = { focusVisible: true, preventScroll: true };
-
-function useSettings<T>(source?: Source<T>) {
-  const [list, setList] = useState<GitResult<T[]>>();
-  const read = source?.read;
-  const scope = source?.scope;
-  const revision = source?.revision;
-  useLayoutEffect(() => {
-    setList(undefined);
-    if (!read || !scope) return;
-    let active = true;
-    void read(scope, () => active).then(result => { if (active) setList(result); });
-    return () => { active = false; };
-  }, [read, scope, revision]);
-  return list;
-}
 
 function Add({ control, type }: { control: AddControl; type: "branch" | "remote" | "worktree" | "tag" }) {
   const label = { tag: "Create tag", branch: "Create branch", remote: "Add remote", worktree: "Create worktree" }[type];
@@ -76,8 +61,13 @@ export function Navigation({ workspace, teamId, referenceGroups, initialFolded, 
   const showRemotes = !!remotes;
   const expanded = remotes && !folded.has("remotes");
   const list = useSettings(expanded ? remotes : undefined);
-  const showTrees = worktrees && !folded.has("directories");
-  const trees = useSettings(showTrees ? worktrees : undefined);
+  const showTrees = !!worktrees && !folded.has("directories");
+  const visible = worktrees?.visible;
+  useLayoutEffect(() => {
+    visible?.(showTrees);
+    return () => visible?.(false);
+  }, [visible, showTrees]);
+  const trees = showTrees ? worktrees?.list : undefined;
   const rows = useMemo(() => navigationRows({
     directories: directories(workspace, teamId, trees?.ok ? trees.value : undefined), ...referenceGroups,
     remotes: list?.ok ? [...list.value.map(remoteEntry), ...referenceGroups.remotes] : referenceGroups.remotes,

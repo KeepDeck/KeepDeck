@@ -69,6 +69,20 @@ export function referenceIndex(snapshot?: GitSnapshot) {
   return { labels, groups };
 }
 
+export function freeBranches(snapshot: GitSnapshot, trees: GitWorktree[]) {
+  const taken = new Set(trees.map(tree => tree.branch));
+  const { head } = snapshot;
+  if (head.kind !== "detached" && typeof head.branch === "string") taken.add(head.branch);
+  const branches = new Map<string, string>();
+  const prefix = "refs/heads/";
+  for (const { name, symbolic, commit } of snapshot.repository?.refs ?? []) {
+    if (typeof name !== "string" || !name.startsWith(prefix) || symbolic || !commit) continue;
+    const branch = name.slice(prefix.length);
+    if (!taken.has(branch)) branches.set(branch, commit);
+  }
+  return branches;
+}
+
 export function canOpenWorktree(tree: GitWorktree, cwd?: string) {
   return !tree.bare && !tree.prunable && tree.path !== cwd;
 }

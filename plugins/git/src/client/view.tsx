@@ -5,6 +5,7 @@ import type { StepChange } from "@keepdeck/ui-kit/DiffView";
 import { isEventNode } from "@keepdeck/ui-kit/useAwayClose";
 import { RepositorySetup } from "./RepositorySetup";
 import { Navigation } from "./Navigation";
+import { useSettings } from "./useSettings";
 import type { NavigationItem } from "./navigationModel";
 import { actionsFor, type BranchTarget, type GitItem, type OpenMenu, type RemoteSelection, type PushTarget, type TagTarget, type TrackingTarget, type WorktreeTarget } from "./objectMenu";
 import { WorktreeForm } from "./WorktreeForm";
@@ -275,6 +276,10 @@ function Panel({ session, graph, git, preview, clipboard }: {
   const canPlan = interactive && scope?.extent === "checkout" && repo?.operation.kind === "none"
     && scope.recovery?.kind !== "unavailable" && !preview.hasDrafts();
   const canBrowse = interactive && !!snapshot && !!repo && scope?.extent === "checkout";
+  const [showTrees, setShowTrees] = useState(false);
+  const creating = form?.target.type === "worktree" && form.target.action.kind === "create";
+  const trees = useSettings(visible && canBrowse && snapshot && (showTrees || creating)
+    ? { read: session.worktrees, scope: snapshot.scope, revision: worktreeRevision } : undefined);
   function canShow(target: FormTarget) {
     if (target.type === "submodule") return interactive && !!snapshot?.submodulesUnchecked;
     if (target.type === "recovery") return canBrowse && !!scope?.pendingPushes?.length;
@@ -443,7 +448,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
             kind: "create", commit: head.oid, branch: head.kind === "branch" && typeof head.branch === "string" ? head.branch : null,
           } }) : undefined}
           worktrees={canBrowse && snapshot ? {
-            read: session.worktrees, scope: snapshot.scope, revision: worktreeRevision,
+            list: trees, visible: setShowTrees,
             cwd: directory?.cwd, open: tree => openForm({ type: "worktree", action: { kind: "open", tree } }),
           } : undefined}
           remotes={canBrowse && snapshot ? {
@@ -478,7 +483,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
             : target.type === "fetch"
             ? <FetchForm session={session} git={git} snapshot={snapshot} busy={actions.busy} leaving={leaving} close={closeForm} />
             : target.type === "worktree"
-            ? <WorktreeForm git={git} snapshot={snapshot} target={target.action} busy={actions.busy}
+            ? <WorktreeForm git={git} trees={trees} snapshot={snapshot} target={target.action} busy={actions.busy}
                 leaving={leaving} revision={worktreeRevision} close={closeForm} start={startPlan} />
             : target.type === "push"
             ? <PushForm git={git} snapshot={snapshot} session={session} target={target.action}
