@@ -148,10 +148,11 @@ function describe(entry: Entry) {
 
 const time = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 
-export function GitActivity({ index, recent = [], cancel, refresh, loading, showCommit }: Pick<SessionState, "index" | "recent" | "loading"> & {
+export function GitActivity({ index, recent = [], cancel, refresh, loading, showCommit, previous }: Pick<SessionState, "index" | "recent" | "loading"> & {
   cancel(): void;
   refresh(): void;
   showCommit?: () => void;
+  previous?(oid: string): (() => void) | undefined;
 }) {
   const [open, setOpen] = useState(false);
   const id = useId();
@@ -163,6 +164,15 @@ export function GitActivity({ index, recent = [], cancel, refresh, loading, show
     : index.kind === "publishing" ? "Updating the index…"
     : index.action === "stage" ? "Preparing to stage…" : "Preparing to unstage…";
   const expanded = open && !!last;
+  function previousHead(oid: string) {
+    const show = previous?.(oid);
+    return <> · Previous HEAD <code className="kd-selectable">{oid}</code>
+      {show && <Button size="sm" onClick={() => {
+        show();
+        setOpen(false);
+        toggle.current?.focus({ preventScroll: true });
+      }}>Show previous HEAD</Button>}</>;
+  }
   return (
     <footer className="kdg-activity" onKeyDown={event => {
       if (event.key !== "Escape" || !expanded || event.defaultPrevented) return;
@@ -175,8 +185,7 @@ export function GitActivity({ index, recent = [], cancel, refresh, loading, show
           {recent.map(entry => (
             <li key={entry.id} data-result={entry.outcome}>
               <time dateTime={new Date(entry.at).toISOString()} title={new Date(entry.at).toLocaleString()}>{time.format(entry.at)}</time>
-              <span>{describe(entry)}{entry.action === "operation" && entry.previousHead &&
-                <> · Previous HEAD <code className="kd-selectable">{entry.previousHead}</code></>}
+              <span>{describe(entry)}{entry.action === "operation" && entry.previousHead && previousHead(entry.previousHead)}
                 {entry.action === "operation" && entry.submodule &&
                   <> · {entry.submodule.path === undefined ? "Submodule path unavailable"
                     : <bdi dir="ltr" className="kd-selectable">{gitName(entry.submodule.path)}</bdi>}

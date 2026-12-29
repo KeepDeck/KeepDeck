@@ -170,6 +170,11 @@ export function createActivity() {
       // name for this session regardless of which reply arrives first.
       const fetchRemote = entry.action === "operation" && found.entry.action === "operation"
         ? entry.fetchRemote ?? found.entry.fetchRemote : undefined;
+      // Only a matching journal stop can give Continue or Skip its
+      // original HEAD. The live result has no such field.
+      const previousHead = entry.action === "operation" && found.entry.action === "operation" &&
+        entry.command === found.entry.command && (entry.command === "continue" || entry.command === "skip")
+        ? entry.previousHead ?? found.entry.previousHead : undefined;
       // A late reply and discovery can describe the same publication.
       // Keep a specific live error and never downgrade a known outcome.
       if (entry.recovered) {
@@ -181,6 +186,9 @@ export function createActivity() {
       }
       if (entry.recovered ? found.entry.outcome === "unknown" : entry.outcome !== "unknown") {
         found.entry = { ...entry, id: found.entry.id };
+      }
+      if (previousHead && found.entry.action === "operation") {
+        found.entry = { ...found.entry, previousHead };
       }
       if (fetchRemote && found.entry.action === "operation" && found.entry.command === "fetch") {
         found.entry = { ...found.entry, fetchRemote };
@@ -239,7 +247,7 @@ export function createActivity() {
         record(target, { ...receipt, action: "operation", command: remoteOperation(recovery.operation),
           outcome: outcome === "applied" ? "completed" : outcome });
       } else if (recovery.kind === "conflict") {
-        record(target, { ...receipt, action: "operation", command: recovery.action.kind,
+        record(target, { ...receipt, action: "operation", command: recovery.action.kind, previousHead: recovery.head,
           outcome: recovery.empty ? "empty" : recovery.stopped ? "conflict" : outcome === "applied" ? "completed" : outcome });
       } else if (recovery.kind === "commit") {
         record(target, { ...receipt, action: "commit", outcome, oid: recovery.oid, index: recovery.index });

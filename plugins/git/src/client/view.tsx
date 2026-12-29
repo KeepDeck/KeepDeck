@@ -361,6 +361,21 @@ function Panel({ session, graph, git, preview, clipboard }: {
   const tip = last?.action === "commit" && last.oid;
   const showCommit = tip && graph.labels(tip) && selected?.oid !== tip && !reviewing
     ? () => { preview.close(); graph.openTip(tip); } : undefined;
+  function previousHeadAction(oid: string) {
+    if (!interactive || !repo || reviewing || actions.busy || preview.hasDrafts()) return;
+    if (graph.labels(oid)) return () => { leaveComparison(); graph.openTip(oid); };
+    // A rewritten tip may no longer be reachable. Use only a row already
+    // delivered for this graph, never a cached preview or an arbitrary OID.
+    const history = graph.history.getSnapshot();
+    if (history.preview) return;
+    const index = history.rows.locate(oid);
+    const row = index === undefined ? undefined : history.rows.at(index);
+    if (row?.oid === oid) return () => {
+      leaveComparison();
+      graph.clear();
+      graph.history.select(row, index);
+    };
+  }
   const commitButton = snapshot && (
     <button type="button" className="kd-btn kd-btn--sm kd-btn--primary" data-git-commit=""
       disabled={reviewing ? !canPreviewCommit(state) || file.loading || !file.comparison || !!file.failure ||
@@ -731,7 +746,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
       </div>
       {/* The result still matters if reading the new index fails. */}
       <GitActivity key={targetOf(facts, teamId)} index={state.index} recent={state.recent} loading={loading}
-        cancel={session.cancelIndex} refresh={session.refresh} showCommit={showCommit} />
+        cancel={session.cancelIndex} refresh={session.refresh} showCommit={showCommit} previous={previousHeadAction} />
       {interactive && menu && <ContextMenu owner={menu.owner} at={menu.point} ariaLabel="Git actions"
         actions={actionsFor(menu.item, workspace, inspect, activate, copy,
           repo?.operation.kind === "none" && head?.kind === "branch" && !actions.busy && !preview.hasDrafts()

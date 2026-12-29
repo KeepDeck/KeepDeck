@@ -56,6 +56,47 @@ it("distinguishes a recovered rebase stop from an accepted step after a lost rep
   }
 });
 
+it.each(["continue", "skip"] as const)("keeps the original HEAD for %s in either reply order", command => {
+  const head = "c".repeat(40);
+  const receipt = { kind: "conflict", id: "step", at: 2, status: "applied", action: { kind: command },
+    stopped: false, head } as const;
+  const activity = createActivity();
+  for (const liveFirst of [true, false]) {
+    activity.clear();
+    const live = () => activity.operation("checkout", command, "completed", receipt.id);
+    if (liveFirst) live();
+    activity.restore("checkout", receipt);
+    if (!liveFirst) live();
+    expect(activity.forTarget("checkout", receipt)).toMatchObject([{ previousHead: head, outcome: "completed" }]);
+  }
+});
+
+it("opens only a known previous HEAD while leaving an unreachable tip selectable", () => {
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const head = "d".repeat(40);
+  const receipt = { kind: "conflict", id: "step", at: 2, status: "applied", action: { kind: "continue" },
+    stopped: false, head } as const;
+  const activity = createActivity();
+  activity.restore("checkout", receipt);
+  const open = vi.fn();
+  const render = (available: boolean) => act(() => root.render(<GitActivity cancel={vi.fn()} refresh={vi.fn()}
+    loading={false} index={undefined} recent={activity.forTarget("checkout", receipt)}
+    previous={oid => available && oid === head ? open : undefined} />));
+  try {
+    render(false);
+    act(() => host.querySelector("button")?.click());
+    expect(host.querySelector("code.kd-selectable")?.textContent).toBe(head);
+    expect(host.querySelector("li button")).toBeNull();
+    render(true);
+    act(() => host.querySelector<HTMLButtonElement>("li button")?.click());
+    expect(open).toHaveBeenCalledOnce();
+    expect(host.querySelector("ol")).toBeNull();
+  } finally {
+    act(() => root.unmount());
+  }
+});
+
 it("distinguishes empty picks, reverts and continuations from earlier completed receipts", () => {
   const operation = { kind: "integration", id: "pick", at: 1, operation: "cherryPick", head: "a".repeat(40),
     target: "b".repeat(40), stopped: false, status: "applied", observed: "original", index: "unknown" } as const;
