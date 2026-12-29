@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import type {
-  GitCommitChange, GitCommitPage, GitCommitRange, GitGraphRow, GitName, GitOperations, GitResult,
+  GitChange, GitCommitChange, GitCommitPage, GitCommitRange, GitGraphRow, GitName, GitOperations, GitResult,
 } from "@keepdeck/plugin-api";
 import { present } from "@keepdeck/plugin-api/testing";
 import { pickerNamed } from "@keepdeck/ui-kit/dropdown.test-support";
@@ -54,7 +54,7 @@ function fixture() {
   const git: GitOperations = {
     changes, discover: vi.fn(), snapshot: vi.fn(), conflict: vi.fn(), applyConflict: vi.fn(), planIntegration: vi.fn(), planBranch: vi.fn(), worktrees: vi.fn(), pickWorktreeParent: vi.fn(), openWorktree: vi.fn(), planWorktree: vi.fn(),
     remotes: vi.fn(), planRemote: vi.fn(), startPlan: vi.fn(), saveResolution: vi.fn(), commit: vi.fn(), commitRequirements: vi.fn(), waitForChange: vi.fn(), close: vi.fn(), graph: vi.fn(),
-    search: vi.fn(), tree: vi.fn(), file: vi.fn(), fileTrace: vi.fn(), compareCommit: vi.fn(), compareLocal: vi.fn(), changeIndex: vi.fn(),
+    search: vi.fn(), tree: vi.fn(), file: vi.fn(), fileTrace: vi.fn(), range: vi.fn(), exportPatch: vi.fn(), compareCommit: vi.fn(), compareLocal: vi.fn(), changeIndex: vi.fn(),
   };
   const invalidate = vi.fn();
   const open = vi.fn<OpenFile>();
@@ -204,12 +204,12 @@ const original: GitGraphRow = {
 };
 const origin = { ...original, oid: "e".repeat(40), parents: [], subject: "Original version", author: "Bob" };
 
-async function inspect(change: GitCommitChange) {
+async function inspect(change: GitCommitChange, local: GitChange[] = []) {
   const { git, changes } = fixture();
   const head = { kind: "detached" as const, oid: commit };
   git.discover = async () => ({ ok: true, value: { scope: "scope", head, extent: "checkout", linked: false } });
   git.snapshot = async () => ({ ok: true, value: {
-    scope: "scope", version: "dirty", head, changes: [], submodulesUnchecked: false,
+    scope: "scope", version: "dirty", head, changes: local, submodulesUnchecked: false,
     repository: { graphVersion: "refs", refs: [], upstream: null, ahead: null, behind: null, resolved: [], operation: { kind: "none" } },
   } });
   git.waitForChange = () => new Promise(() => {});
@@ -230,6 +230,32 @@ async function inspect(change: GitCommitChange) {
   await act(async () => present(host.querySelector<HTMLButtonElement>(".kdg-commit"), "commit").click());
   return git;
 }
+
+it("compares tracked WIP first and exports only the newly selected list after opting in", async () => {
+  const git = await inspect(added(0), [{ path: "extra.txt", staged: "?", unstaged: "?", detail: { kind: "untracked" } }]);
+  const range = { commit: "d".repeat(40), parent: commit };
+  vi.mocked(git.range).mockResolvedValueOnce(page(range, [added(0)], null, "tracked"))
+    .mockResolvedValueOnce(page(range, [added(0), added(1)], null, "all"));
+  vi.mocked(git.exportPatch).mockResolvedValue({ ok: true, value: "cancelled" });
+  act(() => { present(host.querySelector(".kdg-commit"), "commit")
+    .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
+  const command = present([...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
+    .find(node => node.textContent === "Compare with working tree"), "working tree");
+  await act(async () => command.click());
+  const choice = { kind: "working", left: commit, version: "dirty", untracked: false };
+  expect(git.range).toHaveBeenCalledWith("scope", "refs", choice, undefined);
+  expect(host.querySelector(".kdg-range")?.textContent).toContain("extra.txt");
+  await act(async () => present(host.querySelector<HTMLInputElement>(".kdg-range input"), "untracked").click());
+  expect(git.range).toHaveBeenLastCalledWith("scope", "refs", { ...choice, untracked: true }, undefined);
+  await click("Export patch…");
+  expect(git.exportPatch).toHaveBeenCalledWith("scope", "refs", "all", expect.any(MouseEvent));
+  expect(host.textContent).toContain("Export cancelled.");
+  await act(async () => present(host.querySelector<HTMLButtonElement>(".kdg-change"), "change").click());
+  expect(git.compareCommit).toHaveBeenCalledWith("scope", "refs", "all", 0);
+  await click("Close diff");
+  await click("End comparison");
+  expect(host.querySelector(".kdg-meta code")?.textContent).toBe(commit);
+});
 
 it("returns from an off-graph blame commit to the same byte path, page and scroll position", async () => {
   const git = await inspect(added(0));

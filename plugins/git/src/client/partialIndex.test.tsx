@@ -60,7 +60,7 @@ async function mount() {
       pairs.push(pair);
       return { ok: true, value: pair };
     },
-    changeIndex, close: vi.fn(), search: vi.fn(), tree: vi.fn(), changes: vi.fn(), file: vi.fn(), fileTrace: vi.fn(), compareCommit: vi.fn(),
+    changeIndex, close: vi.fn(), search: vi.fn(), tree: vi.fn(), changes: vi.fn(), file: vi.fn(), fileTrace: vi.fn(), range: vi.fn(), exportPatch: vi.fn(), compareCommit: vi.fn(),
   };
   const panel: VisibleView = {
     place: "panel", interactive: true, selectedPaneId: null,

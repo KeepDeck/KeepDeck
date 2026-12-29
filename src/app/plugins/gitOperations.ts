@@ -65,7 +65,7 @@ const maxResolutionBytes = 1_048_576;
 // A real mouse or keyboard activation of a mounted button. The event path
 // disappears after dispatch. Use the DOM method across adopted windows.
 const consumed = new WeakSet<Event>();
-function takeClick(click: MouseEvent, action: GitIndexAction | "commit" | "resolution" | GitConflictAction | { token: string } | { open: string } | "worktreeParent") {
+function takeClick(click: MouseEvent, action: GitIndexAction | "commit" | "resolution" | GitConflictAction | { token: string } | { open: string } | { patch: string } | "worktreeParent") {
   if (!click?.isTrusted || click.type !== "click" || click.defaultPrevented || consumed.has(click)) return false;
   try {
     const path = Event.prototype.composedPath.call(click);
@@ -76,6 +76,8 @@ function takeClick(click: MouseEvent, action: GitIndexAction | "commit" | "resol
       if (button.dataset.gitPlan !== action.token) return false;
     } else if (typeof action === "object" && "open" in action) {
       if (!action.open || button.dataset.gitOpen !== action.open) return false;
+    } else if (typeof action === "object" && "patch" in action) {
+      if (!action.patch || button.dataset.gitExport !== action.patch) return false;
     } else if (typeof action === "object") {
       const expected = action.kind === "resolve" ? action.choice + "-" + action.index : action.kind;
       if (button.dataset.gitConflict !== expected) return false;
@@ -111,6 +113,11 @@ function failure(error: unknown): { ok: false; error: GitFailure } {
     case "commitMessage":
     case "resolutionUnsupported":
     case "resolutionTooLarge":
+    case "rangeNoBase":
+    case "rangeMultipleBases":
+    case "rangeUnsupported":
+    case "rangeTooLarge":
+    case "patchDestination":
     case "worktreeMain":
     case "worktreeLocked":
     case "worktreeDestination":
@@ -537,6 +544,24 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
         (key, selectedScope, request) => ipc.tree(key, selectedScope, request, directory)),
       changes: (scope, version, range, next) => page("changes", scope, version, next,
         (key, selectedScope, request) => ipc.changes(key, selectedScope, request, range)),
+      range: (scope, version, choice, next) => page("changes", scope, version, next,
+        (key, selectedScope, request) => ipc.range(key, selectedScope, request, choice)),
+      async exportPatch(scope, version, patch, click) {
+        const selection = selected;
+        if (!owner || !selection || !current(selection) || selection.scope !== scope || !takeClick(click, { patch })) {
+          return failure("revoked");
+        }
+        const rows = selection.changes?.rows;
+        if (!rows?.count || rows.selection !== patch || selection.graphVersion !== version) return failure("stale");
+        try {
+          const value = await ipc.exportPatch(owner, scope, { version, selection: patch, attempt: ++attempts.file });
+          return { ok: true, value };
+        } catch (error) {
+          const result = failure(error);
+          if (current(selection) && (result.error === "changed" || result.error === "revoked")) invalidate(selection, result.error);
+          return result;
+        }
+      },
       compareCommit: (scope, version, selection, index) => versioned({ stream: "compareCommit", selection, index },
         scope, version, (key, attempt) => ipc.compareCommit(key, scope, { version, attempt, selection, index })),
       file: (scope, version, commit, path) => versioned({ stream: "file" }, scope, version,

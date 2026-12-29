@@ -275,9 +275,10 @@ async function client(refs: GitReference[] = [], configured: GitRemote[] = [], r
     graph: async () => ({ ok: true, value: { scope: state.scope, version: "v", rows: [], next: null } }),
     waitForChange: () => new Promise(() => {}), close: vi.fn(), planIntegration: vi.fn(), commit: vi.fn(),
     commitRequirements: vi.fn(), applyConflict: vi.fn(), conflict: vi.fn(), saveResolution: vi.fn(),
-    changeIndex: vi.fn(), search: vi.fn(), tree: vi.fn(), changes: vi.fn(), file: vi.fn(), fileTrace: vi.fn(), compareCommit: vi.fn(), compareLocal: vi.fn(),
+    changeIndex: vi.fn(), search: vi.fn(), tree: vi.fn(), changes: vi.fn(), file: vi.fn(), fileTrace: vi.fn(), range: vi.fn(), exportPatch: vi.fn(), compareCommit: vi.fn(), compareLocal: vi.fn(),
   };
-  const view = gitView(git, { writeText: vi.fn() }).create(panel);
+  const writeText = vi.fn();
+  const view = gitView(git, { writeText }).create(panel);
   dispose = () => view.dispose();
   await act(async () => root.render(<view.Component />));
   const add = () => present(host.querySelector<HTMLButtonElement>('[data-create="branch"]'), "add branch");
@@ -304,7 +305,7 @@ async function client(refs: GitReference[] = [], configured: GitRemote[] = [], r
     await act(async () => button.click());
   }
   return { add, confirm, menu, review, open, panel, view, planBranch, startPlan, discover, remotes, planRemote,
-    worktrees, openWorktree, pickWorktreeParent, planWorktree };
+    worktrees, openWorktree, pickWorktreeParent, planWorktree, git, writeText };
 }
 
 it("creates from HEAD with no listed branches, discards edited plans and consumes a real click once", async () => {
@@ -368,6 +369,26 @@ it("keeps conflicting names and dirty switches out of the write path", async () 
   expect(host.textContent).toContain("Local edits");
   expect(confirm()).toBeNull();
   expect(startPlan).not.toHaveBeenCalled();
+});
+
+it("copies the peeled commit and compares two reference targets from their common base", async () => {
+  const tag = { ...ref("refs/tags/release"), oid: "a".repeat(40) };
+  const right = "d".repeat(40);
+  const { menu, git, writeText } = await client([tag, { ...ref("refs/heads/next"), commit: right, oid: right }]);
+  const choose = async (label: string, command: string) => {
+    const button = menu(label)(command);
+    await act(async () => button.click());
+  };
+  await choose("release", "Copy commit SHA");
+  expect(writeText).toHaveBeenCalledWith(tag.commit);
+  await choose("release", "Select for comparison");
+  vi.mocked(git.search).mockResolvedValue({ ok: true, value: { scope: "scope", version: "v", next: null,
+    rows: [{ oid: right, parents: [], subject: "target", subjectTruncated: false, timestamp: 0, author: "A", authorTruncated: false }] } });
+  vi.mocked(git.range).mockResolvedValue({ ok: true, value: { scope: "scope", version: "v", next: null,
+    range: { commit: right, parent: "e".repeat(40) }, changes: [], selection: "base" } });
+  await choose("next", "Compare from common base");
+  expect(git.range).toHaveBeenCalledWith("scope", "v", { kind: "mergeBase", left: tag.commit, right }, undefined);
+  expect(host.textContent).toContain("Common base · eeeeeeeeee");
 });
 
 it("plans a detached checkout from the peeled tag and drops its late reply when moved to a window", async () => {

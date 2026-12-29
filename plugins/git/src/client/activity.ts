@@ -1,6 +1,14 @@
 import type { GitBranchAction, GitRemoteAction, GitIntegrationKind, GitConflictAction, GitConflictOutcome,
   GitFailure, GitIndexAction, GitIndexRecovery, GitIndexResult, GitIndexSelection, GitWorktreeAction } from "@keepdeck/plugin-api";
 
+export const rangeProblems = {
+  rangeNoBase: "No common ancestor in the local history.",
+  rangeMultipleBases: "There are several common bases. Choose a starting commit.",
+  rangeTooLarge: "This comparison exceeds the file or byte limit.",
+  rangeUnsupported: "Can’t compare this checkout. Check for conflicts, submodules or unsupported filters.",
+  patchDestination: "Couldn’t create the patch. Choose a new file in a writable folder.",
+};
+
 export const worktreeRefusals = {
   worktreeMain: "The main worktree can’t be moved, locked or removed.",
   worktreeLocked: "Unlock this worktree before moving or removing it.",

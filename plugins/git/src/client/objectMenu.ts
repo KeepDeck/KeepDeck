@@ -1,4 +1,4 @@
-import type { GitBranchAction, GitIntegrationKind, GitGraphRow, GitRemote, GitWorktree, WorkspaceSnapshot } from "@keepdeck/plugin-api";
+import type { GitBranchAction, GitIntegrationKind, GitGraphRow, GitRangeChoice, GitRemote, GitWorktree, WorkspaceSnapshot } from "@keepdeck/plugin-api";
 import type { MenuAction } from "@keepdeck/ui-kit";
 import { canOpenWorktree, type NavigationItem } from "./navigationModel";
 import type { GraphModel } from "./graphModel";
@@ -18,7 +18,24 @@ export function actionsFor(item: GitItem, workspace: WorkspaceSnapshot, graph: G
   plan?: (target: PlanTarget) => void,
   branches?: { current: string | null; open(target: BranchTarget): void },
   openRemote?: (target: RemoteTarget) => void,
-  worktrees?: { cwd?: string; writable: boolean; open(target: WorktreeTarget): void }): MenuAction[] {
+  worktrees?: { cwd?: string; writable: boolean; open(target: WorktreeTarget): void },
+  ranges?: { left?: string; version: string; pin(oid: string): void; show(choice: GitRangeChoice): void }): MenuAction[] {
+  function compare(oid: string): MenuAction[] {
+    if (!ranges) return [];
+    const { left, version, pin, show } = ranges;
+    const actions = [{ id: "pin", label: "Select for comparison", onSelect: () => pin(oid) }];
+    if (left) {
+      actions.push(
+        { id: "direct", label: "Compare " + left.slice(0, 10) + " → this commit",
+          onSelect: () => show({ kind: "direct", left, right: oid }) },
+        { id: "mergeBase", label: "Compare from common base with " + left.slice(0, 10),
+          onSelect: () => show({ kind: "mergeBase", left, right: oid }) },
+      );
+    }
+    actions.push({ id: "working", label: "Compare with working tree",
+      onSelect: () => show({ kind: "working", left: oid, version, untracked: false }) });
+    return actions;
+  }
   function createWorktree(commit: string, branch: string | null): MenuAction[] {
     return worktrees?.writable ? [{
       id: "createWorktree", label: "Create worktree…",
@@ -44,6 +61,7 @@ export function actionsFor(item: GitItem, workspace: WorkspaceSnapshot, graph: G
   ];
   if ("parents" in item) return [
     { id: "inspect", label: "Show commit details", onSelect: () => graph.history.select(item) },
+    ...compare(item.oid),
     ...branchActions(item.oid, null),
     ...createWorktree(item.oid, null),
     ...integrate(item.oid),
@@ -57,6 +75,10 @@ export function actionsFor(item: GitItem, workspace: WorkspaceSnapshot, graph: G
     const actions: MenuAction[] = [
       { id: "open", label: "Show target commit", disabled: !item.commit, onSelect: () => activate(item) },
     ];
+    const commit = item.commit;
+    if (commit && ranges) {
+      actions.push(...compare(commit), { id: "sha", label: "Copy commit SHA", onSelect: () => copy(commit) });
+    }
     if (name && item.commit && !item.symbolic) {
       actions.push(...branchActions(item.commit, name));
       if (name.startsWith("refs/heads/")) actions.push(...createWorktree(item.commit, name.slice("refs/heads/".length)));

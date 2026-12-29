@@ -15,13 +15,15 @@ import { Comparison } from "./Comparison";
 import { createFilePreview, type FilePreview, type FileSource } from "./filePreview";
 import type { Steps } from "./FileSteps";
 import { CommitFiles } from "./CommitFiles";
+import type { GitRangeChoice } from "@keepdeck/plugin-api";
+import { direction, RangeHeader } from "./Range";
 import { RevisionBrowser, type RevisionFile } from "./RevisionBrowser";
 import { commitDate, Graph } from "./Graph";
 import { createGraphModel, type GraphModel } from "./graphModel";
 import type { FirstPages } from "./history";
 import { gitName, headUnavailable } from "./names";
 import { canCommit, createSession, targetOf, type Session } from "./session";
-import { branchRefusals, commitRefusals, indexRefusals, remoteRefusals, resolutionRefusals, worktreeRefusals } from "./activity";
+import { rangeProblems, branchRefusals, commitRefusals, indexRefusals, remoteRefusals, resolutionRefusals, worktreeRefusals } from "./activity";
 import { hasMarkers } from "./resolutionOptions";
 import { FileResolution, type ActionControls } from "./ConflictActions";
 import { IntegrationPreview, useIntegration } from "./IntegrationPreview";
@@ -34,6 +36,7 @@ import "./view.css";
 const Changes = memo(WorkingTree);
 
 const problems: Record<GitFailure, string> = {
+  ...rangeProblems,
   ...worktreeRefusals,
   ...remoteRefusals,
   ...branchRefusals,
@@ -96,6 +99,21 @@ function Panel({ session, graph, git, preview, clipboard }: {
   }>();
   const [copyFailed, setCopyFailed] = useState(false);
   const version = snapshot?.repository?.graphVersion;
+  const graphKey = JSON.stringify([snapshot?.scope, version]);
+  const [pinned, setPinned] = useState<{ key: string; oid: string }>();
+  const [comparison, setComparison] = useState<{ key: string; choice: GitRangeChoice }>();
+  const left = pinned?.key === graphKey ? pinned.oid : undefined;
+  const target = comparison?.choice.kind === "working" ? comparison.choice.left : comparison?.choice.right;
+  const choice = comparison?.key === graphKey && target === selected?.oid &&
+    (comparison.choice.kind !== "working" || comparison.choice.version === snapshot?.version) ? comparison.choice : undefined;
+  const search = useSyncExternalStore(graph.subscribe, graph.getSnapshot);
+  useLayoutEffect(() => {
+    if (pinned && !left) setPinned(undefined);
+    if (!comparison || choice) return;
+    if (comparison.key === graphKey && !selected && search?.loading && search.mode === "tip" && search.text === target) return;
+    setComparison(undefined);
+    if (file?.source.kind === "commit") preview.close();
+  }, [pinned, left, comparison, choice, graphKey, selected, search, target, file, preview]);
   // Keep the original file mounted while inspecting one of its commits.
   // A new checkout, graph version or unrelated selection retires the visit.
   const [revision, setRevision] = useState<{
@@ -329,6 +347,10 @@ function Panel({ session, graph, git, preview, clipboard }: {
       {copyFailed && <div className="kdg-note" role="alert">Couldn’t copy to the clipboard.{" "}
         <Button size="sm" onClick={() => setCopyFailed(false)}>Dismiss</Button>
       </div>}
+      {left && !choice && !file && <div className="kdg-toolbar">
+        <span className="kdg-target" role="status" title={left}>Compare from {left.slice(0, 10)} · Right-click another commit or reference</span>
+        <Button size="sm" onClick={() => setPinned(undefined)}>Clear</Button>
+      </div>}
       {snapshot && repo && <OperationStatus key={snapshot.scope + snapshot.version} snapshot={snapshot}
         controls={actions} conflicts={conflicts} drafts={preview.hasDrafts()} />}
       {snapshot && integration.preview && <IntegrationPreview preview={integration.preview}
@@ -427,7 +449,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
                     ) : <>
                     {file.unsupported && <p className="kdg-note" role="status">{problems[file.unsupported]}</p>}
                     <Comparison comparison={lines?.draft?.comparison ?? file.comparison} controls={lines ?? undefined}
-                      path={file.source.path} versionLabel={fileLabel(file.source)}
+                      path={file.source.path} versionLabel={choice ? direction(choice) : fileLabel(file.source)}
                       closeRef={closeDiff} stepRef={stepChange} onClose={preview.close} />
                     {file.failure ? (
                       <div className="kdg-note" role="status">
@@ -450,17 +472,19 @@ function Panel({ session, graph, git, preview, clipboard }: {
                       setRevision({ ...browser, visiting: undefined });
                     }}><BackIcon />Back to file</Button>
                   </div>}
+                  {choice ? !file && <RangeHeader choice={choice} snapshot={snapshot}
+                    change={next => setComparison(next && { key: graphKey, choice: next })} /> :
                   <header className="kdg-meta kd-selectable">
                     <strong>{selected.subject || "(no subject)"}{selected.subjectTruncated && "…"}</strong>
                     <span>{selected.author}{selected.authorTruncated && "…"} · {commitDate(selected.timestamp)}</span>
                     <code>{selected.oid}</code>
-                  </header>
-                  <CommitFiles key={[snapshot.scope, repo.graphVersion, selected.oid].join(":")}
+                  </header>}
+                  <CommitFiles key={JSON.stringify([snapshot.scope, repo.graphVersion, selected.oid, choice])} choice={choice}
                     git={git} scope={snapshot.scope} version={repo.graphVersion} row={selected} invalidate={session.invalidate}
                     open={source => {
                       if (!browser?.visiting) setRevision(undefined);
                       preview.open(source);
-                    }} navigation={navigation} browse={browser ? undefined : initial => {
+                    }} navigation={navigation} browse={browser || choice ? undefined : initial => {
                       preview.close();
                       setRevision({ scope: snapshot.scope, version: repo.graphVersion, row: selected, initial });
                     }} />
@@ -518,7 +542,20 @@ function Panel({ session, graph, git, preview, clipboard }: {
           canPlan && !actions.busy ? { current, open: action => openForm({ type: "branch", action }) } : undefined,
           canPlan && !actions.busy ? action => openForm({ type: "remote", action }) : undefined,
           canBrowse && !actions.busy ? { cwd: directory?.cwd, writable: canPlan,
-            open: action => openForm({ type: "worktree", action }) } : undefined)} onClose={() => setMenu(undefined)} />}
+            open: action => openForm({ type: "worktree", action }) } : undefined,
+          snapshot && repo ? {
+            left, version: snapshot.version,
+            pin: oid => setPinned({ key: graphKey, oid }),
+            show: choice => {
+              enterBody();
+              integration.close();
+              preview.close();
+              setRevision(undefined);
+              setComparison({ key: graphKey, choice });
+              if ("parents" in menu.item) graph.history.select(menu.item);
+              else graph.openTip(choice.kind === "working" ? choice.left : choice.right);
+            },
+          } : undefined)} onClose={() => setMenu(undefined)} />}
     </section>
   );
 }

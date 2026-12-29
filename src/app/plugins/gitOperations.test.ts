@@ -3,12 +3,13 @@ import { invoke } from "@tauri-apps/api/core";
 import { describe, expect, expectTypeOf, it, vi } from "vitest";
 import type {
   GitCommitPage, GitCommitRange, GitCommitRequirements, GitCommitResult, GitComparison, GitFailure, GitFile, GitGraphPage, GitLineRange, GitLocalView, GitTreePage,
-  GitConflictFile, GitTreeDirectory, GitNotice, GitScope, GitSearch, GitSnapshot, GitTracePage,
+  GitConflictFile, GitTreeDirectory, GitNotice, GitRangeChoice, GitScope, GitSearch, GitSnapshot, GitTracePage,
 } from "@keepdeck/plugin-api";
 import type { GitCommitPage as WireCommitPage } from "../../ipc/generated/gitOperations/GitCommitPage";
 import type { GitCommitResult as WireCommitResult } from "../../ipc/generated/gitOperations/GitCommitResult";
 import type { GitCommitRequirements as WireRequirements } from "../../ipc/generated/gitOperations/GitCommitRequirements";
 import type { GitCommitRange as WireCommitRange } from "../../ipc/generated/gitOperations/GitCommitRange";
+import type { GitRangeChoice as WireRangeChoice } from "../../ipc/generated/gitOperations/GitRangeChoice";
 import type { GitComparison as WireComparison } from "../../ipc/generated/gitOperations/GitComparison";
 import type { GitConflictFile as WireConflictFile } from "../../ipc/generated/gitOperations/GitConflictFile";
 import type { GitFile as WireFile } from "../../ipc/generated/gitOperations/GitFile";
@@ -109,6 +110,8 @@ function fixture(doors?: Parameters<typeof createGitOperations>[3]) {
     search: vi.fn<typeof gitOperations.search>(),
     tree: vi.fn<typeof gitOperations.tree>(),
     changes: vi.fn<typeof gitOperations.changes>(),
+    range: vi.fn<typeof gitOperations.range>(),
+    exportPatch: vi.fn<typeof gitOperations.exportPatch>(),
     compareCommit: vi.fn<typeof gitOperations.compareCommit>(),
     file: vi.fn<typeof gitOperations.file>(),
     fileTrace: vi.fn<typeof gitOperations.fileTrace>(),
@@ -133,6 +136,28 @@ function fixture(doors?: Parameters<typeof createGitOperations>[3]) {
 }
 
 describe("Git activation and scope", () => {
+  it("only exports a current change list from a matching single-use click", async () => {
+    const { ipc, service } = fixture();
+    ipc.snapshot.mockResolvedValue(checkout("first"));
+    await service.discover(workspace);
+    await service.snapshot("first");
+    ipc.range.mockResolvedValue(changePage("first", "pair"));
+    ipc.exportPatch.mockResolvedValue("cancelled");
+    const choice = { kind: "direct", left: range.commit, right: "b".repeat(40) } as const;
+    expect((await service.range("first", "refs", choice)).ok).toBe(true);
+    expect(ipc.range).toHaveBeenCalledWith("owner", "first", { version: "refs", attempt: 1, next: null }, choice);
+    const save = (click: MouseEvent) => service.exportPatch("first", "refs", "pair", click);
+    expect(await save(new MouseEvent("click"))).toEqual(revoked);
+    expect(await activate("gitExport", "wrong", save)).toEqual(revoked);
+    const both = await activate("gitExport", "pair", e => Promise.all([save(e), save(e)]));
+    expect(both).toEqual([{ ok: true, value: "cancelled" }, revoked]);
+    expect(ipc.exportPatch).toHaveBeenCalledWith("owner", "first", { version: "refs", selection: "pair", attempt: 1 });
+    ipc.changes.mockResolvedValue(changePage("first", "parent"));
+    await service.changes("first", "refs", range);
+    expect(await activate("gitExport", "pair", save)).toEqual(stale);
+    expect(ipc.exportPatch).toHaveBeenCalledTimes(1);
+  });
+
   it("confines worktree plans to one child of the freshly picked parent and retires old grants", async () => {
     const pickParent = vi.fn().mockResolvedValueOnce("/tmp").mockResolvedValueOnce(null);
     const { ipc, service } = fixture({ pickParent, open: vi.fn() });
@@ -465,6 +490,7 @@ describe("Git activation and scope", () => {
     expectTypeOf<GitTreePage>().toEqualTypeOf<WireTree>();
     expectTypeOf<GitTreeDirectory>().toEqualTypeOf<WireDirectory>();
     expectTypeOf<GitCommitRange>().toEqualTypeOf<WireCommitRange>();
+    expectTypeOf<GitRangeChoice>().toEqualTypeOf<WireRangeChoice>();
     expectTypeOf<GitCommitPage>().toEqualTypeOf<WireCommitPage>();
     expectTypeOf<GitFile>().toEqualTypeOf<WireFile>();
     expectTypeOf<GitTracePage>().toEqualTypeOf<WireTrace>();

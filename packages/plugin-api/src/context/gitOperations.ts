@@ -243,6 +243,11 @@ export interface GitTreePage {
   next: string | null;
 }
 
+export type GitRangeChoice =
+  | { kind: "direct"; left: string; right: string }
+  | { kind: "mergeBase"; left: string; right: string }
+  | { kind: "working"; left: string; version: string; untracked: boolean };
+
 export interface GitCommitRange {
   commit: string;
   /** Full parent ID, or null for a root commit. */
@@ -395,6 +400,7 @@ export type GitFailure = "unavailable" | "revoked" | "changed" | "notCheckout" |
   | "worktreeMain" | "worktreeLocked" | "worktreeDestination" | "worktreeExists" | "worktreeUnsupported"
   | "remoteInvalid" | "remoteUrl" | "remoteExists" | "remoteUnsupported"
   | "branchInvalid" | "branchExists" | "branchActive" | "branchUnmerged" | "branchOccupied" | "branchReserved"
+  | "rangeNoBase" | "rangeMultipleBases" | "rangeUnsupported" | "rangeTooLarge" | "patchDestination"
   | "busy" | "stale" | "indexTooLarge" | "indexUnsupported" | "indexJournal"
   | "commitMessage" | "commitUnsupported" | "commitIdentity"
   | "resolutionUnsupported" | "resolutionTooLarge" | "operationDirty" | "operationUnresolved" | "operationUnsupported";
@@ -428,6 +434,11 @@ export interface GitOperations {
   tree(scope: string, version: string, directory: GitTreeDirectory, next?: string): Promise<GitResult<GitTreePage>>;
   /** List changes at repository.graphVersion. Omit next to replace the current list. */
   changes(scope: string, version: string, range: GitCommitRange, next?: string): Promise<GitResult<GitCommitPage>>;
+  /** Shares the changes cursor. In these pages range.parent is the actual base,
+   * range.commit the target commit or private working tree ID. */
+  range(scope: string, version: string, choice: GitRangeChoice, next?: string): Promise<GitResult<GitCommitPage>>;
+  /** Export the complete selection to a new file via the host's Save dialog. */
+  exportPatch(scope: string, version: string, selection: string, click: MouseEvent): Promise<GitResult<"saved" | "cancelled">>;
   /** Supply the list's selection and the change's original index. */
   compareCommit(scope: string, version: string, selection: string, index: number): Promise<GitResult<GitComparison>>;
   /** Read the literal checkout-relative path at a commit. File reads and

@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { GitCommitChange, GitCommitKind, GitFailure, GitGraphRow, GitOperations } from "@keepdeck/plugin-api";
+import type { GitCommitChange, GitCommitKind, GitFailure, GitGraphRow, GitOperations, GitRangeChoice } from "@keepdeck/plugin-api";
+import { ExportPatch, rangeProblem } from "./Range";
 import { Button, Dropdown } from "@keepdeck/ui-kit";
 import { FixedList } from "@keepdeck/ui-kit/VirtualList";
 import { ChangeRow } from "./ChangeRow";
@@ -15,6 +16,7 @@ interface Props {
   scope: string;
   version: string;
   row: GitGraphRow;
+  choice?: GitRangeChoice;
   invalidate: Session["invalidate"];
   open: OpenFile;
   browse?(file?: RevisionFile): void;
@@ -22,6 +24,7 @@ interface Props {
 }
 
 interface Files {
+  base?: string;
   rows: Rows<GitCommitChange>;
   selection?: string;
   loading: boolean;
@@ -44,7 +47,7 @@ function pathOf({ kind, before, after }: GitCommitChange) {
 // The index is the host's immutable file ID within this comparison.
 const keyOf = (change: GitCommitChange) => String(change.index);
 
-function FileList({ git, scope, version, row: { oid }, parent, invalidate, open, browse, navigation, retry }: Props & {
+function FileList({ git, scope, version, row: { oid }, choice, parent, invalidate, open, browse, navigation, retry }: Props & {
   parent: string | null;
   retry(): void;
 }) {
@@ -56,7 +59,7 @@ function FileList({ git, scope, version, row: { oid }, parent, invalidate, open,
   useEffect(() => {
     let current = true;
     const range = { commit: oid, parent };
-    const request = cursor === undefined
+    const request = choice ? git.range(scope, version, choice, cursor?.next) : cursor === undefined
       ? git.changes(scope, version, range)
       : git.changes(scope, version, range, cursor.next);
     void request.catch(() => ({ ok: false, error: "unavailable" } as const)).then(result => {
@@ -72,10 +75,11 @@ function FileList({ git, scope, version, row: { oid }, parent, invalidate, open,
         setFiles(previous => ({ ...previous, loading: false, failure: "stale" }));
         return;
       }
-      setFiles({ selection, rows: table.append(changes), loading: false, next: next ?? undefined });
+      setFiles({ selection, base: result.value.range.parent ?? undefined,
+        rows: table.append(changes), loading: false, next: next ?? undefined });
     });
     return () => { current = false; };
-  }, [git, scope, version, oid, parent, cursor, table, invalidate]);
+  }, [git, scope, version, oid, choice, parent, cursor, table, invalidate]);
 
   function more() {
     if (files.next === undefined || files.selection === undefined) return;
@@ -123,6 +127,11 @@ function FileList({ git, scope, version, row: { oid }, parent, invalidate, open,
 
   return (
     <>
+      {choice?.kind === "mergeBase" && files.base && <div className="kdg-toolbar">
+        <span title={files.base}>Common base · {files.base.slice(0, 10)}</span>
+      </div>}
+      {!navigation && files.selection && !!files.rows.length && !files.failure &&
+        <ExportPatch git={git} scope={scope} version={version} selection={files.selection} />}
       {browse && file && <div className="kdg-toolbar">
         <Button size="sm" onClick={() => browse(file)}>{file.before ? "Before deletion" : "Open file"}</Button>
       </div>}
@@ -143,7 +152,7 @@ function FileList({ git, scope, version, row: { oid }, parent, invalidate, open,
       )}
       {files.failure ? (
         <div className="kdg-note" role="status">
-          {files.failure === "stale" ? "File list expired." : "Couldn’t read commit changes."}{" "}
+          {rangeProblem(files.failure) ?? (files.failure === "stale" ? "File list expired." : "Couldn’t read commit changes.")}{" "}
           <Button size="sm" onClick={retry}>Retry</Button>
         </div>
       ) : files.loading ? <div className="kdg-toolbar" role="status">Reading files…</div>
@@ -162,7 +171,7 @@ export function CommitFiles(props: Props) {
   const [attempt, setAttempt] = useState(0);
   return (
     <>
-      <div className="kdg-toolbar">
+      {!props.choice && <div className="kdg-toolbar">
         {parents.length > 1 ? (
           <Dropdown ariaLabel="Compare with" size="sm" className="kdg-target" value={parent ?? ""}
             options={parents.map((oid, i) => ({ value: oid, label: "Parent " + (i + 1) + " · " + oid.slice(0, 10) }))}
@@ -173,7 +182,7 @@ export function CommitFiles(props: Props) {
             }} />
         ) : parent ? <span title={parent}>Parent · {parent.slice(0, 10)}</span> : <span>No visible parent</span>}
         {props.browse && <Button size="sm" onClick={() => props.browse?.()}>Browse files</Button>}
-      </div>
+      </div>}
       <FileList {...props} key={parent + ":" + attempt} parent={parent} retry={() => {
         props.navigation?.close();
         setAttempt(n => n + 1);

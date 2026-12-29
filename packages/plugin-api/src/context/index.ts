@@ -220,7 +220,7 @@ export type {
   PluginSpawnOptions,
 } from "./services.ts";
 export type {
-  GitChange, GitCommitChange, GitCommitKind, GitCommitPage, GitCommitRange, GitCommitRequirements, GitCommitResult, GitCommitSide,
+  GitChange, GitCommitChange, GitCommitKind, GitCommitPage, GitCommitRange, GitRangeChoice, GitCommitRequirements, GitCommitResult, GitCommitSide,
   GitConflictAction, GitConflictChoice, GitConflictOutcome, GitIntegrationKind, GitIntegrationPlan, GitBranchAction, GitBranchPlan,
   GitRemote, GitRemoteAction, GitRemotePlan, GitWorktree, GitWorktreeAction, GitWorktreePlan,
   GitComparison, GitConflictBlock, GitConflictFile, GitConflictSide, GitContent, GitDetail, GitExtent, GitFailure, GitFile, GitFileVersion,
