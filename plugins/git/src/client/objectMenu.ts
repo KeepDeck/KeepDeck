@@ -9,6 +9,9 @@ export type OpenMenu = (point: { x: number; y: number }, item: GitItem) => void;
 
 export type PlanTarget = { kind: GitIntegrationKind; oid: string; reference: string | null };
 export type BranchTarget = { kind: GitBranchAction["kind"]; oid: string | null; reference: string | null };
+export type TrackingTarget =
+  | { kind: "setUpstream" | "unsetUpstream"; branch: string; upstream: string | null }
+  | { kind: "forgetTracking"; reference: string };
 export type RemoteTarget = { kind: "add" } | { kind: "rename" | "remove" | "setUrl"; remote: GitRemote };
 export type RemoteSelection = RemoteTarget | { kind: "contact"; remote: GitRemote };
 export type WorktreeTarget = { kind: "create"; commit: string; branch: string | null }
@@ -17,7 +20,7 @@ export type WorktreeTarget = { kind: "create"; commit: string; branch: string | 
 export function actionsFor(item: GitItem, workspace: WorkspaceSnapshot, graph: GraphModel,
   activate: (item: NavigationItem) => void, copy: (value: string) => void,
   plan?: (target: PlanTarget) => void,
-  branches?: { current: string | null; open(target: BranchTarget): void; reflog(reference: string | null): void },
+  branches?: { track?(target: TrackingTarget): void; current: string | null; open(target: BranchTarget): void; reflog(reference: string | null): void },
   remotes?: { writable: boolean; open(target: RemoteSelection): void },
   worktrees?: { cwd?: string; writable: boolean; open(target: WorktreeTarget): void },
   ranges?: { left?: string; version: string; pin(oid: string): void; show(choice: GitRangeChoice): void }): MenuAction[] {
@@ -86,7 +89,19 @@ export function actionsFor(item: GitItem, workspace: WorkspaceSnapshot, graph: G
       if (!tag) actions.push(...integrate(item.commit, name));
     }
     if (branches && name?.startsWith("refs/heads/") && !item.symbolic) {
+      if (branches.track && (item.upstream === null || typeof item.upstream === "string")) {
+        const branch = name.slice("refs/heads/".length);
+        const upstream = item.upstream;
+        actions.push({ id: "setUpstream", label: upstream ? "Change upstream…" : "Set upstream…",
+          onSelect: () => branches.track?.({ kind: "setUpstream", branch, upstream }) });
+        if (upstream) actions.push({ id: "unsetUpstream", label: "Unset upstream…",
+          onSelect: () => branches.track?.({ kind: "unsetUpstream", branch, upstream }) });
+      }
       actions.push({ id: "reflog", label: "Show branch reflog…", onSelect: () => branches.reflog(name) });
+    }
+    if (branches?.track && name?.startsWith("refs/remotes/") && !item.symbolic && item.commit) {
+      actions.push({ id: "forgetTracking", label: "Delete local tracking ref…",
+        onSelect: () => branches.track?.({ kind: "forgetTracking", reference: name }) });
     }
     // Escaped display names cannot round-trip through the text clipboard.
     if (name) actions.push({

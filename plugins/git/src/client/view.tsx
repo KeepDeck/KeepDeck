@@ -5,10 +5,11 @@ import type { StepChange } from "@keepdeck/ui-kit/DiffView";
 import { isEventNode } from "@keepdeck/ui-kit/useAwayClose";
 import { Navigation } from "./Navigation";
 import type { NavigationItem } from "./navigationModel";
-import { actionsFor, type BranchTarget, type GitItem, type OpenMenu, type RemoteSelection, type WorktreeTarget } from "./objectMenu";
+import { actionsFor, type BranchTarget, type GitItem, type OpenMenu, type RemoteSelection, type TrackingTarget, type WorktreeTarget } from "./objectMenu";
 import { WorktreeForm } from "./WorktreeForm";
 import { FetchForm } from "./FetchForm";
 import { ContactForm } from "./ContactForm";
+import { TrackingForm } from "./TrackingForm";
 import { RemoteForm } from "./RemoteForm";
 import { ReflogForm } from "./ReflogForm";
 import { BranchForm } from "./BranchForm";
@@ -79,6 +80,7 @@ function commitNotice(requirements: GitCommitRequirements | "checking" | "unavai
 
 type Clipboard = Pick<PluginClipboard, "writeText">;
 type FormTarget = { type: "fetch" } | { type: "branch"; action: BranchTarget } | { type: "remote"; action: RemoteSelection }
+  | { type: "tracking"; action: TrackingTarget }
   | { type: "reflog"; reference: string | null }
   | { type: "worktree"; action: WorktreeTarget };
 
@@ -405,6 +407,9 @@ function Panel({ session, graph, git, preview, clipboard }: {
             : target.type === "worktree"
             ? <WorktreeForm git={git} snapshot={snapshot} target={target.action} busy={actions.busy}
                 leaving={leaving} revision={state.settingsRevision ?? 0} close={closeForm} start={startPlan} />
+            : target.type === "tracking"
+            ? <TrackingForm git={git} session={session} snapshot={snapshot} target={target.action}
+                busy={actions.busy} leaving={leaving} close={closeForm} start={startPlan} revision={state.settingsRevision ?? 0} />
             : target.type === "remote"
             ? target.action.kind === "contact"
               ? <ContactForm git={git} snapshot={snapshot} remote={target.action.remote}
@@ -568,6 +573,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
           repo?.operation.kind === "none" && head?.kind === "branch" && !actions.busy && !preview.hasDrafts()
             ? target => { enterBody(); integration.open(target); } : undefined,
           canPlan && !actions.busy ? { current, open: action => openForm({ type: "branch", action }),
+            track: action => openForm({ type: "tracking", action }),
             reflog: reference => openForm({ type: "reflog", reference }) } : undefined,
           canBrowse && !actions.busy ? { writable: canPlan, open: action => openForm({ type: "remote", action }) } : undefined,
           canBrowse && !actions.busy ? { cwd: directory?.cwd, writable: canPlan,

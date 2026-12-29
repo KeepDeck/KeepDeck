@@ -40,6 +40,7 @@ export const remoteRefusals = {
 };
 
 export const remoteLabels = {
+  setUpstream: "Set upstream", unsetUpstream: "Unset upstream", forgetTracking: "Delete local tracking ref",
   add: "Add remote", setUrl: "Edit remote URLs", rename: "Rename remote", remove: "Remove remote",
 } satisfies Record<GitRemoteAction["kind"], string>;
 

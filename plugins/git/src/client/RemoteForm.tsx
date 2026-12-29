@@ -8,7 +8,7 @@ import { ConfirmPlan } from "./NavigationForm";
 import type { RemoteTarget } from "./objectMenu";
 
 function sameAction(a: GitRemoteAction, b: GitRemoteAction) {
-  if (a.kind !== b.kind || a.name !== b.name) return false;
+  if (!("name" in a) || !("name" in b) || a.kind !== b.kind || a.name !== b.name) return false;
   if ("url" in a) return "url" in b && a.url === b.url && a.push === b.push;
   return a.kind !== "rename" || (b.kind === "rename" && a.newName === b.newName);
 }

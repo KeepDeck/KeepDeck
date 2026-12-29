@@ -249,6 +249,18 @@ async function client(refs: GitReference[] = [], configured: GitRemote[] = [], r
   });
   const remotes = vi.fn<GitOperations["remotes"]>().mockResolvedValue({ ok: true, value: configured });
   const planRemote = vi.fn<GitOperations["planRemote"]>().mockImplementation(async (scope, version, action) => {
+    if (!("name" in action)) {
+      const branch = "branch" in action ? refs.find(r => r.name === "refs/heads/" + action.branch) : undefined;
+      const reference = "merge" in action ? "refs/remotes/" + action.remote + "/" + action.merge.slice(11) : null;
+      const tip = (name: string) => ({ reference: name, oid: refs.find(r => r.name === name)?.oid ?? null });
+      const before = action.kind === "forgetTracking" ? reference : branch?.upstream;
+      return { ok: true, value: {
+        kind: "remote", action, scope, version, token: "tracking-plan", oldUrl: null, oldPush: null,
+        tracking: { localOid: branch?.oid ?? null, before: typeof before === "string" ? tip(before) : null,
+          after: action.kind === "setUpstream" && reference ? tip(reference) : null },
+        branches: action.kind === "forgetTracking" ? ["topic"] : [], refs: [],
+      } };
+    }
     const old = configured.find(remote => remote.name === action.name);
     const clears = action.kind === "remove" || (action.kind === "setUrl" && action.url !== old?.url);
     return { ok: true, value: {
@@ -469,6 +481,62 @@ it("replaces a pending form during exit and lets cancellation win before the nex
 });
 
 const origin = { name: "origin", url: "https://example.test/team", push: "ssh://example.test/publish" };
+
+it("tracks a nested remote branch and discards approval when the selection changes", async () => {
+  const { menu, planRemote, startPlan, confirm } = await client([
+    ref("refs/heads/topic"), ref("refs/remotes/team/fork/fix/ui"),
+  ], [{ ...origin, name: "team/fork" }]);
+  const set = menu("topic")("Set upstream");
+  await act(async () => set.click());
+  const field = present(host.querySelector<HTMLInputElement>('input[aria-label="Track remote branch"]'), "upstream");
+  function choose(name: string) {
+    act(() => {
+      present(Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set, "input setter").call(field, name);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  }
+  choose("team/fork/fix/ui");
+  await act(async () => fetchButton("Review").click());
+  expect(planRemote).toHaveBeenCalledWith("scope", "status",
+    { kind: "setUpstream", branch: "topic", remote: "team/fork", merge: "refs/heads/fix/ui" });
+  expect(confirm()?.dataset.gitPlan).toBe("tracking-plan");
+  choose("team/fork/missing");
+  expect(confirm()).toBeNull();
+  expect(fetchButton("Review").disabled).toBe(true);
+  expect(startPlan).not.toHaveBeenCalled();
+});
+
+it("unsets a gone upstream without deleting a branch or contacting its remote", async () => {
+  const { menu, planRemote, planContact, startPlan, confirm } = await client([
+    { ...ref("refs/heads/topic"), upstream: "refs/remotes/origin/old" },
+  ]);
+  const unset = menu("topic")("Unset upstream");
+  await act(async () => unset.click());
+  await act(async () => fetchButton("Review").click());
+  expect(host.textContent).toContain("Gone");
+  expect(planRemote).toHaveBeenCalledWith("scope", "status", { kind: "unsetUpstream", branch: "topic" });
+  await act(async () => present(confirm(), "unset").click());
+  expect(startPlan).toHaveBeenCalledTimes(1);
+  expect(planContact).not.toHaveBeenCalled();
+});
+
+it("separates local tracking ref deletion from server actions and shows affected branches", async () => {
+  const { menu, planRemote, startPlan, confirm, planContact } = await client([
+    ref("refs/remotes/origin/topic"),
+  ], [origin]);
+  const remove = menu("origin/topic")("Delete local tracking ref");
+  await act(async () => remove.click());
+  await act(async () => fetchButton("Review").click());
+  expect(planRemote).toHaveBeenCalledWith("scope", "status", {
+    kind: "forgetTracking", remote: "origin", merge: "refs/heads/topic",
+  });
+  expect(host.textContent).toContain("The server branch stays intact");
+  expect(host.textContent).toContain("gone for topic");
+  expect(startPlan).not.toHaveBeenCalled();
+  await act(async () => present(confirm(), "delete ref").click());
+  expect(startPlan).toHaveBeenCalledTimes(1);
+  expect(planContact).not.toHaveBeenCalled();
+});
 
 function contactButton(label: string) {
   return present([...host.querySelectorAll<HTMLButtonElement>(".kdg-contact-form button")]
