@@ -42,6 +42,8 @@ pub mod repo;
 #[cfg(unix)]
 pub mod snapshot;
 pub mod status;
+#[cfg(unix)]
+pub mod tree;
 pub mod worktree;
 pub mod worktree_base;
 
