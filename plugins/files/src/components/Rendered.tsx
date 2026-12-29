@@ -3,8 +3,8 @@ import { useEffect, useState } from "react";
 import { ImageView } from "./ImageView";
 import { previewError } from "./useDocument";
 
-export function Rendered({ document, mode }: { document: FsPreview; mode: FsPreviewResult["kind"] }) {
-  const [result, receive] = useState<FsPreviewResult | string>();
+export function Rendered({ document, mode }: { document: FsPreview; mode: "html" | "image" }) {
+  const [result, receive] = useState<Exclude<FsPreviewResult, { kind: "pdf" }> | string>();
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;

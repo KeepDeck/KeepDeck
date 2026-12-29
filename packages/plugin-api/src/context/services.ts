@@ -262,10 +262,15 @@ export interface PluginOpener {
 export interface FsPreview {
   file: FsFile;
   kind: "text" | "binary" | "image" | "pdf";
-  render(mode: FsPreviewResult["kind"], signal?: AbortSignal): Promise<FsPreviewResult>;
+  render(mode: FsPreviewMode, signal?: AbortSignal): Promise<FsPreviewResult>;
 }
 
+/** PDF page numbers start at one. Width requests 128–4096 physical pixels.
+ * The raster may be smaller to respect the host's pixel budget. */
+export type FsPreviewMode = "html" | "image" | { pdf: { page: number; width: number } };
+
 export type FsPreviewResult =
+  | { kind: "pdf"; src: string; width: number; height: number; page: number; pages: number }
   | { kind: "html"; html: string }
   | { kind: "image"; src: string; width: number; height: number };
 

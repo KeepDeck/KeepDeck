@@ -170,6 +170,50 @@ describe("FileViewer", () => {
     expect(host.querySelector('[role="alert"]')?.textContent).toContain("outside");
   });
 
+  it("turns PDF pages without showing a stale page, scales and releases the pending read on close", async () => {
+    const path = "/repo/manual";
+    const file = { ...fsFile(path, ""), text: null, isBinary: true };
+    const result = (page: number) => ({
+      kind: "pdf" as const, src: "data:image/png;base64,AAAA", width: 400, height: 600, page, pages: 300,
+    });
+    let second!: () => void;
+    const render = vi.fn<FsPreview["render"]>()
+      .mockResolvedValueOnce(result(1))
+      .mockImplementationOnce(() => new Promise(resolve => { second = () => resolve(result(2)); }))
+      .mockResolvedValueOnce(result(3))
+      .mockImplementationOnce(() => new Promise(() => {}));
+    await show(path, async () => ({ file, kind: "pdf", render }));
+    expect(render.mock.calls[0][0]).toEqual({ pdf: { page: 1, width: 800 } });
+    expect(host.querySelector("img")?.alt).toBe("Page 1 of 300");
+    await press("Next page");
+    expect(host.querySelector("img")).toBeNull();
+    await press("Next page");
+    expect(render.mock.calls[1][1]?.aborted).toBe(true);
+    await act(async () => second());
+    expect(host.querySelector("img")?.alt).toBe("Page 3 of 300");
+    await press("Zoom in");
+    expect(host.querySelector("img")?.style.width).toBe("125%");
+    await press("Fit width");
+    expect(host.querySelector("img")?.style.width).toBe("100%");
+    const input = present(host.querySelector("input"), "jump to page");
+    input.value = "300";
+    await act(async () => input.form?.requestSubmit());
+    expect(render.mock.calls[3][0]).toEqual({ pdf: { page: 300, width: 800 } });
+    expect(host.querySelector<HTMLButtonElement>('[aria-label="Next page"]')?.disabled).toBe(true);
+    act(() => root.render(null));
+    expect(render.mock.calls[3][1]?.aborted).toBe(true);
+  });
+
+  it.each(["locked", "invalid"])("keeps a %s PDF outside the page renderer on failure", async failure => {
+    const path = "/repo/book.pdf";
+    const file = { ...fsFile(path, ""), isBinary: true, text: null };
+    await show(path, async () => ({ file, kind: "pdf", render: async () => { throw failure; } }));
+    expect(host.querySelector('[role="alert"]')?.textContent)
+      .toContain(failure === "locked" ? "password" : "decoded");
+    expect(host.querySelector("img,iframe,object,embed")).toBeNull();
+    expect(host.querySelector('[aria-label="Open book.pdf in the default app"]')).not.toBeNull();
+  });
+
   it("colors a known language's lines without changing their text", async () => {
     const path = "/repo/src/main.ts";
     await mount(path, { [path]: fsFile(path, TS_TEXT) });

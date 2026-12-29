@@ -73,6 +73,34 @@
   -webkit-user-select: none;
 }
 
+.files__page {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+.files__page input {
+  width: 8ch;
+  font: inherit;
+  color: var(--kd-text-2);
+  background: var(--kd-tile);
+  border: 1px solid var(--kd-seam);
+  border-radius: var(--kd-radius-mark);
+  text-align: center;
+}
+.files__pdf {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.files__pdf img {
+  display: block;
+  max-width: none;
+  margin: 0 auto;
+  background: white;
+}
+
 /* Root selector + refresh. */
 .files__bar {
   display: flex;

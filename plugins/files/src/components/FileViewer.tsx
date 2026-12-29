@@ -10,6 +10,7 @@ import { viewerFor } from "../domain/preview";
 import { CodeIcon, OpenExternalIcon, WrapIcon } from "../icons";
 import { MarkdownView } from "./MarkdownView";
 import { useDocument } from "./useDocument";
+import { PdfView } from "./PdfView";
 import { Rendered } from "./Rendered";
 
 const modes = [
@@ -97,7 +98,8 @@ export function FileViewer({ path, root, serial = 0, onClose }: {
       {opened?.error && <p className="peek__note peek__note--bad" role="alert">{opened.error}</p>}
       {doc && (viewer === "image" || (viewer === "html" && showRendered)) &&
         <Rendered key={serial + ":" + path} document={doc} mode={viewer} />}
-      {file && (viewer === "binary" || viewer === "pdf") && (
+      {doc && viewer === "pdf" && <PdfView key={serial + ":" + path} document={doc} />}
+      {file && viewer === "binary" && (
         <div className="files__binary">
           <p className="peek__note">Binary file · {formatBytes(file.size)}</p>
           <button type="button" className="form__create" onClick={openExternally}>

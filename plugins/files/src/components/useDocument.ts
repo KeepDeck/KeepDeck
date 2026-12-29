@@ -4,6 +4,7 @@ import { getRuntime } from "../runtime";
 
 export function previewError(reason: unknown) {
   switch (reason) {
+    case "locked": return "This PDF is password protected. Open it in the default app to unlock it.";
     case "changed": return "The file changed. Reopen it to see the new version.";
     case "tooLarge": return "This file exceeds the preview limits.";
     case "denied": return "This file is outside the available working directories.";

@@ -183,6 +183,7 @@ export type {
   FsEntryKind,
   FsFile,
   FsPreview,
+  FsPreviewMode,
   FsPreviewResult,
   FsReadFileOptions,
   GitBlob,
