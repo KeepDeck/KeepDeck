@@ -29,7 +29,7 @@ async function fixture(lost = true) {
     search: vi.fn<GitOperations["search"]>().mockImplementation(async (scope, version) =>
       ok({ scope, version, rows: [hit], next: "next" })),
     close: vi.fn(), tree: vi.fn(), changes: vi.fn(), file: vi.fn(), fileTrace: vi.fn(), planCommit: vi.fn(), publishCommit: vi.fn(), cancelCommit: vi.fn(),
-    range: vi.fn(), exportPatch: vi.fn(), compareCommit: vi.fn(), review: vi.fn(), compareLocal: vi.fn(), changeIndex: vi.fn(),
+    range: vi.fn(), exportPatch: vi.fn(), compareCommit: vi.fn(), review: vi.fn(), reviewAccess: vi.fn(), compareLocal: vi.fn(), changeIndex: vi.fn(),
   } satisfies GitOperations;
   if (!lost) git.waitForChange.mockImplementation(() => new Promise(() => {}));
   const session = createSession(git, panel);

@@ -40,6 +40,7 @@ type Selection = {
   target: GitTarget;
   stopWaiting?: () => void;
   releaseReview?: () => void;
+  reviewScope?: string;
   scope?: string;
   reading?: boolean;
   checkingCommit?: symbol;
@@ -648,6 +649,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
             return { ...result, setup: setupAccess(selection, owner, sequence, cwd) };
           }
           if (result.ok && result.value.extent === "checkout" && owner) {
+            selection.reviewScope = result.value.scope;
             selection.releaseReview = doors?.onReviewScope?.({ owner, key: result.value.scope, target, current: () => current(selection) });
           }
           return result;
@@ -763,6 +765,14 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
         (key, attempt) => ipc.file(key, scope, { version, attempt, commit, path })),
       fileTrace: (scope, version, commit, path, mode, offset) => versioned({ stream: "file" }, scope, version,
         (key, attempt) => ipc.fileTrace(key, scope, { version, attempt, commit, path, mode, offset })),
+      async reviewAccess(scope, action) {
+        const selection = selected;
+        if (!owner || !selection?.scope || scope !== selection.scope || selection.reviewScope !== scope || !current(selection)) {
+          return { ok: false, error: "denied" };
+        }
+        const result = await ipc.reviewAccess(owner, scope, action);
+        return current(selection) && selection.scope === scope ? result : { ok: false, error: "denied" };
+      },
       async review(file, snapshot, action) {
         const bound = reviews.get(file);
         if (!owner || !selected?.scope || !bound?.valid()) return { ok: false, error: "denied" };

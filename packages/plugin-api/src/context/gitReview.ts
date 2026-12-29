@@ -88,3 +88,14 @@ export type ReviewRecipient = { pane: string; assignmentUuid: string };
 export type GitReviewAnswer =
   | { ok: true; snapshot: string; result: GitReviewResult; recipients: ReviewRecipient[] }
   | { ok: false; error: GitReviewFailure };
+
+/** The public catalog and revocation work without a file comparison. No
+ * drafts, discussion pages or grants are available through this route. */
+export type GitReviewAccessAction =
+  | Extract<GitReviewAction, { kind: "reviews" }>
+  | { kind: "review"; reviewUid: string; page: { kind: "rounds"; after: 0 } }
+  | { kind: "assign"; current: ReviewRound; expectedEpoch: string; assignmentUuid: null };
+
+export type GitReviewAccessAnswer =
+  | { ok: true; result: Extract<GitReviewResult, { kind: "reviews" | "review" | "assignment" }>; recipients: ReviewRecipient[] }
+  | Extract<GitReviewAnswer, { ok: false }>;

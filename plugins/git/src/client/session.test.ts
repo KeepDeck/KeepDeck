@@ -35,7 +35,7 @@ function fixture() {
     saveResolution: vi.fn(), commit: vi.fn<GitOperations["commit"]>(), commitRequirements: vi.fn<GitOperations["commitRequirements"]>(),
     waitForChange: vi.fn<GitOperations["waitForChange"]>().mockImplementation(() => new Promise(() => {})),
     close: vi.fn<GitOperations["close"]>(),
-    graph: vi.fn(), search: vi.fn(), tree: vi.fn(), changes: vi.fn(), file: vi.fn(), fileTrace: vi.fn(), range: vi.fn(), exportPatch: vi.fn(), compareCommit: vi.fn(), review: vi.fn(), compareLocal: vi.fn(),
+    graph: vi.fn(), search: vi.fn(), tree: vi.fn(), changes: vi.fn(), file: vi.fn(), fileTrace: vi.fn(), range: vi.fn(), exportPatch: vi.fn(), compareCommit: vi.fn(), review: vi.fn(), reviewAccess: vi.fn(), compareLocal: vi.fn(),
     changeIndex: vi.fn<GitOperations["changeIndex"]>(),
   } satisfies GitOperations;
 }

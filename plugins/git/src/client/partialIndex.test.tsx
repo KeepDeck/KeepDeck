@@ -46,7 +46,7 @@ async function mount(panes: PaneSnapshot[] = []) {
     planCommit: vi.fn(), publishCommit: vi.fn(), cancelCommit: vi.fn().mockResolvedValue(undefined),
     conflict, applyConflict, saveResolution, commit, commitRequirements, waitForChange: () => new Promise(() => {}),
     graph: async () => ({ ok: true, value: { scope: "scope", version: "v", rows: [], next: null } }),
-    review: vi.fn(), compareLocal: async (scope, version, _index, view) => {
+    review: vi.fn(), reviewAccess: vi.fn(), compareLocal: async (scope, version, _index, view) => {
       const pair: GitComparison = {
         scope, version,
         before: { ...stage, path: row.path, content: text("old\r\n" + six + "gone\n" + seven + "end") },

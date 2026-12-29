@@ -141,6 +141,7 @@ function fixture(doors?: Parameters<typeof createGitOperations>[3]) {
     commitRequirements: vi.fn<typeof gitOperations.commitRequirements>(),
     prepareIndex: vi.fn(), decideIndex: vi.fn(),
     review: vi.fn<typeof gitOperations.review>(),
+    reviewAccess: vi.fn<typeof gitOperations.reviewAccess>(),
     compareLocal: vi.fn<typeof gitOperations.compareLocal>(),
     conflict: vi.fn<typeof gitOperations.conflict>(),
     planIntegration: vi.fn<typeof gitOperations.planIntegration>(),
@@ -1311,6 +1312,50 @@ describe("Git commit changes and file versions", () => {
     expect((await changes()).ok).toBe(true);
     return { ipc, service, changes, compare, open };
   }
+
+  it("restricts review access without a comparison to public reads and epoch-bound revocation", async () => {
+    const current = { reviewUid: "uid", number: 2 };
+    const revoke = { kind: "assign", current, assignmentUuid: null, expectedEpoch: "old" } as const;
+    const bridge = vi.mocked(invoke);
+    bridge.mockClear();
+    const denied = { ok: false, error: "denied" };
+    for (const action of [
+      { kind: "list" }, { ...revoke, expectedEpoch: null }, { ...revoke, assignmentUuid: "new" },
+      { kind: "review", reviewUid: "uid", page: { kind: "threads", after: 0 } },
+      { kind: "review", reviewUid: "uid", page: { kind: "rounds", after: 2 } },
+    ]) {
+      expect(await Reflect.apply(gitOperations.reviewAccess, null, ["owner", "first", action])).toEqual(denied);
+    }
+    expect(bridge).not.toHaveBeenCalled();
+    const value = { result: { kind: "assignment", assignment: { assignmentUuid: null, epoch: "next" } }, recipients: [] };
+    bridge.mockResolvedValueOnce(value).mockRejectedValueOnce("conflict");
+    expect(await gitOperations.reviewAccess("owner", "first", revoke)).toEqual({ ok: true, ...value });
+    expect(bridge).toHaveBeenCalledExactlyOnceWith("review_git", {
+      owner: "owner", key: "first", query: { selection: null, snapshot: null, action: revoke },
+    });
+    expect(await gitOperations.reviewAccess("owner", "first", revoke)).toEqual({ ok: false, error: "conflict" });
+  });
+
+  it("drops review access when the scope or its team assignment retires", async () => {
+    const { ipc, service, root } = fixture();
+    const action = { kind: "reviews", before: 12 } as const;
+    const denied = { ok: false, error: "denied" };
+    ipc.discover.mockResolvedValueOnce({ ...result("folder"), extent: "folder" });
+    await service.discover(workspace);
+    expect(await service.reviewAccess("folder", action)).toEqual(denied);
+    await service.discover(workspace, "review");
+    expect(await service.reviewAccess("other", action)).toEqual(denied);
+    expect(ipc.reviewAccess).not.toHaveBeenCalled();
+    const waiting = deferred<Awaited<ReturnType<typeof gitOperations.reviewAccess>>>();
+    ipc.reviewAccess.mockReturnValueOnce(waiting.promise);
+    const pending = service.reviewAccess("first", action);
+    expect(ipc.reviewAccess).toHaveBeenCalledExactlyOnceWith("owner", "first", action);
+    root.teams.review.assignedAt++;
+    waiting.resolve({ ok: true, result: { kind: "reviews", items: [], before: null }, recipients: [] });
+    expect(await pending).toEqual(denied);
+    expect(await service.reviewAccess("first", action)).toEqual(denied);
+    expect(ipc.reviewAccess).toHaveBeenCalledOnce();
+  });
 
   it("binds reviews to the exact comparison and drops replies when the change list is replaced", async () => {
     const { ipc, service, compare, changes } = await selectedCommit();
