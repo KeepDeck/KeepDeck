@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { ResumeBlock, SessionPickRow } from "../domain/agents";
+import type { Pane, Workspace } from "../domain/deck";
 import type { SessionRecord } from "../domain/journal";
-import { recordedYolo, sessionPickItems, sessionPickKey } from "./sessionPickView";
+import { createWorkspaceInstance } from "../domain/workspaceInstance";
+import { recordedYolo, sessionPickItems, sessionYolo, sessionPickKey } from "./sessionPickView";
 
 const NOW = 1_000_000;
 const row = (sessionId: string, extra: Partial<SessionPickRow["handle"]> = {}): SessionPickRow => ({
@@ -16,18 +18,46 @@ const facts = (over: Partial<Parameters<typeof sessionPickItems>[1]> = {}) => ({
   ...over,
 });
 
-describe("recordedYolo", () => {
-  const record = (sessionId: string, yolo?: boolean, agent = "claude"): SessionRecord => ({
-    agent,
-    sessionId,
-    cwd: "/repo",
-    boundAt: "2026-07-19T10:00:00.000Z",
-    ...(yolo !== undefined && { yolo }),
-    state: "closed",
-    endedAt: "2026-07-19T11:00:00.000Z",
+const record = (sessionId: string, yolo?: boolean, agent = "claude"): SessionRecord => ({
+  agent,
+  sessionId,
+  cwd: "/repo",
+  boundAt: "2026-07-19T10:00:00.000Z",
+  ...(yolo !== undefined && { yolo }),
+  state: "closed",
+  endedAt: "2026-07-19T11:00:00.000Z",
+});
+// Two clients of one history, as their manifests declare them.
+const storeId = (agent: string) => (agent === "opencode-native" ? "opencode" : agent);
+
+describe("sessionYolo", () => {
+  it("answers for a held session by the pane holding it, whatever the journal says, and by the journal for the rest", () => {
+    const pane = (id: string, sessionId: string, agentType = "claude"): Pane => ({
+      id,
+      agentType,
+      team: { roleId: null, teamId: "team-1", role: id },
+      session: { id: sessionId, boundAt: "2026-07-19T10:00:00.000Z" },
+    });
+    const elsewhere: Workspace = {
+      id: "away",
+      instance: createWorkspaceInstance(),
+      name: "away",
+      cwd: "/repo",
+      worktreeBaseDir: null,
+      panes: [pane("left", "left-yolo"), pane("entered", "entered-yolo"), pane("native", "shared", "opencode-native")],
+    };
+    const journal = { home: [record("left-yolo", true), record("entered-yolo"), record("closed", true)] };
+    const runs = new Set(["entered", "native"]);
+    const asked = sessionYolo({ workspaces: [elsewhere], journal }, "home", storeId, ({ id }) => runs.has(id));
+    expect(asked({ agent: "claude", sessionId: "left-yolo" })).toBe(false);
+    expect(asked({ agent: "claude", sessionId: "entered-yolo" })).toBe(true);
+    expect(asked({ agent: "opencode", sessionId: "shared" })).toBe(true);
+    expect(asked({ agent: "codex", sessionId: "entered-yolo" })).toBeUndefined();
+    expect(asked({ agent: "claude", sessionId: "closed" })).toBe(true);
   });
-  // Two clients of one history, as their manifests declare them.
-  const storeId = (agent: string) => (agent === "opencode-native" ? "opencode" : agent);
+});
+
+describe("recordedYolo", () => {
   // `away` first: home answering first must be the rule, not key order.
   const ran = recordedYolo(
     {

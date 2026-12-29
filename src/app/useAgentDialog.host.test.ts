@@ -46,6 +46,8 @@ describe("the agent dialog, on the host", () => {
     const { useDeck } = await import("./useDeck");
     const { useAgentsFrom } = await import("./useAgents");
     const { useAgentRunView } = await import("./useAgentRunView");
+    const { paneYoloReader } = await import("./usePaneRunsYolo");
+    const runsYolo = paneYoloReader(d.runtime.statusTracker, d.runtime.orchestrator);
     const failures: string[] = [];
     const notices = {
       onResumeFailed: (message: string) => failures.push(`resume: ${message}`),
@@ -57,7 +59,7 @@ describe("the agent dialog, on the host", () => {
       const shown = useDeck(d.runtime.deckStore);
       const { agents } = useAgentsFrom(d.runtime.plugins);
       const view = useAgentRunView(d.runtime.orchestrator);
-      return useAgentDialog(shown, agents, notices, view.blocked, d.runtime.agentDoors, d.runtime.sessionIndex.storeId);
+      return useAgentDialog(shown, agents, notices, view.blocked, d.runtime.agentDoors, d.runtime.sessionIndex.storeId, runsYolo);
     });
     unmount = mounted.unmount;
     return { flow: mounted.current, failures };
@@ -542,7 +544,7 @@ describe("the agent dialog, on the host", () => {
       expect(dialog && dialogHeld(dialog, [d.workspace()])).toEqual([{ address: "lead", roleId: null }]);
     });
 
-    it("opens a Fork carrying how its source pane ran: the toggle starts there, not at the global default", async () => {
+    it("opens a Fork carrying how its source pane runs now: the toggle starts there, not at the global default", async () => {
       const d = await open({ yolo: true });
       await d.workspaceUp();
       const lead = await d.addAgent({ role: "lead", yolo: true });
@@ -560,6 +562,23 @@ describe("the agent dialog, on the host", () => {
       act(() => flow().cancel());
       await act(async () => flow().forkPaneSession(d.workspace().id, reviewer));
       expect(opensOn()).toBe(false);
+      act(() => flow().cancel());
+
+      // Each changed its mode inside the CLI since: the Fork follows what the
+      // agent says it runs in now, from the card and from a sessions list.
+      const tracker = d.runtime.statusTracker;
+      tracker.registerNormalizer("mode", (payload, at) => ({ kind: "permission-mode", at, mode: field(payload, "mode") === "yolo" ? "yolo" : "ask" }));
+      tracker.report(lead, { agent: "mode", mode: "ask" });
+      tracker.report(reviewer, { agent: "mode", mode: "yolo" });
+      const sessionOf = (paneId: string) => ({ agent: STUB_AGENT, sessionId: d.pane(paneId).session?.id ?? "", cwd: host().work });
+      for (const [paneId, on] of [[lead, false], [reviewer, true]] as const) {
+        await act(async () => flow().forkPaneSession(d.workspace().id, paneId));
+        expect(opensOn()).toBe(on);
+        act(() => flow().cancel());
+        await act(async () => flow().continueSession(d.workspace(), teamOf(d), "fork", sessionOf(paneId), "impl"));
+        expect(opensOn()).toBe(on);
+        act(() => flow().cancel());
+      }
     });
 
     it("opens for a member with nothing to ask about where, lands it on the team under the role picked, and shows it", async () => {

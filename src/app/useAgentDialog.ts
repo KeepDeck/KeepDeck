@@ -20,12 +20,13 @@ import {
   paneSessionHandle,
   sessionClaimant,
   type DirectoryHolder,
+  type Pane,
   type SessionClaimKey,
   type Workspace,
 } from "../domain/deck";
 import { handleFromHit, type SessionHandle } from "../domain/journal";
 import { directoryStateOf } from "../presentation/agentLocationView";
-import { presetPick, recordedYolo, type SessionPreset } from "../presentation/sessionPickView";
+import { presetPick, sessionYolo, type SessionPreset } from "../presentation/sessionPickView";
 import { seatsOnTeam, type TeamSeat } from "../domain/mail";
 
 import { indexSearch } from "../ipc/history";
@@ -166,6 +167,8 @@ export function useAgentDialog(
   /** Which store an agent's sessions are in: two clients of one history
    * name the same. */
   storeId: (agent: string) => string,
+  /** Whether a pane's agent runs in YOLO now — its badge's answer. */
+  runsYolo: (pane: Pane) => boolean,
 ) {
   const [dialog, setDialog] = useState<AgentDialogSpec | null>(null);
   /** The open "create anyway?" question, if one is standing. */
@@ -177,6 +180,15 @@ export function useAgentDialog(
   askRef.current = sharedAsk;
   const deckRef = useRef(deck);
   deckRef.current = deck;
+
+  /** How sessions run, asked from the workspace `home`, as the deck stands. */
+  const ranYoloIn = (home: string) =>
+    sessionYolo(
+      { workspaces: deckRef.current.workspaces, journal: deckRef.current.journal.records },
+      home,
+      storeId,
+      runsYolo,
+    );
 
   const openFor = async (ws: Workspace, opening: AgentDialogOpening = { kind: "new-team" }) => {
     const workspace = { id: ws.id, instance: ws.instance };
@@ -376,9 +388,9 @@ export function useAgentDialog(
    * through the shared engine ([[usePagedSessionSearch]]); this maps one page
    * of hits into pick rows and forwards the full match count.
    *
-   * The index knows nothing of how a session ran; the journal does, for the
-   * sessions KeepDeck ran in any workspace, the dialog's own asked first.
-   * That is what a continuation's YOLO starts from.
+   * The index knows nothing of how a session ran; the pane holding it does,
+   * and the journal for the sessions KeepDeck ran in any workspace, the
+   * dialog's own asked first. That is what a continuation's YOLO starts from.
    */
   const searchSessions = async (
     agent: AgentType,
@@ -387,7 +399,7 @@ export function useAgentDialog(
     offset: number,
   ): Promise<Page<SessionPickRow>> => {
     const page = await indexSearch(query, limit, offset, storeId(agent));
-    const ranYoloOf = dialog ? recordedYolo(deckRef.current.journal.records, dialog.workspace.id, storeId) : null;
+    const ranYoloOf = dialog ? ranYoloIn(dialog.workspace.id) : null;
     return {
       rows: page.hits.map((hit) => {
         // The index key says where to search. The picker owns which CLI to launch.
@@ -441,8 +453,7 @@ export function useAgentDialog(
     if (!ws || !pane) return;
     const handle = paneSessionHandle(ws, pane);
     if (!handle) return;
-    // A pane's own session: how it ran is known, absent YOLO meaning off.
-    void openFor(ws, { kind: "member", teamId: pane.team.teamId, session: { mode: "fork", handle, ranYolo: handle.yolo === true } });
+    void openFor(ws, { kind: "member", teamId: pane.team.teamId, session: { mode: "fork", handle, ranYolo: runsYolo(pane) } });
   };
 
   /** The empty team's sessions list: a recorded session continued onto the
@@ -457,7 +468,7 @@ export function useAgentDialog(
     role: string,
   ) => {
     if (mode === "fork") {
-      const ranYolo = recordedYolo(deckRef.current.journal.records, ws.id, storeId)(handle);
+      const ranYolo = ranYoloIn(ws.id)(handle);
       void openFor(ws, { kind: "member", teamId, role, session: { mode, handle, ranYolo } });
       return;
     }

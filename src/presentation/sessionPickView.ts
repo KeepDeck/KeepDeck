@@ -1,5 +1,5 @@
 import type { ResumeBlock, SessionPickRow } from "../domain/agents";
-import { baseName } from "../domain/deck";
+import { baseName, sessionClaimant, type Pane, type Workspace } from "../domain/deck";
 import type { JournalRecords, SessionHandle } from "../domain/journal";
 import { rowKeyOf } from "../domain/journal/sessionRow";
 import { formatAge } from "./format";
@@ -31,6 +31,25 @@ export function recordedYolo(
   }
   for (const record of journal[home] ?? []) ran.set(keyOf(record), record.yolo === true);
   return (session) => ran.get(keyOf(session));
+}
+
+/** How sessions run, for a fork's YOLO toggle to start from: one a pane holds
+ * as that pane runs (`runsYolo`, its badge's answer), since its agent may have
+ * changed mode after the launch the journal recorded; any other as the
+ * journals remember it ([`recordedYolo`]). */
+export function sessionYolo(
+  deck: { workspaces: readonly Workspace[]; journal: JournalRecords },
+  home: string,
+  storeId: (agent: string) => string,
+  runsYolo: (pane: Pane) => boolean,
+): (session: Pick<SessionHandle, "agent" | "sessionId">) => boolean | undefined {
+  const recorded = recordedYolo(deck.journal, home, storeId);
+  return (session) => {
+    // Held or not is all that is asked: whether the pane reads as stopped
+    // has no say, so no blocked folder is looked up.
+    const holder = sessionClaimant(deck.workspaces, session, () => false, storeId);
+    return holder ? runsYolo(holder.pane) : recorded(session);
+  };
 }
 
 /** A session the member dialog opens with, already picked to fork — a busy
