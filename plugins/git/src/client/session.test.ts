@@ -95,7 +95,7 @@ it.each(["cancel", "inactive", "hide", "retarget", "dispose"])("aborts preparati
 
 it("reports a late publication without reopening a scope revoked by the watcher", async () => {
   const { session, git, publishing, notice, signal, result, done } = await writing();
-  publishing();
+  publishing("plan");
   notice.resolve({ ok: false, error: "revoked" });
   await until(session, s => s.failure === "revoked");
   expect(signal.aborted).toBe(false);
@@ -123,7 +123,7 @@ it("refreshes on an error and refuses the old row even when the scope is unchang
 
 it("keeps an unknown publication with its checkout and never retries it", async () => {
   const { session, git, signal, publishing, result, done } = await writing();
-  publishing();
+  publishing("plan");
   session.cancelIndex();
   session.update({ ...panel, interactive: false });
   expect(session.getSnapshot().index?.kind).toBe("publishing");
@@ -142,9 +142,48 @@ it("keeps an unknown publication with its checkout and never retries it", async 
   session.dispose();
 });
 
+it.each(["before", "after", "diverged", "unknown", "applied", "failed"] as const)(
+  "restores a %s receipt once and forgets it on checkout replacement", async status => {
+    const git = fixture();
+    const recovery = { kind: "receipt", id: "plan", at: 123, action: "unstage", lines: true, count: 2, status } as const;
+    git.discover.mockResolvedValue(ok({ ...scope("root"), recovery }));
+    const session = createSession(git, panel);
+    await until(session, s => !!s.snapshot);
+    session.update({ place: "hidden" });
+    session.update(panel);
+    await until(session, s => !!s.snapshot);
+    expect(session.getSnapshot().recent).toMatchObject([{
+      recovered: status, at: 123, action: "unstage", count: 2, unit: "lines",
+      outcome: status === "applied" || status === "failed" ? status : "unknown",
+    }]);
+    git.discover.mockResolvedValueOnce(ok(scope("replacement")));
+    session.invalidate("root", "changed");
+    await until(session, s => s.snapshot?.scope === "replacement");
+    expect(session.getSnapshot().recent).toEqual([]);
+    expect(git.changeIndex).not.toHaveBeenCalled();
+    session.dispose();
+  },
+);
+
+it("retains a confirmed receipt if publication loses its reply after reopening", async () => {
+  const { session, git, publishing, result, done } = await writing();
+  publishing("plan");
+  session.update({ place: "hidden" });
+  git.discover.mockResolvedValueOnce(ok({ ...scope("new"), recovery: {
+    kind: "receipt", id: "plan", at: 123, action: "stage", lines: false, count: 1, status: "applied",
+  } }));
+  session.update(panel);
+  await until(session, s => !!s.snapshot);
+  result.resolve(ok("unknown"));
+  await done;
+  expect(session.getSnapshot().recent).toMatchObject([{ outcome: "applied", at: 123 }]);
+  expect(git.changeIndex).toHaveBeenCalledOnce();
+  session.dispose();
+});
+
 it("rereads the reopened checkout when an earlier publication finishes", async () => {
   const { session, git, publishing, signal, result, done } = await writing();
-  publishing();
+  publishing("plan");
   session.update({ place: "hidden" });
   git.discover.mockResolvedValueOnce(ok(scope("reopened")));
   session.update(panel);

@@ -178,6 +178,9 @@ function Panel({ session, graph, git, preview, clipboard }: {
       </header>
       {failure ? <p className="kdg-note" role="status">{problems[failure]}</p>
         : watchLost && <p className="kdg-note" role="status">Automatic updates stopped. Refresh to reconnect.</p>}
+      {scope?.recovery?.kind === "unavailable" && (
+        <p className="kdg-note" role="status">Can’t read the recovery journal. Refresh before staging or unstaging.</p>
+      )}
       {copyFailed && <div className="kdg-note" role="alert">Couldn’t copy to the clipboard.{" "}
         <Button size="sm" onClick={() => setCopyFailed(false)}>Dismiss</Button>
       </div>}

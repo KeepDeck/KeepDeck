@@ -74,6 +74,16 @@ it("offers cancellation before publication and refresh after uncertainty without
     const message = host.querySelector('[role="status"]')?.textContent;
     expect(message).toMatch(/selected lines.*line endings/i);
     expect(message).not.toMatch(/attributes|disk space/i);
+    const receipt = { kind: "receipt", id: "plan", at: 123, action: "stage", lines: false, count: 1 } as const;
+    activity.add(target, "stage", 1, "unknown", "files", receipt.id);
+    const size = activity.forTarget(target).length;
+    activity.restore(target, { ...receipt, status: "after" });
+    show();
+    expect(activity.forTarget(target)).toHaveLength(size);
+    expect(host.querySelector('[role="status"]')?.textContent).toMatch(/Result unknown.*matched the prepared changes/);
+    activity.restore(target, { ...receipt, status: "applied" });
+    show();
+    expect(host.querySelector('[role="status"]')?.textContent).toContain("Previous operation · Staged 1 file");
   } finally {
     act(() => root.unmount());
     host.remove();

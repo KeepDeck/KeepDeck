@@ -1,9 +1,13 @@
-import type { GitFailure, GitIndexAction, GitIndexResult, GitIndexSelection } from "@keepdeck/plugin-api";
+import type { GitFailure, GitIndexAction, GitIndexRecovery, GitIndexResult, GitIndexSelection } from "@keepdeck/plugin-api";
 
 export const indexRefusals = {
+  indexJournal: "Couldn’t save the recovery record. The index was left unchanged.",
   indexTooLarge: "Selection or index too large. Try fewer files or use Git in a terminal.",
   indexUnsupported: "Unsupported selection. Check the files and Git attributes.",
 };
+
+type Receipt = Extract<GitIndexRecovery, { kind: "receipt" }>;
+type Outcome = GitIndexResult | GitFailure;
 
 export interface Entry {
   id: number;
@@ -11,7 +15,9 @@ export interface Entry {
   action: GitIndexAction;
   count: number;
   unit: GitIndexSelection["kind"];
-  outcome: GitIndexResult | GitFailure;
+  outcome: Outcome | "failed";
+  receiptId?: string;
+  recovered?: Receipt["status"];
 }
 
 // One budget across every checkout visited by the view. Never retain a
@@ -19,10 +25,34 @@ export interface Entry {
 export function createActivity() {
   let serial = 0;
   const recent: { target: string; entry: Entry }[] = [];
+  function record(target: string, entry: Entry) {
+    const found = entry.receiptId && recent.find(item => item.target === target && item.entry.receiptId === entry.receiptId);
+    if (found) {
+      // A late reply and discovery can describe the same publication.
+      // Keep a specific live error and never downgrade a known outcome.
+      if (entry.recovered ? found.entry.outcome === "unknown" : entry.outcome !== "unknown") {
+        found.entry = { ...entry, id: found.entry.id };
+      }
+      return;
+    }
+    recent.unshift({ target, entry });
+    if (recent.length > 50) recent.pop();
+  }
   return {
-    add(target: string, action: GitIndexAction, count: number, outcome: Entry["outcome"], unit: Entry["unit"] = "files") {
-      recent.unshift({ target, entry: { id: ++serial, at: Date.now(), action, count, outcome, unit } });
-      if (recent.length > 50) recent.pop();
+    add(target: string, action: GitIndexAction, count: number, outcome: Outcome, unit: Entry["unit"] = "files", receiptId?: string) {
+      record(target, { id: ++serial, at: Date.now(), action, count, outcome, unit, receiptId });
+    },
+    restore(target: string, recovery?: GitIndexRecovery) {
+      const receipt = recovery?.kind === "receipt" ? recovery : undefined;
+      // Only a freshly verified checkout can supply a historical receipt.
+      const old = recent.findIndex(item => item.target === target && item.entry.recovered && item.entry.receiptId !== receipt?.id);
+      if (old !== -1) recent.splice(old, 1);
+      if (!receipt) return;
+      const { id, at, action, count, lines, status } = receipt;
+      record(target, {
+        id: ++serial, receiptId: id, at, action, count, unit: lines ? "lines" : "files", recovered: status,
+        outcome: status === "applied" || status === "failed" ? status : "unknown",
+      });
     },
     forTarget(target: string) {
       return recent.filter(item => item.target === target).map(item => item.entry);

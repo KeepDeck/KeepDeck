@@ -16,7 +16,22 @@ export interface GitScope {
   extent: GitExtent;
   linked: boolean;
   head: GitHead;
+  /** Last local edit observed when opening a full checkout. Never replay it. */
+  recovery?: GitIndexRecovery;
 }
+
+export type GitIndexRecovery =
+  | { kind: "unavailable" }
+  | {
+    kind: "receipt";
+    id: string;
+    at: number;
+    action: GitIndexAction;
+    count: number;
+    lines: boolean;
+    /** Only applied and failed are confirmed. The others describe the index at open. */
+    status: "applied" | "failed" | "before" | "after" | "diverged" | "unknown";
+  };
 
 /** Refresh token for the visible state. It cannot authorize a write. */
 export interface GitSnapshot {
@@ -225,7 +240,7 @@ export type GitIndexResult = "applied" | "cancelled" | "unknown";
 
 export type GitNotice = "changed" | "lost";
 export type GitFailure = "unavailable" | "revoked" | "changed" | "notCheckout" | "headUnavailable"
-  | "busy" | "stale" | "indexTooLarge" | "indexUnsupported";
+  | "busy" | "stale" | "indexTooLarge" | "indexUnsupported" | "indexJournal";
 export type GitResult<T> = { ok: true; value: T } | { ok: false; error: GitFailure };
 
 /** Available to the shipped Git plugin after activation. Each started discovery
@@ -261,7 +276,7 @@ export interface GitOperations {
    * Indices belong to snapshot.changes, including rows outside the viewport.
    * For lines pass the original result of the latest compareLocal call. */
   changeIndex(scope: string, version: string, action: GitIndexAction, selection: GitIndexSelection,
-    click: MouseEvent, signal: AbortSignal, publishing: () => void): Promise<GitResult<GitIndexResult>>;
+    click: MouseEvent, signal: AbortSignal, publishing: (receiptId: string) => void): Promise<GitResult<GitIndexResult>>;
   /** A single pending wait per selection. On "lost", rediscover or refresh manually. */
   waitForChange(scope: string): Promise<GitResult<GitNotice>>;
   /** End observation and discard pending replies for this selection. */

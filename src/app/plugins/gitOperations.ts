@@ -73,6 +73,7 @@ function failure(error: unknown): { ok: false; error: GitFailure } {
     case "busy":
     case "stale":
     case "indexTooLarge":
+    case "indexJournal":
     case "indexUnsupported":
     case "unavailable":
       return { ok: false, error: error satisfies GitFailure };
@@ -379,7 +380,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
           const plan = await ipc.prepareIndex(key, scope, { version, action, selection: target, attempt: ++writeAttempt });
           const valid = () => current(selection) && selection.snapshot?.version === version &&
             (target.kind === "files" || selection.local === local) && plan.action === action && plan.changes.length > 0;
-          if (!signal.aborted && valid()) publishing();
+          if (!signal.aborted && valid()) publishing(plan.id);
           if (signal.aborted || !valid()) {
             await ipc.decideIndex(key, scope, plan.id, "cancel").catch(() => {});
             return signal.aborted ? { ok: true, value: "cancelled" } : failure("stale");

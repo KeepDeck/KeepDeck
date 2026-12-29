@@ -138,7 +138,11 @@ The click authorizes an index edit only. KeepDeck disables the filesystem monito
 
 Rust resolves the byte paths from its own snapshot and builds a temporary index. The latest candidate is valid for up to one minute in this selection. Closing the scope discards any unconfirmed plan. Before publishing, the service obtains a lifecycle hold and checks the checkout, HEAD, index and inputs under Git locks. A second request with the same plan ID can report progress or the previous result. It cannot apply the plan twice.
 
-Abort during preparation to prevent publication. After publication starts the operation owns cleanup even if the view closes. Refresh the snapshot on completion. If the result is `unknown`, inspect the refreshed index before deciding whether another action is needed. The service keeps no durable receipt across an app restart.
+Abort during preparation to prevent publication. After publication starts the operation owns cleanup even if the view closes. Refresh the snapshot on completion. If the result is `unknown`, inspect the refreshed index before deciding whether another action is needed. KeepDeck never retries a write on reopen.
+
+The service records publication in `git-index.json` in the KeepDeck settings folder. It saves the original index fingerprint and checkout context before applying a plan, then the prepared fingerprint before replacing the index. Only a recorded completion confirms success or failure. The journal holds at most 128 entries and 128 KiB across checkouts. A confirmed write supersedes interrupted attempts for that checkout. Only finished entries are evicted. If the journal is unreadable or full of unresolved entries, publication stops before replacement. Browsing remains available.
+
+Opening a full checkout can return `GitScope.recovery`. For an interrupted plan, the service compares HEAD, the Git operation and the index at open. A match with the original or prepared bytes cannot identify the writer. A different checkout at the same path or a linked worktree has a separate identity. Recovery leaves Git locks alone. The `publishing` callback receives the plan ID so Activity can reconcile a late reply with the same receipt.
 
 The Git panel shows progress and the last result in Activity. The view keeps at most 50 results in memory across its working directories. It shows only the current directory’s entries and clears them on disposal. A receipt contains a timestamp, action, file or line count and outcome. Keep filenames, command output and credentials out of receipts.
 

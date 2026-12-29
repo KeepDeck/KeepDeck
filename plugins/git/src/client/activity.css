@@ -21,12 +21,12 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.kdg-activity-bar > span[data-result="indexUnsupported"] {
+.kdg-activity-bar > span:is([data-result="indexUnsupported"], [data-result="indexJournal"], [data-result="unknown"]) {
   white-space: normal;
   overflow-wrap: anywhere;
 }
 /* Leave room for the scrollable history above a wrapped status in a short panel. */
-.kdg-activity:has(.kdg-activity-bar > [data-result="indexUnsupported"]) {
+.kdg-activity:has(.kdg-activity-bar > :is([data-result="indexUnsupported"], [data-result="indexJournal"], [data-result="unknown"])) {
   max-height: max(96px, 40%);
 }
 .kdg-receipts {

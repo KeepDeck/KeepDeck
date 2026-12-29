@@ -17,10 +17,21 @@ const reasons = {
   unknown: "Result unknown. Check the index before trying again.",
 };
 
-function describe({ action, count, unit, outcome }: Entry) {
+const recoveryText = {
+  before: "The index matched its original state on open.",
+  after: "The index matched the prepared changes on open.",
+  diverged: "The index or checkout differed on open.",
+  unknown: "Couldn’t verify the index on open.",
+};
+
+function describe({ action, count, unit, outcome, recovered }: Entry) {
   const amount = count + (unit === "lines" ? " line" : " file") + (count === 1 ? "" : "s");
-  if (outcome === "applied") return (action === "stage" ? "Staged " : "Unstaged ") + amount;
+  if (outcome === "applied") return (recovered ? "Previous operation · " : "") + (action === "stage" ? "Staged " : "Unstaged ") + amount;
   const name = (action === "stage" ? "Stage " : "Unstage ") + amount;
+  if (outcome === "failed") return name + " · Previous operation failed.";
+  if (recovered && recovered !== "applied" && recovered !== "failed") {
+    return name + " · Result unknown. " + recoveryText[recovered];
+  }
   if (outcome === "indexUnsupported" && unit === "lines") {
     const hint = action === "stage" ? "Check the diff, Git attributes and free disk space."
       : "Check the selected lines and line endings.";
@@ -57,7 +68,7 @@ export function GitActivity({ index, recent = [], cancel, refresh, loading }: Pi
         <ol id={id} className="kdg-receipts" aria-label="Recent Git operations" tabIndex={0}>
           {recent.map(entry => (
             <li key={entry.id} data-result={entry.outcome}>
-              <time dateTime={new Date(entry.at).toISOString()}>{time.format(entry.at)}</time>
+              <time dateTime={new Date(entry.at).toISOString()} title={new Date(entry.at).toLocaleString()}>{time.format(entry.at)}</time>
               <span>{describe(entry)}</span>
             </li>
           ))}

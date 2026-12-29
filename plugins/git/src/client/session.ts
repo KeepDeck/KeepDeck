@@ -107,7 +107,8 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     }
     if (!result.ok) return fail(selection, result.error);
     const scope = result.value;
-    publish({ scope, draft: drafts.get(draftKey(selection.target, scope.head)) ?? "" });
+    activity.restore(selection.target, scope.recovery);
+    publish({ scope, recent: activity.forTarget(selection.target), draft: drafts.get(draftKey(selection.target, scope.head)) ?? "" });
     void read(selection, scope);
   }
 
@@ -164,26 +165,26 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     if (!count) return;
     const controller = new AbortController();
     selection.write = controller;
-    let publishing = false;
+    let receiptId: string | undefined;
     let result: GitResult<GitIndexResult>;
     try {
       // The host consumes the click during dispatch, before a render can
       // disable the button. Only preparation is cancellable.
-      const pending = git.changeIndex(scope.scope, snapshot.version, action, change, click, controller.signal, () => {
+      const pending = git.changeIndex(scope.scope, snapshot.version, action, change, click, controller.signal, id => {
         if (selection !== active || controller.signal.aborted) return;
-        publishing = true;
+        receiptId = id;
         publish({ index: { kind: "publishing", action } });
       });
-      if (!publishing && selection === active) publish({ index: { kind: "preparing", action } });
+      if (!receiptId && selection === active) publish({ index: { kind: "preparing", action } });
       result = await pending;
     } catch {
-      result = publishing ? { ok: true, value: "unknown" } : unavailable();
+      result = receiptId ? { ok: true, value: "unknown" } : unavailable();
     }
     if (disposed) return;
     // Closing a scope can return revoked before preparation sees the abort.
-    if (!publishing && controller.signal.aborted) result = { ok: true, value: "cancelled" };
+    if (!receiptId && controller.signal.aborted) result = { ok: true, value: "cancelled" };
     const outcome = result.ok ? result.value : result.error;
-    activity.add(selection.target, action, count, outcome, change.kind);
+    activity.add(selection.target, action, count, outcome, change.kind, receiptId);
     // A failed watch can release the scope while its directory is still visible.
     if (state.facts.place === "hidden" || targetOf(state.facts, state.teamId) !== selection.target) return;
     const recent = activity.forTarget(selection.target);
@@ -191,7 +192,7 @@ export function createSession(git: GitOperations, initial: VisibleView) {
       // Reopening the same directory gets its receipt, never the old
       // operation's progress or scope. A newer write owns its own refresh.
       publish({ recent });
-      if (publishing && active?.target === selection.target && state.scope) void read(active, state.scope);
+      if (receiptId && active?.target === selection.target && state.scope) void read(active, state.scope);
       return;
     }
     selection.write = undefined;
@@ -236,7 +237,7 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     },
     refresh() {
       if (disposed || state.facts.place === "hidden" || active?.write) return;
-      if (!active || state.watchLost) start(state.facts, state.teamId);
+      if (!active || state.watchLost || state.scope?.recovery?.kind === "unavailable") start(state.facts, state.teamId);
       else if (state.scope) {
         active.retryChange = true;
         void read(active, state.scope);
