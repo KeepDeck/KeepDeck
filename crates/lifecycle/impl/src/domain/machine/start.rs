@@ -69,6 +69,9 @@ pub struct StartDirectory {
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "lifecycle/")]
 pub struct StartPane {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub assignment_uuid: Option<String>,
     pub workspace: WorkspaceId,
     /// Which instance of its workspace the page holds: one closed and made
     /// again is another.

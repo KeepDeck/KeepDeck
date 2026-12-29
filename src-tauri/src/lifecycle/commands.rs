@@ -67,8 +67,10 @@ pub async fn lifecycle_boot_handshake(
     for workspace in &mut deck.workspaces {
         workspace.repo = repo_of(&workspace.cwd);
     }
+    let candidates = starts.iter().flat_map(|facts| facts.panes.values())
+        .filter(|pane| pane.assignment_uuid.is_none()).map(|_| uuid::Uuid::new_v4().to_string()).collect();
     Ok(reply(lifecycle.requester().request(|ask| Event::Page {
-        page, event: PageEvent::Handshake { ask, deck, load, starts },
+        page, event: PageEvent::Handshake { ask, deck, load, starts, candidates },
     }).await))
 }
 
@@ -77,7 +79,11 @@ pub async fn lifecycle_intent(lifecycle: tauri::State<'_, Lifecycle>, mut intent
     if let Intent::CreateWorkspace { cwd, repo, .. } | Intent::Describe { cwd, repo, .. } = &mut intent {
         *repo = repo_of(cwd);
     }
-    Ok(reply(lifecycle.requester().request(|ask| Event::Intent { ask, intent }).await))
+    let candidates: Vec<_> = (0..intent.assignment_count()).map(|_| uuid::Uuid::new_v4().to_string()).collect();
+    Ok(reply(lifecycle.requester().request(|ask| {
+        if candidates.is_empty() { Event::Intent { ask, intent } }
+        else { Event::Assigning { ask, intent, candidates } }
+    }).await))
 }
 
 /// The repository a workspace's folder is a checkout of — its common git

@@ -264,6 +264,7 @@ export function createStartFacts(sources: StartFactsSources): StartFactsOwner {
         const { input, sizeEpoch } = versioned(ws, pane, conversation, cwd, plugin, resized || measure(pane.team.teamId));
         const fact: StartPane = {
           workspace: ws.id, instance: ws.instance, team: pane.team.teamId, agent,
+          ...(pane.team.assignmentUuid !== undefined && { assignmentUuid: pane.team.assignmentUuid }),
           available: agents.has(agent), supportsResume: agents.get(agent)?.supportsResume ?? false,
           remote: remoteEndpointOf(pane) !== null, cwd, idle: startIdleOf(pane.idle),
           conversation, bound: pane.session !== undefined, input, sizeEpoch, ...processOf(pane.id),

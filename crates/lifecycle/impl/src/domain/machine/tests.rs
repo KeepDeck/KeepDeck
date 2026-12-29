@@ -1470,7 +1470,7 @@ fn a_relocate_takes_the_member_to_the_root_team_under_the_role_the_person_picked
     sim.apply(|cmd| matches!(cmd, Cmd::MovePane { .. }));
     assert!(matches!(sim.answer(ask), Some(Answer::Accepted { .. })));
     assert!(
-        sim.carried.contains(&Cmd::MovePane { workspace: ws(), pane: PaneId(2), to: team("r"), new_root: false, role: Some("reviewer".into()) }),
+        sim.carried.contains(&Cmd::MovePane { assignment_uuid: None, workspace: ws(), pane: PaneId(2), to: team("r"), new_root: false, role: Some("reviewer".into()) }),
         "the workspace's own root team, and the pick: {:?}",
         sim.carried
     );
@@ -1512,7 +1512,7 @@ fn two_relocates_asked_before_the_root_s_team_is_made_both_land_on_the_one_the_f
     let moves: Vec<Cmd> = sim.pending_matching(is_move).into_iter().map(|due| due.cmd).collect();
     assert_eq!(
         moves,
-        [1, 2].map(|pane| Cmd::MovePane { workspace: ws(), pane: PaneId(pane), to: team("root-a"), new_root: true, role: None }),
+        [1, 2].map(|pane| Cmd::MovePane { assignment_uuid: None, workspace: ws(), pane: PaneId(pane), to: team("root-a"), new_root: true, role: None }),
         "the second made by whichever lands first"
     );
     sim.apply(is_move);
@@ -4905,7 +4905,7 @@ fn a_fork_whose_plan_lands_during_its_teams_disband_leaves_with_the_team() {
     sim.drive();
     assert!(matches!(sim.answer(close), Some(Answer::Accepted { .. })));
     let at = |wanted: &Cmd| sim.carried.iter().position(|cmd| cmd == wanted);
-    let added = at(&Cmd::AddPane { workspace: ws(), team: team("r"), pane: forked, draft: draft() }).expect("the fork landed first");
+    let added = at(&Cmd::AddPane { assignment_uuid: None, workspace: ws(), team: team("r"), pane: forked, draft: draft() }).expect("the fork landed first");
     let retired = at(&Cmd::Retire { workspace: ws(), pane: forked, expected_open: None }).expect("its plan is retired");
     assert!(added < retired);
     assert!(sim.carried.contains(&Cmd::ForgetPaneMail { workspace: ws(), pane: forked }));
@@ -5088,14 +5088,14 @@ fn every_due() -> Vec<Due> {
             team: team("n"),
             draft: draft(),
             place: crate::domain::command::TeamPlace::Attached { cwd: Dir::new("/repo"), branch: None },
-            members: vec![crate::domain::command::Member { pane: p(4), draft: draft() }],
+            members: vec![crate::domain::command::Member { assignment_uuid: Some(ASSIGNMENT.into()), pane: p(4), draft: draft() }],
         },
         Cmd::RetryTeam { workspace: w(), team: team("n") },
         Cmd::SettleTeam { workspace: w(), team: team("n"), cwd: Dir::new("/wt/kd-app-2"), branch: Some("kd/app/2".into()) },
         Cmd::FailTeam { workspace: w(), team: team("n"), reason: "no space".into() },
-        Cmd::AddPane { workspace: w(), team: team("1"), pane: p(5), draft: draft() },
-        Cmd::AssignSeat { workspace: w(), pane: p(5), assignment: assignment(None) },
-        Cmd::MovePane { workspace: w(), pane: p(5), to: team("r"), new_root: false, role: Some("reviewer".into()) },
+        Cmd::AddPane { assignment_uuid: None, workspace: w(), team: team("1"), pane: p(5), draft: draft() },
+        Cmd::AssignSeat { assignment_uuid: None, workspace: w(), pane: p(5), assignment: assignment(None) },
+        Cmd::MovePane { assignment_uuid: None, workspace: w(), pane: p(5), to: team("r"), new_root: false, role: Some("reviewer".into()) },
         Cmd::RemovePane { workspace: w(), pane: p(5) },
         Cmd::RemoveTeam { workspace: w(), team: team("n") },
         Cmd::RemoveWorkspace { workspace: w() },
@@ -5160,6 +5160,7 @@ fn every_due() -> Vec<Due> {
         Cmd::WorktreeNotDeleted { workspace: w(), path: Dir::new("/wt/kd-app-1"), reason: "busy".into() },
         Cmd::Fork { workspace: w(), pane: p(1), source: SessionKey { agent: "cli-a".into(), session: "s-1".into() }, cwd: Dir::new("/repo"), draft: draft() },
         Cmd::ReleasePlugins { workspace: w() },
+        Cmd::IdentifyAssignments { assignments: BTreeMap::from([(p(1), ASSIGNMENT.into())]) },
     ];
     for cmd in &every {
         match cmd {
@@ -5171,6 +5172,7 @@ fn every_due() -> Vec<Due> {
             | Cmd::AddPane { .. }
             | Cmd::MovePane { .. }
             | Cmd::AssignSeat { .. }
+            | Cmd::IdentifyAssignments { .. }
             | Cmd::RemovePane { .. }
             | Cmd::RemoveTeam { .. }
             | Cmd::RemoveWorkspace { .. }
@@ -5320,6 +5322,7 @@ use crate::domain::model::{RunId, StartIdle, WakeFrom, WakeOrigin};
 /// nothing about it under way.
 fn start_pane(team_name: &str, cwd: &str) -> StartPane {
     StartPane {
+        assignment_uuid: None,
         workspace: ws(),
         instance: "ws-a#1".into(),
         team: team(team_name),
@@ -5354,6 +5357,114 @@ fn start_facts() -> StartFacts {
             (PaneId(3), start_pane("r", "/repo")),
         ]),
     }
+}
+
+const ASSIGNMENT: &str = "1b7ac324-a0a5-4bdd-8780-68dd358f8e3f";
+
+fn with_assignments(facts: StartFacts, candidates: Vec<String>) -> Sim {
+    let mut sim = Sim::new(Vec::new());
+    let ask = sim.next_ask();
+    let event = PageEvent::Handshake { ask, deck: deck(), load: Load::Loaded, starts: Some(facts), candidates };
+    sim.send(Event::Page { page: 0, event });
+    sim
+}
+
+#[test]
+fn assignment_uuid_backfills_once_and_waits_for_matching_saved_facts() {
+    let mut facts = start_facts();
+    let pane = PaneId(1);
+    let ids = [ASSIGNMENT, "b58230e2-459b-4f4a-b8a0-c5e60738d451", "88a787ab-c052-4a51-8a8a-33b98ba69b9c"];
+    let mut sim = with_assignments(facts.clone(), ids.map(String::from).to_vec());
+    let due = sim.pending_matching(|cmd| matches!(cmd, Cmd::IdentifyAssignments { .. }));
+    assert_eq!(due.len(), 1);
+    let Cmd::IdentifyAssignments { assignments } = &due[0].cmd else { unreachable!() };
+    assert_eq!(assignments.len(), 3);
+    for (id, uuid) in assignments {
+        facts.panes.get_mut(id).unwrap().assignment_uuid = Some(uuid.clone());
+    }
+    let revision = Revision(2);
+    sim.send(Event::Answered { id: due[0].id, outcome: Outcome::Applied { revision: Some(revision) } });
+    facts.seq += 1;
+    facts.deck_rev = revision;
+    sim.send(Event::StartFacts { facts: facts.clone() });
+    assert_eq!(sim.state.assignment_uuid(pane), None);
+    sim.send(Event::DeckSaved { revision });
+    assert_eq!(sim.state.assignment_uuid(pane), Some(ASSIGNMENT));
+
+    let mut restored = with_assignments(facts.clone(), Vec::new());
+    assert!(restored.pending_matching(|cmd| matches!(cmd, Cmd::IdentifyAssignments { .. })).is_empty());
+    assert_eq!(restored.state.assignment_uuid(pane), Some(ASSIGNMENT));
+    facts.seq += 1;
+    facts.panes.get_mut(&pane).unwrap().team = team("r");
+    restored.send(Event::StartFacts { facts });
+    assert_eq!(restored.state.assignment_uuid(pane), None);
+}
+
+#[test]
+fn assignment_uuid_never_repairs_corrupt_or_duplicate_owners_as_missing() {
+    let mut facts = start_facts();
+    for (id, pane) in &mut facts.panes {
+        pane.assignment_uuid = Some(if id.0 < 3 { ASSIGNMENT } else { "bad" }.into());
+    }
+    let sim = with_assignments(facts, vec![ASSIGNMENT.into()]);
+    assert!(sim.pending_matching(|cmd| matches!(cmd, Cmd::IdentifyAssignments { .. })).is_empty());
+    for id in 1..=3 {
+        assert_eq!(sim.state.assignment_uuid(PaneId(id)), None);
+    }
+}
+
+#[test]
+fn assignment_uuid_survives_the_fork_hook_and_journal_round_trip() {
+    let mut sim = Sim::booted();
+    let ask = sim.next_ask();
+    sim.send(Event::Assigning { ask, intent: fork_into("r"), candidates: vec![ASSIGNMENT.into()] });
+    sim.write_journals();
+    let op = *sim.state.ops.keys().next().unwrap();
+    sim.apply(|cmd| matches!(cmd, Cmd::Fork { .. }));
+    sim.send(Event::HookEnded { op });
+    sim.flush_journals();
+    let entry = &sim.disk[&op];
+    let restored: Entry = serde_json::from_slice(&serde_json::to_vec(entry).unwrap()).unwrap();
+    assert!(restored.commands.iter().any(|sent| matches!(&sent.command.cmd,
+        Cmd::AddPane { assignment_uuid: Some(uuid), .. } if uuid == ASSIGNMENT)));
+}
+
+#[test]
+fn assignment_uuid_changes_only_when_the_new_seat_lands() {
+    let next = "b58230e2-459b-4f4a-b8a0-c5e60738d451";
+    for accepted in [false, true] {
+        let mut facts = start_facts();
+        let pane = facts.panes.get_mut(&PaneId(1)).unwrap();
+        pane.assignment_uuid = Some(ASSIGNMENT.into());
+        pane.idle = StartIdle::Parked;
+        let mut sim = Sim::starting(facts);
+        let ask = sim.next_ask();
+        sim.send(Event::Assigning { ask, intent: assign(None), candidates: vec![next.into()] });
+        sim.drive_leaving(&assigning);
+        if accepted {
+            sim.apply(assigning);
+            sim.save();
+            assert_eq!(sim.state.assignment_uuid(PaneId(1)), None);
+            sim.pane_facts(1, |pane| pane.assignment_uuid = Some(next.into()));
+            assert_eq!(sim.state.assignment_uuid(PaneId(1)), Some(next));
+        } else {
+            sim.reply(assigning, Outcome::Rejected { why: why("role") });
+            assert_eq!(sim.state.assignment_uuid(PaneId(1)), Some(ASSIGNMENT));
+        }
+    }
+}
+
+#[test]
+fn assignment_uuid_is_in_the_same_command_on_retry_and_optional_in_old_records() {
+    let mut sim = Sim::booted();
+    let ask = sim.next_ask();
+    sim.send(Event::Assigning { ask, intent: seat("1"), candidates: vec![ASSIGNMENT.into()] });
+    let due = sim.pending_matching(|cmd| matches!(cmd, Cmd::AddPane { .. })).pop().unwrap();
+    let mut wire = serde_json::to_value(&due.cmd).unwrap();
+    assert_eq!(wire["assignmentUuid"], ASSIGNMENT);
+    assert_eq!(serde_json::from_value::<Cmd>(wire.clone()).unwrap(), due.cmd);
+    wire.as_object_mut().unwrap().remove("assignmentUuid");
+    assert!(matches!(serde_json::from_value::<Cmd>(wire).unwrap(), Cmd::AddPane { assignment_uuid: None, .. }));
 }
 
 #[test]

@@ -7,6 +7,7 @@
 //! — a durable deck command, the last session of its team ended — and not on
 //! which event made them true, so the order events arrive in changes nothing.
 
+mod assignments;
 mod boot;
 mod boundary;
 mod capture;
@@ -270,6 +271,8 @@ pub struct State {
     /// The sessions machine is gone: nothing launches until a restart.
     pub sessions_down: bool,
     pub world: World,
+    #[serde(default)]
+    assignments: assignments::Assignments,
     pub ops: BTreeMap<OpId, Op>,
     pub forgotten: Forgotten,
     pub permits: BTreeMap<PermitId, Permit>,
@@ -327,6 +330,9 @@ pub enum Event {
     /// the one answer.
     ExitObserved { ask: AskId, report: ExitReport },
     Intent { ask: AskId, intent: Intent },
+    /// The host supplies fresh ids outside the pure machine. Historical
+    /// events without them replay as legacy commands.
+    Assigning { ask: AskId, intent: Intent, candidates: Vec<String> },
     Lease { ask: AskId, lease: LeaseAsk },
     /// A planting lease handed back, or a launch that did not start.
     Release { permit: PermitId },
@@ -471,6 +477,7 @@ impl State {
             boot: boot::Boot::Waiting { journal },
             sessions_down: false,
             world: World::default(),
+            assignments: assignments::Assignments::default(),
             ops: BTreeMap::new(),
             forgotten,
             permits: BTreeMap::new(),
@@ -542,10 +549,11 @@ fn step(state: &mut State, event: Event, fx: &mut Fx) {
         Event::ActivatePage { ask, page } => page::activate(state, ask, page, fx),
         Event::Page { page, event } => page::receive(state, page, event, fx),
         // Events recorded before pages were numbered belong to page zero.
-        Event::Handshake { ask, deck, load, starts } => page::receive(state, 0, PageEvent::Handshake { ask, deck, load, starts }, fx),
+        Event::Handshake { ask, deck, load, starts } => page::receive(state, 0, PageEvent::Handshake { ask, deck, load, starts, candidates: Vec::new() }, fx),
         Event::StartFacts { facts } => page::receive(state, 0, PageEvent::StartFacts { facts }, fx),
         Event::ExitObserved { ask, report } => start::exit_observed(state, ask, report, fx),
-        Event::Intent { ask, intent } => capture::intent(state, ask, intent, fx),
+        Event::Intent { ask, intent } => capture::intent(state, ask, intent, Vec::new(), fx),
+        Event::Assigning { ask, intent, candidates } => capture::intent(state, ask, intent, candidates, fx),
         Event::Lease { ask, lease } => launch::lease(state, ask, lease, fx),
         Event::Release { permit } => launch::release(state, permit),
         Event::BeginArm { ask, permit, command, workspace, dir } => launch::begin_arm(state, ask, permit, command, workspace, dir, fx),
@@ -596,6 +604,7 @@ fn answered(state: &mut State, id: CommandId, outcome: Outcome, from_page: bool,
     }
     if sent.needs_receipt {
         page::confirm(sent, outcome);
+        if !sent.needs_receipt { state.assignments.received(sent); }
         return;
     }
     if sent.answered() {
@@ -619,6 +628,7 @@ fn answered(state: &mut State, id: CommandId, outcome: Outcome, from_page: bool,
         Some(Err(_)) => Outcome::Rejected { why: Why(serde_json::json!({ "kind": "failed" })) },
         _ => outcome,
     });
+    state.assignments.received(sent);
     start::step_answered(state, id.op);
     match seat {
         Some(Ok(panes)) => start::seated(state, id.op, panes, revision),

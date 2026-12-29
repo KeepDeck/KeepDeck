@@ -10,6 +10,29 @@ fn activate(sim: &mut Sim, page: u64) -> u64 {
     revision.0
 }
 
+#[test]
+fn assignment_uuid_on_reload_needs_fresh_facts_and_a_receipt_for_an_unsaved_write() {
+    let mut facts = start_facts();
+    let mut sim = with_assignments(facts.clone(), vec![ASSIGNMENT.into()]);
+    let id = sim.pending_matching(|cmd| matches!(cmd, Cmd::IdentifyAssignments { .. }))[0].id;
+    sim.send(applied(0, id, 1));
+    let base = activate(&mut sim, 1);
+    facts.seq += 1;
+    facts.deck_rev = Revision(base + 1);
+    facts.panes.get_mut(&PaneId(1)).unwrap().assignment_uuid = Some(ASSIGNMENT.into());
+    sim.send(Event::Page { page: 1, event: PageEvent::StartFacts { facts: facts.clone() } });
+    sim.send(saved(1, base + 1));
+    assert_eq!(sim.state.assignment_uuid(PaneId(1)), None);
+    sim.send(answer(1, id, Outcome::Unchanged { revision: Some(facts.deck_rev) }));
+    assert_eq!(sim.state.assignment_uuid(PaneId(1)), Some(ASSIGNMENT));
+    let base = activate(&mut sim, 2);
+    assert_eq!(sim.state.assignment_uuid(PaneId(1)), None);
+    facts.seq += 1;
+    facts.deck_rev = Revision(base + 1);
+    sim.send(Event::Page { page: 2, event: PageEvent::StartFacts { facts } });
+    assert_eq!(sim.state.assignment_uuid(PaneId(1)), Some(ASSIGNMENT));
+}
+
 fn saved(page: u64, revision: u64) -> Event {
     Event::Page { page, event: PageEvent::DeckSaved { revision: Revision(revision) } }
 }
@@ -101,7 +124,7 @@ fn only_the_active_page_can_boot_or_acknowledge_the_same_sequence() {
             let ask = sim.next_ask();
             let mut facts = root_facts();
             facts.seq = 80;
-            let event = PageEvent::Handshake { ask, deck: start_deck(), load: Load::Loaded, starts: Some(facts) };
+            let event = PageEvent::Handshake { ask, candidates: Vec::new(), deck: start_deck(), load: Load::Loaded, starts: Some(facts) };
             sim.send(Event::Page { page, event });
             assert_eq!(sim.state.open(), page == 1);
             if page == 0 {

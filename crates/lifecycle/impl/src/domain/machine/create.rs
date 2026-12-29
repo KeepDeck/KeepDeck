@@ -135,6 +135,8 @@ impl Create {
 /// A pane added to a team — a seat, or a resume of a recorded conversation.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Seat {
+    #[serde(default)]
+    pub assignment_uuid: Option<String>,
     pub team: TeamId,
     pub pane: PaneId,
     pub draft: Draft,
@@ -145,8 +147,8 @@ pub struct Seat {
 }
 
 impl Seat {
-    pub fn new(team: TeamId, pane: PaneId, draft: Draft, resume: Option<SessionKey>) -> Seat {
-        Seat { team, pane, draft, resume, plan_expired: false }
+    pub fn new(team: TeamId, pane: PaneId, draft: Draft, resume: Option<SessionKey>, assignment_uuid: Option<String>) -> Seat {
+        Seat { team, pane, draft, resume, assignment_uuid, plan_expired: false }
     }
 }
 
@@ -154,6 +156,8 @@ impl Seat {
 /// picked there if its own cannot come along.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Relocate {
+    #[serde(default)]
+    pub assignment_uuid: Option<String>,
     pub pane: PaneId,
     pub from: TeamId,
     pub to: TeamId,
@@ -167,8 +171,8 @@ pub struct Relocate {
 }
 
 impl Relocate {
-    pub fn new(pane: PaneId, from: TeamId, to: TeamId, new_root: bool, role: Option<String>) -> Relocate {
-        Relocate { pane, from, to, new_root, role, outrun: false }
+    pub fn new(pane: PaneId, from: TeamId, to: TeamId, new_root: bool, role: Option<String>, assignment_uuid: Option<String>) -> Relocate {
+        Relocate { pane, from, to, new_root, role, assignment_uuid, outrun: false }
     }
 }
 
@@ -196,6 +200,8 @@ pub enum ForkStage {
 /// A conversation carried into a new pane.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Fork {
+    #[serde(default)]
+    pub assignment_uuid: Option<String>,
     /// The team it lands on. None only for a fork restored after its pane
     /// went, with no team of its own: one that is only ever taken back.
     pub team: Option<TeamId>,
@@ -220,9 +226,10 @@ pub struct Fork {
 }
 
 impl Fork {
-    pub fn new(team: Option<TeamId>, pane: PaneId, draft: Draft, source: SessionKey, create: Option<Create>) -> Fork {
+    pub fn new(team: Option<TeamId>, pane: PaneId, draft: Draft, source: SessionKey, create: Option<Create>, assignment_uuid: Option<String>) -> Fork {
         let stage = if create.is_some() { ForkStage::Placing } else { ForkStage::Journaling };
         Fork {
+            assignment_uuid,
             team,
             pane,
             draft,
@@ -959,7 +966,7 @@ pub fn advance_seat(state: &mut State, id: OpId, fx: &mut Fx) {
     }
     match outcome_of(op, |cmd| matches!(cmd, Cmd::AddPane { .. })) {
         None => {
-            op.send(Cmd::AddPane { workspace, team: seat.team.clone(), pane: seat.pane, draft: seat.draft.clone() });
+            op.send(Cmd::AddPane { workspace, team: seat.team.clone(), pane: seat.pane, draft: seat.draft.clone(), assignment_uuid: seat.assignment_uuid.clone() });
         }
         Some(None) => {}
         Some(Some(outcome)) => {
@@ -993,6 +1000,7 @@ pub fn advance_relocate(state: &mut State, id: OpId, fx: &mut Fx) {
                 pane: relocate.pane,
                 to: relocate.to.clone(),
                 new_root: relocate.new_root,
+                assignment_uuid: relocate.assignment_uuid.clone(),
                 role: relocate.role.clone(),
             });
         }
@@ -1290,6 +1298,7 @@ fn make_fork_team(state: &mut State, id: OpId, fx: &mut Fx) {
     let Some(create) = fork.create.clone() else { return };
     let pane = fork.pane;
     let draft = fork.draft.clone();
+    let assignment_uuid = fork.assignment_uuid.clone();
     match outcome_of(op, |cmd| matches!(cmd, Cmd::AddTeam { .. })).map(|outcome| outcome.cloned()) {
         None => {
             let Some(place) = team_place(state, &workspace, &create, id) else { return workspace_gone(state, id, fx) };
@@ -1299,7 +1308,7 @@ fn make_fork_team(state: &mut State, id: OpId, fx: &mut Fx) {
                 team: create.team.clone(),
                 draft: create.draft.clone(),
                 place,
-                members: vec![Member { pane, draft }],
+                members: vec![Member { pane, draft, assignment_uuid }],
             });
         }
         Some(None) => {}
@@ -1340,6 +1349,7 @@ fn add_fork_pane(state: &mut State, id: OpId, fx: &mut Fx) {
     let workspace = op.workspace.clone();
     let Some(fork) = fork_mut(op) else { return };
     let (team, pane, draft) = (fork.team.clone(), fork.pane, fork.draft.clone());
+    let assignment_uuid = fork.assignment_uuid.clone();
     if let Some(create) = fork.create.clone() {
         // Its team was made for it: the pane is there; the team now runs.
         match outcome_of(op, |cmd| matches!(cmd, Cmd::SettleTeam { .. })).map(|outcome| outcome.cloned()) {
@@ -1374,7 +1384,7 @@ fn add_fork_pane(state: &mut State, id: OpId, fx: &mut Fx) {
     };
     match outcome_of(op, |cmd| matches!(cmd, Cmd::AddPane { .. })).map(|outcome| outcome.cloned()) {
         None => {
-            op.send(Cmd::AddPane { workspace, team: landing, pane, draft });
+            op.send(Cmd::AddPane { workspace, team: landing, pane, draft, assignment_uuid });
         }
         Some(None) => {}
         Some(Some(outcome)) => {
@@ -1503,6 +1513,7 @@ fn undo_fork(state: &mut State, id: OpId, fx: &mut Fx) {
     }
     for pane in &leaving {
         state.world.panes.remove(pane);
+        state.assignments.remove(pane);
     }
     if let Some(team) = made_team {
         state.world.teams.remove(&team);

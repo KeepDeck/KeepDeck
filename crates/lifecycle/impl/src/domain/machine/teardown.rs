@@ -84,6 +84,8 @@ pub struct Teardown {
     pub stop_instance: Option<String>,
     #[serde(default)]
     pub assignment: Option<model::Assignment>,
+    #[serde(default)]
+    pub assignment_uuid: Option<String>,
     /// A suspend the machine made of a pane whose wake failed: put back down
     /// as it was, its start's hold kept.
     #[serde(default)]
@@ -113,6 +115,7 @@ impl Teardown {
             restart_target: None,
             stop_instance: None,
             assignment: None,
+            assignment_uuid: None,
             put_back: false,
         }
     }
@@ -647,7 +650,7 @@ fn after_stop(state: &mut State, id: OpId) {
     let op = state.ops.get_mut(&id).expect("the op");
     if let Some(teardown) = op.teardown() {
         if let Some(assignment) = &teardown.assignment {
-            op.send_once(Cmd::AssignSeat { workspace: op.workspace.clone(), pane: teardown.panes[0], assignment: assignment.clone() });
+            op.send_once(Cmd::AssignSeat { workspace: op.workspace.clone(), pane: teardown.panes[0], assignment: assignment.clone(), assignment_uuid: teardown.assignment_uuid.clone() });
         }
     }
 }
@@ -862,6 +865,7 @@ fn apply_world(state: &mut State, id: OpId) {
         Rows::RemovePane => {
             for pane in &teardown.panes {
                 state.world.panes.remove(pane);
+                state.assignments.remove(pane);
             }
         }
         Rows::RemoveTeam => {
@@ -870,6 +874,7 @@ fn apply_world(state: &mut State, id: OpId) {
             }
             for pane in &teardown.panes {
                 state.world.panes.remove(pane);
+                state.assignments.remove(pane);
             }
         }
         Rows::RemoveWorkspace => {

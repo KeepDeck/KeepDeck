@@ -76,7 +76,7 @@ import { conversationOf, sameFact, staleStep, startIdleOf, type StartFactsOwner 
  * the catalog answers, then the address it gave — the role the catalog
  * named beside that address, and its landing, read off the command's draft
  * (landingOf): who asked for it, or null. */
-type Member = { pane: string; draft: PaneDraft; roleId: string | null; landing: MemberLanding | null };
+type Member = { pane: string; assignmentUuid?: string; draft: PaneDraft; roleId: string | null; landing: MemberLanding | null };
 
 export type Reassigned =
   | { ok: true; role: string; roleId: string | null; launch?: "starting" | "running" | "stopped"; team: { id: string; name: string } }
@@ -212,7 +212,7 @@ export function createDeckCommands(
     return {
       id: member.pane,
       ...rest,
-      team: { teamId, role, roleId: member.roleId },
+      team: { teamId, role, roleId: member.roleId, ...(member.assignmentUuid !== undefined && { assignmentUuid: member.assignmentUuid }) },
       ...(session && { session: { id: session.id, boundAt: new Date().toISOString() } }),
     };
   }
@@ -276,7 +276,7 @@ export function createDeckCommands(
     for (const member of cmd.members) {
       const draft = paneDraftOf(member.draft);
       if (!draft) return rejected({ kind: "unreadable", what: "agent" });
-      members.push({ pane: member.pane, draft, roleId: null, landing: landingOf(member.draft) });
+      members.push({ pane: member.pane, assignmentUuid: member.assignmentUuid, draft, roleId: null, landing: landingOf(member.draft) });
     }
     if (findTeam(ws, cmd.team)) {
       // Asked again: the team is there. Unchanged only if its first members
@@ -317,7 +317,7 @@ export function createDeckCommands(
     if (!draft) return rejected({ kind: "unreadable", what: "agent" });
     // The team's own cap, before the role is asked.
     if (teamFull(ws, cmd.team)) return rejected({ kind: "teamFull" });
-    const member: Member = { pane: cmd.pane, draft, roleId: null, landing: landingOf(cmd.draft) };
+    const member: Member = { pane: cmd.pane, assignmentUuid: cmd.assignmentUuid, draft, roleId: null, landing: landingOf(cmd.draft) };
     const seated = await seating(seatsOnTeam(ws, cmd.team), [member]);
     return seatWritten([member], (deck) => seatSettled(deck, cmd.workspace, cmd.team, [member], seated));
   }
@@ -352,6 +352,7 @@ export function createDeckCommands(
         if (mints) deck.dissolveTeam(cmd.workspace, cmd.to);
         return { kind: "notTaken", what: "move" };
       }
+      if (cmd.assignmentUuid) deck.identifyAssignments({ [cmd.pane]: cmd.assignmentUuid });
       deck.resetPaneSession(cmd.workspace, cmd.pane);
       return null;
     });
@@ -456,9 +457,13 @@ export function createDeckCommands(
         return through((deck) => deck.setTeamProvisioningError(cmd.workspace, cmd.team, cmd.reason));
       case "addPane":
         return addPane(cmd);
+      case "identifyAssignments":
+        return through((deck) => deck.identifyAssignments(cmd.assignments));
       case "assignSeat": {
+        const pane = workspace(cmd.workspace)?.panes.find((candidate) => candidate.id === cmd.pane);
+        if (cmd.assignmentUuid && pane?.team.assignmentUuid === cmd.assignmentUuid) return answer("unchanged");
         const { caller, role } = cmd.assignment;
-        return reassign(cmd.workspace, caller, cmd.pane, role, cmd.assignment).then((result) =>
+        return reassign(cmd.workspace, caller, cmd.pane, role, cmd.assignment, cmd.assignmentUuid).then((result) =>
           "ok" in result && result.ok ? answer("applied") : rejected({ kind: "notTaken", what: "agent" }),
         );
       }
@@ -528,7 +533,7 @@ export function createDeckCommands(
    * team's name as it is then — and answered by what landed. A write the
    * frames' fault kept from landing is not taken, its code logged. */
   type Change = { assignment: Assignment; previous: string | undefined };
-  async function reassign(workspaceId: string, caller: string, target: string, role: string, assignment?: Assignment): Promise<Reassigned | Change> {
+  async function reassign(workspaceId: string, caller: string, target: string, role: string, assignment?: Assignment, assignmentUuid?: string): Promise<Reassigned | Change> {
     const gone: Reassigned = { ok: false, refusal: { kind: "gone" } };
     const ws = workspace(workspaceId);
     const mine = ws?.panes.find((pane) => pane.id === caller);
@@ -568,6 +573,9 @@ export function createDeckCommands(
       deck.settleRoster(workspaceId, teamId, team.name, roster);
       const landed = workspace(workspaceId, deck)?.panes.find((pane) => pane.id === target)?.team;
       if (landed?.teamId !== teamId || landed.role !== given.address || landed.roleId !== given.roleId) return { ok: false, refusal: { kind: "notTaken" } };
+      // Renumbering an address keeps its owner. Only AssignSeat replaces it.
+      const identity = assignment ? assignmentUuid : theirs.team.assignmentUuid;
+      if (identity !== undefined) deck.identifyAssignments({ [target]: identity });
       if (assignment) deck.setPaneSession(workspaceId, target, null);
       return { ok: true, role: given.address, roleId: given.roleId, team: { id: teamId, name: team.name } };
     });

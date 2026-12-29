@@ -10,7 +10,7 @@ import type { WorkspaceId } from "./WorkspaceId";
 /**
  * One pane, as the page has it.
  */
-export type StartPane = { workspace: WorkspaceId, 
+export type StartPane = { assignmentUuid?: string, workspace: WorkspaceId, 
 /**
  * Which instance of its workspace the page holds: one closed and made
  * again is another.

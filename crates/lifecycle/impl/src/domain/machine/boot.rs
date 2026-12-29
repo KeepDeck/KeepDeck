@@ -50,7 +50,7 @@ pub struct Reconcile {
 
 /// `starts`: the page's first facts about its panes — none leaves the
 /// starts off for this launch.
-pub fn handshake(state: &mut State, ask: AskId, deck: DeckFacts, load: Load, starts: Option<StartFacts>, fx: &mut Fx) {
+pub fn handshake(state: &mut State, ask: AskId, deck: DeckFacts, load: Load, starts: Option<StartFacts>, candidates: Vec<String>, fx: &mut Fx) {
     let journal = match &state.boot {
         Boot::Waiting { journal } => journal.clone(),
         Boot::Ready { .. } => return fx.answer(ask, Answer::refused(Refusal::Busy)),
@@ -113,6 +113,12 @@ pub fn handshake(state: &mut State, ask: AskId, deck: DeckFacts, load: Load, sta
             kind: Kind::Reconcile(Reconcile { workspaces: live, done: false }),
             owed: false,
         };
+        if let Some(facts) = &state.starts.facts {
+            let missing = state.assignments.restore(&state.world, facts, candidates);
+            if !missing.is_empty() {
+                op.send(Cmd::IdentifyAssignments { assignments: missing });
+            }
+        }
         op.send(Cmd::RetainPanes { panes: state.world.panes.keys().copied().collect() });
         state.ops.insert(id, op);
     }
@@ -335,7 +341,7 @@ fn restore(state: &mut State, entry: &Entry, journal: &[Entry], closing: &Closin
                 create
             });
             let landing = team.clone().or_else(|| state.world.panes.get(pane).map(|row| row.team.clone()));
-            let mut fork = Fork::new(landing, *pane, Draft(serde_json::Value::Null), source.clone(), made);
+            let mut fork = Fork::new(landing, *pane, Draft(serde_json::Value::Null), source.clone(), made, None);
             fork.discard = discard.clone();
             fork.done = entry.done.clone();
             // An open fork at boot did not finish; its hook died with the

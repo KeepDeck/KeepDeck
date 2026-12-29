@@ -76,6 +76,21 @@ const state: DeckState = {
 describe("serializeDeck → hydrateDeck round-trip", () => {
   const restored = okDeck(serializeDeck(state));
 
+  it("retains assignment identities across launches and leaves legacy seats for lifecycle", () => {
+    const before = serializeDeck(state);
+    const old = okDeck(JSON.stringify({ ...JSON.parse(before), version: 17, minVersion: 17 })).state;
+    const pane = old.workspaces[0].panes[0];
+    expect(pane.team.assignmentUuid).toBeUndefined();
+    const key = deckImmediateKey(old);
+    pane.team.assignmentUuid = "1b7ac324-a0a5-4bdd-8780-68dd358f8e3f";
+    expect(deckImmediateKey(old)).not.toBe(key);
+    const saved = serializeDeck(old);
+    expect(JSON.parse(saved)).toMatchObject({ version: 18, minVersion: 18 });
+    expect(okDeck(saved).state.workspaces[0].panes[0].team).toEqual(pane.team);
+    const invalid = saved.replace(JSON.stringify(pane.team.assignmentUuid), "false");
+    expect(okDeck(invalid).state.workspaces[0].panes[0].team.assignmentUuid).toBe("");
+  });
+
   it("gives back the document it was given, byte for byte, for every placement", () => {
     // A team's location goes to disk as the fields it replaced, in the
     // slots they always held; a pane's own placement is its endpoint or

@@ -312,6 +312,15 @@ pub enum Class {
 }
 
 impl Intent {
+    /// Host randomness needed by this request, even when execution waits.
+    pub fn assignment_count(&self) -> usize {
+        match self {
+            Self::CreateTeam { members, .. } => members.len(),
+            Self::Seat { .. } | Self::Continue { .. } | Self::Relocate { .. } | Self::Reassign { .. } => 1,
+            _ => 0,
+        }
+    }
+
     pub fn workspace(&self) -> &WorkspaceId {
         match self {
             Intent::CreateWorkspace { workspace, .. }

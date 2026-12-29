@@ -13,7 +13,11 @@ const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum PageEvent {
-    Handshake { ask: AskId, deck: DeckFacts, load: Load, starts: Option<start::StartFacts> },
+    Handshake {
+        ask: AskId, deck: DeckFacts, load: Load, starts: Option<start::StartFacts>,
+        #[serde(default)]
+        candidates: Vec<String>,
+    },
     StartFacts { facts: start::StartFacts },
     Answered { id: CommandId, outcome: Outcome },
     DeckSaved { revision: Revision },
@@ -39,6 +43,7 @@ pub(super) fn activate(state: &mut State, ask: AskId, page: u64, fx: &mut Fx) {
     }
     state.page = page;
     state.revision_floor = floor;
+    state.assignments.page_changed(state.saved);
     for sent in state.ops.values_mut().flat_map(|op| &mut op.sent) {
         if sent.cmd.owner() == Owner::Deck && sent.answered() && !sent.settled(state.saved) {
             // Row removals have no effects until settled. Ask again through
@@ -59,11 +64,11 @@ pub(super) fn receive(state: &mut State, page: u64, event: PageEvent, fx: &mut F
         revision.0 <= MAX_SAFE_INTEGER && Some(revision) > state.revision_floor
     };
     match event {
-        PageEvent::Handshake { ask, deck, load, starts } => {
+        PageEvent::Handshake { ask, deck, load, starts, candidates } => {
             if page != state.page || starts.as_ref().is_some_and(|facts| !accepts(facts.deck_rev)) {
                 return fx.answer(ask, Answer::refused(Refusal::Busy));
             }
-            boot::handshake(state, ask, deck, load, starts, fx);
+            boot::handshake(state, ask, deck, load, starts, candidates, fx);
         }
         _ if page != state.page => {}
         PageEvent::StartFacts { facts } => {

@@ -382,6 +382,22 @@ export function deckReducer(state: DeckState, action: DeckAction): DeckState {
         state,
         setPaneAutoTitle(state.workspaces, action.wsId, action.paneId, action.title),
       );
+    case "identifyAssignments": {
+      let changed = false;
+      const workspaces = state.workspaces.map((ws) => {
+        let touched = false;
+        const panes = ws.panes.map((pane) => {
+          const assignmentUuid = action.assignments[pane.id];
+          if (assignmentUuid === undefined || pane.team.assignmentUuid !== undefined) return pane;
+          touched = true;
+          return { ...pane, team: { ...pane.team, assignmentUuid } };
+        });
+        if (!touched) return ws;
+        changed = true;
+        return { ...ws, panes };
+      });
+      return changed ? withWorkspaces(state, workspaces) : state;
+    }
     case "settleRoster":
       // Same no-op contract. Whether the roster is a valid shape is decided
       // before the dispatch, by the role catalog — this rung only applies

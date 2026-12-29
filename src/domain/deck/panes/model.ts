@@ -162,6 +162,8 @@ export interface Pane {
  * built-in role its address spells, with that role's powers.
  */
 export interface PaneTeam {
+  /** Issued by lifecycle for this assignment. Older decks receive it at boot. */
+  assignmentUuid?: string;
   teamId: string;
   role: string;
   roleId: string | null;

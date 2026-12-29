@@ -154,7 +154,12 @@ export function serializeDeck(
           // describes a piece of work in progress, so it outlives a restart.
           // The role beside the address is sparse: only a place that names
           // one writes it.
-          team: { teamId: p.team.teamId, role: p.team.role, ...(p.team.roleId !== null && { roleId: p.team.roleId }) },
+          team: {
+            teamId: p.team.teamId,
+            role: p.team.role,
+            ...(p.team.roleId !== null && { roleId: p.team.roleId }),
+            ...(p.team.assignmentUuid !== undefined && { assignmentUuid: p.team.assignmentUuid }),
+          },
           ...(p.session !== undefined && { session: p.session }),
         })),
       };
@@ -223,7 +228,7 @@ function readView(value: unknown, ws: Workspace): WorkspaceView | undefined {
  * comparable key. The deck changes many times a second while agents work,
  * and almost all of it can wait; these facts cannot, because losing them to
  * a quit costs a decision or a conversation: which session each pane is
- * bound to (the resume key), which panes have a worktree create in flight,
+ * bound to (the resume key), its assignment, worktree creation in flight,
  * and which workspaces are archived, including their phase and any owed
  * cleanup. The persistence layer flushes whenever this key changes.
  */
@@ -232,7 +237,7 @@ export function deckImmediateKey(state: Pick<DeckState, "workspaces">): string {
     .map(
       (workspace) =>
         `${workspace.id}${archiveKey(workspace.archived)}:${workspace.panes
-          .map((pane) => `${pane.id}=${pane.session?.id ?? ""}${paneProvisioning(workspace, pane) ? "+wip" : ""}`)
+          .map((pane) => `${pane.id}@${pane.team.assignmentUuid ?? ""}=${pane.session?.id ?? ""}${paneProvisioning(workspace, pane) ? "+wip" : ""}`)
           .join(",")}`,
     )
     .join(";");
@@ -586,7 +591,9 @@ function readPane(
   const roleId =
     team.roleId === undefined || team.roleId === null ? null : typeof team.roleId === "string" && team.roleId.trim() ? team.roleId.trim() : undefined;
   if (roleId === undefined) return null;
-  const pane: Pane = { id: value.id, agentType: value.agentType, team: { teamId: team.teamId, role, roleId }, idle: { reason: "parked" } };
+  // Only an absent key is a legacy assignment. Keep malformed values invalid.
+  const assignment = team.assignmentUuid === undefined ? {} : { assignmentUuid: typeof team.assignmentUuid === "string" ? team.assignmentUuid : "" };
+  const pane: Pane = { id: value.id, agentType: value.agentType, team: { teamId: team.teamId, role, roleId, ...assignment }, idle: { reason: "parked" } };
   // Strictly `true` — any other value degrades to the safe default (off),
   // matching the sparse write above.
   if (value.yolo === true) pane.yolo = true;

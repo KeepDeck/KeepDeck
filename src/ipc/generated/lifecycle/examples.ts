@@ -549,6 +549,7 @@ export const dues: Due[] = [
       "kind": "addTeam",
       "members": [
         {
+          "assignmentUuid": "1b7ac324-a0a5-4bdd-8780-68dd358f8e3f",
           "draft": {
             "agentType": "cli-a"
           },
@@ -1161,6 +1162,19 @@ export const dues: Due[] = [
       "op": 1
     },
     "owner": "plugins"
+  },
+  {
+    "cmd": {
+      "assignments": {
+        "pane-1": "1b7ac324-a0a5-4bdd-8780-68dd358f8e3f"
+      },
+      "kind": "identifyAssignments"
+    },
+    "id": {
+      "index": 40,
+      "op": 1
+    },
+    "owner": "deck"
   }
 ];
 
