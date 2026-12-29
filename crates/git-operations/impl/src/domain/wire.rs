@@ -57,6 +57,9 @@ pub struct GitScope {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub recovery: Option<GitIndexRecovery>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub pending_pushes: Option<Vec<GitPendingPush>>,
 }
 
 /// Checkout configuration observed for display. It grants no write access.

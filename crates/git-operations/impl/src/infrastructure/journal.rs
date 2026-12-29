@@ -231,7 +231,7 @@ impl Journal {
             },
             id,
             Operation::Push {
-                push: format!("{:x}", Sha256::digest(name.as_bytes())),
+                push: remote_hash(name),
                 destination: receipt.destination,
                 reference: receipt.reference.into_boxed_str(),
                 before: receipt.before,
@@ -375,6 +375,45 @@ impl Journal {
         })
     }
 
+    fn pending(&self, checkout: &Checkout) -> io::Result<Vec<Record>> {
+        let key = identity(checkout)?;
+        let mut store = self.lock()?;
+        if store.active.contains(&key) {
+            return Ok(Vec::new());
+        }
+        store.refresh(&self.path)?;
+        Ok(store.records.pending_pushes(key).cloned().collect())
+    }
+
+    pub(super) fn push_for(
+        &self,
+        checkout: &Checkout,
+        id: &str,
+        name: &str,
+        evidence: &str,
+    ) -> io::Result<Record> {
+        let digest = remote_hash(name);
+        self.pending(checkout)?
+            .into_iter()
+            .find(|r| {
+                r.id == id
+                    && matches!(&r.operation, Operation::Push {
+            push, destination, ..
+        } if *push == digest && destination == evidence)
+            })
+            .ok_or_else(invalid)
+    }
+
+    pub(super) fn acknowledge_push(&self, checkout: &Checkout, id: &str) -> io::Result<()> {
+        let key = identity(checkout)?;
+        checkout.verify().map_err(|_| invalid())?;
+        let mut store = self.lock()?;
+        if store.active.contains(&key) {
+            return Err(ErrorKind::WouldBlock.into());
+        }
+        store.persist(&self.path, Event::AcknowledgePush { id, checkout: key })
+    }
+
     pub(super) fn latest(&self, checkout: &Checkout) -> io::Result<Option<Record>> {
         let checkout = identity(checkout)?;
         let mut store = self.lock()?;
@@ -384,6 +423,50 @@ impl Journal {
         store.refresh(&self.path)?;
         Ok(store.records.latest(checkout).cloned())
     }
+}
+
+fn remote_hash(name: &str) -> String {
+    format!("{:x}", Sha256::digest(name.as_bytes()))
+}
+
+pub(super) fn pending_pushes(
+    checkout: &Checkout,
+    journal: &Journal,
+) -> io::Result<Option<Vec<crate::domain::wire::GitPendingPush>>> {
+    let pending = journal.pending(checkout)?;
+    if pending.is_empty() {
+        return Ok(None);
+    }
+    let names = keepdeck_git::operation::remote::list(checkout)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|r| (remote_hash(&r.name), r.name))
+        .collect::<std::collections::BTreeMap<_, _>>();
+    Ok(Some(
+        pending
+            .into_iter()
+            .filter_map(|record| {
+                let Operation::Push {
+                    push,
+                    reference,
+                    before,
+                    after,
+                    ..
+                } = record.operation
+                else {
+                    return None;
+                };
+                Some(crate::domain::wire::GitPendingPush {
+                    id: record.id,
+                    at: record.at,
+                    reference: reference.into_string(),
+                    before,
+                    after,
+                    remote: names.get(&push).cloned(),
+                })
+            })
+            .collect(),
+    ))
 }
 
 /// Observe only when opening a full checkout. A broken journal must not
@@ -512,6 +595,8 @@ mod tests {
     fn reopening_a_push_never_infers_server_state_from_local_refs() {
         let (_home, checkout, path) = fixture();
         let dir = checkout.selected();
+        use crate::domain::wire::GitPushObservation::*;
+        use keepdeck_git::operation::remote::connection::{Access, Contact, Direction};
         let remote = "private-server";
         let url = "https://example.invalid/secret-project";
         git(dir, &["remote", "add", remote, url], b"");
@@ -520,7 +605,9 @@ mod tests {
         let id = Uuid::new_v4().to_string();
         let journal = Journal::new(path.clone());
         let receipt = push::Receipt {
-            destination: format!("{:x}", Sha256::digest(url.as_bytes())),
+            destination: Contact::plan(&checkout, remote, Direction::Push, Access::Anonymous)
+                .unwrap()
+                .evidence(),
             reference: "refs/tags/release".into(),
             before: Some("a".repeat(40)),
             after: None,
@@ -529,6 +616,8 @@ mod tests {
             .begin_push(&checkout, id.clone(), remote, receipt)
             .unwrap();
         assert_eq!(recover(&checkout, &journal), None);
+        assert!(journal.acknowledge_push(&checkout, &id).is_err());
+        assert!(pending_pushes(&checkout, &journal).unwrap().is_none());
         drop(pending);
         let disk = fs::read_to_string(&path).unwrap();
         assert!(!disk.contains(remote) && !disk.contains("secret-project"));
@@ -540,6 +629,68 @@ mod tests {
                 Some(GitIndexRecovery::Push { id: seen, operation: crate::domain::wire::GitPushKind::DeleteRemoteTag, status: GitIndexStatus::Unknown, .. }) if seen == id));
             assert_eq!(fs::read_to_string(&path).unwrap(), disk);
         }
+        let reopened = Journal::new(path.clone());
+        let approved = Contact::plan(&checkout, remote, Direction::Push, Access::Anonymous)
+            .unwrap()
+            .evidence();
+        let first = reopened
+            .push_for(&checkout, &id, remote, &approved)
+            .unwrap();
+        assert_eq!(first.observe_push(None), Some(Unadvertised));
+        assert_eq!(first.observe_push(Some(&"a".repeat(40))), Some(Before));
+        assert_eq!(first.observe_push(Some(&"b".repeat(40))), Some(Diverged));
+        let other = Uuid::new_v4().to_string();
+        drop(
+            reopened
+                .begin_push(
+                    &checkout,
+                    other.clone(),
+                    remote,
+                    push::Receipt {
+                        destination: approved.clone(),
+                        reference: "refs/tags/next".into(),
+                        before: None,
+                        after: Some("c".repeat(40)),
+                    },
+                )
+                .unwrap(),
+        );
+        let latest = reopened
+            .push_for(&checkout, &other, remote, &approved)
+            .unwrap();
+        assert_eq!(latest.observe_push(Some(&"c".repeat(40))), Some(After));
+        assert_eq!(
+            pending_pushes(&checkout, &reopened).unwrap().unwrap().len(),
+            2
+        );
+        git(
+            dir,
+            &[
+                "remote",
+                "set-url",
+                "--push",
+                remote,
+                "https://example.invalid/another",
+            ],
+            b"",
+        );
+        let changed = Contact::plan(&checkout, remote, Direction::Push, Access::Anonymous)
+            .unwrap()
+            .evidence();
+        assert!(reopened.push_for(&checkout, &id, remote, &changed).is_err());
+        assert!(reopened
+            .push_for(&checkout, &id, "different", &approved)
+            .is_err());
+        git(dir, &["remote", "remove", remote], b"");
+        reopened.acknowledge_push(&checkout, &other).unwrap();
+        assert!(reopened.acknowledge_push(&checkout, &other).is_err());
+        let reopened = Journal::new(path);
+        let reminders = pending_pushes(&checkout, &reopened).unwrap().unwrap();
+        assert_eq!(reminders.len(), 1);
+        assert_eq!(reminders[0].id, id);
+        assert!(reminders[0].remote.is_none());
+        reopened.acknowledge_push(&checkout, &id).unwrap();
+        assert!(pending_pushes(&checkout, &reopened).unwrap().is_none());
     }
 
     #[test]

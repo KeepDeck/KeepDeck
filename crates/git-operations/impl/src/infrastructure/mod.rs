@@ -590,6 +590,7 @@ impl Effects<Effect, Event> for Handler {
             }
             Effect::StopConflict => self.conflict = None,
             Effect::ReadPlan { ask, key, request } => {
+                let journal = self.journal.clone();
                 self.plan = None;
                 if let Some(pin) = self.checkout_pin(&key) {
                     pin.commit.lock().unwrap().take();
@@ -598,16 +599,17 @@ impl Effects<Effect, Event> for Handler {
                 self.plan =
                     Some(
                         self.read_selected(events, ask, key, move |pin, scope, cancelled| {
-                            integration::preview(pin, scope, request, cancelled)
+                            integration::preview(pin, scope, request, cancelled, &journal)
                         }),
                     );
             }
             Effect::InspectContact { ask, key, plan } => {
+                let journal = self.journal.clone();
                 let slot = contact::Slot::default();
                 self.transfer = Some(slot.clone());
                 self.plan = Some(
                     self.read_selected(events, ask, key, move |pin, _, cancelled| {
-                        contact::inspect(pin, &plan, cancelled, slot)
+                        contact::inspect(pin, &plan, cancelled, slot, &journal)
                     }),
                 );
             }
@@ -958,10 +960,16 @@ fn probe(
     // A missing local object is not evidence that the checkout changed.
     // Still give a concurrent branch switch or replacement precedence.
     let oid = repo::head_commit(dir);
-    let recovery = if dir == checkout.layout().root && oid.is_ok() {
-        journal::recover(checkout, journal)
+    let (recovery, pending_pushes) = if dir == checkout.layout().root && oid.is_ok() {
+        match journal::pending_pushes(checkout, journal) {
+            Ok(pending) => (journal::recover(checkout, journal), pending),
+            Err(_) => (
+                Some(crate::domain::wire::GitIndexRecovery::Unavailable),
+                None,
+            ),
+        }
     } else {
-        None
+        (None, None)
     };
     if branch != repo::current_branch_bytes(dir).map_err(|_| GitFailure::Changed)? {
         return Err(GitFailure::Changed);
@@ -978,6 +986,7 @@ fn probe(
         },
         linked: layout.private != layout.common,
         recovery,
+        pending_pushes,
         head,
     }))
 }

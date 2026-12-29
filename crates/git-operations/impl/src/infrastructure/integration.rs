@@ -42,9 +42,15 @@ impl From<GitIntegrationKind> for plan::Kind {
     }
 }
 
-pub(super) fn preview(pin: &Pin, scope: String, request: Preview, cancelled: &AtomicBool) -> Reply {
+pub(super) fn preview(
+    pin: &Pin,
+    scope: String,
+    request: Preview,
+    cancelled: &AtomicBool,
+    journal: &super::journal::Journal,
+) -> Reply {
     let request = match request {
-        Preview::Contact(r) => return super::contact::preview(pin, scope, r, cancelled),
+        Preview::Contact(r) => return super::contact::preview(pin, scope, r, journal, cancelled),
         Preview::Commit(r) => return super::commit::preview(pin, scope, r, cancelled),
         Preview::Worktree(r) => return super::worktree::preview(pin, scope, r, cancelled),
         Preview::Remote(r) => return super::remote::preview(pin, scope, r, cancelled),

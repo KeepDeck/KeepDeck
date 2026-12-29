@@ -86,6 +86,9 @@ pub enum GitContactPurpose {
         name: String,
         oid: String,
     },
+    ReconcilePush {
+        id: String,
+    },
     DeleteBranch {
         reference: String,
         oid: String,
@@ -104,6 +107,7 @@ impl std::fmt::Debug for GitContactPurpose {
             Self::Prune => "Prune",
             Self::PublishTag { .. } => "PublishTag",
             Self::DeleteTag { .. } => "DeleteTag",
+            Self::ReconcilePush { .. } => "ReconcilePush",
             Self::DeleteBranch { .. } => "DeleteBranch",
         })
     }
@@ -113,6 +117,7 @@ impl GitContactPurpose {
     pub(crate) fn allows(&self, direction: GitDirection) -> bool {
         match self {
             Self::Check => true,
+            Self::ReconcilePush { .. } => direction == GitDirection::Push,
             Self::Fetch | Self::Prune => direction == GitDirection::Fetch,
             Self::PublishTag { .. } | Self::DeleteTag { .. } | Self::DeleteBranch { .. } => {
                 direction == GitDirection::Push
@@ -151,6 +156,41 @@ pub enum GitInspection {
     Advertisement(GitAdvertisement),
     Fetch(std::sync::Arc<GitFetchPlan>),
     Push(std::sync::Arc<GitPushPlan>),
+    Checked(GitPushCheck),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "gitOperations/")]
+pub struct GitPushCheck {
+    pub scope: String,
+    pub version: String,
+    pub id: String,
+    pub observation: GitPushObservation,
+    pub observed: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "gitOperations/")]
+pub enum GitPushObservation {
+    Before,
+    After,
+    Diverged,
+    Unadvertised,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "gitOperations/")]
+pub struct GitPendingPush {
+    pub id: String,
+    #[ts(type = "number")]
+    pub at: u64,
+    pub reference: String,
+    pub before: Option<String>,
+    pub after: Option<String>,
+    pub remote: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, TS)]

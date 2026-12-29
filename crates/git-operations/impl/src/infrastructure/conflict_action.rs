@@ -14,6 +14,27 @@ use keepdeck_git::{
 };
 
 impl GitOperations {
+    pub async fn acknowledge_push(
+        &self,
+        owner: String,
+        key: String,
+        id: String,
+    ) -> Result<(), Failure> {
+        match self
+            .operation(|ask| Event::AcknowledgePush {
+                ask,
+                owner,
+                key,
+                id,
+                roots: (self.latest)(),
+            })
+            .await?
+        {
+            Outcome::Completed => Ok(()),
+            _ => Err(Failure::Unavailable),
+        }
+    }
+
     pub async fn apply_conflict(
         &self,
         owner: String,
@@ -124,6 +145,12 @@ fn recorded(
 ) -> Result<Outcome, Failure> {
     let mut download = None;
     let pending = match &request {
+        OperationWrite::AcknowledgePush(id) => {
+            return journal
+                .acknowledge_push(checkout, id)
+                .map(|()| Outcome::Completed)
+                .map_err(|_| Failure::IndexJournal);
+        }
         OperationWrite::Start { id, plan } => match plan {
             Approval::Fetch(plan) => {
                 let Transfer::Fetch(prepared) = take_transfer(slot, &plan.token)? else {
@@ -153,6 +180,7 @@ fn recorded(
     }
     .map_err(|_| Failure::IndexJournal)?;
     let result = match request {
+        OperationWrite::AcknowledgePush(_) => return Err(Failure::Stale),
         OperationWrite::Start {
             plan: Approval::Worktree(_) | Approval::Push(_),
             ..

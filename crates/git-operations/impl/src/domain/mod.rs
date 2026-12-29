@@ -149,6 +149,7 @@ pub(crate) enum Observed {
     Approved(Approval),
     CommitApproved(Arc<wire::GitCommitPlan>),
     Contact(Arc<wire::GitContact>),
+    PushChecked(wire::GitPushCheck),
     Advertisement(wire::GitAdvertisement),
     Selected(GitScope),
     Plan(wire::GitIndexPlan),
@@ -185,6 +186,7 @@ pub(crate) enum CommitIntent {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum OperationWrite {
+    AcknowledgePush(String),
     Conflict(wire::GitConflictActionRequest),
     Start { id: String, plan: Approval },
 }
@@ -236,6 +238,13 @@ pub(crate) enum Event {
         key: String,
         roots: Roots,
         request: wire::GitResolutionRequest,
+    },
+    AcknowledgePush {
+        ask: u64,
+        owner: String,
+        key: String,
+        roots: Roots,
+        id: String,
     },
     ApplyConflict {
         ask: u64,
@@ -584,7 +593,12 @@ impl State {
 
     fn step(&mut self, event: Event, effects: &mut Vec<Effect>) {
         match event {
-            Event::Review { ask, owner, key, roots } => {
+            Event::Review {
+                ask,
+                owner,
+                key,
+                roots,
+            } => {
                 if let Some(selected) = self.reader(roots, &owner, &key, ask, true, effects) {
                     let review = Observed::Review(selected.target.clone(), selected.generation);
                     effects.push(Effect::Answer(ask, Ok(review)));
@@ -641,6 +655,28 @@ impl State {
             } => {
                 if let Some(selected) = self.reader(roots, &owner, &key, ask, true, effects) {
                     selected.open_conflict(ask, request, effects);
+                }
+            }
+            Event::AcknowledgePush {
+                ask,
+                owner,
+                key,
+                roots,
+                id,
+            } => {
+                if let Some(selected) = self.reader(roots, &owner, &key, ask, true, effects) {
+                    if selected.index.begin_write(ask) {
+                        selected.planner.stop(GitFailure::Stale, effects);
+                        effects.push(Effect::RunOperation {
+                            ask,
+                            key,
+                            target: selected.target.clone(),
+                            generation: selected.generation,
+                            request: OperationWrite::AcknowledgePush(id),
+                        });
+                    } else {
+                        effects.push(Effect::Answer(ask, Err(GitFailure::Busy)));
+                    }
                 }
             }
             Event::ApplyConflict {
@@ -1171,6 +1207,7 @@ mod tests {
                 extent: GitExtent::Checkout,
                 linked: false,
                 recovery: None,
+                pending_pushes: None,
                 head: wire::GitHead::Unborn {
                     branch: wire::GitName::Text("main".into()),
                 },

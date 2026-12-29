@@ -166,6 +166,22 @@ pub(crate) enum Comparison {
 }
 
 impl Record {
+    pub(crate) fn observe_push(
+        &self,
+        advertised: Option<&str>,
+    ) -> Option<super::wire::GitPushObservation> {
+        use super::wire::GitPushObservation::*;
+        let Operation::Push { before, after, .. } = &self.operation else {
+            return None;
+        };
+        Some(match advertised {
+            None => Unadvertised,
+            Some(oid) if Some(oid) == after.as_deref() => After,
+            Some(oid) if Some(oid) == before.as_deref() => Before,
+            Some(_) => Diverged,
+        })
+    }
+
     pub(crate) fn outcome(&self) -> Option<bool> {
         match self.phase {
             Phase::Finished(applied) => Some(applied),
@@ -317,6 +333,14 @@ impl Ledger {
             })
     }
 
+    pub(crate) fn pending_pushes(&self, checkout: Digest) -> impl Iterator<Item = &Record> {
+        self.0.iter().rev().filter(move |r| {
+            r.checkout == checkout
+                && r.outcome().is_none()
+                && matches!(r.operation, Operation::Push { .. })
+        })
+    }
+
     // Insertion order survives equal timestamps and wall-clock adjustments.
     pub(crate) fn latest(&self, checkout: Digest) -> Option<&Record> {
         let mut matching = self.0.iter().rev().filter(|r| r.checkout == checkout);
@@ -339,6 +363,10 @@ pub(crate) enum Event<'a> {
     },
     Prepared(&'a str, Digest),
     Finished(&'a str, bool),
+    AcknowledgePush {
+        id: &'a str,
+        checkout: Digest,
+    },
 }
 
 /// Only an accepted transition may be persisted. The caller must wait for
@@ -383,6 +411,18 @@ pub(crate) fn update(ledger: &Ledger, event: Event<'_>) -> Next<Ledger, ()> {
                 return stay();
             }
             r.phase = Phase::Prepared(digest);
+        }
+        Event::AcknowledgePush { id, checkout } => {
+            let Some(position) = records.iter().position(|r| {
+                r.id == id
+                    && r.checkout == checkout
+                    && matches!(r.phase, Phase::Started)
+                    && matches!(r.operation, Operation::Push { .. })
+            }) else {
+                return stay();
+            };
+            // User dismissed this reminder. Never record success or rejection on their behalf.
+            records.remove(position);
         }
         Event::Finished(id, applied) => {
             let Some(r) = records.iter_mut().find(|r| r.id == id) else {

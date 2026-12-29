@@ -51,6 +51,7 @@ impl GitOperations {
             })
             .await?
         {
+            Observed::PushChecked(result) => Ok(GitInspection::Checked(result)),
             Observed::Advertisement(result) => Ok(GitInspection::Advertisement(result)),
             Observed::Approved(Approval::Push(plan)) => Ok(GitInspection::Push(plan)),
             Observed::Approved(Approval::Fetch(plan)) => Ok(GitInspection::Fetch(plan)),
@@ -87,6 +88,7 @@ pub(super) fn preview(
     pin: &Pin,
     scope: String,
     request: GitContactRequest,
+    journal: &super::journal::Journal,
     cancelled: &AtomicBool,
 ) -> Reply {
     let checkout = pin.checkout.get().ok_or(GitFailure::Revoked)?;
@@ -105,6 +107,11 @@ pub(super) fn preview(
     let contact = content::checked(checkout, cancelled, || {
         Contact::plan(checkout, &request.name, direction, access).map_err(failure)
     })?;
+    if let GitContactPurpose::ReconcilePush { id } = &request.purpose {
+        journal
+            .push_for(checkout, id, &request.name, &contact.evidence())
+            .map_err(|_| GitFailure::Stale)?;
+    }
     let token = uuid::Uuid::new_v4().to_string();
     let plan = GitContact {
         purpose: request.purpose,
@@ -142,7 +149,13 @@ pub(super) enum Transfer {
 }
 pub(super) type Slot = Arc<Mutex<Option<(String, Transfer)>>>;
 
-pub(super) fn inspect(pin: &Pin, plan: &GitContact, cancelled: &AtomicBool, slot: Slot) -> Reply {
+pub(super) fn inspect(
+    pin: &Pin,
+    plan: &GitContact,
+    cancelled: &AtomicBool,
+    slot: Slot,
+    journal: &super::journal::Journal,
+) -> Reply {
     let checkout = pin.checkout.get().ok_or(GitFailure::Revoked)?;
     let prepared = pin
         .contact
@@ -152,6 +165,36 @@ pub(super) fn inspect(pin: &Pin, plan: &GitContact, cancelled: &AtomicBool, slot
         .ok_or(GitFailure::Stale)?;
     // No index or tree content is sent. Contact revalidates the effective
     // destination and credentials on both sides of the read.
+    if let GitContactPurpose::ReconcilePush { id } = &plan.purpose {
+        let evidence = prepared.contact.evidence();
+        let lookup = || {
+            journal
+                .push_for(checkout, id, &plan.name, &evidence)
+                .map_err(|_| GitFailure::Stale)
+        };
+        lookup()?;
+        let tips = content::checked(checkout, cancelled, || {
+            prepared
+                .contact
+                .inspect(checkout, cancelled)
+                .map_err(failure)
+        })?;
+        let record = lookup()?;
+        let crate::domain::journal::Operation::Push { reference, .. } = &record.operation else {
+            return Err(GitFailure::Stale);
+        };
+        let observed = tips.get(reference.as_ref()).cloned();
+        let observation = record
+            .observe_push(observed.as_deref())
+            .ok_or(GitFailure::Stale)?;
+        return Ok(Observed::PushChecked(crate::domain::wire::GitPushCheck {
+            id: id.clone(),
+            version: plan.version.clone(),
+            scope: plan.scope.clone(),
+            observation,
+            observed,
+        }));
+    }
     if plan.direction == GitDirection::Push && plan.purpose != GitContactPurpose::Check {
         let send = content::checked(checkout, cancelled, || {
             let contact = prepared.contact;

@@ -2,5 +2,6 @@
 import type { GitExtent } from "./GitExtent";
 import type { GitHead } from "./GitHead";
 import type { GitIndexRecovery } from "./GitIndexRecovery";
+import type { GitPendingPush } from "./GitPendingPush";
 
-export type GitScope = { scope: string, extent: GitExtent, linked: boolean, head: GitHead, recovery?: GitIndexRecovery, };
+export type GitScope = { scope: string, extent: GitExtent, linked: boolean, head: GitHead, recovery?: GitIndexRecovery, pendingPushes?: Array<GitPendingPush>, };
