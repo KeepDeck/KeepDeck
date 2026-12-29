@@ -534,7 +534,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
       // A reopened panel replaces its own native catalog request. Only
       // the new read may deliver a result or invalidate this selection.
       if (selection[field] && field !== "checkingReflog" && field !== "checkingStashes" &&
-          field !== "checkingSubmodules") return failure("busy");
+          field !== "checkingSubmodules" && field !== "checkingTag") return failure("busy");
       const request = Symbol();
       selection[field] = request;
       try {

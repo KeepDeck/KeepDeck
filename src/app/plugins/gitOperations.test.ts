@@ -514,6 +514,22 @@ describe("Git activation and scope", () => {
     expect(ipc.submodules).toHaveBeenCalledTimes(2);
   });
 
+  it("reopens the same tag while its first read is pending and ignores late invalidation", async () => {
+    const { ipc, service } = fixture();
+    ipc.snapshot.mockResolvedValue(checkout("first"));
+    await service.discover(workspace);
+    await service.snapshot("first");
+    const first = deferred<Awaited<ReturnType<typeof ipc.tag>>>();
+    const tag = { name: "release", commit: "a".repeat(40), oid: "b".repeat(40), message: "notes" };
+    ipc.tag.mockReturnValueOnce(first.promise).mockResolvedValue(tag);
+    const read = () => service.tag("first", "status", tag.name);
+    const old = read();
+    expect(await read()).toEqual({ ok: true, value: tag });
+    first.reject("changed");
+    expect(await old).toEqual(stale);
+    expect(await read()).toEqual({ ok: true, value: tag });
+  });
+
   it("reopens Stash while the old list is pending and ignores a late failure", async () => {
     const { ipc, service } = fixture();
     ipc.snapshot.mockResolvedValue(checkout("first"));
