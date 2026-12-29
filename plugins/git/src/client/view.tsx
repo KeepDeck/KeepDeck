@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyn
 import type { GitFailure, GitHead, GitOperations, PluginClipboard, ViewContribution } from "@keepdeck/plugin-api";
 import { Button, ContextMenu, GitBranchIcon, noAutoCorrect, RefreshIcon } from "@keepdeck/ui-kit";
 import type { StepChange } from "@keepdeck/ui-kit/DiffView";
+import { isEventNode } from "@keepdeck/ui-kit/useAwayClose";
 import { Navigation } from "./Navigation";
 import type { NavigationItem } from "./navigationModel";
 import { actionsFor, type GitItem, type OpenMenu } from "./objectMenu";
@@ -184,10 +185,11 @@ function Panel({ session, graph, git, preview, clipboard }: {
             onFocusCapture={() => setDrawer(false)} onKeyDownCapture={event => {
               if (!source || !interactive || menu || event.defaultPrevented || event.nativeEvent.isComposing ||
                   event.ctrlKey || event.metaKey || event.shiftKey) return;
-              const element = event.currentTarget.ownerDocument.defaultView?.Element;
+              // Moving the open diff keeps elements from the original window.
               const target = event.target;
-              if (!element || !(target instanceof element) ||
-                  target.closest("input, textarea, select, [contenteditable], [role=textbox], [role=combobox], [role=menu], [role=menuitem]")) return;
+              if (!isEventNode(target) || !event.currentTarget.contains(target) ||
+                  !("closest" in target) || typeof target.closest !== "function") return;
+              if (target.closest("input, textarea, select, [contenteditable], [role=textbox], [role=combobox], [role=menu], [role=menuitem]")) return;
               if (!target.closest(".kdg-preview, .kdg-file-steps") &&
                   !target.closest(event.altKey ? ".kdg-working" : ".kdg-change")) return;
               if (event.altKey) {
