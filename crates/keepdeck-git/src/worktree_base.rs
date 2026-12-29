@@ -27,6 +27,69 @@ const CREATED_REFLOG_MESSAGE: &str = "keepdeck: record worktree base at creation
 const BASE_REFLOG_MESSAGE: &str = "keepdeck: record worktree base branch";
 const MANAGED_BRANCH_REFLOG_MESSAGE: &str = "keepdeck: record managed worktree branch";
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CheckoutError {
+    Replaced,
+    Unavailable,
+}
+
+/// Check the pinned commit before creating a directory or a branch. A
+/// checkout uses ordinary Git semantics, so a replacement of any object it
+/// would materialize disagrees with the original objects used by local reads.
+/// Start at the tree to exclude history and submodule contents.
+pub fn check_checkout(repo: &Path, commit: &str) -> Result<(), CheckoutError> {
+    use CheckoutError::{Replaced, Unavailable};
+    if !head::is_commit_sha(commit) {
+        return Err(Unavailable);
+    }
+    let names = guard::text(
+        repo,
+        &["for-each-ref", "--format=%(refname)", "refs/replace/"],
+    )
+    .map_err(|_| Unavailable)?;
+    let mut replaced = std::collections::HashSet::new();
+    for name in names.lines() {
+        let oid = name.rsplit('/').next().ok_or(Unavailable)?;
+        if !head::is_commit_sha(oid) || oid.len() != commit.len() {
+            return Err(Unavailable);
+        }
+        replaced.insert(oid.to_ascii_lowercase());
+    }
+    if replaced.contains(commit) {
+        return Err(Replaced);
+    }
+    let tree = format!("{commit}^{{tree}}");
+    let mut args = vec![
+        "rev-list",
+        "--objects",
+        "--no-object-names",
+        "--missing=print",
+    ];
+    // With no replacements we need only the missing-object records. Git
+    // emits those even with --quiet, without printing every available blob.
+    if replaced.is_empty() {
+        args.push("--quiet");
+    }
+    args.extend([tree.as_str(), "--"]);
+    let objects = guard::read(repo, &args, 32 * 1024 * 1024).map_err(|_| Unavailable)?;
+    if objects.truncated || (objects.bytes.is_empty() && !replaced.is_empty()) {
+        return Err(Unavailable);
+    }
+    for oid in std::str::from_utf8(&objects.bytes)
+        .map_err(|_| Unavailable)?
+        .lines()
+    {
+        // A missing tree or blob is reported as ?<oid> on a successful exit.
+        if !head::is_commit_sha(oid) || oid.len() != commit.len() {
+            return Err(Unavailable);
+        }
+        if replaced.contains(oid) {
+            return Err(Replaced);
+        }
+    }
+    Ok(())
+}
+
 /// Base metadata read from one worktree's private ref namespace.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BaseMetadata {

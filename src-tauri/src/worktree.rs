@@ -364,7 +364,6 @@ pub(crate) fn create_by_ticket(locks: &RepoLocks, repo_path: &Path, path: &Path,
     if !repo::is_git_repo(repo_path) {
         return Err(format!("not a git repository: {}", repo_path.display()));
     }
-    let (base, base_branch_ref) = resolve_base(repo_path, base, None)?;
     let lock = locks.for_repo(repo_path)?;
     let _guard = lock.write().expect("repository lock poisoned");
     match at_ticket(repo_path, path, branch)? {
@@ -372,6 +371,11 @@ pub(crate) fn create_by_ticket(locks: &RepoLocks, repo_path: &Path, path: &Path,
         AtTicket::Another(other) => return Err(format!("{} is a checkout of {other} already, not of {branch}", path.display())),
         AtTicket::Nothing => {}
     }
+    let (base, base_branch_ref) = resolve_base(repo_path, base, None)?;
+    worktree_base::check_checkout(repo_path, &base).map_err(|error| match error {
+        worktree_base::CheckoutError::Replaced => "git_base_replaced",
+        worktree_base::CheckoutError::Unavailable => "git_base_unavailable",
+    })?;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("create worktree parent dir: {e}"))?;
     }
@@ -1563,6 +1567,96 @@ mod tests {
         git(&repo, &["branch", "kd/probe/1"]);
         assert!(place_taken(&repo, &place, "kd/probe/1"), "a branch of the name");
         let _ = std::fs::remove_dir_all(&repo);
+    }
+
+    #[test]
+    fn ticket_checks_the_original_base_and_only_its_checkout_objects_before_mkdir() {
+        let temp = tempfile::tempdir().unwrap();
+        let repo = temp.path();
+        git(repo, &["init", "-qb", "main"]);
+        configure_repo(repo);
+        let initial = repo::resolve_commit(repo, "HEAD").unwrap();
+        for value in ["parent", "tip"] {
+            std::fs::write(repo.join("README.md"), value).unwrap();
+            git(repo, &["commit", "-qam", value]);
+        }
+        let parent = repo::resolve_commit(repo, "HEAD~1").unwrap();
+        let tip = repo::resolve_commit(repo, "HEAD").unwrap();
+        git(repo, &["tag", "-am", "pinned", "pinned", &tip]);
+        git(repo, &["tag", "-am", "old", "old", &initial]);
+        git(repo, &["replace", &tip, &initial]);
+        let locks = RepoLocks::default();
+        let output = tempfile::tempdir().unwrap();
+        let destination = output.path().join("new/checkout");
+        let branch = "kd/base/1";
+        let create = |rev| create_by_ticket(&locks, repo, &destination, branch, Some(rev));
+        let refused = |rev| {
+            assert_eq!(create(rev).unwrap_err(), "git_base_replaced");
+            assert!(!destination.parent().unwrap().exists());
+            assert!(!repo::branch_exists(repo, branch).unwrap());
+        };
+        refused("refs/tags/pinned");
+        // The replaced tip has no parent. The original HEAD~1 is local
+        // and unaffected, so it remains a valid choice.
+        let other = output.path().join("parent");
+        create_by_ticket(&locks, repo, &other, "kd/base/2", Some("HEAD~1")).unwrap();
+        assert_eq!(repo::resolve_commit(&other, "HEAD").unwrap(), parent);
+        assert_eq!(std::fs::read(other.join("README.md")).unwrap(), b"parent");
+        git(repo, &["replace", "-d", &tip]);
+        for suffix in ["^{tree}", ":README.md"] {
+            let selected = git_out(repo, &["rev-parse", &format!("{tip}{suffix}")]);
+            let replacement = git_out(repo, &["rev-parse", &format!("{initial}{suffix}")]);
+            git(repo, &["replace", selected.trim(), replacement.trim()]);
+            refused("refs/tags/pinned");
+            git(repo, &["replace", "-d", selected.trim()]);
+        }
+        // Replacing a tag alone cannot affect materialization of its
+        // already resolved original commit.
+        git(repo, &["replace", "refs/tags/pinned", "refs/tags/old"]);
+        create("refs/tags/pinned").unwrap();
+        let metadata = worktree_base::read(&destination).unwrap();
+        assert_eq!(metadata.at_creation, Some(tip));
+        assert_eq!(metadata.branch_ref, None);
+        assert_eq!(
+            std::fs::read(destination.join("README.md")).unwrap(),
+            b"tip"
+        );
+        git(repo, &["tag", "-d", "pinned"]);
+        create("refs/tags/pinned").expect("recover the completed ticket without its old tag");
+    }
+
+    #[test]
+    fn promised_blob_is_not_fetched_or_published_by_a_ticket() {
+        let source = tempfile::tempdir().unwrap();
+        let root = source.path();
+        git(root, &["init", "-qb", "main"]);
+        configure_repo(root);
+        git(root, &["config", "uploadpack.allowFilter", "true"]);
+        let target = tempfile::tempdir().unwrap();
+        git(
+            target.path(),
+            &[
+                "clone",
+                "-q",
+                "--no-local",
+                "--no-checkout",
+                "--filter=blob:none",
+                root.to_str().unwrap(),
+                "clone",
+            ],
+        );
+        let repo = target.path().join("clone");
+        let missing = || git_out(&repo, &["rev-list", "--objects", "--missing=print", "HEAD"]);
+        let before = missing();
+        assert!(before.lines().any(|entry| entry.starts_with('?')));
+        let path = target.path().join("new/checkout");
+        let branch = "kd/missing/1";
+        let result = create_by_ticket(&RepoLocks::default(), &repo, &path, branch, None);
+        assert_eq!(result.unwrap_err(), "git_base_unavailable");
+        assert_eq!(missing(), before);
+        assert!(!path.parent().unwrap().exists());
+        assert!(!repo::branch_exists(&repo, branch).unwrap());
+        assert_eq!(worktree::list(&repo).unwrap().len(), 1);
     }
 
     #[test]
