@@ -512,7 +512,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
               const target = event.target;
               if (!isEventNode(target) || !event.currentTarget.contains(target) ||
                   !("closest" in target) || typeof target.closest !== "function") return;
-              if (!event.altKey && target.closest(".kdg-merge-lines")) return;
+              if (target.closest(".kdg-review") || (!event.altKey && target.closest(".kdg-merge-lines"))) return;
               if (target.closest("input, textarea, select, [contenteditable], [role=textbox], [role=combobox], [role=menu], [role=menuitem]")) return;
               if (!target.closest(".kdg-preview, .kdg-file-steps") &&
                   !target.closest(event.altKey ? ".kdg-working" : ".kdg-change")) return;
@@ -558,6 +558,8 @@ function Panel({ session, graph, git, preview, clipboard }: {
                     ) : <>
                     {file.unsupported && <p className="kdg-note" role="status">{problems[file.unsupported]}</p>}
                     <Comparison comparison={lines?.draft?.comparison ?? file.comparison} controls={lines ?? undefined}
+                      discussion={repo && !reviewing && !file.unsupported && !lines?.status && file.comparison
+                        ? { git, panes: workspace.panes, copy } : undefined}
                       path={file.source.path} versionLabel={choice ? direction(choice) : fileLabel(file.source)}
                       closeRef={closeDiff} stepRef={stepChange} onClose={preview.close} />
                     {file.failure ? (

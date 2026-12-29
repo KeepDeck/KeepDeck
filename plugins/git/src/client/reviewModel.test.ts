@@ -1,0 +1,80 @@
+import type { GitComparison, GitOperations, GitReviewResult, ReviewDraft, ReviewThread } from "@keepdeck/plugin-api";
+import { expect, it, vi } from "vitest";
+import { createReview } from "./reviewModel";
+
+const file: GitComparison = {
+  scope: "scope", version: "version", before: null, edits: [],
+  after: { path: "a", mode: null, oid: null, content: { kind: "text", text: "different\nnow\n" } },
+};
+const current = { reviewUid: "uid", number: 2 };
+const summary = { current, number: 78, snapshot: "s" };
+const draft: ReviewDraft = {
+  message: { reviewUid: "uid", messageId: "draft" }, body: "note",
+  threadId: "thread", round: 2, version: 3,
+  anchor: {
+    side: "after", path: "a", lines: { start: 0, end: 1 }, quote: "original\n", position: { kind: "missing" },
+  },
+};
+const root: ReviewThread = {
+  root: { author: { kind: "user" }, revision: draft }, status: "open", version: 0,
+  canMarkReady: true, canDecide: false, canReopen: false,
+};
+function reply(result: GitReviewResult) {
+  return { ok: true as const, snapshot: "s", result, recipients: [{ pane: "p", assignmentUuid: "seat" }] };
+}
+const history = reply({ kind: "review", review: summary, items: { kind: "threads", rows: [root] }, next: null });
+
+it("publishes only checked revisions and keeps the same key across an uncertain delivery", async () => {
+  const review = vi.fn<GitOperations["review"]>()
+    .mockResolvedValueOnce(reply({ kind: "drafts", items: [
+      draft, { ...draft, message: { reviewUid: "uid", messageId: "private" } },
+    ] }))
+    .mockResolvedValueOnce(reply({ kind: "reviews", items: [], before: null }))
+    .mockRejectedValueOnce(new Error("lost"))
+    .mockResolvedValueOnce(reply({ kind: "publication", publication: { id: "batch", reviewUid: "uid", number: 78, round: 2 } }))
+    .mockResolvedValueOnce(history)
+    .mockResolvedValueOnce(reply({ kind: "deliveries", items: [
+      { recipient: { kind: "agent", assignmentUuid: "seat" }, status: "stopped" },
+    ] }));
+  const model = createReview({ review }, file);
+  await model.refresh();
+  model.select(current, false);
+  model.toggleDraft("draft");
+  model.toggleRecipient("seat");
+  await model.publish();
+  expect(model.getSnapshot().drafts).toHaveLength(2);
+  expect(model.getSnapshot().failure).toBe("unavailable");
+  await model.publish();
+  expect(review.mock.calls[2]).toEqual(review.mock.calls[3]);
+  expect(review.mock.calls[3][2]).toEqual({
+    kind: "publish", reviewUid: "uid", round: 2, key: expect.any(String),
+    selected: [{ messageId: "draft", version: 3 }], recipients: [{ kind: "agent", assignmentUuid: "seat" }],
+  });
+  const result = model.getSnapshot();
+  expect(result.drafts.map(d => d.message.messageId)).toEqual(["private"]);
+  expect(result.receipts?.[0].status).toBe("stopped");
+  expect(result.threads).toEqual([root]);
+});
+
+it("keeps a reply on the published thread and separates changed lines from its original quote", async () => {
+  const review = vi.fn<GitOperations["review"]>()
+    .mockResolvedValueOnce(reply({ kind: "drafts", items: [] }))
+    .mockResolvedValueOnce(reply({ kind: "reviews", items: [summary], before: null }))
+    .mockResolvedValueOnce(history)
+    .mockResolvedValueOnce(reply({ kind: "review", review: summary, items: { kind: "replies", rows: [] }, next: null }))
+    .mockResolvedValueOnce(reply({ kind: "review", review: summary, items: { kind: "decisions", rows: [] }, next: null }))
+    .mockResolvedValueOnce(reply({ kind: "draft", draft: { ...draft, body: "Question?" } }));
+  const model = createReview({ review }, file);
+  await model.refresh();
+  await model.select(current);
+  await model.openThread(root);
+  if (!draft.anchor) throw new Error("Missing test anchor");
+  expect(model.currentExcerpt(draft.anchor)?.text).toBe("different\n");
+  expect(draft.anchor.quote).toBe("original\n");
+  model.body("Question?");
+  await model.save();
+  expect(review.mock.calls[5][2]).toEqual({
+    kind: "replyDraft", current, threadId: "thread", key: expect.any(String), body: "Question?",
+  });
+  expect(model.getSnapshot().selected).toEqual(["draft"]);
+});

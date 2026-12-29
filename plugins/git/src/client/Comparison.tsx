@@ -1,9 +1,11 @@
-import { useRef, useState, type Ref, type RefObject } from "react";
+import { useMemo, useRef, useState, useSyncExternalStore, type Ref, type RefObject } from "react";
 import { langFor } from "@keepdeck/code-kit";
-import type { GitComparison, GitFileVersion } from "@keepdeck/plugin-api";
+import type { GitComparison, GitFileVersion, GitOperations, PaneSnapshot } from "@keepdeck/plugin-api";
 import { Button, ChevronDownIcon, ChevronUpIcon, CloseIcon } from "@keepdeck/ui-kit";
 import { DiffView, type DiffMode, type StepChange } from "@keepdeck/ui-kit/DiffView";
 import { Segmented } from "@keepdeck/ui-kit/Segmented";
+import { createReview, type ReviewModel } from "./reviewModel";
+import { ReviewPanel } from "./ReviewPanel";
 import { gitName } from "./names";
 import { LineTools, useChangeGutter, type LineControls } from "./LineTools";
 import "./comparison.css";
@@ -54,7 +56,14 @@ function textOf(file: GitFileVersion | null) {
   return file.content.kind === "text" ? file.content.text : undefined;
 }
 
+type DiscussionTools = {
+  git: Pick<GitOperations, "review">;
+  panes: PaneSnapshot[];
+  copy(text: string): Promise<void>;
+};
+
 interface ComparisonProps {
+  discussion?: DiscussionTools;
   comparison: GitComparison | undefined;
   controls?: LineControls;
   path: string;
@@ -64,12 +73,16 @@ interface ComparisonProps {
   onClose(): void;
 }
 
-export function Comparison({ comparison, controls, path, versionLabel, closeRef, stepRef, onClose }: ComparisonProps) {
+export function Comparison({ comparison, discussion, controls, path, versionLabel, closeRef, stepRef, onClose }: ComparisonProps) {
   const [mode, setMode] = useState<DiffMode>("hunks");
   const [wrap, setWrap] = useState(true);
   const left = textOf(comparison?.before ?? null);
   const right = textOf(comparison?.after ?? null);
   const available = !!comparison?.edits && left !== undefined && right !== undefined && !!(left || right);
+  const git = discussion?.git;
+  const opener = useRef<HTMLButtonElement>(null);
+  const review = useMemo(() => available && comparison && git ? createReview(git, comparison) : undefined,
+    [available, comparison, git]);
   const canStep = available && mode !== "file" && !!comparison.edits?.length;
 
   return (
@@ -91,6 +104,7 @@ export function Comparison({ comparison, controls, path, versionLabel, closeRef,
               </Button>
             </div>
           )}
+          {review && <ReviewToggle model={review} opener={opener} />}
           {available && <Button className="kdg-wrap" size="sm" pressed={wrap}
             onClick={() => setWrap(value => !value)}>Wrap</Button>}
           <span className="kdg-version">{versionLabel}</span>
@@ -106,18 +120,44 @@ export function Comparison({ comparison, controls, path, versionLabel, closeRef,
         }} />
       )}
       {comparison && <Content key={path} comparison={comparison} left={left} right={right} mode={mode} wrap={wrap}
-        controls={controls} stepRef={canStep ? stepRef : null} />}
+        controls={controls} review={review} stepRef={canStep ? stepRef : null} />}
+      {review && discussion && <Discussion model={review} tools={discussion} opener={opener} />}
     </>
   );
 }
 
-function Content({ comparison, controls, left, right, mode, wrap, stepRef }: {
+type ReviewProps = { model: ReviewModel; opener: RefObject<HTMLButtonElement | null> };
+
+function ReviewToggle({ model, opener }: ReviewProps) {
+  const { open } = useSyncExternalStore(model.subscribe, model.getSnapshot);
+  return (
+    <Button ref={opener} className="kdg-open-notes" size="sm" label="Code review" title="Code review"
+      variant="ghost" expanded={open} onClick={() => open ? model.close() : model.show()}>
+      <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor">
+        <path strokeLinejoin="round" d="M2 2.5h12v8H7L3 14v-3.5H2zM5 5.5h6M5 8h4" />
+      </svg>
+    </Button>
+  );
+}
+
+function Discussion({ model, opener, tools }: ReviewProps & { tools: DiscussionTools }) {
+  const { open } = useSyncExternalStore(model.subscribe, model.getSnapshot);
+  return open ? (
+    <ReviewPanel model={model} copy={tools.copy} panes={tools.panes} close={() => {
+      model.close();
+      opener.current?.focus({ preventScroll: true });
+    }} />
+  ) : null;
+}
+
+function Content({ comparison, controls, review, left, right, mode, wrap, stepRef }: {
+  review?: ReviewModel;
   controls?: LineControls;
   comparison: GitComparison; left?: string; right?: string; mode: DiffMode; wrap: boolean; stepRef: Ref<StepChange>;
 }) {
   const scroll = useRef<HTMLDivElement>(null);
   const { before, after, edits } = comparison;
-  const changeGutter = useChangeGutter(edits, controls);
+  const changeGutter = useChangeGutter(edits, controls, review);
   const summary = details(comparison);
 
   if (!edits || left === undefined || right === undefined || (!before && !after)) {
@@ -142,7 +182,7 @@ function Content({ comparison, controls, left, right, mode, wrap, stepRef }: {
   return (
     <div className="kdg-comparison">
       {summary && <bdi className="kdg-comparison-summary" title={summary} dir="ltr">{summary}</bdi>}
-      <div className="kdg-comparison-scroll" data-picking={changeGutter ? true : undefined}
+      <div className="kdg-comparison-scroll" data-picking={changeGutter ? true : undefined} data-notes={review ? true : undefined}
         role="region" aria-label="File comparison" tabIndex={0} ref={scroll}>
         <DiffView before={left} after={right} changes={edits} mode={mode} wrap={wrap} lang={lang}
           scrollRef={scroll} stepRef={stepRef} changeGutter={changeGutter} />

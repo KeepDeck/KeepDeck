@@ -248,6 +248,52 @@ it("keeps the staged draft across a failed check and a retry without probing on 
   expect(field.value).toBe("Update notes");
 });
 
+it("comments on either split side without staging lines or moving the diff", async () => {
+  const { host, click, button, git, pairs, changeIndex } = await mount();
+  const review = vi.mocked(git.review);
+  const scope = { snapshot: "s", recipients: [], ok: true } as const;
+  review.mockResolvedValueOnce({ ...scope, recipients: [], result: { kind: "drafts", items: [] } })
+    .mockResolvedValueOnce({ ...scope, recipients: [], result: { kind: "reviews", items: [], before: null } })
+    .mockResolvedValueOnce({ ...scope, recipients: [], result: { kind: "draft", draft: {
+      message: { reviewUid: "uid", messageId: "draft" }, body: "Check this", threadId: "thread",
+      round: 1, version: 1, anchor: null,
+    } } });
+  await click("Unstaged, Modified, notes");
+  await click("Split");
+  expect(review).not.toHaveBeenCalled();
+  const scroll = present(host.querySelector(".kdg-comparison-scroll"), "scroll");
+  scroll.scrollTop = 20;
+  await click("Comment on before line 1");
+  expect(button("Comment on before line 1").getAttribute("aria-pressed")).toBe("true");
+  await click("Comment on after line 1");
+  await act(async () => {
+    button("Comment on after line 3").dispatchEvent(new KeyboardEvent("keydown", {
+      key: "Enter", shiftKey: true, bubbles: true, cancelable: true,
+    }));
+  });
+  expect(button("Comment on before line 1").getAttribute("aria-pressed")).toBe("false");
+  expect(button("Comment on after line 2").getAttribute("aria-pressed")).toBe("true");
+  const field = present(host.querySelector("textarea[aria-label=Comment]"), "editor");
+  await act(async () => {
+    const set = present(Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set, "value setter");
+    set.call(field, "Check this");
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await click("Preview");
+  expect(host.querySelector(".kd-md-rendered")?.textContent).toContain("Check this");
+  await click("Save draft");
+  expect(review).toHaveBeenLastCalledWith(pairs[0], "s", expect.objectContaining({
+    kind: "create", side: "after", first: 0, end: 3, body: "Check this",
+  }));
+  expect(button("Publish selected (1)").disabled).toBe(false);
+  await click("Close review");
+  expect(host.querySelector(".kdg-review")).toBeNull();
+  expect(host.querySelector(".kdg-comparison-scroll")).toBe(scroll);
+  expect(scroll.scrollTop).toBe(20);
+  expect(document.activeElement).toBe(button("Code review"));
+  expect(changeIndex).not.toHaveBeenCalled();
+});
+
 it("stages the exact split sides and a Shift range, then clears the selection across a refresh", async () => {
   const { host, click, button, update, changeIndex, pairs } = await mount();
   await click("Unstaged, Modified, notes");

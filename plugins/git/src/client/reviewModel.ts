@@ -1,0 +1,276 @@
+import { sourceFile, type SourceFile } from "@keepdeck/code-kit";
+import type {
+  GitComparison, GitOperations, GitReviewAction, GitReviewFailure, GitReviewResult, ReviewAnchor, ReviewDecision,
+  ReviewDraft, ReviewPage, ReviewPost, ReviewReceipt, ReviewRecipient, ReviewRound, ReviewSummary, ReviewThread, ReviewTransition,
+} from "@keepdeck/plugin-api";
+
+type Span = { side: ReviewAnchor["side"]; first: number; end: number; origin: number };
+type Published = Extract<GitReviewResult, { kind: "publication" }>["publication"];
+type Pages = Partial<Record<ReviewPage["kind"], ReviewPage | null>>;
+type State = {
+  open: boolean;
+  loading?: boolean;
+  failure?: GitReviewFailure;
+  snapshot?: string;
+  seats: ReviewRecipient[];
+  drafts: ReviewDraft[];
+  catalog: ReviewSummary[];
+  before?: number | null;
+  current?: ReviewRound;
+  selected: string[];
+  recipients: string[];
+  publication?: Published;
+  receipts?: ReviewReceipt[];
+  threads: ReviewThread[];
+  thread?: ReviewThread;
+  replies: ReviewPost[];
+  decisions: ReviewDecision[];
+  next: Pages;
+  span?: Span;
+  edit?: ReviewDraft;
+  body: string;
+  notice?: "saved" | "published" | "submitted";
+};
+
+const emptyThread = { thread: undefined, replies: [], decisions: [] };
+const emptyReview = { ...emptyThread, threads: [], next: {}, selected: [], recipients: [], edit: undefined };
+const initial: State = {
+  ...emptyReview, open: false, seats: [], drafts: [], catalog: [], body: "",
+};
+
+export function currentSummary(state: State) {
+  return state.catalog.find(item => item.current.reviewUid === state.current?.reviewUid);
+}
+
+export function reviewDrafts(state: State) {
+  return state.drafts.filter(d => d.message.reviewUid === state.current?.reviewUid && d.round === state.current?.number);
+}
+
+function toggle(items: string[], id: string) {
+  return items.includes(id) ? items.filter(key => key !== id) : [...items, id];
+}
+
+/** One controller per comparison. Never load a snapshot in response to scrolling or focus. */
+export function createReview(git: Pick<GitOperations, "review">, file: GitComparison) {
+  let state = initial;
+  const listeners = new Set<() => void>();
+  let attempt = 0;
+  const files: Partial<Record<Span["side"], SourceFile>> = {};
+  // Open the original and current text separately. An approximate location
+  // is never a new address for a draft.
+  function currentExcerpt(anchor: ReviewAnchor) {
+    const { position, side } = anchor;
+    const content = file[side]?.content;
+    if (position.kind === "unavailable" || position.kind === "exact" || content?.kind !== "text") return;
+    const source = files[side] ??= sourceFile(content.text);
+    const lines = position.kind === "moved" ? position.lines : anchor.lines;
+    const start = source.starts[lines.start];
+    if (start === undefined) return { lines, text: null };
+    const stop = source.starts[lines.end] ?? source.text.length;
+    return { lines, text: content.text.slice(start, Math.min(start + 8192, stop)), truncated: stop - start > 8192 };
+  }
+  let previous: { input: string; key: string } | undefined;
+
+  function set(patch: Partial<State>) {
+    state = { ...state, ...patch };
+    for (const listener of listeners) listener();
+  }
+
+  // A retry after a lost receipt must use the exact operation key.
+  function key(input: unknown) {
+    const value = JSON.stringify(input);
+    if (previous?.input !== value) previous = { input: value, key: crypto.randomUUID() };
+    return previous.key;
+  }
+
+  async function request(id: number, action: GitReviewAction) {
+    if (id !== attempt) return;
+    const answer = await git.review(file, state.snapshot ?? null, action)
+      .catch(() => ({ ok: false, error: "unavailable" } as const));
+    if (id !== attempt) return;
+    if (!answer.ok) {
+      set({ failure: answer.error });
+      return;
+    }
+    if (state.snapshot && state.snapshot !== answer.snapshot) {
+      set({ failure: "conflict" });
+      return;
+    }
+    if ("key" in action) previous = undefined;
+    set({ snapshot: answer.snapshot, seats: answer.recipients });
+    return answer.result;
+  }
+
+  async function run(work: (id: number) => Promise<void>) {
+    if (state.loading) return;
+    const id = ++attempt;
+    set({ loading: true, failure: undefined, notice: undefined });
+    try {
+      await work(id);
+    } finally {
+      if (id === attempt) set({ loading: false });
+    }
+  }
+
+  async function page(id: number, reviewUid: string, cursor: ReviewPage) {
+    const result = await request(id, { kind: "review", reviewUid, page: cursor });
+    if (result?.kind !== "review") return;
+    const { review, items, next } = result;
+    if (state.current?.reviewUid !== reviewUid) return;
+    const changed = state.current.number !== review.current.number;
+    if (changed && (cursor.kind !== "threads" || cursor.after)) {
+      set({ failure: "conflict" });
+      return;
+    }
+    const patch: Partial<State> = {
+      current: review.current,
+      catalog: [review, ...state.catalog.filter(item => item.current.reviewUid !== reviewUid)],
+      next: { ...state.next, [items.kind]: next },
+    };
+    if (items.kind === "threads") {
+      patch.threads = cursor.after ? [...state.threads, ...items.rows] : items.rows;
+      if (changed) patch.selected = [];
+    } else if (items.kind === "replies") patch.replies = cursor.after ? [...state.replies, ...items.rows] : items.rows;
+    else if (items.kind === "decisions") patch.decisions = cursor.after ? [...state.decisions, ...items.rows] : items.rows;
+    set(patch);
+  }
+
+  async function list(id: number) {
+    const result = await request(id, { kind: "list" });
+    if (result?.kind !== "drafts") return false;
+    set({ drafts: result.items, selected: [] });
+    return true;
+  }
+
+  async function catalog(id: number, before?: number) {
+    const result = await request(id, { kind: "reviews", before });
+    if (result?.kind !== "reviews") return;
+    const items = before ? state.catalog : [];
+    const seen = new Set(items.map(item => item.current.reviewUid));
+    set({ catalog: [...items, ...result.items.filter(item => !seen.has(item.current.reviewUid))], before: result.before });
+  }
+
+  function refresh() {
+    return run(async id => {
+      if (!await list(id)) return;
+      await catalog(id);
+      const current = state.current;
+      if (current && currentSummary(state)) {
+        set({ ...emptyThread, next: {} });
+        await page(id, current.reviewUid, { kind: "threads", after: 0 });
+      }
+    });
+  }
+
+  function show() {
+    set({ open: true });
+    if (!state.snapshot) void refresh();
+  }
+
+  function select(current?: ReviewRound, published = true) {
+    if (state.loading || state.body.trim()) return;
+    set({ ...emptyReview, current, publication: undefined, receipts: undefined, failure: undefined, notice: undefined });
+    if (current && published) return run(id => page(id, current.reviewUid, { kind: "threads", after: 0 }));
+  }
+
+  function pick(side: Span["side"], line: number, extend: boolean) {
+    if (state.edit || state.thread || (state.loading && state.snapshot)) {
+      show();
+      return;
+    }
+    const origin = extend && state.span?.side === side ? state.span.origin : line;
+    set({ span: { side, first: Math.min(origin, line), end: Math.max(origin, line) + 1, origin } });
+    show();
+  }
+
+  function openThread(thread?: ReviewThread) {
+    if (state.loading || state.body.trim()) return;
+    set({ ...emptyThread, thread, span: undefined, edit: undefined, next: { threads: state.next.threads } });
+    if (thread) return run(async id => {
+      const { threadId, message } = thread.root.revision;
+      await page(id, message.reviewUid, { kind: "replies", threadId, after: 0 });
+      if (!state.failure) await page(id, message.reviewUid, { kind: "decisions", threadId, after: 0 });
+    });
+  }
+
+  function save() {
+    const { span, thread, current, edit, body } = state;
+    if (!body.trim() || !state.snapshot) return;
+    const change = edit ? { kind: "edit", body, message: edit.message, expectedVersion: edit.version } as const
+      : thread && current ? { kind: "replyDraft", current, threadId: thread.root.revision.threadId, body } as const
+      : span ? { kind: "create", side: span.side, first: span.first, end: span.end, review: current, body } as const
+      : undefined;
+    if (!change) return;
+    return run(async id => {
+      const result = await request(id, { ...change, key: key(change) });
+      if (result?.kind !== "draft") return;
+      const { draft } = result;
+      set({
+        current: { reviewUid: draft.message.reviewUid, number: draft.round },
+        body: "", span: undefined, edit: undefined, notice: "saved",
+        drafts: [draft, ...state.drafts.filter(d => d.message.messageId !== draft.message.messageId)],
+        selected: [...new Set([...state.selected, draft.message.messageId])],
+      });
+    });
+  }
+
+  async function receipts(id: number, publication: Published) {
+    const answer = await request(id, { kind: "deliveries", publicationId: publication.id });
+    if (answer?.kind === "deliveries") set({ receipts: answer.items });
+  }
+
+  function publish() {
+    const { current, recipients } = state;
+    const selected = reviewDrafts(state).filter(d => state.selected.includes(d.message.messageId))
+      .map(d => ({ messageId: d.message.messageId, version: d.version }));
+    if (!current || !selected.length || state.body.trim()) return;
+    const command = {
+      kind: "publish", reviewUid: current.reviewUid, round: current.number, selected,
+      recipients: recipients.map(assignmentUuid => ({ kind: "agent" as const, assignmentUuid })),
+    } as const;
+    return run(async id => {
+      const result = await request(id, { ...command, key: key(command) });
+      if (result?.kind !== "publication") return;
+      set({
+        ...emptyThread, notice: "published", selected: [], recipients: [], edit: undefined,
+        publication: result.publication, receipts: undefined, next: {},
+        drafts: state.drafts.filter(d => !selected.some(item => d.message.messageId === item.messageId)),
+      });
+      await page(id, current.reviewUid, { kind: "threads", after: 0 });
+      if (recipients.length && !state.failure) await receipts(id, result.publication);
+    });
+  }
+
+  function submit(action?: ReviewTransition) {
+    const { current, thread } = state;
+    if (!current || state.body.trim() || (action && !thread)) return;
+    const command = action && thread
+      ? { kind: "transition", current, threadId: thread.root.revision.threadId, expectedVersion: thread.version, action } as const
+      : { kind: "present", current } as const;
+    return run(async id => {
+      const result = await request(id, { ...command, key: key(command) });
+      if (result?.kind !== "decision" && result?.kind !== "round") return;
+      set({ ...emptyThread, next: {}, notice: "submitted", selected: [] });
+      await page(id, current.reviewUid, { kind: "threads", after: 0 });
+    });
+  }
+
+  return {
+    subscribe(fn: () => void) { listeners.add(fn); return () => { listeners.delete(fn); }; },
+    getSnapshot: () => state,
+    pick, show, save, openThread, select, publish, submit, refresh, currentExcerpt,
+    close() { set({ open: false }); },
+    body(text: string) { set({ body: text }); },
+    edit(edit?: ReviewDraft) { set({ span: undefined, edit, body: edit?.body ?? "" }); },
+    toggleDraft(id: string) { set({ selected: toggle(state.selected, id) }); },
+    toggleRecipient(id: string) { set({ recipients: toggle(state.recipients, id) }); },
+    more(cursor: ReviewPage) {
+      const current = state.current;
+      if (current) return run(id => page(id, current.reviewUid, cursor));
+    },
+    earlier() { if (state.before) return run(id => catalog(id, state.before ?? undefined)); },
+    check() { const target = state.publication; if (target) return run(id => receipts(id, target)); },
+  };
+}
+
+export type ReviewModel = ReturnType<typeof createReview>;

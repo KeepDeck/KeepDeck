@@ -1,7 +1,8 @@
-import { useMemo } from "react";
+import { useMemo, useSyncExternalStore } from "react";
 import type { GitLineEdit } from "@keepdeck/plugin-api";
 import { Button } from "@keepdeck/ui-kit";
 import { diffHunks, type ChangeGutter } from "@keepdeck/ui-kit/DiffView";
+import type { ReviewModel } from "./reviewModel";
 import type { FilePreview } from "./filePreview";
 
 export type LineControls = NonNullable<ReturnType<FilePreview["lineControls"]>>;
@@ -33,7 +34,7 @@ export function LineTools({ controls, onReview }: { controls: LineControls; onRe
   );
 }
 
-export function useChangeGutter(edits: GitLineEdit[] | null, controls?: LineControls): ChangeGutter | undefined {
+export function useChangeGutter(edits: GitLineEdit[] | null, controls?: LineControls, review?: ReviewModel): ChangeGutter | undefined {
   // One hunk control at its first changed line, even in a paired split row.
   const starts = useMemo(() => {
     const map = new Map<string, { start: number; end: number }>();
@@ -43,6 +44,35 @@ export function useChangeGutter(edits: GitLineEdit[] | null, controls?: LineCont
     }
     return map;
   }, [edits]);
+  const pick = pickGutter(starts, controls);
+  const span = useSyncExternalStore(review?.subscribe ?? ignore, () => {
+    const state = review?.getSnapshot();
+    return state?.open ? state.span : undefined;
+  });
+  if (!review) return pick;
+  return {
+    width: (pick?.width ?? 0) + 22,
+    render(side, line) {
+      const active = span?.side === side && line >= span.first && line < span.end;
+      const label = "Comment on " + side + " line " + (line + 1);
+      return <>
+        <button type="button" className="kdg-add-note" title={label + " · Shift-click for a range"}
+          aria-label={label} aria-pressed={active} onClick={event => review.pick(side, line, event.shiftKey)}
+          onKeyDown={event => {
+            if (event.key === "Enter" && event.shiftKey) {
+              event.preventDefault();
+              review.pick(side, line, true);
+            }
+          }}>+</button>
+        {pick?.render(side, line)}
+      </>;
+    },
+  };
+}
+
+function ignore() { return () => {}; }
+
+function pickGutter(starts: Map<string, { start: number; end: number }>, controls?: LineControls): ChangeGutter | undefined {
   if (!controls || (!controls.action && !controls.draft)) return;
   const { draft, disabled, action, pick } = controls;
   return {
