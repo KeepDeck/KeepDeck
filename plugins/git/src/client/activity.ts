@@ -175,7 +175,7 @@ export function createActivity() {
       const receipt = { id: ++serial, receiptId: id, at, recovered: status };
       if (recovery.kind === "integration" || recovery.kind === "branch") {
         record(target, { ...receipt, action: "operation", command: recovery.operation, previousHead: recovery.head ?? undefined,
-          outcome: outcome === "applied" ? "completed" : outcome });
+          outcome: recovery.kind === "integration" && recovery.stopped ? "conflict" : outcome === "applied" ? "completed" : outcome });
       } else if (recovery.kind === "push") {
         record(target, { ...receipt, action: "operation", command: recovery.operation,
           outcome: outcome === "applied" ? "completed" : outcome });
@@ -190,7 +190,7 @@ export function createActivity() {
           outcome: outcome === "applied" ? "completed" : outcome });
       } else if (recovery.kind === "conflict") {
         record(target, { ...receipt, action: "operation", command: recovery.action.kind,
-          outcome: outcome === "applied" ? "completed" : outcome });
+          outcome: recovery.stopped ? "conflict" : outcome === "applied" ? "completed" : outcome });
       } else if (recovery.kind === "commit") {
         record(target, { ...receipt, action: "commit", outcome, oid: recovery.oid, index: recovery.index });
       } else {

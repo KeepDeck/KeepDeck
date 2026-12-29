@@ -33,6 +33,11 @@ export function OperationStatus({ snapshot, conflicts, controls, drafts }: {
   return (
     <div role="status" className="kdg-operation kd-selectable">
       {description(operation)}
+      {(operation.kind === "merge" || operation.kind === "rebase") && (
+        <span>{snapshot.repository?.stopMatch === "start" ? "Matches the conflict recorded when KeepDeck started the operation."
+          : snapshot.repository?.stopMatch === "step" ? "Matches the last step recorded by KeepDeck."
+          : "No matching stop recorded in KeepDeck."}</span>
+      )}
       <span>{conflicts ? conflicts + " unresolved" : "No unresolved files"}</span>
       {(!options.length || (!conflicts && !snapshot.repository?.resolved.length)) &&
         <span>Finish this operation in a terminal.</span>}

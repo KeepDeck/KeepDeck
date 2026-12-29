@@ -21,6 +21,16 @@ it("bounds receipts across checkouts and only exposes the requested checkout", (
   expect(activity.forTarget("two")).toEqual([]);
 });
 
+it("restores a stop as a conflict even when the previous command succeeded", () => {
+  const activity = createActivity();
+  const receipt = {
+    kind: "integration", id: "paused", at: 1, operation: "merge", head: "a".repeat(40),
+    target: "b".repeat(40), stopped: true, status: "applied",
+  } as const;
+  activity.restore("checkout", receipt);
+  expect(activity.forTarget("checkout", receipt)).toMatchObject([{ outcome: "conflict" }]);
+});
+
 it("keeps a recovered commit confirmation when a late reply has been lost", () => {
   const activity = createActivity();
   const receipt = { kind: "commit", id: "same", oid: "f".repeat(40), status: "applied", index: "unknown", at: 1 } as const;

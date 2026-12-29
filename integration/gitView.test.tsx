@@ -37,6 +37,7 @@ it("keeps the Git draft through a document move but drops it when the workspace 
   let inserted = false;
   let refreshed = false;
   let conflict = false;
+  let recordedStop = false;
   const stage = { mode: 33188, oid: "c".repeat(40) };
   const refName = vi.fn((name: string) => name);
   const commits = Array.from({ length: 128 }, (_, i) => ({
@@ -62,7 +63,7 @@ it("keeps the Git draft through a document move but drops it when the workspace 
         ...["refs/heads/topic", "refs/remotes/origin/topic"].map(name =>
           ({ get name() { return refName(name); }, oid: head.oid, commit: head.oid, symbolic: null, upstream: null })),
         { name: "refs/tags/release", oid: "d".repeat(40), commit: match.oid, symbolic: null, upstream: null },
-      ], upstream: "origin/topic", ahead: 1, behind: 0, resolved: [], operation: conflict
+      ], upstream: "origin/topic", ahead: 1, behind: 0, resolved: [], stopMatch: recordedStop ? "step" : undefined, operation: conflict
         ? { kind: "rebase", backend: "merge", onto: "d".repeat(40), head: "e".repeat(40), step: 2, total: 3 }
         : { kind: "none" } },
       changes: conflict ? [{ path, staged: "U", unstaged: "U",
@@ -403,6 +404,7 @@ it("keeps the Git draft through a document move but drops it when the workspace 
     await act(async () => { window.dispatchEvent(new Event("focus")); });
     const operation = present(host.querySelector(".kdg-operation"), "stopped operation");
     expect(operation.textContent).toContain("Rebase · 2 of 3");
+    expect(operation.textContent).toContain("No matching stop recorded");
     expect(operation.textContent).toContain("1 unresolved");
     expect([...operation.querySelectorAll("code")].map(node => node.title)).toEqual(["d".repeat(40), "e".repeat(40)]);
     expect(host.querySelector("[data-git-commit]")).toBeNull();
@@ -416,6 +418,7 @@ it("keeps the Git draft through a document move but drops it when the workspace 
     await act(async () => first().click());
     const restoredOid = present(host.querySelector(".kdg-meta code"), "selected commit").textContent;
     await act(async () => views.present(null));
+    recordedStop = true;
     let failWalk!: (reason: string) => void;
     ipc.graph.mockReturnValueOnce(new Promise<GitGraphPage>((_, reject) => { failWalk = reject; }));
     await show("panel");
@@ -426,6 +429,7 @@ it("keeps the Git draft through a document move but drops it when the workspace 
     expect(host.querySelector(".kdg-preview")).toBeNull();
     expect(host.querySelector(".kdg-working")).not.toBeNull();
     expect(host.querySelector(".kdg-operation")?.textContent).toContain("1 unresolved");
+    expect(host.querySelector(".kdg-operation")?.textContent).toContain("Matches the last step recorded");
     conflict = false;
     await act(async () => { window.dispatchEvent(new Event("focus")); });
     expect(host.querySelector(".kdg-operation")).toBeNull();

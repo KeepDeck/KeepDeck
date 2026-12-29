@@ -176,9 +176,9 @@ export type GitIndexRecovery =
   | { kind: "remote"; id: string; at: number; operation: GitRemoteAction["kind"]; status: PublicationStatus }
   | { kind: "branch"; id: string; at: number; operation: GitBranchAction["kind"]; head: string | null;
     target: string; status: PublicationStatus }
-  | { kind: "integration"; id: string; at: number; operation: GitIntegrationKind; head: string;
+  | { kind: "integration"; id: string; at: number; stopped: boolean; operation: GitIntegrationKind; head: string;
     target: string; status: PublicationStatus }
-  | { kind: "conflict"; id: string; at: number; action: GitConflictAction; status: PublicationStatus }
+  | { kind: "conflict"; id: string; at: number; stopped: boolean; action: GitConflictAction; status: PublicationStatus }
   | { kind: "unavailable" }
   | {
     kind: "commit";
@@ -224,6 +224,8 @@ export interface GitRepository {
   behind: number | null;
   refs: GitReference[];
   operation: GitOperation;
+  /** Matches the last recorded stop. Does not establish who started the operation. */
+  stopMatch?: "start" | "step";
   /** Resolutions evidenced by the index for this operation. A path can match HEAD and have no status row. */
   resolved: GitName[];
 }
