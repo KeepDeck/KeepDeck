@@ -127,18 +127,37 @@ impl Store {
 
     fn persist(&mut self, path: &Path, event: Event<'_>) -> io::Result<()> {
         self.refresh(path)?;
-        let records = update(&self.records, event).state.ok_or_else(invalid)?;
-        let disk = Disk {
-            version: VERSION,
-            checksum: checksum(&records)?,
-            records,
+        let begin = matches!(event, Event::Begin { .. });
+        // Reserve growth before publication. A checksum byte can grow from
+        // one decimal digit to three. Each active phase can become a tagged
+        // 32-byte digest (129 JSON bytes plus its wrapper).
+        let reserve = if begin {
+            64 + 144 * (self.active.len() as u64 + 1)
+        } else {
+            0
         };
-        let bytes = serde_json::to_vec(&disk).map_err(|_| invalid())?;
-        if bytes.len() as u64 > MAX_BYTES {
-            return Err(invalid());
+        let mut records = update(&self.records, event).state.ok_or_else(invalid)?;
+        loop {
+            let disk = Disk {
+                version: VERSION,
+                checksum: checksum(&records)?,
+                records,
+            };
+            let bytes = serde_json::to_vec(&disk).map_err(|_| invalid())?;
+            if bytes.len() as u64 + reserve <= MAX_BYTES {
+                self.stamp = Some(persist_bytes(path, &bytes)?);
+                self.records = disk.records;
+                break;
+            }
+            if !begin {
+                return Err(invalid());
+            }
+            // Reclaim in memory only. If every remaining record is protected,
+            // leave the previous durable ledger completely untouched.
+            records = update(&disk.records, Event::Reclaim)
+                .state
+                .ok_or_else(invalid)?;
         }
-        self.stamp = Some(persist_bytes(path, &bytes)?);
-        self.records = disk.records;
         Ok(())
     }
 }
@@ -848,6 +867,78 @@ mod tests {
             records,
         };
         assert!(serde_json::to_vec(&disk).unwrap().len() as u64 <= MAX_BYTES);
+    }
+
+    #[test]
+    fn long_push_refs_reclaim_completed_receipts_and_preserve_pending_ones() {
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join("journal.json");
+        let mut store = Store::default();
+        let push = |n: u128| Event::Begin {
+            id: Uuid::from_u128(n).to_string(),
+            at: n as u64,
+            checkout: [1; 32],
+            operation: Operation::Push {
+                push: "a".repeat(64),
+                destination: "b".repeat(64),
+                reference: format!("refs/tags/{}{n}", ("x".repeat(120) + "/").repeat(33)).into(),
+                before: None,
+                after: Some("c".repeat(40)),
+            },
+            context: [255; 32],
+            original: None,
+        };
+        // One unresolved push predates all completed receipts. The byte
+        // limit is reached long before the count reaches 128.
+        for n in 1..=34 {
+            store.persist(&path, push(n)).unwrap();
+            if n > 1 {
+                let id = Uuid::from_u128(n).to_string();
+                store.persist(&path, Event::Finished(&id, true)).unwrap();
+            }
+        }
+        let id = Uuid::new_v4().to_string();
+        store
+            .persist(
+                &path,
+                Event::Begin {
+                    id: id.clone(),
+                    at: 35,
+                    checkout: [1; 32],
+                    operation: Operation::Index {
+                        action: GitIndexAction::Stage,
+                        count: 1,
+                        lines: false,
+                    },
+                    context: [255; 32],
+                    original: None,
+                },
+            )
+            .unwrap();
+        store.persist(&path, Event::Prepared(&id, [255; 32])).unwrap();
+        store.persist(&path, Event::Finished(&id, true)).unwrap();
+        let mut reopened = Store::default();
+        reopened.refresh(&path).unwrap();
+        assert_eq!(reopened.records.latest([1; 32]).unwrap().id, id);
+        let pending = reopened.records.earlier_interruption([1; 32]).unwrap();
+        assert_eq!(pending.id, Uuid::from_u128(1).to_string());
+        assert_eq!(reopened.records.pending_pushes([1; 32]).count(), 1);
+        assert!(fs::metadata(&path).unwrap().len() <= MAX_BYTES);
+
+        // Once only unresolved pushes remain, a refused Begin must not
+        // persist even a partial eviction or change the prior checksum.
+        for n in 36..=70 {
+            let before = fs::read(&path).unwrap();
+            if reopened.persist(&path, push(n)).is_err() {
+                assert_eq!(fs::read(&path).unwrap(), before);
+                assert_eq!(
+                    reopened.records.pending_pushes([1; 32]).count(),
+                    (n - 35) as usize
+                );
+                return;
+            }
+        }
+        panic!("overfull pending push ledger was accepted");
     }
 
     #[test]

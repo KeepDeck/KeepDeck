@@ -225,6 +225,17 @@ impl Record {
         })
     }
 
+    fn reclaimable(&self) -> bool {
+        let paused = matches!(
+            self.operation,
+            Operation::Integration {
+                rewrite: Some(_),
+                ..
+            }
+        ) && matches!(self.phase, Phase::Stopped(_));
+        !paused && self.outcome().is_some()
+    }
+
     pub(crate) fn outcome(&self) -> Option<bool> {
         match self.phase {
             Phase::Finished(applied) => Some(applied),
@@ -526,6 +537,8 @@ impl Ledger {
 }
 
 pub(crate) enum Event<'a> {
+    // The prospective Begin fits the record count but not the disk budget.
+    Reclaim,
     Begin {
         id: String,
         at: u64,
@@ -553,7 +566,17 @@ pub(crate) enum Event<'a> {
 pub(crate) fn update(ledger: &Ledger, event: Event<'_>) -> Next<Ledger, ()> {
     let mut next = ledger.clone();
     let records = &mut next.0;
+    let reclaim = |records: &mut Vec<Record>| {
+        let oldest = records.iter().position(Record::reclaimable)?;
+        records.remove(oldest);
+        Some(())
+    };
     match event {
+        Event::Reclaim => {
+            if reclaim(records).is_none() {
+                return stay();
+            }
+        }
         Event::Begin {
             id,
             at,
@@ -578,20 +601,8 @@ pub(crate) fn update(ledger: &Ledger, event: Event<'_>) -> Next<Ledger, ()> {
                     }
                 }
             }
-            if records.len() >= LIMIT {
-                let Some(oldest) = records.iter().position(|r| {
-                    let paused = matches!(
-                        r.operation,
-                        Operation::Integration {
-                            rewrite: Some(_),
-                            ..
-                        }
-                    ) && matches!(r.phase, Phase::Stopped(_));
-                    !paused && r.outcome().is_some()
-                }) else {
-                    return stay();
-                };
-                records.remove(oldest);
+            if records.len() >= LIMIT && reclaim(records).is_none() {
+                return stay();
             }
             records.push(Record {
                 id,
