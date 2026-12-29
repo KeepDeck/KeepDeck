@@ -1,7 +1,7 @@
 import type {
   GitTracePage, GitWorktreePlan, GitContact, GitCommitPlan, GitCommitResult,
   GitIndexAction, GitCommitPage, GitComparison, GitFile, GitGraphPage, GitTreePage, GitNotice, GitOperations, GitSetupAccess, GitResult,
-  GitStashPlan, GitTagPlan, GitRemotePlan, GitBranchPlan, GitIntegrationPlan, GitConflictOutcome, GitConflictAction, GitConflictFile, GitScope, GitSnapshot, WorkspaceRef,
+  GitSubmodulePlan, GitStashPlan, GitTagPlan, GitRemotePlan, GitBranchPlan, GitIntegrationPlan, GitConflictOutcome, GitConflictAction, GitConflictFile, GitScope, GitSnapshot, WorkspaceRef,
 } from "@keepdeck/plugin-api";
 import type { GitFailure } from "../../ipc/generated/gitOperations/GitFailure";
 import type { GitIndexSelection as WireSelection } from "../../ipc/generated/gitOperations/GitIndexSelection";
@@ -40,6 +40,7 @@ type Selection = {
   reading?: boolean;
   checkingCommit?: boolean;
   checkingRemotes?: boolean;
+  checkingSubmodules?: boolean;
   checkingStashes?: boolean;
   checkingTag?: boolean;
   checkingReflog?: boolean;
@@ -350,7 +351,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
       }
     }
 
-    async function versioned<T extends Page | GitComparison | GitFile | GitTracePage | GitConflictFile | GitIntegrationPlan | GitBranchPlan | GitStashPlan | GitTagPlan | GitRemotePlan | GitWorktreePlan | GitCommitPlan | GitContact>(
+    async function versioned<T extends Page | GitComparison | GitFile | GitTracePage | GitConflictFile | GitIntegrationPlan | GitBranchPlan | GitSubmodulePlan | GitStashPlan | GitTagPlan | GitRemotePlan | GitWorktreePlan | GitCommitPlan | GitContact>(
       source: Source,
       scope: string,
       version: string,
@@ -467,13 +468,13 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
       }
     }
 
-    async function inspect<T>(scope: string, field: "checkingCommit" | "checkingStashes" | "checkingTag" | "checkingReflog" | "checkingRemotes" | "checkingWorktrees",
+    async function inspect<T>(scope: string, field: "checkingCommit" | "checkingSubmodules" | "checkingStashes" | "checkingTag" | "checkingReflog" | "checkingRemotes" | "checkingWorktrees",
       read: (owner: string, scope: string) => Promise<T>): Promise<GitResult<T>> {
       const selection = selected;
       if (!owner || !selection || !current(selection) || typeof scope !== "string" || selection.scope !== scope) {
         return failure("revoked");
       }
-      if (selection.graphVersion === null) return failure("notCheckout");
+      if (selection.graphVersion === null && field !== "checkingSubmodules") return failure("notCheckout");
       if (selection[field]) return failure("busy");
       selection[field] = true;
       try {
@@ -690,7 +691,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
           if (selection.plan !== plan || value.scope !== scope || value.version !== selection.snapshot?.version) {
             return failure("stale");
           }
-          if ("reference" in value || ("changes" in value && value.changes.length)) {
+          if ("kind" in value || "reference" in value || ("changes" in value && value.changes.length)) {
             if (!value.token || value.token === token) return failure("stale");
             plan.planToken = value.token;
             plan.planKind = "reference" in value && value.history?.mode === "diverged" ? "diverged" : "operation";
@@ -733,6 +734,10 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
       planRemote: (scope, version, action) =>
         versioned({ stream: "plan" }, scope, version,
           (key, attempt) => ipc.planRemote(key, scope, { version, action, attempt })),
+      submodules: (scope, version) => inspect(scope, "checkingSubmodules", (key, id) => ipc.submodules(key, id, version)),
+      planSubmodule: (scope, version, { path, index, current, access }) =>
+        versioned({ stream: "plan" }, scope, version,
+          (key, attempt) => ipc.planSubmodule(key, scope, { version, path, index, current, access, attempt })),
       stashes: (scope, version) => inspect(scope, "checkingStashes", (key, id) => ipc.stashes(key, id, version)),
       planStash: (scope, version, action) =>
         versioned({ stream: "plan" }, scope, version,

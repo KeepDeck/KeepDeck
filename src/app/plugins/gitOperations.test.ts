@@ -118,6 +118,8 @@ function fixture(doors?: Parameters<typeof createGitOperations>[3]) {
     file: vi.fn<typeof gitOperations.file>(),
     fileTrace: vi.fn<typeof gitOperations.fileTrace>(),
     tag: vi.fn<typeof gitOperations.tag>(),
+    submodules: vi.fn<typeof gitOperations.submodules>(),
+    planSubmodule: vi.fn<typeof gitOperations.planSubmodule>(),
     stashes: vi.fn<typeof gitOperations.stashes>(),
     planStash: vi.fn<typeof gitOperations.planStash>(),
     planTag: vi.fn<typeof gitOperations.planTag>(),
@@ -150,6 +152,29 @@ function fixture(doors?: Parameters<typeof createGitOperations>[3]) {
 }
 
 describe("Git activation and scope", () => {
+  it("exchanges a submodule contact for a separate, one-use application token", async () => {
+    const { ipc, service } = fixture();
+    ipc.snapshot.mockResolvedValue(checkout("first"));
+    await service.discover(workspace);
+    await service.snapshot("first");
+    const selection = { path: "lib", index: "a".repeat(40), current: null, access: null };
+    const endpoint = { scope: "first", version: "v", address: "https://example.invalid/lib.git" };
+    ipc.planSubmodule.mockResolvedValue({ ...endpoint, token: "contact", name: "lib", direction: "fetch",
+      purpose: "submodule", access: "anonymous" });
+    ipc.inspectContact.mockResolvedValue({ ...endpoint, kind: "submodule", token: "apply",
+      path: "lib", index: selection.index, current: null });
+    ipc.startPlan.mockResolvedValue("completed");
+    await service.planSubmodule("first", "v", selection);
+    expect(ipc.inspectContact).not.toHaveBeenCalled();
+    const start = (token: string) => activate("gitPlan", token, e => service.startPlan("first", token, e));
+    expect(await start("contact")).toEqual(stale);
+    await activate("gitPlan", "contact", e => service.inspectContact("first", "contact", e));
+    expect(ipc.startPlan).not.toHaveBeenCalled();
+    expect((await start("apply")).ok).toBe(true);
+    expect(await start("apply")).toEqual(stale);
+    expect(ipc.startPlan).toHaveBeenCalledExactlyOnceWith("owner", "first", { id: expect.any(String), token: "apply" });
+  });
+
   it("does not grant a write for a comparison that would discard remote commits", async () => {
     const { ipc, service } = fixture();
     ipc.snapshot.mockResolvedValue(checkout("first"));
@@ -1091,6 +1116,12 @@ describe("Git graph delivery", () => {
     await service.discover(workspace);
     await service.snapshot("first");
     const refused = { ok: false, error: "notCheckout" };
+    ipc.submodules.mockResolvedValue([]);
+    expect(await service.submodules("first", "v")).toEqual({ ok: true, value: [] });
+    expect(await service.planSubmodule("first", "v", {
+      path: "lib", index: range.commit, current: null, access: null,
+    })).toEqual(refused);
+    expect(ipc.planSubmodule).not.toHaveBeenCalled();
     expect(await service.graph("first", "refs")).toEqual(refused);
     expect(await service.search("first", "refs", { kind: "message", text: "fix" })).toEqual(refused);
     expect(await service.changes("first", "refs", range)).toEqual(refused);

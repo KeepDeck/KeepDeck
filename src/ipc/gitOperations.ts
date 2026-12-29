@@ -14,6 +14,9 @@ import type { GitCommitRange } from "./generated/gitOperations/GitCommitRange";
 import type { GitCommitRequest } from "./generated/gitOperations/GitCommitRequest";
 import type { GitComparison } from "./generated/gitOperations/GitComparison";
 import type { GitTag } from "./generated/gitOperations/GitTag";
+import type { GitSubmodule } from "./generated/gitOperations/GitSubmodule";
+import type { GitSubmoduleRequest } from "./generated/gitOperations/GitSubmoduleRequest";
+import type { GitSubmodulePreview } from "./generated/gitOperations/GitSubmodulePreview";
 import type { GitStashEntry } from "./generated/gitOperations/GitStashEntry";
 import type { GitStashRequest } from "./generated/gitOperations/GitStashRequest";
 import type { stash as GitStashPlan } from "./generated/gitOperations/stash";
@@ -71,6 +74,10 @@ export const gitOperations = {
     invoke<GitNotice>("git_operations_wait", { owner, scope }),
   snapshot: (owner: string, scope: string) =>
     invoke<GitSnapshot>("git_operations_snapshot", { owner, scope }),
+  submodules: (owner: string, scope: string, version: string) =>
+    invoke<GitSubmodule[]>("git_operations_submodules", { owner, scope, version }),
+  planSubmodule: (owner: string, scope: string, request: GitSubmoduleRequest) =>
+    invoke<GitSubmodulePreview>("git_operations_plan_submodule", { owner, scope, request }),
   stashes: (owner: string, scope: string, version: string) =>
     invoke<GitStashEntry[]>("git_operations_stashes", { owner, scope, version }),
   planStash: (owner: string, scope: string, request: GitStashRequest) =>

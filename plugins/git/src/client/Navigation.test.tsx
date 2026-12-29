@@ -291,7 +291,7 @@ async function client(refs: GitReference[] = [], configured: GitRemote[] = [], r
   const cancelContact = vi.fn<GitOperations["cancelContact"]>().mockResolvedValue(undefined);
   const reflog = vi.fn<GitOperations["reflog"]>();
   const git: GitOperations = {
-    tag: vi.fn(), planTag: vi.fn(), stashes: vi.fn(), planStash: vi.fn(), reflog, worktrees, openWorktree, pickWorktreeParent, planWorktree,
+    tag: vi.fn(), planTag: vi.fn(), submodules: vi.fn(), planSubmodule: vi.fn(), stashes: vi.fn(), planStash: vi.fn(), reflog, worktrees, openWorktree, pickWorktreeParent, planWorktree,
     remotes, planRemote, planContact, inspectContact, cancelContact, acknowledgePush: vi.fn(),
     planBranch, startPlan, discover, snapshot: vi.fn<GitOperations["snapshot"]>().mockResolvedValue({ ok: true, value: state }),
     graph: async () => ({ ok: true, value: { scope: state.scope, version: "v", rows: [], next: null } }),
@@ -483,6 +483,38 @@ it("replaces a pending form during exit and lets cancellation win before the nex
 });
 
 const origin = { name: "origin", url: "https://example.test/team", push: "ssh://example.test/publish" };
+
+it("reviews a clean index gitlink, requests contact once and confirms its checkout separately", async () => {
+  const { git, startPlan, confirm } = await client();
+  const index = "a".repeat(40);
+  const scope = "scope", version = "modules", address = "https://example.test/lib";
+  vi.mocked(git.snapshot).mockResolvedValue({ ok: true, value: { ...snapshot([]), version, submodulesUnchecked: true } });
+  await act(async () => { window.dispatchEvent(new Event("focus")); });
+  vi.mocked(git.submodules).mockResolvedValue({ ok: true, value: [
+    { path: "lib", index, head: index, state: { kind: "uninitialized" } },
+    { path: "other", index, head: index, state: { kind: "checkout", staged: false, unstaged: false,
+      untracked: false, conflicted: false, nested: false, absorbed: true, oid: "c".repeat(40) } },
+  ] });
+  vi.mocked(git.planSubmodule).mockResolvedValue({ ok: true, value: {
+    scope, version, purpose: "submodule", direction: "fetch", name: "lib", address, access: "anonymous", token: "contact",
+  } });
+  vi.mocked(git.inspectContact).mockResolvedValue({ ok: true, value: {
+    kind: "submodule", scope, version, path: "lib", current: null, address, index, token: "apply",
+  } });
+  await act(async () => fetchButton("Submodules").click());
+  expect(host.querySelector(".kdg-submodules")?.textContent).toContain("Update is unavailable");
+  await act(async () => fetchButton("Review initialization").click());
+  expect(git.planSubmodule).toHaveBeenCalledExactlyOnceWith(scope, version, { path: "lib", index, current: null, access: null });
+  expect(host.querySelector(".kdg-submodules")?.textContent).toContain(address);
+  expect(git.inspectContact).not.toHaveBeenCalled();
+  const contact = fetchButton("Download for review");
+  await act(async () => { contact.click(); contact.click(); });
+  expect(git.inspectContact).toHaveBeenCalledOnce();
+  expect(startPlan).not.toHaveBeenCalled();
+  expect(confirm()?.dataset.gitPlan).toBe("apply");
+  await act(async () => fetchButton("Initialize submodule").click());
+  expect(startPlan).toHaveBeenCalledExactlyOnceWith(scope, "apply", expect.any(MouseEvent));
+});
 
 it("keeps an untracked stash selection tied to its snapshot when rows move", async () => {
   const { git, confirm, startPlan } = await client();

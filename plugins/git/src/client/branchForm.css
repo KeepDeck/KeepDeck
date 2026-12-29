@@ -45,6 +45,12 @@
 }
 .kdg-plan-source span, .kdg-plan-source code { color: var(--kd-text-2); }
 .kdg-plan-source code { font-family: var(--kd-font-mono); }
+.kdg-submodules > .kdg-plan-source {
+  padding-block: 8px;
+  border-block-start: 1px solid var(--kd-seam-strong);
+}
+.kdg-submodules code { overflow-wrap: anywhere; white-space: normal; }
+.kdg-submodules .kdg-plan-source button { justify-self: start; }
 .kdg-stash-list {
   display: grid;
   gap: 8px;

@@ -43,6 +43,7 @@ function describe(entry: Entry) {
       "worktree.move": worktreeLabels.move, "worktree.remove": worktreeLabels.remove,
       "worktree.lock": worktreeLabels.lock, "worktree.unlock": worktreeLabels.unlock,
       resolve: "Resolve file", continue: "Continue", skip: "Skip", abort: "Abort",
+      initSubmodule: "Initialize submodule", updateSubmodule: "Update submodule",
       createTag: "Create tag", deleteTag: "Delete local tag",
       publishBranch: "Push branch", forceBranch: "Force push with lease", publishTag: "Publish tag", deleteRemoteTag: "Delete remote tag", deleteRemoteBranch: "Delete remote branch",
       fetch: "Fetch", merge: "Merge", rebase: "Rebase" }[entry.command];
@@ -51,6 +52,9 @@ function describe(entry: Entry) {
     if (entry.outcome === "partial") return name + " · Partially applied. Check the directory and branch before retrying.";
     if ((entry.command === "publishBranch" || entry.command === "forceBranch" || entry.command === "publishTag" || entry.command === "deleteRemoteTag" || entry.command === "deleteRemoteBranch") && entry.outcome === "unknown") {
       return name + " · Server update not confirmed. Inspect the push destination before trying again.";
+    }
+    if ((entry.command === "initSubmodule" || entry.command === "updateSubmodule") && entry.outcome === "unknown") {
+      return name + " · Check the submodule checkout and registration before trying again.";
     }
     if (entry.command in stashLabels && entry.outcome === "unknown") {
       return name + " · Update unconfirmed. Check the stash list, index and working tree before trying again.";

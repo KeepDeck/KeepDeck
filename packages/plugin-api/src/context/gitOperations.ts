@@ -123,6 +123,37 @@ export interface GitRemote {
   push: string | null;
 }
 
+export type GitSubmoduleState =
+  | { kind: "unknown" }
+  | { kind: "uninitialized" }
+  | { kind: "checkout"; oid: string; staged: boolean; unstaged: boolean; untracked: boolean;
+      conflicted: boolean; nested: boolean; absorbed: boolean };
+
+export interface GitSubmodule {
+  path: GitName;
+  index: string;
+  head: string | null;
+  state: GitSubmoduleState;
+}
+
+export interface GitSubmoduleSelection {
+  path: string;
+  index: string;
+  current: string | null;
+  access: GitAccess | null;
+}
+
+export interface GitSubmodulePlan {
+  kind: "submodule";
+  scope: string;
+  version: string;
+  token: string;
+  path: string;
+  index: string;
+  current: string | null;
+  address: string | null;
+}
+
 export interface GitStashKey {
   position: number;
   oid: string;
@@ -212,6 +243,7 @@ export interface GitRemotePlan {
 }
 
 export type GitIndexRecovery =
+  | { kind: "submodule"; id: string; at: number; init: boolean; oid: string; status: PublicationStatus }
   | { kind: "stash"; id: string; at: number; operation: GitStashKind; oid: string; status: PublicationStatus }
   | { kind: "tag"; id: string; at: number; deleting: boolean; status: PublicationStatus }
   | { kind: "push"; id: string; at: number; operation: "publishBranch" | "publishTag" | "deleteRemoteTag" | "deleteRemoteBranch"; status: PublicationStatus }
@@ -518,7 +550,7 @@ export interface GitPushCheck {
   observed: string | null;
 }
 
-export type GitContactPurpose = "check" | "fetch" | "prune"
+export type GitContactPurpose = "submodule" | "check" | "fetch" | "prune"
   | { pull: { reference: string } }
   | { publishBranch: { branch: string; oid: string; reference: string; force?: { token: string; expected: string } } }
   | { publishTag: { name: string; oid: string } }
@@ -635,7 +667,7 @@ export interface GitOperations {
   planContact(scope: string, version: string, name: string, direction: GitDirection, access: GitAccess, purpose: GitContactPurpose):
     Promise<GitResult<GitContact>>;
   /** Contact once. A download stays isolated until startPlan confirms its separate token. */
-  inspectContact(scope: string, token: string, click: MouseEvent): Promise<GitResult<GitAdvertisement | GitFetchPlan | GitPushPlan | GitPushCheck>>;
+  inspectContact(scope: string, token: string, click: MouseEvent): Promise<GitResult<GitAdvertisement | GitFetchPlan | GitPushPlan | GitPushCheck | GitSubmodulePlan>>;
   /** Dismiss one unresolved local reminder without contacting the remote. */
   acknowledgePush(scope: string, id: string, click: MouseEvent): Promise<GitResult<void>>;
   cancelContact(scope: string, token: string): Promise<void>;
@@ -682,6 +714,8 @@ export interface GitOperations {
   tag(scope: string, version: string, name: string): Promise<GitResult<GitTag>>;
   planTag(scope: string, version: string, action: GitTagAction): Promise<GitResult<GitTagPlan>>;
   /** Shared stack, newest first. */
+  submodules(scope: string, version: string): Promise<GitResult<GitSubmodule[]>>;
+  planSubmodule(scope: string, version: string, selection: GitSubmoduleSelection): Promise<GitResult<GitSubmodulePlan | GitContact>>;
   stashes(scope: string, version: string): Promise<GitResult<GitStashEntry[]>>;
   /** Save uses exact snapshot rows, including only explicitly selected untracked files. */
   planStash(scope: string, version: string, action: GitStashAction): Promise<GitResult<GitStashPlan>>;

@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import type { GitBranchPlan, GitCommitRequirements, GitFailure, GitGraphRow, GitHead, GitStashPlan, GitTagPlan, GitOperations, GitRemotePlan, GitWorktreePlan, PluginClipboard, ViewContribution } from "@keepdeck/plugin-api";
+import type { GitBranchPlan, GitCommitRequirements, GitFailure, GitGraphRow, GitHead, GitSubmodulePlan, GitStashPlan, GitTagPlan, GitOperations, GitRemotePlan, GitWorktreePlan, PluginClipboard, ViewContribution } from "@keepdeck/plugin-api";
 import { BackIcon, Button, ContextMenu, GitBranchIcon, noAutoCorrect, RefreshIcon } from "@keepdeck/ui-kit";
 import type { StepChange } from "@keepdeck/ui-kit/DiffView";
 import { isEventNode } from "@keepdeck/ui-kit/useAwayClose";
@@ -12,6 +12,7 @@ import { PushRecovery } from "./PushRecovery";
 import { FetchForm } from "./FetchForm";
 import { PullForm } from "./PullForm";
 import { ContactForm } from "./ContactForm";
+import { SubmoduleForm } from "./SubmoduleForm";
 import { StashForm } from "./StashForm";
 import { TagForm } from "./TagForm";
 import { TrackingForm } from "./TrackingForm";
@@ -90,6 +91,7 @@ type Clipboard = Pick<PluginClipboard, "writeText">;
 type FormTarget = { type: "publish" } | { type: "recovery" } | { type: "fetch" } | { type: "branch"; action: BranchTarget } | { type: "remote"; action: RemoteSelection }
   | { type: "push"; action: PushTarget }
   | { type: "pull" }
+  | { type: "submodule" }
   | { type: "stash" }
   | { type: "tag"; action: TagTarget }
   | { type: "tracking"; action: TrackingTarget }
@@ -271,6 +273,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
     && scope.recovery?.kind !== "unavailable" && !preview.hasDrafts();
   const canBrowse = interactive && !!snapshot && !!repo && scope?.extent === "checkout";
   function canShow(target: FormTarget) {
+    if (target.type === "submodule") return interactive && !!snapshot?.submodulesUnchecked;
     if (target.type === "recovery") return canBrowse && !!scope?.pendingPushes?.length;
     if (target.type === "remote" && target.action.kind === "contact") return canBrowse;
     return target.type === "worktree" && target.action.kind === "open" ? canBrowse : canPlan;
@@ -293,7 +296,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
       toggle: () => expanded ? closeForm() : openForm(target, true),
     };
   }
-  function startPlan(plan: GitStashPlan | GitTagPlan | GitBranchPlan | GitRemotePlan | GitWorktreePlan, click: MouseEvent) {
+  function startPlan(plan: GitSubmodulePlan | GitStashPlan | GitTagPlan | GitBranchPlan | GitRemotePlan | GitWorktreePlan, click: MouseEvent) {
     if (!snapshot) return;
     void session.startPlan(snapshot, plan, click);
     closeForm();
@@ -372,6 +375,9 @@ function Panel({ session, graph, git, preview, clipboard }: {
               onClick={() => form?.target.type === "recovery" ? closeForm() : openForm({ type: "recovery" })}>
               Check push ({scope.pendingPushes.length})
             </Button>}
+          {snapshot?.submodulesUnchecked &&
+            <Button size="sm" variant="ghost" disabled={actions.busy} expanded={form?.target.type === "submodule"}
+              onClick={() => form?.target.type === "submodule" ? closeForm() : openForm({ type: "submodule" })}>Submodules</Button>}
           {canPlan && head && head.kind !== "unborn" &&
             <Button size="sm" variant="ghost" disabled={actions.busy} expanded={form?.target.type === "stash"}
               onClick={() => form?.target.type === "stash" ? closeForm() : openForm({ type: "stash" })}>Stash</Button>}
@@ -470,6 +476,9 @@ function Panel({ session, graph, git, preview, clipboard }: {
             : target.type === "push"
             ? <PushForm git={git} snapshot={snapshot} session={session} target={target.action}
                 busy={actions.busy} leaving={leaving} close={closeForm} />
+            : target.type === "submodule"
+            ? <SubmoduleForm git={git} snapshot={snapshot} writable={canPlan} busy={actions.busy}
+                leaving={leaving} close={closeForm} start={startPlan} />
             : target.type === "stash"
             ? <StashForm git={git} snapshot={snapshot} busy={actions.busy} leaving={leaving} close={closeForm} start={startPlan} />
             : target.type === "tag"

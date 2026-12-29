@@ -119,7 +119,7 @@ export const stashLabels = {
   saveStash: "Save stash", applyStash: "Apply stash", popStash: "Pop stash", dropStash: "Drop stash",
 } satisfies Record<GitStashKind, string>;
 
-export type Operation = GitStashKind | "createTag" | "deleteTag" | "publishBranch" | "forceBranch" | "publishTag" | "deleteRemoteTag" | "deleteRemoteBranch" | "fetch" | GitConflictAction["kind"] | GitIntegrationKind | GitBranchAction["kind"]
+export type Operation = "initSubmodule" | "updateSubmodule" | GitStashKind | "createTag" | "deleteTag" | "publishBranch" | "forceBranch" | "publishTag" | "deleteRemoteTag" | "deleteRemoteBranch" | "fetch" | GitConflictAction["kind"] | GitIntegrationKind | GitBranchAction["kind"]
   | ReturnType<typeof remoteOperation | typeof worktreeOperation>;
 
 interface OperationEntry {
@@ -186,6 +186,9 @@ export function createActivity() {
           outcome: recovery.kind === "integration" && recovery.stopped ? "conflict" : outcome === "applied" ? "completed" : outcome });
       } else if (recovery.kind === "push" || recovery.kind === "stash") {
         record(target, { ...receipt, action: "operation", command: recovery.operation,
+          outcome: outcome === "applied" ? "completed" : outcome });
+      } else if (recovery.kind === "submodule") {
+        record(target, { ...receipt, action: "operation", command: recovery.init ? "initSubmodule" : "updateSubmodule",
           outcome: outcome === "applied" ? "completed" : outcome });
       } else if (recovery.kind === "tag") {
         record(target, { ...receipt, action: "operation", command: recovery.deleting ? "deleteTag" : "createTag",

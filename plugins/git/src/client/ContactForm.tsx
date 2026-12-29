@@ -45,7 +45,7 @@ function matchesPush(plan: GitPushPlan, purpose: PushPurpose) {
     plan.before === (publish ? null : tag.oid) && plan.after === (publish ? tag.oid : null);
 }
 
-const explanation: Record<GitAccess, string> = {
+export const explanation: Record<GitAccess, string> = {
   anonymous: "Connect over HTTPS without sending credentials.",
   systemCredentials: "Git can send credentials saved in your system keychain to this HTTPS address.",
   sshAgent: "Use your SSH agent to authenticate. The host key must already be trusted.",
@@ -150,7 +150,12 @@ export function ContactForm({ git, snapshot, remote, busy, leaving, close, fetch
       } else setResult(reply);
     }
     void git.inspectContact(scope, plan.token, click)
-      .then(finish, () => finish({ ok: false, error: "remoteFailed" }));
+      .then(reply => {
+        if (!reply.ok) return finish(reply);
+        const value = reply.value;
+        if ("kind" in value) return finish({ ok: false, error: "stale" });
+        finish({ ok: true, value });
+      }, () => finish({ ok: false, error: "remoteFailed" }));
   }
 
   const failure = review && !review.ok ? review.error : result && !result.ok ? result.error : undefined;
