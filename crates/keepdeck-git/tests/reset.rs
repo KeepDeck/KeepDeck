@@ -114,11 +114,14 @@ fn recover_between_file_publications_and_before_index_publication_without_steali
         if partial {
             let lock = dir.join(".git/index.lock");
             fs::write(&lock, b"other").unwrap();
+            let packs = dir.join(".git/objects/pack");
+            assert!(fs::read_dir(&packs).unwrap().next().is_none());
             assert_eq!(
                 reset::restore(&c, &v, &path, &plan.evidence),
                 Err(Error::Busy)
             );
             assert_eq!(fs::read(&lock).unwrap(), b"other");
+            assert!(fs::read_dir(&packs).unwrap().next().is_none());
             assert!(!dir.join("added").exists());
             fs::remove_file(lock).unwrap();
         }

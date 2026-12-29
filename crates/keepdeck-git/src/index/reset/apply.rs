@@ -30,25 +30,13 @@ pub fn restore(c: &Checkout, version: &str, path: &Path, expected: &str) -> Resu
     if recovery.job.plan.evidence != expected {
         return Err(Changed);
     }
-    let _keep = pack::install(
-        c,
-        &recovery.store,
-        &recovery.hash,
-        Instant::now() + crate::cmd::GIT_TIMEOUT,
-    )
-    .map_err(|_| Unsupported)?;
-    recovery.job.publish(
-        c,
-        version,
-        path,
-        Source::Saved(recovery.checksum, &recovery.raw),
-    )
+    recovery.job.publish(c, version, path, Source::Saved(&recovery))
 }
 
 #[derive(Clone, Copy)]
 enum Source<'a> {
     New(u64),
-    Saved([u8; 32], &'a [u8]),
+    Saved(&'a restore::Restore),
 }
 
 impl Job {
@@ -97,7 +85,7 @@ impl Job {
             return Err(Changed);
         }
         let checksum = match source {
-            Source::Saved(digest, _) => digest,
+            Source::Saved(recovery) => recovery.checksum,
             Source::New(capacity) => {
                 Saved::create(c, path, self, &edit, &raw, capacity)
                     .map_err(|err| {
@@ -112,8 +100,9 @@ impl Job {
         };
         let replace = self.tree != self.next_tree;
         if replace {
-            if let Source::Saved(_, raw) = source {
-                std::fs::write(&edit.index, raw)?;
+            if let Source::Saved(recovery) = source {
+                edit.include(&recovery.store)?;
+                std::fs::write(&edit.index, &recovery.raw)?;
             } else {
                 edit.git(&["read-tree", &self.plan.after], &[], 0)?;
             }
@@ -123,6 +112,20 @@ impl Job {
             lock.write(&edit.index, mode)?;
         }
         let (stamp, digest) = lock.digest()?;
+        // A pruned target must exist before Git can prepare the HEAD update.
+        // Import only after acquiring the index and validating its replacement.
+        let _keep = match source {
+            Source::New(_) => None,
+            Source::Saved(recovery) => Some(
+                pack::install(
+                    c,
+                    &recovery.store,
+                    &recovery.hash,
+                    Instant::now() + crate::cmd::GIT_TIMEOUT,
+                )
+                .map_err(|_| Unsupported)?,
+            ),
+        };
         let mut head = Head::update(&base, &self.plan.after)?;
         context(c, &base)?;
         base.verify(c)?;
