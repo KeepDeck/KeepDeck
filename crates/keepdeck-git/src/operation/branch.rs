@@ -1,6 +1,6 @@
 //! Local branch changes under the caller's repository lock. A preview is
 //! process-local evidence, never authority to run an arbitrary Git command.
-mod worktrees;
+pub(super) mod worktrees;
 
 use super::control::{self, Outcome};
 use super::{exists, fingerprint, git, oid, plan, Operation};
@@ -77,7 +77,7 @@ fn local(reference: Option<&str>) -> Result<&str, Error> {
         .ok_or(InvalidName)
 }
 
-fn check_name(root: &Path, name: &str) -> Result<(), Error> {
+pub(super) fn check_name(root: &Path, name: &str) -> Result<(), Error> {
     if name.is_empty()
         || name.len() > 4096
         || name.contains('\0')
@@ -104,7 +104,7 @@ pub(super) fn conflicts(existing: &[u8], name: &[u8]) -> bool {
             || name.get(n) == Some(&b'/'))
 }
 
-fn config(root: &Path) -> Result<Vec<u8>, Error> {
+pub(super) fn config(root: &Path) -> Result<Vec<u8>, Error> {
     let (cmd, shown) = guard::command(
         root,
         &["config", "--includes", "-z", "--get-regexp", r"^branch\."],
@@ -120,7 +120,7 @@ fn config(root: &Path) -> Result<Vec<u8>, Error> {
 
 // Compare the values and keys relative to the branch section. A rename
 // changes the section name, while the upstream and description must survive.
-fn section(settings: &[u8], name: &str) -> Option<u64> {
+pub(super) fn section(settings: &[u8], name: &str) -> Option<u64> {
     let prefix = format!("branch.{name}.");
     let rows: Vec<_> = settings
         .split(|b| *b == 0)
@@ -164,6 +164,10 @@ fn clean_switch(root: &Path, snapshot: &snapshot::Snapshot, target: &str) -> Res
         return Err(Unsupported);
     }
     control::protect_untracked(root, Some(target), &[])?;
+    check_tree(root, target)
+}
+
+pub(super) fn check_tree(root: &Path, target: &str) -> Result<(), Error> {
     let listing = guard::read(
         root,
         &["ls-tree", "-r", "-z", target, "--"],

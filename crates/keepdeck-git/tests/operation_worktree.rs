@@ -1,0 +1,198 @@
+#![cfg(unix)]
+mod support;
+use keepdeck_git::checkout::Checkout;
+use keepdeck_git::operation::worktree::{
+    list, preview, reconcile, run, Action, Error, Plan, ResultState,
+};
+use std::fs;
+use std::path::Path;
+use support::git;
+
+fn init(root: &Path) -> (Checkout, String) {
+    git(root, &["init", "-qb", "main"], b"");
+    fs::write(root.join(".gitignore"), "out/\n").unwrap();
+    fs::write(root.join("file"), "first").unwrap();
+    git(root, &["add", "."], b"");
+    git(root, &["commit", "-qm", "root"], b"");
+    (
+        Checkout::open(root).unwrap(),
+        git(root, &["rev-parse", "HEAD"], b""),
+    )
+}
+
+fn apply(c: &Checkout, action: Action) -> Plan {
+    let plan = preview(c, &action).unwrap();
+    assert_eq!(run(c, &plan), Ok(ResultState::Completed), "{action:?}");
+    plan
+}
+
+fn id(c: &Checkout, path: &Path) -> String {
+    list(c)
+        .unwrap()
+        .into_iter()
+        .find(|r| r.path == path)
+        .unwrap()
+        .id
+}
+
+#[test]
+fn existing_branch_attaches_lock_blocks_move_and_remove_keeps_the_branch() {
+    let repo = tempfile::tempdir().unwrap();
+    let (c, commit) = init(repo.path());
+    let root = c.selected();
+    let parent = tempfile::tempdir().unwrap();
+    let path = parent.path().canonicalize().unwrap().join("free");
+    let new = path.with_file_name("new name");
+    let create = |branch: &str| Action::Create {
+        path: path.clone(),
+        branch: branch.into(),
+        commit: commit.clone(),
+        new_branch: false,
+    };
+    assert_eq!(preview(&c, &create("main")), Err(Error::Occupied));
+    assert_eq!(
+        preview(&c, &Action::Remove { id: id(&c, root) }),
+        Err(Error::Main)
+    );
+    git(root, &["branch", "free"], b"");
+    apply(&c, create("free"));
+    assert_eq!(
+        git(&path, &["symbolic-ref", "HEAD"], b""),
+        "refs/heads/free"
+    );
+    let other = path.with_file_name("other");
+    let occupied = Action::Create {
+        path: other,
+        branch: "free".into(),
+        commit: commit.clone(),
+        new_branch: false,
+    };
+    assert_eq!(preview(&c, &occupied), Err(Error::Occupied));
+    apply(&c, Action::Lock { id: id(&c, &path) });
+    assert_eq!(
+        preview(
+            &c,
+            &Action::Move {
+                id: id(&c, &path),
+                path: new.clone()
+            }
+        ),
+        Err(Error::Locked)
+    );
+    assert_eq!(
+        preview(&c, &Action::Remove { id: id(&c, &path) }),
+        Err(Error::Locked)
+    );
+    apply(&c, Action::Unlock { id: id(&c, &path) });
+    let moved = apply(
+        &c,
+        Action::Move {
+            id: id(&c, &path),
+            path: new.clone(),
+        },
+    );
+    assert_eq!(reconcile(&c, &moved), ResultState::Completed);
+    assert!(!path.exists());
+    let removed = apply(&c, Action::Remove { id: id(&c, &new) });
+    assert_eq!(git(root, &["rev-parse", "refs/heads/free"], b""), commit);
+    fs::create_dir(&new).unwrap();
+    fs::write(new.join("unrelated"), "keep").unwrap();
+    assert_eq!(reconcile(&c, &removed), ResultState::Unknown);
+    assert!(new.join("unrelated").exists());
+}
+
+#[test]
+fn removal_rechecks_dirty_untracked_ignored_and_hidden_index_changes() {
+    let repo = tempfile::tempdir().unwrap();
+    let (c, commit) = init(repo.path());
+    let parent = tempfile::tempdir().unwrap();
+    let path = parent.path().canonicalize().unwrap().join("copy");
+    apply(
+        &c,
+        Action::Create {
+            path: path.clone(),
+            branch: "new".into(),
+            commit,
+            new_branch: true,
+        },
+    );
+    let removal = Action::Remove { id: id(&c, &path) };
+    let p = preview(&c, &removal).unwrap();
+    for file in ["temp", "out/ignored", "file"] {
+        let changed = path.join(file);
+        fs::create_dir_all(changed.parent().unwrap()).unwrap();
+        fs::write(&changed, "unsaved").unwrap();
+        assert_eq!(run(&c, &p), Err(Error::Dirty), "{file}");
+        assert_eq!(fs::read(&changed).unwrap(), b"unsaved");
+        fs::remove_file(changed).unwrap();
+        if file == "out/ignored" {
+            fs::remove_dir(path.join("out")).unwrap();
+        }
+    }
+    git(&path, &["update-index", "--assume-unchanged", "file"], b"");
+    fs::write(path.join("file"), "hidden").unwrap();
+    assert_eq!(preview(&c, &removal), Err(Error::Dirty));
+}
+
+#[test]
+fn pinned_parent_and_registration_cannot_be_substituted() {
+    let repo = tempfile::tempdir().unwrap();
+    let (c, commit) = init(repo.path());
+    let tmp = tempfile::tempdir().unwrap();
+    let parent = tmp.path().canonicalize().unwrap().join("parent");
+    fs::create_dir(&parent).unwrap();
+    let path = parent.join("detached");
+    let gitlink = support::tree(c.selected(), &[("160000 commit", &commit, b"nested")]);
+    let nested = git(
+        c.selected(),
+        &["commit-tree", &gitlink, "-m", "nested"],
+        b"",
+    );
+    assert_eq!(
+        preview(
+            &c,
+            &Action::Detach {
+                path: path.clone(),
+                commit: nested
+            }
+        ),
+        Err(Error::Unsupported)
+    );
+    let create = Action::Detach {
+        path: path.clone(),
+        commit,
+    };
+    let plan = preview(&c, &create).unwrap();
+    fs::rename(&parent, parent.with_file_name("old")).unwrap();
+    fs::create_dir(&parent).unwrap();
+    assert_eq!(run(&c, &plan), Err(Error::Changed));
+    assert!(!path.exists());
+    apply(&c, create);
+    assert_eq!(git(&path, &["branch", "--show-current"], b""), "");
+    let occupied = parent.join("here");
+    fs::create_dir(&occupied).unwrap();
+    assert_eq!(
+        preview(
+            &c,
+            &Action::Move {
+                id: id(&c, &path),
+                path: occupied
+            }
+        ),
+        Err(Error::Exists)
+    );
+    let before = preview(&c, &Action::Remove { id: id(&c, &path) }).unwrap();
+    git(
+        c.selected(),
+        &[
+            "worktree",
+            "lock",
+            "--reason",
+            "outside",
+            path.to_str().unwrap(),
+        ],
+        b"",
+    );
+    assert_eq!(run(&c, &before), Err(Error::Changed));
+    assert!(path.exists());
+}

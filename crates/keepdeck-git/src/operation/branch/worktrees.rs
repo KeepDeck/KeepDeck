@@ -73,7 +73,15 @@ fn reservations(checkout: &Checkout, main: &Path, names: &[&str]) -> Result<(), 
     Ok(())
 }
 
-pub(super) fn check(checkout: &Checkout, names: &[&str]) -> Result<Vec<u8>, Error> {
+pub(in crate::operation) struct Entry<'a> {
+    pub path: &'a Path,
+    pub head: Option<&'a str>,
+    pub branch: Option<&'a [u8]>,
+    pub locked: Option<&'a [u8]>,
+    pub gone: bool,
+}
+
+pub(in crate::operation) fn listing(checkout: &Checkout) -> Result<Vec<u8>, Error> {
     let root = checkout.selected();
     let result = guard::read(
         root,
@@ -83,13 +91,16 @@ pub(super) fn check(checkout: &Checkout, names: &[&str]) -> Result<Vec<u8>, Erro
     if result.truncated {
         return Err(Unsupported);
     }
-    let mut fields = result
-        .bytes
+    Ok(result.bytes)
+}
+
+// Keep the bare first row: only the first entry owns the main checkout.
+pub(in crate::operation) fn parse(bytes: &[u8]) -> Result<Vec<Entry<'_>>, Error> {
+    let mut fields = bytes
         .strip_suffix(&[0])
         .ok_or(Unavailable)?
         .split(|b| *b == 0);
-    let mut main = None;
-    let mut selected = false;
+    let mut entries = Vec::new();
     while let Some(row) = fields.next() {
         let path = Path::new(OsStr::from_bytes(
             row.strip_prefix(b"worktree ").ok_or(Unavailable)?,
@@ -97,24 +108,26 @@ pub(super) fn check(checkout: &Checkout, names: &[&str]) -> Result<Vec<u8>, Erro
         if !path.is_absolute() {
             return Err(Unavailable);
         }
-        main.get_or_insert(path);
         let mut branch = None;
-        let (mut bare, mut detached, mut head, mut gone) = (false, false, false, false);
+        let mut locked = None;
+        let (mut bare, mut detached, mut head, mut gone) = (false, false, None, false);
         loop {
             let field = fields.next().ok_or(Unavailable)?;
             match field {
                 b"" => break,
                 b"bare" if !bare => bare = true,
                 b"detached" if !detached => detached = true,
-                b"locked" => {}
-                _ if field.starts_with(b"locked ") => {}
+                b"locked" if locked.is_none() => locked = Some(&field[6..]),
+                _ if field.starts_with(b"locked ") && locked.is_none() => {
+                    locked = Some(&field[7..]);
+                }
                 _ if field == b"prunable" || field.starts_with(b"prunable ") => gone = true,
-                _ if field.starts_with(b"HEAD ") && !head => {
+                _ if field.starts_with(b"HEAD ") && head.is_none() => {
                     let oid = std::str::from_utf8(&field[5..]).map_err(|_| Unavailable)?;
                     if !head::is_commit_sha(oid) {
                         return Err(Unavailable);
                     }
-                    head = true;
+                    head = Some(oid);
                 }
                 _ if field.starts_with(b"branch refs/heads/") && branch.is_none() => {
                     branch = Some(&field[7..])
@@ -123,15 +136,35 @@ pub(super) fn check(checkout: &Checkout, names: &[&str]) -> Result<Vec<u8>, Erro
             }
         }
         if bare {
-            if head || detached || branch.is_some() {
+            if !entries.is_empty() || head.is_some() || detached || branch.is_some() {
                 return Err(Unavailable);
             }
-            continue;
-        }
-        if !head || detached == branch.is_some() {
+        } else if head.is_none() || detached == branch.is_some() {
             return Err(Unavailable);
         }
-        if path == root {
+        entries.push(Entry {
+            path,
+            head,
+            branch,
+            locked,
+            gone,
+        });
+    }
+    Ok(entries)
+}
+
+pub(in crate::operation) fn check(checkout: &Checkout, names: &[&str]) -> Result<Vec<u8>, Error> {
+    let bytes = listing(checkout)?;
+    let entries = parse(&bytes)?;
+    let mut selected = false;
+    for entry in &entries {
+        let Entry {
+            path, branch, gone, ..
+        } = *entry;
+        if entry.head.is_none() {
+            continue;
+        }
+        if path == checkout.selected() {
             if selected || gone {
                 return Err(Changed);
             }
@@ -148,7 +181,7 @@ pub(super) fn check(checkout: &Checkout, names: &[&str]) -> Result<Vec<u8>, Erro
         return Err(Changed);
     }
     if !names.is_empty() {
-        reservations(checkout, main.ok_or(Unavailable)?, names)?;
+        reservations(checkout, entries[0].path, names)?;
     }
-    Ok(result.bytes)
+    Ok(bytes)
 }

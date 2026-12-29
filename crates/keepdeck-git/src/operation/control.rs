@@ -94,16 +94,8 @@ fn inspect(root: &Path, args: &[&str]) -> Result<Vec<u8>, Error> {
     Ok(result.bytes)
 }
 
-// A hard reset can remove ignored paths. Only allow untracked entries
-// outside the top-level names restored by reset or changed by a later
-// pick. Use the same conservative boundary for file/directory conflicts.
-pub(super) fn protect_untracked(
-    root: &Path,
-    reset: Option<&str>,
-    remaining: &[String],
-) -> Result<(), Error> {
-    // Refuse skip-worktree and assume-unchanged even with clean status.
-    let listing = inspect(
+pub(super) fn index_and_others(root: &Path) -> Result<Vec<u8>, Error> {
+    inspect(
         root,
         &[
             "ls-files",
@@ -113,7 +105,19 @@ pub(super) fn protect_untracked(
             "--others",
             "--directory",
         ],
-    )?;
+    )
+}
+
+// A hard reset can remove ignored paths. Only allow untracked entries
+// outside the top-level names restored by reset or changed by a later
+// pick. Use the same conservative boundary for file/directory conflicts.
+pub(super) fn protect_untracked(
+    root: &Path,
+    reset: Option<&str>,
+    remaining: &[String],
+) -> Result<(), Error> {
+    // Refuse skip-worktree and assume-unchanged even with clean status.
+    let listing = index_and_others(root)?;
     let top = |path: &[u8]| {
         let name = path.split(|c| *c == b'/').next().ok_or(Unsupported)?;
         if name.is_empty() || !name.is_ascii() {
