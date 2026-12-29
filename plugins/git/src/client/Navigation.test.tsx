@@ -423,6 +423,25 @@ it("protects the current branch and opens only a matching assigned worktree on r
   expect(discover.mock.calls[1][1]).toBe("one");
 });
 
+it("offers the new branch checkout on create and no ambiguous shortcut on rename", async () => {
+  const { add, menu, panel, view, planBranch, review, startPlan } = await client([ref("refs/heads/feature")]);
+  await act(async () => view.update({ ...panel, workspace: { ...panel.workspace, teams: [
+    ...panel.workspace.teams, { id: "three", name: "Third", cwd: "/third", branch: "new" },
+  ] } }));
+  planBranch.mockResolvedValue({ ok: false, error: "branchOccupied" });
+  act(() => add().click());
+  await review("new");
+  const form = () => present(host.querySelector(".kdg-branch-form"), "branch form");
+  expect(form().textContent).toContain("Open Third");
+  key(form(), "Escape");
+  const rename = menu("feature")("Rename branch");
+  await act(async () => rename.click());
+  await review("new");
+  expect(form().textContent).toContain("another working directory");
+  expect(form().textContent).not.toContain("Open ");
+  expect(startPlan).not.toHaveBeenCalled();
+});
+
 it("keeps conflicting names and dirty switches out of the write path", async () => {
   const { menu, planBranch, review, confirm, startPlan } = await client([ref("refs/heads/feature")]);
   const rename = menu("feature")("Rename branch");

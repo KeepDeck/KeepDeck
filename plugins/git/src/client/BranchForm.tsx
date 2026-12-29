@@ -66,8 +66,10 @@ export function BranchForm({ git, snapshot, target, busy, leaving, workspace, te
 
   const plan = result?.ok ? result.value : undefined;
   const cwd = teamId === undefined ? workspace.cwd : workspace.teams.find(team => team.id === teamId)?.cwd;
-  const occupied = result && !result.ok && result.error === "branchOccupied" && local
-    ? workspace.teams.filter(team => team.id !== teamId && team.cwd && team.cwd !== cwd && team.branch === local) : [];
+  const candidates = kind === "rename" ? [local, name] : [named ? name : local];
+  const occupied = result && !result.ok && result.error === "branchOccupied"
+    ? workspace.teams.filter(team => team.id !== teamId && team.cwd && team.cwd !== cwd &&
+      team.branch && candidates.includes(team.branch)) : [];
   const other = occupied.length === 1 ? occupied[0] : undefined;
   const head = plan?.branch ? gitName(plan.branch) : plan?.head ? "Detached HEAD" : "No commits";
   const canReview = !busy && !!name && (kind !== "rename" || name !== local);
