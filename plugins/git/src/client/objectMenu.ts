@@ -10,6 +10,7 @@ export type OpenMenu = (point: { x: number; y: number }, item: GitItem) => void;
 export type PlanTarget = { kind: GitIntegrationKind; oid: string; reference: string | null };
 export type BranchTarget = { kind: GitBranchAction["kind"]; oid: string | null; reference: string | null };
 export type RemoteTarget = { kind: "add" } | { kind: "rename" | "remove" | "setUrl"; remote: GitRemote };
+export type RemoteSelection = RemoteTarget | { kind: "contact"; remote: GitRemote };
 export type WorktreeTarget = { kind: "create"; commit: string; branch: string | null }
   | { kind: "open" | "move" | "lock" | "unlock" | "remove"; tree: GitWorktree };
 
@@ -17,7 +18,7 @@ export function actionsFor(item: GitItem, workspace: WorkspaceSnapshot, graph: G
   activate: (item: NavigationItem) => void, copy: (value: string) => void,
   plan?: (target: PlanTarget) => void,
   branches?: { current: string | null; open(target: BranchTarget): void },
-  openRemote?: (target: RemoteTarget) => void,
+  remotes?: { writable: boolean; open(target: RemoteSelection): void },
   worktrees?: { cwd?: string; writable: boolean; open(target: WorktreeTarget): void },
   ranges?: { left?: string; version: string; pin(oid: string): void; show(choice: GitRangeChoice): void }): MenuAction[] {
   function compare(oid: string): MenuAction[] {
@@ -94,11 +95,20 @@ export function actionsFor(item: GitItem, workspace: WorkspaceSnapshot, graph: G
   }
   if ("remote" in item) {
     const { remote } = item;
-    const commands: MenuAction[] = openRemote ? (["setUrl", "rename", "remove"] as const).map(kind => ({
-      id: kind, label: remoteLabels[kind] + "…", disabled: remote.url === null,
-      refusal: remote.url === null ? remoteRefusals.remoteUnsupported : undefined,
-      onSelect: () => openRemote({ kind, remote }),
-    })) : [];
+    const commands: MenuAction[] = [];
+    if (remotes) {
+      const { open } = remotes;
+      function action(kind: Exclude<RemoteSelection["kind"], "add">): MenuAction {
+        return {
+          id: kind, label: kind === "contact" ? "Check connection…" : remoteLabels[kind] + "…",
+          disabled: remote.url === null,
+          refusal: remote.url === null ? remoteRefusals.remoteUnsupported : undefined,
+          onSelect: () => open({ kind, remote }),
+        };
+      }
+      commands.push(action("contact"));
+      if (remotes.writable) commands.push(action("setUrl"), action("rename"), action("remove"));
+    }
     commands.push({ id: "copy", label: "Copy remote name", onSelect: () => copy(remote.name) });
     return commands;
   }

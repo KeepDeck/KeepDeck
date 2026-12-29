@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
-import type { GitCommitRange, GitComparison, GitGraphPage, GitHead, GitSearch, GitSnapshot, ViewContribution, VisibleView } from "@keepdeck/plugin-api";
+import type { GitContact, GitCommitRange, GitComparison, GitGraphPage, GitHead, GitSearch, GitSnapshot, ViewContribution, VisibleView } from "@keepdeck/plugin-api";
 import { present } from "@keepdeck/plugin-api/testing";
 import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtualGeometry.test-support";
 import { gitView } from "../plugins/git/src/client/view";
@@ -84,7 +84,8 @@ it("keeps the Git draft through a document move but drops it when the workspace 
     tree: vi.fn(), file: vi.fn(), fileTrace: vi.fn(),
     planCommit: vi.fn(), publishCommit: vi.fn(), cancelCommit: vi.fn(),
     range: vi.fn(), exportPatch: vi.fn(), compareCommit: vi.fn(async (_key: string, scope: string) => comparison(scope, "v", "committed.txt")),
-    conflict: vi.fn().mockRejectedValue("resolutionUnsupported"), applyConflict: vi.fn(), planIntegration: vi.fn(), planBranch: vi.fn(), worktrees: vi.fn().mockResolvedValue([]), planWorktree: vi.fn(), remotes: vi.fn().mockResolvedValue([]), planRemote: vi.fn(), startPlan: vi.fn(), saveResolution: vi.fn(), commit: vi.fn(), commitRequirements: vi.fn(), prepareIndex: vi.fn(), decideIndex: vi.fn(),
+    conflict: vi.fn().mockRejectedValue("resolutionUnsupported"), applyConflict: vi.fn(), planIntegration: vi.fn(), planBranch: vi.fn(), worktrees: vi.fn().mockResolvedValue([]), planWorktree: vi.fn(), remotes: vi.fn().mockResolvedValue([]), planRemote: vi.fn(),
+    planContact: vi.fn(), inspectContact: vi.fn(), cancelContact: vi.fn(), startPlan: vi.fn(), saveResolution: vi.fn(), commit: vi.fn(), commitRequirements: vi.fn(), prepareIndex: vi.fn(), decideIndex: vi.fn(),
     compareLocal: vi.fn(async (_key: string, scope: string, request: { version: string; index: number }) =>
       comparison(scope, request.version, request.index === 1 ? "other.txt" : path)),
   };
@@ -326,6 +327,21 @@ it("keeps the Git draft through a document move but drops it when the workspace 
     // Search, document moves and WIP all reuse the same tips.
     expect(refName).toHaveBeenCalledTimes(2);
     expect(ipc.wait).toHaveBeenCalledTimes(1);
+    // Keep the renderer mounted while hiding the dock. A delayed local
+    // preview belongs to the old scope, even for the same workspace path.
+    ipc.remotes.mockResolvedValue([{ name: "origin", url: "https://example.test/team", push: null }]);
+    let finishPlan!: (contact: GitContact) => void;
+    ipc.planContact.mockReturnValueOnce(new Promise<GitContact>(done => { finishPlan = done; }));
+    await act(async () => nav.click());
+    if (remotes().getAttribute("aria-expanded") === "false") await act(async () => remotes().click());
+    const remote = present(host.querySelector<HTMLButtonElement>('.kdg-nav-item[aria-label="origin"]'), "origin");
+    await act(async () => { remote.dispatchEvent(new secondWindow.MouseEvent("contextmenu", { bubbles: true })); });
+    const check = present([...menuItems()].find(node => node.textContent === "Check connection…"), "check connection");
+    await act(async () => check.click());
+    expect(ipc.planContact).toHaveBeenCalledWith("owner-1", "scope-1", expect.objectContaining({
+      name: "origin", version: "scope-1", direction: "fetch", access: "anonymous",
+    }));
+    expect(ipc.inspectContact).not.toHaveBeenCalled();
     await act(async () => views.present(null));
     await act(async () => { secondWindow.dispatchEvent(new secondWindow.Event("focus")); });
     expect(ipc.snapshot).toHaveBeenCalledTimes(2);
@@ -339,6 +355,10 @@ it("keeps the Git draft through a document move but drops it when the workspace 
       .mockResolvedValueOnce({ scope: "scope-2", version: "v", rows: [match], next: null });
     await show("panel");
     expect(host.textContent).toContain("second.txt");
+    await act(async () => finishPlan({ scope: "scope-1", version: "scope-1", name: "origin", token: "expired",
+      direction: "fetch", access: "anonymous", address: "https://example.test/old" }));
+    expect(host.querySelector(".kdg-contact-form")).toBeNull();
+    expect(ipc.inspectContact).not.toHaveBeenCalled();
     const reopened = present(host.querySelector<HTMLElement>(".kdg-commits"), "reopened graph");
     expect(reopened.textContent).toContain(commits[0].subject);
     await act(async () => {

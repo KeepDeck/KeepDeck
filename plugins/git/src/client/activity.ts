@@ -27,6 +27,11 @@ export function worktreeOperation(kind: GitWorktreeAction["kind"]) {
 }
 
 export const remoteRefusals = {
+  remoteCredentials: "Couldn’t authenticate. Check the credentials or keys available for this address.",
+  remoteCancelled: "Connection check cancelled.",
+  remoteTooLarge: "The remote returned too many references to check.",
+  remoteTimeout: "The remote didn’t respond in time.",
+  remoteFailed: "Couldn’t read references. Check the address, network and access permissions.",
   remoteInvalid: "Enter a valid remote name.",
   remoteUrl: "Use a supported HTTPS or SSH address without credentials or URL parameters.",
   remoteExists: "That remote name or tracking namespace is already in use.",

@@ -5,8 +5,9 @@ import type { StepChange } from "@keepdeck/ui-kit/DiffView";
 import { isEventNode } from "@keepdeck/ui-kit/useAwayClose";
 import { Navigation } from "./Navigation";
 import type { NavigationItem } from "./navigationModel";
-import { actionsFor, type BranchTarget, type GitItem, type OpenMenu, type RemoteTarget, type WorktreeTarget } from "./objectMenu";
+import { actionsFor, type BranchTarget, type GitItem, type OpenMenu, type RemoteSelection, type WorktreeTarget } from "./objectMenu";
 import { WorktreeForm } from "./WorktreeForm";
+import { ContactForm } from "./ContactForm";
 import { RemoteForm } from "./RemoteForm";
 import { BranchForm } from "./BranchForm";
 import { NavigationForm } from "./NavigationForm";
@@ -75,7 +76,7 @@ function commitNotice(requirements: GitCommitRequirements | "checking" | "unavai
 }
 
 type Clipboard = Pick<PluginClipboard, "writeText">;
-type FormTarget = { type: "branch"; action: BranchTarget } | { type: "remote"; action: RemoteTarget }
+type FormTarget = { type: "branch"; action: BranchTarget } | { type: "remote"; action: RemoteSelection }
   | { type: "worktree"; action: WorktreeTarget };
 
 function Panel({ session, graph, git, preview, clipboard }: {
@@ -245,6 +246,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
     && scope.recovery?.kind !== "unavailable" && !preview.hasDrafts();
   const canBrowse = interactive && !!snapshot && !!repo && scope?.extent === "checkout";
   function canShow(target: FormTarget) {
+    if (target.type === "remote" && target.action.kind === "contact") return canBrowse;
     return target.type === "worktree" && target.action.kind === "open" ? canBrowse : canPlan;
   }
   function openForm(target: FormTarget, header = false) {
@@ -391,8 +393,11 @@ function Panel({ session, graph, git, preview, clipboard }: {
             ? <WorktreeForm git={git} snapshot={snapshot} target={target.action} busy={actions.busy}
                 leaving={leaving} revision={state.settingsRevision ?? 0} close={closeForm} start={startPlan} />
             : target.type === "remote"
-            ? <RemoteForm git={git} snapshot={snapshot} target={target.action} busy={actions.busy}
-                leaving={leaving} revision={state.settingsRevision ?? 0} close={closeForm} start={startPlan} />
+            ? target.action.kind === "contact"
+              ? <ContactForm git={git} snapshot={snapshot} remote={target.action.remote}
+                  busy={actions.busy} leaving={leaving} close={closeForm} />
+              : <RemoteForm git={git} snapshot={snapshot} target={target.action} busy={actions.busy}
+                  leaving={leaving} revision={state.settingsRevision ?? 0} close={closeForm} start={startPlan} />
             : <BranchForm git={git} snapshot={snapshot} target={target.action} busy={actions.busy}
                 workspace={workspace} teamId={teamId} leaving={leaving} close={closeForm} visit={id => activate({ teamId: id })}
                 start={startPlan} />}
@@ -546,7 +551,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
           repo?.operation.kind === "none" && head?.kind === "branch" && !actions.busy && !preview.hasDrafts()
             ? target => { enterBody(); integration.open(target); } : undefined,
           canPlan && !actions.busy ? { current, open: action => openForm({ type: "branch", action }) } : undefined,
-          canPlan && !actions.busy ? action => openForm({ type: "remote", action }) : undefined,
+          canBrowse && !actions.busy ? { writable: canPlan, open: action => openForm({ type: "remote", action }) } : undefined,
           canBrowse && !actions.busy ? { cwd: directory?.cwd, writable: canPlan,
             open: action => openForm({ type: "worktree", action }) } : undefined,
           snapshot && repo ? {

@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import type { GitBranchPlan, GitOperations, GitReference, GitRemote, GitResult, GitSnapshot, GitWorktree, VisibleView, WorkspaceSnapshot } from "@keepdeck/plugin-api";
+import type { GitAdvertisement, GitBranchPlan, GitContact, GitOperations, GitReference, GitRemote, GitResult, GitSnapshot, GitWorktree, VisibleView, WorkspaceSnapshot } from "@keepdeck/plugin-api";
 import { present } from "@keepdeck/plugin-api/testing";
 import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtualGeometry.test-support";
 import { act } from "react";
@@ -268,10 +268,17 @@ async function client(refs: GitReference[] = [], configured: GitRemote[] = [], r
       head: "commit" in action ? action.commit : tree?.head ?? "",
     } };
   });
+  let token = 0;
+  const planContact = vi.fn<GitOperations["planContact"]>().mockImplementation(async (scope, version, name, direction, access) => ({
+    ok: true, value: { scope, version, name, direction, access, token: "check-" + ++token,
+      address: access === "sshAgent" ? "ssh://example.test/normalized" : "https://example.test/normalized" },
+  }));
+  const inspectContact = vi.fn<GitOperations["inspectContact"]>();
+  const cancelContact = vi.fn<GitOperations["cancelContact"]>().mockResolvedValue(undefined);
   const git: GitOperations = {
     worktrees, openWorktree, pickWorktreeParent, planWorktree,
-    remotes, planRemote,
-    planBranch, startPlan, discover, snapshot: async () => ({ ok: true, value: state }),
+    remotes, planRemote, planContact, inspectContact, cancelContact,
+    planBranch, startPlan, discover, snapshot: vi.fn<GitOperations["snapshot"]>().mockResolvedValue({ ok: true, value: state }),
     graph: async () => ({ ok: true, value: { scope: state.scope, version: "v", rows: [], next: null } }),
     waitForChange: () => new Promise(() => {}), close: vi.fn(), planIntegration: vi.fn(), commit: vi.fn(),
     commitRequirements: vi.fn(), applyConflict: vi.fn(), conflict: vi.fn(), saveResolution: vi.fn(),
@@ -306,7 +313,7 @@ async function client(refs: GitReference[] = [], configured: GitRemote[] = [], r
     await act(async () => button.click());
   }
   return { add, confirm, menu, review, open, panel, view, planBranch, startPlan, discover, remotes, planRemote,
-    worktrees, openWorktree, pickWorktreeParent, planWorktree, git, writeText };
+    worktrees, openWorktree, pickWorktreeParent, planWorktree, git, writeText, planContact, inspectContact, cancelContact };
 }
 
 it("creates from HEAD with no listed branches, discards edited plans and consumes a real click once", async () => {
@@ -438,6 +445,104 @@ it("replaces a pending form during exit and lets cancellation win before the nex
 });
 
 const origin = { name: "origin", url: "https://example.test/team", push: "ssh://example.test/publish" };
+
+function contactButton(label: string) {
+  return present([...host.querySelectorAll<HTMLButtonElement>(".kdg-contact-form button")]
+    .find(button => button.textContent === label), label);
+}
+
+async function connection() {
+  const ui = await client([], [origin]);
+  const check = ui.menu("origin")("Check connection…");
+  await act(async () => check.click());
+  return ui;
+}
+
+it("plans locally, resets HTTPS consent across destinations and reads refs once on confirmation", async () => {
+  const { planContact, inspectContact, confirm, startPlan } = await connection();
+  expect(planContact).toHaveBeenLastCalledWith("scope", "status", "origin", "fetch", "anonymous");
+  expect(host.querySelector(".kdg-contact-form")?.textContent).toContain("https://example.test/normalized");
+  await act(async () => contactButton("System credentials").click());
+  expect(planContact).toHaveBeenLastCalledWith("scope", "status", "origin", "fetch", "systemCredentials");
+  await act(async () => contactButton("Push destination").click());
+  expect(planContact).toHaveBeenLastCalledWith("scope", "status", "origin", "push", "sshAgent");
+  expect(host.querySelector(".kdg-contact-form")?.textContent).toContain("ssh://example.test/normalized");
+  expect(host.querySelector('[aria-label="HTTPS access"]')).toBeNull();
+  await act(async () => contactButton("Fetch destination").click());
+  expect(contactButton("Anonymous").getAttribute("aria-checked")).toBe("true");
+  expect(inspectContact).not.toHaveBeenCalled();
+  inspectContact.mockResolvedValueOnce({ ok: true, value: { scope: "scope", version: "status", branches: 0, tags: 0 } });
+  const button = contactButton("Check remote");
+  expect(confirm()).toBe(button);
+  expect(button.dataset.gitPlan).toBe("check-4");
+  await act(async () => { button.click(); button.click(); });
+  expect(inspectContact).toHaveBeenCalledOnce();
+  expect(inspectContact).toHaveBeenCalledWith("scope", "check-4", expect.any(MouseEvent));
+  expect(host.querySelector(".kdg-contact-form [role=status]")?.textContent).toMatch(/Branches 0.*Tags 0.*Write access was not checked/);
+  expect(startPlan).not.toHaveBeenCalled();
+  expect(confirm()).toBeNull();
+});
+
+it("requires a fresh plan and another click after an error and rejects a mismatched reply", async () => {
+  const { inspectContact, confirm } = await connection();
+  inspectContact.mockResolvedValueOnce({ ok: false, error: "remoteTimeout" })
+    .mockResolvedValueOnce({ ok: true, value: { scope: "other", version: "status", branches: 85, tags: 0 } });
+  await act(async () => contactButton("Check remote").click());
+  expect(host.querySelector(".kdg-contact-form [role=alert]")?.textContent).toMatch(/in time/);
+  expect(confirm()).toBeNull();
+  await act(async () => contactButton("Review again").click());
+  expect(confirm()?.dataset.gitPlan).toBe("check-2");
+  expect(inspectContact).toHaveBeenCalledOnce();
+  await act(async () => contactButton("Check remote").click());
+  expect(host.querySelector(".kdg-contact-form [role=alert]")?.textContent).toContain("out of date");
+  expect(host.textContent).not.toContain("Branches 85");
+});
+
+it("discards a late credential plan when the user chooses the SSH destination", async () => {
+  const { planContact, confirm, cancelContact } = await connection();
+  let resolve!: (value: GitResult<GitContact>) => void;
+  planContact.mockReturnValueOnce(new Promise(done => { resolve = done; }));
+  await act(async () => contactButton("System credentials").click());
+  expect(confirm()).toBeNull();
+  await act(async () => contactButton("Push destination").click());
+  await act(async () => resolve({ ok: true, value: {
+    scope: "scope", version: "status", name: "origin", direction: "fetch", access: "systemCredentials",
+    token: "obsolete", address: "https://example.test/obsolete",
+  } }));
+  expect(confirm()?.dataset.gitPlan).toBe("check-2");
+  expect(cancelContact).toHaveBeenCalledWith("scope", "check-1");
+  expect(cancelContact).toHaveBeenCalledWith("scope", "obsolete");
+  expect(host.textContent).not.toContain("obsolete");
+});
+
+it.each(["Cancel", "hidden", "version", "scope"] as const)("cancels the pending check on %s and ignores a late success", async reason => {
+  const { inspectContact, cancelContact, view, panel, git, discover } = await connection();
+  let resolve!: (value: GitResult<GitAdvertisement>) => void;
+  inspectContact.mockReturnValueOnce(new Promise(done => { resolve = done; }));
+  await act(async () => contactButton("Check remote").click());
+  expect(contactButton("Push destination").disabled).toBe(true);
+  await act(async () => {
+    if (reason === "Cancel") contactButton("Cancel").click();
+    if (reason === "hidden") view.update({ place: "hidden" });
+    if (reason === "version") {
+      vi.mocked(git.snapshot).mockResolvedValueOnce({ ok: true, value: { ...snapshot([]), version: "next" } });
+      window.dispatchEvent(new Event("focus"));
+    }
+    if (reason === "scope") {
+      const next = { ...snapshot([]), scope: "elsewhere" };
+      discover.mockResolvedValueOnce({ ok: true, value: { scope: next.scope, head: next.head, linked: false, extent: "checkout" } });
+      vi.mocked(git.snapshot).mockResolvedValueOnce({ ok: true, value: next });
+      view.update({ ...panel, workspace: { ...workspace, instance: "new", cwd: "/next" } });
+    }
+  });
+  expect(cancelContact).toHaveBeenCalledOnce();
+  expect(cancelContact).toHaveBeenCalledWith("scope", "check-1");
+  if (reason === "hidden") await act(async () => view.update(panel));
+  await act(async () => resolve({ ok: true, value: { scope: "scope", version: "status", branches: 37, tags: 2 } }));
+  expect(host.querySelector(".kdg-contact-form")).toBeNull();
+  expect(host.textContent).not.toContain("Branches 37");
+});
+
 function remoteField(label: string, value: string) {
   const field = present([...host.querySelectorAll(".kdg-remote-form label")]
     .find(el => el.textContent?.startsWith(label))?.querySelector("input"), label);
