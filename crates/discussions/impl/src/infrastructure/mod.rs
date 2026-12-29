@@ -8,6 +8,7 @@ use uuid::Uuid;
 
 mod notices;
 mod rows;
+mod storage;
 
 pub struct Store<A> {
     db: Connection,
@@ -53,7 +54,7 @@ impl<A: Authority> Store<A> {
                 tx.execute("INSERT INTO profile VALUES (1, ?1)", [uuid()])
                     .map_err(unavailable)?;
             }
-            1..=4 => {}
+            1..=5 => {}
             _ => return Err(Failure::Unavailable),
         }
         if version < 2 {
@@ -68,6 +69,7 @@ impl<A: Authority> Store<A> {
             tx.execute_batch(include_str!("notices.sql"))
                 .map_err(unavailable)?;
         }
+        storage::install(&tx, version < 5).map_err(unavailable)?;
         let profile: String = tx
             .query_row("SELECT uuid FROM profile WHERE singleton = 1", [], |row| {
                 row.get(0)
@@ -134,10 +136,7 @@ impl<A: Authority> Store<A> {
                             reply
                         };
                         let (now, commit_guard) = lock()?;
-                        if !matches!(
-                            step(&mut state, Event::Commit(now), update).pop(),
-                            Some(Effect::Commit)
-                        ) {
+                        if now != subject {
                             return Err(Failure::Denied);
                         }
                         if publishing {
@@ -151,7 +150,13 @@ impl<A: Authority> Store<A> {
                                 },
                             )?;
                         }
-                        tx.commit().map_err(unavailable)?;
+                        let growth = storage::measure(&tx, operation).map_err(unavailable)?;
+                        match step(&mut state, Event::Commit(now, operation, growth), update).pop()
+                        {
+                            Some(Effect::Commit) => tx.commit().map_err(unavailable)?,
+                            Some(Effect::Answer(Err(error))) => return Err(error),
+                            _ => return Err(Failure::Denied),
+                        }
                         Ok(result)
                     });
                 if result == Err(Failure::Denied) {

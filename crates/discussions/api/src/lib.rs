@@ -200,7 +200,14 @@ pub enum Reply {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StorageLimits {
+    pub workspace_mib: u32,
+    pub profile_mib: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Failure {
+    QuotaExceeded,
     Denied,
     Invalid,
     Missing,

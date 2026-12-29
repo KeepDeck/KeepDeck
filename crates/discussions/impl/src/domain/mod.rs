@@ -1,5 +1,6 @@
 //! One synchronous transaction. Its subject is fixed at admission. A new
 //! grant, even one for that same subject, cannot substitute for the original.
+pub(crate) mod storage;
 use keepdeck_discussions_api::anchor::{Anchor, Comparison};
 use keepdeck_discussions_api::{
     Author, Delivery, DeliveryStatus, Draft, Failure, Message, Notice, Operation, Presentation,
@@ -80,7 +81,7 @@ pub(crate) enum Event<'a> {
     Begin(&'a Operation, Subject),
     Loaded(&'a Operation, Facts),
     Acknowledged(Box<Delivery>, Ack),
-    Commit(Subject),
+    Commit(Subject, &'a Operation, Option<storage::Growth>),
     Deliver(Subject),
 }
 
@@ -112,6 +113,7 @@ pub(crate) enum Facts {
         changed: bool,
         messages: Vec<PublishedMessage>,
     },
+    Oversize,
     AlreadyPublished,
     Cleanup,
 }
@@ -187,7 +189,10 @@ pub(crate) fn update(state: &State, event: Event<'_>) -> Next<State, Effect> {
             };
             to(State::Prepared(subject.clone())).run(Effect::Record(delivery))
         }
-        (State::Prepared(subject), Event::Commit(now)) if *subject == now => {
+        (State::Prepared(subject), Event::Commit(now, operation, growth)) if *subject == now => {
+            if growth.is_some_and(|g| !g.allowed(operation)) {
+                return stay().run(Effect::Answer(Err(Failure::QuotaExceeded)));
+            }
             to(State::Committed(now)).run(Effect::Commit)
         }
         (
@@ -288,15 +293,20 @@ fn valid(operation: &Operation) -> bool {
                     && *round > 0
                     && !key.is_empty()
                     && !selected.is_empty()
-                    && selected.iter().all(|v| {
+                    // Oversized legacy batches are compared to an existing
+                    // receipt only. Never allocate a second unbounded set.
+                    && (!storage::bounded(request) || selected.iter().all(|v| {
                         !v.message_id.is_empty() && v.version > 0 && ids.insert(&v.message_id)
-                    })
+                    }))
             }
         }
 }
 
 fn decide(request: &Request, facts: Facts) -> Effect {
     use Effect::Answer;
+    if !matches!(facts, Facts::Previous { .. } | Facts::Replay(_)) && !storage::bounded(request) {
+        return Answer(Err(Failure::Invalid));
+    }
     match (request, facts) {
         // Replays precede the optimistic version check. They return exactly
         // the original revision, even if a later edit has already landed.

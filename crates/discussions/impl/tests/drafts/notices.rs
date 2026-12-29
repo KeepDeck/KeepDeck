@@ -39,7 +39,7 @@ fn member(id: &str) -> Author {
     }
 }
 
-fn send(draft: &Draft, to: Vec<Author>) -> Request {
+pub(super) fn send(draft: &Draft, to: Vec<Author>) -> Request {
     Request::Publish {
         review_uid: draft.message.review_uid.clone(),
         round: draft.round,

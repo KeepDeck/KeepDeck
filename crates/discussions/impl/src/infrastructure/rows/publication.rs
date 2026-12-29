@@ -19,6 +19,7 @@ impl Scope<'_> {
         round: u32,
         selected: &[Revision],
         key: &str,
+        bounded: bool,
     ) -> Result<Facts> {
         let workspace = &self.target.resource.workspace;
         // A key is per publisher. Never return the receipt or selection
@@ -76,6 +77,9 @@ impl Scope<'_> {
             ))));
         }
 
+        if !bounded {
+            return Ok(Facts::Oversize);
+        }
         let sql = format!("{PRIVATE} AND {LATEST} AND review=?5 AND message=?6 AND round=?7");
         let mut query = tx.prepare(&sql)?;
         let mut found = Vec::new();

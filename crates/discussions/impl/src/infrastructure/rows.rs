@@ -1,5 +1,5 @@
 use super::{unavailable, uuid};
-use crate::domain::{valid_anchor, Effect, Facts, Write};
+use crate::domain::{storage, valid_anchor, Effect, Facts, Write};
 use keepdeck_discussions_api::anchor::{Anchor, Comparison};
 use keepdeck_discussions_api::{Draft, Failure, Message, Operation, Presentation, Reply, Request};
 use rusqlite::{params, OptionalExtension, Row, Transaction};
@@ -165,7 +165,14 @@ pub(super) fn inspect(
             presentation: &presentation,
             author,
         }
-        .selection(tx, review_uid, *round, selected, key)
+        .selection(
+            tx,
+            review_uid,
+            *round,
+            selected,
+            key,
+            storage::bounded(request),
+        )
         .map_err(unavailable),
         Request::Published { review_uid } => {
             publication::read(tx, target, &source, &presentation, review_uid, None)
@@ -196,6 +203,14 @@ pub(super) fn inspect(
             Ok(Facts::List(found))
         }
     }
+}
+
+fn serialized(value: serde_json::Result<String>) -> Result<String, Failure> {
+    let value = value.map_err(unavailable)?;
+    if value.len() > storage::MAX_SERIALIZED {
+        return Err(Failure::Invalid);
+    }
+    Ok(value)
 }
 
 pub(super) fn apply(
@@ -262,10 +277,8 @@ pub(super) fn apply(
                         existing
                     } else {
                         let uid = uuid();
-                        let source =
-                            serde_json::to_string(&target.resource.source).map_err(unavailable)?;
-                        let presentation =
-                            serde_json::to_string(&target.presentation).map_err(unavailable)?;
+                        let source = serialized(serde_json::to_string(&target.resource.source))?;
+                        let presentation = serialized(serde_json::to_string(&target.presentation))?;
                         tx.execute(
                             "INSERT INTO reviews (uid,workspace,source) VALUES (?1,?2,?3)",
                             params![uid, target.resource.workspace, source],
@@ -293,7 +306,7 @@ pub(super) fn apply(
                                 params![
                                     message.review_uid,
                                     round,
-                                    serde_json::to_string(&git.source).map_err(unavailable)?
+                                    serialized(serde_json::to_string(&git.source))?
                                 ],
                             )
                             .map_err(unavailable)?;
@@ -305,7 +318,7 @@ pub(super) fn apply(
                                 message.review_uid,
                                 thread_id,
                                 round,
-                                serde_json::to_string(selection).map_err(unavailable)?
+                                serialized(serde_json::to_string(selection))?
                             ],
                         )
                         .map_err(unavailable)?;
