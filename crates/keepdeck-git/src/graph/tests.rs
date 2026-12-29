@@ -2,6 +2,9 @@ use super::*;
 use std::process::Command;
 use std::time::Duration;
 
+#[path = "../../tests/support/mod.rs"]
+mod support;
+
 fn wait_for(cancel: &Cancel, ready: impl Fn(&State) -> bool) {
     let (state, _) = cancel
         .0
@@ -20,7 +23,7 @@ fn wait_for(cancel: &Cancel, ready: impl Fn(&State) -> bool) {
 fn shell(script: &str, input: Vec<u8>) -> Cursor {
     let mut command = Command::new("sh");
     command.args(["-c", script]);
-    stream::start(command, vec![], input, 40).unwrap()
+    stream::start(command, vec![], input, 40, None).unwrap()
 }
 
 #[test]
@@ -85,16 +88,222 @@ fn distinguish_incomplete_records_from_failed_commands() {
 #[test]
 fn no_implicit_head_or_revision_expressions() {
     let before = cmd::spawns();
-    let mut empty = Cursor::open(Path::new("."), []).unwrap();
+    let mut empty = Cursor::open(Path::new("."), [], None).unwrap();
     let page = empty.next_page(1).unwrap();
     assert!(page.rows.is_empty() && !page.has_more);
     for invalid in ["HEAD", "--all", &format!("{}\nmain", "a".repeat(40))] {
         assert!(matches!(
-            Cursor::open(Path::new("."), [invalid]),
+            Cursor::open(Path::new("."), [invalid], None),
             Err(Error::InvalidRecord)
         ));
     }
+    let start = "a".repeat(40);
+    for filter in [
+        Filter::Message(String::new()),
+        Filter::Message("one\ntwo".into()),
+        Filter::Author("a\0b".into()),
+        Filter::Author("x".repeat(4097)),
+        Filter::Sha("HEAD".into()),
+        Filter::Sha("0".repeat(41)),
+        Filter::Sha(String::new()),
+        Filter::Path(vec![]),
+        Filter::Path(b"/file".to_vec()),
+        Filter::Path(b"a//b".to_vec()),
+        Filter::Path(b"a/../b".to_vec()),
+        Filter::Path(b"./file".to_vec()),
+        Filter::Path(b"a\0b".to_vec()),
+        Filter::Path(vec![b'x'; 16 * 1024 + 1]),
+    ] {
+        assert!(
+            matches!(
+                Cursor::open(Path::new("."), [start.as_str()], Some(&filter)),
+                Err(Error::InvalidRecord | Error::Limit)
+            ),
+            "{filter:?}"
+        );
+    }
     assert_eq!(cmd::spawns(), before);
+}
+
+fn matches_at(repo: &Path, tip: &str, filter: Filter) -> Vec<Row> {
+    let before = cmd::spawns();
+    let mut walk = Cursor::open(repo, [tip], Some(&filter)).unwrap();
+    let mut rows = vec![];
+    loop {
+        let page = walk.next_page(1).unwrap();
+        rows.extend(page.rows);
+        if !page.has_more {
+            break;
+        }
+    }
+    assert_eq!(cmd::spawns() - before, 1);
+    rows
+}
+
+#[test]
+fn text_and_sha_search_the_fixed_walk_before_display_truncation() {
+    use support::git;
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    git(dir, &["init", "-q"], b"");
+    let tree = git(dir, &["mktree"], b"");
+    let root = git(dir, &["commit-tree", &tree], b"first\n\n[Match].*");
+    let other = git(dir, &["commit-tree", &tree, "-p", &root], b"Match only");
+    let message = "a".repeat(5000) + "[MATCH].*";
+    let tip = git(
+        dir,
+        &[
+            "-c",
+            "user.name=Test [dev]",
+            "commit-tree",
+            &tree,
+            "-p",
+            &other,
+        ],
+        message.as_bytes(),
+    );
+    let outside = git(dir, &["commit-tree", &tree, "-p", &tip], b"[Match].*");
+    git(dir, &["update-ref", "HEAD", &outside], b"");
+    let search = |filter| matches_at(dir, &tip, filter);
+    let text = search(Filter::Message("[match].*".into()));
+    assert_eq!(text.len(), 2);
+    assert_eq!(text[0].commit.sha, tip);
+    assert!(text[0].subject_truncated);
+    assert_eq!(text[0].parents, [other.as_str()]);
+    assert_eq!(text[1].commit.sha, root);
+    assert_eq!(search(Filter::Author("[DEV]".into())), text[..1]);
+    let sha = search(Filter::Sha(other[..12].to_ascii_uppercase()));
+    assert_eq!(sha.len(), 1);
+    assert_eq!(sha[0].commit.sha, other);
+    assert!(search(Filter::Sha(outside)).is_empty());
+}
+
+#[test]
+fn literal_paths_keep_the_real_merge_parents_in_both_object_formats() {
+    use support::{git, tree};
+    for format in ["sha1", "sha256"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        git(
+            dir,
+            &["init", "-q", &format!("--object-format={format}")],
+            b"",
+        );
+        let blob = git(dir, &["hash-object", "-w", "--stdin"], b"data");
+        let initial = ("100644 blob", blob.as_str(), b"file2".as_slice());
+        let base = tree(dir, &[initial, ("100644 blob", &blob, b"bad\xfe")]);
+        let root = git(dir, &["commit-tree", &base], b"root");
+        let nested = tree(dir, &[("100644 blob", &blob, b"bad\xff\n")]);
+        let changed = tree(
+            dir,
+            &[
+                initial,
+                ("100644 blob", &blob, b"bad\xfe"),
+                ("100644 blob", &blob, b"file*"),
+                ("100644 blob", &blob, b":(glob)*"),
+                ("040000 tree", &nested, b"-n"),
+            ],
+        );
+        let left = git(dir, &["commit-tree", &changed, "-p", &root], b"left");
+        let right = git(dir, &["commit-tree", &base, "-p", &root], b"right");
+        let merge = git(
+            dir,
+            &["commit-tree", &changed, "-p", &right, "-p", &left],
+            b"merge",
+        );
+        for path in [b"file*".as_slice(), b":(glob)*", b"-n", b"-n/bad\xff\n"] {
+            let rows = matches_at(dir, &merge, Filter::Path(path.into()));
+            assert_eq!(rows.len(), 2, "{path:?}");
+            assert_eq!(rows[0].commit.sha, merge);
+            assert_eq!(rows[0].parents, [right.as_str(), left.as_str()]);
+            assert_eq!(rows[1].commit.sha, left);
+            assert_eq!(rows[1].parents, [root.as_str()]);
+        }
+        assert!(matches_at(dir, &merge, Filter::Path(b"-n/bad\xfe\n".to_vec())).is_empty());
+        let selected = dir.join("-n");
+        std::fs::create_dir(&selected).unwrap();
+        let relative = matches_at(&selected, &merge, Filter::Path(b"bad\xff\n".to_vec()));
+        assert_eq!(relative.len(), 2);
+        assert!(matches_at(&selected, &merge, Filter::Path(b"file*".to_vec())).is_empty());
+    }
+}
+
+#[test]
+fn missing_trees_cannot_trigger_fetch_or_look_like_empty_search_results() {
+    use support::{git, tree};
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    git(dir, &["init", "-q"], b"");
+    git(dir, &["config", "uploadpack.allowFilter", "true"], b"");
+    git(
+        dir,
+        &["config", "uploadpack.allowAnySHA1InWant", "true"],
+        b"",
+    );
+    let blob = git(dir, &["hash-object", "-w", "--stdin"], b"data");
+    let tree = tree(dir, &[("100644 blob", &blob, b"file")]);
+    let commit = git(dir, &["commit-tree", &tree], b"root");
+    git(dir, &["update-ref", "HEAD", &commit], b"");
+    git(
+        dir,
+        &[
+            "clone",
+            "-q",
+            "--no-local",
+            "--no-checkout",
+            "--filter=tree:0",
+            ".",
+            "partial",
+        ],
+        b"",
+    );
+    let repo = dir.join("partial");
+    let tree_missing = || {
+        git(
+            &repo,
+            &["rev-list", "--objects", "--missing=print", "HEAD"],
+            b"",
+        )
+        .lines()
+        .any(|line| line == format!("?{tree}"))
+    };
+    assert!(tree_missing());
+    let mut plain = Cursor::open(&repo, [commit.as_str()], None).unwrap();
+    assert_eq!(plain.next_page(1).unwrap().rows.len(), 1);
+    let mut missing = Cursor::open(&repo, [tree.as_str()], None).unwrap();
+    assert!(matches!(
+        missing.next_page(1),
+        Err(Error::Git(GitError::Command { .. }))
+    ));
+    assert!(tree_missing());
+    let filter = Filter::Path(b"file".to_vec());
+    let mut filtered = Cursor::open(&repo, [commit.as_str()], Some(&filter)).unwrap();
+    assert!(matches!(
+        filtered.next_page(1),
+        Err(Error::Git(GitError::Command { .. }))
+    ));
+    assert!(tree_missing());
+}
+
+#[test]
+fn cancel_stops_the_process_while_waiting_for_another_rare_sha_match() {
+    let mut command = Command::new("sh");
+    command.args([
+        "-c",
+        r#"
+        printf '%040d\0\0a\0001\0first\0' 1
+        while :; do printf '%040d\0\0a\0001\0other\0' 2 || exit; done
+    "#,
+    ]);
+    let mut cursor =
+        stream::start(command, vec![], vec![], 40, Some(format!("{:040}", 1))).unwrap();
+    let cancel = cursor.cancel_handle();
+    wait_for(&cancel, |s| !s.rows.is_empty());
+    let read = std::thread::spawn(move || cursor.next_page(1));
+    wait_for(&cancel, |s| s.rows.is_empty());
+    cancel.cancel();
+    assert!(matches!(read.join().unwrap(), Err(Error::Cancelled)));
+    wait_for(&cancel, |s| s.end.is_some());
 }
 
 #[test]
@@ -103,28 +312,7 @@ fn fixed_tips_walk_merge_and_nested_tag_once_in_both_object_formats() {
         let dir = tempfile::tempdir().unwrap();
         let repo = dir.path();
         let git = |args: &[&str]| {
-            let out = Command::new("git")
-                .current_dir(repo)
-                .env_clear()
-                .env("HOME", repo)
-                .env("PATH", keepdeck_env::augmented_path())
-                .env("GIT_CONFIG_NOSYSTEM", "1")
-                .env("GIT_TEMPLATE_DIR", "")
-                .args([
-                    "-c",
-                    "user.name=Ирина",
-                    "-c",
-                    "user.email=test@example.invalid",
-                ])
-                .args(args)
-                .output()
-                .unwrap();
-            assert!(
-                out.status.success(),
-                "{args:?}: {}",
-                String::from_utf8_lossy(&out.stderr)
-            );
-            String::from_utf8(out.stdout).unwrap().trim_end().to_owned()
+            support::git(repo, &[&["-c", "user.name=Ирина"][..], args].concat(), b"")
         };
         git(&[
             "init",
@@ -159,7 +347,7 @@ fn fixed_tips_walk_merge_and_nested_tag_once_in_both_object_formats() {
             &merge,
         ];
         let before = cmd::spawns();
-        let mut cursor = Cursor::open(repo, tips).unwrap();
+        let mut cursor = Cursor::open(repo, tips, None).unwrap();
         git(&["update-ref", "refs/heads/main", &root]);
         let mut rows = vec![];
         loop {
@@ -191,10 +379,10 @@ fn fixed_tips_walk_merge_and_nested_tag_once_in_both_object_formats() {
         assert!(rows
             .iter()
             .any(|r| r.commit.sha == root && r.parents.is_empty()));
-        let mut no_commits = Cursor::open(repo, [file.as_str(), &directory]).unwrap();
+        let mut no_commits = Cursor::open(repo, [file.as_str(), &directory], None).unwrap();
         let empty = no_commits.next_page(1).unwrap();
         assert!(empty.rows.is_empty() && !empty.has_more);
-        let mut missing = Cursor::open(repo, ["f".repeat(root.len()).as_str()]).unwrap();
+        let mut missing = Cursor::open(repo, ["f".repeat(root.len()).as_str()], None).unwrap();
         assert!(matches!(
             missing.next_page(1),
             Err(Error::Git(GitError::Command { .. }))
@@ -203,7 +391,7 @@ fn fixed_tips_walk_merge_and_nested_tag_once_in_both_object_formats() {
         // A display preference can recode both text and NUL separators.
         for encoding in ["UTF-16", "windows-1251"] {
             git(&["config", "--local", "i18n.logOutputEncoding", encoding]);
-            let mut cursor = Cursor::open(repo, [root.as_str()]).unwrap();
+            let mut cursor = Cursor::open(repo, [root.as_str()], None).unwrap();
             let page = cursor.next_page(1).unwrap();
             assert!(!page.has_more);
             assert_eq!(page.rows.len(), 1);

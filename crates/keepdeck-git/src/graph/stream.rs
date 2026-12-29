@@ -15,6 +15,7 @@ pub(super) fn start(
     args: Vec<String>,
     input: Vec<u8>,
     width: usize,
+    prefix: Option<String>,
 ) -> Result<Cursor, Error> {
     let (mut child, stderr) = cmd::spawn(command, Stdio::piped())?;
     let mut stdin = child.stdin.take().unwrap();
@@ -28,7 +29,7 @@ pub(super) fn start(
             let result = thread::scope(|scope| {
                 let writer = scope.spawn(move || stdin.write_all(&input));
                 scope.spawn(|| {
-                    let output = produce(&shared, stdout, width);
+                    let output = produce(&shared, stdout, width, prefix.as_deref());
                     shared.state.lock().unwrap().output = Some(output);
                     shared.changed.notify_all();
                 });
@@ -45,7 +46,12 @@ pub(super) fn start(
     Ok(cursor)
 }
 
-fn produce(shared: &Shared, stdout: impl Read, width: usize) -> Result<(), Error> {
+fn produce(
+    shared: &Shared,
+    stdout: impl Read,
+    width: usize,
+    prefix: Option<&str>,
+) -> Result<(), Error> {
     let mut input = BufReader::new(stdout);
     while let Some(row) = record::read(&mut input, width)? {
         let state = shared.state.lock().unwrap();
@@ -55,6 +61,9 @@ fn produce(shared: &Shared, stdout: impl Read, width: usize) -> Result<(), Error
             .unwrap();
         if state.cancelled {
             return Err(Error::Cancelled);
+        }
+        if prefix.is_some_and(|prefix| !row.commit.sha.starts_with(prefix)) {
+            continue;
         }
         state.rows.push_back(row);
         shared.changed.notify_all();

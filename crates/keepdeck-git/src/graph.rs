@@ -8,6 +8,7 @@ mod tests;
 
 use crate::{cmd, head::is_commit_sha, Commit, GitError};
 use std::collections::{HashSet, VecDeque};
+use std::ffi::OsString;
 use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Instant;
@@ -19,6 +20,7 @@ const QUEUE: usize = 8;
 const ARGS: &[&str] = &[
     "--no-optional-locks",
     "--no-replace-objects",
+    "--literal-pathspecs",
     "log",
     "--topo-order",
     "-z",
@@ -27,11 +29,96 @@ const ARGS: &[&str] = &[
     "--no-color",
     "--no-show-signature",
     "--no-patch",
+    "--no-ext-diff",
+    "--no-textconv",
     // i18n.logOutputEncoding can introduce NULs inside fields.
     "--encoding=UTF-8",
     "--format=%H%x00%P%x00%an%x00%at%x00%s",
-    "--stdin",
 ];
+
+/// Select rows without changing the walk's starting points or parent IDs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Filter {
+    /// Git's case-insensitive literal search over the full message.
+    Message(String),
+    /// The author header includes the email address.
+    Author(String),
+    /// A hexadecimal prefix, including a complete object ID.
+    Sha(String),
+    /// Literal file or directory relative to the selected directory.
+    Path(Vec<u8>),
+}
+
+// Keep revision input on stdin. Git searches the full text before any
+// display truncation; SHA prefixes only select rows of the fixed walk.
+fn arguments(
+    filter: Option<&Filter>,
+    width: usize,
+) -> Result<(Vec<OsString>, Option<String>), Error> {
+    let mut args: Vec<_> = ARGS.iter().map(OsString::from).collect();
+    let mut prefix = None;
+    match filter {
+        None => (),
+        Some(Filter::Message(text) | Filter::Author(text)) => {
+            if text.len() > 4096 {
+                return Err(Error::Limit);
+            }
+            if text.is_empty() || text.contains(['\0', '\n', '\r']) {
+                return Err(Error::InvalidRecord);
+            }
+            let flag = if matches!(filter, Some(Filter::Message(_))) {
+                "--grep"
+            } else {
+                "--author"
+            };
+            args.extend(["-F".into(), "-i".into(), format!("{flag}={text}").into()]);
+        }
+        Some(Filter::Sha(sha)) => {
+            if sha.is_empty() || sha.len() > width || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err(Error::InvalidRecord);
+            }
+            prefix = Some(sha.to_ascii_lowercase());
+        }
+        Some(Filter::Path(path)) => {
+            if path.len() > 16 * 1024 {
+                return Err(Error::Limit);
+            }
+            if path.contains(&0)
+                || path
+                    .split(|b| *b == b'/')
+                    .any(|p| matches!(p, b"" | b"." | b".."))
+            {
+                return Err(Error::InvalidRecord);
+            }
+            // --parents would rewrite %P to other matches. Keep the actual
+            // parents, including on merges that touch just one side.
+            args.extend(
+                [
+                    "--full-history",
+                    "--no-follow",
+                    "--no-renames",
+                    "--stdin",
+                    "--",
+                ]
+                .map(OsString::from),
+            );
+            #[cfg(unix)]
+            {
+                use std::os::unix::ffi::OsStrExt;
+                args.push(std::ffi::OsStr::from_bytes(path).into());
+            }
+            #[cfg(not(unix))]
+            args.push(
+                std::str::from_utf8(path)
+                    .map_err(|_| Error::InvalidRecord)?
+                    .into(),
+            );
+            return Ok((args, None));
+        }
+    }
+    args.push("--stdin".into());
+    Ok((args, prefix))
+}
 
 #[derive(Debug)]
 pub enum Error {
@@ -99,7 +186,11 @@ pub struct Cursor {
 impl Cursor {
     /// Supply full OIDs from the selected checkout's refs and HEAD.
     /// Empty input must bypass Git, as log would default to HEAD.
-    pub fn open<'a>(repo: &Path, starts: impl IntoIterator<Item = &'a str>) -> Result<Self, Error> {
+    pub fn open<'a>(
+        repo: &Path,
+        starts: impl IntoIterator<Item = &'a str>,
+        filter: Option<&Filter>,
+    ) -> Result<Self, Error> {
         let mut seen = HashSet::new();
         let mut input = Vec::new();
         let mut width = None;
@@ -115,13 +206,18 @@ impl Cursor {
                 input.push(b'\n');
             }
         }
+        let (args, prefix) = arguments(filter, width.unwrap_or(64))?;
         let Some(width) = width else {
             let shared = Arc::new(Shared::default());
             shared.state.lock().unwrap().end = Some(Ok(()));
             return Ok(Self { shared });
         };
-        let (command, args) = cmd::git_command(repo, ARGS);
-        stream::start(command, args, input, width)
+        let (mut command, args) = cmd::git_command(repo, args);
+        // Older Git versions require the transport restriction as well.
+        command
+            .env("GIT_NO_LAZY_FETCH", "1")
+            .env("GIT_ALLOW_PROTOCOL", "");
+        stream::start(command, args, input, width, prefix)
     }
 
     pub fn cancel_handle(&self) -> Cancel {
