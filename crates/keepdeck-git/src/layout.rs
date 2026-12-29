@@ -24,7 +24,7 @@ fn invalid() -> GitError {
     GitError::InvalidInput("invalid Git directory response".into())
 }
 
-fn directory(bytes: &[u8]) -> Result<PathBuf, GitError> {
+pub(crate) fn path_from_bytes(bytes: &[u8]) -> Result<&Path, GitError> {
     #[cfg(unix)]
     let path = {
         use std::os::unix::ffi::OsStrExt;
@@ -33,6 +33,11 @@ fn directory(bytes: &[u8]) -> Result<PathBuf, GitError> {
     #[cfg(not(unix))]
     let path = Path::new(std::str::from_utf8(bytes).map_err(|_| invalid())?);
 
+    Ok(path)
+}
+
+fn directory(bytes: &[u8]) -> Result<PathBuf, GitError> {
+    let path = path_from_bytes(bytes)?;
     if !path.is_absolute() {
         return Err(invalid());
     }

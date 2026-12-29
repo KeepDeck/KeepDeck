@@ -174,32 +174,32 @@ pub fn roots(common_dir: &Path) -> Result<Vec<PathBuf>, GitError> {
     if out.truncated {
         return Err(GitError::InvalidInput("the worktree listing is longer than any repo's".into()));
     }
-    Ok(parse_roots(&out.bytes))
+    parse_roots(&out.bytes)
 }
 
 /// The roots in a `worktree list --porcelain -z` answer: blocks of
 /// NUL-terminated attributes, an empty one between blocks.
-fn parse_roots(bytes: &[u8]) -> Vec<PathBuf> {
-    use std::os::unix::ffi::OsStrExt;
+fn parse_roots(bytes: &[u8]) -> Result<Vec<PathBuf>, GitError> {
     let mut roots = Vec::new();
     let mut block: Vec<&[u8]> = Vec::new();
-    let mut close = |block: &mut Vec<&[u8]>| {
+    let mut close = |block: &mut Vec<&[u8]>| -> Result<(), GitError> {
         let root = block.iter().find_map(|attr| attr.strip_prefix(b"worktree "));
         let gone = block.iter().any(|attr| *attr == b"bare" || attr.starts_with(b"prunable"));
         if let (Some(root), false) = (root, gone) {
-            roots.push(PathBuf::from(OsStr::from_bytes(root)));
+            roots.push(crate::layout::path_from_bytes(root)?.to_owned());
         }
         block.clear();
+        Ok(())
     };
     for attr in bytes.split(|b| *b == 0) {
         if attr.is_empty() {
-            close(&mut block);
+            close(&mut block)?;
         } else {
             block.push(attr);
         }
     }
-    close(&mut block);
-    roots
+    close(&mut block)?;
+    Ok(roots)
 }
 
 /// Is `path` one of `repo`'s registered worktrees?
@@ -304,7 +304,13 @@ mod tests {
 worktree /odd\nname\0HEAD 2222\0detached\0\0\
 worktree /gone\0HEAD 3333\0prunable gitdir file points to non-existent location\0\0\
 worktree /bare.git\0bare\0\0";
-        assert_eq!(parse_roots(listing), vec![PathBuf::from("/repo"), PathBuf::from("/odd\nname")]);
+        assert_eq!(parse_roots(listing).unwrap(), vec![PathBuf::from("/repo"), PathBuf::from("/odd\nname")]);
+    }
+
+    #[cfg(not(unix))]
+    #[test]
+    fn an_unrepresentable_root_invalidates_the_whole_listing() {
+        assert!(parse_roots(b"worktree C:/ok\0\0worktree C:/bad\xff\0\0").is_err());
     }
 
     #[test]

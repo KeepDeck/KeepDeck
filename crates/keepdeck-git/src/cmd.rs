@@ -789,15 +789,12 @@ mod tests {
         );
     }
 
-    #[cfg(any(unix, windows))]
+    #[cfg(unix)]
     #[test]
     fn blocking_drain_delivers_a_full_prefix_before_eof_and_keeps_reading() {
         use std::io::Write;
         let (reader, mut writer) = std::io::pipe().unwrap();
-        #[cfg(unix)]
         let pipe = std::os::fd::OwnedFd::from(reader);
-        #[cfg(windows)]
-        let pipe = std::os::windows::io::OwnedHandle::from(reader);
         let drain = StderrDrain::drain(ChildStderr::from(pipe), false);
         writer.write_all(&[b'x'; STDERR_MAX_BYTES + 1]).unwrap();
         let prefix = drain.prefix.recv_timeout(STDERR_GRACE).unwrap();
@@ -818,6 +815,51 @@ mod tests {
             drain.prefix.recv_timeout(STDERR_GRACE),
             Err(RecvTimeoutError::Disconnected)
         );
+    }
+
+    #[test]
+    fn inherited_stderr_delivers_the_full_prefix_before_eof() {
+        use std::io::Write;
+
+        const ROLE: &str = "KEEPDECK_TEST_STDERR_ROLE";
+        const TEST: &str = "cmd::tests::inherited_stderr_delivers_the_full_prefix_before_eof";
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command.args(["--exact", TEST, "--nocapture"]);
+        match std::env::var(ROLE).as_deref() {
+            Ok("writer") => {
+                let mut stderr = std::io::stderr().lock();
+                stderr.write_all(&[b'x'; STDERR_MAX_BYTES + 1]).unwrap();
+                // More than the pipe can hold, even after the prefix was sent.
+                for _ in 0..256 {
+                    stderr.write_all(&[b'y'; 8192]).unwrap();
+                }
+                drop(stderr);
+                assert!(command.env(ROLE, "holder").status().unwrap().success());
+                return;
+            }
+            Ok("holder") => {
+                // Inherit both pipes. The caller releases us only after finish.
+                fs::File::create_new("ready").unwrap();
+                std::io::stdin().read_exact(&mut [0]).unwrap();
+                return;
+            }
+            _ => {}
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        command.current_dir(dir.path()).env(ROLE, "writer");
+        let (mut child, drain) = spawn(command, Stdio::piped()).unwrap();
+        let deadline = Instant::now() + GIT_TIMEOUT;
+        let ready = dir.path().join("ready");
+        while !ready.exists() {
+            assert!(child.try_wait().unwrap().is_none());
+            assert!(Instant::now() < deadline, "stderr writer stalled");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let message = drain.finish();
+        child.stdin.take().unwrap().write_all(b"!").unwrap();
+        assert!(child.wait_until(deadline).unwrap().success());
+        assert_eq!(message, format!("{} …", "x".repeat(STDERR_MAX_BYTES)));
     }
 
     #[test]
