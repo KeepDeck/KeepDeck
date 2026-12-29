@@ -43,7 +43,7 @@ pub(crate) enum Answer {
     Open(Vec<Comment>),
 }
 
-pub(super) fn answer(reply: Reply) -> Result<Answer, ()> {
+pub(crate) fn answer(reply: Reply) -> Result<Answer, ()> {
     match reply {
         Reply::Deliveries(rows) => Ok(Answer::Inbox(
             rows.into_iter()

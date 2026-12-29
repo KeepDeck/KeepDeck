@@ -2,6 +2,62 @@ use super::*;
 use crate::infrastructure::tests::git;
 use std::{fs, path::Path};
 
+#[test]
+fn the_client_chooses_lines_but_cannot_supply_the_author_anchor_or_snapshot() {
+    use serde_json::{from_value, json, to_value};
+    let temp = repo();
+    let dir = temp.path();
+    let input = json!({"kind":"local","version":changes(Checkout::open(dir).unwrap()).unwrap().version,"index":0,"attempt":1,"view":{"kind":"working"}});
+    let file = read(dir, from_value(input).unwrap());
+    let draft =
+        json!({"kind":"create","side":"after","first":1,"end":2,"body":"note","key":"first"});
+    for field in ["author", "anchor", "snapshot", "threadId", "path"] {
+        let mut foreign = draft.clone();
+        foreign[field] = json!("spoof");
+        assert!(from_value::<Action>(foreign).is_err());
+    }
+    let action = || from_value::<Action>(draft.clone()).unwrap();
+    let list = file.request(None, Action::List).unwrap();
+    assert!(matches!(list, Request::List));
+    let initial = file.answer(Reply::Drafts(vec![])).unwrap();
+    for id in [None, Some("other")] {
+        assert_eq!(file.request(id, action()), Err(Failure::Conflict));
+    }
+    let Request::Create { anchor, body, .. } =
+        file.request(Some(&initial.snapshot), action()).unwrap()
+    else {
+        panic!()
+    };
+    let message = keepdeck_discussions_api::Draft {
+        message: keepdeck_discussions_api::Message {
+            review_uid: "r".into(),
+            message_id: "m".into(),
+        },
+        thread_id: "t".into(),
+        anchor,
+        body,
+        round: 1,
+        version: 1,
+    };
+    let reply = to_value(file.answer(Reply::Draft(message.clone())).unwrap()).unwrap();
+    assert_eq!(
+        reply["result"]["draft"]["anchor"],
+        json!({"path":"a","side":"after","lines":{"start":1,"end":2},"quote":"item\r\n","position":{"kind":"exact","lines":{"start":1,"end":2}}})
+    );
+    fs::write(dir.join("a"), "line\n").unwrap();
+    let next = local(dir, 0, GitLocalView::Working);
+    assert_eq!(
+        next.request(Some(&initial.snapshot), action()),
+        Err(Failure::Conflict)
+    );
+    let reply = to_value(next.answer(Reply::Draft(message)).unwrap()).unwrap();
+    assert_eq!(
+        reply["result"]["draft"]["anchor"]["position"]["kind"],
+        "missing"
+    );
+    assert_eq!(reply["result"]["draft"]["anchor"]["quote"], "item\r\n");
+}
+
 const BODY: &str = "🦀\r\nitem\r\nend";
 fn repo() -> tempfile::TempDir {
     let temp = tempfile::tempdir().unwrap();

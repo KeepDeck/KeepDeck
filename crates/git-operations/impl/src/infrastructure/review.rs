@@ -4,11 +4,14 @@
 mod tests;
 
 use super::{journal, revision, snapshot, Pin};
-pub use crate::domain::anchor::Position;
 use crate::domain::{anchor, wire::*, ChangeSource, Observed, Revision};
+pub use crate::domain::{
+    anchor::Position,
+    review::{Action, Answer, Pane},
+};
 use keepdeck_discussions_api::{
     anchor::{Anchor, Comparison, Side},
-    Presentation, Source,
+    Failure, Presentation, Reply, Request, Source,
 };
 use keepdeck_git::{blob::Body, checkout::Checkout};
 use sha2::{Digest, Sha256};
@@ -17,7 +20,8 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
-#[derive(Clone)]
+#[derive(Clone, serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Selection {
     Local(GitLocalRequest),
     Commit {
@@ -73,6 +77,25 @@ fn digest(text: &str) -> [u8; 32] {
     Sha256::digest(text).into()
 }
 
+fn pinned(checkout: Checkout) -> Result<(Pin, GitSnapshot), GitFailure> {
+    let pin = Pin::default();
+    pin.checkout.set(checkout).map_err(|_| GitFailure::Stale)?;
+    let state = snapshot::read(&pin, None, String::new(), true, None)?;
+    Ok((pin, state))
+}
+
+/// Resolve file indexes through the same status observation as the viewer.
+/// The owner filters the snapshot before projecting it to the caller.
+pub fn changes(checkout: Checkout) -> Result<GitSnapshot, GitFailure> {
+    let (pin, state) = pinned(checkout)?;
+    pin.checkout
+        .get()
+        .ok_or(GitFailure::Revoked)?
+        .verify()
+        .map_err(|_| GitFailure::Changed)?;
+    Ok(state)
+}
+
 impl ReviewFile {
     /// Resolve again at save time. Versions are process-local guards only.
     /// The stored comparison uses immutable object IDs and actual WIP bytes.
@@ -85,10 +108,8 @@ impl ReviewFile {
             return Err(GitFailure::Stale);
         }
         let source = identify(&checkout)?;
-        let pin = Pin::default();
-        pin.checkout.set(checkout).map_err(|_| GitFailure::Stale)?;
+        let (pin, state) = pinned(checkout)?;
         let checkout = pin.checkout.get().ok_or(GitFailure::Revoked)?;
-        let state = snapshot::read(&pin, None, String::new(), true, None)?;
         let file = match selection {
             Selection::Local(req) => Self::local(&pin, source, &state, req, cancel)?,
             Selection::Commit {
@@ -299,6 +320,19 @@ impl ReviewFile {
             snapshot: hex(self.snapshot),
         }
     }
+    pub fn request(&self, expected: Option<&str>, action: Action) -> Result<Request, Failure> {
+        action.resolve(expected, &hex(self.snapshot), |side, lines| {
+            self.capture(&self.presentation(), side, lines)
+                .map_err(|_| Failure::Invalid)
+        })
+    }
+
+    pub fn answer(&self, reply: Reply) -> Result<Answer, Failure> {
+        Answer::project(hex(self.snapshot), reply, |anchor, side| {
+            self.locate(self.source(), anchor, side)
+        })
+    }
+
     pub fn file(&self) -> &GitComparison {
         &self.pair
     }

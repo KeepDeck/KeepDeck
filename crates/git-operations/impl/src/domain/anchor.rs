@@ -146,7 +146,8 @@ pub(crate) fn capture(
     anchor.valid().then_some(anchor).ok_or(GitFailure::Stale)
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
+#[serde(tag = "kind", content = "lines", rename_all = "camelCase")]
 pub enum Position {
     Exact(Range<u32>),
     Moved(Range<u32>),

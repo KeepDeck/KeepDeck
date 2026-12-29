@@ -42,19 +42,27 @@ pub struct Target {
     pub presentation: Presentation,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Message {
     pub review_uid: String,
     pub message_id: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ReviewRound {
     pub review_uid: String,
     pub number: u32,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all_fields = "camelCase",
+    rename_all = "camelCase",
+    deny_unknown_fields
+)]
 pub enum ThreadAction {
     Ready,
     Accept,
@@ -62,7 +70,8 @@ pub enum ThreadAction {
     Reopen,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Decision {
     pub current: ReviewRound,
     pub thread_id: String,
@@ -71,7 +80,13 @@ pub struct Decision {
     pub action: ThreadAction,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all_fields = "camelCase",
+    rename_all = "camelCase",
+    deny_unknown_fields
+)]
 pub enum ReviewPage {
     Threads { after: i64 },
     Replies { thread_id: String, after: i64 },
@@ -79,7 +94,8 @@ pub enum ReviewPage {
     Rounds { after: u32 },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub enum ThreadStatus {
     Open,
     Ready,
@@ -198,13 +214,15 @@ pub enum Request {
     },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Revision {
     pub message_id: String,
     pub version: u32,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Publication {
     pub id: String,
     pub review_uid: String,
@@ -213,7 +231,13 @@ pub struct Publication {
     pub number: u32,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, serde::Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all_fields = "camelCase",
+    rename_all = "camelCase",
+    deny_unknown_fields
+)]
 pub enum Author {
     User,
     Agent { assignment_uuid: String },
@@ -236,7 +260,8 @@ pub struct Notice {
     pub round: u32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub enum DeliveryStatus {
     Pending,
     Stopped,
