@@ -50,6 +50,12 @@ export function Navigation({ workspace, teamId, referenceGroups, onTarget, onRef
     else onTarget(item.teamId);
   }
 
+  function select(button: HTMLButtonElement, row: Entry) {
+    // WebKit can leave the keyboard in the filter after a button click.
+    button.focus({ preventScroll: true });
+    setSelected(row.key);
+  }
+
   function move(row: NavigationRow) {
     if ("item" in row) setSelected(row.key);
     setFocus({ key: row.key, how: byKey });
@@ -142,12 +148,12 @@ export function Navigation({ workspace, teamId, referenceGroups, onTarget, onRef
             <button type="button" className="kdg-nav-item" title={row.title} aria-label={row.label}
               aria-pressed={selected === row.key} aria-current={row.current || undefined}
               tabIndex={row.key === top ? 0 : -1}
-              onClick={() => setSelected(row.key)} onDoubleClick={() => activate(row)}
+              onClick={event => select(event.currentTarget, row)} onDoubleClick={() => activate(row)}
               onKeyDown={event => keyDown(event, row, index)}
               onContextMenu={event => {
                 event.preventDefault();
                 event.stopPropagation();
-                setSelected(row.key);
+                select(event.currentTarget, row);
                 onMenu({ x: event.clientX, y: event.clientY }, row.item);
               }}>
               {row.current && <CheckIcon />}

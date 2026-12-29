@@ -81,6 +81,23 @@ it("allows switching only between assigned directories even without a repository
   expect(next.onTarget).toHaveBeenCalledWith(undefined);
 });
 
+it.each(["click", "contextmenu"])("moves Enter from the filter to the second result on %s", event => {
+  const second = ref("refs/heads/fix-two");
+  const { onReference, onMenu } = show(snapshot([ref("refs/heads/fix-one"), second]));
+  const input = filter("fix-");
+  const button = item("fix-two");
+  let menuTarget: Element | null = null;
+  onMenu.mockImplementation(() => { menuTarget = document.activeElement; });
+  act(() => {
+    input.focus();
+    button.dispatchEvent(new MouseEvent(event, { bubbles: true, cancelable: true }));
+  });
+  if (event === "contextmenu") expect(menuTarget).toBe(button);
+  expect(onReference).not.toHaveBeenCalled();
+  key(present(document.activeElement, "keyboard target"), "Enter");
+  expect(onReference).toHaveBeenCalledExactlyOnceWith(second);
+});
+
 it("indexes each raw name once for both the graph badges and the sidebar", () => {
   const names = ["refs/heads/topic", "refs/remotes/origin/topic", "refs/tags/release"];
   const read = vi.fn((name: string) => name);
