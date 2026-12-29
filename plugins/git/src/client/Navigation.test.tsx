@@ -1102,7 +1102,7 @@ it.each(["publishTag", "deleteTag"] as const)("reviews %s against the push URL a
   expect(startPlan).toHaveBeenCalledExactlyOnceWith("scope", "send", expect.any(MouseEvent));
 });
 
-it("reviews pruning before updating, refreshes the graph and keeps a separate result for a failed second remote", async () => {
+async function reviewAllRemotes() {
   const { git, planContact, inspectContact, startPlan } = await client([], [origin, { ...origin, name: "backup" }]);
   await act(async () => fetchButton("Fetch").click());
   const choose = present(host.querySelector<HTMLButtonElement>('[aria-label="Fetch remotes"] [aria-haspopup="listbox"]'), "remote");
@@ -1121,6 +1121,26 @@ it("reviews pruning before updating, refreshes the graph and keeps a separate re
   await act(async () => contactButton("Download for review").click());
   expect(host.querySelector(".kdg-contact-form")?.textContent).toContain("refs/remotes/origin/old");
   expect(startPlan).not.toHaveBeenCalled();
+  return { git, planContact, inspectContact, startPlan };
+}
+
+it.each(["cancel", "failed snapshot"])("keeps the first fetch name in Activity after %s", async mode => {
+  const { git, startPlan } = await reviewAllRemotes();
+  startPlan.mockResolvedValueOnce({ ok: true, value: "unknown" });
+  if (mode === "failed snapshot") {
+    vi.mocked(git.snapshot).mockResolvedValueOnce({ ok: false, error: "unavailable" });
+  }
+  await act(async () => contactButton("Apply and prune").click());
+  if (mode === "cancel") await act(async () => contactButton("Cancel").click());
+  const status = host.querySelector(".kdg-activity-bar [role=status]")?.textContent;
+  expect(status).toContain("Fetch · origin · Update not confirmed");
+  expect(status).not.toContain("backup");
+  expect(status).not.toContain(origin.url);
+  expect(startPlan).toHaveBeenCalledOnce();
+});
+
+it("reviews pruning before updating, refreshes the graph and keeps a separate result for a failed second remote", async () => {
+  const { git, planContact, inspectContact, startPlan } = await reviewAllRemotes();
   const next = snapshot([]);
   next.version = "new";
   if (next.repository) next.repository.graphVersion = "updated";

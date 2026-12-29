@@ -434,6 +434,7 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     activity.operation(target, operation, result.ok ? result.value : result.error, result.receiptId, {
       previousHead: "head" in action && action.kind !== "worktree" && operation !== "clearRewrite" ? action.head ?? undefined : undefined,
       stashOid: action.kind === "stash" ? action.oid : undefined,
+      fetchRemote: action.kind === "fetch" ? action.name : undefined,
       submodule: action.kind === "submodule" ? { path: action.path, oid: action.index } : undefined,
     });
     if (state.facts.place === "hidden" || targetOf(state.facts, state.teamId) !== target) return;

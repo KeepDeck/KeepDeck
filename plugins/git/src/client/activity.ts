@@ -134,6 +134,7 @@ interface OperationEntry {
   command: Operation;
   previousHead?: string;
   stashOid?: string;
+  fetchRemote?: string;
   submodule?: { path?: string; oid: string };
   observation?: Pick<Extract<GitIndexRecovery, { kind: "integration" }>, "observed" | "index">;
   outcome: GitConflictOutcome | GitFailure | "failed";
@@ -160,6 +161,10 @@ export function createActivity() {
   function record(target: string, entry: Entry) {
     const found = entry.receiptId && recent.find(item => item.target === target && item.entry.receiptId === entry.receiptId);
     if (found) {
+      // The durable fetch receipt has a digest only. Preserve the display
+      // name for this session regardless of which reply arrives first.
+      const fetchRemote = entry.action === "operation" && found.entry.action === "operation"
+        ? entry.fetchRemote ?? found.entry.fetchRemote : undefined;
       // A late reply and discovery can describe the same publication.
       // Keep a specific live error and never downgrade a known outcome.
       if (entry.recovered) {
@@ -172,6 +177,9 @@ export function createActivity() {
       if (entry.recovered ? found.entry.outcome === "unknown" : entry.outcome !== "unknown") {
         found.entry = { ...entry, id: found.entry.id };
       }
+      if (fetchRemote && found.entry.action === "operation" && found.entry.command === "fetch") {
+        found.entry = { ...found.entry, fetchRemote };
+      }
       return;
     }
     recent.unshift({ target, entry, bound: !!entry.recovered });
@@ -179,7 +187,7 @@ export function createActivity() {
   }
   return {
     operation(target: string, command: Operation, outcome: OperationEntry["outcome"], receiptId?: string,
-      details: Pick<OperationEntry, "previousHead" | "stashOid" | "submodule"> = {}) {
+      details: Pick<OperationEntry, "previousHead" | "stashOid" | "submodule" | "fetchRemote"> = {}) {
       record(target, { id: ++serial, at: Date.now(), action: "operation", command, outcome, receiptId, ...details });
     },
     commit(target: string, outcome: "applied" | "unknown" | GitFailure, oid?: string, receiptId?: string) {

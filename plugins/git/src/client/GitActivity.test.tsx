@@ -92,6 +92,21 @@ it("identifies each recovered submodule at the same commit and leaves legacy pat
   }
 });
 
+it.each([true, false])("merges the session fetch name with local evidence, discovery first %s", first => {
+  const activity = createActivity();
+  const receipt = { kind: "fetch", id: "request", status: "after", at: 1 } as const;
+  const observe = () => activity.restore("checkout", receipt);
+  if (first) observe();
+  activity.operation("checkout", "fetch", "unknown", receipt.id, { fetchRemote: "origin" });
+  if (!first) observe();
+  expect(activity.forTarget("checkout", receipt)).toMatchObject([
+    { command: "fetch", fetchRemote: "origin", recovered: "after" },
+  ]);
+  const reopened = createActivity();
+  reopened.restore("checkout", receipt);
+  expect(reopened.forTarget("checkout", receipt)[0]).not.toHaveProperty("fetchRemote");
+});
+
 it("keeps a recovered commit confirmation when a late reply has been lost", () => {
   const activity = createActivity();
   const receipt = { kind: "commit", id: "same", oid: "f".repeat(40), status: "applied", index: "unknown", at: 1 } as const;

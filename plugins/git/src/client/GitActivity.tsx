@@ -52,7 +52,8 @@ function describe(entry: Entry) {
       createTag: "Create tag", deleteTag: "Delete local tag",
       publishBranch: "Push branch", forceBranch: "Force push with lease", publishTag: "Publish tag", deleteRemoteTag: "Delete remote tag", deleteRemoteBranch: "Delete remote branch",
       clearRewrite: "Clear interrupted rebase",
-      fetch: "Fetch", merge: "Merge", rebase: "Rebase", cherryPick: "Cherry-pick", revert: "Revert" }[entry.command];
+      fetch: entry.fetchRemote ? "Fetch · " + gitName(entry.fetchRemote) : "Fetch",
+      merge: "Merge", rebase: "Rebase", cherryPick: "Cherry-pick", revert: "Revert" }[entry.command];
     if (entry.command === "clearRewrite" && entry.outcome === "completed") {
       return "Interruption cleared. The rebase outcome remains unknown.";
     }
@@ -88,10 +89,10 @@ function describe(entry: Entry) {
       return name + " · Update unconfirmed. Check the stash list, index and working tree before trying again.";
     }
     if (entry.command === "fetch" && entry.outcome === "unknown") {
-      if (entry.recovered === "before") return "Fetch · Tracking refs matched their previous values on open.";
-      if (entry.recovered === "after") return "Fetch · Tracking refs matched the approved changes on open.";
-      if (entry.recovered === "diverged") return "Fetch · Tracking refs changed again. Check the graph.";
-      return "Fetch · Update not confirmed. Check the tracking refs.";
+      if (entry.recovered === "before") return name + " · Tracking refs matched their previous values on open.";
+      if (entry.recovered === "after") return name + " · Tracking refs matched the approved changes on open.";
+      if (entry.recovered === "diverged") return name + " · Tracking refs changed again. Check the graph.";
+      return name + " · Update not confirmed. Check the tracking refs.";
     }
     if (entry.observation) {
       const head = {
