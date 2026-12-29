@@ -191,7 +191,6 @@ pub fn preview(c: &Checkout, version: &str, target: &str, mode: Mode) -> Result<
 }
 
 fn build(c: &Checkout, version: &str, target: &str, mode: Mode) -> Result<Job, Error> {
-    let snap = discard::snapshot(c, version)?;
     let base = Base::read(c)?;
     context(c, &base)?;
     let head = base.oid.as_deref().ok_or(Unsupported)?;
@@ -199,7 +198,10 @@ fn build(c: &Checkout, version: &str, target: &str, mode: Mode) -> Result<Job, E
     let mut inputs = Inputs::index_only(&base.layout)?;
     let digest = inputs.index_digest()?.ok_or(Unsupported)?;
     let mut edit = Edit::new(&base, &mut inputs, false)?;
+    // tree() rejects a split index in scratch space. A live status
+    // snapshot before that probe would freshen sharedindex.* on refusal.
     let tree = edit.tree()?;
+    let snap = discard::snapshot(c, version)?;
     let paths = paths(&edit, &snap, head, &tree, target)?;
     let index = inspect(&mut edit, &paths, &tree)?;
     let from = stages(&edit, &paths, head)?;

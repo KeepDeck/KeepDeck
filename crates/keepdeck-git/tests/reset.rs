@@ -72,6 +72,32 @@ fn preview_keeps_three_distinct_images_and_never_touches_the_checkout() {
 }
 
 #[test]
+fn reset_and_restore_refuse_split_index_without_freshening_its_shared_file() {
+    let home = tempfile::tempdir().unwrap();
+    let dir = home.path();
+    let storage = private();
+    let path = storage.path().join("point");
+    let (c, target) = setup(dir, "--object-format=sha1");
+    run(&c, &target, Mode::Soft, &path);
+    git(dir, &["update-index", "--split-index"], b"");
+    let shared = dir.join(git(dir, &["rev-parse", "--shared-index-path"], b""));
+    let v = version(&c);
+    // Ordinary status used to obtain the version may itself freshen this file.
+    let file = fs::File::open(shared).unwrap();
+    file.set_modified(std::time::SystemTime::UNIX_EPOCH).unwrap();
+    let before = file.metadata().unwrap().modified().unwrap();
+    assert!(matches!(
+        reset::preview(&c, &v, &target, Mode::Mixed),
+        Err(Error::Unsupported)
+    ));
+    assert!(matches!(
+        reset::preview_restore(&c, &v, &path),
+        Err(Error::Unsupported)
+    ));
+    assert_eq!(file.metadata().unwrap().modified().unwrap(), before);
+}
+
+#[test]
 fn refuse_hidden_index_state_and_untracked_replacements_before_confirmation() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();

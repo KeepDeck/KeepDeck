@@ -17,19 +17,20 @@ pub(super) struct Restore {
 }
 
 pub(super) fn prepare(c: &Checkout, version: &str, path: &Path) -> Result<Restore, Error> {
-    discard::snapshot(c, version)?;
     let base = Base::read(c)?;
     context(c, &base)?;
     let head = base.oid.as_deref().ok_or(Unsupported)?;
+    let mut inputs = Inputs::index_only(&base.layout)?;
+    let digest = inputs.index_digest()?.ok_or(Changed)?;
+    let mut edit = Edit::new(&base, &mut inputs, false)?;
+    // As in build(), reject a split index before status reads it.
+    let tree = edit.tree()?;
+    discard::snapshot(c, version)?;
     let saved = Saved::load(c, path)?;
     let point = &saved.point;
     if base.branch != point.branch || head != point.before && head != point.after {
         return Err(Changed);
     }
-    let mut inputs = Inputs::index_only(&base.layout)?;
-    let digest = inputs.index_digest()?.ok_or(Changed)?;
-    let mut edit = Edit::new(&base, &mut inputs, false)?;
-    let tree = edit.tree()?;
     if tree != saved.tree && tree != saved.next_tree {
         return Err(Changed);
     }
