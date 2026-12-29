@@ -1,0 +1,162 @@
+import { useMemo, useRef, useState, type KeyboardEvent } from "react";
+import type { GitReference, WorkspaceSnapshot } from "@keepdeck/plugin-api";
+import { CheckIcon, DisclosureChevron, GitBranchIcon, noAutoCorrect } from "@keepdeck/ui-kit";
+import { VirtualList } from "@keepdeck/ui-kit/VirtualList";
+import {
+  directories, navigationRows, type Entry, type Group, type NavigationItem, type NavigationRow, type ReferenceGroups,
+} from "./navigationModel";
+import "./navigation.css";
+
+interface Props {
+  workspace: WorkspaceSnapshot;
+  teamId?: string;
+  referenceGroups: ReferenceGroups;
+  onTarget(teamId?: string): void;
+  onReference(ref: GitReference): void;
+  onMenu(point: { x: number; y: number }, item: NavigationItem): void;
+}
+
+const height = 26;
+const keyOf = (row: NavigationRow) => row.key;
+const byKey = { focusVisible: true, preventScroll: true };
+
+export function Navigation({ workspace, teamId, referenceGroups, onTarget, onReference, onMenu }: Props) {
+  const input = useRef<HTMLInputElement>(null);
+  const [filter, setFilter] = useState("");
+  const [folded, setFolded] = useState(() => new Set<Group>());
+  const [top, setTop] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string>();
+  const [focus, setFocus] = useState<{ key: string; how: typeof byKey } | null>(null);
+  const rows = useMemo(() => navigationRows({
+    directories: directories(workspace, teamId), ...referenceGroups,
+  }, filter, folded), [workspace, teamId, referenceGroups, filter, folded]);
+
+  function search(text: string) {
+    setFilter(text);
+    setFolded(new Set());
+    setSelected(undefined);
+  }
+
+  function toggle(group: Group) {
+    const next = new Set(folded);
+    if (next.has(group)) next.delete(group);
+    else next.add(group);
+    setFolded(next);
+  }
+
+  function activate({ item, key }: Entry) {
+    setSelected(key);
+    if ("oid" in item) onReference(item);
+    else onTarget(item.teamId);
+  }
+
+  function move(row: NavigationRow) {
+    if ("item" in row) setSelected(row.key);
+    setFocus({ key: row.key, how: byKey });
+  }
+
+  function keyDown(event: KeyboardEvent<HTMLButtonElement>, row: NavigationRow, index: number) {
+    if (event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+      if (!("item" in row)) return;
+      const rect = event.currentTarget.getBoundingClientRect();
+      event.preventDefault();
+      event.stopPropagation();
+      setSelected(row.key);
+      onMenu({ x: rect.left + 12, y: rect.bottom }, row.item);
+      return;
+    }
+    if (event.shiftKey) return;
+    let next: number | undefined;
+    switch (event.key) {
+      case "Enter":
+        if (!event.repeat) {
+          if ("item" in row) activate(row);
+          else toggle(row.group);
+        }
+        break;
+      case "ArrowUp": next = index - 1; break;
+      case "ArrowDown": next = index + 1; break;
+      case "Home": next = 0; break;
+      case "End": next = rows.length - 1; break;
+      case "PageUp":
+      case "PageDown": {
+        const viewport = event.currentTarget.closest(".kdg-nav-list")?.clientHeight ?? height;
+        const step = Math.max(1, Math.floor(viewport / height));
+        next = index + (event.key === "PageUp" ? -step : step);
+        break;
+      }
+      case "ArrowLeft":
+        if ("item" in row) move(rows.find(candidate => candidate.key === row.group) ?? row);
+        else if (row.expanded) toggle(row.group);
+        break;
+      case "ArrowRight":
+        if ("expanded" in row) {
+          if (row.expanded) next = index + 1;
+          else toggle(row.group);
+        }
+        break;
+      default: return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    if (next !== undefined) move(rows[Math.max(0, Math.min(next, rows.length - 1))]);
+  }
+
+  return (
+    <nav className="kdg-navigation" aria-label="Git navigation" onKeyDown={event => {
+      if (event.key !== "Escape" || !filter || event.nativeEvent.isComposing) return;
+      event.stopPropagation();
+      event.preventDefault();
+      search("");
+      input.current?.focus();
+    }}>
+      <div className="kdg-nav-filter">
+        <input ref={input} {...noAutoCorrect} type="search" aria-label="Filter branches and directories"
+          placeholder="Filter branches and directories" value={filter}
+          onChange={event => search(event.currentTarget.value)}
+          onKeyDown={event => {
+            if (event.nativeEvent.isComposing || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
+            if (event.key !== "ArrowDown" && event.key !== "Enter") return;
+            const first = rows.find(row => "item" in row);
+            if (!first || !("item" in first)) return;
+            event.preventDefault();
+            event.stopPropagation();
+            if (event.key === "ArrowDown") move(first);
+            else if (!event.repeat) activate(first);
+          }} />
+      </div>
+      {rows.length ? (
+        <VirtualList key={filter} items={rows} itemKey={keyOf} estimate={height}
+          className="kdg-nav-list" ariaLabel="Directories and references"
+          spacer={{ as: "ul", className: "kdg-nav-rows" }} item={{ as: "li" }}
+          onPlace={({ key }) => setTop(key)} focusItem={focus} onItemFocused={() => setFocus(null)}
+          render={(row, index) => "expanded" in row ? (
+            <button type="button" className="kdg-nav-group" aria-expanded={row.expanded} tabIndex={row.key === top ? 0 : -1}
+              onClick={() => toggle(row.group)} onKeyDown={event => keyDown(event, row, index)}>
+              <DisclosureChevron open={row.expanded} />
+              <span>{row.label}</span>
+              <span className="kdg-nav-count">{row.count}</span>
+            </button>
+          ) : (
+            <button type="button" className="kdg-nav-item" title={row.title} aria-label={row.label}
+              aria-pressed={selected === row.key} aria-current={row.current || undefined}
+              tabIndex={row.key === top ? 0 : -1}
+              onClick={() => setSelected(row.key)} onDoubleClick={() => activate(row)}
+              onKeyDown={event => keyDown(event, row, index)}
+              onContextMenu={event => {
+                event.preventDefault();
+                event.stopPropagation();
+                setSelected(row.key);
+                onMenu({ x: event.clientX, y: event.clientY }, row.item);
+              }}>
+              {row.current && <CheckIcon />}
+              {row.group === "branches" && !row.current && <GitBranchIcon />}
+              <span className="kdg-nav-label">{row.label}</span>
+              {row.detail && <span className="kdg-nav-detail">{row.detail}</span>}
+            </button>
+          )} />
+      ) : <p className="kdg-nav-empty" role="status">No matches</p>}
+    </nav>
+  );
+}

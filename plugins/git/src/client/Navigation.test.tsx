@@ -1,0 +1,141 @@
+// @vitest-environment happy-dom
+import type { GitReference, GitSnapshot, WorkspaceSnapshot } from "@keepdeck/plugin-api";
+import { present } from "@keepdeck/plugin-api/testing";
+import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtualGeometry.test-support";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { Navigation } from "./Navigation";
+import { referenceIndex } from "./navigationModel";
+
+const workspace: WorkspaceSnapshot = {
+  id: "ws", instance: "one", name: "Project", cwd: "/root",
+  teams: [{ id: "one", name: "First", cwd: "/team", branch: "topic" }, { id: "two", name: "Pending" }],
+  panes: [{ id: "other", name: "Other", agentType: "test", cwd: "/unassigned" }],
+};
+const ref = (name: GitReference["name"]): GitReference => ({
+  name, oid: "c".repeat(40), symbolic: null, upstream: null,
+});
+const snapshot = (refs: GitReference[]): GitSnapshot => ({
+  scope: "scope", version: "status", changes: [], head: { kind: "branch", branch: "topic", oid: "c".repeat(40) },
+  repository: { graphVersion: "v", refs, operation: { kind: "none" }, upstream: null, ahead: null, behind: null },
+});
+
+let host: HTMLDivElement;
+let root: Root;
+let restore: () => void;
+
+beforeEach(() => {
+  installResizeObserver();
+  restore = pinListViewport("kdg-nav-list", 312, 240, 26);
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+  restore();
+});
+
+function show(state?: GitSnapshot, teamId?: string) {
+  const handlers = { onTarget: vi.fn(), onReference: vi.fn(), onMenu: vi.fn() };
+  const { groups } = referenceIndex(state);
+  act(() => root.render(<Navigation {...handlers} workspace={workspace} teamId={teamId} referenceGroups={groups} />));
+  return handlers;
+}
+
+function item(name: string) {
+  return present([...host.querySelectorAll<HTMLButtonElement>(".kdg-nav-item")]
+    .find(button => button.getAttribute("aria-label") === name), name);
+}
+
+function key(target: Element, value: string, shiftKey = false) {
+  act(() => { target.dispatchEvent(new KeyboardEvent("keydown", { key: value, shiftKey, bubbles: true, cancelable: true })); });
+}
+
+function filter(text: string) {
+  const input = present(host.querySelector("input"), "navigation filter");
+  const set = present(Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set, "input setter");
+  act(() => {
+    set.call(input, text);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  return input;
+}
+
+it("allows switching only between assigned directories even without a repository snapshot", () => {
+  const { onTarget, onMenu } = show();
+  expect([...host.querySelectorAll(".kdg-nav-item")].map(el => el.getAttribute("aria-label"))).toEqual(["Project", "First"]);
+  act(() => item("First").click());
+  expect(item("First").getAttribute("aria-pressed")).toBe("true");
+  expect(item("Project").getAttribute("aria-current")).toBe("true");
+  expect(onTarget).not.toHaveBeenCalled();
+  key(item("First"), "F10", true);
+  expect(onMenu).toHaveBeenCalledWith({ x: 12, y: 312 }, { teamId: "one" });
+  key(item("First"), "Enter");
+  expect(onTarget).toHaveBeenCalledWith("one");
+  const next = show(undefined, "one");
+  act(() => { item("Project").dispatchEvent(new MouseEvent("dblclick", { bubbles: true })); });
+  expect(next.onTarget).toHaveBeenCalledWith(undefined);
+});
+
+it("indexes each raw name once for both the graph badges and the sidebar", () => {
+  const names = ["refs/heads/topic", "refs/remotes/origin/topic", "refs/tags/release"];
+  const read = vi.fn((name: string) => name);
+  const state = snapshot(names.map(name => ({ ...ref(name), get name() { return read(name); } })));
+  present(state.repository, "repository").upstream = "origin/topic";
+  const { labels, groups } = referenceIndex(state);
+  expect(labels.get("c".repeat(40))).toEqual(["HEAD", "topic", "↑ origin/topic", "tag release"]);
+  expect(groups.branches[0].current).toBe(true);
+  expect(read).toHaveBeenCalledTimes(names.length);
+});
+
+it("uses the original raw Git reference for selection, menus and activation across groups", () => {
+  const raw = ref({ bytes: [...new TextEncoder().encode("refs/heads/topic-"), 255] });
+  const remote = ref("refs/remotes/origin/topic");
+  const tag = ref("refs/tags/release");
+  const { onReference, onMenu } = show(snapshot([raw, ref("refs/heads/topic"), remote, tag, ref("refs/stash")]));
+  expect(host.textContent).not.toContain("stash");
+  expect(item("topic").getAttribute("aria-current")).toBe("true");
+  const button = item("topic-\\xff");
+  act(() => button.click());
+  expect(onReference).not.toHaveBeenCalled();
+  const event = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 45, clientY: 72 });
+  act(() => { button.dispatchEvent(event); });
+  expect(event.defaultPrevented).toBe(true);
+  expect(onMenu).toHaveBeenCalledWith({ x: 45, y: 72 }, raw);
+  key(button, "Enter");
+  expect(onReference.mock.calls[0][0]).toBe(raw);
+  key(item("origin/topic"), "Enter");
+  expect(onReference.mock.calls[1][0]).toBe(remote);
+  act(() => { item("release").dispatchEvent(new MouseEvent("dblclick", { bubbles: true })); });
+  expect(onReference.mock.calls[2][0]).toBe(tag);
+});
+
+it("moves focus beyond the rendered window and finds refs inside a folded group", () => {
+  const refs = Array.from({ length: 2000 }, (_, i) => ref("refs/heads/feature-" + i));
+  const { onReference } = show(snapshot(refs));
+  // happy-dom does not dispatch scroll after the list moves scrollTop.
+  const list = present(host.querySelector(".kdg-nav-list"), "navigation list");
+  expect(host.querySelectorAll(".kdg-nav-item").length).toBeLessThan(100);
+  key(item("Project"), "End");
+  act(() => { list.dispatchEvent(new Event("scroll")); });
+  expect(document.activeElement).toBe(item("feature-1999"));
+  key(item("feature-1999"), "Enter");
+  expect(onReference).toHaveBeenCalledWith(refs[1999]);
+  key(item("feature-1999"), "ArrowLeft");
+  act(() => { list.dispatchEvent(new Event("scroll")); });
+  const group = present(document.activeElement, "branch group");
+  key(group, "ArrowLeft");
+  expect(group.getAttribute("aria-expanded")).toBe("false");
+  const input = filter("FEATURE-1976");
+  key(input, "ArrowDown");
+  expect(document.activeElement).toBe(item("feature-1976"));
+  key(item("feature-1976"), "Enter");
+  expect(onReference).toHaveBeenLastCalledWith(refs[1976]);
+  key(item("feature-1976"), "Escape");
+  expect(input.value).toBe("");
+  expect(document.activeElement).toBe(input);
+});
