@@ -469,7 +469,7 @@ describe("PluginHost", () => {
       conflict: vi.fn(), applyConflict: vi.fn(), planIntegration: vi.fn(), planBranch: vi.fn(), worktrees: vi.fn().mockResolvedValue([]), planWorktree: vi.fn(), remotes: vi.fn(), planRemote: vi.fn(), tag: vi.fn(), planTag: vi.fn(), submodules: vi.fn(), planSubmodule: vi.fn(), stashes: vi.fn(), planStash: vi.fn(), reflog: vi.fn(), planContact: vi.fn(), inspectContact: vi.fn(), acknowledgePush: vi.fn(), cancelContact: vi.fn(),
       planCommit: vi.fn(), publishCommit: vi.fn(), cancelCommit: vi.fn(),
       startPlan: vi.fn(), saveResolution: vi.fn(), commit: vi.fn(), commitRequirements: vi.fn(), prepareIndex: vi.fn(), decideIndex: vi.fn(),
-      compareLocal: vi.fn(),
+      review: vi.fn(), compareLocal: vi.fn(),
       wait: vi.fn(),
     };
     deps.gitOperations = createGitOperations(() => roots, ipc);

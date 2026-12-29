@@ -1,3 +1,4 @@
+import type { GitReviewAction, GitReviewAnswer } from "./gitReview.ts";
 import type { WorkspaceRef } from "./snapshots.ts";
 
 /** Never use a decoded display label as the identity of a raw Git name. */
@@ -673,6 +674,8 @@ export interface GitSetupAccess {
  * supersedes the last selection, including when discovery fails. Omit the
  * team for the workspace folder. A missing team never selects its parent. */
 export interface GitOperations {
+  /** Use the exact comparison returned by this activation. Only list and reviews can start without a snapshot. */
+  review(file: GitComparison, snapshot: string | null, action: GitReviewAction): Promise<GitReviewAnswer>;
   /** Abort pending discovery to release its selection before a scope is
    * available. An already aborted signal leaves the current selection intact.
    * After success, release the scope with close(scope). */

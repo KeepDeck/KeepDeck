@@ -1,5 +1,5 @@
 import type {
-  GitTracePage, GitWorktreePlan, GitContact, GitCommitPlan, GitCommitResult,
+  GitLocalView, GitTracePage, GitWorktreePlan, GitContact, GitCommitPlan, GitCommitResult,
   GitIndexAction, GitCommitPage, GitComparison, GitFile, GitGraphPage, GitTreePage, GitNotice, GitOperations, GitSetupAccess, GitResult,
   GitSubmodulePlan, GitStashPlan, GitTagPlan, GitRemotePlan, GitBranchPlan, GitIntegrationPlan, GitConflictOutcome, GitConflictAction, GitConflictFile, GitScope, GitSnapshot, WorkspaceRef,
 } from "@keepdeck/plugin-api";
@@ -7,6 +7,7 @@ import type { GitFailure } from "../../ipc/generated/gitOperations/GitFailure";
 import type { GitIndexSelection as WireSelection } from "../../ipc/generated/gitOperations/GitIndexSelection";
 import type { GitGraphRequest } from "../../ipc/generated/gitOperations/GitGraphRequest";
 import type { GitTarget } from "../../ipc/generated/gitOperations/GitTarget";
+import type { ReviewSelection, ReviewSource } from "../../ipc/gitReview";
 import { gitOperations } from "../../ipc/gitOperations";
 import type { DeckStore } from "../deckStore";
 
@@ -22,15 +23,16 @@ type PageStream = "history" | "search" | "tree" | "changes";
 type Attempt = {
   attempt: number;
   next?: string;
-  rows?: { selection: string; count: number };
+  rows?: { selection: string; count: number; source: ReviewSource };
   planToken?: string;
   planKind?: "operation" | "commit" | "contact" | "diverged";
   inspecting?: string;
   resolution?: { index: number; token: string };
 };
 type Source =
-  | { stream: PageStream; next: string | undefined }
-  | { stream: "local" | "conflict"; index: number }
+  | { stream: PageStream; next: string | undefined; origin?: ReviewSource }
+  | { stream: "local"; index: number; view: GitLocalView }
+  | { stream: "conflict"; index: number }
   | { stream: "compareCommit"; selection: string; index: number }
   | { stream: "plan" | "file" };
 type Selection = {
@@ -230,6 +232,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
     let sequence = 0;
     // Do not retain file text after the plugin releases a comparison.
     const compared = new WeakMap<GitComparison, Attempt>();
+    const reviews = new WeakMap<GitComparison, { selection: ReviewSelection; valid(): boolean }>();
     const attempts = { history: 0, search: 0, tree: 0, changes: 0, file: 0, local: 0, conflict: 0, plan: 0 };
     let revoked = false;
 
@@ -390,7 +393,21 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
         const value = await execute(owner, pending.attempt);
         if (!current(selection)) return failure("revoked");
         if (!latest() || value.scope !== scope || value.version !== version) return failure("stale");
-        if (source.stream === "local" && "edits" in value) compared.set(value, pending);
+        if (source.stream === "local" && "edits" in value) {
+          compared.set(value, pending);
+          if (source.view.kind !== "conflict" && selection.graphVersion != null) {
+            reviews.set(value, {
+              selection: { kind: "local", version, attempt: pending.attempt, index: source.index, view: source.view },
+              valid: () => current(selection) && latest(),
+            });
+          }
+        }
+        if (source.stream === "compareCommit" && "edits" in value && list?.rows) {
+          reviews.set(value, {
+            selection: { ...list.rows.source, graph: version, index: source.index },
+            valid: () => current(selection) && latest(),
+          });
+        }
         if (source.stream === "conflict") {
           if (!("index" in value) || !("token" in value) || value.index !== source.index || !value.token) return failure("stale");
           pending.resolution = { index: value.index, token: value.token };
@@ -406,7 +423,9 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
         }
         if ("selection" in value) {
           if (pending.rows && pending.rows.selection !== value.selection) return failure("stale");
-          pending.rows = { selection: value.selection, count: (pending.rows?.count ?? 0) + value.changes.length };
+          const origin = pending.rows?.source ?? ("origin" in source ? source.origin : undefined);
+          if (!origin) return failure("stale");
+          pending.rows = { selection: value.selection, count: (pending.rows?.count ?? 0) + value.changes.length, source: origin };
         }
         if ("next" in value) pending.next = value.next ?? undefined;
         return { ok: true, value };
@@ -430,8 +449,9 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
       version: string,
       next: string | undefined,
       execute: (key: string, scope: string, request: GitGraphRequest) => Promise<T>,
+      origin?: ReviewSource,
     ) {
-      return versioned({ stream, next }, scope, version,
+      return versioned({ stream, next, origin }, scope, version,
         (key, attempt) => execute(key, scope, { attempt, version, next: next ?? null }));
     }
 
@@ -643,9 +663,9 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
       tree: (scope, version, directory, next) => page("tree", scope, version, next,
         (key, selectedScope, request) => ipc.tree(key, selectedScope, request, directory)),
       changes: (scope, version, range, next) => page("changes", scope, version, next,
-        (key, selectedScope, request) => ipc.changes(key, selectedScope, request, range)),
+        (key, selectedScope, request) => ipc.changes(key, selectedScope, request, range), { kind: "commit", range: { ...range } }),
       range: (scope, version, choice, next) => page("changes", scope, version, next,
-        (key, selectedScope, request) => ipc.range(key, selectedScope, request, choice)),
+        (key, selectedScope, request) => ipc.range(key, selectedScope, request, choice), { kind: "range", choice: { ...choice } }),
       async exportPatch(scope, version, patch, click) {
         const selection = selected;
         if (!owner || !selection || !current(selection) || selection.scope !== scope || !takeClick(click, { patch })) {
@@ -668,7 +688,13 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
         (key, attempt) => ipc.file(key, scope, { version, attempt, commit, path })),
       fileTrace: (scope, version, commit, path, mode, offset) => versioned({ stream: "file" }, scope, version,
         (key, attempt) => ipc.fileTrace(key, scope, { version, attempt, commit, path, mode, offset })),
-      compareLocal: (scope, version, index, view) => versioned({ stream: "local", index }, scope, version,
+      async review(file, snapshot, action) {
+        const bound = reviews.get(file);
+        if (!owner || !selected?.scope || !bound?.valid()) return { ok: false, error: "denied" };
+        const result = await ipc.review(owner, selected.scope, bound.selection, snapshot, action);
+        return bound.valid() ? result : { ok: false, error: "denied" };
+      },
+      compareLocal: (scope, version, index, view) => versioned({ stream: "local", index, view: { ...view } }, scope, version,
         (key, attempt) => ipc.compareLocal(key, scope, { version, index, view, attempt })),
       conflict: (scope, version, index) => versioned({ stream: "conflict", index }, scope, version,
         (key, attempt) => ipc.conflict(key, scope, { version, index, attempt })),

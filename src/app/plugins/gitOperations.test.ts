@@ -134,6 +134,7 @@ function fixture(doors?: Parameters<typeof createGitOperations>[3]) {
     commit: vi.fn<typeof gitOperations.commit>(),
     commitRequirements: vi.fn<typeof gitOperations.commitRequirements>(),
     prepareIndex: vi.fn(), decideIndex: vi.fn(),
+    review: vi.fn<typeof gitOperations.review>(),
     compareLocal: vi.fn<typeof gitOperations.compareLocal>(),
     conflict: vi.fn<typeof gitOperations.conflict>(),
     planIntegration: vi.fn<typeof gitOperations.planIntegration>(),
@@ -1037,6 +1038,44 @@ describe("Git commit changes and file versions", () => {
     expect((await changes()).ok).toBe(true);
     return { ipc, service, changes, compare, open };
   }
+
+  it("binds reviews to the exact comparison and drops replies when the change list is replaced", async () => {
+    const { ipc, service, compare, changes } = await selectedCommit();
+    ipc.compareCommit.mockResolvedValue(commitComparison("first"));
+    const pair = await compare(0);
+    if (!pair.ok) throw new Error("comparison");
+    const denied = { ok: false, error: "denied" };
+    expect(await service.review({ ...pair.value }, null, { kind: "list" })).toEqual(denied);
+    expect(ipc.review).not.toHaveBeenCalled();
+    const waiting = deferred<Awaited<ReturnType<typeof gitOperations.review>>>();
+    ipc.review.mockReturnValueOnce(waiting.promise);
+    const pending = service.review(pair.value, null, { kind: "list" });
+    expect(ipc.review).toHaveBeenCalledExactlyOnceWith("owner", "first",
+      { kind: "commit", range, index: 0, graph: "refs" }, null, { kind: "list" });
+    ipc.changes.mockResolvedValueOnce(changePage("first", "list", 0));
+    await changes();
+    waiting.resolve({ ok: true, snapshot: "s", result: { kind: "drafts", items: [] }, recipients: [] });
+    expect(await pending).toEqual(denied);
+    expect(await service.review(pair.value, null, { kind: "list" })).toEqual(denied);
+    expect(ipc.review).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the selected local side and expires it on a second comparison of the same file", async () => {
+    const { ipc, service } = await selectedCommit();
+    ipc.compareLocal.mockImplementation(async () => comparison("first"));
+    const side = { kind: "staged" as "working" | "staged" };
+    const pair = await service.compareLocal("first", "v", 1, side);
+    if (!pair.ok) throw new Error("comparison");
+    side.kind = "working";
+    ipc.review.mockResolvedValueOnce({ ok: false, error: "quotaExceeded" });
+    const create = { kind: "create", side: "after", first: 0, end: 1, key: "key", body: "comment" } as const;
+    expect(await service.review(pair.value, "s", create)).toEqual({ ok: false, error: "quotaExceeded" });
+    expect(ipc.review).toHaveBeenCalledExactlyOnceWith("owner", "first",
+      { kind: "local", view: { kind: "staged" }, attempt: 1, version: "v", index: 1 }, "s", create);
+    await service.compareLocal("first", "v", 1, side);
+    expect(await service.review(pair.value, "s", create)).toEqual({ ok: false, error: "denied" });
+    expect(ipc.review).toHaveBeenCalledTimes(1);
+  });
 
   it("discards a late blame after opening another revision and preserves byte paths", async () => {
     const { ipc, service, open } = await selectedCommit();
