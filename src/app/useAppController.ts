@@ -30,6 +30,7 @@ import { useBoardSeen } from "./tasks/useBoardSeen";
 import { useActivityNotifications } from "./useActivityNotifications";
 import { useUnconnectedLaunchNotifications } from "./useUnconnectedLaunchNotifications";
 import { usePaneActivities } from "./usePaneActivities";
+import { paneYoloReader } from "./usePaneRunsYolo";
 import { workspaceForNotification } from "./notificationNavigation";
 import { usePaneDrag } from "./usePaneDrag";
 import { usePersistence } from "./usePersistence";
@@ -159,13 +160,14 @@ export function useAppController(runtime: AppRuntime) {
     setAlerts((queue) => queue.slice(1));
     setAlertSeq((n) => n + 1);
   };
+  const runsYolo = useMemo(() => paneYoloReader(runtime.statusTracker, orchestrator), [runtime.statusTracker, orchestrator]);
   const agentFlow = useAgentDialog(deck, agents, {
     onResumeFailed: (message) =>
       pushAlert("Could not resume the session", message),
     onForkFailed: (message) => pushAlert("Could not fork the session", message),
     onCreateFailed: (message) => pushAlert("Could not add the agent", message),
     onTeamFailed: (message) => pushAlert("Could not start the team", message),
-  }, runView.blocked, runtime.agentDoors, runtime.sessionIndex.storeId);
+  }, runView.blocked, runtime.agentDoors, runtime.sessionIndex.storeId, runsYolo);
   const closeFlow = useAppCloseFlow(runtime, deck, runView.blocked, pushAlert);
   const archiveFlow = useArchiveFlow({
     workspaces: deck.workspaces,

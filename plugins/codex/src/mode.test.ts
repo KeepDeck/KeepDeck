@@ -22,6 +22,12 @@ describe("codexPermissionMode", () => {
     }
   });
 
+  it("reads a granular approval as asking, sandbox or none", () => {
+    const granular = { granular: { rules: true, sandbox_approval: false } };
+    expect(codexPermissionMode(granular, undefined, "disabled")).toBe("ask");
+    expect(codexPermissionMode(granular, "danger-full-access", undefined)).toBe("ask");
+  });
+
   it("reads never asking inside a sandbox as codex deciding on its own", () => {
     expect(codexPermissionMode("never", "workspace-write", undefined)).toBe("auto");
     expect(codexPermissionMode("never", "read-only", undefined)).toBe("auto");
@@ -37,6 +43,7 @@ describe("codexPermissionMode", () => {
   it("says nothing it cannot tell", () => {
     expect(codexPermissionMode("never", undefined, undefined)).toBeNull();
     expect(codexPermissionMode({ reject: {} }, "read-only", undefined)).toBeNull();
+    expect(codexPermissionMode({ granular: true }, undefined, "disabled")).toBeNull();
     expect(codexPermissionMode(undefined, "danger-full-access", undefined)).toBeNull();
   });
 });

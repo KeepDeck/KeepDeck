@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AgentDialog } from "./AgentDialog";
 import { ROLE_WORDS, roleChoiceView } from "../../presentation/roleChoiceView";
 import { forkPickLine } from "../../presentation/sessionResumeView";
+import type { SessionPreset } from "../../presentation/sessionPickView";
 import { shipped } from "../../ipc/generated/roles/catalogExamples";
 import type { OpenRole } from "../../ipc/generated/roles/OpenRole";
 
@@ -15,7 +16,7 @@ const LED: OpenRole[] = [
   { role: "tester", address: "tester-1" },
   { role: "analyst", address: "analyst-1" },
 ];
-import type { AgentDialogResult, AgentDialogTarget, PathProbe, SessionPreset } from "../../domain/agents";
+import type { AgentDialogResult, AgentDialogTarget, PathProbe } from "../../domain/agents";
 import { roleById } from "../../domain/mail";
 import { NO_AGENT_MESSAGE } from "../../domain/deck";
 import { present } from "@keepdeck/plugin-api/testing";
@@ -94,12 +95,14 @@ describe("AgentDialog targets", () => {
     repo: { cwd: string; branch: string | null } | null,
     open: readonly OpenRole[] = shipped.openToNew,
     preset?: SessionPreset,
+    role?: string,
   ) =>
     act(async () =>
       root.render(
         createElement(AgentDialog, {
           target,
           ...(preset && { preset }),
+          ...(role !== undefined && { role }),
           roles: roleChoiceView(open, shipped.roles),
           defaultAgentType,
           remoteEnabled: false,
@@ -269,12 +272,107 @@ describe("AgentDialog targets", () => {
 
   it("opens on a card's own session, picked to fork — and still asks for the role", async () => {
     const handle = { agent: "claude" as const, sessionId: "s-9", cwd: "/repo/wt", title: "auth bug" };
-    await mount(member(), null, LED, { mode: "fork", handle });
+    await mount(member(), null, LED, { mode: "fork", handle, ranYolo: false });
     expect(text()).toContain(forkPickLine(handle));
     expect(createBtn().disabled).toBe(true);
     pickRole(present(roleById("impl"), "roleById \"impl\"").label);
     submit();
     expect(confirmed[0]).toMatchObject({ role: "impl", session: { mode: "fork", handle } });
+  });
+
+  it("opens on a session and role picked in the empty team's list — an agent with no YOLO shows no toggle and sends it off, however the session ran", async () => {
+    const handle = { agent: "claude" as const, sessionId: "s-9", cwd: "/elsewhere", title: "auth bug" };
+    await mount(member(), null, shipped.openToNew, { mode: "fork", handle, ranYolo: true }, "peer");
+    expect(roleAddress()).toBe("peer-1");
+    expect(document.querySelector(".form__yolo")).toBeNull();
+    submit();
+    expect(confirmed).toMatchObject([{ role: "peer", yolo: false, session: { mode: "fork", handle } }]);
+  });
+
+  it("keeps a session's own agent, pick and role while its CLI is gone or cannot fork — it says so, starts nothing, and forks once it can", async () => {
+    const codex = { ...CLAUDE, id: "codex", label: "Codex" };
+    const handle = { agent: "codex" as const, sessionId: "s-9", cwd: "/elsewhere", title: "auth bug" };
+    const open = () => mount(member(), null, shipped.openToNew, { mode: "fork", handle, ranYolo: true }, "peer");
+    const agentField = () => present(document.querySelector(".form__agent-pick .dropdown__button"), "the Agent field").textContent;
+    defaultAgentType = "codex";
+    catalog.agents = [CLAUDE, codex];
+    await open();
+    expect(createBtn().disabled).toBe(false);
+
+    catalog.agents = [CLAUDE];
+    await open();
+    expect(agentField()).toContain("codex");
+    expect(document.querySelector(".form__error")?.textContent).toContain("“codex” is not available");
+    expect(createBtn().textContent).toBe("Fork session");
+    expect(createBtn().disabled).toBe(true);
+    submit();
+    expect(confirmed).toEqual([]);
+
+    // There, but its plugin no longer forks: no fresh start in its place.
+    catalog.agents = [CLAUDE, { ...codex, features: codex.features.filter(({ id }) => id !== "session.fork") }];
+    await open();
+    expect(document.querySelector(".form__error")?.textContent).toBe("Codex cannot fork a session");
+    expect(createBtn().textContent).toBe("Fork session");
+    submit();
+    expect(confirmed).toEqual([]);
+
+    catalog.agents = [CLAUDE, codex];
+    await open();
+    expect(document.querySelector(".form__error")).toBeNull();
+    submit();
+    expect(confirmed).toMatchObject([{ agentType: "codex", role: "peer", session: { mode: "fork", handle } }]);
+  });
+
+  it("forks a session of an agent that can only fork, beside one that starts fresh", async () => {
+    const forker = { ...CLAUDE, id: "forker", label: "Forker", features: [{ id: "session.fork", label: "Fork" }] };
+    const handle = { agent: "forker" as const, sessionId: "s-9", cwd: "/elsewhere", title: "auth bug" };
+    defaultAgentType = "forker";
+    catalog.agents = [CLAUDE, forker];
+    await mount(member(), null, shipped.openToNew, { mode: "fork", handle, ranYolo: undefined }, "peer");
+    submit();
+    expect(confirmed).toMatchObject([{ agentType: "forker", session: { mode: "fork", handle } }]);
+  });
+
+  describe("opened to resume a session that ran in YOLO", () => {
+    const handle = { agent: "claude" as const, sessionId: "s-9", cwd: "/repo/wt", title: "auth bug" };
+    // Nothing is listed: the pick is off the page.
+    const open = async () => {
+      catalog.agents = [{ ...CLAUDE, features: [...CLAUDE.features, { id: "execution.yolo", label: "YOLO" }] }, { ...CLAUDE, id: "codex", label: "Codex" }];
+      await mount(member(), null, shipped.openToNew, { mode: "resume", handle, ranYolo: true }, "lead");
+    };
+    const toggle = () => present(document.querySelector<HTMLInputElement>(".form__yolo input"), "the YOLO toggle");
+
+    it("shows the toggle on with session and role picked, and resumes as it stands or as the person flips it", async () => {
+      await open();
+      expect(toggle().checked).toBe(true);
+      expect(text()).toContain("Resumes in /repo/wt");
+      expect(createBtn().textContent).toBe("Resume session");
+      expect(confirmed).toEqual([]);
+      submit();
+      act(() => toggle().click());
+      submit();
+      expect(confirmed).toMatchObject([
+        { role: "lead", yolo: true, session: { mode: "resume", handle } },
+        { role: "lead", yolo: false, session: { mode: "resume", handle } },
+      ]);
+    });
+
+    it("holds back when its folder is gone, or its CLI is, and then claims no resume", async () => {
+      worktreeIpc.probeWorktree.mockResolvedValueOnce({ exists: false, isWorktree: false, branch: null });
+      await open();
+      expect(document.querySelector(".form__error")?.textContent).toContain("directory is gone");
+      submit();
+
+      act(() => root.unmount());
+      root = createRoot(present(document.getElementById("host"), "element \"host\""));
+      await open();
+      catalog.agents = catalog.agents.slice(1);
+      await mount(member(), null, shipped.openToNew, { mode: "resume", handle, ranYolo: true }, "lead");
+      expect(document.querySelector(".form__error")?.textContent).toContain("“claude” is not available");
+      expect(text()).not.toContain("Resumes in");
+      submit();
+      expect(confirmed).toEqual([]);
+    });
   });
 
   it("offers no continuation while the team's directory is still being created", async () => {

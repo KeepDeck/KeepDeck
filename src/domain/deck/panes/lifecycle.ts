@@ -226,6 +226,5 @@ export function paneSessionHandle(ws: Workspace, pane: Pane): SessionHandle | nu
     sessionId,
     cwd,
     ...(branch !== undefined && { branch }),
-    ...(pane.yolo && { yolo: true }),
   };
 }

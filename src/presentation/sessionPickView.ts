@@ -1,8 +1,85 @@
 import type { ResumeBlock, SessionPickRow } from "../domain/agents";
-import { baseName } from "../domain/deck";
+import { baseName, sessionClaimant, type Pane, type Workspace } from "../domain/deck";
+import type { JournalRecords, SessionHandle } from "../domain/journal";
 import { rowKeyOf } from "../domain/journal/sessionRow";
 import { formatAge } from "./format";
 import { resumeBlockReason } from "./sessionResumeView";
+
+/** How sessions ran, for the YOLO toggle to start from: a lookup over the
+ * journals of every workspace, built once for as many sessions as are asked.
+ *
+ * A session is one conversation in one store, whichever of the clients
+ * reading that store ran it (`storeId`). The `home` workspace's record
+ * answers first. Without one the others must agree: the toggle starts on
+ * only when every record of the session ran in YOLO, so no order of
+ * workspaces turns it on. Undefined when no journal has a record of it. On
+ * a record, an absent `yolo` means it ran without. */
+export function recordedYolo(
+  journal: JournalRecords,
+  home: string,
+  storeId: (agent: string) => string,
+): (session: Pick<SessionHandle, "agent" | "sessionId">) => boolean | undefined {
+  const keyOf = ({ agent, sessionId }: Pick<SessionHandle, "agent" | "sessionId">) =>
+    rowKeyOf({ agent: storeId(agent), sessionId });
+  const ran = new Map<string, boolean>();
+  for (const [wsId, records] of Object.entries(journal)) {
+    if (wsId === home) continue;
+    for (const record of records) {
+      const key = keyOf(record);
+      ran.set(key, record.yolo === true && ran.get(key) !== false);
+    }
+  }
+  for (const record of journal[home] ?? []) ran.set(keyOf(record), record.yolo === true);
+  return (session) => ran.get(keyOf(session));
+}
+
+/** How sessions run, for a fork's YOLO toggle to start from: one a pane holds
+ * as that pane runs (`runsYolo`, its badge's answer), since its agent may have
+ * changed mode after the launch the journal recorded; any other as the
+ * journals remember it ([`recordedYolo`]). */
+export function sessionYolo(
+  deck: { workspaces: readonly Workspace[]; journal: JournalRecords },
+  home: string,
+  storeId: (agent: string) => string,
+  runsYolo: (pane: Pane) => boolean,
+): (session: Pick<SessionHandle, "agent" | "sessionId">) => boolean | undefined {
+  const recorded = recordedYolo(deck.journal, home, storeId);
+  return (session) => {
+    // Held or not is all that is asked: whether the pane reads as stopped
+    // has no say, so no blocked folder is looked up.
+    const holder = sessionClaimant(deck.workspaces, session, () => false, storeId);
+    return holder ? runsYolo(holder.pane) : recorded(session);
+  };
+}
+
+/** Whether resuming `handle` as it stands would drop the YOLO its journal
+ * remembers. A row found by search carries no mode, so it would start with
+ * YOLO off and nobody would be told: such a resume is shown in the member
+ * dialog first. Anything not known to have run in YOLO resumes at once. */
+export function resumeDropsYolo(
+  handle: SessionHandle,
+  journal: JournalRecords,
+  home: string,
+  storeId: (agent: string) => string,
+): boolean {
+  return handle.yolo !== true && recordedYolo(journal, home, storeId)(handle) === true;
+}
+
+/** A session the member dialog opens with, already picked — a busy or
+ * stalled card's own to fork, or one from an empty team's sessions list. */
+export interface SessionPreset {
+  mode: "resume" | "fork";
+  handle: SessionHandle;
+  /** Whether it ran in YOLO, undefined when KeepDeck never ran it. Always
+   * stated: the handle's sparse `yolo` cannot tell "ran without" from
+   * "never heard of". */
+  ranYolo: boolean | undefined;
+}
+
+/** The pick a dialog opened with a preset starts on. */
+export function presetPick({ handle, ranYolo }: SessionPreset): SessionPickRow {
+  return { handle, mtime: 0, ranYolo };
+}
 
 /** One item of the "Start from" picker's list: a session, the loading tail
  * while the next page rides, or the line saying nothing matched. One list

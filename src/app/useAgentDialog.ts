@@ -2,14 +2,12 @@ import { useCallback, useRef, useState } from "react";
 import {
   agentSupportsYolo,
   dialogStartingYolo,
-  presetPick,
   type AgentDialogResult,
   type AgentDialogTarget,
   type AgentInfo,
   type AgentType,
   type DirectoryState,
   type SessionPickRow,
-  type SessionPreset,
 } from "../domain/agents";
 import { log } from "../ipc/log";
 import {
@@ -22,11 +20,13 @@ import {
   paneSessionHandle,
   sessionClaimant,
   type DirectoryHolder,
+  type Pane,
   type SessionClaimKey,
   type Workspace,
 } from "../domain/deck";
-import { handleFromHit, recordedYolo } from "../domain/journal";
+import { handleFromHit, type SessionHandle } from "../domain/journal";
 import { directoryStateOf } from "../presentation/agentLocationView";
+import { presetPick, resumeDropsYolo, sessionYolo, type SessionPreset } from "../presentation/sessionPickView";
 import { seatsOnTeam, type TeamSeat } from "../domain/mail";
 
 import { indexSearch } from "../ipc/history";
@@ -38,7 +38,6 @@ import { getSettings } from "./settingsManager";
 import { nextAgentType, nextYolo } from "./newAgentDefaults";
 import type {
   AgentDoors,
-  ContinueRequest,
   DoorName,
   DoorOutcome,
 } from "./agentDoors";
@@ -91,9 +90,9 @@ export type AgentDialogDeck = Pick<Deck, "workspaces"> & {
  * member of the team `teamId`. */
 export type AgentDialogOpening =
   | { kind: "new-team" }
-  /** `session`: a recorded session the dialog opens already picked — a
-   * busy or stalled card forking its own, the role still to choose. */
-  | { kind: "member"; teamId: string; session?: SessionPreset };
+  /** `session`: a recorded session the dialog opens already picked.
+   * `role`: a role picked before it opened, where one was. */
+  | { kind: "member"; teamId: string; session?: SessionPreset; role?: string };
 
 
 /** Everything the agent dialog ("+ Team" / "Add member") needs to render,
@@ -117,6 +116,8 @@ export interface AgentDialogSpec {
   defaultAgentType: AgentType | null;
   /** A session the dialog opens with, already picked. */
   preset?: SessionPreset;
+  /** The role the picker opens on — none unless the person picked it. */
+  role?: string;
   /** The global YOLO preference ([F6]): where the toggle starts for a fresh
    * session; a continued one starts as it ran ([`dialogStartingYolo`]). */
   defaultYolo: boolean;
@@ -163,7 +164,11 @@ export function useAgentDialog(
   blockedPanes: Record<string, string>,
   /** Where a confirmed dialog goes — the "+ Team" and "Add member" doors. */
   agentDoors: AgentDoors,
-  storeId: (agent: string) => string = (agent) => agent,
+  /** Which store an agent's sessions are in: two clients of one history
+   * name the same. */
+  storeId: (agent: string) => string,
+  /** Whether a pane's agent runs in YOLO now — its badge's answer. */
+  runsYolo: (pane: Pane) => boolean,
 ) {
   const [dialog, setDialog] = useState<AgentDialogSpec | null>(null);
   /** The open "create anyway?" question, if one is standing. */
@@ -175,6 +180,15 @@ export function useAgentDialog(
   askRef.current = sharedAsk;
   const deckRef = useRef(deck);
   deckRef.current = deck;
+
+  /** How sessions run, asked from the workspace `home`, as the deck stands. */
+  const ranYoloIn = (home: string) =>
+    sessionYolo(
+      { workspaces: deckRef.current.workspaces, journal: deckRef.current.journal.records },
+      home,
+      storeId,
+      runsYolo,
+    );
 
   const openFor = async (ws: Workspace, opening: AgentDialogOpening = { kind: "new-team" }) => {
     const workspace = { id: ws.id, instance: ws.instance };
@@ -198,6 +212,7 @@ export function useAgentDialog(
         // A preset session is one agent's: the dialog opens on that agent.
         defaultAgentType: opening.session?.handle.agent ?? defaultType,
         ...(opening.session && { preset: opening.session }),
+        ...(opening.role !== undefined && { role: opening.role }),
         defaultYolo: nextYolo(),
         remoteEnabled: getSettings()?.remoteAgents === true,
         repo: null,
@@ -373,9 +388,9 @@ export function useAgentDialog(
    * through the shared engine ([[usePagedSessionSearch]]); this maps one page
    * of hits into pick rows and forwards the full match count.
    *
-   * The index knows nothing of how a session ran; the journal does, for the
-   * sessions KeepDeck ran in any workspace, the dialog's own asked first.
-   * That is what a continuation's YOLO starts from.
+   * The index knows nothing of how a session ran; the pane holding it does,
+   * and the journal for the sessions KeepDeck ran in any workspace, the
+   * dialog's own asked first. That is what a continuation's YOLO starts from.
    */
   const searchSessions = async (
     agent: AgentType,
@@ -384,12 +399,12 @@ export function useAgentDialog(
     offset: number,
   ): Promise<Page<SessionPickRow>> => {
     const page = await indexSearch(query, limit, offset, storeId(agent));
-    const journal = deckRef.current.journal.records;
+    const ranYoloOf = dialog ? ranYoloIn(dialog.workspace.id) : null;
     return {
       rows: page.hits.map((hit) => {
         // The index key says where to search. The picker owns which CLI to launch.
         const handle = handleFromHit({ ...hit, agent });
-        const ranYolo = dialog ? recordedYolo(journal, handle, dialog.workspace.id) : undefined;
+        const ranYolo = ranYoloOf?.(handle);
         return { handle, mtime: hit.mtime, ...(ranYolo !== undefined && { ranYolo }) };
       }),
       total: page.total,
@@ -438,21 +453,37 @@ export function useAgentDialog(
     if (!ws || !pane) return;
     const handle = paneSessionHandle(ws, pane);
     if (!handle) return;
-    void openFor(ws, { kind: "member", teamId: pane.team.teamId, session: { mode: "fork", handle } });
+    void openFor(ws, { kind: "member", teamId: pane.team.teamId, session: { mode: "fork", handle, ranYolo: runsYolo(pane) } });
   };
 
   /** The empty team's sessions list: a recorded session continued onto the
-   * team under the role picked there — the member door without its dialog,
-   * its answer shown the same way. */
+   * team under the role picked there. A fork opens the member dialog on that
+   * session and role, so the YOLO it starts with is seen before it runs. A
+   * resume does so only to bring back a YOLO its row does not carry
+   * ([`resumeDropsYolo`]); any other goes straight to its door, its answer
+   * shown the same way. */
   const continueSession = (
     ws: Workspace,
     teamId: string,
-    session: ContinueRequest["session"],
+    mode: "resume" | "fork",
+    handle: SessionHandle,
     role: string,
   ) => {
+    if (mode === "fork") {
+      const ranYolo = ranYoloIn(ws.id)(handle);
+      void openFor(ws, { kind: "member", teamId, role, session: { mode, handle, ranYolo } });
+      return;
+    }
+    if (
+      agentSupportsYolo(agents, handle.agent) &&
+      resumeDropsYolo(handle, deckRef.current.journal.records, ws.id, storeId)
+    ) {
+      void openFor(ws, { kind: "member", teamId, role, session: { mode, handle, ranYolo: true } });
+      return;
+    }
     void agentDoors
-      .continueSession({ workspace: { id: ws.id, instance: ws.instance }, teamId, session, role })
-      .then(show, (error: unknown) => notice(session.mode, errorMessage(error)));
+      .resumeSession({ workspace: { id: ws.id, instance: ws.instance }, teamId, handle, role })
+      .then(show, (error: unknown) => notice("resume", errorMessage(error)));
   };
 
   return {

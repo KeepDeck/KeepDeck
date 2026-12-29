@@ -132,13 +132,20 @@ the 0.179.0 hook implementation.
 - **`-c disable_paste_burst=true`.** It stops Codex collapsing fast typed
   input, such as voice dictation, into a non-editable paste placeholder.
 - **`--dangerously-bypass-approvals-and-sandbox`** for permission-skipping
-  panes. The pane's YOLO badge then follows the mode each turn really runs
+  panes. The pane's YOLO badge then follows the mode Codex really runs
   in: the rollout's `turn_context` records the approval policy and the
   sandbox AFTER managed requirements had their say, so a policy that
   forbids the bypass shows as not YOLO from the first turn (`src/mode.ts`,
   plugin API 77, task-577). YOLO is both halves: never asking, and no
   sandbox. The hooks' `permission_mode` is not used — codex builds it from
   the approval alone.
+  A change made between turns, such as `/permissions`, is read from the
+  rollout's `thread_settings_applied`, written as the change is accepted. It
+  counts only when its `thread_id` is the pane's own conversation. It states
+  the settings of the turns to come, so a change made during a turn shows
+  before that turn ends. Read in the
+  [0.180.0 source](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/core/src/session/thread_settings.rs#L189-L199),
+  not verified live. Releases that do not write it still show each turn's mode.
 - **`--remote <endpoint>`** for panes targeting a native server.
 - **`--no-daemon`** on every local spawn, resume and fork when the binary
   reports 0.156 or later (`src/process.ts`). From 0.157 a plain `codex`
