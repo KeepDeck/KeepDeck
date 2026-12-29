@@ -13,6 +13,7 @@
 
 mod catalog;
 mod native;
+mod panel;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -362,7 +363,10 @@ pub(crate) fn webview_handler<R: Runtime>(app: AppHandle<R>) -> LineHandler {
             challenge: None,
         };
         let deadline = Instant::now() + REPLY_TIMEOUT;
-        if let Some(reply) = bridge.native_reply(&mut request, deadline, |r| {
+        if let Some(reply) = bridge.panel(&app, &request, peer, &sessions, deadline) {
+            return reply;
+        }
+        if let Some(reply) = bridge.native_reply(&mut request, deadline, Arc::default(), |r| {
             app.emit_to(crate::window_frame::MAIN, MCP_REQUEST_EVENT, r).is_ok()
         }) {
             return reply;

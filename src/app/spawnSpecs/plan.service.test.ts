@@ -116,6 +116,19 @@ describe("shared server launch", () => {
     for (const hook of [mcpAccess, paneBridgeDir, spawn]) expect(hook).toHaveBeenCalledOnce();
   });
 
+  it("identifies private terminal channels separately from managed adapters", async () => {
+    const { plugins, agent, facts, shared } = setup();
+    const service = { ...client.service, channelEnv: "CLI_CHANNEL" };
+    const build = async () => (await buildPlan(plugins, agent, facts, ctx)).plan.panel;
+    expect(await build()).toBeUndefined();
+    shared.mockResolvedValueOnce({ ...client, service });
+    expect(await build()).toBe("terminal");
+    shared.mockResolvedValueOnce({ ...client, service, clientBridgeEnv: "CLI_BRIDGE" });
+    expect(await build()).toBe("worker");
+    shared.mockResolvedValueOnce({ ...client, service: { ...service, clientConfig: "managed" } });
+    expect(await build()).toBeUndefined();
+  });
+
   it("can forward the bridge to a terminal worker that filters its environment", async () => {
     const { plugins, agent, facts, shared } = setup();
     shared.mockResolvedValue({ ...client, clientBridgeEnv: "CLI_BRIDGE" });

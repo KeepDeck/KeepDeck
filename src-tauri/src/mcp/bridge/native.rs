@@ -13,7 +13,7 @@ struct Decision {
 }
 
 pub(crate) struct Native {
-    routes: ProtectedTools<Intent>,
+    pub(super) routes: ProtectedTools<Intent>,
     pub(crate) owner: Arc<Owner>,
     decisions: Mutex<HashMap<u64, Decision>>,
 }
@@ -77,6 +77,7 @@ impl McpBridge {
         &self,
         frame: &mut McpRequest,
         deadline: Instant,
+        cancel: Arc<Cancellation>,
         emit: impl FnOnce(&McpRequest) -> bool,
     ) -> Option<Reply> {
         let message: Value = serde_json::from_str(&frame.line).ok()?;
@@ -112,7 +113,6 @@ impl McpBridge {
                 return None;
             }
             let (sender, reply) = std::sync::mpsc::sync_channel(1);
-            let cancel = Arc::new(Cancellation::default());
             let token = cancel.clone();
             tauri::async_runtime::spawn_blocking(move || {
                 call.run(
@@ -157,20 +157,25 @@ impl McpBridge {
             via_service: true,
             challenge: None,
         };
-        let reply = self.native_reply(&mut frame, Instant::now() + REPLY_TIMEOUT, |r| {
-            let name = serde_json::from_str::<Value>(&r.line).unwrap()["params"]["name"]
-                .as_str()
-                .unwrap()
-                .to_string();
-            assert!(!self.resolve(r.id, "forged".into()));
-            self.native.decide(
-                r.id,
-                r.challenge.as_deref().unwrap(),
-                Some(name),
-                Some(approve()),
-            );
-            true
-        });
+        let reply = self.native_reply(
+            &mut frame,
+            Instant::now() + REPLY_TIMEOUT,
+            Arc::default(),
+            |r| {
+                let name = serde_json::from_str::<Value>(&r.line).unwrap()["params"]["name"]
+                    .as_str()
+                    .unwrap()
+                    .to_string();
+                assert!(!self.resolve(r.id, "forged".into()));
+                self.native.decide(
+                    r.id,
+                    r.challenge.as_deref().unwrap(),
+                    Some(name),
+                    Some(approve()),
+                );
+                true
+            },
+        );
         let Some(Reply::Line(line)) = reply else {
             panic!()
         };
@@ -229,13 +234,23 @@ mod tests {
             let msg = json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":"keepdeck_git_changes"}});
             let mut r = frame(&msg.to_string());
             assert!(matches!(
-                bridge.native_reply(&mut r, Instant::now() + REPLY_TIMEOUT, |_| panic!()),
+                bridge.native_reply(
+                    &mut r,
+                    Instant::now() + REPLY_TIMEOUT,
+                    Arc::default(),
+                    |_| panic!()
+                ),
                 Some(Reply::Line(_))
             ));
             let mut r =
                 frame(r#"{"method":"tools/call","params":{"name":"keepdeck_git_changes"}}"#);
             assert!(matches!(
-                bridge.native_reply(&mut r, Instant::now() + REPLY_TIMEOUT, |_| panic!()),
+                bridge.native_reply(
+                    &mut r,
+                    Instant::now() + REPLY_TIMEOUT,
+                    Arc::default(),
+                    |_| panic!()
+                ),
                 Some(Reply::Nothing)
             ));
         }

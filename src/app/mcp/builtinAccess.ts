@@ -13,6 +13,7 @@ export interface BuiltinAccess {
   workspaces(): readonly Workspace[];
   liveSession(pane: string): number | null;
   shared(pane: string): boolean;
+  panel?(pane: string): "terminal" | "worker" | undefined;
   reachOf(pane: string): AgentLifecycle | null;
   activation(owner: string): symbol | undefined;
   epoch?(caller: BuiltinCaller): string | undefined;
@@ -20,7 +21,7 @@ export interface BuiltinAccess {
 
 // A shared server can publish one terminal's catalog to every other terminal.
 // Only a service adapter attesting this particular session can use that path.
-export function placement(access: BuiltinAccess, admitted: McpCaller) {
+function placement(access: BuiltinAccess, admitted: McpCaller) {
   const { pane: paneId, session } = admitted;
   if (session == null || access.liveSession(paneId) !== session ||
       access.reachOf(paneId)?.kind !== "running" ||

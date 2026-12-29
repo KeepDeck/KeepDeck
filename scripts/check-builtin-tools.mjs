@@ -1,6 +1,7 @@
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { toolKey } from "../plugins/opencode-common/resources/keepdeck-plugin/deck-tools.js";
+import { isBuiltinTool } from "../plugins/opencode-common/resources/keepdeck-plugin/builtin-tools.js";
 import { isLibraryTool } from "../plugins/opencode-common/resources/keepdeck-plugin/library-tools.js";
 import { isEntryPoint } from "./lib/entry.mjs";
 
@@ -8,7 +9,7 @@ import { isEntryPoint } from "./lib/entry.mjs";
  * @param {Iterable<string>} names */
 export function checkLibraryCollisions(names) {
   for (const name of names) {
-    if (isLibraryTool(toolKey(name))) throw new Error(`MCP name "${name}" is reserved by OpenCode`);
+    if (isLibraryTool(toolKey(name)) || isBuiltinTool(toolKey(name))) throw new Error(`MCP name "${name}" is reserved by OpenCode`);
   }
 }
 

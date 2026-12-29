@@ -126,6 +126,7 @@ import {
   paneOpened,
   paneSessionState,
   paneUsesSharedService,
+  panePanel,
   subscribeSessions,
   onPaneStarting,
 } from "./ptyManager";
@@ -350,6 +351,7 @@ export function createAppRuntime(
     workspaces: () => deckStore.getSnapshot().workspaces,
     liveSession: livePaneSession,
     shared: paneUsesSharedService,
+    panel: panePanel,
     reachOf: pane => orchestrator.reachOf(pane),
     activation: id => plugins.pluginHost.builtinActivation(id),
   };

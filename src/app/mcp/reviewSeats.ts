@@ -26,15 +26,16 @@ export function reviewSeats(page: number, access: BuiltinAccess, publish = publi
         const old = rows.get(pane.id);
         const conversation = pane.session?.id ?? null;
         const shared = access.shared(pane.id);
+        const panel = access.panel?.(pane.id);
         if (old && old.activation === activation && old.member === pane.team && old.conversation === conversation &&
           old.seat.session === session && old.seat.instance === workspace.instance && old.seat.workspace === workspace.id &&
           old.seat.team === teamId && old.seat.assignment === assignmentUuid && old.seat.role === role &&
-          old.seat.roleId === roleId && old.seat.shared === shared) {
+          old.seat.roleId === roleId && old.seat.shared === shared && old.seat.panel === panel) {
           next.set(pane.id, old);
         } else {
           next.set(pane.id, { activation, member: pane.team, conversation, seat: { pane: pane.id, session,
             workspace: workspace.id, instance: workspace.instance, team: teamId, assignment: assignmentUuid,
-            role, roleId, shared, epoch: crypto.randomUUID() } });
+            role, roleId, shared, panel, epoch: crypto.randomUUID() } });
         }
       }
     }

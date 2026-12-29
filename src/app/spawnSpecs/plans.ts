@@ -68,6 +68,8 @@ export interface SpawnPlan {
   roleCoverage?: SpawnPlanOutput["roleCoverage"];
   library?: SpawnOptions["library"];
   service?: SharedService;
+  /** Only a built-in client with a per-location channel can serve private calls. */
+  panel?: "terminal" | "worker";
   /** Program to run — the hook's word (prefilled with the detected binary;
    * `null` = the user's shell). Absent only on degraded bare plans. */
   command?: string | null;

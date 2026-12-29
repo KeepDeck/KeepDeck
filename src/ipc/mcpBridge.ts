@@ -34,6 +34,7 @@ export interface ReviewSeat {
   role: string;
   roleId: string | null;
   shared: boolean;
+  panel?: "terminal" | "worker";
   epoch: string;
 }
 

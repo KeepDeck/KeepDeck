@@ -214,6 +214,52 @@ fn losing_delivery_after_commit_allows_the_same_key_to_recover_only_one_draft() 
 }
 
 #[test]
+fn the_private_peer_needs_its_own_bound_conversation_and_current_activation() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = Host::open(dir.path(), FIRST, Forget::default().gate());
+    let owner = Arc::new(crate::discussions::mcp::Owner::default());
+    owner.connect(host.db.clone());
+    let bind = |name: &str| {
+        host.lifecycle.send_modify(|at| {
+            let row = at
+                .value
+                .starts
+                .facts
+                .as_mut()
+                .unwrap()
+                .panes
+                .get_mut(&PaneId(1))
+                .unwrap();
+            row.bound = true;
+            row.conversation = Some(keepdeck_lifecycle::domain::model::SessionKey {
+                agent: row.agent.clone(),
+                session: name.into(),
+            });
+        })
+    };
+    let panel_seat = || {
+        serde_json::from_value(json!({"pane":"pane-1","session":7,"assignment":FIRST,
+        "workspace":ws().0,"instance":"ws-a#1","team":"team-r","role":"impl",
+        "roleId":null,"shared":true,"epoch":"live","panel":"worker"}))
+        .unwrap()
+    };
+    bind("alpha");
+    assert!(owner.replace(host.page(), 1, vec![seat(FIRST, "live")]));
+    assert!(owner.panel("pane-1", 7, "alpha").is_none());
+    assert!(owner.replace(host.page(), 2, vec![panel_seat()]));
+    assert!(owner.panel("pane-1", 8, "alpha").is_none());
+    assert!(owner.panel("pane-1", 7, "beta").is_none());
+    let route = owner.panel("pane-1", 7, "alpha").unwrap();
+    assert!(route.native && route.current());
+    bind("beta");
+    assert!(!route.current());
+    assert!(owner.replace(host.page(), 3, vec![]));
+    bind("alpha");
+    assert!(owner.replace(host.page(), 4, vec![panel_seat()]));
+    assert!(!route.current());
+}
+
+#[test]
 fn nested_assignment_never_borrows_a_parent_checkout() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();

@@ -12,6 +12,13 @@ use std::sync::OnceLock;
 
 mod execute;
 
+#[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+enum PanelProcess {
+    Terminal,
+    Worker,
+}
+
 #[derive(Clone, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct Seat {
@@ -24,6 +31,7 @@ pub(crate) struct Seat {
     role: String,
     role_id: Option<String>,
     shared: bool,
+    panel: Option<PanelProcess>,
     epoch: String,
 }
 
@@ -331,6 +339,62 @@ impl Owner {
             request,
             intent,
             deadline,
+        })
+    }
+}
+
+/// A request from a terminal's plugin must still belong to the same live
+/// requester after crossing the page, including a delayed list reply.
+pub(crate) struct Panel {
+    service: Discussions,
+    lease: Arc<Lease>,
+    conversation: String,
+    pub(crate) native: bool,
+}
+
+impl Panel {
+    pub(crate) fn current(&self) -> bool {
+        self.lease.panel(&self.service, &self.conversation) == Some(self.native)
+    }
+}
+
+impl Lease {
+    fn panel(&self, service: &Discussions, conversation: &str) -> Option<bool> {
+        if !self.seat.shared || conversation.is_empty() {
+            return None;
+        }
+        let caller = self.caller();
+        let (identity, live) =
+            service
+                .access
+                .live_scope(&caller, &self.seat.workspace, &self.seat.instance)?;
+        if identity != self.identity || directory(&live, &self.seat)? != &self.directory {
+            return None;
+        }
+        let pane = PaneId::parse(&self.seat.pane)?;
+        let seat = live.state.value.starts.facts.as_ref()?.panes.get(&pane)?;
+        let bound = seat.conversation.as_ref()?;
+        if seat.remote || !seat.bound || bound.session != conversation || bound.agent != seat.agent
+        {
+            return None;
+        }
+        Some(matches!(self.seat.panel?, PanelProcess::Worker))
+    }
+}
+
+impl Owner {
+    pub(crate) fn panel(&self, pane: &str, session: u64, conversation: &str) -> Option<Panel> {
+        let service = self.service.get()?.clone();
+        let lease = self.registry.lock().ok()?.resolve(&service, pane)?;
+        if lease.original.session != session {
+            return None;
+        }
+        let native = lease.panel(&service, conversation)?;
+        Some(Panel {
+            service,
+            lease,
+            conversation: conversation.to_owned(),
+            native,
         })
     }
 }
