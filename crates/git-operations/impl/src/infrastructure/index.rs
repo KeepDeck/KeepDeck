@@ -99,7 +99,10 @@ fn prepare(
     let candidate = index::prepare(checkout, action, &names).map_err(failure)?;
     // Bind the candidate to what the user saw. The candidate itself
     // verifies exact inputs again under the write lock at publication.
-    let now = snapshot::read(checkout, true).map_err(|_| GitFailure::Stale)?;
+    let now = snapshot::read_for_index(checkout).map_err(|error| match error {
+        snapshot::SnapshotError::Changed => GitFailure::Stale,
+        snapshot::SnapshotError::Unavailable => GitFailure::Unavailable,
+    })?;
     if now.version != request.version || candidate.changes().is_empty() {
         return Err(GitFailure::Stale);
     }
