@@ -205,7 +205,7 @@ struct Inputs {
     tracking: Vec<Reference>,
 }
 
-fn tracking(checkout: &Checkout, refs: &[Reference], name: &str) -> Result<Vec<Reference>, Error> {
+fn tracking_entries(refs: &[Reference], name: &str) -> Result<Vec<Reference>, Error> {
     let prefix = format!("refs/remotes/{name}/");
     let head = format!("{prefix}HEAD");
     let mut result = Vec::new();
@@ -223,6 +223,12 @@ fn tracking(checkout: &Checkout, refs: &[Reference], name: &str) -> Result<Vec<R
         }
         result.push(entry.clone());
     }
+    Ok(result)
+}
+
+fn tracking(checkout: &Checkout, refs: &[Reference], name: &str) -> Result<Vec<Reference>, Error> {
+    let result = tracking_entries(refs, name)?;
+    let head = format!("refs/remotes/{name}/HEAD");
     // for-each-ref omits dangling HEADs. Neither inherit one under a
     // different name nor leave one behind when retiring this namespace.
     let common = open_dir(&checkout.layout().common).map_err(|_| Changed)?;

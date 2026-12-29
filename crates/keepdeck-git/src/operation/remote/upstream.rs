@@ -57,6 +57,12 @@ impl Plan {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Purpose {
+    ConfigOnly,
+    References,
+}
+
 struct State<'a> {
     checkout: &'a Checkout,
     settings: Settings,
@@ -89,6 +95,10 @@ impl<'a> State<'a> {
     }
 
     fn target(&self, remote: &str, merge: &str) -> Result<Target, Error> {
+        self.resolve(remote, merge, Purpose::References)
+    }
+
+    fn resolve(&self, remote: &str, merge: &str, purpose: Purpose) -> Result<Target, Error> {
         let short = merge.strip_prefix("refs/heads/").ok_or(InvalidName)?;
         let dir = self.checkout.selected();
         branch::check_name(dir, short).map_err(|_| InvalidName)?;
@@ -102,21 +112,41 @@ impl<'a> State<'a> {
         let destination =
             Contact::destination(Direction::Fetch, info.url.as_deref().ok_or(Unsupported)?);
         let reference = format!("refs/remotes/{remote}/{short}");
+        // Editing branch config neither inherits nor moves a dangling remote HEAD.
+        let entries = match purpose {
+            Purpose::ConfigOnly => super::tracking_entries(&self.refs, remote)?,
+            Purpose::References => tracking(self.checkout, &self.refs, remote)?,
+        };
         let mut oid = None;
-        for entry in tracking(self.checkout, &self.refs, remote)? {
+        let mut nested = false;
+        for entry in entries {
             if entry.name == reference.as_bytes() {
                 if entry.symbolic.is_some() || entry.commit.as_ref() != Some(&entry.oid) {
                     return Err(Unsupported);
                 }
                 oid = Some(entry.oid);
+            } else if purpose == Purpose::ConfigOnly
+                && entry
+                    .name
+                    .strip_prefix(reference.as_bytes())
+                    .is_some_and(|tail| tail.starts_with(b"/"))
+            {
+                nested = true;
             } else if branch::conflicts(&entry.name, reference.as_bytes()) {
                 return Err(Unsupported);
             }
         }
+        if nested && oid.is_some() {
+            return Err(Unsupported);
+        }
         // A dangling symref is omitted by for-each-ref, but is not gone.
         if oid.is_none() {
             let common = open_dir(&self.checkout.layout().common).map_err(|_| Changed)?;
-            if exists(&common, &reference, Kind::File)? {
+            if nested {
+                // A loose main/feature leaves a directory at main. Packed
+                // descendants need no directory. A file or link still fails.
+                exists(&common, &reference, Kind::Dir)?;
+            } else if exists(&common, &reference, Kind::File)? {
                 return Err(Unsupported);
             }
         }
@@ -129,7 +159,7 @@ impl<'a> State<'a> {
         })
     }
 
-    fn local(&self, name: &str) -> Result<(String, Option<Target>), Error> {
+    fn local(&self, name: &str, purpose: Purpose) -> Result<(String, Option<Target>), Error> {
         branch::check_name(self.checkout.selected(), name).map_err(|_| InvalidName)?;
         let full = format!("refs/heads/{name}");
         let entry = self
@@ -146,7 +176,7 @@ impl<'a> State<'a> {
             row.and_then(|r| r.merge.as_deref()),
         ) {
             (None, None) => None,
-            (Some(remote), Some(merge)) => Some(self.target(remote, merge)?),
+            (Some(remote), Some(merge)) => Some(self.resolve(remote, merge, purpose)?),
             _ => return Err(Unsupported),
         };
         if entry.upstream.as_deref() != target.as_ref().map(|t| t.reference.as_bytes()) {
@@ -190,7 +220,7 @@ pub fn read(checkout: &Checkout, version: &str) -> Result<Option<Current>, Error
     let branch = String::from_utf8(snap.status.branch.ok_or(Unsupported)?.into_vec())
         .map_err(|_| Unsupported)?;
     let state = State::new(checkout, snap.refs.ok_or(Unsupported)?)?;
-    let (head, target) = state.local(&branch)?;
+    let (head, target) = state.local(&branch, Purpose::References)?;
     if Some(&head) != snap.status.oid.as_ref()
         || git(
             checkout.selected(),
@@ -216,7 +246,7 @@ fn inspect(checkout: &Checkout, version: &str, action: &Action) -> Result<(Plan,
             remote,
             merge,
         } => {
-            let target = state.target(remote, merge)?;
+            let target = state.resolve(remote, merge, Purpose::ConfigOnly)?;
             if target.oid.is_none() {
                 return Err(Changed);
             }
@@ -224,7 +254,7 @@ fn inspect(checkout: &Checkout, version: &str, action: &Action) -> Result<(Plan,
         }
         Action::Unset { branch } => (branch, None),
     };
-    let (local_oid, before) = state.local(branch)?;
+    let (local_oid, before) = state.local(branch, Purpose::ConfigOnly)?;
     if before == after {
         return Err(Changed);
     }
@@ -273,7 +303,7 @@ pub fn run(
     let publish = || -> Result<(), Error> {
         config.publish()?;
         let state = State::new(checkout, refs::read(checkout.selected())?)?;
-        let (oid, target) = state.local(branch)?;
+        let (oid, target) = state.local(branch, Purpose::ConfigOnly)?;
         if target != plan.after || oid != plan.local_oid {
             return Err(Changed);
         }

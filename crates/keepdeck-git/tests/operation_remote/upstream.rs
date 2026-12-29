@@ -184,6 +184,49 @@ fn retarget_preserves_push_override_and_can_unset_a_gone_upstream() {
 }
 
 #[test]
+fn repair_gone_upstream_without_touching_a_dangling_head_or_nested_branch() {
+    for replacement in ["trunk", "main/feature"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let c = init(dir);
+        track(dir);
+        let head = "refs/remotes/origin/HEAD";
+        let old = "refs/remotes/origin/main";
+        let new = format!("refs/remotes/origin/{replacement}");
+        if replacement != "trunk" {
+            git(dir, &["symbolic-ref", "-d", head], b"");
+        }
+        git(dir, &["update-ref", "-d", old], b"");
+        git(dir, &["update-ref", &new, "HEAD"], b"");
+        let before = git(dir, &["for-each-ref"], b"");
+        let unset = Action::Unset { branch: "main".into() };
+        let merge = format!("refs/heads/{replacement}");
+        let v = version(&c);
+        assert!(forget::preview(&c, &v, "origin", "refs/heads/main").is_err());
+        assert_eq!(apply(&c, unset).before.unwrap().oid, None);
+        assert_eq!(read(&c, &version(&c)), Ok(None));
+        git(dir, &["config", "branch.main.remote", "origin"], b"");
+        git(dir, &["config", "branch.main.merge", "refs/heads/main"], b"");
+        let plan = apply(&c, Action::Set {
+            branch: "main".into(),
+            remote: "origin".into(),
+            merge: merge.clone(),
+        });
+        let previous = plan.before.unwrap();
+        assert_eq!(previous.reference, old);
+        assert_eq!(previous.oid, None);
+        assert_eq!(plan.after.unwrap().reference, new);
+        assert_eq!(git(dir, &["config", "branch.main.merge"], b""), merge);
+        assert_eq!(git(dir, &["config", "branch.main.pushRemote"], b""), "origin");
+        assert_eq!(git(dir, &["for-each-ref"], b""), before);
+        if replacement == "trunk" {
+            assert_eq!(git(dir, &["symbolic-ref", head], b""), old);
+            assert!(forget::preview(&c, &version(&c), "origin", &merge).is_err());
+        }
+    }
+}
+
+#[test]
 fn stale_address_head_or_checkout_and_foreign_config_lock_stop_the_write() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
