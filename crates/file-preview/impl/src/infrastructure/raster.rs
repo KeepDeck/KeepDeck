@@ -55,7 +55,18 @@ fn pixels(bytes: &[u8]) -> Result<DynamicImage, Failure> {
     }
     limits.reserve(raw).map_err(failure)?;
     decoder.set_limits(limits).map_err(failure)?;
-    let orientation = decoder.orientation().map_err(failure)?;
+    let orientation = if format == ImageFormat::WebP {
+        // WebP stores EXIF either as raw TIFF or with the JPEG header.
+        use image::metadata::Orientation;
+        decoder.exif_metadata().map_err(failure)?
+            .as_deref()
+            .and_then(|bytes| Orientation::from_exif_chunk(
+                bytes.strip_prefix(b"Exif\0\0").unwrap_or(bytes),
+            ))
+            .unwrap_or(Orientation::NoTransforms)
+    } else {
+        decoder.orientation().map_err(failure)?
+    };
     let mut image = DynamicImage::from_decoder(decoder).map_err(failure)?;
     image.apply_orientation(orientation);
     Ok(image)
@@ -163,6 +174,26 @@ mod tests {
         jpg.encode_image(&DynamicImage::new_rgb8(5, 3)).unwrap();
         let raster = decode(&bytes).unwrap();
         assert_eq!((raster.width, raster.height), (3, 5));
+    }
+
+    #[test]
+    fn webp_rotates_the_same_pixels_with_or_without_the_exif_header() {
+        let mut pixels = image::RgbaImage::new(2, 1);
+        pixels[(0, 0)] = image::Rgba([255, 0, 0, 255]);
+        pixels[(1, 0)] = image::Rgba([0, 0, 255, 255]);
+        for prefix in [b"".as_slice(), b"Exif\0\0"] {
+            let mut bytes = vec![];
+            let mut encoder = image::codecs::webp::WebPEncoder::new_lossless(&mut bytes);
+            let mut exif = prefix.to_vec();
+            exif.extend_from_slice(&[
+                73, 73, 42, 0, 8, 0, 0, 0, 1, 0, 18, 1, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0,
+            ]);
+            encoder.set_exif_metadata(exif).unwrap();
+            encoder.write_image(pixels.as_raw(), 2, 1, image::ExtendedColorType::Rgba8).unwrap();
+            let rotated = super::pixels(&bytes).unwrap().into_rgba8();
+            assert_eq!(rotated.dimensions(), (1, 2));
+            assert_eq!(rotated.as_raw(), pixels.as_raw());
+        }
     }
 
     #[test]
