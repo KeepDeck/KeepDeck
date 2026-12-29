@@ -1041,6 +1041,100 @@ fn conflicting_merge(dir: &Path) {
 }
 
 #[tokio::test]
+async fn rebase_snapshot_keeps_resolved_paths_outside_status_and_inside_checkout_scope() {
+    use keepdeck_git_operations::domain::wire::{GitDetail, GitOperation};
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let outside = "outside\nname";
+    git(dir, &["init", "-q", "-b", "main"]);
+    git(dir, &["commit", "--allow-empty", "-qm", "root"]);
+    git(dir, &["branch", "topic"]);
+    for branch in ["main", "topic"] {
+        git(dir, &["checkout", "-q", branch]);
+        if branch == "topic" {
+            // After replaying this change HEAD will no longer identify onto.
+            std::fs::write(dir.join("clean"), "first pick").unwrap();
+            git(dir, &["add", "clean"]);
+            git(dir, &["commit", "-qm", "first pick"]);
+        }
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        for path in [outside, "sub/file"] {
+            std::fs::write(dir.join(path), branch).unwrap();
+        }
+        git(dir, &["add", "--", outside, "sub/file"]);
+        git(dir, &["commit", "-qm", branch]);
+    }
+    let oid = |name| {
+        let out = command(dir).args(["rev-parse", name]).output().unwrap();
+        assert!(out.status.success());
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    let onto = oid("main");
+    let pick = oid("topic");
+    assert_eq!(
+        command(dir)
+            .args(["rebase", "--merge", "main"])
+            .output()
+            .unwrap()
+            .status
+            .code(),
+        Some(1)
+    );
+    assert_ne!(oid("HEAD"), onto);
+
+    let home = tempfile::tempdir().unwrap();
+    let open = |path: &Path| {
+        let state = roots(path);
+        GitOperations::start(
+            home.path().join("git-index.json"),
+            |_, _, _, _| panic!("snapshot must not write"),
+            move || state.clone(),
+            |_, _| None,
+        )
+    };
+    let service = open(dir);
+    let owner = service.bind().unwrap();
+    let discover = |n| service.discover(owner.clone(), target(), n);
+    let scope = discover(1).await.unwrap().scope;
+    let read = |key| service.snapshot(owner.clone(), key);
+    let first = read(scope.clone()).await.unwrap();
+    assert_eq!(first.changes.len(), 2);
+    assert!(first
+        .changes
+        .iter()
+        .all(|row| matches!(row.detail, GitDetail::Unmerged { .. })));
+    let repo = first.repository.unwrap();
+    assert!(repo.resolved.is_empty());
+    assert!(matches!(&repo.operation, GitOperation::Rebase {
+        head: Some(head), onto: Some(base), ..
+    } if head == &pick && base == &onto));
+
+    // Choosing ours removes the path from status altogether.
+    git(dir, &["checkout", "--ours", "--", outside]);
+    git(dir, &["add", "--", outside]);
+    let refreshed = read(scope).await.unwrap();
+    let reopened = read(discover(2).await.unwrap().scope).await.unwrap();
+    for snapshot in [refreshed, reopened] {
+        assert_eq!(snapshot.changes.len(), 1);
+        assert_eq!(snapshot.changes[0].path, GitName::Text("sub/file".into()));
+        assert!(matches!(
+            snapshot.changes[0].detail,
+            GitDetail::Unmerged { .. }
+        ));
+        let current = snapshot.repository.unwrap();
+        assert_eq!(current.operation, repo.operation);
+        assert_eq!(current.resolved, [GitName::Text(outside.into())]);
+    }
+    let folder = open(&dir.join("sub"));
+    let owner = folder.bind().unwrap();
+    let scope = folder.discover(owner.clone(), target(), 1).await.unwrap();
+    let limited = folder.snapshot(owner, scope.scope).await.unwrap();
+    assert!(limited.repository.is_none());
+    assert_eq!(limited.changes.len(), 1);
+    assert_eq!(limited.changes[0].path, GitName::Text("file".into()));
+}
+
+#[tokio::test]
 async fn conflict_compares_selected_stages_and_distinguishes_a_missing_base() {
     use keepdeck_git_operations::domain::wire::GitConflictSide::{Base, Ours, Theirs, Working};
     let tmp = tempfile::tempdir().unwrap();

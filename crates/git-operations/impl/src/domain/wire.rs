@@ -248,6 +248,8 @@ pub struct GitRepository {
     pub behind: Option<u32>,
     pub refs: Vec<GitReference>,
     pub operation: GitOperation,
+    /// Resolutions confirmed for this operation, including unchanged paths.
+    pub resolved: Vec<GitName>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
@@ -321,6 +323,7 @@ pub enum GitOperation {
         step: u32,
         total: u32,
         head: Option<String>,
+        onto: Option<String>,
     },
     Am {
         step: u32,

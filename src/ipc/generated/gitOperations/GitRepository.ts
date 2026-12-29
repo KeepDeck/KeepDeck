@@ -3,4 +3,8 @@ import type { GitName } from "./GitName";
 import type { GitOperation } from "./GitOperation";
 import type { GitReference } from "./GitReference";
 
-export type GitRepository = { graphVersion: string, upstream: GitName | null, ahead: number | null, behind: number | null, refs: Array<GitReference>, operation: GitOperation, };
+export type GitRepository = { graphVersion: string, upstream: GitName | null, ahead: number | null, behind: number | null, refs: Array<GitReference>, operation: GitOperation, 
+/**
+ * Resolutions confirmed for this operation, including unchanged paths.
+ */
+resolved: Array<GitName>, };

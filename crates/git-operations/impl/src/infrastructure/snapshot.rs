@@ -42,6 +42,7 @@ pub(super) fn read(
                 })
                 .collect(),
             operation: operation.into(),
+            resolved: observation.resolved.into_iter().map(Into::into).collect(),
         }),
         (false, None, None, None) => None,
         _ => return Err(GitFailure::Changed),
@@ -135,6 +136,7 @@ impl From<Operation> for GitOperation {
                 backend,
                 progress,
                 head,
+                onto,
             } => Self::Rebase {
                 backend: match backend {
                     RebaseBackend::Apply => GitRebaseBackend::Apply,
@@ -143,6 +145,7 @@ impl From<Operation> for GitOperation {
                 step: progress.step,
                 total: progress.total,
                 head,
+                onto,
             },
             Operation::Am { progress } => Self::Am {
                 step: progress.step,
