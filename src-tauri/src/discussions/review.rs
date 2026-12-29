@@ -1,0 +1,146 @@
+//! Resolve one request from the main page against a pinned Plugin API v2 checkout.
+use super::*;
+use keepdeck_discussions_api::Resource;
+use keepdeck_git_operations::infrastructure::{
+    review::{Action, Answer},
+    GitOperations,
+};
+use serde::{Deserialize, Serialize};
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Recipient {
+    pane: String,
+    assignment_uuid: String,
+}
+
+#[derive(Serialize)]
+pub(crate) struct Response {
+    #[serde(flatten)]
+    answer: Answer,
+    recipients: Vec<Recipient>,
+}
+
+// Resolve current seats only. The store checks the UUID again at publication.
+fn recipients(scope: &ReviewAccess, state: &State) -> Vec<Recipient> {
+    let target = scope.target();
+    let roots = state.live_roots();
+    let Some(root) = roots.0.get(&target.workspace) else {
+        return vec![];
+    };
+    let Some(facts) = state.starts.facts.as_ref() else {
+        return vec![];
+    };
+    facts
+        .panes
+        .iter()
+        .filter_map(|(&pane, seat)| {
+            if seat.workspace != target.workspace
+                || seat.instance != target.instance
+                || state
+                    .forgotten
+                    .source(&target.workspace, Some(&seat.team), Some(&pane))
+            {
+                return None;
+            }
+            let directory = root.teams.get(&seat.team)?;
+            if !match &target.team {
+                Some(team) => team.id == seat.team,
+                None => directory.cwd == root.directory.cwd,
+            } {
+                return None;
+            }
+            Some(Recipient {
+                pane: pane.to_string(),
+                assignment_uuid: state.assignment_uuid(pane)?.to_owned(),
+            })
+        })
+        .collect()
+}
+use std::time::Duration;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Query {
+    selection: Selection,
+    snapshot: Option<String>,
+    action: Action,
+}
+
+pub(super) fn run(
+    service: &Discussions,
+    scope: ReviewAccess,
+    page: u64,
+    query: Query,
+    deadline: Instant,
+) -> Result<Answer, Failure> {
+    let checkout = scope.checkout().ok_or(Failure::Denied)?;
+    let file = ReviewFile::open(
+        scope.checkout().ok_or(Failure::Denied)?,
+        query.selection.clone(),
+        &AtomicBool::new(false),
+    )
+    .map_err(|why| match why {
+        keepdeck_git_operations::domain::wire::GitFailure::Stale
+        | keepdeck_git_operations::domain::wire::GitFailure::Changed => Failure::Conflict,
+        _ => Failure::Unavailable,
+    })?;
+    let target = Target {
+        resource: Resource {
+            workspace: scope.target().workspace.0.clone(),
+            instance: scope.target().instance.clone(),
+            source: file.source().clone(),
+        },
+        presentation: file.presentation(),
+    };
+    let request = file.request(query.snapshot.as_deref(), query.action)?;
+    let caller = Caller::User {
+        page,
+        scope: Some(Box::new(scope)),
+    };
+    let (ticket, _held) = service.approve(caller, target, request, deadline)?;
+    let mut out = Err(Failure::Unavailable);
+    service.execute_git(ticket, checkout, query.selection, |reply| out = reply)?;
+    // Locate quotations outside the Store transaction and lifecycle guard.
+    file.answer(out?)
+}
+
+#[tauri::command]
+pub(crate) async fn review_git<R: tauri::Runtime>(
+    webview: tauri::Webview<R>,
+    git: tauri::State<'_, GitOperations>,
+    service: tauri::State<'_, Discussions>,
+    owner: String,
+    key: String,
+    query: Query,
+) -> Result<Response, Failure> {
+    if webview.label() != crate::window_frame::MAIN {
+        return Err(Failure::Denied);
+    }
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let page = service.access.lifecycle.borrow().value.page;
+    let scope = git
+        .review_access(owner.clone(), key.clone())
+        .await
+        .map_err(|_| Failure::Denied)?;
+    let db = service.inner().clone();
+    let result =
+        tauri::async_runtime::spawn_blocking(move || run(&db, scope, page, query, deadline))
+            .await
+            .map_err(|_| Failure::Unavailable)?;
+    let scope = git
+        .review_access(owner, key)
+        .await
+        .map_err(|_| Failure::Denied)?;
+    let state = service.access.lifecycle.borrow();
+    let _held = scope
+        .hold(state.value.live_roots())
+        .ok_or(Failure::Denied)?;
+    if state.value.page != page || Instant::now() >= deadline {
+        return Err(Failure::Denied);
+    }
+    Ok(Response {
+        answer: result?,
+        recipients: recipients(&scope, &state.value),
+    })
+}

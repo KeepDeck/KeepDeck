@@ -39,6 +39,24 @@ async fn only_the_pinned_user_can_present_changed_work_and_mark_it_ready() {
         .await
         .unwrap()
         .scope;
+    let query = |value| serde_json::from_value::<review::Query>(value).unwrap();
+    let (_, selection) = working(&repo);
+    let Selection::Local(local) = selection else {
+        panic!()
+    };
+    let selected = serde_json::json!({"kind":"local","view":local.view,"version":local.version,"attempt":1,"index":0});
+    let scope = || git.review_access(owner.clone(), key.clone());
+    let ask = |scope, value| review::run(&host.db, scope, host.page(), query(value), deadline());
+    let start = ask(
+        scope().await.unwrap(),
+        serde_json::json!({"selection":selected,"action":{"kind":"list"}}),
+    )
+    .unwrap();
+    let draft=ask(scope().await.unwrap(),serde_json::json!({"selection":selected,"snapshot":start.snapshot,"action":{"kind":"create","side":"after","first":0,"end":1,"body":"**Test**","key":"note"}})).unwrap();
+    let output = serde_json::to_value(draft).unwrap();
+    let draft = &output["result"]["draft"];
+    assert_eq!(draft["anchor"]["quote"], "after\n");
+    assert_eq!(draft["anchor"]["path"], "a");
     let run = |scope: Option<ReviewAccess>, req: Request| {
         let file = opened(&repo);
         let mut work = target();
@@ -59,11 +77,7 @@ async fn only_the_pinned_user_can_present_changed_work_and_mark_it_ready() {
             .execute_git(ticket, checkout, selection, |answer| out = Some(answer))?;
         out.unwrap()
     };
-    let scope = || git.review_access(owner.clone(), key.clone());
-    let Reply::Draft(root) = run(Some(scope().await.unwrap()), create()).unwrap() else {
-        panic!()
-    };
-    let uid = root.message.review_uid;
+    let uid = draft["message"]["reviewUid"].as_str().unwrap().to_owned();
     run(
         Some(scope().await.unwrap()),
         Request::Publish {
@@ -71,7 +85,7 @@ async fn only_the_pinned_user_can_present_changed_work_and_mark_it_ready() {
             round: 1,
             key: "publish".into(),
             selected: vec![Selected {
-                message_id: root.message.message_id,
+                message_id: draft["message"]["messageId"].as_str().unwrap().into(),
                 version: 1,
             }],
             recipients: vec![],
@@ -93,7 +107,7 @@ async fn only_the_pinned_user_can_present_changed_work_and_mark_it_ready() {
     assert_eq!(current.number, 2);
     let ready = Request::Transition {
         current,
-        thread_id: root.thread_id,
+        thread_id: draft["threadId"].as_str().unwrap().into(),
         expected_version: 0,
         action: ThreadAction::Ready,
         key: "ready".into(),
@@ -101,6 +115,32 @@ async fn only_the_pinned_user_can_present_changed_work_and_mark_it_ready() {
     let stale = scope().await.unwrap();
     let valid = scope().await.unwrap();
     run(Some(valid), ready.clone()).unwrap();
+    // The pinned Git selection must remain current even after admission.
+    // A cached checkout alone cannot authorize a response.
+    let approved = scope().await.unwrap();
+    let checkout = approved.checkout().unwrap();
+    let mut work = target();
+    let file = opened(&repo);
+    work.resource.source = file.source().clone();
+    work.presentation = file.presentation();
+    let (ticket, _held) = host
+        .db
+        .approve(
+            Caller::User {
+                page: host.page(),
+                scope: Some(Box::new(approved)),
+            },
+            work,
+            Request::List,
+            deadline(),
+        )
+        .unwrap();
+    let (_, selection) = working(&repo);
     git.revoke(owner);
+    assert_eq!(
+        host.db
+            .execute_git(ticket, checkout, selection, |_| panic!("late delivery")),
+        Err(Failure::Denied)
+    );
     assert_eq!(run(Some(stale), ready), Err(Failure::Denied));
 }

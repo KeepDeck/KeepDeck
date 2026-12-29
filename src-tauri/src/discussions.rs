@@ -22,6 +22,7 @@ use tokio::sync::watch;
 
 pub(crate) mod bridge;
 pub mod mail;
+pub(crate) mod review;
 pub(crate) mod storage;
 #[cfg(test)]
 mod tests;
