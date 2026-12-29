@@ -19,6 +19,7 @@ import { addressBook } from "./addressFacts";
 import { registerMailCommands } from "./mailCommands";
 import { unreachableText } from "../../presentation/agentDownWords";
 import { createMailManager } from "./mailManager";
+import { createReviewMail } from "./reviewMail";
 import { recordsOf, recordOf, stringOf } from "../../testing/values.test-support";
 
 const valueOf = (result: { value: unknown }) =>
@@ -412,6 +413,81 @@ describe("mail.send", () => {
 });
 
 describe("mail.inbox", () => {
+  function reviewFixture() {
+    const { registry, mail, workspaces } = setup(true);
+    const [ws] = workspaces;
+    const [pane] = ws.panes;
+    pane.team.assignmentUuid = "first";
+    let live = 7;
+    const item = { id: "notice", publication: "batch", review: "thread", number: 12 };
+    const port = {
+      routes: async () => ["grant"],
+      inbox: async () => ({
+        pane: pane.id, team: pane.team.teamId, session: 7, assignmentUuid: "first",
+        workspace: ws.id, instance: ws.instance, items: [item],
+      }),
+      received: vi.fn(async () => {}),
+      delivered: vi.fn(async () => [item.id]),
+      changed: async () => () => {},
+    };
+    const carrier = createReviewMail(() => mail, () => workspaces, () => live, port);
+    const read = async (session?: number, all = false) => {
+      const caller = from(pane.id, ws.id, "Agent");
+      if (caller.kind !== "external") throw new Error();
+      const result = await run(registry, "mail.inbox", { all }, { ...caller, session });
+      if (!result.ok) throw new Error();
+      return messagesOf(result);
+    };
+    carrier.start();
+    return { port, carrier, mail, pane, read, replace: () => { live += 1; } };
+  }
+
+  it("holds one review link after a lost receipt and rechecks the grant for ordinary and all reads", async () => {
+    const { port, carrier, mail, pane, read } = reviewFixture();
+    port.received.mockRejectedValueOnce(new Error());
+    await vi.waitFor(() => expect(port.received).toHaveBeenCalledTimes(1));
+    expect(await read()).toEqual([]);
+    expect(await read(5, true)).toEqual([]);
+    port.delivered.mockResolvedValueOnce([]);
+    expect(await read(7)).toEqual([]);
+    carrier.refresh();
+    await vi.waitFor(() => expect(port.received).toHaveBeenCalledTimes(2));
+    expect(mail.waiting(pane.id)).toBe(1);
+    expect(await read(7)).toMatchObject([{
+      kind: "note", from: { kind: "host" },
+      reviewLink: { workspace: "ws-1", review: "thread", publication: "batch" },
+    }]);
+    expect(await read(7)).toEqual([]);
+    port.delivered.mockRejectedValueOnce(new Error());
+    expect(await read(7, true)).toEqual([]);
+    expect(await read(7, true)).toHaveLength(1);
+    mail.clear(pane.id);
+    expect(await read(7, true)).toEqual([]);
+    carrier.dispose();
+  });
+
+  it("drops a review when the session changes while checking the receipt", async () => {
+    const { port, carrier, read, replace } = reviewFixture();
+    await vi.waitFor(() => expect(port.received).toHaveBeenCalledTimes(1));
+    port.delivered.mockImplementationOnce(async () => {
+      replace();
+      return ["notice"];
+    });
+    expect(await read(7, true)).toEqual([]);
+    carrier.dispose();
+  });
+
+  it.each(["session", "assignment"])("does not pass unread links to a replacement %s", async change => {
+    const { port, carrier, mail, pane, read, replace } = reviewFixture();
+    await vi.waitFor(() => expect(port.received).toHaveBeenCalledTimes(1));
+    if (change === "session") replace();
+    else pane.team.assignmentUuid = "second";
+    expect(mail.waiting(pane.id)).toBe(0);
+    expect(await read(7)).toEqual([]);
+    expect(await read(8, true)).toEqual([]);
+    carrier.dispose();
+  });
+
   it("says what re-reading gives, and promises no record of what is owed", () => {
     // The re-read hands back the most recent messages, as many as fit, and
     // carries no mark of which were answered — an argument promising "what

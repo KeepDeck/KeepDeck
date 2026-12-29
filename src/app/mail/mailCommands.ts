@@ -41,7 +41,6 @@ import {
   senderAddress,
   senderOf,
   teamOf,
-  type Mail,
   type MailCaller,
   type MailSender,
 } from "../../domain/mail";
@@ -53,7 +52,7 @@ import { sendRefusalWords, unresolvedWords } from "../../presentation/mailWords"
 import { reassignRefusalWords } from "../../presentation/rosterWords";
 import type { DeckOwner } from "../lifecycle/deckCommands";
 import { addressBook, addressSender } from "./addressFacts";
-import type { MailManager } from "./mailManager";
+import type { InboxMail, MailManager } from "./mailManager";
 import { isOneOf } from "../../domain/json";
 
 export interface MailCommandDeps {
@@ -170,13 +169,20 @@ function str(args: CommandArgs, name: string): string | undefined {
  * way this reader can answer it — a teammate's bare role, another team's
  * `role@<team id>`.
  */
-function wire(mail: Mail, readerTeamId: string | null) {
+function wire(mail: InboxMail, readerTeamId: string | null) {
   return {
     id: mail.id,
     kind: mail.kind,
     body: mail.body,
     at: mail.at,
     ...(mail.replyTo ? { replyTo: mail.replyTo } : {}),
+    ...(mail.from.kind === "host" && mail.reviewLink ? {
+      reviewLink: {
+        workspace: mail.reviewLink.workspace,
+        review: mail.reviewLink.review,
+        publication: mail.reviewLink.publication,
+      },
+    } : {}),
     from:
       mail.from.kind === "host"
         ? { kind: "host" as const }
@@ -311,15 +317,17 @@ export function registerMailCommands(
             "Re-read the most recent messages still held, including ones you have already read — for when your context was rebuilt. As many as fit, newest last; nothing marks which of them you have answered. Omit for just the new ones",
         },
       ],
-      run: (args, source) => {
+      run: async (args, source) => {
         const reader = requireSender(source);
+        const checks = deps.mail.checkedReviews(reader.paneId, args.all === true, source.kind === "external" ? source.session : undefined);
+        const reviews = checks ? await checks : undefined;
         // A pane reads its OWN inbox and cannot name another's. There is no
         // argument for whose mail to read, which is the cheapest possible
         // form of that rule. Its team decides how every sender is addressed
         // in the answer — see `wire`.
         const readerTeam = readerTeamOf(deps, reader);
         const { messages, waiting } = deps.mail.inbox(reader.paneId, {
-          all: args.all === true,
+          all: args.all === true, reviews,
         });
         return {
           messages: messages.map((mail) => wire(mail, readerTeam)),

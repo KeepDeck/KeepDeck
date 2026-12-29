@@ -1,3 +1,4 @@
+import { createReviewFeed } from "./reviewFeed";
 import type { NotificationSource } from "../domain/notifications";
 import { isWorkspaceInstance } from "../domain/workspaceInstance";
 import type { GitTarget } from "../ipc/generated/gitOperations/GitTarget";
@@ -15,14 +16,15 @@ type ReviewSource = Extract<NotificationSource, { type: "review" }>;
 
 export function createReviewNotices(notify: NotificationCenter["notify"], port = reviewNotices) {
   let selected: Selection | undefined;
-  let stop: (() => void) | undefined;
-  let reading = false;
-  let again = false;
+  let unsubscribe: (() => void) | undefined;
+  const feed = createReviewFeed(port.changed, async () => {
+    if (selected) await read(selected);
+  });
   // Accepted locally, still waiting for the store. A lost receipt should
   // not bring a read or dismissed notification back to the bell.
   const unconfirmed = new Set<string>();
 
-  const live = (scope: Selection) => !!stop && selected === scope && scope.current();
+  const live = (scope: Selection) => feed.active() && selected === scope && scope.current();
 
   async function read(scope: Selection) {
     const { workspace: id, instance } = scope.target;
@@ -43,49 +45,21 @@ export function createReviewNotices(notify: NotificationCenter["notify"], port =
     }
   }
 
-  function refresh() {
-    if (!stop || !selected) return;
-    if (reading) {
-      again = true;
-      return;
-    }
-    reading = true;
-    void read(selected).catch(() => {
-      // The store retains outstanding deliveries for the next selection or wake.
-    }).finally(() => {
-      reading = false;
-      if (again) {
-        again = false;
-        refresh();
-      }
-    });
-  }
-
   return {
     select(scope: Selection) {
       selected = scope;
-      refresh();
+      feed.refresh();
     },
     start() {
-      if (stop) return;
+      if (unsubscribe) return;
       let prefs = getSettings()?.notifications;
-      const unsubscribe = subscribeSettings(() => {
+      unsubscribe = subscribeSettings(() => {
         const next = getSettings()?.notifications;
         const changed = next?.enabled !== prefs?.enabled || next?.mode !== prefs?.mode;
         prefs = next;
-        if (changed) refresh();
+        if (changed) feed.refresh();
       });
-      let disposed = false;
-      let unlisten: (() => void) | undefined;
-      stop = () => {
-        disposed = true;
-        unsubscribe();
-        unlisten?.();
-      };
-      void port.changed(refresh).then(off => {
-        if (disposed) off();
-        else unlisten = off;
-      }).catch(() => {}).finally(refresh);
+      feed.start();
     },
     async open(source: ReviewSource, show: (title: string, text: string) => void) {
       const scope = selected;
@@ -99,8 +73,9 @@ export function createReviewNotices(notify: NotificationCenter["notify"], port =
       if (live(scope)) show(title, messages ? publishedReview(messages) : reviewUnavailable);
     },
     dispose() {
-      stop?.();
-      stop = undefined;
+      feed.dispose();
+      unsubscribe?.();
+      unsubscribe = undefined;
       selected = undefined;
       unconfirmed.clear();
     },

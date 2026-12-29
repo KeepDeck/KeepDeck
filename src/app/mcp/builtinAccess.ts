@@ -130,7 +130,10 @@ export function bindCommands(
     },
     async execute(id, args) {
       if (reserved.has(toolNameOf(id))) return offered.get(id)?.(args) ?? denied();
-      return registry.execute(id, args, { kind: "external", client: "mcp", pane });
+      return registry.execute(id, args, {
+        kind: "external", client: "mcp", pane,
+        ...(id === "mail.inbox" && admitted.session != null ? { session: admitted.session } : {}),
+      });
     },
   };
 }

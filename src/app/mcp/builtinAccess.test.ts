@@ -73,6 +73,7 @@ function harness() {
   };
   return {
     registry, state, pane, workspace, service,
+    inbox: (caller: McpCaller) => request(caller, "tools/call", { name: "mail_inbox" }),
     base: () => request(local, "tools/call", { name: "deck_base" }),
     list: async (caller: McpCaller = local) =>
       (await request(caller, "tools/list", {})).result.tools.map((tool: { name: string }) => tool.name),
@@ -88,6 +89,18 @@ beforeEach(() => {
 });
 
 describe("agent tools over the host request pump", () => {
+  it("uses only the admitted session for mail and leaves it out of the journal", async () => {
+    const h = harness();
+    const inbox = vi.fn(() => "ok");
+    h.registry.register({ id: "mail.inbox", title: "Inbox", args: [], run: inbox });
+    await h.inbox({ ...local, session: 31 });
+    await h.inbox({ pane: local.pane });
+    expect(inbox).toHaveBeenNthCalledWith(1, {}, expect.objectContaining({ session: 31 }));
+    expect(inbox).toHaveBeenNthCalledWith(2, {}, expect.not.objectContaining({ session: expect.anything() }));
+    expect(h.registry.journal()[0].source).not.toHaveProperty("session");
+    h.service.dispose();
+  });
+
   it("isolates a throwing visibility check from the list and unrelated calls", async () => {
     const h = harness();
     visible.mockImplementation(() => { throw new Error("private"); });

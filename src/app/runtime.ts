@@ -39,6 +39,7 @@ import { repairApply, repairKeep, repairUndo, usageFilesRead, usagePageReads } f
 import type { StatsTab } from "../domain/usage/statsTabs";
 import type { CommandRegistry } from "../domain/commands";
 import { commands } from "./commandRegistry";
+import { createReviewMail } from "./mail/reviewMail";
 import { createMailService, wakePaneForMail } from "./mail";
 import { createMcp } from "./mcp";
 import { ipcMcpStorage } from "../ipc/mcpLibraryStorage";
@@ -650,6 +651,7 @@ export function createAppRuntime(
       lifecycle: { forgotten: (source) => lifecycleSnapshot.forgotten(source) },
     },
   );
+  const reviewInbox = createReviewMail(mail.current, () => deckStore.getSnapshot().workspaces, livePaneSession);
   // Where an arming pass's refusals land for the skills surface to read.
   // A standing condition, not an event: republished on every pass, so the
   // list ends the moment the user's own file moves out of the way.
@@ -886,6 +888,7 @@ export function createAppRuntime(
         // not per agent: the accepted binding does not carry one, and a
         // needless extra sweep is the cheap side of this trade.
         sessionBinding.subscribe(roleDelivery.bound);
+        sessionBinding.subscribe(reviewInbox.refresh);
         sessionBinding.subscribe(() => sessionIndex.invalidate());
         // The run-state owner waits on a continued pane's binding.
         sessionBinding.subscribe((bound) => {
@@ -954,12 +957,14 @@ export function createAppRuntime(
       usageReadings.start();
       bannerClicks ??= listenBannerClicks(notificationCenter, application);
       reviews.start();
+      reviewInbox.start();
       application.start();
     },
     dispose() {
       if (disposed) return;
       disposed = true;
       bannerClicks?.dispose();
+      reviewInbox.dispose();
       reviews.dispose();
       application.dispose();
       terminals.dispose();

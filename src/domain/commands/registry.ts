@@ -44,6 +44,8 @@ export type CommandSource =
       kind: "external";
       /** The transport that minted the call. */
       client: string;
+      /** Admitted PTY for session-bound mail. Never copied to the journal. */
+      session?: number;
       /** The pane whose agent is calling. Always there: the socket door
        * refuses a caller that is no live pane's before anything runs
        * (src-tauri/src/mcp/bridge.rs). Handlers may use the current label.
