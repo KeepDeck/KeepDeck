@@ -19,6 +19,8 @@ use uuid::Uuid;
 
 mod css;
 mod html;
+#[cfg(target_os = "macos")]
+mod pdf;
 mod raster;
 mod resources;
 pub use resources::local_target;
@@ -126,20 +128,13 @@ impl Request {
     }
 
     pub fn render(self, expected: &str, mode: PreviewMode) -> Result<PreviewRender> {
-        self.read(|doc, mut bytes, version| {
+        self.read(|doc, bytes, version| {
             if version != expected {
                 return Err(Error::Changed);
             }
             match (mode, domain::kind(&bytes)) {
                 (PreviewMode::Image, Some(PreviewKind::Image)) => {
-                    if doc.stat.len > IMAGE_LIMIT {
-                        return Err(Error::TooLarge);
-                    }
-                    let offset = bytes.len();
-                    bytes.resize(doc.stat.len as usize, 0);
-                    (&doc.file)
-                        .read_exact(&mut bytes[offset..])
-                        .map_err(|_| Error::Changed)?;
+                    let bytes = doc.complete(bytes, IMAGE_LIMIT)?;
                     self.check()?;
                     let image = raster::decode(&bytes)?;
                     Ok(PreviewRender::Image {
@@ -147,6 +142,13 @@ impl Request {
                         width: image.width,
                         height: image.height,
                     })
+                }
+                #[cfg(target_os = "macos")]
+                (PreviewMode::Pdf { page, width }, Some(PreviewKind::Pdf)) => {
+                    domain::pdf::validate(page, width)?;
+                    let bytes = doc.complete(bytes, domain::pdf::LIMIT)?;
+                    self.check()?;
+                    pdf::render(bytes, page, width, &self)
                 }
                 (PreviewMode::Html, None) => {
                     let text = domain::page::document(&self.path, doc.stat.len, bytes)?;
@@ -263,6 +265,18 @@ impl Document {
             .read_exact(&mut bytes)
             .map_err(|_| Error::Changed)?;
         Ok(bytes)
+    }
+
+    fn complete(&self, mut prefix: Vec<u8>, limit: u64) -> Result<Vec<u8>> {
+        if self.stat.len > limit {
+            return Err(Error::TooLarge);
+        }
+        let offset = prefix.len();
+        prefix.resize(self.stat.len as usize, 0);
+        (&self.file)
+            .read_exact(&mut prefix[offset..])
+            .map_err(|_| Error::Changed)?;
+        Ok(prefix)
     }
 
     fn version(&self, launch: Uuid, binding: &Binding, bytes: &[u8]) -> Result<String> {

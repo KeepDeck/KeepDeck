@@ -1,6 +1,6 @@
 //! Only re-encoded static pixels cross the webview boundary. GIF and WebP
 //! expose the first frame, and PNG exposes its default image (including APNG).
-use crate::domain::{PreviewFailure as Failure, Raster, IMAGE_LIMIT};
+use crate::domain::{PreviewFailure as Failure, Raster, IMAGE_LIMIT, PIXELS, SIDE};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use image::{
     codecs::png::PngEncoder, DynamicImage, ImageDecoder, ImageEncoder, ImageError, ImageFormat,
@@ -8,8 +8,6 @@ use image::{
 };
 use std::io::{self, Cursor, Write};
 
-const SIDE: u32 = 8192;
-const PIXELS: u64 = 8_000_000;
 const WORKING_BYTES: u64 = 64 * 1024 * 1024;
 
 fn failure(error: ImageError) -> Failure {
@@ -85,7 +83,10 @@ impl Write for Output {
 }
 
 pub(super) fn decode(bytes: &[u8]) -> Result<Raster, Failure> {
-    let rgba = pixels(bytes)?.into_rgba8();
+    encode(pixels(bytes)?.into_rgba8())
+}
+
+pub(super) fn encode(rgba: image::RgbaImage) -> Result<Raster, Failure> {
     let (width, height) = rgba.dimensions();
     let mut output = Output::default();
     let result = PngEncoder::new(&mut output).write_image(

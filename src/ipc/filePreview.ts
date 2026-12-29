@@ -9,13 +9,13 @@ export type { PreviewFailure, PreviewOpen, PreviewMode, PreviewRender };
 function failure(reason: unknown): PreviewFailure {
   switch (reason) {
     case "busy": case "cancelled": case "changed": case "denied":
-    case "invalid": case "tooLarge": case "unsupported": return reason;
+    case "invalid": case "locked": case "tooLarge": case "unsupported": return reason;
     default: return "unavailable";
   }
 }
 
 /** Cancel the host work when possible and always discard a late answer. */
-async function request<T>(command: string, args: Record<string, string>, signal?: AbortSignal): Promise<T> {
+async function request<T>(command: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
   if (signal?.aborted) throw "cancelled";
   const requestId = crypto.randomUUID();
   const cancel = () => {

@@ -18,6 +18,13 @@ sha2 = "0.10"
 ts-rs = "12"
 uuid = { version = "1", features = ["v4"] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFData", "CFCGTypes"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = [
+    "std", "CGBitmapContext", "CGColorSpace", "CGContext", "CGDataProvider",
+    "CGGeometry", "CGImage", "CGPDFDocument", "CGPDFPage",
+] }
+
 [dev-dependencies]
 keepdeck-purity = { path = "../../keepdeck-purity" }
 tempfile = "3"

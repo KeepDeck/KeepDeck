@@ -1,6 +1,8 @@
 //! One short-lived machine per request. A later attachment to the same
 //! directory cannot finish a read admitted by the old one.
 pub(crate) mod page;
+#[cfg(any(target_os = "macos", test))]
+pub(crate) mod pdf;
 pub mod text;
 
 use keepdeck_fsm::{stay, to, Next};
@@ -11,6 +13,8 @@ use ts_rs::TS;
 
 pub const TEXT_LIMIT: u64 = 1024 * 1024;
 pub const IMAGE_LIMIT: u64 = 8 * TEXT_LIMIT;
+pub(crate) const SIDE: u32 = 8192;
+pub(crate) const PIXELS: u64 = 8_000_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
 #[ts(export, export_to = "filePreview/")]
@@ -22,6 +26,7 @@ pub enum PreviewFailure {
     Unsupported,
     TooLarge,
     Invalid,
+    Locked,
     Cancelled,
     Busy,
 }
@@ -50,6 +55,7 @@ pub struct PreviewOpen {
 pub enum PreviewMode {
     Html,
     Image,
+    Pdf { page: u32, width: u32 },
 }
 
 #[derive(Debug, Serialize, TS)]
@@ -63,6 +69,13 @@ pub enum PreviewRender {
         src: String,
         width: u32,
         height: u32,
+    },
+    Pdf {
+        src: String,
+        width: u32,
+        height: u32,
+        page: u32,
+        pages: u32,
     },
 }
 

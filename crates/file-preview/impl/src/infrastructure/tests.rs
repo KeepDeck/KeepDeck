@@ -158,6 +158,82 @@ fn content_selects_the_kind_and_preserves_a_split_character_as_truncated_text() 
     }
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn the_last_pdf_page_is_a_rotated_static_crop_bound_to_the_open_version() {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    use std::fmt::Write;
+
+    // The second page has a red lower-left corner inside an offset crop.
+    let content = "1 0 0 rg 10 20 50 25 re f";
+    let mut pdf = String::from("%PDF-1.4\n");
+    let mut xref = String::from("xref\n0 6\n0000000000 65535 f \n");
+    for (i, object) in [
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Count 2 /Kids [3 0 R 4 0 R] /MediaBox [0 0 300 200] /Resources << >> >>",
+        "<< /Type /Page /Parent 2 0 R >>",
+        "<< /Type /Page /Parent 2 0 R /CropBox [10 20 210 120] /Rotate 90 /Contents 5 0 R >>",
+        &format!(
+            "<< /Length {} >>\nstream\n{content}\nendstream",
+            content.len()
+        ),
+    ]
+    .iter()
+    .enumerate()
+    {
+        writeln!(xref, "{:010} 00000 n ", pdf.len()).unwrap();
+        writeln!(pdf, "{} 0 obj\n{object}\nendobj", i + 1).unwrap();
+    }
+    let offset = pdf.len();
+    writeln!(
+        pdf,
+        "{xref}trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{offset}\n%%EOF"
+    )
+    .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("file.dat");
+    fs::write(&path, pdf).unwrap();
+    let service = service(dir.path());
+    let opened = request(&service, &path).open().unwrap();
+    let render = |page| {
+        request(&service, &path).render(&opened.version, PreviewMode::Pdf { page, width: 200 })
+    };
+    assert_eq!(render(3).unwrap_err(), Error::Invalid);
+    let PreviewRender::Pdf {
+        src,
+        width,
+        height,
+        page,
+        pages,
+    } = render(2).unwrap()
+    else {
+        panic!("expected a page")
+    };
+    assert_eq!((width, height, page, pages), (200, 400, 2, 2));
+    let bytes = STANDARD
+        .decode(src.strip_prefix("data:image/png;base64,").unwrap())
+        .unwrap();
+    let image = image::load_from_memory(&bytes).unwrap().to_rgba8();
+    assert_eq!(image.dimensions(), (200, 400));
+    assert_eq!(image.get_pixel(10, 10).0, [255, 0, 0, 255]);
+    assert_eq!(image.get_pixel(100, 200).0, [255; 4]);
+    fs::write(&path, "%PDF-1.4\nbroken").unwrap();
+    assert_eq!(render(2).unwrap_err(), Error::Changed);
+    let updated = request(&service, &path).open().unwrap();
+    assert_eq!(
+        request(&service, &path)
+            .render(
+                &updated.version,
+                PreviewMode::Pdf {
+                    page: 1,
+                    width: 200
+                }
+            )
+            .unwrap_err(),
+        Error::Invalid
+    );
+}
+
 #[test]
 fn rendering_needs_the_original_owner_file_and_verified_pixels() {
     let dir = tempfile::tempdir().unwrap();

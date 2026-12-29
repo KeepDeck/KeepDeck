@@ -3255,6 +3255,8 @@ dependencies = [
  "keepdeck-fsm",
  "keepdeck-lifecycle-api",
  "keepdeck-purity",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
  "serde",
  "sha2",
  "tempfile",
