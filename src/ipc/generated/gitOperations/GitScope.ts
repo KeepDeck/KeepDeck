@@ -4,4 +4,4 @@ import type { GitHead } from "./GitHead";
 import type { GitIndexRecovery } from "./GitIndexRecovery";
 import type { GitPendingPush } from "./GitPendingPush";
 
-export type GitScope = { scope: string, extent: GitExtent, linked: boolean, head: GitHead, recovery?: GitIndexRecovery, earlierRecovery?: GitIndexRecovery, indexLocked?: boolean, pendingPushes?: Array<GitPendingPush>, };
+export type GitScope = { scope: string, checkoutId?: string, extent: GitExtent, linked: boolean, head: GitHead, recovery?: GitIndexRecovery, earlierRecovery?: GitIndexRecovery, indexLocked?: boolean, pendingPushes?: Array<GitPendingPush>, };
