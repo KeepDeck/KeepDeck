@@ -36,7 +36,7 @@ use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, State};
 
-use crate::containment::resolve_within;
+use crate::containment;
 use crate::project_fs::read::decode_text;
 use crate::fswatch;
 
@@ -57,6 +57,13 @@ fn git_failure(error: GitError) -> String {
         GitError::Timeout { .. } => "git_timeout",
     }
     .to_owned()
+}
+
+// Files names the rejected path in its diagnostics. Keep the same scope
+// check without echoing the path or revealing whether a refused repo exists.
+fn resolve_repo(path: &str, roots: &[String], everywhere: bool) -> Result<PathBuf, String> {
+    containment::resolve_within(path, roots, everywhere)
+        .map_err(|_| "git_path_unavailable".to_owned())
 }
 
 /// One repo-changed notification. `path` is the repo AS REGISTERED by the
@@ -142,7 +149,7 @@ pub fn project_git_status(
     roots: Vec<String>,
     everywhere: bool,
 ) -> Result<GitStatus, String> {
-    let repo = resolve_within(&path, &roots, everywhere)?;
+    let repo = resolve_repo(&path, &roots, everywhere)?;
     GitStatus::try_from(status::status(&repo).map_err(git_failure)?)
 }
 
@@ -172,7 +179,7 @@ pub fn project_git_diff_file(
     everywhere: bool,
     request: DiffRequest,
 ) -> Result<GitDiff, String> {
-    let repo = resolve_within(&path, &roots, everywhere)?;
+    let repo = resolve_repo(&path, &roots, everywhere)?;
     let DiffRequest { file, staged, from, to, orig_path } = request;
     let orig = orig_path.as_deref();
     match from {
@@ -200,7 +207,7 @@ pub fn project_git_file_at(
     file: String,
     rev: Option<String>,
 ) -> Result<Option<GitBlob>, String> {
-    let repo = resolve_within(&path, &roots, everywhere)?;
+    let repo = resolve_repo(&path, &roots, everywhere)?;
     blob::file_at(&repo, &file, rev.as_deref())
         .map(|found| found.map(|stored| GitBlob::new(stored.bytes, stored.truncated)))
         .map_err(git_failure)
@@ -283,7 +290,7 @@ pub fn project_git_history(
     limit: Option<u32>,
     rev: Option<String>,
 ) -> Result<GitHistory, String> {
-    let repo = resolve_within(&path, &roots, everywhere)?;
+    let repo = resolve_repo(&path, &roots, everywhere)?;
 
     // `rev` lets a caller browse ANY ref's history without a checkout;
     // absent, the walk starts at the working tree's own HEAD. A ref that
@@ -356,7 +363,7 @@ pub fn project_git_branches(
     roots: Vec<String>,
     everywhere: bool,
 ) -> Result<GitBranches, String> {
-    let repo = resolve_within(&path, &roots, everywhere)?;
+    let repo = resolve_repo(&path, &roots, everywhere)?;
     Ok(GitBranches {
         current: repo::current_branch(&repo).map_err(git_failure)?,
         branches: repo::list_branches(&repo).map_err(git_failure)?,
@@ -382,7 +389,7 @@ pub fn project_git_changed_files(
     from: String,
     to: Option<String>,
 ) -> Result<Vec<GitChangedFile>, String> {
-    let repo = resolve_within(&path, &roots, everywhere)?;
+    let repo = resolve_repo(&path, &roots, everywhere)?;
     diff::changed_files(&repo, &from, to.as_deref())
         .map(|files| {
             files
@@ -695,6 +702,7 @@ fn spawn_git_watch(
             }
         }),
     )
+    .map_err(|_| "git_watch_unavailable".to_owned())
 }
 
 /// Start watching one repo for status-relevant changes, emitting
@@ -728,7 +736,7 @@ fn arm_watch(
     everywhere: bool,
     deliver: impl Fn(String) + Send + Sync + 'static,
 ) -> Result<(), String> {
-    let armed = resolve_within(&path, roots, everywhere).and_then(|repo| {
+    let armed = resolve_repo(&path, roots, everywhere).and_then(|repo| {
         let gitdir = head::git_dir(&repo).map_err(git_failure)?;
         let common = head::git_common_dir(&repo).map_err(git_failure)?;
         spawn_git_watch(&repo, &gitdir, &common, path.clone(), MIN_EVENT_GAP, deliver)
@@ -871,20 +879,69 @@ mod tests {
     // ---- containment ----
 
     #[test]
-    fn status_refuses_a_repo_outside_the_roots() {
-        let repo = init_repo();
-        let elsewhere = unique_dir("elsewhere");
+    fn project_errors_hide_missing_paths_and_symlink_escapes_across_reads_and_watch() {
+        let workspace = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        git(outside.path(), &["init", "-q", "-b", "main"]);
+        let link = workspace.path().join("private-link");
+        std::os::unix::fs::symlink(outside.path(), &link).unwrap();
+        let allowed = roots(workspace.path());
+        let registry = fswatch::WatchRegistry::default();
+        for target in [link, workspace.path().join("private-missing")] {
+            let path = target.to_string_lossy().into_owned();
+            let request = DiffRequest {
+                file: "a".into(),
+                staged: false,
+                from: None,
+                to: None,
+                orig_path: None,
+            };
+            let status = project_git_status(path.clone(), allowed.clone(), false);
+            let diff = project_git_diff_file(path.clone(), allowed.clone(), false, request);
+            let blob = project_git_file_at(path.clone(), allowed.clone(), false, "a".into(), None);
+            let history =
+                project_git_history(path.clone(), allowed.clone(), false, None, None, None);
+            let branches = project_git_branches(path.clone(), allowed.clone(), false);
+            let changes = project_git_changed_files(
+                path.clone(),
+                allowed.clone(),
+                false,
+                "HEAD".into(),
+                None,
+            );
+            let watch = arm_watch(&registry, path, &allowed, false, |_| {});
+            for failure in [
+                status.unwrap_err(),
+                diff.unwrap_err(),
+                blob.unwrap_err(),
+                history.unwrap_err(),
+                branches.unwrap_err(),
+                changes.unwrap_err(),
+                watch.unwrap_err(),
+            ] {
+                assert_eq!(failure, "git_path_unavailable");
+            }
+        }
+    }
 
-        let err = project_git_status(
-            repo.to_string_lossy().into_owned(),
-            roots(&elsewhere),
-            false,
-        )
-        .expect_err("outside the roots must be refused");
-        assert!(err.contains("outside"), "unexpected error: {err}");
+    #[test]
+    fn project_errors_hide_watch_setup_diagnostics_and_release_the_registration() {
+        let repo = tempfile::tempdir().unwrap();
+        let root = repo.path();
+        // The worktree can disappear after Git reported its directories.
+        let missing = root.join("private-missing");
+        let result = spawn_git_watch(&missing, root, root, "key".into(), Duration::ZERO, |_| {});
+        assert_eq!(result.err().as_deref(), Some("git_watch_unavailable"));
 
-        fs::remove_dir_all(&repo).ok();
-        fs::remove_dir_all(&elsewhere).ok();
+        git(root, &["init", "-q", "-b", "main"]);
+        // Force a failure after the worktree watcher has already started.
+        fs::write(root.join(".git/rebase-merge"), b"not a directory").unwrap();
+        let key = root.to_string_lossy().into_owned();
+        let registry = fswatch::WatchRegistry::default();
+        registry.insert(key.clone(), Vec::new());
+        let result = arm_watch(&registry, key.clone(), &roots(root), false, |_| {});
+        assert_eq!(result.unwrap_err(), "git_watch_unavailable");
+        assert!(registry.with(&key, |_| ()).is_none());
     }
 
     #[test]
@@ -941,7 +998,7 @@ mod tests {
             None,
         )
         .expect_err("outside the roots must be refused");
-        assert!(err.contains("outside"), "unexpected error: {err}");
+        assert_eq!(err, "git_path_unavailable");
         fs::remove_dir_all(&repo).ok();
         fs::remove_dir_all(&elsewhere).ok();
     }
@@ -951,7 +1008,7 @@ mod tests {
         let repo = init_repo();
         let err = project_git_status(repo.to_string_lossy().into_owned(), vec![], false)
             .expect_err("empty workspace roots must refuse");
-        assert!(err.contains("outside"), "unexpected error: {err}");
+        assert_eq!(err, "git_path_unavailable");
         fs::remove_dir_all(&repo).ok();
     }
 
@@ -1918,7 +1975,7 @@ mod tests {
         let refused = arm_watch(&registry, key, &[], false, move |registered| {
             let _ = tx.send(registered);
         });
-        assert!(refused.is_err(), "empty roots refuse");
+        assert_eq!(refused.unwrap_err(), "git_path_unavailable");
         fs::write(repo.join("README.md"), "edited again\n").unwrap();
         assert!(
             rx.recv_timeout(Duration::from_secs(2)).is_err(),
