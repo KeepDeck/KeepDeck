@@ -263,6 +263,8 @@ export function ContactForm({ git, snapshot, remote, busy, leaving, close, fetch
           <span>Current</span><code>{send.before ?? "Not advertised"}</code>
           <span>Requested</span><code>{send.after ?? "Delete"}</code>
         </div>
+        <p>Proceed only if the server preserves exact names and uses direct references.
+          A hidden symbolic reference could {send.after ? "update" : "delete"} a different branch or tag.</p>
         {send.history ? <BranchHistory plan={send} disabled={disabled} start={upload.start}
           reviewForce={expected => {
             // The next preview consumes this comparison. Cleanup must not cancel it first.

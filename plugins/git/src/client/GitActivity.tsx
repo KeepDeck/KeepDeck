@@ -59,6 +59,12 @@ function describe(entry: Entry) {
     if (entry.outcome === "completed" && entry.command === "applyStash") {
       return entry.recovered ? "Stash previously applied and kept" : "Stash applied and kept";
     }
+    if (entry.command === "publishBranch" || entry.command === "forceBranch" || entry.command === "publishTag" ||
+        entry.command === "deleteRemoteTag" || entry.command === "deleteRemoteBranch") {
+      if (entry.outcome === "completed") return name + (entry.recovered ? " · Previously accepted by the server" : " · Accepted by the server");
+      if (entry.outcome === "indexJournal") return name + " · " + pushJournalFailure;
+      if (entry.outcome === "unknown") return name + " · Server update not confirmed. Inspect the push destination before trying again.";
+    }
     if (entry.outcome === "completed") return name + (entry.recovered ? " · Previously applied" : " · Applied");
     if (entry.outcome === "empty") return name + " · No changes to apply. No commit was created.";
     if (entry.outcome === "paused") return name + " · Interactive rebase paused.";
@@ -69,11 +75,6 @@ function describe(entry: Entry) {
         + " Inspect the folder before trying again.";
     }
     if (entry.outcome === "partial") return name + " · Partially applied. Check the directory and branch before retrying.";
-    if (entry.command === "publishBranch" || entry.command === "forceBranch" || entry.command === "publishTag" ||
-        entry.command === "deleteRemoteTag" || entry.command === "deleteRemoteBranch") {
-      if (entry.outcome === "indexJournal") return name + " · " + pushJournalFailure;
-      if (entry.outcome === "unknown") return name + " · Server update not confirmed. Inspect the push destination before trying again.";
-    }
     if ((entry.command === "initSubmodule" || entry.command === "updateSubmodule") && entry.outcome === "unknown") {
       return name + " · Unconfirmed. Open Activity for the target commit. Check the checkout and registration before trying again.";
     }

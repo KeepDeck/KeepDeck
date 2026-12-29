@@ -117,6 +117,10 @@ it("offers cancellation before publication and refresh after uncertainty without
   try {
     show();
     expect(host.querySelector("footer")).toBeNull();
+    activity.operation(target, "publishTag", "completed");
+    show();
+    expect(host.textContent).toContain("Publish tag · Accepted by the server");
+    activity.clear();
     activity.operation(target, "publishTag", "indexJournal");
     show();
     expect(host.textContent).toContain("Nothing was pushed");

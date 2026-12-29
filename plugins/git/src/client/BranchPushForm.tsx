@@ -63,7 +63,7 @@ export function BranchPushForm({ git, snapshot, session, branch, oid, busy, leav
 
   if (writing || failure || !remote) return <section className="kdg-plan-form" aria-label="Push branch">
     <header><strong>Push branch</strong><Button size="sm" onClick={close}>Close</Button></header>
-    {published && <p>Push completed.</p>}
+    {published && <p>Server accepted the push to <bdi>{gitName(published.reference)}</bdi>.</p>}
     {failure ? <p role="alert">{failure}</p> : writing ? <p role="status">{published ? "Updating tracking references…" : "Pushing…"}</p> :
       !list ? <p role="status">Reading remotes…</p> : !list.ok ? <p role="alert">{reasons[list.error]}</p> :
         <p>{published ? "The original push destination is unavailable." : "Add a remote in the navigation panel first."}</p>}
@@ -77,9 +77,9 @@ export function BranchPushForm({ git, snapshot, session, branch, oid, busy, leav
     const seen = refs.some(r => r.name === tracking && !r.symbolic && r.oid === published.after)
       && resolveTracking(tracking, choices)?.remote === published.name;
     return <>
-      <section className="kdg-plan-form" aria-label="Push completed">
-        <header><strong>Push completed</strong><Button size="sm" onClick={close}>Close</Button></header>
-        <bdi>{gitName(published.name + "/" + short)}</bdi>
+      <section className="kdg-plan-form" aria-label="Server accepted the push">
+        <header><strong>Server accepted the push</strong><Button size="sm" onClick={close}>Close</Button></header>
+        <bdi>{gitName(published.name)}</bdi> · <bdi>{gitName(published.reference)}</bdi>
         {!seen && !refresh && <>
           <p>Fetch from the read address to update the graph and check tracking.</p>
           <Button size="sm" disabled={disabled} onClick={() => setRefresh(true)}>Review fetch</Button>

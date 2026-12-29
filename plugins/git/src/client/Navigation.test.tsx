@@ -781,6 +781,7 @@ it("checks the exact push destination before removing a server branch without ch
   } });
   await act(async () => contactButton("Inspect destination").click());
   expect(host.querySelector(".kdg-contact-form")?.textContent).toContain(reference);
+  expect(host.textContent).toContain("delete a different branch or tag");
   expect(startPlan).not.toHaveBeenCalled();
   await act(async () => contactButton("Delete remote branch").click());
   expect(startPlan).toHaveBeenCalledExactlyOnceWith("scope", "remove", expect.any(MouseEvent));
@@ -971,9 +972,11 @@ it("reviews outgoing commits and offers tracking only after a successful branch 
   } });
   await act(async () => contactButton("Inspect destination").click());
   expect(host.textContent).toContain("Outgoing change");
+  expect(host.textContent).toContain("update a different branch or tag");
   expect(startPlan).not.toHaveBeenCalled();
   await act(async () => contactButton("Push").click());
   expect(startPlan).toHaveBeenCalledWith("scope", "approved", expect.any(MouseEvent));
+  expect(host.querySelector('[aria-label="Server accepted the push"]')?.textContent).toContain(reference);
   expect(planRemote).not.toHaveBeenCalled();
   await act(async () => fetchButton("Set upstream").click());
   await act(async () => fetchButton("Review").click());
@@ -1092,6 +1095,8 @@ it.each(["publishTag", "deleteTag"] as const)("reviews %s against the push URL a
   await act(async () => contactButton("Review again").click());
   await act(async () => contactButton("Inspect destination").click());
   expect(host.querySelector(".kdg-contact-form")?.textContent).toContain("refs/tags/release");
+  expect(host.textContent).toContain("preserves exact names and uses direct references");
+  expect(host.textContent).toContain("A hidden symbolic reference could " + (deleting ? "delete" : "update"));
   expect(startPlan).not.toHaveBeenCalled();
   await act(async () => contactButton(label).click());
   expect(startPlan).toHaveBeenCalledExactlyOnceWith("scope", "send", expect.any(MouseEvent));
