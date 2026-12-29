@@ -1341,9 +1341,14 @@ it("keeps Remotes available when folding an address match without tracking refs"
     .find(button => button.textContent?.includes("Remotes")), "remotes heading");
   act(() => heading().click());
   expect(heading().getAttribute("aria-expanded")).toBe("false");
-  expect(host.querySelector(".kdg-nav-item")).toBeNull();
+  const matches = () => [...host.querySelectorAll<HTMLButtonElement>('.kdg-nav-item[aria-label="origin"]')];
+  // VirtualList can still be drawing the outgoing row during the fold.
+  for (const row of matches()) expect(row.closest('[inert][aria-hidden="true"]')).not.toBeNull();
   act(() => heading().click());
-  expect(item("origin").title).toContain(origin.url);
+  expect(heading().getAttribute("aria-expanded")).toBe("true");
+  const active = matches().filter(row => !row.closest('[inert], [aria-hidden="true"]'));
+  expect(active).toHaveLength(1);
+  expect(active[0].title).toContain(origin.url);
   expect(remotes).toHaveBeenCalledOnce();
 });
 
