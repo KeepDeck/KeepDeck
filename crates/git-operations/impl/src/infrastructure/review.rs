@@ -13,7 +13,8 @@ use keepdeck_discussions_api::{
     anchor::{Anchor, Comparison, Side},
     Author, Failure, Presentation, Reply, Request, Source,
 };
-use keepdeck_git::{blob::Body, checkout::Checkout};
+use keepdeck_fs::beneath::Kind;
+use keepdeck_git::checkout::Checkout;
 use sha2::{Digest, Sha256};
 use std::{
     ops::Range,
@@ -233,25 +234,33 @@ impl ReviewFile {
             }
         }
         if !staged {
-            let mut budget = 64 * 1024 * 1024usize;
+            let mut budget = 64 * 1024 * 1024u64;
             for file in &local.files {
                 if cancel.load(Ordering::Acquire) {
                     return Err(GitFailure::Stale);
                 }
-                let bytes = match file
-                    .read(checkout, cancel)
-                    .map_err(|_| GitFailure::Changed)?
-                {
-                    Body::Bytes(bytes) => bytes,
-                    Body::TooLarge { .. } => return Err(GitFailure::RangeTooLarge),
-                    _ => return Err(GitFailure::RangeUnsupported),
-                };
+                let stat = file.stat();
+                if !matches!(stat.kind, Kind::File | Kind::Link) {
+                    return Err(GitFailure::RangeUnsupported);
+                }
                 budget = budget
-                    .checked_sub(bytes.len())
+                    .checked_sub(stat.len)
                     .ok_or(GitFailure::RangeTooLarge)?;
                 hash.update((file.index as u64).to_le_bytes());
-                hash.update((bytes.len() as u64).to_le_bytes());
-                hash.update(bytes);
+                // Keep the original framing for regular files. This marker
+                // is outside the budget and cannot be a regular file size.
+                if stat.kind == Kind::Link {
+                    hash.update(u64::MAX.to_le_bytes());
+                }
+                hash.update(stat.len.to_le_bytes());
+                file.stream(checkout, cancel, |part| hash.update(part))
+                    .map_err(|_| {
+                        if cancel.load(Ordering::Acquire) {
+                            GitFailure::Stale
+                        } else {
+                            GitFailure::Changed
+                        }
+                    })?;
             }
         }
         Ok(Self {

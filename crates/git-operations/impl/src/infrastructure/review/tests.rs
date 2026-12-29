@@ -241,6 +241,45 @@ fn repeated_positions_share_one_digest_per_side_only_for_the_open_file() {
 }
 
 #[test]
+fn working_review_streams_large_neighbors_and_never_follows_their_links() {
+    use std::os::unix::fs::symlink;
+    let repo = repo();
+    let dir = repo.path();
+    let outside = tempfile::tempdir().unwrap();
+    let target = outside.path().join("target");
+    let link = dir.join("link");
+    let large = dir.join("large");
+    symlink(&target, &link).unwrap();
+    let mut bytes = vec![0; keepdeck_git::blob::BLOB_MAX_BYTES + 1];
+    fs::write(&large, &bytes).unwrap();
+    let working = || local(dir, 0, GitLocalView::Working);
+    let first = working();
+    first.capture(&first.presentation(), Side::After, 1..2).unwrap();
+    fs::write(&target, "outside").unwrap();
+    assert_eq!(first.presentation(), working().presentation());
+    *bytes.last_mut().unwrap() = 1;
+    fs::write(&large, &bytes).unwrap();
+    let second = working();
+    assert_ne!(first.presentation(), second.presentation());
+    fs::remove_file(&link).unwrap();
+    symlink(outside.path().join("second"), &link).unwrap();
+    assert_ne!(second.presentation(), working().presentation());
+
+    fs::File::create(large).unwrap().set_len(64 * 1024 * 1024).unwrap();
+    let result = ReviewFile::open(
+        Checkout::open(dir).unwrap(),
+        Selection::Local(GitLocalRequest {
+            version: state(dir).version,
+            attempt: 1,
+            index: 0,
+            view: GitLocalView::Working,
+        }),
+        &AtomicBool::new(false),
+    );
+    assert!(matches!(result, Err(GitFailure::RangeTooLarge)));
+}
+
+#[test]
 fn the_whole_working_comparison_is_pinned_but_unstaged_edits_do_not_change_the_index_review() {
     let repo = repo();
     let dir = repo.path();
