@@ -10,7 +10,6 @@ import { operationOptions } from "./resolutionOptions";
 import { referenceIndex } from "./navigationModel";
 import { gitView } from "./view";
 import { NavigationForm } from "./NavigationForm";
-import { WorktreeForm } from "./WorktreeForm";
 
 const workspace: WorkspaceSnapshot = {
   id: "ws", instance: "one", name: "Project", cwd: "/root",
@@ -1323,43 +1322,44 @@ it("refreshes worktree locks after an external change even when the snapshot ver
   expect(locked("Unlock worktree")).toBeTruthy();
 });
 
-it("protects main and locked worktrees and checks both lock transitions without exposing removal", async () => {
+it("disables removal of main, assigned and locked worktrees and checks both lock transitions", async () => {
   const { planWorktree, menu, startPlan, confirm } = await client([], [], [
     { ...linked, id: "main", path: "/root", main: true },
+    { ...linked, id: "assigned", path: "/team" },
     { ...linked, id: "locked", path: "/locked", locked: true }, linked,
   ]);
-  const main = menu("Project")("Move worktree");
-  expect([...document.querySelectorAll('[role="menuitem"]')].some(row => row.textContent?.includes("Remove worktree"))).toBe(false);
-  expect(main.getAttribute("aria-disabled")).toBe("true");
-  key(main, "Escape");
+  const main = menu("Project");
+  expect(main("Move worktree").getAttribute("aria-disabled")).toBe("true");
+  expect(main("Remove worktree").getAttribute("aria-disabled")).toBe("true");
+  key(main("Move worktree"), "Escape");
+  const assigned = menu("First")("Remove worktree");
+  expect(assigned.getAttribute("aria-disabled")).toBe("true");
+  key(assigned, "Escape");
   const locked = menu("locked");
+  expect(locked("Remove worktree").getAttribute("aria-disabled")).toBe("true");
   expect(locked("Move worktree").getAttribute("aria-disabled")).toBe("true");
   await act(async () => locked("Unlock worktree").click());
   expect(planWorktree).toHaveBeenCalledWith("scope", "status", { kind: "unlock", id: "locked" });
   const lock = menu("team")("Lock worktree");
-  expect([...document.querySelectorAll('[role="menuitem"]')].some(row => row.textContent?.includes("Remove worktree"))).toBe(false);
   await act(async () => lock.click());
   expect(planWorktree).toHaveBeenLastCalledWith("scope", "status", { kind: "lock", id: "linked" });
   expect(startPlan).not.toHaveBeenCalled();
   expect(present(confirm(), "lock").textContent).toBe("Lock worktree");
 });
 
-it("shows the reviewed removal warning only in an isolated form and keeps the branch", async () => {
-  const planWorktree = vi.fn<GitOperations["planWorktree"]>().mockImplementation(async (scope, version, action) => ({
-    ok: true, value: { scope, version, kind: "worktree", token: "remove", action, path: linked.path,
-      head: "d".repeat(40), branch: linked.branch },
-  }));
-  const start = vi.fn();
-  await act(async () => root.render(<WorktreeForm git={{ planWorktree, pickWorktreeParent: vi.fn(), openWorktree: vi.fn() }}
-    snapshot={snapshot([])} target={{ kind: "remove", tree: linked }} busy={false} leaving={false}
-    revision={0} close={vi.fn()} start={start} />));
-  expect(planWorktree).toHaveBeenCalledWith("scope", "status", { kind: "remove", id: "linked" });
+it("reviews removal from the menu, warns about private reflog loss and confirms only once", async () => {
+  const { menu, startPlan, planWorktree } = await client([], [], [linked]);
+  const command = menu("team")("Remove worktree");
+  await act(async () => command.click());
+  expect(planWorktree).toHaveBeenCalledExactlyOnceWith("scope", "status", { kind: "remove", id: "linked" });
   expect(host.textContent).toContain("/other/team");
-  expect(host.textContent).toContain("The branch will be kept");
-  expect(start).not.toHaveBeenCalled();
+  expect(host.textContent).toContain("All branches will be kept");
+  expect(host.textContent).toContain("HEAD reflog");
+  expect(host.textContent).toContain("detached commits");
+  expect(startPlan).not.toHaveBeenCalled();
   const remove = worktreeButton("Remove worktree");
-  act(() => { remove.click(); remove.click(); });
-  expect(start).toHaveBeenCalledTimes(1);
+  await act(async () => { remove.click(); remove.click(); });
+  expect(startPlan).toHaveBeenCalledExactlyOnceWith("scope", "worktree-plan", expect.any(MouseEvent));
 });
 
 it("rejects a changed move source, and explains a dirty worktree without starting a write", async () => {

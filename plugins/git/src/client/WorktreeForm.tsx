@@ -35,7 +35,7 @@ function consequence(action: GitWorktreeAction) {
     case "move": return "Move this worktree and its files to the new directory.";
     case "lock": return "Protect this worktree from moving, removal and pruning.";
     case "unlock": return "Allow Git to move, remove or prune this worktree again.";
-    case "remove": return "Delete this worktree directory and its files. The branch will be kept. This cannot be undone.";
+    case "remove": return "Delete this directory, its files and its HEAD reflog. All branches will be kept. Earlier detached commits recorded only in this reflog may become unreachable. Create a branch or tag for any you need before removing the worktree. This cannot be undone.";
   }
 }
 

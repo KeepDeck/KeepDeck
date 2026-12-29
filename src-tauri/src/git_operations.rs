@@ -1003,6 +1003,12 @@ mod tests {
                 assert_eq!(linked()["path"], json!(moved));
                 assert!(!child.exists());
                 assert_eq!(std::fs::read(moved.join("test.txt")).unwrap(), b"first");
+                manage(6, json!({"kind":"remove", "id":linked()["id"]}));
+                assert!(!moved.exists());
+                assert_eq!(worktrees().as_array().unwrap().len(), 1);
+                let branch = git().args(["rev-parse", "--verify", "refs/heads/linked"]).output().unwrap();
+                assert!(branch.status.success());
+                assert_eq!(String::from_utf8(branch.stdout).unwrap().trim(), written["oid"].as_str().unwrap());
                 let current = call("git_operations_snapshot", check.clone()).unwrap();
                 assert_eq!(
                     call("git_operations_reset_points", json!({
@@ -1012,7 +1018,7 @@ mod tests {
                 );
                 let reset = call("git_operations_plan_reset", json!({
                     "owner":owner, "scope":opened["scope"],
-                    "request":{"version":current["version"], "attempt":6,
+                    "request":{"version":current["version"], "attempt":7,
                         "action":{"kind":"reset","mode":"soft","oid":written["oid"]}}
                 })).unwrap();
                 assert_eq!(reset["kind"], "reset");

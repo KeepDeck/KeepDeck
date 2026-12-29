@@ -148,10 +148,6 @@ fn prepare(
     version: &str,
     action: &GitWorktreeAction,
 ) -> Result<worktree::Plan, GitFailure> {
-    // A clean status alone does not establish that removing a directory is safe.
-    if matches!(action, GitWorktreeAction::Remove { .. }) {
-        return Err(GitFailure::WorktreeUnsupported);
-    }
     let plan = worktree::preview(checkout, &action.into()).map_err(failure)?;
     if plan.version != version {
         return Err(GitFailure::Stale);

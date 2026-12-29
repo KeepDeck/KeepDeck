@@ -1443,7 +1443,7 @@ async fn worktrees_share_the_preview_grant_but_only_lifecycle_can_publish() {
         preview(2, Action::Remove { id: active.id })
             .await
             .unwrap_err(),
-        GitFailure::WorktreeUnsupported
+        GitFailure::WorktreeMain
     );
     let action = Action::Detach {
         path: destination.to_str().unwrap().into(),
@@ -1461,6 +1461,36 @@ async fn worktrees_share_the_preview_grant_but_only_lifecycle_can_publish() {
     assert_eq!(start(fresh.token.clone()).await, Err(GitFailure::Stale));
     assert!(!ledger.exists());
     assert!(!destination.exists());
+
+    git(
+        &dir,
+        &["worktree", "add", "--detach", destination.to_str().unwrap()],
+    );
+    let rows = ops
+        .worktrees(owner.clone(), scope.clone(), None)
+        .await
+        .unwrap();
+    let linked = rows.into_iter().find(|row| !row.main).unwrap();
+    let snapshot = ops.snapshot(owner.clone(), scope.clone()).await.unwrap();
+    let remove = ops
+        .plan_worktree(
+            owner.clone(),
+            scope.clone(),
+            GitWorktreeRequest {
+                version: snapshot.version.clone(),
+                attempt: 5,
+                action: Action::Remove { id: linked.id },
+            },
+        )
+        .await
+        .unwrap();
+    let late = destination.join("draft");
+    std::fs::write(&late, "save me").unwrap();
+    assert_eq!(
+        start(remove.token.clone()).await,
+        Err(GitFailure::OperationDirty)
+    );
+    assert_eq!(std::fs::read_to_string(late).unwrap(), "save me");
 }
 
 #[tokio::test]

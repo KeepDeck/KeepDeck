@@ -178,15 +178,16 @@ export function actionsFor(item: GitItem, workspace: WorkspaceSnapshot, graph: G
       id: "workspace", label: "Open as workspace…", onSelect: () => worktrees.open({ kind: "open", tree }),
     });
     if (worktrees.writable) {
-      const manage = (kind: "move" | "lock" | "unlock"): MenuAction => {
+      const manage = (kind: "move" | "lock" | "unlock" | "remove"): MenuAction => {
         const refusal = tree.main ? worktreeRefusals.worktreeMain
           : tree.path === worktrees.cwd ? "Switch to a different working directory first."
           : tree.bare || tree.prunable ? worktreeRefusals.worktreeUnsupported
-          : tree.locked && kind !== "unlock" ? worktreeRefusals.worktreeLocked : undefined;
+          : tree.locked && kind !== "unlock" ? worktreeRefusals.worktreeLocked
+          : kind === "remove" && !item.standalone ? "This directory belongs to a workspace or team." : undefined;
         return { id: kind, label: worktreeLabels[kind] + "…", disabled: !!refusal, refusal,
           onSelect: () => worktrees.open({ kind, tree }) };
       };
-      actions.push(manage("move"), manage(tree.locked ? "unlock" : "lock"));
+      actions.push(manage("move"), manage(tree.locked ? "unlock" : "lock"), manage("remove"));
     }
   }
   actions.push({ id: "path", label: "Copy directory path", onSelect: () => copy(cwd) });
