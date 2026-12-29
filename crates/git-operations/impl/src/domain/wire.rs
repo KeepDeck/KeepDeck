@@ -257,6 +257,7 @@ pub struct GitRepository {
 pub struct GitReference {
     pub name: GitName,
     pub oid: String,
+    pub commit: Option<String>,
     pub symbolic: Option<GitName>,
     pub upstream: Option<GitName>,
 }

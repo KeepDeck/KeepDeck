@@ -28,7 +28,7 @@ pub(super) fn prepare(pin: &Pin, repo: &GitRepository, head: &GitHead, boundary:
     {
         return;
     }
-    let mut starts: Vec<_> = repo.refs.iter().map(|r| r.oid.clone()).collect();
+    let mut starts: Vec<_> = repo.refs.iter().filter_map(|r| r.commit.clone()).collect();
     if let GitHead::Branch { oid, .. } | GitHead::Detached { oid } = head {
         starts.push(oid.clone());
     }
@@ -195,7 +195,60 @@ impl From<Row> for GitGraphRow {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::infrastructure::{snapshot, tests::git};
     use std::path::Path;
+
+    #[test]
+    fn history_and_tip_search_share_only_commit_targets_of_pinned_refs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        git(dir, &["init", "-q", "-b", "main"], b"");
+        let tree = git(dir, &["mktree"], b"");
+        let main = git(dir, &["commit-tree", &tree], b"main");
+        let tagged = git(dir, &["commit-tree", &tree], b"only via tag");
+        git(dir, &["update-ref", "HEAD", &main], b"");
+        git(dir, &["tag", "-am", "inner", "inner", &tagged], b"");
+        git(dir, &["tag", "-am", "outer", "outer", "inner"], b"");
+        let outer = git(dir, &["rev-parse", "outer"], b"");
+        git(dir, &["tag", "-d", "inner"], b"");
+        git(dir, &["tag", "tree", &tree], b"");
+        let missing = git(dir, &["hash-object", "-w", "--stdin"], b"lost");
+        git(dir, &["tag", "missing", &missing], b"");
+        let objects = dir.join(".git/objects");
+        std::fs::remove_file(objects.join(&missing[..2]).join(&missing[2..])).unwrap();
+
+        let pin = Pin::default();
+        pin.checkout.set(Checkout::open(dir).unwrap()).unwrap();
+        let state = snapshot::read(&pin, "scope".into(), true).unwrap();
+        let repo = state.repository.unwrap();
+        let reference = |name: &str| {
+            let name = GitName::Text(format!("refs/tags/{name}"));
+            repo.refs.iter().find(|r| r.name == name).unwrap()
+        };
+        assert_eq!(reference("outer").oid, outer);
+        assert_eq!(reference("outer").commit.as_ref(), Some(&tagged));
+        assert_eq!(reference("tree").oid, tree);
+        assert!(reference("tree").commit.is_none());
+        assert_eq!(reference("missing").oid, missing);
+        assert!(reference("missing").commit.is_none());
+
+        let tips = pin.prepared.lock().unwrap().clone().unwrap();
+        let page = |query| read(&pin, &tips, &Shared::default(), "scope".into(), query);
+        let history = page(None).unwrap();
+        assert_eq!(history.rows.len(), 2);
+        assert!(history.rows.iter().any(|row| row.oid == main));
+        assert!(history.rows.iter().any(|row| row.oid == tagged));
+        let tip = |oid| page(Some(GitSearch::Tip { oid }));
+        for oid in [main, tagged] {
+            let hit = tip(oid.clone()).unwrap();
+            assert_eq!(hit.rows.len(), 1);
+            assert_eq!(hit.rows[0].oid, oid);
+        }
+        // Tag object IDs remain visible for copying, never as graph tips.
+        for oid in [tree, missing, outer] {
+            assert_eq!(tip(oid), Err(GitFailure::Unavailable));
+        }
+    }
 
     #[test]
     fn release_cancels_the_cursor_on_either_side_of_handle_publication() {

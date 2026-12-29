@@ -37,6 +37,7 @@ pub(super) fn read(
                 .map(|reference| GitReference {
                     name: reference.name.into(),
                     oid: reference.oid,
+                    commit: reference.commit,
                     symbolic: reference.symbolic.map(Into::into),
                     upstream: reference.upstream.map(Into::into),
                 })
