@@ -29,7 +29,7 @@ export type GitConflictAction =
   | { kind: "continue" }
   | { kind: "skip" }
   | { kind: "abort" };
-export type GitConflictOutcome = "completed" | "conflict" | "unknown";
+export type GitConflictOutcome = "completed" | "conflict" | "partial" | "unknown";
 
 export type GitIntegrationKind = "merge" | "rebase";
 
@@ -64,6 +64,34 @@ export interface GitBranchPlan {
   branch: string | null;
   reference: string | null;
   target: string;
+}
+
+export interface GitWorktree {
+  id: string;
+  path: string;
+  head: string | null;
+  branch: string | null;
+  main: boolean;
+  bare: boolean;
+  locked: boolean;
+  prunable: boolean;
+}
+
+export type GitWorktreeAction =
+  | { kind: "create"; path: string; branch: string; commit: string; newBranch: boolean }
+  | { kind: "detach"; path: string; commit: string }
+  | { kind: "move"; id: string; path: string }
+  | { kind: "lock" | "unlock" | "remove"; id: string };
+
+export interface GitWorktreePlan {
+  kind: "worktree";
+  scope: string;
+  version: string;
+  token: string;
+  action: GitWorktreeAction;
+  path: string;
+  head: string;
+  branch: string | null;
 }
 
 export interface GitRemote {
@@ -364,6 +392,7 @@ export type GitCommitResult = { kind: "committed"; oid: string } | { kind: "unkn
 
 export type GitNotice = "changed" | "lost";
 export type GitFailure = "unavailable" | "revoked" | "changed" | "notCheckout" | "headUnavailable"
+  | "worktreeMain" | "worktreeLocked" | "worktreeDestination" | "worktreeExists" | "worktreeUnsupported"
   | "remoteInvalid" | "remoteUrl" | "remoteExists" | "remoteUnsupported"
   | "branchInvalid" | "branchExists" | "branchActive" | "branchUnmerged" | "branchOccupied" | "branchReserved"
   | "busy" | "stale" | "indexTooLarge" | "indexUnsupported" | "indexJournal"
@@ -421,6 +450,12 @@ export interface GitOperations {
     Promise<GitResult<GitBranchPlan>>;
   /** Read configured names even before the first fetch. Local only. */
   remotes(scope: string): Promise<GitResult<GitRemote[]>>;
+  worktrees(scope: string): Promise<GitResult<GitWorktree[]>>;
+  /** Click a data-git-parent button. Only one new child of this folder may be planned. */
+  pickWorktreeParent(scope: string, click: MouseEvent): Promise<GitResult<string | null>>;
+  /** Click a data-git-open button bearing the worktree ID. */
+  openWorktree(scope: string, id: string, click: MouseEvent): Promise<GitResult<void>>;
+  planWorktree(scope: string, version: string, action: GitWorktreeAction): Promise<GitResult<GitWorktreePlan>>;
   /** Check affected tracking refs and local branches. Never contacts a server. */
   planRemote(scope: string, version: string, action: GitRemoteAction): Promise<GitResult<GitRemotePlan>>;
   /** Start the latest preview for this scope once. Never retry a lost response. */

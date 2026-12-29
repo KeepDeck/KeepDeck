@@ -10,7 +10,8 @@ use uuid::Uuid;
 impl GitOperations {
     pub async fn remotes(&self, owner: String, key: String) -> Result<Vec<GitRemote>, GitFailure> {
         match self
-            .request(|ask| Event::Remotes {
+            .request(|ask| Event::Catalog {
+                catalog: super::Catalog::Remotes,
                 ask,
                 owner,
                 key,

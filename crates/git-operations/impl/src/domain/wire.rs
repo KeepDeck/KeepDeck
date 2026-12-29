@@ -7,6 +7,8 @@ mod conflict;
 pub use conflict::*;
 mod index;
 pub use index::*;
+mod worktree;
+pub use worktree::*;
 mod remote;
 pub use remote::*;
 mod revision;
@@ -151,6 +153,11 @@ pub enum GitFailure {
     BranchUnmerged,
     BranchOccupied,
     BranchReserved,
+    WorktreeMain,
+    WorktreeLocked,
+    WorktreeDestination,
+    WorktreeExists,
+    WorktreeUnsupported,
     RemoteInvalid,
     RemoteUrl,
     RemoteExists,

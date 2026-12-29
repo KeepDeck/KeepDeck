@@ -15,6 +15,8 @@ mod remote;
 mod revision;
 mod snapshot;
 mod tree;
+mod worktree;
+pub use worktree::failure as worktree_failure;
 
 use crate::domain::wire::{
     GitCommitPage, GitCommitRange, GitCommitRequest, GitCommitRequirements, GitComparison,
@@ -23,11 +25,13 @@ use crate::domain::wire::{
     GitTraceRequest, GitTreeDirectory, GitTreePage,
 };
 use crate::domain::{
-    update, work, Effect, Event, Listing, Observed, Read, Reply, Revision, Roots, State, Stream,
+    update, work, Catalog, Effect, Event, Listing, Observed, Read, Reply, Revision, Roots, State,
+    Stream,
 };
 use keepdeck_fsm_runtime::request::{PendingReplies, Requester, Response};
 use keepdeck_fsm_runtime::{supervised, Effects, Events, Runtime};
 use keepdeck_git::{checkout::Checkout, repo};
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -109,6 +113,14 @@ impl GitOperations {
     /// The link also supplies a fresh snapshot at admission and completion
     /// so a delayed watch task cannot extend a directory's lifetime.
     pub fn start(
+        manage_worktree: impl Fn(
+                &GitTarget,
+                u64,
+                &keepdeck_git::operation::worktree::Plan,
+            ) -> Result<crate::domain::wire::GitConflictOutcome, GitFailure>
+            + Send
+            + Sync
+            + 'static,
         journal_path: std::path::PathBuf,
         with_write: impl Fn(&GitTarget, u64, Write<'_>, Publish<'_>) -> Result<(), GitFailure>
             + Send
@@ -126,6 +138,7 @@ impl GitOperations {
             index: None,
             journal: Arc::new(journal::Journal::new(journal_path)),
             with_write: Arc::new(with_write),
+            manage_worktree: Arc::new(manage_worktree),
             tips: None,
             preload: None,
             walk: None,
@@ -136,7 +149,7 @@ impl GitOperations {
             conflict: None,
             plan: None,
             requirements: None,
-            remotes: None,
+            catalogs: BTreeMap::new(),
             table: Default::default(),
             changes: None,
             revision: None,
@@ -447,6 +460,7 @@ struct Handler {
     pending: PendingReplies<u64, Reply>,
     watch: Watch,
     with_write: WithWrite,
+    manage_worktree: worktree::Manage,
     index: Option<index::Slot>,
     journal: Arc<journal::Journal>,
     pin: Option<(String, Arc<Pin>)>,
@@ -460,7 +474,7 @@ struct Handler {
     conflict: Option<comparison::Pending>,
     plan: Option<comparison::Pending>,
     requirements: Option<comparison::Pending>,
-    remotes: Option<comparison::Pending>,
+    catalogs: BTreeMap<Catalog, comparison::Pending>,
     table: Arc<revision::Table>,
     changes: Option<comparison::Pending>,
     revision: Option<comparison::Pending>,
@@ -575,9 +589,16 @@ impl Effects<Effect, Event> for Handler {
                     .and_then(|(_, pin)| pin.local.lock().unwrap().take());
             }
             Effect::StopComparison => self.comparison = None,
-            Effect::StopRemotes => self.remotes = None,
-            Effect::ReadRemotes { ask, key } => {
-                self.remotes = Some(self.read_selected(events, ask, key, remote::list));
+            Effect::StopCatalog(catalog) => {
+                self.catalogs.remove(&catalog);
+            }
+            Effect::ReadCatalog { catalog, ask, key } => {
+                let read = match catalog {
+                    Catalog::Remotes => remote::list,
+                    Catalog::Worktrees => worktree::list,
+                };
+                let pending = self.read_selected(events, ask, key, read);
+                self.catalogs.insert(catalog, pending);
             }
             Effect::StopRequirements => self.requirements = None,
             Effect::ReadCommitRequirements { ask, key } => {

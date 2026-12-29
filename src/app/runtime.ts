@@ -73,6 +73,7 @@ import {
   sendStartFacts,
   subscribeLifecycle,
 } from "../ipc/lifecycle";
+import { pickFolder } from "../ipc/dialogs";
 import { createGitOperations } from "./plugins/gitOperations";
 import { createSizeMoves } from "./sizeMoves";
 import { createPlanInputs } from "./planInputs";
@@ -238,6 +239,17 @@ export function createAppRuntime(
       taken: (): number | null => lifecycleConnection.taken(),
       failed: (): boolean => lifecycleConnection.failed(),
       subscribe: listener => lifecycleConnection.subscribe(listener),
+    }, {
+      pickParent: () => pickFolder("Choose a parent folder for the working directory"),
+      async open(cwd): Promise<boolean> {
+        const existing = deckStore.getSnapshot().workspaces.find(ws => ws.cwd === cwd);
+        if (existing) {
+          application.selectWorkspace(existing.id);
+          return true;
+        }
+        const result = await orchestrator.createWorkspace({ name: "", cwd, worktreeBaseDir: null });
+        return result.kind === "accepted";
+      },
     }),
   );
   /** How a pane reads, for anything that has to name one. Read per call — a

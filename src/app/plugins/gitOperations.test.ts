@@ -76,7 +76,24 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-function fixture() {
+function activate<T>(attribute: string, value: string, run: (click: MouseEvent) => Promise<T>) {
+  const button = document.createElement("button");
+  button.dataset[attribute] = value;
+  document.body.append(button);
+  let result: Promise<T> | undefined;
+  try {
+    button.onclick = event => { result = run(event); };
+    const click = new MouseEvent("click", { bubbles: true });
+    Object.defineProperty(click, "isTrusted", { value: true });
+    button.dispatchEvent(click);
+    if (!result) throw new Error("Missing click");
+    return result;
+  } finally {
+    button.remove();
+  }
+}
+
+function fixture(doors?: Parameters<typeof createGitOperations>[3]) {
   const root = {
     instance: workspace.instance, cwd: "/private", assignedAt: 4,
     teams: { review: { cwd: "/other", assignedAt: 8 } },
@@ -101,6 +118,8 @@ function fixture() {
     compareLocal: vi.fn<typeof gitOperations.compareLocal>(),
     conflict: vi.fn<typeof gitOperations.conflict>(),
     planIntegration: vi.fn<typeof gitOperations.planIntegration>(),
+    worktrees: vi.fn<typeof gitOperations.worktrees>(),
+    planWorktree: vi.fn<typeof gitOperations.planWorktree>(),
     remotes: vi.fn<typeof gitOperations.remotes>(),
     planRemote: vi.fn<typeof gitOperations.planRemote>(),
     planBranch: vi.fn<typeof gitOperations.planBranch>(),
@@ -108,12 +127,59 @@ function fixture() {
     applyConflict: vi.fn<typeof gitOperations.applyConflict>(),
     saveResolution: vi.fn<typeof gitOperations.saveResolution>(),
   };
-  const open = createGitOperations(() => roots, ipc);
+  const open = createGitOperations(() => roots, ipc, undefined, doors);
   const first = open(() => true);
   return { ipc, root, roots, open, first, service: first.service };
 }
 
 describe("Git activation and scope", () => {
+  it("confines worktree plans to one child of the freshly picked parent and retires old grants", async () => {
+    const pickParent = vi.fn().mockResolvedValueOnce("/tmp").mockResolvedValueOnce(null);
+    const { ipc, service } = fixture({ pickParent, open: vi.fn() });
+    ipc.snapshot.mockResolvedValue(checkout("first"));
+    await service.discover(workspace);
+    await service.snapshot("first");
+    const action = { kind: "detach", path: "/tmp/test", commit: range.commit } as const;
+    const plan = (path: string) => service.planWorktree("first", "v", { ...action, path });
+    const deny = { ok: false, error: "worktreeDestination" };
+    const pick = (event: MouseEvent) => service.pickWorktreeParent("first", event);
+    expect(await plan(action.path)).toEqual(deny);
+    expect(await activate("gitOpen", "id", pick)).toEqual(revoked);
+    expect(await activate("gitParent", "", pick)).toEqual({ ok: true, value: "/tmp" });
+    for (const path of ["/tmp", "/tmp/", "/tmp/a/b", "/tmp/..", "/tmp/.", "/tmp2/test", "/tmp/a\0b"]) {
+      expect(await plan(path)).toEqual(deny);
+    }
+    expect(ipc.planWorktree).not.toHaveBeenCalled();
+    ipc.planWorktree.mockResolvedValue({ kind: "worktree", scope: "first", version: "v", token: "once",
+      action, head: range.commit, path: action.path, branch: null });
+    expect(await plan(action.path)).toMatchObject({ ok: true });
+    expect(await activate("gitParent", "", pick)).toEqual({ ok: true, value: null });
+    expect(await activate("gitPlan", "once", e => service.startPlan("first", "once", e))).toEqual(stale);
+    expect(await plan(action.path)).toEqual(deny);
+    expect(ipc.startPlan).not.toHaveBeenCalled();
+  });
+
+  it("rechecks the worktree registration and assignment before opening the advertised path", async () => {
+    const open = vi.fn().mockResolvedValue(true);
+    const { root, service, ipc } = fixture({ pickParent: vi.fn(), open });
+    await service.discover(workspace);
+    const row = { path: "/external", id: "one", branch: null, head: range.commit,
+      main: false, bare: false, prunable: false, locked: false };
+    ipc.worktrees.mockResolvedValue([row]);
+    const rows = await service.worktrees("first");
+    if (!rows.ok) throw new Error(rows.error);
+    rows.value[0].path = "/replaced";
+    const run = (event: MouseEvent) => service.openWorktree("first", row.id, event);
+    expect(await activate("gitOpen", "other", run)).toEqual(revoked);
+    expect(await activate("gitOpen", row.id, run)).toEqual(stale);
+    ipc.worktrees.mockResolvedValue([{ ...row, path: "/external" }]);
+    expect(await activate("gitOpen", row.id, run)).toEqual({ ok: true, value: undefined });
+    const pending = activate("gitOpen", row.id, run);
+    root.assignedAt++;
+    expect(await pending).toEqual(revoked);
+    expect(open).toHaveBeenCalledExactlyOnceWith("/external");
+  });
+
   it("discards remote settings and plans when the checkout assignment changes", async () => {
     const { ipc, service, root } = fixture();
     ipc.snapshot.mockResolvedValue(checkout("first"));

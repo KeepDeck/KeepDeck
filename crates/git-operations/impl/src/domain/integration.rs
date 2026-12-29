@@ -3,7 +3,7 @@ use super::wire::{
     GitBranchPlan, GitBranchRequest, GitFailure, GitIntegrationPlan, GitPlanRequest, GitRelation,
     GitStartRequest,
 };
-use super::wire::{GitRemotePlan, GitRemoteRequest};
+use super::wire::{GitRemotePlan, GitRemoteRequest, GitWorktreePlan, GitWorktreeRequest};
 use super::{Effect, Observed, Reply, Selection};
 use std::sync::Arc;
 
@@ -12,6 +12,7 @@ pub(crate) enum Preview {
     Integration(GitPlanRequest),
     Branch(GitBranchRequest),
     Remote(GitRemoteRequest),
+    Worktree(GitWorktreeRequest),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -19,12 +20,14 @@ pub(crate) enum Approval {
     Integration(Arc<GitIntegrationPlan>),
     Branch(Arc<GitBranchPlan>),
     Remote(Arc<GitRemotePlan>),
+    Worktree(Arc<GitWorktreePlan>),
 }
 
 impl Approval {
     fn matches(&self, token: &str, selection: &super::comparison::Comparison) -> bool {
         let (expected, version) = match self {
             Self::Integration(plan) => (&plan.token, &plan.version),
+            Self::Worktree(plan) => (&plan.token, &plan.version),
             Self::Remote(plan) => (&plan.token, &plan.version),
             Self::Branch(plan) => (&plan.token, &plan.version),
         };
@@ -66,6 +69,7 @@ impl Selection {
     pub(super) fn plan(&mut self, ask: u64, request: Preview, effects: &mut Vec<Effect>) {
         let (attempt, version) = match &request {
             Preview::Integration(r) => (r.attempt, &r.version),
+            Preview::Worktree(r) => (r.attempt, &r.version),
             Preview::Remote(r) => (r.attempt, &r.version),
             Preview::Branch(r) => (r.attempt, &r.version),
         };

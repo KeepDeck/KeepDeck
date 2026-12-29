@@ -16,6 +16,7 @@ pub(crate) const GRAPH_PAGE_SIZE: usize = 128;
 
 use keepdeck_fsm::{stay, to, Next, Owed};
 use keepdeck_lifecycle_api::{LiveDirectory, LiveRoots};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use wire::{
     GitComparison, GitExtent, GitFailure, GitGraphPage, GitGraphRequest, GitLocalRequest,
@@ -44,6 +45,12 @@ impl Roots {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Catalog {
+    Remotes,
+    Worktrees,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Selection {
     key: String,
@@ -51,7 +58,7 @@ struct Selection {
     generation: u64,
     pending: Option<u64>,
     requirements: Option<u64>,
-    remotes: Option<u64>,
+    catalogs: BTreeMap<Catalog, u64>,
     extent: Option<GitExtent>,
     waiting: Option<u64>,
     notice: Notice,
@@ -123,6 +130,7 @@ pub(crate) enum Observed {
     Snapshot(Box<GitSnapshot>),
     CommitRequirements(wire::GitCommitRequirements),
     Remotes(Vec<wire::GitRemote>),
+    Worktrees(Vec<wire::GitWorktree>),
     CommitResult(wire::GitCommitResult),
     Page(GitGraphPage),
     Tree(GitTreePage),
@@ -248,7 +256,8 @@ pub(crate) enum Event {
         key: String,
         roots: Roots,
     },
-    Remotes {
+    Catalog {
+        catalog: Catalog,
         ask: u64,
         owner: String,
         key: String,
@@ -381,11 +390,12 @@ pub(crate) enum Effect {
     DropPreload,
     AcceptLocal(String),
     StopComparison,
-    ReadRemotes {
+    ReadCatalog {
+        catalog: Catalog,
         ask: u64,
         key: String,
     },
-    StopRemotes,
+    StopCatalog(Catalog),
     StopRequirements,
     ReadCommitRequirements {
         ask: u64,
@@ -471,8 +481,8 @@ impl State {
             old.comparison.stop(scope_cause, effects);
             old.conflict.stop(scope_cause, effects);
             old.planner.stop(scope_cause, effects);
-            if let Some(ask) = old.remotes {
-                effects.push(Effect::StopRemotes);
+            for (catalog, ask) in old.catalogs {
+                effects.push(Effect::StopCatalog(catalog));
                 effects.push(Effect::Answer(ask, Err(scope_cause)));
             }
             if let Some(ask) = old.requirements {
@@ -678,7 +688,7 @@ impl State {
                     generation: at.generation,
                     pending: Some(ask),
                     requirements: None,
-                    remotes: None,
+                    catalogs: BTreeMap::new(),
                     extent: None,
                     waiting: None,
                     notice: Notice::Quiet,
@@ -756,18 +766,19 @@ impl State {
                 };
                 current.comparison.request(key, ask, request, effects);
             }
-            Event::Remotes {
+            Event::Catalog {
+                catalog,
                 ask,
                 owner,
                 key,
                 roots,
             } => {
                 if let Some(current) = self.reader(roots, &owner, &key, ask, true, effects) {
-                    if let Some(old) = current.remotes.replace(ask) {
-                        effects.push(Effect::StopRemotes);
+                    if let Some(old) = current.catalogs.insert(catalog, ask) {
+                        effects.push(Effect::StopCatalog(catalog));
                         effects.push(Effect::Answer(old, Err(GitFailure::Stale)));
                     }
-                    effects.push(Effect::ReadRemotes { ask, key });
+                    effects.push(Effect::ReadCatalog { catalog, ask, key });
                 }
             }
             Event::CommitRequirements {
@@ -796,9 +807,13 @@ impl State {
                 let Some(current) = self.selected.as_mut().filter(|s| s.key == key) else {
                     return;
                 };
-                if current.remotes == Some(ask) {
-                    current.remotes = None;
-                    effects.push(Effect::StopRemotes);
+                if let Some(catalog) = current
+                    .catalogs
+                    .iter()
+                    .find_map(|(&kind, &id)| (ask == id).then_some(kind))
+                {
+                    current.catalogs.remove(&catalog);
+                    effects.push(Effect::StopCatalog(catalog));
                 } else if current.requirements == Some(ask) {
                     current.requirements = None;
                     effects.push(Effect::StopRequirements);

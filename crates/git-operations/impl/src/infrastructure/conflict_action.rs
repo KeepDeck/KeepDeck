@@ -115,6 +115,7 @@ fn recorded(
     let pending = match &request {
         OperationWrite::Start { id, plan } => match plan {
             Approval::Integration(plan) => journal.begin_integration(checkout, id.clone(), plan),
+            Approval::Worktree(_) => return Err(Failure::WorktreeUnsupported),
             Approval::Remote(plan) => {
                 journal.begin_remote(checkout, id.clone(), plan.action.operation())
             }
@@ -126,6 +127,10 @@ fn recorded(
     }
     .map_err(|_| Failure::IndexJournal)?;
     let result = match request {
+        OperationWrite::Start {
+            plan: Approval::Worktree(_),
+            ..
+        } => Err(Failure::WorktreeUnsupported),
         OperationWrite::Conflict(request) => perform(checkout, &request),
         OperationWrite::Start {
             plan: Approval::Remote(plan),
@@ -185,12 +190,22 @@ impl Handler {
     ) {
         let pin = self.checkout_pin(&key);
         let with_write = self.with_write.clone();
+        let manage_worktree = self.manage_worktree.clone();
         let journal = self.journal.clone();
         events.spawn(async move {
             let result = supervised(move || {
                 let Some(checkout) = pin.as_ref().and_then(|pin| pin.checkout.get()) else {
                     return Ok(Err(Failure::Revoked));
                 };
+                // Lifecycle owns the reservation, repository lock and journal for worktrees.
+                if let OperationWrite::Start {
+                    plan: Approval::Worktree(displayed),
+                    ..
+                } = &request
+                {
+                    return Ok(super::worktree::confirmed(checkout, displayed)
+                        .and_then(|plan| manage_worktree(&target, generation, &plan)));
+                }
                 // Continuing or aborting can move shared refs as well as HEAD.
                 let write = match &request {
                     OperationWrite::Conflict(GitConflictActionRequest {

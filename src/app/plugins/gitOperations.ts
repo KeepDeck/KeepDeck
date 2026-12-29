@@ -1,5 +1,5 @@
 import type {
-  GitTracePage,
+  GitTracePage, GitWorktreePlan,
   GitIndexAction, GitCommitPage, GitComparison, GitFile, GitGraphPage, GitTreePage, GitNotice, GitOperations, GitResult,
   GitRemotePlan, GitBranchPlan, GitIntegrationPlan, GitConflictOutcome, GitConflictAction, GitConflictFile, GitScope, GitSnapshot, WorkspaceRef,
 } from "@keepdeck/plugin-api";
@@ -38,6 +38,11 @@ type Selection = {
   reading?: boolean;
   checkingCommit?: boolean;
   checkingRemotes?: boolean;
+  checkingWorktrees?: boolean;
+  openingWorktree?: boolean;
+  pickingParent?: boolean;
+  parent?: string;
+  worktrees?: Map<string, string>;
   commitAttempt?: number;
   conflictAttempt?: number;
   writing?: boolean;
@@ -60,7 +65,7 @@ const maxResolutionBytes = 1_048_576;
 // A real mouse or keyboard activation of a mounted button. The event path
 // disappears after dispatch. Use the DOM method across adopted windows.
 const consumed = new WeakSet<Event>();
-function takeClick(click: MouseEvent, action: GitIndexAction | "commit" | "resolution" | GitConflictAction | { token: string }) {
+function takeClick(click: MouseEvent, action: GitIndexAction | "commit" | "resolution" | GitConflictAction | { token: string } | { open: string } | "worktreeParent") {
   if (!click?.isTrusted || click.type !== "click" || click.defaultPrevented || consumed.has(click)) return false;
   try {
     const path = Event.prototype.composedPath.call(click);
@@ -69,10 +74,13 @@ function takeClick(click: MouseEvent, action: GitIndexAction | "commit" | "resol
     if (!button?.isConnected || button.matches(":disabled") || button.closest("[inert], [aria-disabled=true]")) return false;
     if (typeof action === "object" && "token" in action) {
       if (button.dataset.gitPlan !== action.token) return false;
+    } else if (typeof action === "object" && "open" in action) {
+      if (!action.open || button.dataset.gitOpen !== action.open) return false;
     } else if (typeof action === "object") {
       const expected = action.kind === "resolve" ? action.choice + "-" + action.index : action.kind;
       if (button.dataset.gitConflict !== expected) return false;
     } else switch (action) {
+      case "worktreeParent": if (button.dataset.gitParent !== "") return false; break;
       case "resolution": if (button.dataset.gitResolution !== "") return false; break;
       case "commit": if (button.dataset.gitCommit !== "") return false; break;
       default: if (button.dataset.gitIndex !== action) return false;
@@ -103,6 +111,11 @@ function failure(error: unknown): { ok: false; error: GitFailure } {
     case "commitMessage":
     case "resolutionUnsupported":
     case "resolutionTooLarge":
+    case "worktreeMain":
+    case "worktreeLocked":
+    case "worktreeDestination":
+    case "worktreeExists":
+    case "worktreeUnsupported":
     case "remoteInvalid":
     case "remoteUrl":
     case "remoteExists":
@@ -138,9 +151,22 @@ function targetOf(roots: Roots, ref: WorkspaceRef, teamId?: string): GitTarget |
   return { workspace, instance, assignedAt: root.assignedAt, team };
 }
 
+interface WorktreeDoors {
+  pickParent(): Promise<string | null>;
+  open(path: string): Promise<boolean>;
+}
+
+function directChild(parent: string | undefined, path: string) {
+  if (!parent || !parent.startsWith("/") || typeof path !== "string") return false;
+  const prefix = parent === "/" ? "/" : parent + "/";
+  if (!path.startsWith(prefix)) return false;
+  const name = path.slice(prefix.length);
+  return !!name && name !== "." && name !== ".." && !name.includes("/") && !name.includes("\0") && name.trim() === name;
+}
+
 /** One queue per host. Only ownership changes are serialized. A slow
  * discovery must never hold up revocation or the next selection. */
-export function createGitOperations(roots: Roots, ipc = gitOperations, publication?: GitRootPublication) {
+export function createGitOperations(roots: Roots, ipc = gitOperations, publication?: GitRootPublication, doors?: WorktreeDoors) {
   let tail = Promise.resolve();
   let retiring: string | undefined;
   function enqueue<T>(job: () => Promise<T>): Promise<T> {
@@ -282,7 +308,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
       }
     }
 
-    async function versioned<T extends Page | GitComparison | GitFile | GitTracePage | GitConflictFile | GitIntegrationPlan | GitBranchPlan | GitRemotePlan>(
+    async function versioned<T extends Page | GitComparison | GitFile | GitTracePage | GitConflictFile | GitIntegrationPlan | GitBranchPlan | GitRemotePlan | GitWorktreePlan>(
       source: Source,
       scope: string,
       version: string,
@@ -378,7 +404,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
       }
     }
 
-    async function inspect<T>(scope: string, field: "checkingCommit" | "checkingRemotes",
+    async function inspect<T>(scope: string, field: "checkingCommit" | "checkingRemotes" | "checkingWorktrees",
       read: (owner: string, scope: string) => Promise<T>): Promise<GitResult<T>> {
       const selection = selected;
       if (!owner || !selection || !current(selection) || typeof scope !== "string" || selection.scope !== scope) {
@@ -438,6 +464,71 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
       },
       snapshot: (scope) => read(scope, "reading", ipc.snapshot),
       commitRequirements: scope => inspect(scope, "checkingCommit", ipc.commitRequirements),
+      async worktrees(scope) {
+        const selection = selected;
+        const result = await inspect(scope, "checkingWorktrees", ipc.worktrees);
+        if (!result.ok) return result;
+        if (!selection || !current(selection)) return failure("revoked");
+        // Keep the advertised IDs and paths separate from the plugin's mutable rows.
+        selection.worktrees = new Map(result.value.filter(row => !row.bare && !row.prunable)
+          .map(row => [row.id, row.path]));
+        return result;
+      },
+      async openWorktree(scope, id, click) {
+        const selection = selected;
+        if (!selection || !current(selection) || selection.scope !== scope || !takeClick(click, { open: id })) {
+          return failure("revoked");
+        }
+        if (!doors) return failure("unavailable");
+        if (selection.openingWorktree || selection.writing) return failure("busy");
+        const path = selection.worktrees?.get(id);
+        if (!path || path.trim() !== path || !path.startsWith("/")) return failure("stale");
+        selection.openingWorktree = true;
+        try {
+          const fresh = await inspect(scope, "checkingWorktrees", ipc.worktrees);
+          if (!fresh.ok) return fresh;
+          if (!current(selection)) return failure("revoked");
+          const { workspace, team } = selection.target;
+          const root = roots().get(workspace);
+          if (path === (team ? root?.teams[team.id]?.cwd : root?.cwd)
+            || !fresh.value.some(row => row.id === id && row.path === path && !row.bare && !row.prunable)) {
+            return failure("stale");
+          }
+          return await doors.open(path) ? { ok: true, value: undefined } : failure("unavailable");
+        } catch {
+          return failure("unavailable");
+        } finally {
+          selection.openingWorktree = false;
+        }
+      },
+      async pickWorktreeParent(scope, click) {
+        const selection = selected;
+        if (!selection || !current(selection) || selection.scope !== scope || !takeClick(click, "worktreeParent")) {
+          return failure("revoked");
+        }
+        if (!doors) return failure("unavailable");
+        if (selection.pickingParent || selection.writing) return failure("busy");
+        selection.plan = undefined;
+        selection.parent = undefined;
+        selection.pickingParent = true;
+        try {
+          const path = await doors.pickParent();
+          if (!current(selection)) return failure("revoked");
+          selection.parent = path ?? undefined;
+          return { ok: true, value: path };
+        } catch {
+          return failure("unavailable");
+        } finally {
+          selection.pickingParent = false;
+        }
+      },
+      planWorktree(scope, version, action) {
+        if ("path" in action && !directChild(selected?.parent, action.path)) {
+          return Promise.resolve(failure("worktreeDestination"));
+        }
+        return versioned({ stream: "plan" }, scope, version,
+          (key, attempt) => ipc.planWorktree(key, scope, { version, action, attempt }));
+      },
       remotes: scope => inspect(scope, "checkingRemotes", ipc.remotes),
       graph: (scope, version, next) => page("history", scope, version, next, ipc.graph),
       search: (scope, version, query, next) => page("search", scope, version, next,
@@ -474,6 +565,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
         if (selection.writing) return failure("busy");
         if (!token || selection.plan?.planToken !== token) return failure("stale");
         selection.plan = undefined;
+        selection.parent = undefined;
         const id = crypto.randomUUID();
         return runOperation(selection, id, () => ipc.startPlan(key, scope, { id, token }));
       },
