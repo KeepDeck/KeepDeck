@@ -32,6 +32,8 @@ function Effects({ plan }: { plan: GitRemotePlan }) {
       <span>New fetch URL</span><bdi>{gitName(action.url)}</bdi>
       <span>New push URL</span><bdi>{gitName(action.push ?? action.url)}</bdi>
     </div>}
+    {action.kind === "setUrl" && (action.push ?? action.url) !== (oldPush ?? oldUrl) &&
+      <p>Branches without explicit remote settings may also push to <bdi>{gitName(action.name)}</bdi> by default, even if they aren’t listed.</p>}
     {branches.length > 0 && <details open>
       <summary>Local branches ({branches.length})</summary>
       <div className="kdg-remote-list kd-selectable">{branches.map(gitName).join("\n")}</div>

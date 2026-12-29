@@ -268,7 +268,7 @@ async function client(refs: GitReference[] = [], configured: GitRemote[] = [], r
     const clears = action.kind === "remove" || (action.kind === "setUrl" && action.url !== old?.url);
     return { ok: true, value: {
       kind: "remote", action, scope, version, token: "remote-plan", oldUrl: old?.url ?? null, oldPush: old?.push ?? null,
-      branches: old ? ["topic"] : [], refs: clears ? ["refs/remotes/origin/topic"] : [],
+      branches: old && (action.kind !== "setUrl" || clears) ? ["topic"] : [], refs: clears ? ["refs/remotes/origin/topic"] : [],
     } };
   });
   const worktrees = vi.fn<GitOperations["worktrees"]>().mockResolvedValue({ ok: true, value: registered });
@@ -1283,6 +1283,8 @@ it("previews the effects of a push-only edit separately from changing the fetch 
   remoteField("Push URL", "ssh://example.test/push");
   await checkRemote();
   expect(host.textContent).toContain("Only the push URL changes");
+  expect(host.textContent).not.toContain("Local branches (");
+  expect(host.textContent).toContain("Branches without explicit remote settings may also push to origin by default");
   expect(host.textContent).not.toContain("refs/remotes/origin/topic");
   expect(confirm()).toBeTruthy();
   remoteField("Push URL", origin.push);
