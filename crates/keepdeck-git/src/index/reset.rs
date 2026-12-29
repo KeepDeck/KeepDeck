@@ -11,7 +11,7 @@ use crate::{commit, compare, operation, snapshot::Snapshot, status::StatusKind};
 pub use apply::{restore, run};
 use keepdeck_fs::beneath::open_dir;
 pub use restore::preview_restore;
-pub use saved::{point, Point};
+pub use saved::{copies, point, Point};
 use std::collections::{BTreeSet, HashSet};
 use std::sync::atomic::AtomicBool;
 

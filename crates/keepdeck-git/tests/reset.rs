@@ -294,6 +294,17 @@ fn recover_history_and_the_only_staged_copy_after_restart_refresh_and_pruning() 
         let c = Checkout::open(dir).unwrap();
         let point = reset::point(&c, &path).unwrap();
         assert_eq!(point.before, head);
+        if mode == Mode::Hard {
+            let lock = dir.join(".git/index.lock");
+            fs::write(&lock, "another writer").unwrap();
+            let copies = reset::copies(&c, &path).unwrap();
+            let output = storage.path().join(copies.save(storage.path()).unwrap());
+            let oid = git(dir, &["hash-object", "--stdin"], b"B");
+            assert_eq!(fs::read(output.join(format!("staged-{oid}.bin"))).unwrap(), b"B");
+            assert_eq!(fs::read(output.join("working-0.bin")).unwrap(), original);
+            assert_eq!(fs::read(&lock).unwrap(), b"another writer");
+            fs::remove_file(lock).unwrap();
+        }
         let v = version(&c);
         let back = reset::preview_restore(&c, &v, &path).unwrap();
         assert_eq!(back.after, head);

@@ -137,6 +137,12 @@ pub fn point(c: &Checkout, path: &Path) -> Result<Point, Error> {
     header(c, &mut checked(c, path)?.as_slice())
 }
 
+pub fn copies(c: &Checkout, path: &Path) -> Result<crate::index::Copies, Error> {
+    let saved = Saved::load(c, path)?;
+    let (scratch, _) = saved.verify()?;
+    crate::index::Copies::reset(saved.work, scratch)
+}
+
 impl Saved {
     pub(super) fn load(c: &Checkout, path: &Path) -> Result<Self, Error> {
         Self::decode(c, &checked(c, path)?)

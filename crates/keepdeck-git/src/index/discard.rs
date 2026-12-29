@@ -384,6 +384,13 @@ impl Archive {
     }
 }
 
+/// Read only the pinned archive. Neither an index lock nor later edits
+/// prevent extraction of the original working and staged bytes.
+pub fn copies(c: &Checkout, backup: &Path, digest: [u8; 32]) -> Result<super::Copies, Error> {
+    let archive = Archive::load(c, backup, digest)?;
+    Ok(super::Copies::discard(archive.entries))
+}
+
 /// Report observations only. A matching file does not identify its writer.
 pub fn inspect(checkout: &Checkout, backup: &Path, digest: [u8; 32]) -> Result<Inspection, Error> {
     Archive::load(checkout, backup, digest)?.inspect(checkout, &super::evidence(checkout)?)

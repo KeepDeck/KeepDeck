@@ -6,6 +6,7 @@ mod archive;
 pub mod discard;
 mod edit;
 mod evidence;
+mod extract;
 mod inputs;
 mod lock;
 mod partial;
@@ -14,6 +15,7 @@ pub mod stash;
 
 pub(crate) use evidence::state_digest;
 pub use evidence::{evidence, evidence_at, Evidence};
+pub use extract::Copies;
 pub use partial::Partial;
 
 use crate::{

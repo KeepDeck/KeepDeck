@@ -4,7 +4,7 @@ mod support;
 use keepdeck_git::{
     checkout::Checkout,
     index::{
-        discard::{inspect, prepare, restore, State},
+        discard::{copies, inspect, prepare, restore, State},
         Error,
     },
     snapshot,
@@ -108,6 +108,38 @@ fn the_reopened_archive_distinguishes_partial_effects_and_foreign_edits() {
     assert!(!inspect(&c, &file, digest).unwrap().index_matches);
     fs::write(&file, b"incomplete").unwrap();
     assert!(inspect(&c, &file, digest).is_err());
+}
+
+#[test]
+fn export_is_private_and_never_uses_saved_names_or_the_checkout_as_destinations() {
+    use std::os::unix::ffi::OsStrExt;
+    let dir = private();
+    let storage = private();
+    let repo = dir.path();
+    let c = setup(repo);
+    let mut names = paths();
+    let raw = b"manifest.tsv\t\n%\x7f";
+    fs::write(repo.join(std::ffi::OsStr::from_bytes(raw)), b"raw").unwrap();
+    names.push(raw.to_vec());
+    let archive = storage.path().join("point");
+    let digest = prepare(&c, &version(&c), &names).unwrap().backup(&c, &archive).unwrap();
+    let lock = repo.join(".git/index.lock");
+    fs::write(&lock, "another writer").unwrap();
+    fs::write(repo.join("file"), b"later").unwrap();
+    let export = |parent: &Path| copies(&c, &archive, digest).unwrap().save(parent);
+    assert!(export(repo).is_err());
+    let link = storage.path().join("link");
+    symlink(repo, &link).unwrap();
+    assert!(export(&link).is_err());
+    let output = storage.path().join(export(storage.path()).unwrap());
+    assert_eq!(fs::metadata(&output).unwrap().permissions().mode() & 0o777, 0o700);
+    assert_eq!(fs::read(output.join("working-0.bin")).unwrap(), b"C\0\xff");
+    assert_eq!(fs::read(output.join("staged-0.bin")).unwrap(), b"B");
+    assert_eq!(fs::read(output.join("working-3.bin")).unwrap(), b"raw");
+    let manifest = fs::read_to_string(output.join("manifest.tsv")).unwrap();
+    assert!(manifest.contains("manifest.tsv%09%0A%25%7F\tworking-3.bin"));
+    assert_eq!(fs::read(lock).unwrap(), b"another writer");
+    assert_eq!(fs::read(repo.join("file")).unwrap(), b"later");
 }
 
 #[test]

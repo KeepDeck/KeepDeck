@@ -325,7 +325,7 @@ impl<'a> Edit<'a> {
             &[],
             INDEX_BYTES,
         )?;
-        Ok(entries(&data, &positions(paths))?.0)
+        selected_rows(&data, paths)
     }
 
     /// Replace exact stage-zero rows in a private index. Neither tree
@@ -592,6 +592,13 @@ fn positions(paths: &[Vec<u8>]) -> HashMap<&[u8], usize> {
         .enumerate()
         .map(|(i, p)| (p.as_slice(), i))
         .collect()
+}
+
+pub(super) fn selected_rows(
+    data: &[u8],
+    paths: &[Vec<u8>],
+) -> Result<Vec<Option<Stage>>, Error> {
+    Ok(entries(data, &positions(paths))?.0)
 }
 
 pub(super) struct WorkingIndex {
