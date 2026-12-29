@@ -129,13 +129,16 @@ it("publishes a current branch plan once and reconciles a lost reply on reopenin
   session.update({ place: "hidden" });
   git.discover.mockResolvedValueOnce(ok({ ...scope("new"), recovery: {
     kind: "branch", id: "receipt", at: 1, operation: "create", head: target, target, status: "applied",
+  }, earlierRecovery: {
+    kind: "conflict", id: "previous", at: 1, action: { kind: "continue" }, stopped: false, status: "unknown",
   } }));
   session.update(panel);
   await until(session, s => s.scope?.scope === "new");
   response.resolve({ ...ok("unknown" as const), receiptId: "receipt" });
   await done;
   expect(session.getSnapshot().recent).toMatchObject([
-    { action: "operation", command: "create", outcome: "completed", previousHead: target },
+    { action: "operation", command: "create", outcome: "completed", previousHead: target, receiptId: "receipt" },
+    { action: "operation", command: "continue", outcome: "unknown", receiptId: "previous" },
   ]);
   expect(git.startPlan).toHaveBeenCalledOnce();
   session.dispose();
