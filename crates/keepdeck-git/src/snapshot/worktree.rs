@@ -26,7 +26,11 @@ impl WorktreeFile {
         self.verify(stat_beneath(&dir, path))?;
         let file = match (self.stat.kind, self.mode) {
             (Kind::Dir, Some(0o160000)) => return Ok(Body::Gitlink),
-            (Kind::Link, None | Some(0o120000)) => return Ok(Body::Symlink),
+            // With core.symlinks=false Git stores the target in a regular
+            // file but keeps the link mode in the worktree status.
+            (Kind::Link, None | Some(0o120000)) | (Kind::File, Some(0o120000)) => {
+                return Ok(Body::Symlink)
+            }
             (Kind::File, None | Some(0o100644 | 0o100755)) => {
                 open_beneath(&dir, path).map_err(failure)?
             }

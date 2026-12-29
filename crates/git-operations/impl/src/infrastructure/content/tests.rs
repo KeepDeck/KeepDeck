@@ -109,6 +109,48 @@ fn binds_the_worktree_side_to_its_status_row_and_file_identity() {
 }
 
 #[test]
+fn distinguishes_an_emulated_symlink_from_a_regular_file_replacing_it() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = temp.path();
+    git(repo, &["init", "-q"]);
+    let link = repo.join("link");
+    symlink("target", &link).unwrap();
+    git(repo, &["add", "link"]);
+    git(
+        repo,
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "commit",
+            "-qm",
+            "link",
+        ],
+    );
+    git(repo, &["config", "core.symlinks", "false"]);
+    fs::remove_file(&link).unwrap();
+    git(repo, &["restore", "link"]);
+    assert!(link.is_file());
+    fs::write(&link, "other target").unwrap();
+
+    let checkout = Checkout::open(repo).unwrap();
+    let read = |expected| {
+        let snapshot = snapshot::read(&checkout, false).unwrap();
+        assert_eq!(snapshot.status.entries[0].unstaged, expected);
+        worktree(&checkout, &snapshot.worktree[0], &AtomicBool::new(false))
+    };
+    assert_eq!(read('M'), Ok(GitContent::Symlink));
+    git(repo, &["config", "core.symlinks", "true"]);
+    assert_eq!(
+        read('T'),
+        Ok(GitContent::Text {
+            text: "other target".into()
+        })
+    );
+}
+
+#[test]
 fn never_follows_a_link_or_reads_a_submodule_as_a_blob() {
     let temp = tempfile::tempdir().unwrap();
     let repo = temp.path();
