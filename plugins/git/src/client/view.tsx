@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import type { GitBranchPlan, GitCommitRequirements, GitFailure, GitGraphRow, GitHead, GitTagPlan, GitOperations, GitRemotePlan, GitWorktreePlan, PluginClipboard, ViewContribution } from "@keepdeck/plugin-api";
+import type { GitBranchPlan, GitCommitRequirements, GitFailure, GitGraphRow, GitHead, GitStashPlan, GitTagPlan, GitOperations, GitRemotePlan, GitWorktreePlan, PluginClipboard, ViewContribution } from "@keepdeck/plugin-api";
 import { BackIcon, Button, ContextMenu, GitBranchIcon, noAutoCorrect, RefreshIcon } from "@keepdeck/ui-kit";
 import type { StepChange } from "@keepdeck/ui-kit/DiffView";
 import { isEventNode } from "@keepdeck/ui-kit/useAwayClose";
@@ -10,6 +10,7 @@ import { WorktreeForm } from "./WorktreeForm";
 import { PushRecovery } from "./PushRecovery";
 import { FetchForm } from "./FetchForm";
 import { ContactForm } from "./ContactForm";
+import { StashForm } from "./StashForm";
 import { TagForm } from "./TagForm";
 import { TrackingForm } from "./TrackingForm";
 import { BranchPushForm } from "./BranchPushForm";
@@ -86,6 +87,7 @@ function commitNotice(requirements: GitCommitRequirements | "checking" | "unavai
 type Clipboard = Pick<PluginClipboard, "writeText">;
 type FormTarget = { type: "publish" } | { type: "recovery" } | { type: "fetch" } | { type: "branch"; action: BranchTarget } | { type: "remote"; action: RemoteSelection }
   | { type: "push"; action: PushTarget }
+  | { type: "stash" }
   | { type: "tag"; action: TagTarget }
   | { type: "tracking"; action: TrackingTarget }
   | { type: "reflog"; reference: string | null }
@@ -284,7 +286,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
       toggle: () => expanded ? closeForm() : openForm(target, true),
     };
   }
-  function startPlan(plan: GitTagPlan | GitBranchPlan | GitRemotePlan | GitWorktreePlan, click: MouseEvent) {
+  function startPlan(plan: GitStashPlan | GitTagPlan | GitBranchPlan | GitRemotePlan | GitWorktreePlan, click: MouseEvent) {
     if (!snapshot) return;
     void session.startPlan(snapshot, plan, click);
     closeForm();
@@ -363,6 +365,9 @@ function Panel({ session, graph, git, preview, clipboard }: {
               onClick={() => form?.target.type === "recovery" ? closeForm() : openForm({ type: "recovery" })}>
               Check push ({scope.pendingPushes.length})
             </Button>}
+          {canPlan && head && head.kind !== "unborn" &&
+            <Button size="sm" variant="ghost" disabled={actions.busy} expanded={form?.target.type === "stash"}
+              onClick={() => form?.target.type === "stash" ? closeForm() : openForm({ type: "stash" })}>Stash</Button>}
           {canPlan && <Button size="sm" variant="ghost" disabled={actions.busy}
             expanded={form?.target.type === "fetch"}
             onClick={() => form?.target.type === "fetch" ? closeForm() : openForm({ type: "fetch" })}>Fetch</Button>}
@@ -441,6 +446,8 @@ function Panel({ session, graph, git, preview, clipboard }: {
             : target.type === "push"
             ? <PushForm git={git} snapshot={snapshot} session={session} target={target.action}
                 busy={actions.busy} leaving={leaving} close={closeForm} />
+            : target.type === "stash"
+            ? <StashForm git={git} snapshot={snapshot} busy={actions.busy} leaving={leaving} close={closeForm} start={startPlan} />
             : target.type === "tag"
             ? <TagForm git={git} snapshot={snapshot} target={target.action}
                 busy={actions.busy} leaving={leaving} close={closeForm} start={startPlan} />

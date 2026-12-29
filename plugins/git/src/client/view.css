@@ -28,7 +28,7 @@
 
 .kdg-panel > .kdg-toolbar > .kdg-target { max-width: 32%; }
 .kdg-panel > .kdg-toolbar > button:last-child, .kdg-toolbar-actions { margin-inline-start: auto; }
-.kdg-toolbar-actions { display: flex; align-items: center; gap: 4px; flex: none; }
+.kdg-toolbar-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; flex: none; max-width: 100%; }
 .kdg-branch { min-width: 0; color: var(--kd-text-2); }
 .kdg-branch > span { white-space: nowrap; }
 @container git-panel (width < 520px) {

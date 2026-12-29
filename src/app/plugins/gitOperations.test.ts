@@ -116,6 +116,8 @@ function fixture(doors?: Parameters<typeof createGitOperations>[3]) {
     file: vi.fn<typeof gitOperations.file>(),
     fileTrace: vi.fn<typeof gitOperations.fileTrace>(),
     tag: vi.fn<typeof gitOperations.tag>(),
+    stashes: vi.fn<typeof gitOperations.stashes>(),
+    planStash: vi.fn<typeof gitOperations.planStash>(),
     planTag: vi.fn<typeof gitOperations.planTag>(),
     reflog: vi.fn<typeof gitOperations.reflog>(),
     planContact: vi.fn<typeof gitOperations.planContact>(),

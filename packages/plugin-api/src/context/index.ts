@@ -224,6 +224,7 @@ export type {
   GitConflictAction, GitConflictChoice, GitConflictOutcome, GitIntegrationKind, GitIntegrationPlan, GitBranchAction, GitBranchPlan,
   GitReflog, GitReflogReason, GitReflogEntry,
   GitAccess, GitDirection, GitContact, GitContactPurpose, GitAdvertisement, GitFetchPlan, GitPushPlan, GitPushCheck, GitPendingPush, GitTrackingChange,
+  GitStashAction, GitStashEntry, GitStashFile, GitStashKey, GitStashKind, GitStashPlan,
   GitTag, GitTagAction, GitTagPlan, GitAmend, GitCommitPlan, GitRemote, GitRemoteAction, GitRemotePlan, GitWorktree, GitWorktreeAction, GitWorktreePlan,
   GitComparison, GitConflictBlock, GitConflictFile, GitConflictSide, GitContent, GitDetail, GitExtent, GitFailure, GitFile, GitFileVersion,
   GitGraphPage, GitGraphRow, GitHead, GitIndexAction, GitIndexRecovery, GitIndexResult, GitIndexSelection, GitLineEdit, GitLineRange, GitLocalView, GitMovement, GitName, GitNotice,

@@ -45,6 +45,34 @@
 }
 .kdg-plan-source span, .kdg-plan-source code { color: var(--kd-text-2); }
 .kdg-plan-source code { font-family: var(--kd-font-mono); }
+.kdg-stash-list {
+  display: grid;
+  gap: 8px;
+  max-height: 240px;
+  overflow-y: auto;
+  padding: 3px;
+}
+.kdg-stash .kdg-stash-list label, .kdg-stash > label:has(input[type="checkbox"]) {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+.kdg-stash input[type="checkbox"] { flex: none; padding: 0; }
+.kdg-stash small, .kdg-stash-entry code { color: var(--kd-text-2); }
+.kdg-stash > .kdg-stash-entry {
+  display: grid;
+  justify-self: stretch;
+  gap: 4px;
+  text-align: start;
+  padding: 8px;
+  color: inherit;
+  background: var(--kd-canvas);
+  border: 1px solid var(--kd-seam-strong);
+  border-radius: var(--kd-radius-control);
+  font: inherit;
+  overflow-wrap: anywhere;
+}
+.kdg-stash-entry:hover { background: var(--kd-hover); }
 .kdg-tag-message { white-space: pre-wrap; }
 .kdg-tag-form textarea { resize: vertical; }
 .kdg-plan-form input, .kdg-tag-form textarea {

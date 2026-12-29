@@ -290,7 +290,7 @@ async function client(refs: GitReference[] = [], configured: GitRemote[] = [], r
   const cancelContact = vi.fn<GitOperations["cancelContact"]>().mockResolvedValue(undefined);
   const reflog = vi.fn<GitOperations["reflog"]>();
   const git: GitOperations = {
-    tag: vi.fn(), planTag: vi.fn(), reflog, worktrees, openWorktree, pickWorktreeParent, planWorktree,
+    tag: vi.fn(), planTag: vi.fn(), stashes: vi.fn(), planStash: vi.fn(), reflog, worktrees, openWorktree, pickWorktreeParent, planWorktree,
     remotes, planRemote, planContact, inspectContact, cancelContact, acknowledgePush: vi.fn(),
     planBranch, startPlan, discover, snapshot: vi.fn<GitOperations["snapshot"]>().mockResolvedValue({ ok: true, value: state }),
     graph: async () => ({ ok: true, value: { scope: state.scope, version: "v", rows: [], next: null } }),
@@ -482,6 +482,66 @@ it("replaces a pending form during exit and lets cancellation win before the nex
 });
 
 const origin = { name: "origin", url: "https://example.test/team", push: "ssh://example.test/publish" };
+
+it("keeps an untracked stash selection tied to its snapshot when rows move", async () => {
+  const { git, confirm, startPlan } = await client();
+  const files = (version: string, paths: string[]): GitSnapshot => ({
+    ...snapshot([]), version,
+    changes: paths.map(path => ({ path, staged: "?", unstaged: "?", detail: { kind: "untracked" } })),
+  });
+  vi.mocked(git.snapshot).mockResolvedValueOnce({ ok: true, value: files("before", ["keep", "selected"]) });
+  await act(async () => { window.dispatchEvent(new Event("focus")); });
+  vi.mocked(git.stashes).mockResolvedValue({ ok: true, value: [] });
+  vi.mocked(git.planStash).mockResolvedValue({ ok: true, value: {
+    kind: "stash", scope: "scope", version: "before", token: "save", oid: "c".repeat(40),
+    operation: "saveStash", retains: false, conflicts: [],
+    files: [{ path: "selected", base: null, index: null, working: { mode: 33188, oid: "a".repeat(40) }, untracked: true }],
+  } });
+  await act(async () => fetchButton("Stash").click());
+  const message = present(host.querySelector<HTMLInputElement>(".kdg-stash input"), "message");
+  const set = present(Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set, "input setter");
+  act(() => {
+    set.call(message, "draft");
+    message.dispatchEvent(new Event("input", { bubbles: true }));
+    host.querySelectorAll<HTMLInputElement>(".kdg-stash input[type=checkbox]")[1].click();
+  });
+  await act(async () => fetchButton("Review selected (1)").click());
+  expect(git.planStash).toHaveBeenCalledExactlyOnceWith("scope", "before", { kind: "save", indices: [1], message: "draft" });
+  expect(confirm()?.dataset.gitPlan).toBe("save");
+  vi.mocked(git.snapshot).mockResolvedValueOnce({ ok: true, value: files("after", ["new", "keep", "selected"]) });
+  await act(async () => { window.dispatchEvent(new Event("focus")); });
+  expect(confirm()).toBeNull();
+  expect(git.planStash).toHaveBeenCalledOnce();
+  expect(startPlan).not.toHaveBeenCalled();
+});
+
+it("withdraws stash approval on a conflicting pop and shows a retained staged version before applying", async () => {
+  const { git, startPlan, confirm } = await client();
+  const key = { position: 0, oid: "a".repeat(40), stamp: new Array<number>(32).fill(0) };
+  vi.mocked(git.stashes).mockResolvedValue({ ok: true, value: [{ key, message: "partial", timestamp: 0 }] });
+  vi.mocked(git.planStash).mockImplementation(async (scope, version, action) => {
+    if (action.kind !== "apply") throw Error("expected apply or pop");
+    const stage = (oid: string) => ({ mode: 33188, oid: oid.repeat(40) });
+    return { ok: true, value: {
+      kind: "stash", scope, version, token: action.index ? "full" : "working", oid: key.oid,
+      operation: action.pop ? "popStash" : "applyStash", retains: !action.index,
+      files: [{ path: { bytes: [255] }, base: stage("b"), index: stage("c"), working: stage("d"), untracked: false }],
+      conflicts: action.pop && action.index ? [{ bytes: [255] }] : [],
+    } };
+  });
+  await act(async () => fetchButton("Stash").click());
+  await act(async () => present(host.querySelector<HTMLButtonElement>(".kdg-stash-entry"), "entry").click());
+  expect(confirm()?.dataset.gitPlan).toBe("full");
+  expect(host.textContent).toContain("Staged and unstaged");
+  await act(async () => fetchButton("Pop").click());
+  expect(confirm()).toBeNull();
+  expect(host.querySelector(".kdg-stash [role=alert]")?.textContent).toContain("\\xff");
+  expect(startPlan).not.toHaveBeenCalled();
+  await act(async () => present(host.querySelector<HTMLInputElement>(".kdg-stash input"), "index").click());
+  expect(git.planStash).toHaveBeenLastCalledWith("scope", "status", { kind: "apply", key, pop: true, index: false });
+  await act(async () => fetchButton("Apply and keep stash").click());
+  expect(startPlan).toHaveBeenCalledExactlyOnceWith("scope", "working", expect.any(MouseEvent));
+});
 
 it("opens the first tag from its section and binds annotated content to confirmation", async () => {
   const { git, startPlan, confirm, add } = await client();

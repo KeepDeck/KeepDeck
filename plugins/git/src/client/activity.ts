@@ -1,5 +1,5 @@
 import type { GitBranchAction, GitRemoteAction, GitIntegrationKind, GitConflictAction, GitConflictOutcome,
-  GitFailure, GitIndexAction, GitIndexRecovery, GitIndexResult, GitIndexSelection, GitWorktreeAction } from "@keepdeck/plugin-api";
+  GitStashKind, GitFailure, GitIndexAction, GitIndexRecovery, GitIndexResult, GitIndexSelection, GitWorktreeAction } from "@keepdeck/plugin-api";
 
 export const rangeProblems = {
   rangeNoBase: "No common ancestor in the local history.",
@@ -115,7 +115,11 @@ interface IndexEntry {
   recovered?: Receipt["status"];
 }
 
-export type Operation = "createTag" | "deleteTag" | "publishBranch" | "forceBranch" | "publishTag" | "deleteRemoteTag" | "deleteRemoteBranch" | "fetch" | GitConflictAction["kind"] | GitIntegrationKind | GitBranchAction["kind"]
+export const stashLabels = {
+  saveStash: "Save stash", applyStash: "Apply stash", popStash: "Pop stash", dropStash: "Drop stash",
+} satisfies Record<GitStashKind, string>;
+
+export type Operation = GitStashKind | "createTag" | "deleteTag" | "publishBranch" | "forceBranch" | "publishTag" | "deleteRemoteTag" | "deleteRemoteBranch" | "fetch" | GitConflictAction["kind"] | GitIntegrationKind | GitBranchAction["kind"]
   | ReturnType<typeof remoteOperation | typeof worktreeOperation>;
 
 interface OperationEntry {
@@ -180,7 +184,7 @@ export function createActivity() {
           observation: recovery.kind === "integration" && outcome === "unknown"
             ? { observed: recovery.observed, index: recovery.index } : undefined,
           outcome: recovery.kind === "integration" && recovery.stopped ? "conflict" : outcome === "applied" ? "completed" : outcome });
-      } else if (recovery.kind === "push") {
+      } else if (recovery.kind === "push" || recovery.kind === "stash") {
         record(target, { ...receipt, action: "operation", command: recovery.operation,
           outcome: outcome === "applied" ? "completed" : outcome });
       } else if (recovery.kind === "tag") {

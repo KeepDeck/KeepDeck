@@ -1,7 +1,7 @@
 import type {
   GitTracePage, GitWorktreePlan, GitContact, GitCommitPlan, GitCommitResult,
   GitIndexAction, GitCommitPage, GitComparison, GitFile, GitGraphPage, GitTreePage, GitNotice, GitOperations, GitResult,
-  GitTagPlan, GitRemotePlan, GitBranchPlan, GitIntegrationPlan, GitConflictOutcome, GitConflictAction, GitConflictFile, GitScope, GitSnapshot, WorkspaceRef,
+  GitStashPlan, GitTagPlan, GitRemotePlan, GitBranchPlan, GitIntegrationPlan, GitConflictOutcome, GitConflictAction, GitConflictFile, GitScope, GitSnapshot, WorkspaceRef,
 } from "@keepdeck/plugin-api";
 import type { GitFailure } from "../../ipc/generated/gitOperations/GitFailure";
 import type { GitIndexSelection as WireSelection } from "../../ipc/generated/gitOperations/GitIndexSelection";
@@ -40,6 +40,7 @@ type Selection = {
   reading?: boolean;
   checkingCommit?: boolean;
   checkingRemotes?: boolean;
+  checkingStashes?: boolean;
   checkingTag?: boolean;
   checkingReflog?: boolean;
   checkingWorktrees?: boolean;
@@ -345,7 +346,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
       }
     }
 
-    async function versioned<T extends Page | GitComparison | GitFile | GitTracePage | GitConflictFile | GitIntegrationPlan | GitBranchPlan | GitTagPlan | GitRemotePlan | GitWorktreePlan | GitCommitPlan | GitContact>(
+    async function versioned<T extends Page | GitComparison | GitFile | GitTracePage | GitConflictFile | GitIntegrationPlan | GitBranchPlan | GitStashPlan | GitTagPlan | GitRemotePlan | GitWorktreePlan | GitCommitPlan | GitContact>(
       source: Source,
       scope: string,
       version: string,
@@ -392,7 +393,8 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
         if (source.stream === "plan") {
           if (!("token" in value) || !value.token) return failure("stale");
           pending.planKind = "amend" in value ? "commit" : "access" in value ? "contact" : "operation";
-          if (!("relation" in value) || value.relation !== "current") pending.planToken = value.token;
+          if ((!("relation" in value) || value.relation !== "current") &&
+              (!("conflicts" in value) || !value.conflicts.length)) pending.planToken = value.token;
         }
         if ("selection" in value) {
           if (pending.rows && pending.rows.selection !== value.selection) return failure("stale");
@@ -461,7 +463,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
       }
     }
 
-    async function inspect<T>(scope: string, field: "checkingCommit" | "checkingTag" | "checkingReflog" | "checkingRemotes" | "checkingWorktrees",
+    async function inspect<T>(scope: string, field: "checkingCommit" | "checkingStashes" | "checkingTag" | "checkingReflog" | "checkingRemotes" | "checkingWorktrees",
       read: (owner: string, scope: string) => Promise<T>): Promise<GitResult<T>> {
       const selection = selected;
       if (!owner || !selection || !current(selection) || typeof scope !== "string" || selection.scope !== scope) {
@@ -691,6 +693,10 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
       planRemote: (scope, version, action) =>
         versioned({ stream: "plan" }, scope, version,
           (key, attempt) => ipc.planRemote(key, scope, { version, action, attempt })),
+      stashes: (scope, version) => inspect(scope, "checkingStashes", (key, id) => ipc.stashes(key, id, version)),
+      planStash: (scope, version, action) =>
+        versioned({ stream: "plan" }, scope, version,
+          (key, attempt) => ipc.planStash(key, scope, { version, action, attempt })),
       tag: (scope, version, name) => inspect(scope, "checkingTag", (key, id) => ipc.tag(key, id, version, name)),
       planTag: (scope, version, action) =>
         versioned({ stream: "plan" }, scope, version,

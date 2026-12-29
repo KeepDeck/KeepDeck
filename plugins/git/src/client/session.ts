@@ -1,6 +1,6 @@
 import type {
   GitBranchPlan, GitIntegrationPlan, GitConflictAction, GitCommitRequirements, GitFailure, GitHead, GitIndexAction, GitIndexResult, GitIndexSelection, GitOperations, GitResult, GitScope, GitSnapshot,
-  GitCommitPlan, GitPushPlan, GitTagPlan, GitFetchPlan, GitRemotePlan, GitWorktreePlan, ViewFacts, VisibleView,
+  GitCommitPlan, GitPushPlan, GitStashPlan, GitTagPlan, GitFetchPlan, GitRemotePlan, GitWorktreePlan, ViewFacts, VisibleView,
 } from "@keepdeck/plugin-api";
 import { createActivity, remoteOperation, worktreeOperation, type Entry, type Operation } from "./activity";
 import { hasStaged, workingRows } from "./workingRows";
@@ -319,7 +319,7 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     void read(current, scope);
   }
 
-  type Plan = (GitPushPlan & { kind: "push" }) | (GitFetchPlan & { kind: "fetch" }) | GitIntegrationPlan | GitBranchPlan | GitTagPlan | GitRemotePlan | GitWorktreePlan;
+  type Plan = (GitPushPlan & { kind: "push" }) | (GitFetchPlan & { kind: "fetch" }) | GitIntegrationPlan | GitBranchPlan | GitStashPlan | GitTagPlan | GitRemotePlan | GitWorktreePlan;
   async function runOperation(snapshot: GitSnapshot, action: GitConflictAction | Plan,
     token: string | null, click: MouseEvent) {
     const selection = active;
@@ -332,6 +332,7 @@ export function createSession(git: GitOperations, initial: VisibleView) {
       : action.kind === "push" ? action.history ? action.history.mode === "force" ? "forceBranch" : "publishBranch"
         : action.reference.startsWith("refs/heads/") ? "deleteRemoteBranch"
         : action.after === null ? "deleteRemoteTag" : "publishTag"
+      : action.kind === "stash" ? action.operation
       : action.kind === "tag" ? action.deleting ? "deleteTag" : "createTag"
       : action.kind === "worktree" ? worktreeOperation(action.action.kind)
       : action.kind === "remote" ? remoteOperation(action.action.kind) : action.kind;

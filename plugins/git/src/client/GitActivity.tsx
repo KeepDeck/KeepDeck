@@ -1,6 +1,6 @@
 import { Button, ChevronDownIcon, ChevronUpIcon } from "@keepdeck/ui-kit";
 import { useId, useRef, useState } from "react";
-import { tagRefusals, rangeProblems, branchLabels, branchRefusals, commitRefusals, indexRefusals, remoteLabels, remoteRefusals, resolutionRefusals,
+import { stashLabels, tagRefusals, rangeProblems, branchLabels, branchRefusals, commitRefusals, indexRefusals, remoteLabels, remoteRefusals, resolutionRefusals,
   worktreeLabels, worktreeRefusals, type Entry } from "./activity";
 import { headUnavailable } from "./names";
 import type { SessionState } from "./session";
@@ -38,7 +38,7 @@ function indexObservation(status: "same" | "changed" | "unknown" | undefined) {
 
 function describe(entry: Entry) {
   if (entry.action === "operation") {
-    const name = { ...remoteLabels, renameRemote: remoteLabels.rename, ...branchLabels,
+    const name = { ...stashLabels, ...remoteLabels, renameRemote: remoteLabels.rename, ...branchLabels,
       "worktree.create": worktreeLabels.create, "worktree.detach": worktreeLabels.detach,
       "worktree.move": worktreeLabels.move, "worktree.remove": worktreeLabels.remove,
       "worktree.lock": worktreeLabels.lock, "worktree.unlock": worktreeLabels.unlock,
@@ -51,6 +51,9 @@ function describe(entry: Entry) {
     if (entry.outcome === "partial") return name + " · Partially applied. Check the directory and branch before retrying.";
     if ((entry.command === "publishBranch" || entry.command === "forceBranch" || entry.command === "publishTag" || entry.command === "deleteRemoteTag" || entry.command === "deleteRemoteBranch") && entry.outcome === "unknown") {
       return name + " · Server update not confirmed. Inspect the push destination before trying again.";
+    }
+    if (entry.command in stashLabels && entry.outcome === "unknown") {
+      return name + " · Update unconfirmed. Check the stash list, index and working tree before trying again.";
     }
     if (entry.command === "fetch" && entry.outcome === "unknown") {
       if (entry.recovered === "before") return "Fetch · Tracking refs matched their previous values on open.";

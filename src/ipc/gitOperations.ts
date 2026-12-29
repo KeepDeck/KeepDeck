@@ -14,6 +14,9 @@ import type { GitCommitRange } from "./generated/gitOperations/GitCommitRange";
 import type { GitCommitRequest } from "./generated/gitOperations/GitCommitRequest";
 import type { GitComparison } from "./generated/gitOperations/GitComparison";
 import type { GitTag } from "./generated/gitOperations/GitTag";
+import type { GitStashEntry } from "./generated/gitOperations/GitStashEntry";
+import type { GitStashRequest } from "./generated/gitOperations/GitStashRequest";
+import type { stash as GitStashPlan } from "./generated/gitOperations/stash";
 import type { GitTagRequest } from "./generated/gitOperations/GitTagRequest";
 import type { tag as GitTagPlan } from "./generated/gitOperations/tag";
 import type { branch as GitBranchPlan } from "./generated/gitOperations/branch";
@@ -63,6 +66,10 @@ export const gitOperations = {
     invoke<GitNotice>("git_operations_wait", { owner, scope }),
   snapshot: (owner: string, scope: string) =>
     invoke<GitSnapshot>("git_operations_snapshot", { owner, scope }),
+  stashes: (owner: string, scope: string, version: string) =>
+    invoke<GitStashEntry[]>("git_operations_stashes", { owner, scope, version }),
+  planStash: (owner: string, scope: string, request: GitStashRequest) =>
+    invoke<GitStashPlan>("git_operations_plan_stash", { owner, scope, request }),
   tag: (owner: string, scope: string, version: string, name: string) =>
     invoke<GitTag>("git_operations_tag", { owner, scope, version, name }),
   planTag: (owner: string, scope: string, request: GitTagRequest) =>

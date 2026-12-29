@@ -123,6 +123,48 @@ export interface GitRemote {
   push: string | null;
 }
 
+export interface GitStashKey {
+  position: number;
+  oid: string;
+  /** Identifies this observation of the shared stack. Pass through unchanged. */
+  stamp: number[];
+}
+
+export interface GitStashEntry {
+  key: GitStashKey;
+  message: string;
+  timestamp: number;
+}
+
+export type GitStashAction =
+  | { kind: "save"; indices: number[]; message: string }
+  | { kind: "apply"; key: GitStashKey; index: boolean; pop: boolean }
+  | { kind: "drop"; key: GitStashKey };
+
+export type GitStashKind = "saveStash" | "applyStash" | "popStash" | "dropStash";
+
+export interface GitStashFile {
+  path: GitName;
+  base: GitStage | null;
+  index: GitStage | null;
+  working: GitStage | null;
+  untracked: boolean;
+}
+
+export interface GitStashPlan {
+  kind: "stash";
+  scope: string;
+  version: string;
+  token: string;
+  operation: GitStashKind;
+  oid: string;
+  files: GitStashFile[];
+  /** A nonempty list prevents confirmation. */
+  conflicts: GitName[];
+  /** Restoring only the working tree would miss a distinct staged image. */
+  retains: boolean;
+}
+
 export interface GitTag {
   name: string;
   oid: string;
@@ -170,6 +212,7 @@ export interface GitRemotePlan {
 }
 
 export type GitIndexRecovery =
+  | { kind: "stash"; id: string; at: number; operation: GitStashKind; oid: string; status: PublicationStatus }
   | { kind: "tag"; id: string; at: number; deleting: boolean; status: PublicationStatus }
   | { kind: "push"; id: string; at: number; operation: "publishBranch" | "publishTag" | "deleteRemoteTag" | "deleteRemoteBranch"; status: PublicationStatus }
   | { kind: "fetch"; id: string; at: number; status: PublicationStatus }
@@ -624,9 +667,13 @@ export interface GitOperations {
   /** Preview a full commit ID, optionally pinned to a branch reference. */
   planIntegration(scope: string, version: string, kind: GitIntegrationKind, target: string, reference: string | null):
     Promise<GitResult<GitIntegrationPlan>>;
-  /** Recent local movements, newest first. Null selects this working directory's HEAD. */
   tag(scope: string, version: string, name: string): Promise<GitResult<GitTag>>;
   planTag(scope: string, version: string, action: GitTagAction): Promise<GitResult<GitTagPlan>>;
+  /** Shared stack, newest first. */
+  stashes(scope: string, version: string): Promise<GitResult<GitStashEntry[]>>;
+  /** Save uses exact snapshot rows, including only explicitly selected untracked files. */
+  planStash(scope: string, version: string, action: GitStashAction): Promise<GitResult<GitStashPlan>>;
+  /** Recent local movements, newest first. Null selects this working directory's HEAD. */
   reflog(scope: string, reference: string | null): Promise<GitResult<GitReflog>>;
   /** For restore, supply one complete OID from the local reflog and its source reference. */
   planBranch(scope: string, version: string, action: GitBranchAction, target: string, reference: string | null):

@@ -465,7 +465,7 @@ describe("PluginHost", () => {
       changes: vi.fn(),
       range: vi.fn(), exportPatch: vi.fn(), compareCommit: vi.fn(),
       file: vi.fn(), fileTrace: vi.fn(),
-      conflict: vi.fn(), applyConflict: vi.fn(), planIntegration: vi.fn(), planBranch: vi.fn(), worktrees: vi.fn().mockResolvedValue([]), planWorktree: vi.fn(), remotes: vi.fn(), planRemote: vi.fn(), tag: vi.fn(), planTag: vi.fn(), reflog: vi.fn(), planContact: vi.fn(), inspectContact: vi.fn(), acknowledgePush: vi.fn(), cancelContact: vi.fn(),
+      conflict: vi.fn(), applyConflict: vi.fn(), planIntegration: vi.fn(), planBranch: vi.fn(), worktrees: vi.fn().mockResolvedValue([]), planWorktree: vi.fn(), remotes: vi.fn(), planRemote: vi.fn(), tag: vi.fn(), planTag: vi.fn(), stashes: vi.fn(), planStash: vi.fn(), reflog: vi.fn(), planContact: vi.fn(), inspectContact: vi.fn(), acknowledgePush: vi.fn(), cancelContact: vi.fn(),
       planCommit: vi.fn(), publishCommit: vi.fn(), cancelCommit: vi.fn(),
       startPlan: vi.fn(), saveResolution: vi.fn(), commit: vi.fn(), commitRequirements: vi.fn(), prepareIndex: vi.fn(), decideIndex: vi.fn(),
       compareLocal: vi.fn(),
