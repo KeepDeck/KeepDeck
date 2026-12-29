@@ -130,15 +130,16 @@ impl Contact {
 // A literal dst can resolve to refs/heads/refs/heads/... if the real
 // destination disappears. Pattern matching uses the exact substitution.
 // Only use this in a scratch repo containing exactly one direct ref.
-pub(super) const REFSPEC: &str = "refs/kd/out/*:refs/heads/*";
-
 pub(super) fn projection(receipt: &Receipt) -> Option<String> {
     receipt.after.as_ref()?;
-    let short = receipt.reference.strip_prefix("refs/heads/")?;
+    let short = receipt
+        .reference
+        .strip_prefix("refs/heads/")
+        .or_else(|| receipt.reference.strip_prefix("refs/tags/"))?;
     Some(format!("refs/kd/out/{short}"))
 }
 
-fn stage(
+pub(super) fn stage(
     scratch: &Scratch,
     receipt: &Receipt,
     fast_forward: bool,

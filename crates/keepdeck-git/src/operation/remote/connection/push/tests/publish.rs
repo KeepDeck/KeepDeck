@@ -98,6 +98,11 @@ fn a_disappearing_destination_cannot_redirect_the_push_to_a_nested_branch() {
     git(remote, &["update-ref", "-d", TARGET], b"");
     assert_eq!(publish(approved, &c, remote), Ok(Outcome::Rejected));
     assert_eq!(git(remote, &["rev-parse", &nested], b""), base);
+    assert_eq!(
+        plan(&c, remote, &tip, TARGET, Intent::Normal).err(),
+        Some(BranchError::Push(Error::Contact(Unsupported)))
+    );
+    git(remote, &["update-ref", "-d", &nested], b"");
     let extra = prepare();
     git(
         extra.scratch.root(),
@@ -107,14 +112,14 @@ fn a_disappearing_destination_cannot_redirect_the_push_to_a_nested_branch() {
     assert_eq!(publish(extra, &c, remote), Err(Error::Contact(Changed)));
     assert_eq!(
         git(remote, &["for-each-ref", "--format=%(refname)"], b""),
-        nested
+        ""
     );
     let stale = prepare();
     advance(dir, "moved locally");
     assert_eq!(publish(stale, &c, remote), Err(Error::Contact(Changed)));
     assert_eq!(
         git(remote, &["for-each-ref", "--format=%(refname)"], b""),
-        nested
+        ""
     );
 }
 

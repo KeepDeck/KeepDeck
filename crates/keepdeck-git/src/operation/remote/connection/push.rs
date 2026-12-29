@@ -190,18 +190,16 @@ impl Contact {
         if self.direction != Direction::Push {
             return Err(Unsupported.into());
         }
-        let (reference, deleting_branch) = match request {
-            Request::Tag(name, _) => (format!("refs/tags/{name}"), None),
-            Request::DeleteBranch(merge) if merge.starts_with("refs/heads/") => {
-                (merge.to_owned(), Some(merge))
-            }
+        let reference = match request {
+            Request::Tag(name, _) => format!("refs/tags/{name}"),
+            Request::DeleteBranch(merge) if merge.starts_with("refs/heads/") => merge.to_owned(),
             Request::DeleteBranch(_) => return Err(Unsupported.into()),
         };
         if reference.len() > 4096 || reference.chars().any(char::is_control) {
             return Err(Unsupported.into());
         }
         self.check_source(checkout, version, &reference, oid)?;
-        let mut tips = self.inspect_with(checkout, cancelled, deleting_branch, command)?;
+        let mut tips = self.inspect_with(checkout, cancelled, Some(&reference), command)?;
         let before = tips.remove(&reference);
         let after = match (request, before.as_deref()) {
             (_, Some(actual)) if actual != oid => return Err(Mismatch),
@@ -217,7 +215,11 @@ impl Contact {
             after,
         };
         let scratch = match &receipt.after {
-            Some(tip) => objects::outgoing(checkout, tip, self.width, cancelled)?,
+            Some(tip) => {
+                let scratch = objects::outgoing(checkout, tip, self.width, cancelled)?;
+                branch::stage(&scratch, &receipt, false, cancelled)?;
+                scratch
+            }
             None => Scratch::new(self.width, cancelled).map_err(ContactError::from)?,
         };
         let plan = Prepared {
@@ -258,10 +260,12 @@ impl Prepared {
         if let Some(name) = &self.local_branch {
             history::source(checkout, &self.version, name, oid)?;
             policy(checkout)?;
-            branch::verify(&self.scratch, r, cancelled)?;
         } else {
             self.contact
                 .check_source(checkout, &self.version, &r.reference, oid)?;
+        }
+        if r.after.is_some() {
+            branch::verify(&self.scratch, r, cancelled)?;
         }
         self.contact.verify(checkout, cancelled)?;
         Ok(())
@@ -295,11 +299,11 @@ const EXACT_NAMES: [&str; 2] = ["-c", "core.precomposeunicode=false"];
 fn send(mut git: Command, receipt: &Receipt, cancelled: &AtomicBool) -> Outcome {
     let reference = &receipt.reference;
     let old = receipt.before.as_deref().unwrap_or("");
-    let new = receipt.after.as_deref().unwrap_or("");
-    let refspec = if branch::projection(receipt).is_some() {
-        branch::REFSPEC.to_owned()
-    } else {
-        format!("{new}:{reference}")
+    let refspec = match &receipt.after {
+        None => format!(":{reference}"),
+        Some(_) if reference.starts_with("refs/heads/") => "refs/kd/out/*:refs/heads/*".into(),
+        Some(_) if reference.starts_with("refs/tags/") => "refs/kd/out/*:refs/tags/*".into(),
+        Some(_) => return Outcome::Rejected,
     };
     git.args(EXACT_NAMES);
     git.args([
@@ -313,10 +317,18 @@ fn send(mut git: Command, receipt: &Receipt, cancelled: &AtomicBool) -> Outcome 
         "--no-signed",
         "--recurse-submodules=no",
         "--no-thin",
-    ])
-    .arg(format!("--force-with-lease={reference}:{old}"))
-    .arg("peer")
-    .arg(refspec);
+    ]);
+    if receipt.after.is_none() {
+        // Git applies the first matching lease. If receive-pack hides the
+        // selected ref and a literal deletion resolves to an advertised
+        // alternative, its nonzero tip must fail the empty lease first.
+        for alias in super::alternatives(reference) {
+            git.arg(format!("--force-with-lease={alias}:"));
+        }
+    }
+    git.arg(format!("--force-with-lease={reference}:{old}"))
+        .arg("peer")
+        .arg(refspec);
     match cmd::push_reply(git, cancelled) {
         Some((success, bytes)) => outcome(receipt, success, &bytes),
         None => Outcome::Unknown,

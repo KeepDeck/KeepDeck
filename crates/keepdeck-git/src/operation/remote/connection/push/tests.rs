@@ -101,6 +101,41 @@ fn delete_sends_the_selected_decomposed_name_even_with_a_packed_composed_neighbo
 }
 
 #[test]
+fn receive_hiding_the_selected_ref_cannot_redirect_a_delete_to_an_alternative() {
+    let server = tempfile::tempdir().unwrap();
+    let dir = server.path();
+    git(dir, &["init", "--bare", "-qb", "main"], b"");
+    let tree = support::tree(dir, &[]);
+    let oid = git(dir, &["commit-tree", &tree, "-m", "shared"], b"");
+    let scratch = Scratch::new(oid.len(), &ACTIVE).unwrap();
+    for reference in ["refs/heads/fix/ui", FULL] {
+        let receipt = Receipt {
+            destination: String::new(),
+            before: Some(oid.clone()),
+            after: None,
+            reference: reference.into(),
+        };
+        git(dir, &["update-ref", reference, &oid], b"");
+        git(dir, &["config", "receive.hideRefs", reference], b"");
+        for alias in [
+            format!("refs/{reference}"),
+            format!("refs/heads/{reference}"),
+            format!("refs/tags/{reference}"),
+            format!("refs/remotes/{reference}"),
+            format!("refs/remotes/{reference}/HEAD"),
+        ] {
+            git(dir, &["update-ref", &alias, &oid], b"");
+            let refs = || git(dir, &["for-each-ref"], b"");
+            let before = refs();
+            assert_ne!(send(peer(&scratch, dir), &receipt, &ACTIVE), Outcome::Completed);
+            assert_eq!(refs(), before, "redirected to {alias}");
+            git(dir, &["update-ref", "-d", &alias], b"");
+        }
+        git(dir, &["update-ref", "-d", reference], b"");
+    }
+}
+
+#[test]
 fn push_only_the_approved_tag_closure_and_delete_only_the_exact_tag() {
     for format in ["--object-format=sha1", "--object-format=sha256"] {
         let local = tempfile::tempdir().unwrap();
@@ -236,9 +271,10 @@ fn a_lost_acknowledgement_is_unknown_even_if_the_server_updated_the_ref() {
         .inspect_with(&c, &ACTIVE, None, |_, scratch| Ok(peer(scratch, remote)))
         .unwrap();
     assert_eq!(observed.get(&receipt.reference), receipt.after.as_ref());
-    let reply = format!("To peer\n=\t{oid}:{FULL}\t[up to date]\nDone\n");
+    let source = "refs/kd/out/release/one";
+    let reply = format!("To peer\n=\t{source}:{FULL}\t[up to date]\nDone\n");
     assert_eq!(outcome(&receipt, true, reply.as_bytes()), Outcome::Unknown);
-    let incomplete = format!("To peer\n!\t{oid}:{FULL}\t[remote failure] (missing status)\nDone\n");
+    let incomplete = format!("To peer\n!\t{source}:{FULL}\t[remote failure] (missing status)\nDone\n");
     assert_eq!(
         outcome(&receipt, false, incomplete.as_bytes()),
         Outcome::Unknown

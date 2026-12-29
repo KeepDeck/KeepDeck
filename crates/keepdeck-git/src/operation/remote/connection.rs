@@ -271,7 +271,7 @@ impl Contact {
         &self,
         checkout: &Checkout,
         cancelled: &AtomicBool,
-        branch: Option<&str>,
+        destination: Option<&str>,
         command: impl FnOnce(&Self, &Scratch) -> Result<Command, Error>,
     ) -> Result<BTreeMap<String, String>, Error> {
         if cancelled.load(Ordering::Acquire) {
@@ -279,7 +279,7 @@ impl Contact {
         }
         self.verify(checkout, cancelled)?;
         let scratch = Scratch::new(self.width, cancelled)?;
-        let result = advertise(command(self, &scratch)?, self.width, cancelled, branch)?;
+        let result = advertise(command(self, &scratch)?, self.width, cancelled, destination)?;
         self.verify(checkout, cancelled)?;
         Ok(result)
     }
@@ -289,9 +289,9 @@ fn advertise(
     mut git: Command,
     width: usize,
     cancelled: &AtomicBool,
-    branch: Option<&str>,
+    destination: Option<&str>,
 ) -> Result<BTreeMap<String, String>, Error> {
-    if branch.is_some() {
+    if destination.is_some() {
         // Ask for all advertised links, including users outside heads/tags.
         // Older peers may negotiate v0 and omit symbolic link information.
         git.args([
@@ -306,23 +306,39 @@ fn advertise(
         git.args(["ls-remote", "--refs", "peer", "refs/heads/*", "refs/tags/*"]);
     }
     let bytes = trusted::run(git, Stdio::null(), 8 * 1024 * 1024, cancelled)?;
-    parse(&bytes, width, branch)
+    parse(&bytes, width, destination)
+}
+
+// Git's ref_rev_parse_rules can expand even a fully qualified destination.
+// Use the same alternatives when reviewing and when guarding a literal delete.
+fn alternatives(reference: &str) -> [String; 5] {
+    [
+        format!("refs/{reference}"),
+        format!("refs/tags/{reference}"),
+        format!("refs/heads/{reference}"),
+        format!("refs/remotes/{reference}"),
+        format!("refs/remotes/{reference}/HEAD"),
+    ]
 }
 
 fn parse(
     bytes: &[u8],
     width: usize,
-    branch: Option<&str>,
+    destination: Option<&str>,
 ) -> Result<BTreeMap<String, String>, Error> {
     let mut tips = BTreeMap::new();
     if bytes.is_empty() {
         return Ok(tips);
     }
+    let aliases = destination.map(alternatives);
     let lines = bytes.strip_suffix(b"\n").ok_or(Error::Failed)?;
     for line in lines.split(|b| *b == b'\n') {
         let tab = line.iter().position(|b| *b == b'\t').ok_or(Error::Failed)?;
         let (oid, reference) = (&line[..tab], &line[tab + 1..]);
-        if let Some(full) = branch.map(str::as_bytes) {
+        if aliases.as_ref().is_some_and(|names| names.iter().any(|name| reference == name.as_bytes())) {
+            return Err(Error::Unsupported);
+        }
+        if let Some(full) = destination.map(str::as_bytes) {
             if reference != full && operation::branch::conflicts(reference, full) {
                 return Err(Error::Unsupported);
             }
