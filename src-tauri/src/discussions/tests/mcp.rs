@@ -56,6 +56,15 @@ fn diff(bridge: &McpBridge) -> Value {
 
 #[test]
 fn mail_registration_retries_after_assignment_confirmation_without_a_dock_or_tool_call() {
+    delayed_registration(false);
+}
+
+#[test]
+fn mail_registration_also_retries_when_only_the_pty_is_late() {
+    delayed_registration(true);
+}
+
+fn delayed_registration(pty: bool) {
     let dir = tempfile::tempdir().unwrap();
     let repo = working_repo(dir.path());
     let host = Host::with_root(
@@ -67,10 +76,16 @@ fn mail_registration_retries_after_assignment_confirmation_without_a_dock_or_too
     );
     let pane = PaneId::parse("pane-1").unwrap();
     let roots = host.lifecycle.borrow().value.live_roots().clone();
-    host.lifecycle.send_modify(|at| {
-        let facts = at.value.starts.facts.as_mut().unwrap();
-        facts.panes.get_mut(&pane).unwrap().assignment_uuid = None;
-    });
+    let mut delayed = None;
+    if pty {
+        host.sessions
+            .send_modify(|at| delayed = Some(std::mem::take(&mut at.value.rows)));
+    } else {
+        host.lifecycle.send_modify(|at| {
+            let facts = at.value.starts.facts.as_mut().unwrap();
+            facts.panes.get_mut(&pane).unwrap().assignment_uuid = None;
+        });
+    }
     let bridge = McpBridge::default();
     let owner = &bridge.native.owner;
     let (wake, ready) = std::sync::mpsc::sync_channel(1);
@@ -88,13 +103,17 @@ fn mail_registration_retries_after_assignment_confirmation_without_a_dock_or_too
         keys
     };
     assert!(routes().is_empty());
-    host.lifecycle.send_modify(|at| {
-        let facts = at.value.starts.facts.as_mut().unwrap();
-        facts.seq += 1;
-        facts.deck_rev = Revision(2);
-        facts.panes.get_mut(&pane).unwrap().assignment_uuid = Some(FIRST.into());
-        at.value.saved = Some(Revision(2));
-    });
+    if let Some(rows) = delayed {
+        host.sessions.send_modify(|at| at.value.rows = rows);
+    } else {
+        host.lifecycle.send_modify(|at| {
+            let facts = at.value.starts.facts.as_mut().unwrap();
+            facts.seq += 1;
+            facts.deck_rev = Revision(2);
+            facts.panes.get_mut(&pane).unwrap().assignment_uuid = Some(FIRST.into());
+            at.value.saved = Some(Revision(2));
+        });
+    }
     ready
         .recv_timeout(std::time::Duration::from_secs(5))
         .unwrap();

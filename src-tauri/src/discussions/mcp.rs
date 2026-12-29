@@ -280,7 +280,9 @@ impl Owner {
                 if !roots_changed && owner.fully_bound() {
                     continue;
                 }
-                let _ = tauri::async_runtime::spawn_blocking(move || owner.refresh()).await;
+                let _ =
+                    tauri::async_runtime::spawn_blocking(move || owner.register(!roots_changed))
+                        .await;
             }
         });
     }
@@ -333,13 +335,22 @@ impl Owner {
     }
 
     pub(crate) fn refresh(&self) {
+        self.register(false);
+    }
+
+    fn register(&self, unbound_only: bool) {
         let Some(service) = self.service.get() else {
             return;
         };
         let Ok(registry) = self.registry.lock() else {
             return;
         };
-        let panes = registry.seats.keys().cloned().collect::<Vec<_>>();
+        let panes = registry
+            .seats
+            .keys()
+            .filter(|pane| !unbound_only || !registry.leases.contains_key(*pane))
+            .cloned()
+            .collect::<Vec<_>>();
         drop(registry);
         for pane in panes {
             let lease = self
