@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import type { GitPendingPush, GitAdvertisement, GitBranchPlan, GitContact, GitOperations, GitReference, GitRemote, GitResult, GitSnapshot, GitWorktree, VisibleView, WorkspaceSnapshot } from "@keepdeck/plugin-api";
+import type { GitSetupAccess, GitPendingPush, GitAdvertisement, GitBranchPlan, GitContact, GitOperations, GitReference, GitRemote, GitResult, GitSnapshot, GitWorktree, VisibleView, WorkspaceSnapshot } from "@keepdeck/plugin-api";
 import { present } from "@keepdeck/plugin-api/testing";
 import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtualGeometry.test-support";
 import { act } from "react";
@@ -237,7 +237,7 @@ it("moves focus beyond the rendered window and finds refs inside a folded group"
 });
 
 async function client(refs: GitReference[] = [], configured: GitRemote[] = [], registered: GitWorktree[] = [],
-  pendingPushes?: GitPendingPush[]) {
+  pendingPushes?: GitPendingPush[], setup?: GitSetupAccess) {
   const panel: VisibleView = { place: "panel", interactive: true, selectedPaneId: null,
     workspace: { ...workspace, teams: [{ ...workspace.teams[0], branch: "feature" }, { id: "two", name: "Pending", branch: "other" }] } };
   const state = snapshot(refs);
@@ -248,6 +248,7 @@ async function client(refs: GitReference[] = [], configured: GitRemote[] = [], r
   const discover = vi.fn<GitOperations["discover"]>().mockResolvedValue({
     ok: true, value: { scope: state.scope, head: state.head, linked: false, extent: "checkout", pendingPushes },
   });
+  if (setup) discover.mockResolvedValueOnce({ ok: false, error: "notCheckout", setup });
   const remotes = vi.fn<GitOperations["remotes"]>().mockResolvedValue({ ok: true, value: configured });
   const planRemote = vi.fn<GitOperations["planRemote"]>().mockImplementation(async (scope, version, action) => {
     if (!("name" in action)) {
@@ -1285,4 +1286,70 @@ it("rejects a changed move source, and explains a dirty worktree without startin
   await act(async () => worktreeButton("Review").click());
   expect(host.textContent).toContain("Local edits");
   expect(startPlan).not.toHaveBeenCalled();
+});
+
+function setupButton(label: string) {
+  return present([...host.querySelectorAll<HTMLButtonElement>(".kdg-setup button")]
+    .find(button => button.textContent === label), label);
+}
+
+it("opens only an assigned root and never initializes the previous folder", async () => {
+  const setup = { cwd: "/root", run: vi.fn(), close: vi.fn() };
+  const { discover } = await client([], [], [], undefined, setup);
+  const select = present(host.querySelector<HTMLSelectElement>(".kdg-setup select"), "assigned folders");
+  expect([...select.options].map(option => option.value)).toEqual(["", "one"]);
+  expect(host.querySelector(".kdg-setup bdi")?.textContent).toBe("/root");
+  act(() => {
+    select.value = "one";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(host.querySelector(".kdg-setup bdi")?.textContent).toBe("/team");
+  expect(host.querySelector(".kdg-setup")?.textContent).not.toContain("Init");
+  await act(async () => setupButton("Open").click());
+  expect(discover).toHaveBeenLastCalledWith({ id: "ws", instance: "one" }, "one", expect.anything());
+  expect(setup.close).toHaveBeenCalledOnce();
+  expect(setup.run).not.toHaveBeenCalled();
+});
+
+it("waits for the clone result after cancel and does not repeat a partial install", async () => {
+  let finish!: (value: Awaited<ReturnType<GitSetupAccess["run"]>>) => void;
+  const run = vi.fn<GitSetupAccess["run"]>().mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+  const { discover } = await client([], [], [], undefined, { cwd: "/root", run, close: vi.fn() });
+  act(() => setupButton("Clone").click());
+  const input = present(host.querySelector<HTMLInputElement>(".kdg-setup input"), "source");
+  expect(setupButton("Clone here").disabled).toBe(true);
+  const url = "https://example.invalid/team/project";
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, url);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  act(() => setupButton("Clone here").click());
+  expect(run.mock.calls[0][0]).toEqual({ kind: "clone", url });
+  act(() => setupButton("Cancel").click());
+  expect(run.mock.calls[0][2].aborted).toBe(true);
+  expect(setupButton("Open").disabled).toBe(true);
+  await act(async () => finish({ ok: true, value: "partial" }));
+  expect(host.querySelector(".kdg-setup")?.textContent).toContain("Inspect the folder");
+  expect(host.querySelector("[data-git-setup]")).toBeNull();
+  expect(discover).toHaveBeenCalledOnce();
+  expect(run).toHaveBeenCalledOnce();
+});
+
+it("reopens the selected root after a confirmed init", async () => {
+  const run = vi.fn<GitSetupAccess["run"]>().mockResolvedValue({ ok: true, value: "completed" });
+  const { discover } = await client([], [], [], undefined, { cwd: "/root", run, close: vi.fn() });
+  act(() => setupButton("Init").click());
+  expect(run).not.toHaveBeenCalled();
+  await act(async () => setupButton("Initialize here").click());
+  expect(run.mock.calls[0][0]).toEqual({ kind: "init" });
+  expect(discover).toHaveBeenCalledTimes(2);
+  expect(host.querySelector(".kdg-setup")).toBeNull();
+});
+
+it("withholds setup if the displayed path differs from the accepted directory", async () => {
+  const setup = { cwd: "/different", run: vi.fn(), close: vi.fn() };
+  await client([], [], [], undefined, setup);
+  expect(host.querySelector(".kdg-setup")).toBeNull();
+  expect(setup.close).toHaveBeenCalledOnce();
+  expect(setup.run).not.toHaveBeenCalled();
 });

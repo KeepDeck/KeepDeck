@@ -101,6 +101,8 @@ function fixture(doors?: Parameters<typeof createGitOperations>[3]) {
   };
   const roots = new Map([[workspace.id, root]]);
   const ipc = {
+    setup: vi.fn<typeof gitOperations.setup>(),
+    cancelSetup: vi.fn<typeof gitOperations.cancelSetup>().mockResolvedValue(undefined),
     bind: vi.fn<typeof gitOperations.bind>().mockResolvedValue("owner"),
     revoke: vi.fn<typeof gitOperations.revoke>().mockResolvedValue(undefined),
     discover: vi.fn<typeof gitOperations.discover>().mockResolvedValue(result("first")),
@@ -862,7 +864,7 @@ describe("Git activation and scope", () => {
     expect(ipc.revoke).toHaveBeenCalledExactlyOnceWith("owner");
     expect(ipc.bind).toHaveBeenCalledOnce();
     ipc.discover.mockRejectedValueOnce("notCheckout").mockRejectedValueOnce(new Error("/private"));
-    expect(await service.discover(workspace)).toEqual({ ok: false, error: "notCheckout" });
+    expect(await service.discover(workspace)).toMatchObject({ ok: false, error: "notCheckout", setup: expect.any(Object) });
     expect(await service.discover(workspace)).toEqual({ ok: false, error: "unavailable" });
   });
 
@@ -1240,4 +1242,37 @@ describe("Git graph delivery", () => {
     service.close("first");
     expect(await last).toEqual(revoked);
   });
+});
+
+it("only starts setup on the matching trusted click and cancels that selection once", async () => {
+  const { ipc, service } = fixture();
+  ipc.discover.mockRejectedValueOnce("notCheckout");
+  const { setup } = await service.discover(workspace);
+  if (!setup) throw new Error("Missing setup");
+  const controller = new AbortController();
+  const request = { kind: "clone", url: "https://example.invalid/team/project" } as const;
+  const run = (event: MouseEvent) => setup.run(request, event, controller.signal);
+  expect(await run(new MouseEvent("click"))).toEqual(revoked);
+  expect(await activate("gitSetup", "init", run)).toEqual(revoked);
+  expect(ipc.setup).not.toHaveBeenCalled();
+  const finished = deferred<"completed">();
+  ipc.setup.mockReturnValueOnce(finished.promise);
+  const started = activate("gitSetup", "clone", run);
+  expect(ipc.setup).toHaveBeenCalledExactlyOnceWith("owner", 1, request);
+  expect(await activate("gitSetup", "clone", run)).toEqual(revoked);
+  controller.abort();
+  expect(ipc.cancelSetup).toHaveBeenCalledExactlyOnceWith("owner", 1);
+  finished.resolve("completed");
+  expect(await started).toEqual({ ok: true, value: "completed" });
+});
+
+it("drops a setup capability on reselection and never grants one on a read error", async () => {
+  const { ipc, service } = fixture();
+  ipc.discover.mockRejectedValueOnce("notCheckout").mockRejectedValueOnce("unavailable");
+  const { setup } = await service.discover(workspace);
+  if (!setup) throw new Error("Missing setup");
+  expect(await service.discover(workspace, "review")).toEqual({ ok: false, error: "unavailable" });
+  expect(await activate("gitSetup", "init", event =>
+    setup.run({ kind: "init" }, event, new AbortController().signal))).toEqual(revoked);
+  expect(ipc.setup).not.toHaveBeenCalled();
 });

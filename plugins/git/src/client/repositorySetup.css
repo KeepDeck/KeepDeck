@@ -1,0 +1,34 @@
+.kdg-setup {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  box-sizing: border-box;
+  padding: clamp(12px, 4%, 32px);
+  display: grid;
+  grid-template-columns: minmax(0, 440px);
+  justify-content: center;
+  align-content: start;
+  gap: 10px;
+  line-height: 1.5;
+}
+.kdg-setup > strong { font-size: 1.1em; }
+.kdg-setup > strong:not(:first-child) {
+  padding-top: 16px;
+  border-top: 1px solid var(--kd-seam);
+}
+.kdg-setup-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.kdg-setup p { margin: 0; color: var(--kd-text-2); }
+.kdg-setup p[role="status"] { color: var(--kd-text); }
+.kdg-setup bdi { font-family: var(--kd-font-mono); overflow-wrap: anywhere; }
+.kdg-setup label { display: grid; gap: 6px; min-width: 0; }
+.kdg-setup > button { justify-self: start; }
+.kdg-setup select, .kdg-setup input {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 8px;
+  font: inherit;
+  color: inherit;
+  background: var(--kd-canvas);
+  border: 1px solid var(--kd-seam-strong);
+  border-radius: var(--kd-radius-control);
+}

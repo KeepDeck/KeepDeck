@@ -458,6 +458,7 @@ describe("PluginHost", () => {
       bind: vi.fn().mockResolvedValueOnce("first").mockResolvedValueOnce("second"),
       revoke: vi.fn(async () => {}),
       discover: vi.fn().mockResolvedValue({ scope: "a" }),
+      setup: vi.fn(), cancelSetup: vi.fn(),
       snapshot: vi.fn(),
       graph: vi.fn(),
       search: vi.fn(),

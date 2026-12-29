@@ -1,5 +1,5 @@
 import type {
-  GitBranchPlan, GitIntegrationPlan, GitConflictAction, GitCommitRequirements, GitFailure, GitHead, GitIndexAction, GitIndexResult, GitIndexSelection, GitOperations, GitResult, GitScope, GitSnapshot,
+  GitBranchPlan, GitIntegrationPlan, GitConflictAction, GitCommitRequirements, GitFailure, GitHead, GitIndexAction, GitIndexResult, GitIndexSelection, GitOperations, GitSetupAccess, GitResult, GitScope, GitSnapshot,
   GitCommitPlan, GitPushPlan, GitStashPlan, GitTagPlan, GitFetchPlan, GitRemotePlan, GitWorktreePlan, ViewFacts, VisibleView,
 } from "@keepdeck/plugin-api";
 import { createActivity, remoteOperation, worktreeOperation, type Entry, type Operation } from "./activity";
@@ -13,6 +13,8 @@ export interface SessionState {
   facts: ViewFacts;
   teamId?: string;
   scope?: GitScope;
+  setup?: GitSetupAccess;
+  setupStatus?: "init" | "clone" | "cancelling" | "partial" | "unknown" | GitFailure;
   snapshot?: GitSnapshot;
   draft: string;
   committing?: boolean;
@@ -38,6 +40,7 @@ interface CommitOptions {
 interface Selection {
   target: string;
   discovery?: AbortController;
+  setup?: AbortController;
   write?: AbortController;
   retryChange: boolean;
   reading: boolean;
@@ -104,6 +107,8 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     const previous = active;
     active = undefined;
     previous?.discovery?.abort();
+    previous?.setup?.abort();
+    state.setup?.close();
     if (state.index?.kind === "preparing") previous?.write?.abort();
     if (state.scope) git.close(state.scope.scope);
   }
@@ -114,7 +119,7 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     const selection = target ? { target, retryChange, reading: false, queued: false, waiting: false } : undefined;
     active = selection;
     publish({
-      facts, teamId, scope: undefined, snapshot: undefined, index: undefined, draft: "", requirements: undefined, loading: !!selection,
+      facts, teamId, setup: undefined, setupStatus: undefined, scope: undefined, snapshot: undefined, index: undefined, draft: "", requirements: undefined, loading: !!selection,
       options: undefined, cancellation: undefined,
       applying: target ? pendingActions.get(target) : undefined,
       committing: !!target && pendingCommits.has(target),
@@ -148,9 +153,21 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     selection.discovery = undefined;
     if (active !== selection) {
       if (result.ok) git.close(result.value.scope);
+      else if ("setup" in result) result.setup?.close();
       return;
     }
-    if (!result.ok) return fail(selection, result.error);
+    if (!result.ok) {
+      if ("setup" in result && result.setup) {
+        const path = teamId === undefined ? workspace.cwd : workspace.teams.find(team => team.id === teamId)?.cwd;
+        if (result.setup.cwd !== path) {
+          result.setup.close();
+          return fail(selection, "revoked");
+        }
+        publish({ setup: result.setup, loading: false });
+        return;
+      }
+      return fail(selection, result.error);
+    }
     const scope = result.value;
     activity.restore(selection.target, scope.recovery);
     publish({ scope, recent: activity.forTarget(selection.target, scope.recovery), draft: drafts.get(draftKey(selection.target, scope.head)) ?? "" });
@@ -486,9 +503,30 @@ export function createSession(git: GitOperations, initial: VisibleView) {
         if (active && facts.interactive) void checkDraft(active);
       }
     },
+    async setup(request: Parameters<GitSetupAccess["run"]>[0], click: MouseEvent) {
+      const selection = active;
+      if (!selection || !state.setup || state.setupStatus || state.facts.place === "hidden" || !state.facts.interactive) return;
+      const task = new AbortController();
+      selection.setup = task;
+      const run = state.setup.run(request, click, task.signal);
+      publish({ setupStatus: request.kind });
+      const reply = await run.catch(unavailable);
+      if (active !== selection) return;
+      selection.setup = undefined;
+      if (reply.ok && reply.value === "completed") {
+        start(state.facts, state.teamId);
+      } else {
+        publish({ setupStatus: reply.ok ? reply.value === "partial" ? "partial" : "unknown" : reply.error });
+      }
+    },
+    cancelSetup() {
+      if (!active?.setup || active.setup.signal.aborted) return;
+      active.setup.abort();
+      publish({ setupStatus: "cancelling" });
+    },
     select(teamId?: string) {
       if (disposed || state.facts.place === "hidden") return;
-      if (teamId !== state.teamId || (!active && state.failure && targetOf(state.facts, teamId))) {
+      if (state.setup || teamId !== state.teamId || (!active && state.failure && targetOf(state.facts, teamId))) {
         start(state.facts, teamId);
       }
     },
@@ -498,7 +536,8 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     refresh() {
       if (disposed || state.facts.place === "hidden" || active?.write) return;
       const last = state.recent?.[0];
-      if (!active || state.watchLost || state.scope?.recovery?.kind === "unavailable" ||
+      if (active?.setup) return;
+      if (!active || state.setup || state.watchLost || state.scope?.recovery?.kind === "unavailable" ||
           ((last?.action === "commit" || last?.action === "operation") && last.outcome === "unknown" && !state.committing)) start(state.facts, state.teamId);
       else if (state.scope) {
         active.retryChange = true;

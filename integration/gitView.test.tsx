@@ -54,6 +54,7 @@ it("keeps the Git draft through a document move but drops it when the workspace 
   }
   const ipc = {
     bind: vi.fn(async () => "owner-" + ++number),
+    setup: vi.fn(), cancelSetup: vi.fn(),
     revoke: vi.fn(async () => {}),
     discover: vi.fn(async () => ({ scope: "scope-" + number, extent: "checkout" as const, head, linked: false })),
     snapshot: vi.fn(async (_owner: string, scope: string): Promise<GitSnapshot> => ({

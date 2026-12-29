@@ -3,6 +3,7 @@ import type { GitBranchPlan, GitCommitRequirements, GitFailure, GitGraphRow, Git
 import { BackIcon, Button, ContextMenu, GitBranchIcon, noAutoCorrect, RefreshIcon } from "@keepdeck/ui-kit";
 import type { StepChange } from "@keepdeck/ui-kit/DiffView";
 import { isEventNode } from "@keepdeck/ui-kit/useAwayClose";
+import { RepositorySetup } from "./RepositorySetup";
 import { Navigation } from "./Navigation";
 import type { NavigationItem } from "./navigationModel";
 import { actionsFor, type BranchTarget, type GitItem, type OpenMenu, type RemoteSelection, type PushTarget, type TagTarget, type TrackingTarget, type WorktreeTarget } from "./objectMenu";
@@ -387,6 +388,9 @@ function Panel({ session, graph, git, preview, clipboard }: {
           <RefreshIcon />
         </Button></div>}
       </header>
+      {scope?.extent === "folder" && <p className="kdg-note">
+        <bdi className="kd-selectable">{directory?.cwd && gitName(directory.cwd)}</bdi> · Only changes in this folder are shown. Open the working tree root for repository actions.
+      </p>}
       {failure ? <p className="kdg-note" role="status">{problems[failure]}</p>
         : watchLost && <p className="kdg-note" role="status">Automatic updates stopped. Refresh to reconnect.</p>}
       {scope?.recovery?.kind === "unavailable" && (
@@ -627,6 +631,9 @@ function Panel({ session, graph, git, preview, clipboard }: {
               )}
             </div>
           </div>
+        ) : state.setup ? (
+          <RepositorySetup key={targetOf(facts, teamId)} workspace={workspace} teamId={teamId}
+            status={state.setupStatus} session={session} />
         ) : loading && <p className="kdg-clean" role="status">Reading working tree…</p>}
       </div>
       {/* The result still matters if reading the new index fails. */}

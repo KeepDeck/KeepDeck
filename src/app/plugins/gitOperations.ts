@@ -1,6 +1,6 @@
 import type {
   GitTracePage, GitWorktreePlan, GitContact, GitCommitPlan, GitCommitResult,
-  GitIndexAction, GitCommitPage, GitComparison, GitFile, GitGraphPage, GitTreePage, GitNotice, GitOperations, GitResult,
+  GitIndexAction, GitCommitPage, GitComparison, GitFile, GitGraphPage, GitTreePage, GitNotice, GitOperations, GitSetupAccess, GitResult,
   GitStashPlan, GitTagPlan, GitRemotePlan, GitBranchPlan, GitIntegrationPlan, GitConflictOutcome, GitConflictAction, GitConflictFile, GitScope, GitSnapshot, WorkspaceRef,
 } from "@keepdeck/plugin-api";
 import type { GitFailure } from "../../ipc/generated/gitOperations/GitFailure";
@@ -71,14 +71,16 @@ const maxResolutionBytes = 1_048_576;
 // A real mouse or keyboard activation of a mounted button. The event path
 // disappears after dispatch. Use the DOM method across adopted windows.
 const consumed = new WeakSet<Event>();
-function takeClick(click: MouseEvent, action: GitIndexAction | "commit" | "resolution" | GitConflictAction | { token: string } | { open: string } | { patch: string } | { reminder: string } | "worktreeParent") {
+function takeClick(click: MouseEvent, action: GitIndexAction | "commit" | "resolution" | GitConflictAction | { token: string } | { open: string } | { patch: string } | { reminder: string } | { setup: string } | "worktreeParent") {
   if (!click?.isTrusted || click.type !== "click" || click.defaultPrevented || consumed.has(click)) return false;
   try {
     const path = Event.prototype.composedPath.call(click);
     const button = path.find((node): node is HTMLButtonElement =>
       "localName" in node && node.localName === "button" && "dataset" in node);
     if (!button?.isConnected || button.matches(":disabled") || button.closest("[inert], [aria-disabled=true]")) return false;
-    if (typeof action === "object" && "token" in action) {
+    if (typeof action === "object" && "setup" in action) {
+      if (button.dataset.gitSetup !== action.setup) return false;
+    } else if (typeof action === "object" && "token" in action) {
       if (button.dataset.gitPlan !== action.token) return false;
     } else if (typeof action === "object" && "open" in action) {
       if (!action.open || button.dataset.gitOpen !== action.open) return false;
@@ -324,6 +326,8 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
           return failure(selection.failure ?? "revoked");
         }
         const result = failure(error);
+        // Discovery reports a positively inspected, pinned non-Git directory.
+        if (result.error === "notCheckout" && !selection.scope) return result;
         if (result.error !== "busy") invalidate(selection, result.error);
         return result;
       }
@@ -486,6 +490,33 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
       }
     }
 
+    function setupAccess(selection: Selection, key: string, id: number, cwd: string): GitSetupAccess {
+      let used = false;
+      const close = () => {
+        if (selected === selection) invalidate(selection, "revoked");
+      };
+      return {
+        cwd, close,
+        async run(request, click, signal) {
+          if (!current(selection) || owner !== key || used || signal.aborted) return failure("revoked");
+          if (request.kind !== "init" && request.kind !== "clone") return failure("revoked");
+          if (!takeClick(click, { setup: request.kind })) return failure("revoked");
+          used = true;
+          const cancel = () => { void ipc.cancelSetup(key, id).catch(close); };
+          signal.addEventListener("abort", cancel, { once: true });
+          try {
+            const value = await ipc.setup(key, id, request);
+            return current(selection) ? { ok: true, value } : failure("revoked");
+          } catch (error) {
+            return current(selection) ? failure(error) : failure("revoked");
+          } finally {
+            signal.removeEventListener("abort", cancel);
+            close();
+          }
+        },
+      };
+    }
+
     let writeAttempt = 0;
     const service: GitOperations = {
       async discover(workspace, teamId, signal) {
@@ -515,6 +546,15 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
           if (signal?.aborted || (result.ok ? !current(selection) : result.error === "revoked")) {
             cancel();
             return failure("revoked");
+          }
+          if (!result.ok && result.error === "notCheckout" && owner && current(selection)) {
+            const root = roots().get(target.workspace);
+            const cwd = target.team ? root?.teams[target.team.id]?.cwd : root?.cwd;
+            if (!cwd) {
+              cancel();
+              return failure("revoked");
+            }
+            return { ...result, setup: setupAccess(selection, owner, sequence, cwd) };
           }
           if (result.ok && result.value.extent === "checkout" && owner) {
             doors?.onReviewScope?.({ owner, key: result.value.scope, target, current: () => current(selection) });
