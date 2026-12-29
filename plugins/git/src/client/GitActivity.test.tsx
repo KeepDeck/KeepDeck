@@ -66,6 +66,14 @@ it("offers cancellation before publication and refresh after uncertainty without
       expect(button("Refresh")).toBeUndefined();
       expect(host.querySelector('[role="status"]')?.getAttribute("data-result")).toBe(outcome);
     }
+    activity.add(target, "stage", 2, "indexUnsupported", "lines");
+    show();
+    expect(host.querySelector('[role="status"]')?.textContent).toMatch(/Git attributes.*free disk space/i);
+    activity.add(target, "unstage", 2, "indexUnsupported", "lines");
+    show();
+    const message = host.querySelector('[role="status"]')?.textContent;
+    expect(message).toMatch(/selected lines.*line endings/i);
+    expect(message).not.toMatch(/attributes|disk space/i);
   } finally {
     act(() => root.unmount());
     host.remove();

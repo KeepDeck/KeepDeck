@@ -20,7 +20,9 @@ function describe({ action, count, unit, outcome }: Entry) {
   if (outcome === "applied") return (action === "stage" ? "Staged " : "Unstaged ") + amount;
   const name = (action === "stage" ? "Stage " : "Unstage ") + amount;
   if (outcome === "indexUnsupported" && unit === "lines") {
-    return name + " · Verification failed. Check the diff, Git attributes and free disk space.";
+    const hint = action === "stage" ? "Check the diff, Git attributes and free disk space."
+      : "Check the selected lines and line endings.";
+    return name + " · Verification failed. " + hint;
   }
   if (outcome === "indexTooLarge" && (count === 1 || unit === "lines")) return name + " · File or index too large. Use Git in a terminal.";
   return name + " · " + (outcome === "cancelled" ? "Cancelled" : reasons[outcome]);
