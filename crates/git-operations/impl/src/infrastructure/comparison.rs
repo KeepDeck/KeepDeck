@@ -44,6 +44,7 @@ impl Local {
                 request.version,
                 before.map(load).transpose()?,
                 after.map(load).transpose()?,
+                || !cancelled.load(Ordering::Acquire),
             ))
         })
     }

@@ -1,8 +1,13 @@
 use crate::domain::wire::{GitComparison, GitContent, GitFileVersion, GitLineEdit};
-use imara_diff::{Algorithm, Diff, InternedInput};
+use imara_diff::{Algorithm, Diff, Interner, Token};
 
 pub(super) const MAX_LINES: usize = 50_000;
 const MAX_EDITS: usize = 4096;
+// Myers has no cancellation callback. Bound each call and charge the
+// worst-case search area of every gap against one budget for the file.
+const MAX_GAP: usize = 1024;
+const MAX_AREA: usize = 1_048_576;
+const POLL: usize = 512;
 
 impl GitComparison {
     pub(crate) fn new(
@@ -10,8 +15,9 @@ impl GitComparison {
         version: String,
         before: Option<GitFileVersion>,
         after: Option<GitFileVersion>,
+        keep_going: impl FnMut() -> bool,
     ) -> Self {
-        let edits = edits(before.as_ref(), after.as_ref());
+        let edits = edits(before.as_ref(), after.as_ref(), keep_going);
         Self {
             scope,
             version,
@@ -33,36 +39,206 @@ fn text(side: Option<&GitFileVersion>) -> Option<&str> {
 fn edits(
     before: Option<&GitFileVersion>,
     after: Option<&GitFileVersion>,
+    mut keep_going: impl FnMut() -> bool,
 ) -> Option<Vec<GitLineEdit>> {
-    // Keep CRLF and the final LF in the tokens. A trailing LF ends a line.
-    let before = text(before)?.split_inclusive('\n');
-    let after = text(after)?.split_inclusive('\n');
-    if before.clone().chain(after.clone()).nth(MAX_LINES).is_some() {
-        return None;
+    // Keep CRLF and the final LF in the tokens. Never allocate from an
+    // estimate based on a short prefix of a file with a long last line.
+    let mut tokens = Interner::new(0);
+    let mut count: usize = 0;
+    let mut tokenize = |file| {
+        let mut lines = Vec::new();
+        for line in text(file)?.split_inclusive('\n') {
+            if count == MAX_LINES || (count.is_multiple_of(POLL) && !keep_going()) {
+                return None;
+            }
+            lines.push(tokens.intern(line));
+            count += 1;
+        }
+        Some(lines)
+    };
+    let a = tokenize(before)?;
+    let b = tokenize(after)?;
+    let kinds = tokens.num_tokens();
+    if a == b {
+        return Some(Vec::new());
     }
-
-    // Grow from actual lines. Estimating from a short prefix can reserve
-    // space for a million tokens in a file with just one long final line.
-    let mut input = InternedInput::default();
-    input.update_before(before);
-    input.update_after(after);
-    // Histogram repeatedly scans the remaining suffix when edits alternate
-    // with unique unchanged lines. Myers prunes unmatched tokens up front
-    // and uses heuristics to bound the search for a split.
-    let diff = Diff::compute(Algorithm::Myers, &input);
-    let mut edits = Vec::new();
-    for hunk in diff.hunks() {
-        if edits.len() == MAX_EDITS {
+    drop(tokens);
+    let mut result = Script {
+        edits: Vec::new(),
+        budget: MAX_AREA,
+        kinds,
+        seen: Vec::new(),
+    };
+    let mut old = 0;
+    let mut new = 0;
+    let mut anchors = Vec::new();
+    if a.len() + b.len() > MAX_GAP {
+        anchors = ordered_matches(&a, &b, kinds as usize, &mut keep_going)?;
+    }
+    for (i, (x, y)) in anchors.into_iter().chain([(a.len(), b.len())]).enumerate() {
+        if i % POLL == 0 && !keep_going() {
             return None;
         }
-        edits.push(GitLineEdit {
-            before: hunk.before.start,
-            removed: hunk.before.end - hunk.before.start,
-            after: hunk.after.start,
-            added: hunk.after.end - hunk.after.start,
-        });
+        if old < x || new < y {
+            result.gap(&a[old..x], &b[new..y], old, new, &mut keep_going)?;
+        }
+        old = x + 1;
+        new = y + 1;
     }
-    Some(edits)
+    Some(result.edits)
+}
+
+// Patience diff. A line appearing in a single contiguous run on each
+// side contributes its first position. This handles moved blocks of
+// repeated lines without enumerating every possible pair of positions.
+fn ordered_matches(
+    a: &[Token],
+    b: &[Token],
+    kinds: usize,
+    keep_going: &mut impl FnMut() -> bool,
+) -> Option<Vec<(usize, usize)>> {
+    const MISSING: usize = usize::MAX;
+    const REPEATED: usize = usize::MAX - 1;
+    let mut positions = vec![[MISSING; 2]; kinds];
+    for (side, lines) in [a, b].into_iter().enumerate() {
+        for (i, &token) in lines.iter().enumerate() {
+            if i % POLL == 0 && !keep_going() {
+                return None;
+            }
+            if i > 0 && lines[i - 1] == token {
+                continue;
+            }
+            let at = &mut positions[token.0 as usize][side];
+            *at = if *at == MISSING { i } else { REPEATED };
+        }
+    }
+
+    // Longest increasing subsequence of matching positions on the right.
+    let mut tails: Vec<(usize, usize)> = Vec::new();
+    let mut previous = vec![None; a.len()];
+    for (x, token) in a.iter().enumerate() {
+        if x % POLL == 0 && !keep_going() {
+            return None;
+        }
+        let [first, y] = positions[token.0 as usize];
+        if first != x || y >= b.len() {
+            continue;
+        }
+        let n = tails.partition_point(|&(_, end)| end < y);
+        if n > 0 {
+            previous[x] = Some(tails[n - 1]);
+        }
+        if n == tails.len() {
+            tails.push((x, y));
+        } else {
+            tails[n] = (x, y);
+        }
+    }
+    let mut next = tails.last().copied();
+    for entry in tails.iter_mut().rev() {
+        *entry = next?;
+        next = previous[entry.0];
+    }
+    Some(tails)
+}
+
+struct Script {
+    edits: Vec<GitLineEdit>,
+    budget: usize,
+    kinds: u32,
+    seen: Vec<bool>,
+}
+
+impl Script {
+    fn push(&mut self, x: usize, removed: usize, y: usize, added: usize) -> Option<()> {
+        if self.edits.len() == MAX_EDITS {
+            return None;
+        }
+        self.edits.push(GitLineEdit {
+            before: x as u32,
+            removed: removed as u32,
+            after: y as u32,
+            added: added as u32,
+        });
+        Some(())
+    }
+
+    fn gap(
+        &mut self,
+        mut a: &[Token],
+        mut b: &[Token],
+        mut x: usize,
+        mut y: usize,
+        keep_going: &mut impl FnMut() -> bool,
+    ) -> Option<()> {
+        while !a.is_empty() && !b.is_empty() && a[0] == b[0] {
+            a = &a[1..];
+            b = &b[1..];
+            x += 1;
+            y += 1;
+        }
+        while !a.is_empty() && !b.is_empty() && a.last() == b.last() {
+            a = &a[..a.len() - 1];
+            b = &b[..b.len() - 1];
+        }
+        if a.is_empty() && b.is_empty() {
+            return Some(());
+        }
+        if a.is_empty() || b.is_empty() || (a.len() == 1 && b.len() == 1) {
+            return self.push(x, a.len(), y, b.len());
+        }
+        if !keep_going() {
+            return None;
+        }
+        let area = a.len() * b.len();
+        if a.len() + b.len() > MAX_GAP || area > self.budget {
+            // Generated files can repeat the same lines thousands of times,
+            // with just a few substitutions and no unique anchor. Keep the
+            // common lines at their exact offsets in that case.
+            if a.len() == b.len() && a.iter().zip(b).filter(|(l, r)| l != r).count() <= a.len() / 16
+            {
+                let mut start = 0;
+                for i in 0..a.len() {
+                    if i % POLL == 0 && !keep_going() {
+                        return None;
+                    }
+                    if a[i] == b[i] {
+                        if i > start {
+                            self.push(x + start, i - start, y + start, i - start)?;
+                        }
+                        start = i + 1;
+                    }
+                }
+                // The equal suffix was trimmed above.
+                return self.push(x + start, a.len() - start, y + start, b.len() - start);
+            }
+            // Completely disjoint blocks need no alignment. An unresolved
+            // gap invalidates the entire script, including earlier edits.
+            self.seen.resize(self.kinds as usize, false);
+            for t in a {
+                self.seen[t.0 as usize] = true;
+            }
+            if b.iter().any(|t| self.seen[t.0 as usize]) {
+                return None;
+            }
+            for t in a {
+                self.seen[t.0 as usize] = false;
+            }
+            return self.push(x, a.len(), y, b.len());
+        }
+        self.budget -= area;
+        let mut diff = Diff::default();
+        diff.compute_with(Algorithm::Myers, a, b, self.kinds);
+        for hunk in diff.hunks() {
+            self.push(
+                x + hunk.before.start as usize,
+                hunk.before.len(),
+                y + hunk.after.start as usize,
+                hunk.after.len(),
+            )?;
+        }
+        Some(())
+    }
 }
 
 #[cfg(test)]
@@ -81,7 +257,7 @@ mod tests {
 
     fn compare(before: &str, after: &str) -> Option<Vec<GitLineEdit>> {
         let side = |text: &str| file(GitContent::Text { text: text.into() });
-        edits(Some(&side(before)), Some(&side(after)))
+        edits(Some(&side(before)), Some(&side(after)), || true)
     }
 
     fn edit(before: u32, removed: u32, after: u32, added: u32) -> GitLineEdit {
@@ -120,8 +296,8 @@ mod tests {
             GitContent::Gitlink,
         ] {
             let side = file(content);
-            assert_eq!(edits(Some(&side), None), None);
-            assert_eq!(edits(None, Some(&side)), None);
+            assert_eq!(edits(Some(&side), None, || true), None);
+            assert_eq!(edits(None, Some(&side), || true), None);
         }
     }
 
@@ -151,5 +327,69 @@ mod tests {
         }
         assert_eq!(alternating(MAX_EDITS + 1), None);
         assert_eq!(alternating(MAX_LINES / 4), None);
+    }
+
+    #[test]
+    fn large_moves_keep_whole_runs_and_never_report_a_partial_script() {
+        let a = "a\n".repeat(MAX_LINES / 4);
+        let b = "b\n".repeat(MAX_LINES / 4);
+        let changes = compare(&format!("{a}{b}"), &format!("{b}{a}")).unwrap();
+        assert_eq!(
+            changes,
+            [edit(0, 12500, 0, 0), edit(25000, 0, 12500, 12500)]
+        );
+        let left = format!("old\nanchor\n{}", "a\nb\nc\n".repeat(5000));
+        let right = format!("new\nanchor\n{}", "c\nb\na\n".repeat(5000));
+        assert_eq!(compare(&left, &right), None);
+        assert!(compare(&a, &b).is_some());
+    }
+
+    #[test]
+    fn sparse_edits_in_a_repeating_file_preserve_the_unchanged_middle() {
+        let middle = "one\ntwo\n".repeat(9000);
+        let before = format!("one\ntwo\n{middle}one\ntwo\n");
+        let after = format!("one\nx\n{middle}y\ntwo\n");
+        assert_eq!(
+            compare(&before, &after).unwrap(),
+            [edit(1, 1, 1, 1), edit(18002, 1, 18002, 1)]
+        );
+    }
+
+    #[test]
+    fn cancellation_during_matching_stops_before_emitting_the_next_gap() {
+        let a = file(GitContent::Text {
+            text: (0..4096).map(|i| format!("left\n{i}\n")).collect(),
+        });
+        let b = file(GitContent::Text {
+            text: (0..4096).map(|i| format!("right\n{i}\n")).collect(),
+        });
+        let mut polls = 0;
+        let result = edits(Some(&a), Some(&b), || {
+            polls += 1;
+            polls < 70
+        });
+        assert_eq!(polls, 70);
+        assert_eq!(result, None);
+    }
+
+    #[test]
+    fn mixed_permutations_preserve_every_unedited_line_on_both_sides() {
+        let left: Vec<_> = (0..3000).map(|i| format!("{i}\n")).collect();
+        for stride in [1, 7, 13, 89, 2999] {
+            let right: Vec<_> = (0..left.len())
+                .map(|i| left[i * stride % left.len()].clone())
+                .collect();
+            let script = compare(&left.concat(), &right.concat()).unwrap();
+            let (mut x, mut y) = (0, 0);
+            for change in script {
+                assert_eq!(
+                    left[x..change.before as usize],
+                    right[y..change.after as usize]
+                );
+                x = (change.before + change.removed) as usize;
+                y = (change.after + change.added) as usize;
+            }
+            assert_eq!(left[x..], right[y..]);
+        }
     }
 }

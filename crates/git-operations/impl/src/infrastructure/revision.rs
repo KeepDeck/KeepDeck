@@ -150,6 +150,7 @@ impl Table {
                         r.version,
                         change.before.as_ref().map(side).map(load).transpose()?,
                         change.after.as_ref().map(side).map(load).transpose()?,
+                        || !cancelled.load(Ordering::Acquire),
                     ))))
                 }
                 Revision::File(r) => {

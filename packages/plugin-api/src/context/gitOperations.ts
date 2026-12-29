@@ -310,7 +310,7 @@ export interface GitComparison {
   version: string;
   before: GitFileVersion | null;
   after: GitFileVersion | null;
-  /** Null for non-text content, over 50,000 lines in total or over 4,096 edits. */
+  /** Null for non-text content, over 50,000 lines total, over 4,096 edits or exhausted alignment budget. */
   edits: GitLineEdit[] | null;
 }
 
