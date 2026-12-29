@@ -206,6 +206,9 @@ export type GitOperation =
   | { kind: "incomplete" }
   | { kind: "ambiguous" };
 
+export type GitIndexAction = "stage" | "unstage";
+export type GitIndexResult = "applied" | "cancelled" | "unknown";
+
 export type GitNotice = "changed" | "lost";
 export type GitFailure = "unavailable" | "revoked" | "changed" | "notCheckout" | "busy" | "stale";
 export type GitResult<T> = { ok: true; value: T } | { ok: false; error: GitFailure };
@@ -238,6 +241,11 @@ export interface GitOperations {
   /** Use snapshot.version and the original index in snapshot.changes,
    * including for a folder. A new comparison supersedes the pending one. */
   compareLocal(scope: string, version: string, index: number, view: GitLocalView): Promise<GitResult<GitComparison>>;
+  /** Call synchronously from the named button's native click. The host
+   * consumes the gesture once. Abort only before publishing starts.
+   * Indices belong to snapshot.changes, including rows outside the viewport. */
+  changeIndex(scope: string, version: string, action: GitIndexAction, indices: readonly number[],
+    click: MouseEvent, signal: AbortSignal, publishing: () => void): Promise<GitResult<GitIndexResult>>;
   /** A single pending wait per selection. On "lost", rediscover or refresh manually. */
   waitForChange(scope: string): Promise<GitResult<GitNotice>>;
   /** End observation and discard pending replies for this selection. */

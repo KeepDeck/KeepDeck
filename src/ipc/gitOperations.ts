@@ -7,6 +7,10 @@ import type { GitFile } from "./generated/gitOperations/GitFile";
 import type { GitFileRequest } from "./generated/gitOperations/GitFileRequest";
 import type { GitGraphPage } from "./generated/gitOperations/GitGraphPage";
 import type { GitGraphRequest } from "./generated/gitOperations/GitGraphRequest";
+import type { GitIndexDecision } from "./generated/gitOperations/GitIndexDecision";
+import type { GitIndexOutcome } from "./generated/gitOperations/GitIndexOutcome";
+import type { GitIndexPlan } from "./generated/gitOperations/GitIndexPlan";
+import type { GitIndexRequest } from "./generated/gitOperations/GitIndexRequest";
 import type { GitLocalRequest } from "./generated/gitOperations/GitLocalRequest";
 import type { GitNotice } from "./generated/gitOperations/GitNotice";
 import type { GitScope } from "./generated/gitOperations/GitScope";
@@ -38,6 +42,10 @@ export const gitOperations = {
     invoke<GitComparison>("git_operations_compare_commit", { owner, scope, request }),
   file: (owner: string, scope: string, request: GitFileRequest) =>
     invoke<GitFile>("git_operations_file", { owner, scope, request }),
+  prepareIndex: (owner: string, scope: string, request: GitIndexRequest) =>
+    invoke<GitIndexPlan>("git_operations_prepare_index", { owner, scope, request }),
+  decideIndex: (owner: string, scope: string, id: string, decision: GitIndexDecision) =>
+    invoke<GitIndexOutcome>("git_operations_decide_index", { owner, scope, id, decision }),
   compareLocal: (owner: string, scope: string, request: GitLocalRequest) =>
     invoke<GitComparison>("git_operations_compare_local", { owner, scope, request }),
 };

@@ -1,5 +1,5 @@
 import type {
-  GitCommitPage, GitComparison, GitFile, GitGraphPage, GitTreePage, GitNotice, GitOperations, GitResult,
+  GitIndexAction, GitCommitPage, GitComparison, GitFile, GitGraphPage, GitTreePage, GitNotice, GitOperations, GitResult,
   GitScope, GitSnapshot, WorkspaceRef,
 } from "@keepdeck/plugin-api";
 import type { GitFailure } from "../../ipc/generated/gitOperations/GitFailure";
@@ -28,6 +28,7 @@ type Selection = {
   stopWaiting?: () => void;
   scope?: string;
   reading?: boolean;
+  writing?: boolean;
   waiting?: boolean;
   failure?: GitFailure;
   graphVersion?: string | null;
@@ -39,6 +40,24 @@ type Selection = {
   file?: Attempt;
   local?: Attempt;
 };
+
+// A real mouse or keyboard activation of a mounted button. The event path
+// disappears after dispatch. Use the DOM method across adopted windows.
+const consumed = new WeakSet<Event>();
+function takeClick(click: MouseEvent, action: GitIndexAction) {
+  if (!click?.isTrusted || click.type !== "click" || click.defaultPrevented || consumed.has(click)) return false;
+  try {
+    const path = Event.prototype.composedPath.call(click);
+    const button = path.find((node): node is HTMLButtonElement =>
+      "localName" in node && node.localName === "button" && "dataset" in node);
+    if (!button?.isConnected || button.dataset.gitIndex !== action ||
+        button.matches(":disabled") || button.closest("[inert], [aria-disabled=true]")) return false;
+  } catch {
+    return false;
+  }
+  consumed.add(click);
+  return true;
+}
 
 function validIndex(index: number, count: number) {
   return Number.isInteger(index) && index >= 0 && index < count;
@@ -275,6 +294,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
         (key, attempt) => execute(key, scope, { attempt, version, next: next ?? null }));
     }
 
+    let writeAttempt = 0;
     const service: GitOperations = {
       async discover(workspace, teamId, signal) {
         if (revoked || !active() || signal?.aborted) return failure("revoked");
@@ -323,6 +343,41 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
         (key, attempt) => ipc.file(key, scope, { version, attempt, commit, path })),
       compareLocal: (scope, version, index, view) => versioned({ stream: "local", index }, scope, version,
         (key, attempt) => ipc.compareLocal(key, scope, { version, index, view, attempt })),
+      async changeIndex(scope, version, action, indices, click, signal, publishing) {
+        const selection = selected;
+        const key = owner;
+        if (!key || !selection || !current(selection) || selection.scope !== scope || !takeClick(click, action)) {
+          return failure("revoked");
+        }
+        if (selection.writing) return failure("busy");
+        if (selection.graphVersion == null) return failure("notCheckout");
+        const snapshot = selection.snapshot;
+        if (!snapshot || snapshot.version !== version || !indices.length ||
+            indices.some(index => !validIndex(index, snapshot.count))) return failure("stale");
+        if (signal.aborted) return { ok: true, value: "cancelled" };
+        selection.writing = true;
+        try {
+          const plan = await ipc.prepareIndex(key, scope, { version, action, indices: [...indices], attempt: ++writeAttempt });
+          const valid = () => current(selection) && selection.snapshot?.version === version &&
+            plan.action === action && plan.changes.length > 0;
+          if (!signal.aborted && valid()) publishing();
+          if (signal.aborted || !valid()) {
+            await ipc.decideIndex(key, scope, plan.id, "cancel").catch(() => {});
+            return signal.aborted ? { ok: true, value: "cancelled" } : failure("stale");
+          }
+          // No retries of Apply. If transport failed, only ask for the
+          // result. Losing the response does not imply the index is intact.
+          const outcome = await ipc.decideIndex(key, scope, plan.id, "apply").catch(async error => {
+            if (error === "unavailable" || failure(error).error !== "unavailable") throw error;
+            return ipc.decideIndex(key, scope, plan.id, "status").catch(() => "unknown" as const);
+          });
+          return { ok: true, value: outcome === "ready" || outcome === "applying" ? "unknown" : outcome };
+        } catch (error) {
+          return failure(error);
+        } finally {
+          selection.writing = false;
+        }
+      },
       waitForChange: (scope) => read(scope, "waiting", ipc.wait),
       close(scope) {
         if (!selected || typeof scope !== "string" || selected.scope !== scope) return;

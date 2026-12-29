@@ -1,3 +1,4 @@
+// @vitest-environment happy-dom
 import { invoke } from "@tauri-apps/api/core";
 import { describe, expect, expectTypeOf, it, vi } from "vitest";
 import type {
@@ -84,6 +85,7 @@ function fixture() {
     changes: vi.fn<typeof gitOperations.changes>(),
     compareCommit: vi.fn<typeof gitOperations.compareCommit>(),
     file: vi.fn<typeof gitOperations.file>(),
+    prepareIndex: vi.fn(), decideIndex: vi.fn(),
     compareLocal: vi.fn<typeof gitOperations.compareLocal>(),
   };
   const open = createGitOperations(() => roots, ipc);
@@ -92,6 +94,30 @@ function fixture() {
 }
 
 describe("Git activation and scope", () => {
+  it("rejects synthetic Git writes even for an active checkout and a current snapshot", async () => {
+    const { ipc, service } = fixture();
+    ipc.snapshot.mockResolvedValue(checkout("first"));
+    await service.discover(workspace);
+    await service.snapshot("first");
+    const button = document.createElement("button");
+    button.dataset.gitIndex = "stage";
+    document.body.append(button);
+    try {
+      const publishing = vi.fn();
+      let reply: ReturnType<typeof service.changeIndex> | undefined;
+      button.onclick = event => {
+        reply = service.changeIndex("first", "v", "stage", [0], event, new AbortController().signal, publishing);
+      };
+      button.click();
+      expect(await reply).toEqual(revoked);
+      expect(ipc.prepareIndex).not.toHaveBeenCalled();
+      expect(ipc.decideIndex).not.toHaveBeenCalled();
+      expect(publishing).not.toHaveBeenCalled();
+    } finally {
+      button.remove();
+    }
+  });
+
   function restoring() {
     const { roots, root, ipc } = fixture();
     const listeners = new Set<() => void>();

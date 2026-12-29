@@ -114,6 +114,16 @@ Conflicts can persist without an operation marker. Staging a resolution can clea
 
 Within one scope, compare `repository.graphVersion` to detect changes to HEAD, visible refs or the shallow history boundary. Editing and staging files leave this token stable. Discard it when changing scopes.
 
+### Updating the index
+
+Only the required built-in Git view has access to `changeIndex`. Call it synchronously in the click handler of a native button with `data-git-index="stage"` or `data-git-index="unstage"`. Pass the original mouse event (including a keyboard-generated click), an abort signal and a callback for the start of publication. A synthetic event, a reused click, a folder scope or a superseded selection cannot authorize a change. The trusted main page checks the click. No external plugin, command or MCP handler receives this port.
+
+Use `snapshot.version` and the original indices in `snapshot.changes` for exactly the requested group. Stage takes the working side, Unstage takes the index side. A rename affects both names on that side. A copy affects only the destination. A partial selection never expands to the rest of the checkout. The operation leaves working files alone.
+
+Rust resolves the byte paths from its own snapshot and builds a temporary index. The latest candidate is valid for up to one minute in this selection. Closing the scope discards any unconfirmed plan. Before publishing, the service obtains a lifecycle hold and checks the checkout, HEAD, index and inputs under Git locks. A second request with the same plan ID can report progress or the previous result. It cannot apply the plan twice.
+
+Abort during preparation to prevent publication. After publication starts the operation owns cleanup even if the view closes. Refresh the snapshot on completion. If the result is `unknown`, inspect the refreshed index before deciding whether another action is needed. The service keeps no durable receipt across an app restart.
+
 ### Comparing local changes
 
 Call `compareLocal(scope, snapshot.version, index, view)` with the original zero-based index in `snapshot.changes`, including for folder selections. Retain the index when filtering or sorting. A deletion from the index and an untracked file can share a path.
