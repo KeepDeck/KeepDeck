@@ -138,6 +138,42 @@ fn one_stale_or_foreign_revision_preserves_the_whole_selection_and_only_exact_pu
 }
 
 #[test]
+fn a_retry_matches_the_exact_legacy_batch_without_a_copy_of_the_input() {
+    let home = tempdir().unwrap();
+    let owner = Owner::default();
+    let mut store = Store::open(&home.path().join("db"), owner.clone()).unwrap();
+    let mut run = |req| owner.run(&mut store, Subject::User, on(&target(), req));
+    let one = draft(run(create(None, "one", "first")));
+    let uid = &one.message.review_uid;
+    let two = draft(run(create(Some(uid), "two", "second")));
+    let recipient = Author::Agent {
+        assignment_uuid: FIRST.into(),
+    };
+    let batch = |drafts: &[&Draft], recipients| {
+        let mut request = publish(uid, "batch", drafts);
+        if let Request::Publish { recipients: to, .. } = &mut request {
+            *to = recipients;
+        }
+        request
+    };
+    let first = receipt(run(batch(
+        &[&one, &two],
+        vec![Author::User, recipient.clone()],
+    )));
+    let mut repeated = vec![recipient; 4096];
+    assert_eq!(
+        run(batch(&[&one, &two], repeated.clone())),
+        Err(Failure::Conflict)
+    );
+    repeated.push(Author::User);
+    assert_eq!(
+        run(batch(&[&two, &two], repeated.clone())),
+        Err(Failure::Conflict)
+    );
+    assert_eq!(receipt(run(batch(&[&two, &one], repeated))), first);
+}
+
+#[test]
 fn a_failed_commit_does_not_consume_a_number_and_a_lost_reply_replays_after_restart() {
     let home = tempdir().unwrap();
     let path = home.path().join("db");

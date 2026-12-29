@@ -457,6 +457,22 @@ fn valid(operation: &Operation) -> bool {
         }
 }
 
+// The durable receipt is a sorted set. Never copy or sort untrusted input
+// on a retry, including batches accepted before the current write limits.
+fn same_members<T: Ord>(requested: &[T], saved: &[T]) -> bool {
+    if requested.len() < saved.len() {
+        return false;
+    }
+    let mut seen = vec![false; saved.len()];
+    for item in requested {
+        let Ok(at) = saved.binary_search(item) else {
+            return false;
+        };
+        seen[at] = true;
+    }
+    seen.into_iter().all(|hit| hit)
+}
+
 fn decide(request: &Request, facts: Facts) -> Effect {
     use Effect::Answer;
     if !matches!(facts, Facts::Previous { .. } | Facts::Replay(_)) && !storage::bounded(request) {
@@ -705,12 +721,11 @@ fn decide(request: &Request, facts: Facts) -> Effect {
             let Some((receipt, saved, original)) = replay else {
                 return Answer(Err(Failure::Conflict));
             };
-            let mut requested = selected.clone();
-            requested.sort_unstable();
-            let mut addressed = recipients.clone();
-            addressed.sort_unstable();
-            addressed.dedup();
-            if requested == saved && addressed == original {
+            // Revisions are unique. Repeating an addressee is harmless.
+            if selected.len() == saved.len()
+                && same_members(selected, &saved)
+                && same_members(recipients, &original)
+            {
                 Answer(Ok(Reply::Publication(receipt)))
             } else {
                 Answer(Err(Failure::Conflict))
