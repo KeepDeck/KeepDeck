@@ -464,8 +464,9 @@ fn configured_stash_count_never_changes_the_porcelain_headers() {
     git(&repo, &["stash", "push", "-q"]);
     let before = keepdeck_git::spawns();
     assert!(status::status(&repo).unwrap().entries.is_empty());
-    // Filter names, porcelain and the bounded mode listing. No prefix probe.
-    assert_eq!(keepdeck_git::spawns() - before, 3);
+    // Filter names, porcelain and the bounded mode listing. Unix also
+    // discovers the private index directory. No prefix probe.
+    assert_eq!(keepdeck_git::spawns() - before, 3 + u64::from(cfg!(unix)));
     fs::write(sub.join("file"), "changed\n").unwrap();
     let st = status::status(&sub).unwrap();
     assert_eq!(st.entries.len(), 1);

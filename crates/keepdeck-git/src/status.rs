@@ -1,3 +1,5 @@
+#[cfg(unix)]
+use keepdeck_fs::beneath::{open_dir, stat_beneath, Kind, Stat};
 use std::path::Path;
 use std::str;
 
@@ -81,7 +83,32 @@ fn invalid() -> GitError {
 /// Read without refreshing the index or taking index.lock. A truncated
 /// listing must never make the missing paths appear clean.
 pub fn status(path: &Path) -> Result<RepoStatus, GitError> {
-    read(path, false, None)
+    #[cfg(unix)]
+    let (private, before) = {
+        let dir = crate::layout::path(path, crate::layout::PRIVATE)?;
+        let private = open_dir(&dir).map_err(|_| invalid())?;
+        let before = index_stamp(&private).map_err(|_| invalid())?;
+        (private, before)
+    };
+    let result = read(path, false, None)?;
+    #[cfg(unix)]
+    if index_stamp(&private).map_err(|_| invalid())? != before {
+        // Porcelain and the gitlink scan may describe different indexes.
+        return Err(GitError::InvalidInput("index changed during status".into()));
+    }
+    Ok(result)
+}
+
+/// An unborn checkout may have no index. A link cannot stand in for its
+/// target's identity, and an unreadable stamp cannot prove stability.
+#[cfg(unix)]
+pub(crate) fn index_stamp(private: &std::fs::File) -> std::io::Result<Option<Stat>> {
+    match stat_beneath(private, Path::new("index")) {
+        Ok(stat) if stat.kind == Kind::File => Ok(Some(stat)),
+        Ok(_) => Err(std::io::ErrorKind::InvalidData.into()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 /// Only a complete listing of ordinary modes establishes that the selection

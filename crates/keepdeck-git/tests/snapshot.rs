@@ -345,6 +345,99 @@ fn absent_non_utf8_index_paths_stay_distinct_under_the_selected_folder() {
 }
 
 #[test]
+fn status_rejects_removing_the_last_gitlink_between_porcelain_and_modes() {
+    use std::{env, os::unix::fs::PermissionsExt};
+
+    const CHILD: &str = "KEEPDECK_TEST_GITLINK_ROOT";
+    if let Some(root) = env::var_os(CHILD) {
+        let result = keepdeck_git::status::status(Path::new(&root));
+        assert!(
+            matches!(result, Err(keepdeck_git::GitError::InvalidInput(_))),
+            "{result:?}"
+        );
+        return;
+    }
+
+    let dir = committed();
+    let repo = dir.path();
+    let id = git(repo, &["rev-parse", "HEAD"]);
+    git(
+        repo,
+        &[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            &format!("160000,{id},app/lib"),
+        ],
+    );
+    git(repo, &["commit", "-qm", "link"]);
+    let tmp = tempdir().unwrap();
+    let copy = tmp.path().join("copy");
+    git(
+        repo,
+        &["worktree", "add", "-q", "--detach", copy.to_str().unwrap()],
+    );
+    let app = copy.join("app");
+    let initial = keepdeck_git::status::status(&app).unwrap();
+    assert!(initial.entries.is_empty() && initial.submodules_unchecked);
+
+    // Keep PATH private to this process. Git itself reads both sides of
+    // the race, with a deterministic index replacement between commands.
+    let script = tmp.path().join("git");
+    fs::write(
+        &script,
+        r#"#!/bin/sh
+set -e
+"$REAL_GIT" "$@"
+for arg do
+    if [ "$arg" = status ]; then
+        "$REAL_GIT" -C "$KEEPDECK_TEST_GITLINK_ROOT" update-index --force-remove lib
+    fi
+done
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    let path = keepdeck_env::augmented_path();
+    let child = Command::new(env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "status_rejects_removing_the_last_gitlink_between_porcelain_and_modes",
+        ])
+        .env_clear()
+        .env("HOME", tmp.path())
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("REAL_GIT", keepdeck_env::find_program("git", path).unwrap())
+        .env(
+            "PATH",
+            env::join_paths(std::iter::once(tmp.path().to_owned()).chain(env::split_paths(path)))
+                .unwrap(),
+        )
+        .env(CHILD, &app)
+        .status()
+        .unwrap();
+    assert_eq!(git(&app, &["ls-files", "lib"]), "");
+    assert!(child.success());
+}
+
+#[test]
+fn missing_index_is_valid_but_a_symlink_is_not_a_stable_index() {
+    use keepdeck_git::status::status;
+    let dir = tempdir().unwrap();
+    let repo = dir.path();
+    git(repo, &["init", "-q", "-b", "main"]);
+    let checkout = Checkout::open(repo).unwrap();
+    assert!(!status(repo).unwrap().submodules_unchecked);
+    assert!(!read(&checkout, false).unwrap().status.submodules_unchecked);
+
+    git(repo, &["read-tree", "--empty"]);
+    fs::rename(repo.join(".git/index"), repo.join(".git/target")).unwrap();
+    symlink("target", repo.join(".git/index")).unwrap();
+    assert!(status(repo).is_err());
+    assert_eq!(read(&checkout, false), Err(SnapshotError::Unavailable));
+}
+
+#[test]
 fn report_unchecked_submodules_in_scope_without_running_their_filters() {
     use keepdeck_git::index::{prepare, Action};
     use keepdeck_git::snapshot::read_for_index;

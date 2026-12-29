@@ -89,17 +89,13 @@ pub fn read(checkout: &Checkout, include_shared: bool) -> Result<Snapshot, Snaps
             twice(|files| {
                 // Share only the mode scan between these two observations.
                 // Neither the status nor its filter configuration is cached.
-                let stamp = || {
-                    stat_beneath(&private, Path::new("index"))
-                        .ok()
-                        .filter(|s| s.kind == Kind::File)
-                };
-                let before = stamp();
+                let stamp = || status::index_stamp(&private).map_err(|_| Unavailable);
+                let before = stamp()?;
                 let cached = modes
                     .filter(|(stat, _)| Some(*stat) == before)
                     .map(|(_, value)| value);
                 let item = observe(checkout, &dir, include_shared, cached, files)?;
-                if before != stamp() {
+                if before != stamp()? {
                     return Err(Changed);
                 }
                 modes = before.map(|stat| (stat, item.status.submodules_unchecked));
