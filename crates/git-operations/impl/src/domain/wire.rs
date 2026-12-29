@@ -87,6 +87,8 @@ pub enum GitFailure {
     NotCheckout,
     Busy,
     Stale,
+    IndexTooLarge,
+    IndexUnsupported,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS)]

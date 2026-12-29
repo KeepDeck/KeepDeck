@@ -78,7 +78,9 @@ fn failure(error: Error) -> GitFailure {
     match error {
         Error::Busy => GitFailure::Busy,
         Error::Changed | Error::Invalid => GitFailure::Stale,
-        Error::Unavailable | Error::TooLarge | Error::Unsupported => GitFailure::Unavailable,
+        Error::TooLarge => GitFailure::IndexTooLarge,
+        Error::Unsupported => GitFailure::IndexUnsupported,
+        Error::Unavailable => GitFailure::Unavailable,
     }
 }
 
@@ -88,8 +90,11 @@ fn prepare(
     request: GitIndexRequest,
     slot: &Slot,
 ) -> Result<GitIndexPlan, GitFailure> {
-    if request.version != local.version || request.indices.len() > index::MAX_PATHS {
+    if request.version != local.version {
         return Err(GitFailure::Stale);
+    }
+    if request.indices.len() > index::MAX_PATHS {
+        return Err(GitFailure::IndexTooLarge);
     }
     let names = paths(&local.changes, &request)?;
     let action = match request.action {

@@ -1,10 +1,11 @@
 import { Button, ChevronDownIcon, ChevronUpIcon } from "@keepdeck/ui-kit";
 import { useId, useRef, useState } from "react";
-import type { Entry } from "./activity";
+import { indexRefusals, type Entry } from "./activity";
 import type { SessionState } from "./session";
 import "./activity.css";
 
 const reasons = {
+  ...indexRefusals,
   busy: "The index is busy. Wait for Git to finish, then refresh.",
   changed: "The checkout changed. Refresh before trying again.",
   stale: "Changes are out of date. Check the refreshed file list.",
@@ -18,6 +19,7 @@ function describe({ action, count, outcome }: Entry) {
   const files = count + (count === 1 ? " file" : " files");
   if (outcome === "applied") return (action === "stage" ? "Staged " : "Unstaged ") + files;
   const name = (action === "stage" ? "Stage " : "Unstage ") + files;
+  if (outcome === "indexTooLarge" && count === 1) return name + " · File or index too large. Use Git in a terminal.";
   return name + " · " + (outcome === "cancelled" ? "Cancelled" : reasons[outcome]);
 }
 
@@ -61,7 +63,7 @@ export function GitActivity({ index, recent = [], cancel, refresh, loading }: Pi
         </Button>
         <span role="status" title={text} data-result={index ? undefined : last.outcome}>{text}</span>
         {index?.kind === "preparing" && <Button size="sm" onClick={cancel}>Cancel</Button>}
-        {!index && last.outcome in reasons && (
+        {!index && last.outcome in reasons && !(last.outcome in indexRefusals) && (
           <Button size="sm" disabled={loading} onClick={refresh}>Refresh</Button>
         )}
       </div>

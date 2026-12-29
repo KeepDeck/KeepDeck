@@ -989,3 +989,70 @@ async fn index_actions_use_the_selected_axis_and_preserve_unselected_changes() {
     );
     assert_eq!(std::fs::read(dir.join("renamed")).unwrap(), b"second");
 }
+
+#[tokio::test]
+async fn index_refusals_distinguish_limits_and_unsupported_files_without_staging_a_prefix() {
+    use keepdeck_git::index::MAX_PATHS;
+    use keepdeck_git_operations::domain::wire::{GitIndexAction, GitIndexRequest};
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    git(dir, &["init", "-q", "-b", "main"]);
+    std::fs::write(dir.join(".gitattributes"), "filtered filter=external\n").unwrap();
+    std::fs::write(dir.join("filtered"), "data").unwrap();
+    std::fs::File::create(dir.join("large"))
+        .unwrap()
+        .set_len(17 * 1024 * 1024)
+        .unwrap();
+    for i in 3..=MAX_PATHS {
+        std::fs::write(dir.join(format!("other-{i}")), []).unwrap();
+    }
+
+    let state = roots(dir);
+    let service = GitOperations::start(
+        |_, _, _, _| panic!("refused selection reached publication"),
+        move || state.clone(),
+        |_, _| None,
+    );
+    let owner = service.bind().unwrap();
+    let key = service
+        .discover(owner.clone(), target(), 1)
+        .await
+        .unwrap()
+        .scope;
+    let snapshot = service.snapshot(owner.clone(), key.clone()).await.unwrap();
+    assert_eq!(snapshot.changes.len(), MAX_PATHS + 1);
+    let prepare = |attempt, indices| {
+        service.prepare_index(
+            owner.clone(),
+            key.clone(),
+            GitIndexRequest {
+                version: snapshot.version.clone(),
+                attempt,
+                action: GitIndexAction::Stage,
+                indices,
+            },
+        )
+    };
+    assert_eq!(
+        prepare(1, (0..=MAX_PATHS as u32).collect()).await,
+        Err(GitFailure::IndexTooLarge)
+    );
+    let row = |name: &str| {
+        let path = GitName::Text(name.into());
+        snapshot
+            .changes
+            .iter()
+            .position(|c| c.path == path)
+            .unwrap() as u32
+    };
+    let ordinary = row("other-3");
+    assert_eq!(
+        prepare(2, vec![ordinary, row("large")]).await,
+        Err(GitFailure::IndexTooLarge)
+    );
+    assert_eq!(
+        prepare(3, vec![ordinary, row("filtered")]).await,
+        Err(GitFailure::IndexUnsupported)
+    );
+    assert!(!dir.join(".git/index").exists());
+}

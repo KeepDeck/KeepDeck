@@ -60,6 +60,12 @@ it("offers cancellation before publication and refresh after uncertainty without
     show();
     expect(button("Refresh")).toBeUndefined();
     expect(host.querySelector('[role="status"]')?.getAttribute("data-result")).toBe("applied");
+    for (const outcome of ["indexTooLarge", "indexUnsupported"] as const) {
+      activity.add(target, "stage", 2, outcome);
+      show();
+      expect(button("Refresh")).toBeUndefined();
+      expect(host.querySelector('[role="status"]')?.getAttribute("data-result")).toBe(outcome);
+    }
   } finally {
     act(() => root.unmount());
     host.remove();

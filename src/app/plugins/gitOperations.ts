@@ -70,6 +70,8 @@ function failure(error: unknown): { ok: false; error: GitFailure } {
     case "notCheckout":
     case "busy":
     case "stale":
+    case "indexTooLarge":
+    case "indexUnsupported":
     case "unavailable":
       return { ok: false, error: error satisfies GitFailure };
     default:

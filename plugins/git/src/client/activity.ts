@@ -1,5 +1,10 @@
 import type { GitFailure, GitIndexAction, GitIndexResult } from "@keepdeck/plugin-api";
 
+export const indexRefusals = {
+  indexTooLarge: "Selection or index too large. Try fewer files or use Git in a terminal.",
+  indexUnsupported: "Unsupported selection. Check the files and Git attributes.",
+};
+
 export interface Entry {
   id: number;
   at: number;

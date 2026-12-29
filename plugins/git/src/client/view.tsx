@@ -15,6 +15,7 @@ import { createGraphModel, type GraphModel } from "./graphModel";
 import type { FirstPages } from "./history";
 import { gitName } from "./names";
 import { createSession, type Session } from "./session";
+import { indexRefusals } from "./activity";
 import { GitActivity } from "./GitActivity";
 import { WorkingTree } from "./WorkingTree";
 import "./view.css";
@@ -22,6 +23,7 @@ import "./view.css";
 const Changes = memo(WorkingTree);
 
 const problems: Record<GitFailure, string> = {
+  ...indexRefusals,
   unavailable: "Couldn’t read this repository.",
   revoked: "This working directory is no longer available.",
   changed: "The repository changed while Git was reading it.",
