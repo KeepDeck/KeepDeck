@@ -3,7 +3,7 @@
 use super::{clean, connection, submodule, Error, GitlinkPack, Outcome, Registration, Selection};
 use crate::{
     checkout::Checkout,
-    operation::{branch, remote::publish::Config},
+    operation::remote::publish::Config,
     trusted::{self, Scratch},
 };
 use keepdeck_fs::beneath::{open_beneath, open_dir, stat_at, stat_of, Kind};
@@ -157,7 +157,7 @@ impl Destination {
             git.env("GIT_WORK_TREE", &tree).args(args);
             trusted::run(git, Stdio::null(), 4096, cancelled)
         };
-        branch::check_tree(pack.store.root(), oid)?;
+        connection::objects::check_checkout(&pack.store, oid, cancelled)?;
         git(&["config", "core.bare", "false"])?;
         git(&[
             "checkout",

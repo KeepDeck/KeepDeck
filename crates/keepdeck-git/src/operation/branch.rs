@@ -207,12 +207,17 @@ pub(super) fn check_tree(root: &Path, target: &str) -> Result<(), Error> {
         &["ls-tree", "-r", "-z", target, "--"],
         compare::MAX_BYTES,
     )?;
-    if listing.truncated
-        || listing.bytes.split_inclusive(|b| *b == 0).any(|line| {
-            !line.ends_with(&[0])
-                || !matches!(line.get(..7), Some(b"100644 " | b"100755 " | b"120000 "))
-        })
-    {
+    if listing.truncated {
+        return Err(Unsupported);
+    }
+    check_tree_modes(&listing.bytes)
+}
+
+pub(super) fn check_tree_modes(listing: &[u8]) -> Result<(), Error> {
+    if listing.split_inclusive(|b| *b == 0).any(|line| {
+        !line.ends_with(&[0])
+            || !matches!(line.get(..7), Some(b"100644 " | b"100755 " | b"120000 "))
+    }) {
         return Err(Unsupported);
     }
     Ok(())

@@ -228,6 +228,54 @@ pub(super) fn verify(
     Ok(())
 }
 
+// A pack counts each object once. Materializing a tree writes a separate
+// file at each path, including every use of a repeated blob or subtree.
+pub(in crate::operation::remote) fn check_checkout(
+    store: &Scratch,
+    oid: &str,
+    cancelled: &AtomicBool,
+) -> Result<(), Error> {
+    space(store.root())?;
+    checkout_with_limit(store, oid, cancelled, DISK_BYTES)
+}
+
+fn checkout_with_limit(
+    store: &Scratch,
+    oid: &str,
+    cancelled: &AtomicBool,
+    mut remaining: u64,
+) -> Result<(), Error> {
+    let mut list = store.git();
+    list.args(["ls-tree", "-r", "-z", "--long", oid, "--"]);
+    let rows = trusted::run(list, Stdio::null(), crate::compare::MAX_BYTES, cancelled)?;
+    operation::branch::check_tree_modes(&rows).map_err(|_| Unsupported)?;
+    for row in rows.split_inclusive(|b| *b == 0) {
+        let header = row.split(|&b| b == b'\t').next().ok_or(Failed)?;
+        let size = header.rsplit(|&b| b == b' ').next().ok_or(Failed)?;
+        let bytes = std::str::from_utf8(size)
+            .map_err(|_| Failed)?
+            .parse::<u64>()
+            .map_err(|_| Failed)?;
+        remaining = remaining.checked_sub(bytes).ok_or(Limit)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn checkout_limit_counts_repeated_files_before_extracting_any_bytes() {
+    let cancelled = AtomicBool::new(false);
+    let store = Scratch::new(40, &cancelled).unwrap();
+    let dir = store.root();
+    let blob = crate::support::git(dir, &["hash-object", "-w", "--stdin"], b"12345678");
+    let tree = crate::support::tree(dir, &[
+        ("100644 blob", &blob, b"one"),
+        ("100755 blob", &blob, b"two\t3"),
+    ]);
+    assert_eq!(checkout_with_limit(&store, &tree, &cancelled, 15), Err(Limit));
+    assert_eq!(checkout_with_limit(&store, &tree, &cancelled, 16), Ok(()));
+}
+
 fn inventory(raw: &[u8]) -> Result<(), Error> {
     let mut total = 0u64;
     for (n, line) in std::str::from_utf8(raw)
