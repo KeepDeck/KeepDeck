@@ -19,7 +19,9 @@ function describe({ action, count, unit, outcome }: Entry) {
   const amount = count + (unit === "lines" ? " line" : " file") + (count === 1 ? "" : "s");
   if (outcome === "applied") return (action === "stage" ? "Staged " : "Unstaged ") + amount;
   const name = (action === "stage" ? "Stage " : "Unstage ") + amount;
-  if (outcome === "indexUnsupported" && unit === "lines") return name + " · Check line endings and Git attributes.";
+  if (outcome === "indexUnsupported" && unit === "lines") {
+    return name + " · Verification failed. Check the diff, Git attributes and free disk space.";
+  }
   if (outcome === "indexTooLarge" && (count === 1 || unit === "lines")) return name + " · File or index too large. Use Git in a terminal.";
   return name + " · " + (outcome === "cancelled" ? "Cancelled" : reasons[outcome]);
 }

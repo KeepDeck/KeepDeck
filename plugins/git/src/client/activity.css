@@ -21,6 +21,14 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.kdg-activity-bar > span[data-result="indexUnsupported"] {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+/* Leave room for the scrollable history above a wrapped status in a short panel. */
+.kdg-activity:has(.kdg-activity-bar > [data-result="indexUnsupported"]) {
+  max-height: max(96px, 40%);
+}
 .kdg-receipts {
   list-style: none;
   margin: 0;
