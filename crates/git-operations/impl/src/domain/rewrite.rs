@@ -84,6 +84,7 @@ pub(crate) fn arrange<'a>(
         steps,
         groups,
         resume: None,
+        acknowledge: None,
     })
 }
 

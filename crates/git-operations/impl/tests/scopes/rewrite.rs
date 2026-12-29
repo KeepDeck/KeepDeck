@@ -453,6 +453,85 @@ async fn ignored_collision_invalidates_abort_before_a_new_receipt() {
     assert_eq!(fs::read(&notes).unwrap(), b"original");
 }
 
+// Model a crash after the checkpoint write but before the stop became
+// durable. Preserve field order for the v1 checksum and leave the file in place.
+fn interrupt_before_stop(path: &Path) {
+    use sha2::{Digest, Sha256};
+    let disk = fs::read_to_string(path).unwrap();
+    let (header, rest) = disk.split_once("\"records\":").unwrap();
+    let (records, _) = rest.split_once(",\"checksum\":").unwrap();
+    let (before, tail) = records.rsplit_once("\"phase\":{\"Stopped\":").unwrap();
+    let (_, after) = tail.split_once('}').unwrap();
+    let records = format!("{before}\"phase\":\"Started\"{after}");
+    let checksum = serde_json::to_string(&Sha256::digest(records.as_bytes())[..]).unwrap();
+    fs::write(
+        path,
+        format!("{header}\"records\":{records},\"checksum\":{checksum}}}"),
+    )
+    .unwrap();
+}
+
+#[tokio::test]
+async fn interrupted_replay_needs_an_explicit_clear_on_a_clean_attached_branch() {
+    let home = tempfile::tempdir().unwrap();
+    let root = &home.path().join("repo");
+    let (base, original, start) = conflict(root).await;
+    let journal = home.path().join("journal");
+    interrupt_before_stop(&journal);
+    let interrupted = fs::read(&journal).unwrap();
+    let session = Session::open(root).await;
+    assert_eq!(
+        session.status().await,
+        GitOperation::Rewrite { status: Status::Unknown }
+    );
+    let clear = || Request::Acknowledge { id: start.clone() };
+    assert!(session.preview(&base, 1, clear()).await.is_err());
+    drop(session);
+
+    // External recovery, first detached, then attached with a local edit.
+    git(root, &["reset", "--hard", "-q", &original]);
+    let session = Session::open(root).await;
+    assert!(session.preview(&original, 1, clear()).await.is_err());
+    git(root, &["switch", "-q", "main"]);
+    fs::write(root.join("local"), "keep").unwrap();
+    assert!(session.preview(&original, 2, clear()).await.is_err());
+    assert_eq!(fs::read(&journal).unwrap(), interrupted);
+    fs::remove_file(root.join("local")).unwrap();
+    drop(session);
+
+    let session = Session::open(root).await;
+    assert_eq!(
+        session.status().await,
+        GitOperation::Rewrite {
+            status: Status::Recoverable { id: start.clone() }
+        }
+    );
+    assert_eq!(
+        session.preview(&original, 1, Request::Acknowledge { id: id() }).await,
+        Err(GitFailure::Stale)
+    );
+    let token = session.preview(&original, 2, clear()).await.unwrap();
+    fs::write(root.join("local"), "changed after review").unwrap();
+    assert!(session.start(&id(), &token).await.is_err());
+    assert_eq!(fs::read(&journal).unwrap(), interrupted);
+    fs::remove_file(root.join("local")).unwrap();
+    let token = session.preview(&original, 3, clear()).await.unwrap();
+    let index = fs::read(root.join(".git/index")).unwrap();
+    let log = fs::read(root.join(".git/logs/HEAD")).unwrap();
+    assert_eq!(session.start(&id(), &token).await, Ok(Outcome::Completed));
+    assert_eq!(fs::read(root.join(".git/index")).unwrap(), index);
+    assert_eq!(fs::read(root.join(".git/logs/HEAD")).unwrap(), log);
+    assert_eq!(read(root, &["rev-parse", "HEAD"]), original);
+    assert_eq!(read(root, &["symbolic-ref", "HEAD"]), "refs/heads/main");
+    drop(session);
+
+    let session = Session::open(root).await;
+    assert_eq!(session.status().await, GitOperation::None);
+    assert!(session.preview(&original, 1, clear()).await.is_err());
+    let token = session.preview(&base, 2, Request::Plan { steps: None }).await.unwrap();
+    assert_eq!(session.start(&id(), &token).await, Ok(Outcome::Completed));
+}
+
 #[tokio::test]
 async fn lost_checkpoint_after_confirmation_is_unknown_and_never_resets() {
     let home = tempfile::tempdir().unwrap();

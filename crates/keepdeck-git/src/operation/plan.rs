@@ -261,12 +261,10 @@ fn read_entries(
     Ok(commits)
 }
 
-fn destination(
+fn current_branch(
     checkout: &Checkout,
     version: &str,
-    target: &str,
-    reference: Option<&str>,
-) -> Result<(String, String, String, Vec<Reference>), Error> {
+) -> Result<(String, String, Vec<Reference>), Error> {
     if checkout.selected() != checkout.layout().root {
         return Err(Unsupported);
     }
@@ -281,6 +279,33 @@ fn destination(
     if git(root, &["symbolic-ref", "--no-recurse", "HEAD"])? != format!("{current}\n").as_bytes() {
         return Err(Unsupported);
     }
+    Ok((head, branch, refs))
+}
+
+/// Observe an externally recovered checkout without attempting a replay.
+/// Hidden index changes must not qualify as a clean worktree.
+pub fn recovered(checkout: &Checkout, version: &str) -> Result<Plan, Error> {
+    let (head, branch, _) = current_branch(checkout, version)?;
+    super::control::protect_untracked(checkout.selected(), None, &[])?;
+    super::control::current(checkout, version)?;
+    Ok(Plan {
+        target: head.clone(),
+        head,
+        branch,
+        relation: Relation::Current,
+        commits: Vec::new(),
+        published: false,
+    })
+}
+
+fn destination(
+    checkout: &Checkout,
+    version: &str,
+    target: &str,
+    reference: Option<&str>,
+) -> Result<(String, String, String, Vec<Reference>), Error> {
+    let root = checkout.selected();
+    let (head, branch, refs) = current_branch(checkout, version)?;
     let target = oid(target.as_bytes(), head.len())
         .filter(|id| !id.bytes().any(|b| b.is_ascii_uppercase()))
         .ok_or(Unsupported)?;

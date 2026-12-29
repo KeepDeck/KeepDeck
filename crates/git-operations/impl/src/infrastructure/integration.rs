@@ -127,6 +127,18 @@ pub(super) fn preview(
                     request.reference.as_deref(),
                     steps,
                 )?,
+                GitRewriteRequest::Acknowledge { id } => {
+                    if request.reference.is_some() {
+                        return Err(GitFailure::OperationUnsupported);
+                    }
+                    super::rewrite::acknowledge_plan(
+                        journal,
+                        checkout,
+                        &request.version,
+                        &request.target,
+                        &id,
+                    )?
+                }
                 GitRewriteRequest::Resume { id, abort, message } => {
                     if request.reference.is_some() {
                         return Err(GitFailure::OperationUnsupported);

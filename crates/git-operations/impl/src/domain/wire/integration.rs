@@ -178,6 +178,9 @@ pub enum GitRewriteRequest {
     Plan {
         steps: Option<Vec<GitRewriteStep>>,
     },
+    Acknowledge {
+        id: String,
+    },
     Resume {
         id: String,
         abort: bool,
@@ -202,6 +205,9 @@ pub struct GitRewritePlan {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub resume: Option<GitRewriteResume>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub acknowledge: Option<String>,
 }
 
 #[derive(Clone, Eq, PartialEq, Deserialize, Serialize, TS)]
@@ -223,6 +229,9 @@ pub struct GitRewriteResume {
 #[ts(export, export_to = "gitOperations/")]
 pub enum GitRewriteStatus {
     Unknown,
+    Recoverable {
+        id: String,
+    },
     Paused {
         id: String,
         branch: String,

@@ -103,8 +103,41 @@ pub(super) fn status(journal: &Journal, checkout: &Checkout, version: &str) -> O
         Ok(Some((saved, point, _))) => {
             Some(saved.status(checkout, &point).unwrap_or(Status::Unknown))
         }
-        Err(_) => Some(Status::Unknown),
+        Err(_) => Some(match journal.interrupted(checkout) {
+            Ok(Some(id)) if plan::recovered(checkout, version).is_ok() => Status::Recoverable { id },
+            _ => Status::Unknown,
+        }),
     }
+}
+
+pub(super) fn acknowledge_plan(
+    journal: &Journal,
+    checkout: &Checkout,
+    version: &str,
+    target: &str,
+    id: &str,
+) -> Result<(plan::Plan, GitRewritePlan), Failure> {
+    if journal
+        .interrupted(checkout)
+        .map_err(|_| Failure::IndexJournal)?
+        .as_deref()
+        != Some(id)
+    {
+        return Err(Failure::Stale);
+    }
+    let current = plan::recovered(checkout, version).map_err(failure)?;
+    if current.head != target {
+        return Err(Failure::Stale);
+    }
+    Ok((
+        current,
+        GitRewritePlan {
+            steps: Vec::new(),
+            groups: Vec::new(),
+            resume: None,
+            acknowledge: Some(id.to_owned()),
+        },
+    ))
 }
 
 pub(super) fn initial(
@@ -175,6 +208,24 @@ pub(super) fn run(
     approved: &GitIntegrationPlan,
 ) -> Result<Outcome, Failure> {
     let plan = approved.rewrite.as_ref().ok_or(Failure::Stale)?;
+    if let Some(receipt) = &plan.acknowledge {
+        // Already inside the repository write permit. No Git operation
+        // or new publication receipt is needed for this acknowledgement.
+        let (now, checked) = acknowledge_plan(
+            journal,
+            checkout,
+            &approved.version,
+            &approved.target,
+            receipt,
+        )?;
+        if now != approved.into() || &checked != plan {
+            return Err(Failure::Stale);
+        }
+        journal
+            .acknowledge_rewrite(checkout, receipt)
+            .map_err(|_| Failure::IndexJournal)?;
+        return Ok(Outcome::Completed);
+    }
     let git = replay(checkout, approved);
     let mut saved = Checkpoint {
         id: id.clone(),
