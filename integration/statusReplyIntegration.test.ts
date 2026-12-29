@@ -411,8 +411,9 @@ describe("Codex terminal lifecycle", () => {
     h.emit("PermissionRequest", 140);
     h.program("blocked", 150, { reason: "permission" });
     h.send();
-    // A tool that ran beside the one asked about.
+    // A tool that ran beside the one asked about, and a message sent earlier.
     h.emit("PostToolUse", 160, true);
+    h.emit("UserPromptSubmit", 170);
     h.press(180);
     expect(h.activity()).toEqual({ state: "waiting", since: 150, reason: "permission" });
     expect(h.manager.waiting("pane")).toBe(1);
@@ -420,6 +421,33 @@ describe("Codex terminal lifecycle", () => {
     h.emit("PostToolUse", 200, true);
     expect(h.reply.mock.calls.map((call) => call[2])).toEqual(["", expect.stringContaining("Check the parser")]);
     expect(h.states).toEqual(["waiting", "working"]);
+  });
+
+  it.each([
+    ["a chat that has said nothing", [] as const],
+    ["a side chat that finished", ["working", "done"] as const],
+    ["one whose result was seen", ["working", "done", "idle"] as const],
+  ])("shows an approval though the terminal never said working: after %s", async (_, before) => {
+    // Verified live on codex 0.180.0: /side ends with "done", and the parent
+    // chat it returns to is already "blocked".
+    const h = await setup(codex, false);
+    before.forEach((state, index) => h.program(state, 110 + index * 10));
+    h.states.length = 0;
+    h.program("blocked", 150, { reason: "permission" });
+    expect(h.activity()).toEqual({ state: "waiting", since: 150, reason: "permission" });
+    h.program("working", 170);
+    h.program("done", 180);
+    expect(h.states).toEqual(["waiting", "working", "done"]);
+  });
+
+  it("ends an approval answered while an editor held the terminal", async () => {
+    const h = await setup(codex);
+    h.program("working", 110);
+    h.program("blocked", 120, { reason: "permission" });
+    h.program("clear", 130, { app: null });
+    expect(h.activity()).toMatchObject({ state: "waiting", reason: "permission" });
+    h.program("working", 140);
+    expect(h.activity()).toEqual({ state: "working", since: 140 });
   });
 
   it("keeps the result of a second turn after a provisional Stop", async () => {

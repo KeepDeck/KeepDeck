@@ -258,8 +258,10 @@ const readCodexStatus = (
   }
   switch (decoded.event.hook_event_name) {
     case "UserPromptSubmit":
-      // An answer to a question the turn runs on beside starts nothing.
-      return state?.program === "working" || answersRunningTurn(state?.asyncQuestions, decoded.event)
+      // An answer to a question the turn runs on beside starts nothing. Nor
+      // does a prompt while the terminal speaks for the chat: started over
+      // its open prompt, the turn would hide it, and codex says "blocked" once.
+      return state?.program || answersRunningTurn(state?.asyncQuestions, decoded.event)
         ? null : { kind: "turn-start", at };
     case "PreModelRequest":
       // Automatic turns can start without a prompt. Sampling repeats for
@@ -330,15 +332,25 @@ export const normalizeCodexProgram: NonNullable<AgentStatus["program"]>["normali
   if (report.id !== null) return null;
   const state = decoderState(previous);
   const program = state?.program;
-  const fold = (edge: AgentStatusEvent | null, next?: DecoderState["program"]) =>
-    codexQuestionStatus({ ...state, program: next }, { edge, receivedAt: at });
+  const fold = (edge: AgentStatusEvent | null, next?: DecoderState["program"], from = state) =>
+    codexQuestionStatus({ ...from, program: next }, { edge, receivedAt: at });
+  // Whether the turn a first report belongs to is already known.
+  const running = state?.questions?.ended === false;
   switch (report.state) {
     case "working":
       if (program === "working") return null;
-      if (program === "blocked") return fold({ kind: "resumed", at }, "working");
-      return fold(state?.questions?.ended === false ? null : { kind: "turn-observed", at }, "working");
-    case "blocked":
-      return fold({ kind: "waiting", at, reason: report.reason === "question" ? "question" : "permission" }, "blocked");
+      // Also after a "clear": an editor can take the terminal while a prompt
+      // stands, and give it back with the prompt gone.
+      return fold({ kind: program || running ? "resumed" : "turn-observed", at }, "working");
+    case "blocked": {
+      const wait: AgentStatusEvent = { kind: "waiting", at, reason: report.reason === "question" ? "question" : "permission" };
+      if (program || running) return fold(wait, "blocked");
+      // Leaving a side chat goes from its "done" straight to the parent's
+      // prompt. A wait only parks a running turn, so the turn is opened first.
+      const opened = fold({ kind: "turn-observed", at }, "blocked");
+      const waiting = fold(wait, "blocked", decoderState(opened.state));
+      return { ...waiting, events: [...opened.events, ...waiting.events] };
+    }
     case "done":
       return fold({ kind: "turn-end", at });
     case "error":
