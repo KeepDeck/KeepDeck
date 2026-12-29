@@ -2,7 +2,7 @@
 //! or grant permission to execute a later commit.
 
 mod publish;
-pub use publish::{prepare, Candidate, Error, MAX_MESSAGE_BYTES};
+pub use publish::{prepare, Candidate, Error, Prepared, MAX_MESSAGE_BYTES};
 
 use crate::{checkout::Checkout, cmd, guard, GitError};
 use rustix::fs::{access, Access};

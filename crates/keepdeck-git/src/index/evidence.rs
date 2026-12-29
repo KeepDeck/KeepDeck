@@ -17,13 +17,27 @@ pub struct Evidence {
     pub index: Option<[u8; 32]>,
 }
 
+impl Base {
+    pub(crate) fn evidence(&self, index: Option<[u8; 32]>) -> Evidence {
+        Evidence {
+            context: context(self, self.oid.as_deref()),
+            index,
+        }
+    }
+
+    /// Publishing an ordinary staged commit changes only the resolved OID.
+    pub(crate) fn committed(&self, oid: &str, index: Option<[u8; 32]>) -> Evidence {
+        Evidence {
+            context: context(self, Some(oid)),
+            index,
+        }
+    }
+}
+
 impl Candidate {
     /// The preview's original inputs, even if the checkout has since changed.
     pub fn evidence(&mut self) -> Result<Evidence, Error> {
-        Ok(Evidence {
-            context: context(&self.base),
-            index: self.inputs.index_digest()?,
-        })
+        Ok(self.base.evidence(self.inputs.index_digest()?))
     }
 }
 
@@ -48,10 +62,7 @@ pub fn evidence(checkout: &Checkout) -> Result<Evidence, Error> {
     if index_stat(&private)? != before {
         return Err(Changed);
     }
-    Ok(Evidence {
-        context: context(&base),
-        index,
-    })
+    Ok(base.evidence(index))
 }
 
 pub(super) fn stable_digest(file: &mut File, stamp: Stat) -> Result<[u8; 32], Error> {
@@ -92,11 +103,11 @@ fn progress(hash: &mut Sha256, progress: &Progress) {
     hash.update(progress.total.to_be_bytes());
 }
 
-fn context(base: &Base) -> [u8; 32] {
+fn context(base: &Base, oid: Option<&str>) -> [u8; 32] {
     let mut hash = Sha256::new();
     hash.update(b"keepdeck-index-context-v1\0");
     field(&mut hash, base.branch.as_deref());
-    field(&mut hash, base.oid.as_deref().map(str::as_bytes));
+    field(&mut hash, oid.map(str::as_bytes));
     match &base.operation {
         Operation::None => hash.update([0]),
         Operation::Merge { heads } => {

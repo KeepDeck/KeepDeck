@@ -27,6 +27,8 @@ pub enum Error {
     Identity,
     Hooks,
     Signing,
+    /// The caller could not durably record the prepared update.
+    Recording,
     /// Publication was requested but not confirmed. Never retry automatically.
     Uncertain,
 }
@@ -108,6 +110,15 @@ impl Person {
             email: email.to_vec(),
         })
     }
+}
+
+/// Facts for recovery, before Git is asked to commit the ref transaction.
+/// Matching the expected state alone does not identify its writer.
+pub struct Prepared {
+    pub before: index::Evidence,
+    pub after: index::Evidence,
+    pub oid: String,
+    pub tree: String,
 }
 
 /// A one-use plan. Neither identities nor message text are diagnostic data.
@@ -219,7 +230,13 @@ impl Candidate {
 
     /// Keep the real index untouched, including the stat cache. A failed
     /// compare-and-swap can leave unreachable objects but never a second try.
-    pub fn apply(mut self, checkout: &Checkout) -> Result<String, Error> {
+    /// The caller must persist the update before returning success from
+    /// `prepared`. An error aborts the transaction with the old ref intact.
+    pub fn apply(
+        mut self,
+        checkout: &Checkout,
+        prepared: impl FnOnce(Prepared) -> io::Result<()>,
+    ) -> Result<String, Error> {
         if checkout.selected() != self.base.layout.root || checkout.layout() != &self.base.layout {
             return Err(Changed);
         }
@@ -230,9 +247,21 @@ impl Candidate {
             return Err(Changed);
         }
         let oid = self.create_object()?;
+        let digest = self.inputs.index_digest()?;
         let head = index::Head::update(&self.base, &oid)?;
         // update-ref prepared the expected old OID (or creation). Check the
         // symbolic target too: a sibling branch can point at the same commit.
+        self.verify(checkout)?;
+        index.owned()?;
+        prepared(Prepared {
+            before: self.base.evidence(digest),
+            after: self.base.committed(&oid, digest),
+            oid: oid.clone(),
+            tree: self.tree.clone(),
+        })
+        .map_err(|_| Error::Recording)?;
+        // Durable recording can take time. Even with both locks held,
+        // the checkout, policy or index may have been replaced meanwhile.
         self.verify(checkout)?;
         index.owned()?;
         head.commit()?;
