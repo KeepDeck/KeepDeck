@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { TEAM_FULL_MESSAGE } from "../domain/deck";
 import type { NoAnswer, OwnerRefusal, Refusal, Standing } from "../domain/lifecycle";
-import { intentOutcomeText, noAnswerText, ownerRefusalText, refusalText, restartOutcomeText, standingNotice, wakeFailedText } from "./lifecycleWords";
+import { intentOutcomeText, noAnswerText, ownerRefusalText, provisioningFailureText, refusalText, restartOutcomeText, standingNotice, wakeFailedText } from "./lifecycleWords";
 import { sessionHeldText } from "./resumeWords";
 
 const refusals: Refusal[] = [
@@ -29,6 +29,12 @@ const refusals: Refusal[] = [
 const silences: NoAnswer[] = [{ kind: "unavailable" }, { kind: "unknown" }];
 
 describe("the lifecycle's words", () => {
+  it("explains worktree base failures and preserves earlier provisioning messages", () => {
+    expect(provisioningFailureText("git_base_replaced")).toContain("replacement refs");
+    expect(provisioningFailureText("git_base_unavailable")).toContain("available locally");
+    expect(provisioningFailureText("Directory already exists")).toBe("Directory already exists");
+  });
+
   it("say a failed wake's plan by the why its build gave, and by their own words when it gave a blank one", () => {
     expect(wakeFailedText("plan", "the transcript store moved")).toBe("the transcript store moved");
     expect(wakeFailedText("plan", "resume-command-refused")).toContain("cannot run its resume command");
