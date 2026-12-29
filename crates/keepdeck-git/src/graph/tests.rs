@@ -411,6 +411,7 @@ fn fixed_tips_walk_merge_and_nested_tag_once_in_both_object_formats() {
             page.rows
         };
         assert_eq!(lookup(Filter::Sha(merge.to_uppercase())), [row.clone()]);
+        assert_eq!(lookup(Filter::Tip(merge.clone())), [row.clone()]);
         assert!(lookup(Filter::Sha(outer.clone())).is_empty());
         assert_eq!(lookup(Filter::Tip(outer.clone()))[0].commit.sha, other);
         assert!(lookup(Filter::Tip(file.clone())).is_empty());
