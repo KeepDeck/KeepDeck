@@ -99,7 +99,9 @@ fn local_update_accepts_only_the_relative_registration_resolved_by_git() {
 fn init_registers_an_absorbed_module_at_the_indexed_ancestor_only_after_confirmation() {
     let tmp = tempfile::tempdir().unwrap();
     let server = tempfile::tempdir().unwrap();
-    let (root, remote) = (tmp.path(), server.path());
+    let original = tmp.path().join("parent");
+    fs::create_dir(&original).unwrap();
+    let (root, remote) = (original.as_path(), server.path());
     git(remote, &["init", "-qb", "main"], b"");
     let oid = commit(remote, b"first");
     let next = commit(remote, b"second");
@@ -143,6 +145,15 @@ fn init_registers_an_absorbed_module_at_the_indexed_ancestor_only_after_confirma
         &["submodule", "update", "--no-fetch", "--", "lib"],
         b"",
     );
+    let moved = tmp.path().join("renamed parent");
+    fs::rename(root, &moved).unwrap();
+    let root = moved.as_path();
+    let lib = root.join("lib");
+    assert_eq!(git(&lib, &["rev-parse", "HEAD"], b""), oid);
+    assert_eq!(git(root, &["status", "--porcelain"], b""), "");
+    assert!(git(root, &["submodule", "status"], b"").starts_with(&oid));
+    let c = Checkout::open(root).unwrap();
+    assert!(submodule::child(&c, b"lib").unwrap().is_some());
     link(root, &next);
     let version = snapshot::read(&c, true).unwrap().version;
     assert!(matches!(

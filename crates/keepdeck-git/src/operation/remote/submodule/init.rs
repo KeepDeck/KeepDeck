@@ -80,6 +80,18 @@ fn admin_parent(c: &Checkout, admin: &Path, create: bool) -> Result<Option<File>
     Ok(Some(at))
 }
 
+// Both inputs are the final locations under verified absolute roots.
+// The administrative name need not match the module's working path.
+fn relative(from: &Path, to: &Path) -> PathBuf {
+    let common = from.components().zip(to.components()).take_while(|(a, b)| a == b).count();
+    let mut path = PathBuf::new();
+    for _ in from.components().skip(common) {
+        path.push("..");
+    }
+    path.extend(to.components().skip(common));
+    path
+}
+
 impl Destination {
     pub(super) fn inspect(
         c: &Checkout,
@@ -129,8 +141,10 @@ impl Destination {
         url: &str,
         cancelled: &AtomicBool,
     ) -> Result<(), Error> {
-        let admin = c.layout().private.join(&self.admin);
-        let worktree = c.selected().join(&self.path);
+        let history = c.layout().private.join(&self.admin);
+        let files = c.selected().join(&self.path);
+        let admin = relative(&files, &history);
+        let worktree = relative(&history, &files);
         let admin = admin.to_str().ok_or(Unsupported)?;
         let worktree = worktree.to_str().ok_or(Unsupported)?;
         if admin.contains(['\n', '\r']) || worktree.contains(['\n', '\r']) {
