@@ -174,6 +174,12 @@ impl Planner {
 
 impl Selection {
     pub(super) fn plan(&mut self, ask: u64, mut request: Preview, effects: &mut Vec<Effect>) {
+        // ReadPlan replaces the pinned inputs, including the local child
+        // checkout. An admitted writer may still be picking them up.
+        if self.index.writing() {
+            effects.push(Effect::Answer(ask, Err(GitFailure::Busy)));
+            return;
+        }
         let (attempt, version) = match &request {
             Preview::Integration(r) => (r.attempt, &r.version),
             Preview::Contact(r) => (r.attempt, &r.version),

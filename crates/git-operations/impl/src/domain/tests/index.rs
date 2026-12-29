@@ -151,6 +151,72 @@ fn only_the_latest_conflict_can_authorize_a_write_on_the_live_checkout() {
 }
 
 #[test]
+fn submodule_start_keeps_its_pinned_inputs_until_the_matching_write_finishes() {
+    let preview = |attempt| Event::Preview {
+        ask: 10 + attempt,
+        key: "1".into(),
+        owner: "owner".into(),
+        roots: roots(1),
+        request: Preview::Submodule(wire::GitSubmoduleRequest {
+            version: "v".into(),
+            path: "lib".into(),
+            index: "a".repeat(40),
+            current: Some("b".repeat(40)),
+            access: None,
+            attempt,
+        }),
+    };
+    let pending = update(&selected(), preview(1)).state.unwrap();
+    let ready = update(
+        &pending,
+        Event::ReadFinished {
+            ask: 11,
+            key: "1".into(),
+            roots: roots(1),
+            result: Ok(Observed::Approved(Approval::Submodule(Arc::new(
+                wire::GitSubmodulePlan {
+                    scope: "1".into(),
+                    version: "v".into(),
+                    token: "local".into(),
+                    path: "lib".into(),
+                    index: "a".repeat(40),
+                    current: Some("b".repeat(40)),
+                    address: None,
+                    contact: None,
+                },
+            )))),
+        },
+    ).state.unwrap();
+    let running = update(
+        &ready,
+        Event::StartPlan {
+            ask: 20,
+            key: "1".into(),
+            owner: "owner".into(),
+            roots: roots(1),
+            request: wire::GitStartRequest { id: "write".into(), token: "local".into() },
+        },
+    );
+    assert!(matches!(running.effects.as_slice(), [Effect::RunOperation { ask: 20, .. }]));
+    let running = running.state.unwrap();
+    // Nothing has run the write effect yet. A ReadPlan here would clear
+    // the held input before Ready::take can claim it in the worker.
+    assert_eq!(
+        update(&running, preview(2)).effects,
+        [Effect::Answer(12, Err(GitFailure::Busy))]
+    );
+    let finished = update(
+        &running,
+        Event::OperationApplied {
+            ask: 20,
+            key: "1".into(),
+            result: Ok(wire::GitConflictOutcome::Completed),
+        },
+    ).state.unwrap();
+    assert!(matches!(update(&finished, preview(3)).effects.as_slice(), [Effect::ReadPlan { .. }]));
+}
+
+#[test]
 fn cancellation_before_publication_retires_only_the_matching_commit_grant() {
     let pending = update(
         &selected(),

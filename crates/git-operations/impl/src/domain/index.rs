@@ -74,8 +74,12 @@ pub(crate) fn paths(
 }
 
 impl Index {
-    fn busy(&self) -> bool {
+    pub(super) fn writing(&self) -> bool {
         self.writing.is_some()
+    }
+
+    fn busy(&self) -> bool {
+        self.writing()
             || matches!(
                 self.phase,
                 Some(Phase::Preparing(_) | Phase::Ready(_) | Phase::Applying(..))
