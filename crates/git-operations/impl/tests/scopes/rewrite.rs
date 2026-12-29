@@ -127,6 +127,41 @@ fn id() -> String {
 }
 
 #[tokio::test]
+async fn empty_original_message_is_refused_before_detach_unless_reworded() {
+    let home = tempfile::tempdir().unwrap();
+    let root = &home.path().join("repo");
+    let (base, mut steps) = fixture(root);
+    git(
+        root,
+        &["commit", "--amend", "--allow-empty-message", "-qm", ""],
+    );
+    let tip = read(root, &["rev-parse", "HEAD"]);
+    steps[2].oid = tip.clone();
+    steps[2].action = Action::Edit;
+    let session = Session::open(root).await;
+    assert_eq!(
+        session
+            .preview(
+                &base,
+                1,
+                Request::Plan {
+                    steps: Some(steps.clone())
+                }
+            )
+            .await,
+        Err(GitFailure::CommitMessage)
+    );
+    assert_eq!(read(root, &["rev-parse", "HEAD"]), tip);
+    assert_eq!(read(root, &["symbolic-ref", "HEAD"]), "refs/heads/main");
+    assert!(!home.path().join("journal").exists());
+    steps[2].message = Some("Reworded".into());
+    session
+        .preview(&base, 2, Request::Plan { steps: Some(steps) })
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
 async fn edit_reopens_without_unmerged_files_and_commits_the_confirmed_message_and_index() {
     let home = tempfile::tempdir().unwrap();
     let root = &home.path().join("repo");

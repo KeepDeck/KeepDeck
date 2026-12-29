@@ -8,6 +8,13 @@ use std::collections::BTreeMap;
 const MAX_MESSAGE: usize = 64 * 1024;
 const MAX_MESSAGES: usize = 512 * 1024;
 
+fn check_message(text: &str) -> Result<(), GitFailure> {
+    if text.trim().is_empty() || text.contains('\0') || text.len() > MAX_MESSAGE {
+        return Err(GitFailure::CommitMessage);
+    }
+    Ok(())
+}
+
 pub(crate) fn arrange<'a>(
     originals: impl Iterator<Item = (&'a str, &'a str)>,
     steps: Option<Vec<GitRewriteStep>>,
@@ -34,11 +41,8 @@ pub(crate) fn arrange<'a>(
         let text = remaining.remove(step.oid.as_str()).ok_or(invalid)?;
         if let Some(message) = &step.message {
             size += message.len();
-            if message.trim().is_empty()
-                || message.contains('\0')
-                || message.len() > MAX_MESSAGE
-                || size > MAX_MESSAGES
-            {
+            check_message(message)?;
+            if size > MAX_MESSAGES {
                 return Err(GitFailure::CommitMessage);
             }
             if matches!(step.action, Action::Drop | Action::Fixup) {
@@ -70,6 +74,11 @@ pub(crate) fn arrange<'a>(
     }
     if groups.is_empty() {
         return Err(invalid);
+    }
+    // Validate the effective message after folding. An empty original can
+    // still be dropped, reworded or combined with a meaningful message.
+    for group in &groups {
+        check_message(&group.message)?;
     }
     Ok(GitRewritePlan {
         steps,
@@ -131,10 +140,10 @@ impl Cursor {
             return Err(GitFailure::Stale);
         }
         let group = plan.groups.get_mut(self.group).ok_or(GitFailure::Stale)?;
+        if !abort {
+            check_message(message.as_deref().unwrap_or(&group.message))?;
+        }
         if let Some(text) = message {
-            if text.trim().is_empty() || text.contains('\0') || text.len() > MAX_MESSAGE {
-                return Err(GitFailure::CommitMessage);
-            }
             group.message = text;
         }
         Ok(())
@@ -241,6 +250,25 @@ mod tests {
             Err(GitFailure::CommitMessage)
         ));
     }
+    #[test]
+    fn a_legacy_empty_message_allows_abort_or_reword_but_not_implicit_continue() {
+        let mut saved = plan(&[("a", Edit, None), ("b", Drop, None), ("c", Drop, None)]).unwrap();
+        saved.groups[0].message.clear();
+        let cursor = Cursor {
+            phase: Phase::Edit,
+            ..Cursor::default()
+        };
+        assert_eq!(
+            cursor.resume(&mut saved, false, None, true, true),
+            Err(GitFailure::CommitMessage)
+        );
+        assert!(cursor.resume(&mut saved, true, None, true, false).is_ok());
+        cursor
+            .resume(&mut saved, false, Some("Reworded".into()), true, true)
+            .unwrap();
+        assert_eq!(saved.groups[0].message, "Reworded");
+    }
+
     #[test]
     fn conflict_in_a_fold_resumes_without_reapplying_and_still_stops_for_edit() {
         let plan = plan(&[("a", Edit, None), ("b", Squash, None), ("c", Pick, None)]).unwrap();

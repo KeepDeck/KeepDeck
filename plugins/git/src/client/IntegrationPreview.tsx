@@ -125,7 +125,9 @@ export function IntegrationPreview({ preview, busy, close, start, replan, edit, 
         Preview only. Starting an interactive rebase is unavailable while recovery after interruption is under review.
       </span>}
       {pending && <span role="status">Checking history…</span>}
-      {result && !result.ok && <span role="alert">{reasons[result.error]}</span>}
+      {result && !result.ok && <span role="alert">{target.rewrite && result.error === "commitMessage"
+        ? "Each resulting commit needs a non-empty message of up to 64 KiB without NUL characters."
+        : reasons[result.error]}</span>}
       {original && target.rewrite && <div className="kdg-rewrite">
         <RewriteEditor original={original} request={target.rewrite} edit={edit} />
         {plan?.rewrite && <>
