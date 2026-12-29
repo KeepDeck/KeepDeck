@@ -23,7 +23,8 @@ use crate::unix_door::{Serve, UnixDoor};
 
 /// Invalidations on this exact connection. The weak writer cannot
 /// prolong its lifetime or send a notification to a subsequent client.
-pub(crate) type Notify = Box<dyn Fn(&'static str) -> bool + Send>;
+pub(crate) type Notify = Box<dyn Fn(&'static str, &dyn Fn() -> bool) -> bool + Send>;
+pub(crate) type Observe = Box<dyn FnOnce(Notify) + Send>;
 
 pub(crate) struct Tracked {
     pub work: Box<dyn FnOnce() -> String + Send>,
@@ -36,8 +37,12 @@ pub(crate) enum Reply {
     Nothing,
     Line(String),
     Tracked(Tracked),
-    /// Install only after the list has gone out on the same writer.
-    Observe(String, Box<dyn FnOnce(Notify) + Send>),
+    /// Decide what can still be published after waiting for the writer.
+    /// Install the observer only after the response has gone out.
+    Checked {
+        publish: Box<dyn FnOnce() -> String + Send>,
+        observe: Option<Observe>,
+    },
     /// Work on a thread of its own, answered when it is done: the lines after
     /// this one are served meanwhile, so one slow answer holds up no other.
     Later(Box<dyn FnOnce() -> Option<String> + Send>),
@@ -119,14 +124,22 @@ fn lines(handler: LineHandler) -> Serve {
                 let sent = match answer(&line) {
                     Reply::Nothing => Ok(()),
                     Reply::Line(reply) => send(reply),
-                    Reply::Observe(reply, arm) => send(reply).map(|()| {
-                        let socket = Arc::downgrade(&writer);
-                        arm(Box::new(move |line| {
-                            let Some(writer) = socket.upgrade() else { return false };
+                    Reply::Checked { publish, observe } => {
+                        let sent = {
                             let mut stream = writer.lock().unwrap_or_else(|e| e.into_inner());
-                            writeln!(stream, "{line}").is_ok()
-                        }));
-                    }),
+                            let line = publish();
+                            writeln!(stream, "{line}")
+                        };
+                        sent.map(|()| {
+                            let Some(arm) = observe else { return };
+                            let socket = Arc::downgrade(&writer);
+                            arm(Box::new(move |line, current| {
+                                let Some(writer) = socket.upgrade() else { return false };
+                                let mut stream = writer.lock().unwrap_or_else(|e| e.into_inner());
+                                current() && writeln!(stream, "{line}").is_ok()
+                            }));
+                        })
+                    }
                     Reply::Tracked(Tracked {work,cancel}) => {
                         // One request per TUI socket. A route change closes
                         // the client end. Fence the ticket even during Git I/O.
