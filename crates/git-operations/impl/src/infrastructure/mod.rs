@@ -17,6 +17,7 @@ mod remote;
 pub mod review;
 pub mod review_access;
 mod revision;
+mod setup;
 mod snapshot;
 mod stash;
 mod tag;
@@ -47,6 +48,7 @@ type Source = Arc<dyn Fn() -> Roots + Send + Sync>;
 
 /// Updates to shared refs hold the common repository and private index locks.
 pub enum Write<'a> {
+    Setup(&'a Path),
     Index(&'a keepdeck_git::layout::Layout),
     Resolution(&'a keepdeck_git::layout::Layout),
     Shared(
@@ -87,6 +89,8 @@ type Watch = Arc<dyn Fn(&Checkout, Signal) -> Option<Subscription> + Send + Sync
 
 #[derive(Default)]
 struct Pin {
+    destination: OnceLock<keepdeck_git::checkout::setup::Destination>,
+    cancel_setup: AtomicBool,
     checkout: OnceLock<Checkout>,
     commit: Mutex<Option<commit::Prepared>>,
     contact: Mutex<Option<contact::Prepared>>,
@@ -217,6 +221,7 @@ impl GitOperations {
             .await?
         {
             Observed::Selected(scope) => Ok(scope),
+            Observed::Vacant => Err(GitFailure::NotCheckout),
             _ => Err(GitFailure::Unavailable),
         }
     }
@@ -581,6 +586,10 @@ impl Handler {
 impl Effects<Effect, Event> for Handler {
     fn run(&mut self, effect: Effect, events: &Events<Event>) {
         match effect {
+            Effect::Setup { ask, key, target, generation, request } => {
+                self.setup(events, ask, key, target, generation, request);
+            }
+            Effect::StopSetup(key) => self.stop_setup(&key),
             Effect::ReadConflict { ask, key, request } => {
                 self.conflict = Some(self.read_selected(
                     events,
@@ -932,12 +941,16 @@ fn probe(
                 .map(|value| Observed::Snapshot(Box::new(value)));
         }
     };
-    let checkout = Checkout::open(Path::new(&path)).map_err(|error| match error {
-        keepdeck_git::GitError::Spawn(_) | keepdeck_git::GitError::Timeout { .. } => {
-            GitFailure::Unavailable
+    let checkout = match Checkout::open(Path::new(&path)) {
+        Ok(checkout) => checkout,
+        Err(keepdeck_git::GitError::Command { status: Some(128), .. }) => {
+            let at = keepdeck_git::checkout::setup::Destination::inspect(Path::new(&path))
+                .ok_or(GitFailure::Unavailable)?;
+            pin.destination.set(at).map_err(|_| GitFailure::Changed)?;
+            return Ok(Observed::Vacant);
         }
-        _ => GitFailure::NotCheckout,
-    })?;
+        Err(_) => return Err(GitFailure::Unavailable),
+    };
     pin.checkout
         .set(checkout)
         .map_err(|_| GitFailure::Changed)?;

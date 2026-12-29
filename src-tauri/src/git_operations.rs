@@ -148,6 +148,30 @@ pub async fn git_operations_discover<R: Runtime>(
 }
 
 #[tauri::command]
+pub async fn git_operations_setup<R: Runtime>(
+    webview: Webview<R>,
+    git: tauri::State<'_, GitOperations>,
+    owner: String,
+    selection: u64,
+    request: keepdeck_git_operations::domain::wire::GitSetup,
+) -> Result<GitConflictOutcome, GitFailure> {
+    main_page(&webview)?;
+    git.setup(owner, selection, request).await
+}
+
+#[tauri::command]
+pub fn git_operations_cancel_setup<R: Runtime>(
+    webview: Webview<R>,
+    git: tauri::State<'_, GitOperations>,
+    owner: String,
+    selection: u64,
+) -> Result<(), GitFailure> {
+    main_page(&webview)?;
+    git.cancel_setup(owner, selection);
+    Ok(())
+}
+
+#[tauri::command]
 pub async fn git_operations_snapshot<R: Runtime>(
     webview: Webview<R>,
     git: tauri::State<'_, GitOperations>,
@@ -1033,4 +1057,55 @@ mod tests {
             },
         );
     }
+}
+
+#[tokio::test]
+async fn setup_uses_the_lifecycle_root_before_any_git_layout_exists() {
+    use crate::lifecycle::{testing::{claimed, deck, FakeDoors}, Lifecycle};
+    use keepdeck_git_operations::domain::wire::{GitHead, GitSetup};
+    use keepdeck_lifecycle::domain::{
+        command::Revision, dir::Dir,
+        machine::{start::{StartFacts, StartWorkspace}, Event, Load},
+        model::Answer,
+    };
+    use keepdeck_fsm_runtime::request::Response;
+    use std::sync::Arc;
+
+    let home = tempfile::tempdir().unwrap();
+    let dir = home.path().join("chosen");
+    std::fs::create_dir(&dir).unwrap();
+    let lifecycle = Lifecycle::start(Arc::new(FakeDoors), claimed(home.path()));
+    let machine = lifecycle.requester();
+    let mut deck = deck();
+    let row = &mut deck.workspaces[0];
+    row.cwd = Dir::new(dir.to_str().unwrap());
+    row.teams.clear();
+    row.panes.clear();
+    let target = GitTarget {
+        workspace: row.id.clone(), instance: "test".into(), assigned_at: 0, team: None,
+    };
+    let starts = StartFacts {
+        seq: 1, deck_rev: Revision(0), active: None, catalog_ready: true, context_ready: true,
+        workspaces: [(row.id.clone(), StartWorkspace {
+            instance: target.instance.clone(), cwd: row.cwd.as_str().into(),
+            assigned_at: Revision(0), teams: Default::default(),
+        })].into(),
+        panes: Default::default(),
+    };
+    let boot = machine.request(|ask| Event::Handshake {
+        ask, deck, load: Load::Loaded, starts: Some(starts),
+    }).await;
+    assert!(matches!(boot, Response::Replied(Answer::Booted { .. })));
+    let service = start(machine, Default::default(), home.path().join("journal"));
+    let owner = service.bind().unwrap();
+    assert_eq!(service.discover(owner.clone(), target.clone(), 1).await, Err(GitFailure::NotCheckout));
+    std::fs::write(dir.join("notes"), b"keep").unwrap();
+    let clone = GitSetup::Clone { url: "https://example.invalid/repo".into() };
+    assert_eq!(service.setup(owner.clone(), 1, clone).await, Err(GitFailure::WorktreeDestination));
+    assert_eq!(service.discover(owner.clone(), target.clone(), 2).await, Err(GitFailure::NotCheckout));
+    assert_eq!(service.setup(owner.clone(), 2, GitSetup::Init).await, Ok(GitConflictOutcome::Completed));
+    let opened = service.discover(owner.clone(), target, 3).await.unwrap();
+    assert!(matches!(opened.head, GitHead::Unborn { .. }));
+    assert_eq!(std::fs::read(dir.join("notes")).unwrap(), b"keep");
+    service.revoke(owner);
 }

@@ -1,3 +1,5 @@
+mod setup;
+pub use setup::*;
 mod stash;
 pub use stash::*;
 mod tag;

@@ -2907,3 +2907,90 @@ async fn confirmed_writes_do_not_follow_a_replacement_at_the_same_path() {
         }
     }
 }
+
+#[tokio::test]
+async fn setup_only_writes_the_selected_live_root_and_consumes_approval_once() {
+    use keepdeck_git_operations::domain::wire::{GitConflictOutcome, GitSetup};
+    use keepdeck_git_operations::infrastructure::Write;
+    let home = tempfile::tempdir().unwrap();
+    let workspace = home.path().join("project");
+    let other = home.path().join("team");
+    std::fs::create_dir(&workspace).unwrap();
+    std::fs::create_dir(&other).unwrap();
+    let team = TeamId("team".into());
+    let mut state = roots(&workspace);
+    Arc::make_mut(Arc::make_mut(&mut state.live.0).get_mut(&target().workspace).unwrap())
+        .teams.insert(team.clone(), LiveDirectory {
+            cwd: other.to_str().unwrap().into(), assigned_at: 5, generation: 2,
+        });
+    let selected = GitTarget { team: Some(GitTeam { id: team, assigned_at: 5 }), ..target() };
+    let expected = selected.clone();
+    let path = other.canonicalize().unwrap();
+    let service = GitOperations::start(
+        |_, _, _| unreachable!(),
+        home.path().join("journal"),
+        move |at, generation, kind, publish| {
+            assert_eq!(at, &expected);
+            assert_eq!(generation, 2);
+            assert!(matches!(kind, Write::Setup(dir) if dir == path));
+            publish()
+        },
+        move || state.clone(),
+        |_, _| None,
+    );
+    let owner = service.bind().unwrap();
+    let discover = |at, sequence| service.discover(owner.clone(), at, sequence);
+    let init = |sequence| service.setup(owner.clone(), sequence, GitSetup::Init);
+    assert_eq!(discover(target(), 1).await, Err(GitFailure::NotCheckout));
+    assert_eq!(discover(selected.clone(), 2).await, Err(GitFailure::NotCheckout));
+    assert_eq!(init(1).await, Err(GitFailure::Revoked));
+    service.cancel_setup(owner.clone(), 2);
+    assert_eq!(init(2).await, Err(GitFailure::RemoteCancelled));
+    assert_eq!(discover(selected.clone(), 3).await, Err(GitFailure::NotCheckout));
+    assert_eq!(init(3).await, Ok(GitConflictOutcome::Completed));
+    assert_eq!(init(3).await, Err(GitFailure::Revoked));
+    assert!(!workspace.join(".git").exists());
+    let scope = discover(selected, 4).await.unwrap();
+    assert!(matches!(scope.head, GitHead::Unborn { .. }));
+    assert_eq!(init(4).await, Err(GitFailure::Revoked));
+    std::fs::write(workspace.join(".git"), b"broken").unwrap();
+    assert_eq!(discover(target(), 5).await, Err(GitFailure::Unavailable));
+    assert_eq!(init(5).await, Err(GitFailure::Revoked));
+    assert_eq!(std::fs::read(workspace.join(".git")).unwrap(), b"broken");
+}
+
+#[tokio::test]
+async fn setup_revocation_while_waiting_for_the_lease_never_installs_the_checkout() {
+    use keepdeck_git_operations::domain::wire::GitSetup;
+    let home = tempfile::tempdir().unwrap();
+    let state = roots(home.path());
+    let (arrive, reached) = tokio::sync::oneshot::channel();
+    let arrive = Mutex::new(Some(arrive));
+    let (release, wait) = std::sync::mpsc::channel();
+    let wait = Mutex::new(wait);
+    let (result, observed) = tokio::sync::oneshot::channel();
+    let result = Mutex::new(Some(result));
+    let service = GitOperations::start(
+        |_, _, _| unreachable!(),
+        home.path().join("journal"),
+        move |_, _, _, publish| {
+            arrive.lock().unwrap().take().unwrap().send(()).unwrap();
+            wait.lock().unwrap().recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+            let reply = publish();
+            result.lock().unwrap().take().unwrap().send(reply).unwrap();
+            reply
+        },
+        move || state.clone(),
+        |_, _| None,
+    );
+    let owner = service.bind().unwrap();
+    assert_eq!(service.discover(owner.clone(), target(), 1).await, Err(GitFailure::NotCheckout));
+    let background = service.clone();
+    let task = tokio::spawn(async move { background.setup(owner, 1, GitSetup::Init).await });
+    reached.await.unwrap();
+    service.page_gone();
+    assert_eq!(task.await.unwrap(), Err(GitFailure::Revoked));
+    release.send(()).unwrap();
+    assert_eq!(observed.await.unwrap(), Err(GitFailure::RemoteCancelled));
+    assert!(!home.path().join(".git").exists());
+}

@@ -88,18 +88,19 @@ impl RepoLocks {
         kind: GitWrite<'_>,
         write: impl FnOnce() -> Result<T, GitFailure>,
     ) -> Result<T, GitFailure> {
-        let layout = match kind {
+        let (shared_dir, private_dir) = match kind {
+            GitWrite::Setup(dir) => (dir, dir),
             GitWrite::Index(layout) | GitWrite::Resolution(layout) | GitWrite::Shared(layout, _) => {
-                layout
+                (layout.common.as_path(), layout.private.as_path())
             }
         };
-        let common = self.common.for_key(identity(&layout.common).map_err(|_| GitFailure::Unavailable)?);
-        let private = self.private.for_key(identity(&layout.private).map_err(|_| GitFailure::Unavailable)?);
+        let common = self.common.for_key(identity(shared_dir).map_err(|_| GitFailure::Unavailable)?);
+        let private = self.private.for_key(identity(private_dir).map_err(|_| GitFailure::Unavailable)?);
         let (_shared, _exclusive) = match kind {
             GitWrite::Index(_) | GitWrite::Resolution(_) => {
                 (Some(common.try_read().map_err(lock_failure)?), None)
             }
-            GitWrite::Shared(_, _) => (None, Some(common.try_write().map_err(lock_failure)?)),
+            GitWrite::Setup(_) | GitWrite::Shared(_, _) => (None, Some(common.try_write().map_err(lock_failure)?)),
         };
         let _index = private.try_lock().map_err(lock_failure)?;
         let reply = tokio::runtime::Handle::current().block_on(machine.request(|ask| Event::BeginRootWrite {
@@ -109,6 +110,10 @@ impl RepoLocks {
             generation,
             claim: match kind {
                 GitWrite::Shared(_, claim) => claim,
+                GitWrite::Setup(_) => keepdeck_lifecycle_api::BranchClaim {
+                    changes_attachment: true,
+                    ..Default::default()
+                },
                 _ => Default::default(),
             },
         }));

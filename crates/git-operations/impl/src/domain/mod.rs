@@ -87,6 +87,7 @@ struct Selection {
     requirements: Option<u64>,
     catalogs: BTreeMap<CatalogSlot, u64>,
     extent: Option<GitExtent>,
+    setup: Setup,
     waiting: Option<u64>,
     notice: Notice,
     graph: graph::Graph,
@@ -94,6 +95,14 @@ struct Selection {
     conflict: conflict::Conflict,
     planner: integration::Planner,
     index: index::Index,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Setup {
+    Closed,
+    Ready,
+    Running,
+    Cancelled,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -143,6 +152,7 @@ pub(crate) struct State {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Observed {
+    Vacant,
     Review(GitTarget, u64),
     Conflict {
         file: Box<wire::GitConflictFile>,
@@ -198,6 +208,14 @@ pub(crate) enum OperationWrite {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Event {
+    Setup {
+        owner: String,
+        selection: u64,
+        roots: Roots,
+        ask: u64,
+        request: wire::GitSetup,
+    },
+    CancelSetup { owner: String, selection: u64 },
     Review {
         ask: u64,
         owner: String,
@@ -420,6 +438,14 @@ pub(crate) type Reply = Result<Observed, GitFailure>;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Effect {
+    Setup {
+        ask: u64,
+        key: String,
+        target: GitTarget,
+        generation: u64,
+        request: wire::GitSetup,
+    },
+    StopSetup(String),
     ReadPlan {
         ask: u64,
         key: String,
@@ -562,6 +588,9 @@ impl State {
             } else {
                 GitFailure::Revoked
             };
+            if old.setup == Setup::Running {
+                effects.push(Effect::StopSetup(old.key.clone()));
+            }
             old.index.invalidate(scope_cause, effects);
             old.graph.stop(scope_cause, effects);
             old.comparison.stop(scope_cause, effects);
@@ -598,6 +627,43 @@ impl State {
 
     fn step(&mut self, event: Event, effects: &mut Vec<Effect>) {
         match event {
+            Event::Setup { ask, owner, selection, roots, request } => {
+                self.observe(roots, effects);
+                let Some(current) = self.selected.as_mut().filter(|_| {
+                    self.owner.as_ref() == Some(&owner) && self.last_selection == selection
+                }) else {
+                    effects.push(Effect::Answer(ask, Err(GitFailure::Revoked)));
+                    return;
+                };
+                match current.setup {
+                    Setup::Ready => {
+                        current.setup = Setup::Running;
+                        current.pending = Some(ask);
+                        effects.push(Effect::Setup {
+                            ask,
+                            key: current.key.clone(),
+                            target: current.target.clone(),
+                            generation: current.generation,
+                            request,
+                        });
+                    }
+                    Setup::Running => effects.push(Effect::Answer(ask, Err(GitFailure::Busy))),
+                    Setup::Cancelled => effects.push(Effect::Answer(ask, Err(GitFailure::RemoteCancelled))),
+                    Setup::Closed => effects.push(Effect::Answer(ask, Err(GitFailure::Revoked))),
+                }
+            }
+            Event::CancelSetup { owner, selection } => {
+                // Cancellation can reach the machine ahead of the start IPC.
+                if self.owner.as_ref() == Some(&owner) && self.last_selection == selection {
+                    if let Some(current) = &mut self.selected {
+                        match current.setup {
+                            Setup::Ready => current.setup = Setup::Cancelled,
+                            Setup::Running => effects.push(Effect::StopSetup(current.key.clone())),
+                            _ => {}
+                        }
+                    }
+                }
+            }
             Event::Review {
                 ask,
                 owner,
@@ -847,6 +913,7 @@ impl State {
                     requirements: None,
                     catalogs: BTreeMap::new(),
                     extent: None,
+                    setup: Setup::Closed,
                     waiting: None,
                     notice: Notice::Quiet,
                     graph: graph::Graph::default(),
@@ -1093,6 +1160,14 @@ impl State {
                     return;
                 }
                 current.pending = None;
+                if matches!(result, Ok(Observed::Vacant)) {
+                    current.setup = Setup::Ready;
+                } else if current.setup == Setup::Running {
+                    // Single-use approval, including after unknown completion.
+                    self.clear(GitFailure::Revoked, effects);
+                    effects.push(Effect::Answer(ask, result));
+                    return;
+                }
                 if let Ok(Observed::Selected(scope)) = &result {
                     current.extent = Some(scope.extent);
                 }

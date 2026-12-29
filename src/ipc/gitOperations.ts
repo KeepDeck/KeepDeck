@@ -54,6 +54,7 @@ import type { GitCommitRequirements } from "./generated/gitOperations/GitCommitR
 import type { GitSnapshot } from "./generated/gitOperations/GitSnapshot";
 import type { GitTreeDirectory } from "./generated/gitOperations/GitTreeDirectory";
 import type { GitTreePage } from "./generated/gitOperations/GitTreePage";
+import type { GitSetup } from "./generated/gitOperations/GitSetup";
 import type { GitTarget } from "./generated/gitOperations/GitTarget";
 
 /** Only the host holds the activation key. */
@@ -62,6 +63,10 @@ export const gitOperations = {
   revoke: (owner: string) => invoke<void>("git_operations_revoke", { owner }),
   discover: (owner: string, target: GitTarget, selection: number) =>
     invoke<GitScope>("git_operations_discover", { owner, target, selection }),
+  setup: (owner: string, selection: number, request: GitSetup) =>
+    invoke<GitConflictOutcome>("git_operations_setup", { owner, selection, request }),
+  cancelSetup: (owner: string, selection: number) =>
+    invoke<void>("git_operations_cancel_setup", { owner, selection }),
   wait: (owner: string, scope: string) =>
     invoke<GitNotice>("git_operations_wait", { owner, scope }),
   snapshot: (owner: string, scope: string) =>
