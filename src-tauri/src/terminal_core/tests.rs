@@ -988,7 +988,7 @@ async fn an_unclaimed_open_releases_its_screen_on_a_live_page() {
     };
     let mut pending = Box::pin(open(
         &rig.sessions, &lifecycle, permit, LaunchOwner::Pane { pane: PaneId(1) },
-        spec, |_| true, Arc::new(core.clone()),
+        spec, |_| true, crate::session_machine::Output::screens(Arc::new(core.clone())),
     ));
     poll_fn(|cx| {
         assert!(pending.as_mut().poll(cx).is_pending());

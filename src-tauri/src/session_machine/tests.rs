@@ -161,7 +161,7 @@ impl Rig {
             owner,
             spec,
             |_| true,
-            screens,
+            super::Output::screens(screens),
         )
         .await
     }
@@ -187,7 +187,7 @@ impl Rig {
             owner,
             spec,
             on_event,
-            core(&self.sessions),
+            super::Output::screens(core(&self.sessions)),
         );
         let session = opened.await.expect("started");
         let mut seen = String::new();
@@ -364,7 +364,7 @@ async fn a_command_that_timed_out_during_admission_reports_not_started() {
         (permit, LaunchOwner::Pane { pane: PaneId(1) }),
         rig.spec("exit 0"),
         |_| true,
-        core(&rig.sessions),
+        super::Output::screens(core(&rig.sessions)),
         std::future::ready(()),
     ).await;
     assert_eq!(answer, Err(OpenError::NotStarted(NotStarted::Cancelled)));
@@ -399,7 +399,7 @@ async fn an_unconfirmed_stop_holds_admission_until_the_late_result() {
             }
             true
         },
-        core(&rig.sessions),
+        super::Output::screens(core(&rig.sessions)),
     ).await.unwrap();
     arrived.recv_timeout(Duration::from_secs(5)).unwrap();
     rig.seen(session, false).await;
@@ -460,7 +460,7 @@ async fn dropping_open_after_spawn_still_registers_and_stops_the_child() {
     let opening = tokio::spawn(async move {
         super::open(
             &sessions, &lifecycle, permit, LaunchOwner::Pane { pane: PaneId(1) }, spec,
-            |_| true, Arc::new(Gate(tell, Mutex::new(wait))),
+            |_| true, super::Output::screens(Arc::new(Gate(tell, Mutex::new(wait)))),
         ).await
     });
     let session = entered.recv_timeout(Duration::from_secs(5)).unwrap();

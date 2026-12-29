@@ -410,6 +410,7 @@ fn connect(request: Request<'_>) -> Result<Box<dyn Send>, String> {
         address,
         profile,
         activation,
+        status,
         table,
     } = request;
     let settings: Settings =
@@ -423,7 +424,7 @@ fn connect(request: Request<'_>) -> Result<Box<dyn Send>, String> {
         client: Secret::new(Uuid::new_v4().to_string()),
         hook: Secret::new(Uuid::new_v4().to_string()),
         library: spec.held_secret().ok_or("missing MCP identity")?,
-        control: Control::default(),
+        control: Control::reporting(pid, status),
     });
     let config = config::configure(spec, &settings, &grant, profile)?;
     let mut connection = Connection {
@@ -520,6 +521,14 @@ fn connect(request: Request<'_>) -> Result<Box<dyn Send>, String> {
         _ => {}
     }
     connection.grant.control.bind(id, installed, None);
+    // A resumed thread can already be working when the RPC returns.
+    // The control connection consumes any earlier notifications in rpc.
+    if result["thread"]["status"]["type"] == "active" {
+        connection.grant.control.observe(None, json!({
+            "method":"thread/status/changed",
+            "params":{"threadId":id, "status":result["thread"]["status"]}
+        }));
+    }
     if starts {
         // An empty thread has no rollout until it has a name or a first turn.
         rpc(

@@ -86,15 +86,111 @@ struct Thread {
     releasing: Option<String>,
 }
 
+// The server broadcasts changes to every control socket. Only the socket
+// that owns this conversation may publish them. Keep delivery ordered with
+// /new without holding the hook admission lock during IPC.
+#[derive(Default)]
+struct Feed {
+    sink: Option<(u32, crate::service_client::Status)>,
+    thread: Option<String>,
+    active: Option<bool>,
+    approval: bool,
+    goal: bool,
+}
+
+impl Feed {
+    fn send(&self, thread: &str) {
+        if let Some((pid, send)) = &self.sink {
+            send(
+                *pid,
+                json!({
+                    "agent":"codex", "kind":"service.status", "session":thread,
+                    "active":self.active, "attention":self.approval.then_some("permission"),
+                    "goalActive":self.goal
+                }),
+            );
+        }
+    }
+
+    fn reset(&mut self) {
+        let thread = self.thread.take();
+        self.active = None;
+        self.goal = false;
+        self.approval = false;
+        if let Some(thread) = thread {
+            self.send(&thread);
+        }
+    }
+
+    fn observe(&mut self, thread: &str, method: &str, params: &Value) {
+        match method {
+            "thread/status/changed" => {
+                let status = &params["status"];
+                match status["type"].as_str() {
+                    Some("active") => {
+                        let Some(flags) = status["activeFlags"].as_array() else {
+                            return;
+                        };
+                        self.active = Some(true);
+                        self.approval = flags.iter().any(|flag| flag == "waitingOnApproval");
+                    }
+                    Some("idle" | "systemError" | "notLoaded") => {
+                        self.active = Some(false);
+                        self.approval = false;
+                        if status["type"] != "idle" {
+                            self.goal = false;
+                        }
+                    }
+                    _ => return,
+                }
+            }
+            // Only project the state. The goal's text stays on the server.
+            "thread/goal/updated" | "thread/goal/cleared" => {
+                let goal = match (method, params["goal"]["status"].as_str()) {
+                    ("thread/goal/cleared", _) => false,
+                    (_, Some("active")) => true,
+                    (
+                        _,
+                        Some("paused" | "blocked" | "usageLimited" | "budgetLimited" | "complete"),
+                    ) => false,
+                    _ => return,
+                };
+                if goal == self.goal {
+                    return;
+                }
+                self.goal = goal;
+                if self.active.is_none() {
+                    return;
+                }
+            }
+            _ => return,
+        }
+        self.thread = (self.active == Some(true) || self.goal).then(|| thread.to_owned());
+        self.send(thread);
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Control {
+    feed: Mutex<Feed>,
     thread: Mutex<Thread>,
     changed: Condvar,
     release: tokio::sync::Notify,
 }
 
 impl Control {
+    pub(super) fn reporting(pid: u32, status: crate::service_client::Status) -> Self {
+        Self {
+            feed: Mutex::new(Feed {
+                sink: Some((pid, status)),
+                ..Feed::default()
+            }),
+            ..Self::default()
+        }
+    }
+
     pub(super) fn bind(&self, id: &str, installed: bool, link: Option<uuid::Uuid>) {
+        let mut feed = self.feed.lock().unwrap();
         let mut current = self.thread.lock().unwrap();
         let detach = link.is_some() && current.link.is_none() && !current.id.is_empty();
         let releasing = if detach {
@@ -109,6 +205,8 @@ impl Control {
             pending: Pending::default(),
             releasing,
         };
+        drop(current);
+        feed.reset();
         if detach {
             self.release.notify_one();
         }
@@ -140,6 +238,26 @@ impl Control {
     }
 
     pub(super) fn observe(&self, link: Option<uuid::Uuid>, event: Value) {
+        let method = event["method"].as_str().unwrap_or_default();
+        if link.is_none()
+            && event.get("id").is_none()
+            && matches!(
+                method,
+                "thread/status/changed" | "thread/goal/updated" | "thread/goal/cleared"
+            )
+        {
+            let params = &event["params"];
+            let Some(thread) = params["threadId"].as_str().filter(|s| !s.is_empty()) else {
+                return;
+            };
+            let mut feed = self.feed.lock().unwrap();
+            let current = self.thread.lock().unwrap();
+            if current.id == thread {
+                drop(current);
+                feed.observe(thread, method, params);
+            }
+            return;
+        }
         let mut current = self.thread.lock().unwrap();
         if link.is_none()
             && event.get("method").is_none()
@@ -166,9 +284,12 @@ impl Control {
     }
 
     pub(super) fn disconnected(&self, link: uuid::Uuid) {
+        let mut feed = self.feed.lock().unwrap();
         let mut current = self.thread.lock().unwrap();
         if current.link == Some(link) {
             current.pending = Pending::default();
+            drop(current);
+            feed.reset();
             self.changed.notify_all();
         }
     }
@@ -195,6 +316,8 @@ impl Control {
     }
 
     pub(super) fn revoke(&self, grant: &Grant) {
+        let mut feed = self.feed.lock().unwrap();
+        feed.reset();
         grant.activation.revoke();
         *self.thread.lock().unwrap() = Thread::default();
         self.changed.notify_all();
@@ -273,6 +396,90 @@ mod tests {
             library: Secret::new("library"),
             control: Control::default(),
         })
+    }
+
+    #[test]
+    fn only_the_bound_thread_can_report_a_wait_even_after_new() {
+        let (send, received) = std::sync::mpsc::channel();
+        let control = Control::reporting(
+            42,
+            Box::new(move |pid, report| {
+                assert_eq!(pid, 42);
+                send.send(report).unwrap();
+            }),
+        );
+        let notify = |thread: &str, status: Value| {
+            json!({
+                "method":"thread/status/changed", "params":{"threadId":thread,"status":status}
+            })
+        };
+        let waiting = json!({"type":"active","activeFlags":["waitingOnApproval"]});
+        let active = json!({"type":"active","activeFlags":[]});
+        let link = uuid::Uuid::new_v4();
+        control.bind("main", false, None);
+        control.observe(None, notify("other", waiting.clone()));
+        control.observe(Some(link), notify("main", waiting.clone()));
+        control.observe(None, notify("main", json!({"type":"active"})));
+        assert!(received.try_recv().is_err());
+        control.observe(None, notify("main", active.clone()));
+        assert_eq!(
+            received.try_recv().unwrap(),
+            json!({
+                "agent":"codex","kind":"service.status","session":"main","active":true,"attention":null,"goalActive":false
+            })
+        );
+        control.observe(None, notify("main", waiting.clone()));
+        assert_eq!(received.try_recv().unwrap()["attention"], "permission");
+        control.bind("next", true, Some(link));
+        let cleared = received.try_recv().unwrap();
+        assert_eq!(cleared["session"], "main");
+        assert_eq!(cleared["active"], Value::Null);
+        assert_eq!(cleared["attention"], Value::Null);
+        control.observe(None, notify("main", waiting.clone()));
+        control.observe(None, notify("next", waiting.clone()));
+        assert_eq!(received.try_recv().unwrap()["session"], "next");
+        control.observe(None, notify("next", active));
+        assert_eq!(received.try_recv().unwrap()["attention"], Value::Null);
+        control.observe(None, notify("next", json!({"type":"idle"})));
+        assert_eq!(received.try_recv().unwrap()["active"], false);
+        control.observe(None, notify("next", waiting.clone()));
+        assert_eq!(received.try_recv().unwrap()["attention"], "permission");
+        control.disconnected(link);
+        assert_eq!(received.try_recv().unwrap()["active"], Value::Null);
+        // The global feed still identifies the same conversation after a
+        // TUI reconnect. That never restores the old link's proof of calls.
+        control.observe(None, notify("next", waiting));
+        assert_eq!(received.try_recv().unwrap()["attention"], "permission");
+        control.revoke(&test_grant());
+        assert_eq!(received.try_recv().unwrap()["active"], Value::Null);
+        control.observe(None, notify("next", json!({"type":"idle"})));
+        assert!(received.try_recv().is_err());
+    }
+
+    #[test]
+    fn idle_between_goal_turns_is_distinct_from_a_completed_goal() {
+        let (send, received) = std::sync::mpsc::channel();
+        let control = Control::reporting(42, Box::new(move |_, report| send.send(report).unwrap()));
+        control.bind("main", false, None);
+        let goal = |thread: &str, status: &str| {
+            json!({"method":"thread/goal/updated",
+            "params":{"threadId":thread,"goal":{"status":status,"objective":"private"}}})
+        };
+        let idle = json!({"method":"thread/status/changed",
+            "params":{"threadId":"main","status":{"type":"idle"}}});
+        control.observe(None, goal("other", "active"));
+        control.observe(None, goal("main", "active"));
+        control.observe(None, idle);
+        assert_eq!(
+            received.try_recv().unwrap(),
+            json!({
+                "agent":"codex","kind":"service.status","session":"main","active":false,
+                "attention":null,"goalActive":true
+            })
+        );
+        control.observe(None, goal("main", "complete"));
+        assert_eq!(received.try_recv().unwrap()["goalActive"], false);
+        assert!(received.try_recv().is_err());
     }
 
     #[tokio::test]

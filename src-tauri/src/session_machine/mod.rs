@@ -163,6 +163,18 @@ impl Drop for Handoff {
     }
 }
 
+pub(crate) struct Output {
+    pub screens: Arc<dyn Screens>,
+    pub status: crate::service_client::Deliver,
+}
+
+#[cfg(test)]
+impl Output {
+    pub fn screens(screens: Arc<dyn Screens>) -> Self {
+        Self { screens, status: Box::new(|_| {}) }
+    }
+}
+
 /// The spawn door: the lifecycle's admission first, then the PTY feature's
 /// door with the attempt it admitted. A launch that did not start is told to
 /// the lifecycle. Until the session ends, a Bytes session's output goes to
@@ -174,7 +186,7 @@ pub async fn open(
     owner: LaunchOwner,
     spec: SpawnSpec,
     on_event: impl FnMut(SessionEvent) -> bool + Send + 'static,
-    screens: Arc<dyn Screens>,
+    output: Output,
 ) -> Result<SessionId, OpenError> {
     let sessions = sessions.for_current_page();
     let lifecycle = lifecycle.clone();
@@ -182,8 +194,8 @@ pub async fn open(
     // A blocking OS spawn cannot be dropped halfway through. Drive it to
     // registration or failure even if the command has been cancelled.
     tokio::spawn(async move {
-        let unclaimed = (spec.mode == keepdeck_pty_sessions::domain::mode::SessionMode::Pane).then(|| screens.clone());
-        let result = launch(&sessions, &lifecycle, (permit, owner), spec, on_event, screens, send.closed()).await;
+        let unclaimed = (spec.mode == keepdeck_pty_sessions::domain::mode::SessionMode::Pane).then(|| output.screens.clone());
+        let result = launch(&sessions, &lifecycle, (permit, owner), spec, on_event, output, send.closed()).await;
         let _ = send.send(result.map(|id| Handoff { sessions, screens: unclaimed, session: Some(id) }));
     });
     receive.await.unwrap_or(Err(OpenError::Unavailable)).map(Handoff::take)
@@ -195,7 +207,7 @@ async fn launch(
     (permit, owner): (PermitId, LaunchOwner),
     spec: SpawnSpec,
     on_event: impl FnMut(SessionEvent) -> bool + Send + 'static,
-    screens: Arc<dyn Screens>,
+    output: Output,
     cancelled: impl std::future::Future<Output = ()>,
 ) -> Result<SessionId, OpenError> {
     let cwd = spec.cwd.as_deref().map(Dir::new);
@@ -221,7 +233,7 @@ async fn launch(
         spec.cwd = cwd.as_ref().map(|dir| dir.as_str().to_owned());
     }
     let dir = if matches!(owner, LaunchOwner::Remote { .. }) { None } else { cwd };
-    let opening = start_admitted(sessions, Tag { owner, dir, attempt }, spec, on_event, screens);
+    let opening = start_admitted(sessions, Tag { owner, dir, attempt }, spec, on_event, output);
     tokio::pin!(opening);
     let result = tokio::select! {
         biased;
@@ -247,7 +259,7 @@ async fn start_admitted(
     tag: Tag,
     spec: SpawnSpec,
     on_event: impl FnMut(SessionEvent) -> bool + Send + 'static,
-    screens: Arc<dyn Screens>,
+    output: Output,
 ) -> Result<SessionId, NotStarted> {
     sessions.boundary.check(tag.attempt)?;
     if spec.service.as_ref().is_some_and(|service| match &tag.owner {
@@ -261,7 +273,7 @@ async fn start_admitted(
         return Err(NotStarted::Failed("the launch owner cannot use this shared service".into()));
     }
     let pane = tag.owner.pane();
-    let (spec, mut client) = crate::service_client::prepare(sessions, pane, spec)
+    let (spec, mut client) = crate::service_client::prepare(sessions, pane, spec, output.status)
         .await
         .map_err(NotStarted::Failed)?;
     let activate = client.as_ref().map(|t| t.registration());
@@ -272,7 +284,7 @@ async fn start_admitted(
         }
         on_event(event)
     };
-    let session = sessions.open(tag.attempt, tag, pane, spec, deliver, screens).await?;
+    let session = sessions.open(tag.attempt, tag, pane, spec, deliver, output.screens).await?;
     if let Some(register) = activate {
         register(session);
     }
@@ -328,6 +340,7 @@ pub async fn pty_open<R: tauri::Runtime>(
         }
         _ => None,
     };
+    let events = app.clone();
     open(
         &sessions,
         &lifecycle.requester(),
@@ -335,7 +348,13 @@ pub async fn pty_open<R: tauri::Runtime>(
         owner,
         spec,
         with_library(lease, move |event| on_event.send(event).is_ok()),
-        Arc::new(core.inner().clone()),
+        Output {
+            screens: Arc::new(core.inner().clone()),
+            status: Box::new(move |report| {
+                use tauri::Emitter;
+                let _ = events.emit(crate::bridge::AGENT_STATUS_EVENT, &report);
+            }),
+        },
     )
     .await
     .map_err(|e| e.to_string())
