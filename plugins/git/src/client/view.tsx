@@ -85,7 +85,7 @@ function commitNotice(requirements: GitCommitRequirements | "checking" | "unavai
   if (requirements === "unavailable") return "Couldn’t check commit hooks or signing.";
   if (requirements.hooks && requirements.signing) return "Commit hooks detected. This checkout also requires signed commits.";
   if (requirements.hooks) return "Commit hooks detected. Use Git in a terminal to run them.";
-  if (requirements.signing) return "This checkout requires signing. Select Sign with SSH.";
+  if (requirements.signing) return "Signing is required. Select Sign with SSH if Git is configured for SSH signing. For OpenPGP or other formats, commit in a terminal.";
   return null;
 }
 

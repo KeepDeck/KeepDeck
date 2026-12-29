@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { expect, it, vi } from "vitest";
 import type { GitHead, GitIndexResult, GitOperations, GitResult, GitScope, GitSnapshot, VisibleView } from "@keepdeck/plugin-api";
-import { createSession, type Session, type SessionState } from "./session";
+import { canCommit, canPrepareCommit, createSession, type Session, type SessionState } from "./session";
 
 const panel: VisibleView = {
   place: "panel", interactive: true, selectedPaneId: null,
@@ -647,6 +647,28 @@ it("retries a checkout replacement once and never reclaims a revoked scope", asy
   await until(session, (s) => s.failure === "revoked");
   expect(git.discover).toHaveBeenCalledTimes(3);
   expect(session.getSnapshot().scope).toBeUndefined();
+  session.dispose();
+});
+
+it.each([false, true])("drops amend but keeps the draft on an unborn branch (sign %s)", async sign => {
+  const git = staged();
+  git.commitRequirements.mockResolvedValue(ok({ hooks: false, signing: false }));
+  const first = await git.snapshot("root");
+  if (!first.ok) throw new Error("Missing snapshot");
+  git.snapshot.mockResolvedValueOnce(ok<GitSnapshot>({ ...first.value, version: "attached",
+    head: { kind: "branch", branch: "main", oid: "c".repeat(40) } }));
+  const session = createSession(git, panel);
+  await until(session, state => state.snapshot?.version === "attached");
+  session.setDraft("Preserve message");
+  session.setCommitOptions({ amend: true, sign });
+  await until(session, state => typeof state.requirements === "object");
+  session.refresh();
+  await until(session, state => state.snapshot?.head.kind === "unborn" && typeof state.requirements === "object");
+  const state = session.getSnapshot();
+  expect(state.draft).toBe("Preserve message");
+  expect(state.options).toEqual(sign ? { sign: true, amend: false } : undefined);
+  expect(canPrepareCommit(state)).toBe(true);
+  expect(canCommit(state)).toBe(!sign);
   session.dispose();
 });
 

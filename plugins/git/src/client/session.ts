@@ -223,6 +223,13 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     selection.queued = false;
     const key = draftKey(selection.target, snapshot.head);
     selection.draftKey = key;
+    const choice = options.get(key);
+    // The branch and its first commit share a draft. If the branch
+    // becomes unborn again, preserve signing but retire the hidden amend.
+    if (snapshot.head.kind === "unborn" && choice?.amend) {
+      if (choice.sign) options.set(key, { amend: false, sign: true });
+      else options.delete(key);
+    }
     const keepCheck = state.requirements && state.snapshot && key === draftKey(selection.target, state.snapshot.head)
       && (hasStaged(snapshot.changes) || options.get(key)?.amend);
     publish({
