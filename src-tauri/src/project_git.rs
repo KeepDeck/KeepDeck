@@ -30,7 +30,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use keepdeck_git::{blob, diff, fork, head, log, repo, status};
+use keepdeck_git::{blob, diff, fork, head, log, repo, status, GitError};
 use notify::event::{AccessKind, AccessMode, ModifyKind};
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode};
 use serde::{Deserialize, Serialize};
@@ -46,6 +46,18 @@ pub const PROJECT_GIT_CHANGE_EVENT: &str = "deck://project-git/change";
 
 /// Minimum gap for project bridge emissions only.
 const MIN_EVENT_GAP: Duration = Duration::from_millis(100);
+
+// Git arguments, stderr and input validation errors can contain private
+// repository data. Expose only the GitError category to services.git.
+fn git_failure(error: GitError) -> String {
+    match error {
+        GitError::InvalidInput(_) => "git_invalid_input",
+        GitError::Spawn(_) => "git_io_failed",
+        GitError::Command { .. } => "git_command_failed",
+        GitError::Timeout { .. } => "git_timeout",
+    }
+    .to_owned()
+}
 
 /// One repo-changed notification. `path` is the repo AS REGISTERED by the
 /// webview — its join key, never canonicalized.
@@ -131,7 +143,7 @@ pub fn project_git_status(
     everywhere: bool,
 ) -> Result<GitStatus, String> {
     let repo = resolve_within(&path, &roots, everywhere)?;
-    GitStatus::try_from(status::status(&repo).map_err(|e| e.to_string())?)
+    GitStatus::try_from(status::status(&repo).map_err(git_failure)?)
 }
 
 /// What one diff asks for, apart from where the repo is: the file and its
@@ -171,7 +183,7 @@ pub fn project_git_diff_file(
         text: capped.text,
         truncated: capped.truncated,
     })
-    .map_err(|e| e.to_string())
+    .map_err(git_failure)
 }
 
 /// One file as git stores it — at `rev`, or in the index when `rev` is
@@ -191,7 +203,7 @@ pub fn project_git_file_at(
     let repo = resolve_within(&path, &roots, everywhere)?;
     blob::file_at(&repo, &file, rev.as_deref())
         .map(|found| found.map(|stored| GitBlob::new(stored.bytes, stored.truncated)))
-        .map_err(|e| e.to_string())
+        .map_err(git_failure)
 }
 
 /// One stored file as reported to the plugin: its text up to the crate's
@@ -279,8 +291,8 @@ pub fn project_git_history(
     // branch — a repository with no commit yet — and its history is empty,
     // not broken: status works there, and so must the section beside it.
     let tip = match rev.as_deref() {
-        Some(rev) => repo::resolve_commit(&repo, rev).map_err(|e| e.to_string())?,
-        None => match repo::head_commit(&repo).map_err(|e| e.to_string())? {
+        Some(rev) => repo::resolve_commit(&repo, rev).map_err(git_failure)?,
+        None => match repo::head_commit(&repo).map_err(git_failure)? {
             Some(tip) => tip,
             None => {
                 return Ok(GitHistory {
@@ -295,19 +307,18 @@ pub fn project_git_history(
 
     // The fork-point ladder — explicit base, then the worktree's own recorded
     // base, then the default branch — lives with the crate (`fork`).
-    let fork =
-        fork::fork_point(&repo, rev, &tip, base.as_deref()).map_err(|e| e.to_string())?;
+    let fork = fork::fork_point(&repo, rev, &tip, base.as_deref()).map_err(git_failure)?;
 
     // The FULL recent log — the ref's own commits arrive first (newest-first
     // order), then the fork commit and the base history; the fork sha lets
     // the UI draw the boundary. `ahead` is counted separately so it stays
     // honest whatever window the UI has scrolled to.
     let limit = (limit.unwrap_or(HISTORY_CHUNK as u32) as usize).clamp(1, HISTORY_MAX);
-    let commits = log::log(&repo, Some(rev), limit).map_err(|e| e.to_string())?;
+    let commits = log::log(&repo, Some(rev), limit).map_err(git_failure)?;
     let ahead = match &fork {
-        Some(fork) => Some(
-            log::count_range(&repo, &format!("{fork}..{rev}")).map_err(|e| e.to_string())?,
-        ),
+        Some(fork) => {
+            Some(log::count_range(&repo, &format!("{fork}..{rev}")).map_err(git_failure)?)
+        }
         None => None,
     };
 
@@ -347,8 +358,8 @@ pub fn project_git_branches(
 ) -> Result<GitBranches, String> {
     let repo = resolve_within(&path, &roots, everywhere)?;
     Ok(GitBranches {
-        current: repo::current_branch(&repo).map_err(|e| e.to_string())?,
-        branches: repo::list_branches(&repo).map_err(|e| e.to_string())?,
+        current: repo::current_branch(&repo).map_err(git_failure)?,
+        branches: repo::list_branches(&repo).map_err(git_failure)?,
     })
 }
 
@@ -383,7 +394,7 @@ pub fn project_git_changed_files(
                 })
                 .collect()
         })
-        .map_err(|e| e.to_string())
+        .map_err(git_failure)
 }
 
 /// The live git watchers — one SET per repo (working tree, gitdir, shared
@@ -718,8 +729,8 @@ fn arm_watch(
     deliver: impl Fn(String) + Send + Sync + 'static,
 ) -> Result<(), String> {
     let armed = resolve_within(&path, roots, everywhere).and_then(|repo| {
-        let gitdir = head::git_dir(&repo).map_err(|e| e.to_string())?;
-        let common = head::git_common_dir(&repo).map_err(|e| e.to_string())?;
+        let gitdir = head::git_dir(&repo).map_err(git_failure)?;
+        let common = head::git_common_dir(&repo).map_err(git_failure)?;
         spawn_git_watch(&repo, &gitdir, &common, path.clone(), MIN_EVENT_GAP, deliver)
     });
     match armed {
@@ -792,6 +803,69 @@ mod tests {
 
     fn roots(root: &Path) -> Vec<String> {
         vec![root.to_string_lossy().into_owned()]
+    }
+
+    #[test]
+    fn git_failures_expose_only_fixed_codes() {
+        let command = |status| GitError::Command {
+            args: vec!["private-argument".into()],
+            status,
+            stderr: "private-stderr".into(),
+        };
+        let timeout = GitError::Timeout {
+            args: vec!["private-argument".into()],
+            after: Duration::from_secs(30),
+        };
+        let invalid = GitError::InvalidInput("private-input".into());
+        let io = GitError::Spawn(std::io::Error::other("private-io"));
+        assert_eq!(git_failure(invalid), "git_invalid_input");
+        assert_eq!(git_failure(io), "git_io_failed");
+        assert_eq!(git_failure(command(Some(128))), "git_command_failed");
+        assert_eq!(git_failure(command(None)), "git_command_failed");
+        assert_eq!(git_failure(timeout), "git_timeout");
+    }
+
+    #[test]
+    fn project_reads_and_watch_do_not_forward_git_diagnostics() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path();
+        git(repo, &["init", "-q", "-b", "main"]);
+        let path = repo.to_string_lossy().into_owned();
+        let file = "private-file";
+        let rev = "private-missing-revision";
+        let invalid = Some("--private-input".into());
+        let blob = project_git_file_at(path.clone(), roots(repo), false, file.into(), invalid);
+        assert_eq!(blob.unwrap_err(), "git_invalid_input");
+        let request = DiffRequest {
+            file: file.into(),
+            staged: false,
+            from: Some(rev.into()),
+            to: None,
+            orig_path: None,
+        };
+        let diff = project_git_diff_file(path.clone(), roots(repo), false, request);
+        let changes = project_git_changed_files(path.clone(), roots(repo), false, rev.into(), None);
+        let history = project_git_history(path, roots(repo), false, None, None, Some(rev.into()));
+
+        // A broken gitfile puts a private path in Git's stderr.
+        let broken = repo.join("private-broken");
+        fs::create_dir(&broken).unwrap();
+        fs::write(broken.join(".git"), "gitdir: private-missing-gitdir\n").unwrap();
+        let path = broken.to_string_lossy().into_owned();
+        let status = project_git_status(path.clone(), roots(repo), false);
+        let branches = project_git_branches(path.clone(), roots(repo), false);
+        let registry = fswatch::WatchRegistry::default();
+        let watch = arm_watch(&registry, path, &roots(repo), false, |_| {});
+        for failure in [
+            diff.unwrap_err(),
+            changes.unwrap_err(),
+            history.unwrap_err(),
+            status.unwrap_err(),
+            branches.unwrap_err(),
+            watch.unwrap_err(),
+        ] {
+            assert_eq!(failure, "git_command_failed");
+        }
     }
 
     // ---- containment ----
