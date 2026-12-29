@@ -160,7 +160,10 @@ export function createSession(git: GitOperations, initial: VisibleView) {
       }
     },
     select(teamId?: string) {
-      if (!disposed && state.facts.place !== "hidden" && teamId !== state.teamId) start(state.facts, teamId);
+      if (disposed || state.facts.place === "hidden") return;
+      if (teamId !== state.teamId || (!active && state.failure && targetOf(state.facts, teamId))) {
+        start(state.facts, teamId);
+      }
     },
     invalidate(scope: string, cause: "changed" | "revoked") {
       if (active && state.scope?.scope === scope) fail(active, cause);

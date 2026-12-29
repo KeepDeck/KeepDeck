@@ -120,6 +120,9 @@ it("reopens from fresh facts after hiding and keeps drafts with the selected dir
   session.refresh();
   session.update({ ...panel, workspace: { ...panel.workspace, teams: [] } });
   expect(session.getSnapshot().failure).toBe("revoked");
+  const removed = session.getSnapshot();
+  session.select("review");
+  expect(session.getSnapshot()).toBe(removed);
   expect(git.discover).toHaveBeenCalledTimes(2);
   git.discover.mockResolvedValueOnce(ok(scope("moved")));
   session.update({ ...panel, workspace: { ...panel.workspace, teams: [{ ...panel.workspace.teams[0], cwd: "/new" }] } });
@@ -158,6 +161,26 @@ it("stops a lost watch until explicit refresh and ignores a late snapshot after 
   await until(session, (s) => s.snapshot?.scope === "fresh");
   expect(git.waitForChange.mock.calls).toEqual([["root"], ["fresh"]]);
   expect(session.getSnapshot().watchLost).toBe(false);
+  session.dispose();
+});
+
+it("retries a revoked initial discovery only when the same directory is explicitly selected", async () => {
+  const git = fixture();
+  git.discover.mockResolvedValueOnce({ ok: false, error: "revoked" });
+  const session = createSession(git, panel);
+  await until(session, s => s.failure === "revoked");
+  session.update({ ...panel, place: "window" });
+  expect(git.discover).toHaveBeenCalledOnce();
+  expect(git.snapshot).not.toHaveBeenCalled();
+
+  session.select();
+  expect(session.getSnapshot()).toMatchObject({ loading: true, failure: undefined });
+  session.select();
+  await until(session, s => !!s.snapshot);
+  session.select();
+  expect(git.discover).toHaveBeenCalledTimes(2);
+  expect(git.snapshot.mock.calls).toEqual([["root"]]);
+  expect(git.close).not.toHaveBeenCalled();
   session.dispose();
 });
 
