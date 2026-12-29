@@ -134,6 +134,53 @@ fn parent_gitlink_conflict_keeps_one_row_without_an_update_target() {
 }
 
 #[test]
+fn parent_status_and_catalog_ignore_external_gitfiles_but_keep_the_staged_gitlink() {
+    use keepdeck_git::status::{status, StatusKind};
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    init(root);
+    let other = tempfile::tempdir().unwrap();
+    let before = init(other.path());
+    git(other.path(), &["commit", "--allow-empty", "-qm", "next"], b"");
+    let after = git(other.path(), &["rev-parse", "HEAD"], b"");
+    let name = b"lib[*]\xff";
+    let folder = root.join("vendor");
+    let lib = folder.join(OsStr::from_bytes(name));
+    fs::create_dir_all(&lib).unwrap();
+    fs::write(
+        lib.join(".git"),
+        format!("gitdir: {}/.git\n", other.path().display()),
+    )
+    .unwrap();
+    let stage = |oid: &str| {
+        let mut row = format!("160000 {oid}\tvendor/").into_bytes();
+        row.extend_from_slice(name);
+        row.push(0);
+        git(root, &["update-index", "-z", "--index-info"], &row);
+    };
+    stage(&before);
+    git(root, &["commit", "-qm", "pin"], b"");
+    assert!(status(root).unwrap().entries.is_empty());
+    stage(&after);
+    let checkout = Checkout::open(&folder).unwrap();
+    let first = status(&folder).unwrap();
+    assert_eq!(first.entries.len(), 1);
+    let entry = &first.entries[0];
+    assert_eq!(entry.path.as_ref(), name);
+    assert_eq!((entry.staged, entry.unstaged), ('M', '.'));
+    assert!(matches!(&entry.kind, StatusKind::Ordinary(pair)
+        if pair.head.oid.as_ref() == before && pair.index.oid.as_ref() == after));
+    let rows = list(&checkout);
+    assert_eq!(rows[0].state, State::Unknown);
+    assert_eq!(rows[0].index.as_ref(), Some(&after));
+    git(other.path(), &["update-ref", "HEAD", &before], b"");
+    assert_eq!(status(&folder).unwrap(), first);
+    assert_eq!(list(&checkout), rows);
+}
+
+#[test]
 fn an_absorbed_checkout_must_belong_to_this_parent() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();

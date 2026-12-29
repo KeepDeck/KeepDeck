@@ -1,7 +1,7 @@
 //! Gitlinks belong to the parent index. Their working commits and local
 //! edits belong to separate checkouts, even when parent status is unchanged.
 use crate::{checkout::Checkout, guard, index, operation, snapshot, status::StatusKind, GitError};
-use keepdeck_fs::beneath::{open_beneath, open_dir, stat_beneath, stat_of, Kind};
+use keepdeck_fs::beneath::{open_beneath, open_dir, stat_beneath, stat_of, Kind, Stat};
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::io::{ErrorKind, Read};
@@ -60,11 +60,15 @@ pub enum State {
 type Links = BTreeMap<Vec<u8>, [Option<String>; 4]>;
 
 pub(crate) fn links(c: &Checkout, head: Option<&str>) -> Result<Links, Error> {
+    scan(c.selected(), head, 128)
+}
+
+fn scan(selected: &Path, head: Option<&str>, limit: usize) -> Result<Links, Error> {
     let args = match head {
-        Some(oid) => ["ls-tree", "-r", "-z", oid, "--", "."],
-        None => ["ls-files", "--stage", "--cached", "-z", "--", "."],
+        Some(oid) => ["-c", "submodule.recurse=false", "ls-tree", "-r", "-z", oid, "--", "."],
+        None => ["-c", "submodule.recurse=false", "ls-files", "--stage", "--cached", "-z", "--", "."],
     };
-    let output = guard::read(c.selected(), &args, 16 * 1024 * 1024)?;
+    let output = guard::read(selected, &args, 16 * 1024 * 1024)?;
     if output.truncated {
         return Err(Limit);
     }
@@ -96,7 +100,7 @@ pub(crate) fn links(c: &Checkout, head: Option<&str>) -> Result<Links, Error> {
         {
             return Err(Unavailable);
         }
-        if result.len() > 128 {
+        if result.len() > limit {
             return Err(Limit);
         }
     }
@@ -116,7 +120,7 @@ pub(crate) fn current(c: &Checkout, version: &str) -> Result<snapshot::Snapshot,
 
 // A standard absorbed gitdir is below the parent's private modules/
 // directory. Reject an arbitrary gitfile before asking Git to discover it.
-fn absorbed(c: &Checkout, root: &Path, file: std::fs::File) -> Result<PathBuf, Error> {
+fn absorbed(private: &Path, root: &Path, file: std::fs::File) -> Result<PathBuf, Error> {
     let mut raw = Vec::new();
     file.take(4097).read_to_end(&mut raw)?;
     if raw.len() > 4096 {
@@ -137,7 +141,6 @@ fn absorbed(c: &Checkout, root: &Path, file: std::fs::File) -> Result<PathBuf, E
             _ => return Err(Unsupported),
         }
     }
-    let private = &c.layout().private;
     let relative = target.strip_prefix(private).map_err(|_| Unsupported)?;
     if !relative.starts_with("modules")
         || relative == Path::new("modules")
@@ -146,6 +149,144 @@ fn absorbed(c: &Checkout, root: &Path, file: std::fs::File) -> Result<PathBuf, E
         return Err(Unsupported);
     }
     Ok(target)
+}
+
+fn gitdir(
+    private: &Path,
+    root: &Path,
+    dir: &std::fs::File,
+) -> Result<Option<PathBuf>, Error> {
+    let dot = Path::new(".git");
+    let expected = match stat_beneath(dir, dot) {
+        Ok(s) if s.kind == Kind::Dir => root.join(dot),
+        Ok(s) if s.kind == Kind::File => absorbed(private, root, open_beneath(dir, dot)?)?,
+        Err(e) if e.kind() == ErrorKind::NotFound => {
+            return Ok(None);
+        }
+        _ => return Err(Unsupported),
+    };
+    let private = if expected == root.join(dot) {
+        open_beneath(dir, dot)?
+    } else {
+        let relative = expected.strip_prefix(private).map_err(|_| Unsupported)?;
+        open_beneath(&open_dir(private)?, relative)?
+    };
+    match stat_beneath(&private, Path::new("commondir")) {
+        Err(e) if e.kind() == ErrorKind::NotFound => (),
+        _ => return Err(Unsupported),
+    }
+    Ok(Some(expected))
+}
+
+// Status can resolve even a dirty-only gitlink through its gitfile before
+// the catalog sees it. Check the indexed byte paths using the same routing
+// rules as child(), without asking Git to discover any nested repository.
+pub(crate) struct StatusLinks {
+    links: Links,
+    routes: BTreeMap<Vec<u8>, Route>,
+}
+
+#[derive(Eq, PartialEq)]
+enum Route {
+    Missing,
+    Local(Stat, Option<Stat>),
+    Excluded,
+}
+
+fn route(parent: &std::fs::File, selected: &Path, private: &Path, path: &Path) -> Result<Route, Error> {
+    let before = match stat_beneath(parent, path) {
+        Ok(stat) if stat.kind == Kind::Dir => stat,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Route::Missing),
+        _ => return Ok(Route::Excluded),
+    };
+    let dir = open_beneath(parent, path)?;
+    if stat_of(&dir)? != before {
+        return Err(Changed);
+    }
+    let marker = stat_beneath(&dir, Path::new(".git")).ok();
+    let local = gitdir(private, &selected.join(path), &dir).is_ok();
+    if marker != stat_beneath(&dir, Path::new(".git")).ok()
+        || stat_beneath(parent, path)? != before
+    {
+        return Err(Changed);
+    }
+    Ok(if local { Route::Local(before, marker) } else { Route::Excluded })
+}
+
+impl StatusLinks {
+    pub(crate) fn inspect(selected: &Path, private: &Path) -> Result<Self, Error> {
+        let links = scan(selected, None, index::MAX_PATHS)?;
+        index::validate_paths(&links.keys().cloned().collect::<Vec<_>>()).map_err(|_| Unsupported)?;
+        let parent = open_dir(selected)?;
+        let mut routes = BTreeMap::new();
+        for name in links.keys() {
+            let path = Path::new(OsStr::from_bytes(name));
+            routes.insert(name.clone(), route(&parent, selected, private, path)?);
+        }
+        Ok(Self { links, routes })
+    }
+
+    pub(crate) fn restrict(&self, git: &mut std::process::Command) {
+        for (name, route) in &self.routes {
+            if *route != Route::Excluded {
+                continue;
+            }
+            let mut spec = std::ffi::OsString::from(":(exclude,literal)");
+            spec.push(OsStr::from_bytes(name));
+            git.arg(spec);
+        }
+    }
+
+    pub(crate) fn finish(
+        self,
+        selected: &Path,
+        private: &Path,
+        status: &mut crate::status::RepoStatus,
+    ) -> Result<(), Error> {
+        use crate::status::{Stage, StatusEntry, Tracked, MAX_ENTRIES};
+        let parent = open_dir(selected)?;
+        let mut excluded = Vec::new();
+        for (name, expected) in self.routes {
+            let path = Path::new(OsStr::from_bytes(&name));
+            if route(&parent, selected, private, path)? != expected {
+                return Err(Changed);
+            }
+            if expected == Route::Excluded {
+                excluded.push(name);
+            }
+        }
+        if excluded.is_empty() {
+            return Ok(());
+        }
+        // Excluding a path also suppresses its staged change. Rebuild an
+        // exact gitlink modification from the parent alone. Fail closed
+        // for unresolved stages, additions, renames or type transitions.
+        let head = scan(selected, Some(status.oid.as_deref().ok_or(Unsupported)?), index::MAX_PATHS)?;
+        for name in excluded {
+            let before = head.get(&name).and_then(|row| row[0].as_ref()).ok_or(Unsupported)?;
+            let after = self.links[&name][0].as_ref().ok_or(Unsupported)?;
+            if before == after {
+                continue;
+            }
+            if status.entries.len() >= MAX_ENTRIES {
+                return Err(Limit);
+            }
+            let stage = |oid: &str| Stage { mode: 0o160000, oid: oid.into() };
+            status.entries.push(StatusEntry {
+                path: name.into(),
+                orig_path: None,
+                staged: 'M',
+                unstaged: '.',
+                kind: StatusKind::Ordinary(Box::new(Tracked {
+                    sub: *b"S...",
+                    head: stage(before),
+                    index: stage(after),
+                    worktree_mode: 0o160000,
+                })),
+            });
+        }
+        Ok(())
+    }
 }
 
 pub(crate) fn child(c: &Checkout, name: &[u8]) -> Result<Option<Checkout>, Error> {
@@ -161,23 +302,13 @@ pub(crate) fn child(c: &Checkout, name: &[u8]) -> Result<Option<Checkout>, Error
     if stat_of(&dir)? != before {
         return Err(Changed);
     }
-    let dot = Path::new(".git");
-    let expected = match stat_beneath(&dir, dot) {
-        Ok(s) if s.kind == Kind::Dir => root.join(dot),
-        Ok(s) if s.kind == Kind::File => absorbed(c, &root, open_beneath(&dir, dot)?)?,
-        Err(e) if e.kind() == ErrorKind::NotFound => {
-            if root.read_dir()?.next().is_none() {
-                return Ok(None);
-            }
-            return Err(Unsupported);
-        }
-        _ => return Err(Unsupported),
+    let Some(expected) = gitdir(&c.layout().private, &root, &dir)? else {
+        return if root.read_dir()?.next().is_none() {
+            Ok(None)
+        } else {
+            Err(Unsupported)
+        };
     };
-    let private = open_dir(&expected)?;
-    match stat_beneath(&private, Path::new("commondir")) {
-        Err(e) if e.kind() == ErrorKind::NotFound => (),
-        _ => return Err(Unsupported),
-    }
     let checkout = Checkout::open(&root)?;
     let layout = checkout.layout();
     if layout.root != root
