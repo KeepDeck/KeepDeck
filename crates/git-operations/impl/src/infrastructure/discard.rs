@@ -17,7 +17,7 @@ use keepdeck_git::{
     index::{discard, reset, Error},
     snapshot,
 };
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{atomic::{AtomicBool, Ordering}, Arc};
 use uuid::Uuid;
 use GitFailure::{IndexJournal, Revoked, Stale};
