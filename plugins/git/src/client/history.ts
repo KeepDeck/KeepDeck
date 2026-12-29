@@ -54,7 +54,7 @@ export function createHistory(git: GitOperations, session: Session, pages: First
   let state = empty;
   let explicitSelection = false;
   let active: Walk | undefined;
-  let position: GraphPosition | undefined;
+  let position: (GraphPosition & Pick<Walk, "target" | "version">) | undefined;
   let refreshing: (Pick<Walk, "target" | "pages"> & { starting: boolean }) | undefined;
   let disposed = false;
 
@@ -135,11 +135,14 @@ export function createHistory(git: GitOperations, session: Session, pages: First
     if (!walk.pages) remember(pages, key, walk, page.rows);
     walk.pages++;
     if (!rows) return read(walk);
+    // A resumed window may contain the selected commit on an earlier page.
+    const oid = walk.replaying && selections.get(walk.target);
+    const index = oid ? rows.locate(oid) : undefined;
     walk.replaying = false;
     // Rebind a preview selection by oid, but keep independent search hits.
     const selected = state.selected && preview?.includes(state.selected)
       ? restored(page.rows, null) ?? (explicitSelection ? state.selected : null)
-      : restored(page.rows);
+      : restored(page.rows) ?? (index === undefined ? null : rows.at(index) ?? null);
     publish({ rows, selected, loading: false, more: walk.cursor.more() });
   }
 
@@ -150,9 +153,14 @@ export function createHistory(git: GitOperations, session: Session, pages: First
     if (target !== refreshing?.target || failure) refreshing = undefined;
     if (!target || scope?.extent !== "checkout" || snapshot?.scope !== scope.scope || !snapshot.repository) {
       const reopening = !active && loading && !failure && target === first?.target && !snapshot && scope?.extent !== "folder";
-      if (facts.place !== "hidden" && !reopening) pages.delete(key);
+      if (facts.place !== "hidden") {
+        if (!reopening) pages.delete(key);
+        if (!loading || failure || target !== position?.target || scope?.extent === "folder") position = undefined;
+      } else if (position) {
+        // Mounting a short preview would clamp the saved scroll offset.
+        pages.delete(key);
+      }
       active = undefined;
-      position = undefined;
       explicitSelection = false;
       if (state !== empty) publish(empty);
       return;
@@ -161,11 +169,9 @@ export function createHistory(git: GitOperations, session: Session, pages: First
     if (refreshing && (refreshing.starting || loading)) return;
     const sameGraph = active?.scope === scope.scope && active.version === version && active.target === target;
     if (!refreshing && sameGraph) return;
-    if (!sameGraph) {
-      explicitSelection = false;
-      position = undefined;
-    }
-    const preview = !active && first?.target === target && first.version === version ? first.rows : undefined;
+    if (!sameGraph) explicitSelection = false;
+    if (position && (position.target !== target || position.version !== version)) position = undefined;
+    const preview = !position && !active && first?.target === target && first.version === version ? first.rows : undefined;
     if (!preview) pages.delete(key);
     // Scrolling can immediately request the same pages after a restart.
     // Only recover automatically again once we get past the failed page.
@@ -206,11 +212,11 @@ export function createHistory(git: GitOperations, session: Session, pages: First
       }
     },
     select,
-    place: () => position?.top,
+    place: () => active && position?.top,
     scrolled(top: number) {
       const index = Math.floor(top / commitHeight);
       if (!active || !(index >= 0 && index < state.rows.length)) return;
-      position = { top, length: state.rows.length };
+      position = { target: active.target, version: active.version, top, length: state.rows.length };
       if (state.revealIndex !== undefined) publish({ ...state, revealIndex: undefined });
       if (!state.failure && !state.preview && !refreshing && active.cursor.seek(index, state.loading)) read(active);
     },
@@ -222,6 +228,7 @@ export function createHistory(git: GitOperations, session: Session, pages: First
       disposed = true;
       unsubscribe();
       active = undefined;
+      position = undefined;
       pages.delete(key);
       state = empty;
       selections.clear();

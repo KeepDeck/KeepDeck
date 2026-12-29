@@ -244,6 +244,65 @@ it("stops a second expiry during replay and permits an explicit retry", async ()
   session.dispose();
 });
 
+it.each([33, 1500])("restores scroll at row %i in a new scope after hiding without retaining pages", async index => {
+  const { graph, history, session, git, pages, ready } = await fixture();
+  while (history.getSnapshot().rows.length < index + 256) {
+    history.more();
+    await ready();
+  }
+  history.select(present(history.getSnapshot().rows.at(index), "visible selection"));
+  const top = index * commitHeight + 7;
+  graph.remember(false, top);
+  session.update({ place: "hidden" });
+  expect(history.getSnapshot().rows.length).toBe(0);
+  expect(history.getSnapshot().selected).toBeNull();
+  expect(pages.size).toBe(0);
+  const scope = "reopened";
+  git.discover.mockResolvedValueOnce(ok({ head, scope, linked: false, extent: "checkout" as const }));
+  git.snapshot.mockResolvedValueOnce(ok({ ...snapshot, scope }));
+  git.graph.mockClear().mockImplementation(async (id, version, next) => ok({ ...page(next), scope: id, version }));
+  session.update(panel);
+  await ready();
+  expect(git.graph.mock.calls[0]).toEqual([scope, "g"]);
+  expect(git.graph).toHaveBeenCalledTimes(Math.ceil((index + 128) / 128));
+  expect(history.getSnapshot().selected?.oid).toBe(oid(index));
+  installResizeObserver();
+  const restore = pinListViewport("kdg-commits", 204, 640, commitHeight);
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<Graph graph={graph} snapshot={{ ...snapshot, scope }} onMenu={vi.fn()} />));
+    const list = present(host.querySelector<HTMLElement>(".kdg-commits"), "list");
+    expect(list.scrollTop).toBe(top);
+    expect(list.querySelector('[aria-pressed="true"] .kdg-subject')?.textContent).toBe("commit " + index);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    restore();
+    graph.dispose();
+    session.dispose();
+  }
+});
+
+it.each(["target", "version"] as const)("drops the hidden scroll position on a different %s", async change => {
+  const { graph, history, session, git, ready } = await fixture();
+  history.more();
+  await ready();
+  graph.remember(false, 143 * commitHeight);
+  session.update({ place: "hidden" });
+  if (change === "version" && snapshot.repository) {
+    git.snapshot.mockResolvedValueOnce(ok({ ...snapshot, repository: { ...snapshot.repository, graphVersion: "new" } }));
+  }
+  git.graph.mockClear().mockImplementation(async (scope, version) => ok({ ...page(), scope, version }));
+  session.update(change === "target" ? { ...panel, workspace: { ...panel.workspace, instance: "two" } } : panel);
+  await ready();
+  expect(graph.place(false)).toBeUndefined();
+  expect(history.getSnapshot().rows.length).toBe(128);
+  expect(git.graph).toHaveBeenCalledOnce();
+  graph.dispose();
+  session.dispose();
+});
+
 it("bounds long subjects separately and refuses an unbounded live lane frontier", () => {
   const matches = createGraphWalk(false);
   for (let start = 0; start < 1024; start += 128) {
