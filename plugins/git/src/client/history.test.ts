@@ -1,0 +1,152 @@
+import { expect, it, vi } from "vitest";
+import type {
+  GitGraphPage, GitGraphRow, GitHead, GitOperations, GitResult, GitSnapshot, VisibleView,
+} from "@keepdeck/plugin-api";
+import { createHistory } from "./history";
+import { createSession } from "./session";
+
+const panel: VisibleView = {
+  place: "panel", interactive: true, selectedPaneId: null,
+  workspace: {
+    id: "ws", instance: "one", name: "Example", cwd: "/repo", panes: [],
+    teams: [{ id: "review", name: "Review", cwd: "/review" }],
+  },
+};
+const head: GitHead = { kind: "unborn", branch: "main" };
+const ok = <T>(value: T) => ({ ok: true, value } as const);
+const stale = { ok: false, error: "stale" } as const;
+const row = (oid: string): GitGraphRow => ({
+  oid, parents: [], subject: oid, author: "A", timestamp: 0, authorTruncated: false, subjectTruncated: false,
+});
+const snapshot = (scope: string, graphVersion = "g1", version = "w1"): GitSnapshot => ({
+  scope, version, head, changes: [],
+  repository: { graphVersion, refs: [], upstream: null, ahead: null, behind: null, operation: { kind: "none" } },
+});
+const page = (oids: string[], next: string | null = null, scope = "root", version = "g1") =>
+  ok({ scope, version, rows: oids.map(row), next });
+
+function fixture() {
+  const git = {
+    discover: vi.fn<GitOperations["discover"]>().mockImplementation(async (_, team) =>
+      ok({ scope: team ?? "root", head, linked: false, extent: "checkout" as const })),
+    snapshot: vi.fn<GitOperations["snapshot"]>().mockImplementation(async (id) => ok(snapshot(id))),
+    waitForChange: vi.fn<GitOperations["waitForChange"]>().mockImplementation(() => new Promise(() => {})),
+    graph: vi.fn<GitOperations["graph"]>().mockImplementation(async (id, version) => page(["first"], null, id, version)),
+    close: vi.fn(), tree: vi.fn(), changes: vi.fn(), file: vi.fn(), compareCommit: vi.fn(), compareLocal: vi.fn(),
+  } satisfies GitOperations;
+  const session = createSession(git, panel);
+  const history = createHistory(git, session);
+  return { git, session, history };
+}
+
+async function until<T>(
+  store: { getSnapshot(): T; subscribe(listener: () => void): () => void }, ready: (state: T) => boolean,
+) {
+  if (ready(store.getSnapshot())) return;
+  await new Promise<void>((resolve) => {
+    const off = store.subscribe(() => {
+      if (!ready(store.getSnapshot())) return;
+      off();
+      resolve();
+    });
+  });
+}
+
+it("keeps the walk, cursor and selection through WIP, draft edits and moves between windows", async () => {
+  const { git, session, history } = fixture();
+  git.graph.mockResolvedValueOnce(page(["first"], "cursor")).mockResolvedValueOnce(page(["second"]));
+  await until(history, (s) => s.more);
+  history.select("first");
+  const initial = history.getSnapshot();
+  session.setDraft("draft");
+  session.update({ ...panel, place: "window", interactive: false });
+  git.snapshot.mockResolvedValueOnce(ok(snapshot("root", "g1", "w2")));
+  session.refresh();
+  await until(session, (s) => s.snapshot?.version === "w2");
+  session.update(panel);
+  expect(history.getSnapshot()).toBe(initial);
+  history.more();
+  history.more();
+  await until(history, (s) => !s.loading);
+  history.more();
+  expect(history.getSnapshot()).toEqual({
+    rows: [row("first"), row("second")], loading: false, more: false, selected: row("first"),
+  });
+  expect(git.graph.mock.calls).toEqual([["root", "g1"], ["root", "g1", "cursor"]]);
+});
+
+it("drops a late page on team switch and restores the original selection only on its own page", async () => {
+  const { git, session, history } = fixture();
+  let resolve!: (value: GitResult<GitGraphPage>) => void;
+  git.graph.mockResolvedValueOnce(page(["first"], "cursor"))
+    .mockReturnValueOnce(new Promise((done) => { resolve = done; }));
+  await until(history, (s) => s.more);
+  history.select("first");
+  history.more();
+  session.select("review");
+  expect(history.getSnapshot().rows).toEqual([]);
+  resolve(page(["wrong"]));
+  await until(history, (s) => !!s.rows.length);
+  expect(history.getSnapshot()).toMatchObject({ rows: [row("first")], selected: null });
+  session.update({ place: "hidden" });
+  expect(history.getSnapshot()).toEqual({ rows: [], selected: null, loading: false, more: false });
+  git.graph.mockResolvedValueOnce(page(["new"], "older")).mockResolvedValueOnce(page(["first"]));
+  session.update(panel);
+  session.select();
+  await until(history, (s) => s.more);
+  expect(history.getSnapshot().selected).toBeNull();
+  history.more();
+  await until(history, (s) => !s.loading);
+  expect(history.getSnapshot().selected).toEqual(row("first"));
+});
+
+it("selects search hits outside the loaded graph and clears them without changing pagination", async () => {
+  const { git, history } = fixture();
+  git.graph.mockResolvedValueOnce(page([], "continue")).mockResolvedValueOnce(page(["recent"]));
+  await until(history, (s) => s.more);
+  history.more();
+  history.selectRow(row("older"));
+  await until(history, (s) => !s.loading);
+  expect(history.getSnapshot()).toMatchObject({ rows: [row("recent")], selected: row("older") });
+  history.select(null);
+  expect(history.getSnapshot().selected).toBeNull();
+});
+
+it("refreshes an expired walk at the latest graph version and bounds automatic recovery", async () => {
+  const { git, session, history } = fixture();
+  git.graph.mockResolvedValueOnce(page(["first"], "expired")).mockResolvedValueOnce(stale)
+    .mockResolvedValueOnce(page(["latest"], "again", "root", "g2")).mockResolvedValueOnce(stale);
+  await until(history, (s) => s.more);
+  git.snapshot.mockResolvedValue(ok(snapshot("root", "g2")));
+  history.more();
+  await until(history, (s) => !s.loading);
+  expect(history.getSnapshot().rows).toEqual([row("latest")]);
+  history.more();
+  await until(history, (s) => !s.loading);
+  expect(history.getSnapshot().failure).toBe("stale");
+  expect(git.graph.mock.calls).toEqual([
+    ["root", "g1"], ["root", "g1", "expired"], ["root", "g2"], ["root", "g2", "again"],
+  ]);
+  history.retry();
+  await until(history, (s) => !s.loading && !s.failure);
+  expect(session.getSnapshot().snapshot?.repository?.graphVersion).toBe("g2");
+  expect(history.getSnapshot().rows).toEqual([row("first")]);
+});
+
+it("restarts a failed graph independently and detaches without closing the session", async () => {
+  const { git, session, history } = fixture();
+  git.graph.mockResolvedValueOnce({ ok: false, error: "unavailable" });
+  await until(history, (s) => !!s.failure);
+  history.more();
+  expect(history.getSnapshot().failure).toBe("unavailable");
+  history.retry();
+  await until(history, (s) => !s.loading);
+  expect(history.getSnapshot().rows).toEqual([row("first")]);
+  expect(git.snapshot).toHaveBeenCalledOnce();
+  history.dispose();
+  git.snapshot.mockResolvedValueOnce(ok(snapshot("root", "g2")));
+  session.refresh();
+  await until(session, (s) => s.snapshot?.repository?.graphVersion === "g2");
+  expect(git.graph).toHaveBeenCalledTimes(2);
+  expect(git.close).not.toHaveBeenCalled();
+});

@@ -24,7 +24,7 @@ interface Selection {
   waiting: boolean;
 }
 
-function targetOf({ workspace }: VisibleView, teamId?: string) {
+export function targetOf({ workspace }: VisibleView, teamId?: string) {
   const cwd = teamId === undefined ? workspace.cwd : workspace.teams.find((team) => team.id === teamId)?.cwd;
   return cwd ? JSON.stringify([workspace.id, workspace.instance, teamId, cwd]) : undefined;
 }
