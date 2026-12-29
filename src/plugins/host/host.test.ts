@@ -461,6 +461,7 @@ describe("PluginHost", () => {
       snapshot: vi.fn(),
       graph: vi.fn(),
       tree: vi.fn(),
+      compareLocal: vi.fn(),
       wait: vi.fn(),
     };
     deps.gitOperations = createGitOperations(() => roots, ipc);

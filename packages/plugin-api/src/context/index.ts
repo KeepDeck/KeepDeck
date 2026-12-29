@@ -220,7 +220,8 @@ export type {
   PluginSpawnOptions,
 } from "./services.ts";
 export type {
-  GitChange, GitDetail, GitExtent, GitFailure, GitGraphPage, GitGraphRow, GitHead, GitMovement, GitName, GitNotice,
+  GitChange, GitComparison, GitConflictSide, GitContent, GitDetail, GitExtent, GitFailure, GitFileVersion,
+  GitGraphPage, GitGraphRow, GitHead, GitLocalView, GitMovement, GitName, GitNotice,
   GitOperation, GitOperations, GitRebaseBackend, GitReference, GitRepository,
   GitResult, GitScope, GitSnapshot, GitStage, GitTreeDirectory, GitTreeEntry, GitTreeKind, GitTreePage,
 } from "./gitOperations.ts";

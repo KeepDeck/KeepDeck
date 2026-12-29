@@ -1,6 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
 import { describe, expect, expectTypeOf, it, vi } from "vitest";
-import type { GitFailure, GitGraphPage, GitTreePage, GitTreeDirectory, GitNotice, GitScope, GitSnapshot } from "@keepdeck/plugin-api";
+import type {
+  GitComparison, GitFailure, GitGraphPage, GitLocalView, GitTreePage, GitTreeDirectory, GitNotice, GitScope, GitSnapshot,
+} from "@keepdeck/plugin-api";
+import type { GitComparison as WireComparison } from "../../ipc/generated/gitOperations/GitComparison";
+import type { GitLocalView as WireLocalView } from "../../ipc/generated/gitOperations/GitLocalView";
 import type { GitTreePage as WireTree } from "../../ipc/generated/gitOperations/GitTreePage";
 import type { GitTreeDirectory as WireDirectory } from "../../ipc/generated/gitOperations/GitTreeDirectory";
 import type { GitGraphPage as WirePage } from "../../ipc/generated/gitOperations/GitGraphPage";
@@ -21,7 +25,13 @@ const result = (scope: string): GitScope => ({
 });
 
 const snapshot = (scope: string): GitSnapshot => ({
-  scope, version: "v", head: result(scope).head, changes: [], repository: null,
+  scope, version: "v", head: result(scope).head, repository: null,
+  changes: ["a", "b"].map((path) => ({ path, staged: ".", unstaged: ".", detail: { kind: "untracked" } })),
+});
+
+const comparison = (scope: string): GitComparison => ({
+  scope, version: "v", before: null,
+  after: { path: "b", mode: null, oid: null, content: { kind: "text", text: "" } },
 });
 
 function checkout(scope: string, graphVersion = "refs"): GitSnapshot {
@@ -52,6 +62,7 @@ function fixture() {
     snapshot: vi.fn<typeof gitOperations.snapshot>().mockResolvedValue(snapshot("first")),
     graph: vi.fn<typeof gitOperations.graph>(),
     tree: vi.fn<typeof gitOperations.tree>(),
+    compareLocal: vi.fn<typeof gitOperations.compareLocal>(),
   };
   const open = createGitOperations(() => roots, ipc);
   const first = open(() => true);
@@ -65,13 +76,16 @@ describe("Git activation and scope", () => {
     expectTypeOf<GitGraphPage>().toEqualTypeOf<WirePage>();
     expectTypeOf<GitTreePage>().toEqualTypeOf<WireTree>();
     expectTypeOf<GitTreeDirectory>().toEqualTypeOf<WireDirectory>();
+    expectTypeOf<GitComparison>().toEqualTypeOf<WireComparison>();
+    expectTypeOf<GitLocalView>().toEqualTypeOf<WireLocalView>();
     expectTypeOf<GitScope>().toEqualTypeOf<WireScope>();
     expectTypeOf<GitFailure>().toEqualTypeOf<WireFailure>();
     const { roots } = fixture();
     const bridge = vi.mocked(invoke);
     bridge.mockResolvedValueOnce("owner").mockResolvedValueOnce(result("a")).mockResolvedValueOnce(result("b"))
       .mockResolvedValueOnce(checkout("b")).mockResolvedValueOnce("changed")
-      .mockResolvedValueOnce({ scope: "b", version: "refs", rows: [], next: null });
+      .mockResolvedValueOnce({ scope: "b", version: "refs", rows: [], next: null })
+      .mockResolvedValueOnce(comparison("b"));
     const { service } = createGitOperations(() => roots)(() => true);
     const supplied = { ...workspace, cwd: "/forged", owner: "forged", assignedAt: 300 };
     expect(await service.discover(supplied, "review")).toEqual({ ok: true, value: result("a") });
@@ -79,6 +93,7 @@ describe("Git activation and scope", () => {
     expect(await service.snapshot("b")).toEqual({ ok: true, value: checkout("b") });
     expect(await service.waitForChange("b")).toEqual({ ok: true, value: "changed" });
     expect((await service.graph("b", "refs")).ok).toBe(true);
+    expect(await service.compareLocal("b", "v", 1, { kind: "working" })).toEqual({ ok: true, value: comparison("b") });
     const target = { workspace: "ws", instance: "instance", assignedAt: 4 };
     expect(bridge.mock.calls).toEqual([
       ["git_operations_bind"],
@@ -87,6 +102,9 @@ describe("Git activation and scope", () => {
       ["git_operations_snapshot", { owner: "owner", scope: "b" }],
       ["git_operations_wait", { owner: "owner", scope: "b" }],
       ["git_operations_graph", { owner: "owner", scope: "b", request: { version: "refs", attempt: 1, next: null } }],
+      ["git_operations_compare_local", {
+        owner: "owner", scope: "b", request: { version: "v", attempt: 1, index: 1, view: { kind: "working" } },
+      }],
     ]);
   });
 
@@ -255,6 +273,53 @@ describe("Git activation and scope", () => {
     expect(ipc.bind).toHaveBeenCalledOnce();
     expect((await second.service.discover(workspace)).ok).toBe(true);
     expect(ipc.revoke.mock.calls).toEqual([["owner"], ["owner"], ["owner"]]);
+  });
+});
+
+describe("Git local comparisons", () => {
+  it("uses the original folder snapshot and supersedes a pending comparison before IPC returns", async () => {
+    const { ipc, service } = fixture();
+    ipc.discover.mockResolvedValueOnce({ ...result("first"), extent: "folder" });
+    await service.discover(workspace);
+    const compare = (index: number) => service.compareLocal("first", "v", index, { kind: "working" });
+    expect(await compare(0)).toEqual(stale);
+    const accepted = await service.snapshot("first");
+    if (!accepted.ok) throw new Error(accepted.error);
+    accepted.value.changes.reverse();
+    accepted.value.changes.pop();
+    expect(await compare(2)).toEqual(stale);
+    expect(await compare(0.5)).toEqual(stale);
+    const old = deferred<GitComparison>();
+    ipc.compareLocal.mockReturnValueOnce(old.promise).mockResolvedValueOnce(comparison("first"));
+    const pending = compare(0);
+    expect(await compare(1)).toEqual({ ok: true, value: comparison("first") });
+    old.reject("changed");
+    expect(await pending).toEqual(stale);
+    expect(ipc.compareLocal.mock.calls.map(([, , request]) => [request.index, request.attempt]))
+      .toEqual([[0, 1], [1, 2]]);
+    expect(ipc.revoke).not.toHaveBeenCalled();
+  });
+
+  it("drops a comparison when the local version changes and returns, or the workspace is reassigned", async () => {
+    const { ipc, service, root } = fixture();
+    await service.discover(workspace);
+    ipc.snapshot.mockResolvedValue(checkout("first"));
+    await service.snapshot("first");
+    const compare = (version: string) => service.compareLocal("first", version, 1, { kind: "working" });
+    expect(await compare("refs")).toEqual(stale);
+    const old = deferred<GitComparison>();
+    ipc.compareLocal.mockReturnValueOnce(old.promise).mockResolvedValueOnce(comparison("first"));
+    const pending = compare("v");
+    ipc.snapshot.mockResolvedValueOnce({ ...checkout("first"), version: "edited" });
+    await service.snapshot("first");
+    expect(await compare("v")).toEqual(stale);
+    await service.snapshot("first");
+    old.resolve(comparison("first"));
+    expect(await pending).toEqual(stale);
+    const last = compare("v");
+    root.assignedAt++;
+    expect(await last).toEqual(revoked);
+    expect(ipc.compareLocal).toHaveBeenCalledTimes(2);
   });
 });
 

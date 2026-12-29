@@ -101,6 +101,34 @@ export interface GitChange {
   detail: GitDetail;
 }
 
+export type GitConflictSide = "base" | "ours" | "theirs" | "working";
+export type GitLocalView =
+  | { kind: "staged" }
+  | { kind: "working" }
+  | { kind: "conflict"; before: GitConflictSide; after: GitConflictSide };
+
+export type GitContent =
+  | { kind: "text"; text: string }
+  | { kind: "binary"; size: number }
+  | { kind: "tooLarge"; size: number }
+  | { kind: "symlink" }
+  | { kind: "gitlink" };
+
+export interface GitFileVersion {
+  path: GitName;
+  mode: number | null;
+  oid: string | null;
+  content: GitContent;
+}
+
+/** A missing side is null. An empty file has text of length zero. */
+export interface GitComparison {
+  scope: string;
+  version: string;
+  before: GitFileVersion | null;
+  after: GitFileVersion | null;
+}
+
 export interface GitStage { mode: number; oid: string }
 export interface GitMovement { from: GitName; code: string; score: number }
 
@@ -136,6 +164,9 @@ export interface GitOperations {
   /** One directory at repository.graphVersion. Pass the same directory
    * with its single-use continuation. A new directory leaves graph intact. */
   tree(scope: string, version: string, directory: GitTreeDirectory, next?: string): Promise<GitResult<GitTreePage>>;
+  /** Use snapshot.version and the original index in snapshot.changes,
+   * including for a folder. A new comparison supersedes the pending one. */
+  compareLocal(scope: string, version: string, index: number, view: GitLocalView): Promise<GitResult<GitComparison>>;
   /** A single pending wait per selection. On "lost", rediscover or refresh manually. */
   waitForChange(scope: string): Promise<GitResult<GitNotice>>;
   /** End observation and discard pending replies for this selection. */
