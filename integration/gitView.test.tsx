@@ -34,6 +34,7 @@ it("keeps the Git draft through a document move but drops it when the workspace 
   let number = 0;
   let path = "deep-directory/".repeat(12) + "first.txt";
   let inserted = false;
+  let refreshed = false;
   let conflict = false;
   const stage = { mode: 33188, oid: "c".repeat(40) };
   const refName = vi.fn((name: string) => name);
@@ -54,7 +55,7 @@ it("keeps the Git draft through a document move but drops it when the workspace 
     revoke: vi.fn(async () => {}),
     discover: vi.fn(async () => ({ scope: "scope-" + number, extent: "checkout" as const, head, linked: false })),
     snapshot: vi.fn(async (_owner: string, scope: string): Promise<GitSnapshot> => ({
-      scope, version: conflict ? "conflict" : inserted ? "new-version" : scope, head,
+      scope, version: conflict ? "conflict" : inserted ? "new-version" : refreshed ? "refreshed" : scope, head,
       repository: { graphVersion: "v", refs: ["refs/heads/topic", "refs/remotes/origin/topic"].map(name =>
         ({ get name() { return refName(name); }, oid: head.oid, symbolic: null, upstream: null })), upstream: "origin/topic", ahead: 1, behind: 0, operation: { kind: "none" } },
       changes: conflict ? [{ path, staged: "U", unstaged: "U",
@@ -227,6 +228,13 @@ it("keeps the Git draft through a document move but drops it when the workspace 
     await show("panel");
     expect(host.textContent).toContain("second.txt");
     await act(async () => change().click());
+    const neighbor = present(host.querySelector<HTMLElement>('[data-change-index="1"]'), "neighbor");
+    neighbor.focus();
+    refreshed = true;
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    expect(ipc.compareLocal).toHaveBeenLastCalledWith(expect.anything(), expect.anything(),
+      expect.objectContaining({ version: "refreshed", index: 0 }));
+    expect(document.activeElement).toBe(neighbor);
     await act(async () => modes()[2].click());
     await act(async () => wrap().click());
     present(host.querySelector<HTMLElement>(".kdg-comparison-scroll"), "diff").focus();

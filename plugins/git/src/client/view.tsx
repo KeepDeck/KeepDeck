@@ -68,11 +68,13 @@ function Panel({ session, graph, git, preview }: {
     previous.current = source ?? null;
     if (source) {
       const doc = closeDiff.current?.ownerDocument;
-      // A file can finish loading after the user has tabbed back to the
-      // list. Only a new selection should take focus away from a row.
+      // A refresh can re-index the same working file while the user is
+      // navigating other rows. Its key includes the staging group.
+      const sameFile = old === source || (old?.kind === "local" && source.kind === "local" &&
+        old.scope === source.scope && old.key === source.key);
       const active = doc?.activeElement;
       if (!old || active === doc?.body || active?.matches(".kdg-file-steps :disabled") ||
-          (old !== source && active?.matches(".kdg-change"))) {
+          (!sameFile && active?.matches(".kdg-change"))) {
         closeDiff.current?.focus({ preventScroll: true });
       }
     }
