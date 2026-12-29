@@ -110,13 +110,52 @@ describe("terminal link ownership", () => {
     id, cwd, name: id, instance: createWorkspaceInstance(), worktreeBaseDir: null, panes: [],
   });
 
+  it("checks the resolved owner before handlers or system fallback and keeps outside links", async () => {
+    const ws = workspace("ws", "/a");
+    const deck = createDeckStore({ ...initialDeckState, activeId: ws.id, workspaces: [ws, workspace("b", "/b")] });
+    const files = createFileAccess(deck);
+    const system = vi.fn(async () => {});
+    const open = vi.fn(async () => false);
+    const entry = contribution("files", "peek", open);
+    const resolve = vi.fn(async (path: string) => {
+      if (path === "~/missing") throw new Error("gone");
+      return path === "~/other" ? "/external" : "/b/file";
+    });
+    const chain = createFileOpenManager(() => [entry], system, vi.fn(), files, resolve);
+    for (const path of ["~/b/file", "/a/../b/file", "/./b/file", "//b/file"]) {
+      expect((await chain.open({ path })).via).toBe("superseded");
+      expect(resolve).toHaveBeenCalledWith(path);
+    }
+    await expect(chain.open({ path: "~/missing" })).rejects.toThrow("gone");
+    expect(open).not.toHaveBeenCalled();
+    expect(system).not.toHaveBeenCalled();
+    await chain.open({ path: "~/other" });
+    expect(open).toHaveBeenCalledWith({ path: "/external" });
+    expect(system).toHaveBeenCalledWith("/external");
+    files.dispose();
+  });
+
+  it("retires a pending expansion even if the original workspace returns", async () => {
+    const ws = workspace("ws", "/a");
+    const deck = createDeckStore({ ...initialDeckState, activeId: ws.id, workspaces: [ws, workspace("b", "/b")] });
+    const files = createFileAccess(deck);
+    const system = vi.fn(async () => {});
+    const chain = createFileOpenManager(() => [], system, vi.fn(), files, async () => "/a/file");
+    const slow = chain.open({ path: "~/a/file" });
+    deck.dispatch({ type: "selectWorkspace", id: "b" });
+    deck.dispatch({ type: "selectWorkspace", id: ws.id });
+    expect((await slow).via).toBe("superseded");
+    expect(system).not.toHaveBeenCalled();
+    files.dispose();
+  });
+
   it("uses only the unique owner in the active workspace, including nested roots", async () => {
     const outer = workspace("outer", "/repo");
     const inner = workspace("inner", "/repo/nested");
     const deck = createDeckStore({ ...initialDeckState, activeId: outer.id, workspaces: [outer, inner] });
     const files = createFileAccess(deck);
     const system = vi.fn(async () => {});
-    const chain = createFileOpenManager(() => [], system, vi.fn(), files.capture);
+    const chain = createFileOpenManager(() => [], system, vi.fn(), files);
     const path = "/repo/nested/document";
     expect((await chain.open({ path })).via).toBe("superseded");
     expect(system).not.toHaveBeenCalled();
@@ -141,7 +180,7 @@ describe("terminal link ownership", () => {
     let finish!: (value: boolean) => void;
     const entry = contribution("files", "peek", () => new Promise(resolve => { finish = resolve; }));
     const system = vi.fn(async () => {});
-    const chain = createFileOpenManager(() => [entry], system, vi.fn(), files.capture);
+    const chain = createFileOpenManager(() => [entry], system, vi.fn(), files);
     const slow = chain.open({ path });
     if (reason === "switch") {
       deck.dispatch({ type: "selectWorkspace", id: other.id });

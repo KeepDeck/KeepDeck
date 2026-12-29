@@ -53,17 +53,23 @@ export function createFileAccess(deck: Pick<DeckStore, "getSnapshot" | "workspac
   const stop = deck.subscribe(follow);
 
   type Owner = { target: PreviewTarget; grant: object };
-  function owner(path: string): Owner | null | undefined {
+  function owner(
+    path: string,
+    roots: ReturnType<DeckStore["workspaceRoots"]>,
+    workspaceAtClick: Workspace | undefined,
+    visible: ReadonlyMap<string, object>,
+  ): Owner | null | undefined {
     let depth = 0;
     let selected: Owner | null | undefined = null;
-    for (const [workspace, root] of deck.workspaceRoots()) {
+    for (const [workspace, root] of roots) {
       const home = root.cwd.replace(/\/+$/, "");
       const consider = (team: string | null, cwd: string, assignedAt: number) => {
         const dir = cwd.replace(/\/+$/, "");
         if (!dir || (team !== null && dir === home) || dir.length < depth) return;
         if (path !== dir && !path.startsWith(dir + "/")) return;
-        const grant = grants.get(cwd);
-        selected = dir.length > depth && shown?.id === workspace && shown.instance === root.instance && grant
+        const grant = visible.get(cwd);
+        selected = dir.length > depth && workspaceAtClick?.id === workspace
+          && workspaceAtClick.instance === root.instance && grant
           ? { target: { workspace, instance: root.instance, team, assignedAt }, grant } : undefined;
         depth = dir.length;
       };
@@ -75,24 +81,32 @@ export function createFileAccess(deck: Pick<DeckStore, "getSnapshot" | "workspac
     return selected;
   }
 
-  return {
-    capture(path: string) {
-      const turn = epoch;
-      const original = owner(path);
+  function begin() {
+    const turn = epoch;
+    const roots = deck.workspaceRoots();
+    const workspace = shown;
+    const visible = grants;
+    return (path: string) => {
+      const original = owner(path, roots, workspace, visible);
       const target = original?.target;
       return {
         target,
         subscribe: deck.subscribe,
         current() {
           if (disposed || turn !== epoch || original === undefined) return false;
-          const now = owner(path);
+          const now = owner(path, deck.workspaceRoots(), shown, grants);
           if (!original || !now) return original === now;
           return original.grant === now.grant && now.target.workspace === original.target.workspace
             && now.target.instance === original.target.instance && now.target.team === original.target.team
             && now.target.assignedAt === original.target.assignedAt;
         },
       };
-    },
+    };
+  }
+
+  return {
+    begin,
+    capture: (path: string) => begin()(path),
     dispose() {
       disposed = true;
       stop();
@@ -108,14 +122,21 @@ export function createFileOpenManager(
   handlers: () => readonly Contribution<FileOpenHandler>[],
   systemOpen: (path: string) => Promise<void>,
   warn: (message: string) => void,
-  capture?: CaptureFile,
+  files?: Pick<ReturnType<typeof createFileAccess>, "begin">,
+  resolve?: (path: string) => Promise<string>,
 ) {
   let latest = 0;
   return {
     async open(request: FileOpenRequest): Promise<FileOpenOutcome> {
       const turn = ++latest;
-      const source = capture?.(request.path);
-      if (source && !source.current()) return { via: "superseded", declined: false };
+      const bind = files?.begin();
+      if (resolve && (!request.path.startsWith("/") || /\/(?:\.{1,2})?(?:\/|$)/.test(request.path))) {
+        request = { ...request, path: await resolve(request.path) };
+      }
+      const source = bind?.(request.path);
+      if (turn !== latest || (source && !source.current())) {
+        return { via: "superseded", declined: false };
+      }
       let declined = false;
       for (const handler of handlers()) {
         const { pluginId, entry } = handler;

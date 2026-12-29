@@ -624,6 +624,7 @@ fn compose<R: tauri::Runtime>(
             downloads::download_remove,
             downloads::plugin_adopt_legacy_downloads,
             links::open_url,
+            links::resolve_link_path,
             links::open_path,
             links::open_path_with,
             mcp::mcp_enable,

@@ -66,18 +66,69 @@ pub fn open_path_with<R: tauri::Runtime>(
 /// Expand a leading `~/` to `$HOME` — the opener doesn't go through a shell, so a
 /// literal `~` wouldn't resolve.
 fn expand_tilde(path: String) -> String {
-    match path.strip_prefix("~/") {
-        Some(rest) => match std::env::var_os("HOME") {
-            Some(home) => format!("{}/{}", home.to_string_lossy(), rest),
-            None => path,
-        },
-        None => path,
+    crate::containment::expand_home(&path).unwrap_or(path)
+}
+
+/// Terminal-kit already joined relative links to the pane's cwd. Resolve only
+/// through the last parent step so a symlink before ".." uses its real parent,
+/// while the preview descriptor walk can still reject links in the suffix.
+fn normalize_link(path: &str) -> Result<String, OpenError> {
+    use std::path::Path;
+
+    let invalid = || OpenError::NotFound { path: path.into() };
+    let expanded = crate::containment::expand_home(path).map_err(|_| invalid())?;
+    let full = Path::new(&expanded);
+    if !full.is_absolute() || expanded.contains('\0') {
+        return Err(invalid());
     }
+    let normalized = match full.ancestors().find(|p| p.ends_with("..")) {
+        Some(prefix) => {
+            let mut resolved = prefix.canonicalize().map_err(|_| invalid())?;
+            let rest = full.strip_prefix(prefix).map_err(|_| invalid())?;
+            resolved.extend(rest.components());
+            resolved
+        }
+        None => full.components().collect(),
+    };
+    normalized
+        .into_os_string()
+        .into_string()
+        .map_err(|_| invalid())
+}
+
+#[tauri::command(async)]
+pub fn resolve_link_path<R: tauri::Runtime>(
+    webview: tauri::Webview<R>,
+    path: String,
+) -> Result<String, OpenError> {
+    if webview.label() != crate::window_frame::MAIN {
+        return Err(OpenError::NotFound { path });
+    }
+    normalize_link(&path)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{ensure_exists, expand_tilde, OpenError};
+    use super::{ensure_exists, expand_tilde, normalize_link, OpenError};
+
+    #[test]
+    fn link_uses_the_pane_path_and_keeps_the_final_link_for_preview_checks() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path().canonicalize().unwrap();
+        std::fs::create_dir_all(base.join("real/sub")).unwrap();
+        std::os::unix::fs::symlink(base.join("real/sub"), base.join("via")).unwrap();
+        std::os::unix::fs::symlink(base.join("real/sub"), base.join("real/link")).unwrap();
+        let name = format!("{}/./via/..//link", base.display());
+        assert_eq!(
+            normalize_link(&name),
+            Ok(format!("{}/real/link", base.display()))
+        );
+        assert!(normalize_link(&format!("{}/gone/../link", base.display())).is_err());
+        assert!(normalize_link("../relative").is_err());
+        if std::env::var_os("HOME").is_some() {
+            assert_eq!(normalize_link("~/./repo"), Ok(expand_tilde("~/repo".into())));
+        }
+    }
 
     #[test]
     fn ensure_exists_passes_an_existing_path_through() {

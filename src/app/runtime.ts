@@ -1,5 +1,5 @@
 import { paneFolders, remoteEndpointOf, type Pane, type Workspace } from "../domain/deck";
-import { listApplications, openPath, openUrl } from "../ipc/app";
+import { listApplications, openPath, openUrl, resolveLinkPath } from "../ipc/app";
 import { readImageTempPath, readText, writeText } from "../ipc/clipboard";
 import { log } from "../ipc/log";
 import { pendingIpcCallbacks } from "../ipc/ipcCallbacks";
@@ -1040,7 +1040,8 @@ export function createAppRuntime(
       () => plugins.pluginRegistries.fileOpeners.list(),
       openPath,
       (message) => log.warn("web:file-open", message),
-      fileAccess.capture,
+      fileAccess,
+      resolveLinkPath,
     ),
   };
 }

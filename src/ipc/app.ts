@@ -24,6 +24,10 @@ export function openUrl(url: string): Promise<void> {
   return invoke("open_url", { url });
 }
 
+export function resolveLinkPath(path: string): Promise<string> {
+  return invoke("resolve_link_path", { path });
+}
+
 /** Open a file path with the OS default app (a Cmd+clicked terminal link, [F10]). */
 export function openPath(path: string): Promise<void> {
   return invoke("open_path", { path });
