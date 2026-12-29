@@ -3,6 +3,7 @@ use super::wire::{
     GitBranchPlan, GitBranchRequest, GitCommitPlan, GitCommitPlanRequest, GitFailure,
     GitIntegrationPlan, GitPlanRequest, GitRelation, GitStartRequest,
 };
+use super::wire::{GitContact, GitContactRequest};
 use super::wire::{GitRemotePlan, GitRemoteRequest, GitWorktreePlan, GitWorktreeRequest};
 use super::{Effect, Observed, Reply, Selection};
 use std::sync::Arc;
@@ -14,6 +15,7 @@ pub(crate) enum Preview {
     Remote(GitRemoteRequest),
     Worktree(GitWorktreeRequest),
     Commit(GitCommitPlanRequest),
+    Contact(GitContactRequest),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -40,6 +42,7 @@ impl Approval {
 enum Grant {
     Operation(Approval),
     Commit(Arc<GitCommitPlan>),
+    Contact(Arc<GitContact>),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -47,11 +50,13 @@ pub(super) struct Planner {
     attempt: u64,
     pending: Option<u64>,
     grant: Option<Grant>,
+    inspecting: Option<String>,
 }
 
 impl Planner {
     pub(super) fn stop(&mut self, reason: GitFailure, effects: &mut Vec<Effect>) {
         self.grant = None;
+        self.inspecting = None;
         if let Some(ask) = self.pending.take() {
             effects.push(Effect::StopPlan);
             effects.push(Effect::Answer(ask, Err(reason)));
@@ -63,7 +68,9 @@ impl Planner {
             return false;
         }
         self.pending = None;
+        self.inspecting = None;
         self.grant = match result {
+            Ok(Observed::Contact(plan)) => Some(Grant::Contact(plan.clone())),
             Ok(Observed::CommitApproved(plan)) => Some(Grant::Commit(plan.clone())),
             Ok(Observed::Approved(Approval::Integration(p)))
                 if p.relation == GitRelation::Current =>
@@ -81,6 +88,7 @@ impl Selection {
     pub(super) fn plan(&mut self, ask: u64, request: Preview, effects: &mut Vec<Effect>) {
         let (attempt, version) = match &request {
             Preview::Integration(r) => (r.attempt, &r.version),
+            Preview::Contact(r) => (r.attempt, &r.version),
             Preview::Commit(r) => (r.attempt, &r.version),
             Preview::Worktree(r) => (r.attempt, &r.version),
             Preview::Remote(r) => (r.attempt, &r.version),
@@ -98,6 +106,31 @@ impl Selection {
             key: self.key.clone(),
             request,
         });
+    }
+
+    pub(super) fn inspect_contact(&mut self, ask: u64, token: String, effects: &mut Vec<Effect>) {
+        let Some(Grant::Contact(plan)) = self.planner.grant.take_if(|grant| {
+            matches!(grant, Grant::Contact(p) if p.token == token && self.comparison.matches(&p.version))
+        }) else {
+            effects.push(Effect::Answer(ask, Err(GitFailure::Stale)));
+            return;
+        };
+        self.planner.pending = Some(ask);
+        self.planner.inspecting = Some(token);
+        effects.push(Effect::InspectContact {
+            ask,
+            key: self.key.clone(),
+            plan,
+        });
+    }
+
+    pub(super) fn cancel_contact(&mut self, token: &str, effects: &mut Vec<Effect>) {
+        // Cancellation may arrive before the approval click crosses IPC.
+        if self.planner.inspecting.as_deref() == Some(token)
+            || matches!(&self.planner.grant, Some(Grant::Contact(p)) if p.token == token)
+        {
+            self.planner.stop(GitFailure::RemoteCancelled, effects);
+        }
     }
 
     pub(super) fn publish_commit(

@@ -9,6 +9,8 @@ mod index;
 pub use index::*;
 mod worktree;
 pub use worktree::*;
+mod contact;
+pub use contact::*;
 mod remote;
 pub use remote::*;
 mod revision;
@@ -169,6 +171,11 @@ pub enum GitFailure {
     RemoteUrl,
     RemoteExists,
     RemoteUnsupported,
+    RemoteCredentials,
+    RemoteCancelled,
+    RemoteTooLarge,
+    RemoteTimeout,
+    RemoteFailed,
     OperationUnresolved,
 }
 

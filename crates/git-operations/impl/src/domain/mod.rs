@@ -124,6 +124,8 @@ pub(crate) enum Observed {
     OperationResult(wire::GitConflictOutcome),
     Approved(Approval),
     CommitApproved(Arc<wire::GitCommitPlan>),
+    Contact(Arc<wire::GitContact>),
+    Advertisement(wire::GitAdvertisement),
     Selected(GitScope),
     Plan(wire::GitIndexPlan),
     Outcome(wire::GitIndexOutcome),
@@ -169,6 +171,18 @@ pub(crate) enum Event {
         key: String,
         roots: Roots,
         request: Preview,
+    },
+    InspectContact {
+        ask: u64,
+        owner: String,
+        key: String,
+        roots: Roots,
+        token: String,
+    },
+    CancelContact {
+        owner: String,
+        key: String,
+        token: String,
     },
     StartPlan {
         ask: u64,
@@ -365,6 +379,11 @@ pub(crate) enum Effect {
         key: String,
         request: Preview,
     },
+    InspectContact {
+        ask: u64,
+        key: String,
+        plan: Arc<wire::GitContact>,
+    },
     StopPlan,
     ReadConflict {
         ask: u64,
@@ -542,6 +561,26 @@ impl State {
             } => {
                 if let Some(selected) = self.reader(roots, &owner, &key, ask, true, effects) {
                     selected.plan(ask, request, effects);
+                }
+            }
+            Event::InspectContact {
+                ask,
+                owner,
+                key,
+                roots,
+                token,
+            } => {
+                if let Some(selected) = self.reader(roots, &owner, &key, ask, true, effects) {
+                    selected.inspect_contact(ask, token, effects);
+                }
+            }
+            Event::CancelContact { owner, key, token } => {
+                if let Some(selected) = self
+                    .selected
+                    .as_mut()
+                    .filter(|s| s.key == key && self.owner.as_ref() == Some(&owner))
+                {
+                    selected.cancel_contact(&token, effects);
                 }
             }
             Event::StartPlan {
@@ -1221,6 +1260,80 @@ mod tests {
             .filter(|e| matches!(e, Effect::Answer(..)))
             .collect();
         assert_eq!(replies, [&Effect::Answer(1, Err(GitFailure::Revoked))]);
+    }
+
+    #[test]
+    fn cancelling_inspection_retires_the_click_in_either_ipc_order() {
+        let mut state = update(&reading(1), finish(1, 1)).state.unwrap();
+        let selection = state.selected.as_mut().unwrap();
+        selection.comparison.accept("1", "v", &mut vec![]);
+        let request = wire::GitContactRequest {
+            version: "v".into(),
+            attempt: 1,
+            name: "origin".into(),
+            direction: wire::GitDirection::Fetch,
+            access: wire::GitAccess::Anonymous,
+        };
+        selection.plan(2, Preview::Contact(request.clone()), &mut vec![]);
+        let plan = Arc::new(wire::GitContact {
+            scope: "1".into(),
+            version: request.version,
+            name: request.name,
+            direction: request.direction,
+            access: request.access,
+            token: "check".into(),
+            address: "https://example.invalid/project".into(),
+        });
+        assert!(selection
+            .planner
+            .finish(2, &Ok(Observed::Contact(plan.clone()))));
+        let cancel = |token: &str| Event::CancelContact {
+            owner: "owner".into(),
+            key: "1".into(),
+            token: token.into(),
+        };
+        let click = Event::InspectContact {
+            ask: 3,
+            owner: "owner".into(),
+            key: "1".into(),
+            roots: roots(1),
+            token: "check".into(),
+        };
+        assert!(update(&state, cancel("old")).state.is_none());
+        let early = update(&state, cancel("check")).state.unwrap();
+        let stale = [Effect::Answer(3, Err(GitFailure::Stale))];
+        assert_eq!(update(&early, click.clone()).effects, stale);
+        let started = update(&state, click.clone());
+        assert_eq!(
+            started.effects,
+            [Effect::InspectContact {
+                ask: 3,
+                key: "1".into(),
+                plan
+            }]
+        );
+        let active = started.state.unwrap();
+        assert_eq!(update(&active, click).effects, stale);
+        let stopped = update(&active, cancel("check"));
+        assert_eq!(
+            stopped.effects,
+            [
+                Effect::StopPlan,
+                Effect::Answer(3, Err(GitFailure::RemoteCancelled))
+            ]
+        );
+        let late = Event::ReadFinished {
+            ask: 3,
+            key: "1".into(),
+            roots: roots(1),
+            result: Ok(Observed::Advertisement(wire::GitAdvertisement {
+                scope: "1".into(),
+                version: "v".into(),
+                branches: 1,
+                tags: 0,
+            })),
+        };
+        assert!(update(&stopped.state.unwrap(), late).effects.is_empty());
     }
 
     fn wait(ask: u64) -> Event {

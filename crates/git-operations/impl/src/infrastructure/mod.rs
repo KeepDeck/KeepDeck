@@ -6,6 +6,7 @@ mod commit;
 mod comparison;
 mod conflict;
 mod conflict_action;
+mod contact;
 mod content;
 mod graph;
 mod index;
@@ -83,6 +84,7 @@ type Watch = Arc<dyn Fn(&Checkout, Signal) -> Option<Subscription> + Send + Sync
 struct Pin {
     checkout: OnceLock<Checkout>,
     commit: Mutex<Option<commit::Prepared>>,
+    contact: Mutex<Option<contact::Prepared>>,
     prepared: Mutex<Option<Arc<graph::Tips>>>,
     local: Mutex<Option<Arc<comparison::Local>>>,
     subscription: Mutex<Option<Subscription>>,
@@ -577,6 +579,7 @@ impl Effects<Effect, Event> for Handler {
                 self.plan = None;
                 if let Some(pin) = self.checkout_pin(&key) {
                     pin.commit.lock().unwrap().take();
+                    pin.contact.lock().unwrap().take();
                 }
                 self.plan =
                     Some(
@@ -584,6 +587,13 @@ impl Effects<Effect, Event> for Handler {
                             integration::preview(pin, scope, request, cancelled)
                         }),
                     );
+            }
+            Effect::InspectContact { ask, key, plan } => {
+                self.plan = Some(
+                    self.read_selected(events, ask, key, move |pin, _, cancelled| {
+                        contact::inspect(pin, &plan, cancelled)
+                    }),
+                );
             }
             Effect::StopPlan => self.plan = None,
             Effect::RunOperation {

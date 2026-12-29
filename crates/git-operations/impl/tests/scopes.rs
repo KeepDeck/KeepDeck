@@ -1418,6 +1418,65 @@ async fn worktrees_share_the_preview_grant_but_only_lifecycle_can_publish() {
 }
 
 #[tokio::test]
+async fn remote_inspection_requires_the_live_grant_and_unchanged_destination() {
+    use keepdeck_git_operations::domain::wire::{GitAccess, GitContactRequest, GitDirection};
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    git(dir, &["init", "-q", "-b", "main"]);
+    let fetch = "https://example.invalid/team/source.git";
+    let push = "https://example.invalid/team/destination.git";
+    git(dir, &["remote", "add", "origin", fetch]);
+    git(dir, &["remote", "set-url", "--push", "origin", push]);
+    let state = roots(dir);
+    let home = tempfile::tempdir().unwrap();
+    let ops = GitOperations::start(
+        |_, _, _| unreachable!(),
+        home.path().join("git-index.json"),
+        |_, _, _, _| unreachable!(),
+        move || state.clone(),
+        |_, _| None,
+    );
+    let owner = ops.bind().unwrap();
+    let scope = ops
+        .discover(owner.clone(), target(), 1)
+        .await
+        .unwrap()
+        .scope;
+    let version = ops
+        .snapshot(owner.clone(), scope.clone())
+        .await
+        .unwrap()
+        .version;
+    let plan = |attempt, direction| {
+        ops.plan_contact(
+            owner.clone(),
+            scope.clone(),
+            GitContactRequest {
+                attempt,
+                version: version.clone(),
+                name: "origin".into(),
+                direction,
+                access: GitAccess::Anonymous,
+            },
+        )
+    };
+    let first = plan(1, GitDirection::Fetch).await.unwrap();
+    let second = plan(2, GitDirection::Push).await.unwrap();
+    assert_eq!(first.address, fetch);
+    assert_eq!(second.address, push);
+    assert!(!format!("{second:?}").contains(push));
+    // Remove the destination before any attempt to consume a token. Even a
+    // broken assertion must not turn this test into a network client.
+    git(dir, &["remote", "remove", "origin"]);
+    let inspect = |token| ops.inspect_contact(owner.clone(), scope.clone(), token);
+    assert_eq!(inspect(first.token.clone()).await, Err(GitFailure::Stale));
+    ops.cancel_contact(owner.clone(), scope.clone(), first.token.clone());
+    ops.cancel_contact("other".into(), scope.clone(), second.token.clone());
+    assert_eq!(inspect(second.token.clone()).await, Err(GitFailure::Stale));
+    assert_eq!(inspect(second.token.clone()).await, Err(GitFailure::Stale));
+}
+
+#[tokio::test]
 async fn local_remote_settings_do_not_require_refs_or_leave_addresses_in_the_journal() {
     use keepdeck_git_operations::domain::wire::{
         GitConflictOutcome, GitIndexRecovery, GitIndexStatus, GitRemoteAction, GitRemoteKind,
