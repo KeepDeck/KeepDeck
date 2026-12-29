@@ -9,6 +9,7 @@ use keepdeck_discussions_api::{
 use keepdeck_fsm_runtime::At;
 use keepdeck_git::checkout::Checkout;
 use keepdeck_git_operations::infrastructure::review::{identify, ReviewFile, Selection};
+use keepdeck_git_operations::infrastructure::review_access::{Held, ReviewAccess};
 use keepdeck_lifecycle::domain::machine::{start::Slot, LaunchOwner, SessionState, State};
 use keepdeck_lifecycle_api::{PaneId, SessionId, TeamId, WorkspaceId};
 use keepdeck_mcp_connections::ResourceGrant;
@@ -19,6 +20,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
 use tokio::sync::watch;
 
+pub(crate) mod bridge;
 #[cfg(test)]
 mod tests;
 
@@ -27,6 +29,7 @@ type Current = Arc<Mutex<Option<ResourceGrant>>>;
 enum Caller {
     User {
         page: u64,
+        scope: Option<Box<ReviewAccess>>,
     },
     Agent {
         original: ResourceGrant,
@@ -104,6 +107,7 @@ struct Access {
 // These reads pin the publications only for a synchronous store step.
 // No lookups, awaits or callbacks into either machine while held.
 struct Live<'a> {
+    _checkout: Option<Held<'a>>,
     state: watch::Ref<'a, At<State>>,
     sessions: Option<watch::Ref<'a, At<Sessions<Tag>>>>,
     grant: Option<MutexGuard<'a, Option<ResourceGrant>>>,
@@ -174,8 +178,15 @@ impl Access {
             return None;
         }
         let mut sessions = None;
+        let mut checkout = None;
         let (subject, generation) = match caller {
-            Caller::User { page } => {
+            Caller::User { page, scope } => {
+                if let Some(scope) = scope {
+                    if scope.target().workspace != workspace || scope.target().instance != resource.instance {
+                        return None;
+                    }
+                    checkout = Some(scope.hold(machine.live_roots())?);
+                }
                 if *page != machine.page {
                     return None;
                 }
@@ -212,6 +223,7 @@ impl Access {
         Some((
             identity,
             Live {
+                _checkout: checkout,
                 state,
                 sessions,
                 grant,
@@ -337,6 +349,7 @@ impl Authority for Access {
 
 #[derive(Clone)]
 pub struct Discussions {
+    wake: Arc<dyn Fn() + Send + Sync>,
     access: Access,
     store: Arc<Mutex<Result<Store<Access>, Failure>>>,
 }
@@ -361,7 +374,13 @@ impl Discussions {
         Self {
             access,
             store: Arc::new(Mutex::new(store)),
+            wake: Arc::new(|| {}),
         }
+    }
+
+    pub(crate) fn with_wake(mut self, wake: impl Fn() + Send + Sync + 'static) -> Self {
+        self.wake = Arc::new(wake);
+        self
     }
 
     /// The trusted user action on the page authorized by the source owner.
@@ -372,7 +391,7 @@ impl Discussions {
         request: Request,
         deadline: Instant,
     ) -> Result<(Ticket, Revocation), Failure> {
-        self.approve(Caller::User { page }, target, request, deadline)
+        self.approve(Caller::User { page, scope: None }, target, request, deadline)
     }
 
     /// The resolver must bind its opaque resource key to this exact target
@@ -457,10 +476,17 @@ impl Discussions {
             }
             Some(())
         };
-        self.execute(
+        let publishing = matches!(&ticket.operation, Operation::Draft { request: Request::Publish { .. }, .. });
+        let result = self.execute(
             Grant::Approved(Box::new(ticket), Box::new(verify), None),
             deliver,
-        )
+        );
+        // A committed batch may have lost its response. Wake outside every
+        // guard, without carrying data or treating the event as a receipt.
+        if publishing {
+            (self.wake)();
+        }
+        result
     }
 
     /// The work owner authorizes inbox, delivery or link access separately.

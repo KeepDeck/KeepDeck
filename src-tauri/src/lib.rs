@@ -418,7 +418,12 @@ fn compose<R: tauri::Runtime>(
             // The tasks' boards follow the machine's facts of their
             // workspaces, and write through the same gate.
             let states = lifecycle.requester().machine().state();
-            app.manage(discussions::Discussions::open(discussions_db, gate.clone(), states.clone(), sessions.machine.state()));
+            let reviews = app.handle().clone();
+            app.manage(discussions::Discussions::open(discussions_db, gate.clone(), states.clone(), sessions.machine.state())
+                .with_wake(move || {
+                    use tauri::Emitter;
+                    let _ = reviews.emit_to(window_frame::MAIN, "review-published", ());
+                }));
             let git_machine = lifecycle.requester();
             app.manage(tauri::async_runtime::block_on(async move { git_operations::start(git_machine, locks, git_journal) }));
             let tasks_gate = gate.clone();
@@ -473,6 +478,7 @@ fn compose<R: tauri::Runtime>(
         })
         .invoke_handler(tauri::generate_handler![
             app_info,
+            discussions::bridge::review_notices,
             git_operations::git_operations_bind,
             git_operations::git_operations_revoke,
             git_operations::git_operations_discover,
@@ -1119,6 +1125,8 @@ mod tests {
         "Bridge",
         // `app.manage(skills::GateRegistry::new(...));`
         "GateRegistry",
+        "Discussions",
+        "GitOperations",
         // `let lifecycle = … Lifecycle::start(doors, home) …; app.manage(lifecycle);`
         "Lifecycle",
         // `let sessions = … SessionMachine::start(waits.stop_grace) …; app.manage(sessions);`
