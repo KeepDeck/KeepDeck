@@ -269,8 +269,8 @@ async function client(refs: GitReference[] = [], configured: GitRemote[] = [], r
     } };
   });
   let token = 0;
-  const planContact = vi.fn<GitOperations["planContact"]>().mockImplementation(async (scope, version, name, direction, access) => ({
-    ok: true, value: { scope, version, name, direction, access, token: "check-" + ++token,
+  const planContact = vi.fn<GitOperations["planContact"]>().mockImplementation(async (scope, version, name, direction, access, purpose) => ({
+    ok: true, value: { scope, version, name, direction, access, purpose, token: "check-" + ++token,
       address: access === "sshAgent" ? "ssh://example.test/normalized" : "https://example.test/normalized" },
   }));
   const inspectContact = vi.fn<GitOperations["inspectContact"]>();
@@ -475,6 +475,59 @@ function contactButton(label: string) {
     .find(button => button.textContent === label), label);
 }
 
+function fetchButton(label: string) {
+  return present([...host.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent === label), label);
+}
+
+it("reviews pruning before updating, refreshes the graph and keeps a separate result for a failed second remote", async () => {
+  const { git, planContact, inspectContact, startPlan } = await client([], [origin, { ...origin, name: "backup" }]);
+  await act(async () => fetchButton("Fetch").click());
+  const choose = present(host.querySelector<HTMLButtonElement>('[aria-label="Fetch remotes"] [aria-haspopup="listbox"]'), "remote");
+  await act(async () => choose.click());
+  const all = present([...document.querySelectorAll<HTMLElement>('[role="option"]')]
+    .find(o => o.textContent?.includes("All remotes")), "all");
+  await act(async () => all.click());
+  await act(async () => fetchButton("Review prune").click());
+  await act(async () => fetchButton("Review destination").click());
+  expect(planContact).toHaveBeenLastCalledWith("scope", "status", "origin", "fetch", "anonymous", "prune");
+  expect(inspectContact).not.toHaveBeenCalled();
+  inspectContact.mockResolvedValueOnce({ ok: true, value: {
+    scope: "scope", version: "status", token: "apply", name: "origin", heads: 1, prune: true,
+    changes: [{ reference: "refs/remotes/origin/old", old: "b".repeat(40), new: null }],
+  } }).mockResolvedValueOnce({ ok: false, error: "remoteFailed" });
+  await act(async () => contactButton("Download for review").click());
+  expect(host.querySelector(".kdg-contact-form")?.textContent).toContain("refs/remotes/origin/old");
+  expect(startPlan).not.toHaveBeenCalled();
+  const next = snapshot([]);
+  next.version = "new";
+  if (next.repository) next.repository.graphVersion = "updated";
+  vi.mocked(git.snapshot).mockResolvedValue({ ok: true, value: next });
+  await act(async () => contactButton("Apply and prune").click());
+  expect(startPlan).toHaveBeenCalledExactlyOnceWith("scope", "apply", expect.any(MouseEvent));
+  expect(planContact).toHaveBeenLastCalledWith("scope", "new", "backup", "fetch", "anonymous", "prune");
+  expect(inspectContact).toHaveBeenCalledOnce();
+  await act(async () => contactButton("Download for review").click());
+  expect(host.querySelector(".kdg-contact-form [role=alert]")).not.toBeNull();
+  await act(async () => contactButton("Skip remote").click());
+  expect(host.textContent).toContain("origin · Updated");
+  expect(host.textContent).toContain("backup · ");
+  expect(startPlan).toHaveBeenCalledOnce();
+});
+
+it("cancels the approved download without changing any tracking ref", async () => {
+  const { inspectContact, startPlan, cancelContact } = await client([], [origin]);
+  await act(async () => fetchButton("Fetch").click());
+  await act(async () => fetchButton("Review destination").click());
+  inspectContact.mockResolvedValueOnce({ ok: true, value: {
+    scope: "scope", version: "status", token: "update", name: "origin", heads: 1, prune: false,
+    changes: [{ reference: "refs/remotes/origin/new", old: null, new: "b".repeat(40) }],
+  } });
+  await act(async () => contactButton("Download for review").click());
+  await act(async () => contactButton("Cancel").click());
+  expect(cancelContact).toHaveBeenCalledWith("scope", "check-1");
+  expect(startPlan).not.toHaveBeenCalled();
+});
+
 async function connection() {
   const ui = await client([], [origin]);
   const check = ui.menu("origin")("Check connection…");
@@ -484,12 +537,12 @@ async function connection() {
 
 it("plans locally, resets HTTPS consent across destinations and reads refs once on confirmation", async () => {
   const { planContact, inspectContact, confirm, startPlan } = await connection();
-  expect(planContact).toHaveBeenLastCalledWith("scope", "status", "origin", "fetch", "anonymous");
+  expect(planContact).toHaveBeenLastCalledWith("scope", "status", "origin", "fetch", "anonymous", "check");
   expect(host.querySelector(".kdg-contact-form")?.textContent).toContain("https://example.test/normalized");
   await act(async () => contactButton("System credentials").click());
-  expect(planContact).toHaveBeenLastCalledWith("scope", "status", "origin", "fetch", "systemCredentials");
+  expect(planContact).toHaveBeenLastCalledWith("scope", "status", "origin", "fetch", "systemCredentials", "check");
   await act(async () => contactButton("Push destination").click());
-  expect(planContact).toHaveBeenLastCalledWith("scope", "status", "origin", "push", "sshAgent");
+  expect(planContact).toHaveBeenLastCalledWith("scope", "status", "origin", "push", "sshAgent", "check");
   expect(host.querySelector(".kdg-contact-form")?.textContent).toContain("ssh://example.test/normalized");
   expect(host.querySelector('[aria-label="HTTPS access"]')).toBeNull();
   await act(async () => contactButton("Fetch destination").click());
@@ -531,7 +584,7 @@ it("discards a late credential plan when the user chooses the SSH destination", 
   await act(async () => contactButton("Push destination").click());
   await act(async () => resolve({ ok: true, value: {
     scope: "scope", version: "status", name: "origin", direction: "fetch", access: "systemCredentials",
-    token: "obsolete", address: "https://example.test/obsolete",
+    token: "obsolete", purpose: "check", address: "https://example.test/obsolete",
   } }));
   expect(confirm()?.dataset.gitPlan).toBe("check-2");
   expect(cancelContact).toHaveBeenCalledWith("scope", "check-1");

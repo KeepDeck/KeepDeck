@@ -35,6 +35,7 @@ export const remoteRefusals = {
   remoteInvalid: "Enter a valid remote name.",
   remoteUrl: "Use a supported HTTPS or SSH address without credentials or URL parameters.",
   remoteExists: "That remote name or tracking namespace is already in use.",
+  remotePruneHead: "Pruning would remove the target of the remote’s default branch. Fetch without pruning or update its HEAD first.",
   remoteUnsupported: "This remote configuration can’t be changed safely here.",
 };
 
@@ -97,7 +98,7 @@ interface IndexEntry {
   recovered?: Receipt["status"];
 }
 
-export type Operation = GitConflictAction["kind"] | GitIntegrationKind | GitBranchAction["kind"]
+export type Operation = "fetch" | GitConflictAction["kind"] | GitIntegrationKind | GitBranchAction["kind"]
   | ReturnType<typeof remoteOperation | typeof worktreeOperation>;
 
 interface OperationEntry {
@@ -158,6 +159,9 @@ export function createActivity() {
       const receipt = { id: ++serial, receiptId: id, at, recovered: status };
       if (recovery.kind === "integration" || recovery.kind === "branch") {
         record(target, { ...receipt, action: "operation", command: recovery.operation, previousHead: recovery.head ?? undefined,
+          outcome: outcome === "applied" ? "completed" : outcome });
+      } else if (recovery.kind === "fetch") {
+        record(target, { ...receipt, action: "operation", command: "fetch",
           outcome: outcome === "applied" ? "completed" : outcome });
       } else if (recovery.kind === "remote") {
         record(target, { ...receipt, action: "operation", command: remoteOperation(recovery.operation),

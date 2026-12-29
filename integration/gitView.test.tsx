@@ -355,7 +355,7 @@ it("keeps the Git draft through a document move but drops it when the workspace 
       .mockResolvedValueOnce({ scope: "scope-2", version: "v", rows: [match], next: null });
     await show("panel");
     expect(host.textContent).toContain("second.txt");
-    await act(async () => finishPlan({ scope: "scope-1", version: "scope-1", name: "origin", token: "expired",
+    await act(async () => finishPlan({ scope: "scope-1", version: "scope-1", name: "origin", token: "expired", purpose: "check",
       direction: "fetch", access: "anonymous", address: "https://example.test/old" }));
     expect(host.querySelector(".kdg-contact-form")).toBeNull();
     expect(ipc.inspectContact).not.toHaveBeenCalled();

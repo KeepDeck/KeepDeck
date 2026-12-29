@@ -7,6 +7,7 @@ import { Navigation } from "./Navigation";
 import type { NavigationItem } from "./navigationModel";
 import { actionsFor, type BranchTarget, type GitItem, type OpenMenu, type RemoteSelection, type WorktreeTarget } from "./objectMenu";
 import { WorktreeForm } from "./WorktreeForm";
+import { FetchForm } from "./FetchForm";
 import { ContactForm } from "./ContactForm";
 import { RemoteForm } from "./RemoteForm";
 import { ReflogForm } from "./ReflogForm";
@@ -77,7 +78,7 @@ function commitNotice(requirements: GitCommitRequirements | "checking" | "unavai
 }
 
 type Clipboard = Pick<PluginClipboard, "writeText">;
-type FormTarget = { type: "branch"; action: BranchTarget } | { type: "remote"; action: RemoteSelection }
+type FormTarget = { type: "fetch" } | { type: "branch"; action: BranchTarget } | { type: "remote"; action: RemoteSelection }
   | { type: "reflog"; reference: string | null }
   | { type: "worktree"; action: WorktreeTarget };
 
@@ -142,11 +143,15 @@ function Panel({ session, graph, git, preview, clipboard }: {
   }, [review, reviewing]);
   const visible = !reviewing && (wide ? !state.sidebarCollapsed : drawer && interactive);
   const formKey = JSON.stringify([facts.place, snapshot?.scope, snapshot?.version, version]);
-  const form = request?.key === formKey ? request : undefined;
+  const checkoutKey = JSON.stringify([facts.place, snapshot?.scope]);
+  const activeKey = request?.target.type === "fetch" ? checkoutKey : formKey;
+  const form = request?.key === activeKey && interactive ? request : undefined;
   useLayoutEffect(() => {
-    setForm(undefined);
-    restoreFocus.current = undefined;
-  }, [formKey, interactive]);
+    if (request && !form) {
+      setForm(undefined);
+      restoreFocus.current = undefined;
+    }
+  }, [request, form]);
   useLayoutEffect(() => {
     if (!visible) setForm(undefined);
     if (!form && restoreFocus.current) {
@@ -256,7 +261,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
     integration.close();
     if (wide && state.sidebarCollapsed) session.toggleSidebar();
     if (!wide) setDrawer(true);
-    setForm({ target, header, key: formKey });
+    setForm({ target, header, key: target.type === "fetch" ? checkoutKey : formKey });
   }
   function closeForm() {
     restoreFocus.current = form?.target.type;
@@ -342,9 +347,13 @@ function Panel({ session, graph, git, preview, clipboard }: {
         {state.cancellation ? <Button size="sm" disabled={state.cancellation === "requested" || !interactive}
           onClick={session.cancelCommit}>{state.cancellation === "requested" ? "Cancelling…" : "Cancel commit"}</Button> :
         reviewing ? <><strong>Commit preview</strong>{commitButton}</> :
+        <div className="kdg-toolbar-actions">
+          {canPlan && <Button size="sm" variant="ghost" disabled={actions.busy}
+            expanded={form?.target.type === "fetch"}
+            onClick={() => form?.target.type === "fetch" ? closeForm() : openForm({ type: "fetch" })}>Fetch</Button>}
         <Button size="sm" variant="ghost" title="Refresh Git" disabled={!interactive || loading} onClick={session.refresh}>
           <RefreshIcon />
-        </Button>}
+        </Button></div>}
       </header>
       {failure ? <p className="kdg-note" role="status">{problems[failure]}</p>
         : watchLost && <p className="kdg-note" role="status">Automatic updates stopped. Refresh to reconnect.</p>}
@@ -390,8 +399,10 @@ function Panel({ session, graph, git, preview, clipboard }: {
             edit: remote => openForm({ type: "remote", action: { kind: "setUrl", remote } }),
           } : undefined}
           onTarget={teamId => activate({ teamId })} onReference={activate} onMenu={openMenu} />}
-        {visible && snapshot && (!form || canShow(form.target)) && <NavigationForm key={formKey} target={form?.target}>
-          {(target, leaving) => target.type === "worktree"
+        {visible && snapshot && (!form || canShow(form.target)) && <NavigationForm key={activeKey} target={form?.target}>
+          {(target, leaving) => target.type === "fetch"
+            ? <FetchForm session={session} git={git} snapshot={snapshot} busy={actions.busy} leaving={leaving} close={closeForm} />
+            : target.type === "worktree"
             ? <WorktreeForm git={git} snapshot={snapshot} target={target.action} busy={actions.busy}
                 leaving={leaving} revision={state.settingsRevision ?? 0} close={closeForm} start={startPlan} />
             : target.type === "remote"

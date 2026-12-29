@@ -1,6 +1,6 @@
 import type {
   GitBranchPlan, GitIntegrationPlan, GitConflictAction, GitCommitRequirements, GitFailure, GitHead, GitIndexAction, GitIndexResult, GitIndexSelection, GitOperations, GitResult, GitScope, GitSnapshot,
-  GitCommitPlan, GitRemotePlan, GitWorktreePlan, ViewFacts, VisibleView,
+  GitCommitPlan, GitFetchPlan, GitRemotePlan, GitWorktreePlan, ViewFacts, VisibleView,
 } from "@keepdeck/plugin-api";
 import { createActivity, remoteOperation, worktreeOperation, type Entry, type Operation } from "./activity";
 import { hasStaged, workingRows } from "./workingRows";
@@ -319,7 +319,7 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     void read(current, scope);
   }
 
-  type Plan = GitIntegrationPlan | GitBranchPlan | GitRemotePlan | GitWorktreePlan;
+  type Plan = (GitFetchPlan & { kind: "fetch" }) | GitIntegrationPlan | GitBranchPlan | GitRemotePlan | GitWorktreePlan;
   async function runOperation(snapshot: GitSnapshot, action: GitConflictAction | Plan,
     token: string | null, click: MouseEvent) {
     const selection = active;
@@ -354,6 +354,7 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     publish({ applying: undefined, recent: activity.forTarget(target, state.scope?.recovery),
       settingsRevision: (state.settingsRevision ?? 0) + 1 });
     if (active && state.scope) await read(active, state.scope);
+    return result;
   }
 
   function cancelIndex() {
