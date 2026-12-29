@@ -713,7 +713,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
           </div>
         ) : state.setup ? (
           <RepositorySetup key={targetOf(facts, teamId)} workspace={workspace} teamId={teamId}
-            status={state.setupStatus} session={session} />
+            cwd={state.setup.cwd} status={state.setupStatus} session={session} />
         ) : loading && <p className="kdg-clean" role="status">Reading working tree…</p>}
       </div>
       {/* The result still matters if reading the new index fails. */}

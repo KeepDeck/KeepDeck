@@ -1706,9 +1706,28 @@ it("waits for the clone result after cancel and does not repeat a partial instal
   expect(setupButton("Open").disabled).toBe(true);
   await act(async () => finish({ ok: true, value: "partial" }));
   expect(host.querySelector(".kdg-setup")?.textContent).toContain("Inspect the folder");
+  const select = present(host.querySelector<HTMLSelectElement>(".kdg-setup select"), "assigned folders");
+  act(() => {
+    select.value = "one";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(host.querySelector(".kdg-setup > bdi")?.textContent).toBe("/team");
+  expect(host.querySelector(".kdg-setup [role=status] bdi")?.textContent).toBe("/root");
   expect(host.querySelector("[data-git-setup]")).toBeNull();
   expect(discover).toHaveBeenCalledOnce();
   expect(run).toHaveBeenCalledOnce();
+});
+
+it.each(["busy", "branchReserved"] as const)("identifies a %s refusal before installation", async error => {
+  const run = vi.fn<GitSetupAccess["run"]>().mockResolvedValue({ ok: false, error });
+  await client([], [], [], undefined, { cwd: "/root", run, close: vi.fn() });
+  act(() => setupButton("Init").click());
+  await act(async () => setupButton("Initialize here").click());
+  const status = host.querySelector(".kdg-setup [role=status]");
+  expect(status?.textContent).toContain("No files were installed");
+  expect(status?.textContent).toContain(error === "busy" ? "busy" : "reserved");
+  expect(status?.querySelector("bdi")?.textContent).toBe("/root");
+  expect(host.querySelector("[data-git-setup]")).toBeNull();
 });
 
 it("reopens the selected root after a confirmed init", async () => {

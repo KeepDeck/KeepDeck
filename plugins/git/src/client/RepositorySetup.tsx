@@ -11,7 +11,9 @@ function feedback(status: SessionState["setupStatus"]) {
     case "clone": return "Cloning into private storage before installing files…";
     case "cancelling": return "Cancellation requested. Waiting for Git to finish…";
     case "remoteCancelled": return "Cancelled before installation. The folder was left unchanged.";
-    case "worktreeDestination": return "Clone requires an empty folder. Existing files were kept.";
+    case "busy": return "The folder is busy. No files were installed. Reopen it when the other operation finishes.";
+    case "branchReserved": return "A workspace or team has reserved this location. No files were installed.";
+    case "worktreeDestination": return "Existing files were kept. Clone requires an empty folder. Check for an existing .git entry.";
     case "remoteUrl": return "Use a public HTTPS URL without credentials, query parameters or fragments.";
     case "remoteTooLarge": return "Clone exceeds the size limit or available disk space. No files were installed.";
     case "remoteTimeout": return "Git timed out. Check the connection and reopen the folder.";
@@ -22,9 +24,10 @@ function feedback(status: SessionState["setupStatus"]) {
   }
 }
 
-export function RepositorySetup({ workspace, teamId, status, session }: {
+export function RepositorySetup({ workspace, teamId, cwd, status, session }: {
   workspace: WorkspaceSnapshot;
   teamId?: string;
+  cwd: string;
   status: SessionState["setupStatus"];
   session: Pick<Session, "setup" | "select" | "cancelSetup">;
 }) {
@@ -50,7 +53,9 @@ export function RepositorySetup({ workspace, teamId, status, session }: {
     </div>
     <bdi className="kd-selectable">{path ? gitName(path) : "This folder is no longer available."}</bdi>
     <p>Opening a nested folder only shows changes inside it. Add other folders through Workspaces.</p>
-    {status && <p role="status">{feedback(status)}</p>}
+    {status && <p role="status">
+      <bdi dir="ltr" className="kd-selectable">{gitName(cwd)}</bdi> · {feedback(status)}
+    </p>}
     {busy && status !== "cancelling" && <Button size="sm" onClick={session.cancelSetup}>Cancel</Button>}
     {!status && selected && path && <>
       <strong>No Git repository here</strong>
