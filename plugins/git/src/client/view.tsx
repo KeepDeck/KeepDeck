@@ -64,16 +64,13 @@ function Panel({ session, graph, git, preview }: {
     const old = previous.current;
     previous.current = source ?? null;
     if (source) {
-      if (!old) back.current?.focus({ preventScroll: true });
-    } else if (old && snapshot?.scope === old.scope) {
-      const current = old.kind === "local" ? snapshot.version : snapshot.repository?.graphVersion;
-      if (current !== old.version) return;
-      const group = old.kind === "commit" ? "" : '[data-group="' +
-        (old.view.kind === "working" ? "unstaged" : old.view.kind) + '"]';
-      panel.current?.querySelector<HTMLElement>('[data-change-index="' + old.index + '"]' + group)
+      const doc = back.current?.ownerDocument;
+      if (!old || (doc && doc.activeElement === doc.body)) back.current?.focus({ preventScroll: true });
+    } else if (old?.kind === "commit" && snapshot?.scope === old.scope && snapshot.repository?.graphVersion === old.version) {
+      panel.current?.querySelector<HTMLElement>('[data-change-index="' + old.index + '"]')
         ?.focus({ preventScroll: true });
     }
-  }, [source, snapshot?.scope, snapshot?.version, snapshot?.repository?.graphVersion]);
+  }, [file, source, snapshot?.scope, snapshot?.repository?.graphVersion]);
   useEffect(() => {
     const owner = panel.current?.ownerDocument.defaultView;
     if (!owner) return;
@@ -123,7 +120,7 @@ function Panel({ session, graph, git, preview }: {
             <div className="kdg-inspector">
               {repo && selected ? (
                 <section className="kdg-detail" aria-label="Commit details">
-                  <header className="kdg-meta">
+                  <header className="kdg-meta kd-selectable">
                     <strong>{selected.subject || "(no subject)"}{selected.subjectTruncated && "…"}</strong>
                     <span>{selected.author}{selected.authorTruncated && "…"} · {commitDate(selected.timestamp)}</span>
                     <code>{selected.oid}</code>
@@ -133,7 +130,8 @@ function Panel({ session, graph, git, preview }: {
                 </section>
               ) : (
                 <>
-                  <Changes snapshot={snapshot} open={preview.open} />
+                  <Changes key={snapshot.scope} snapshot={snapshot} open={preview.open}
+                    previewKey={source?.kind === "local" ? source.key : undefined} />
                   {repo && (
                     <label className="kdg-draft">
                       Commit message
@@ -154,9 +152,13 @@ function Panel({ session, graph, git, preview }: {
                 <bdi dir="ltr" className="kdg-target" title={file.source.path}>{file.source.path}</bdi>
                 <span>{fileLabel(file.source)}</span>
               </header>
-              {file.comparison ? <Comparison comparison={file.comparison} />
-                : file.failure ? <p className="kdg-note" role="status">{problems[file.failure]}</p>
-                : <p className="kdg-clean" role="status">Reading file…</p>}
+              <Comparison comparison={file.comparison} />
+              {file.failure ? (
+                <div className="kdg-note" role="status">
+                  {file.failure === "stale" ? "The comparison is out of date." : problems[file.failure]}{" "}
+                  <Button size="sm" onClick={() => preview.open(file.source)}>Retry</Button>
+                </div>
+              ) : !file.comparison && <p className="kdg-clean" role="status">Reading file…</p>}
             </section>
           )}
         </div>

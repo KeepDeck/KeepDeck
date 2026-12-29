@@ -55,7 +55,7 @@ it("keeps the Git draft through a document move but drops it when the workspace 
       scope, version: inserted ? "new-version" : scope, head,
       repository: { graphVersion: "v", refs: ["refs/heads/topic", "refs/remotes/origin/topic"].map(name =>
         ({ get name() { return refName(name); }, oid: head.oid, symbolic: null, upstream: null })), upstream: "origin/topic", ahead: 1, behind: 0, operation: { kind: "none" } },
-      changes: (inserted ? ["a.txt", path] : [path]).map(path =>
+      changes: (inserted ? [...Array.from({ length: 100 }, (_, i) => "a" + i + ".txt"), path] : [path]).map(path =>
         ({ path, staged: "?", unstaged: "?", detail: { kind: "untracked" } })),
     })),
     wait: vi.fn(() => new Promise<never>(() => {})),
@@ -180,12 +180,26 @@ it("keeps the Git draft through a document move but drops it when the workspace 
     await show("panel");
     expect(host.textContent).toContain("second.txt");
     await act(async () => change().click());
+    const wrap = () => present(host.querySelector<HTMLButtonElement>(".kdg-comparison-controls [aria-pressed]"), "wrap");
+    await act(async () => wrap().click());
+    present(host.querySelector<HTMLElement>(".kdg-comparison-scroll"), "diff").focus();
+    ipc.compareLocal.mockRejectedValueOnce("stale");
     inserted = true;
     await act(async () => { window.dispatchEvent(new Event("focus")); });
     expect(ipc.compareLocal).toHaveBeenLastCalledWith(expect.anything(), expect.anything(),
-      expect.objectContaining({ version: "new-version", index: 1 }));
-    await act(async () => back().click());
-    expect(document.activeElement?.textContent).toContain("second.txt");
+      expect.objectContaining({ version: "new-version", index: 100 }));
+    expect(host.querySelector(".kdg-preview")?.textContent).not.toContain("contents of second.txt");
+    const retry = present(host.querySelector<HTMLButtonElement>(".kdg-preview .kdg-note button"), "retry");
+    await act(async () => retry.click());
+    expect(host.querySelector(".kdg-preview")?.textContent).toContain("contents of second.txt");
+    expect(wrap().getAttribute("aria-pressed")).toBe("false");
+    expect(document.activeElement).toBe(back());
+    await act(async () => { back().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+    const working = present(host.querySelector<HTMLElement>(".kdg-working"), "working tree");
+    expect(working.scrollTop).toBeGreaterThan(0);
+    // happy-dom does not dispatch scroll after a programmatic reveal.
+    act(() => { working.dispatchEvent(new Event("scroll")); });
+    expect(document.activeElement).toBe(present(working.querySelector('[data-change-index="100"]'), "second.txt"));
     expect(field().value).toBe("A draft");
     roots.set("ws", { instance: "two", cwd: "/repo", assignedAt: 2, teams: {} });
     await act(async () => views.removeStale());

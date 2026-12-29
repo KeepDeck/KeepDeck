@@ -1,6 +1,6 @@
 import type { GitChange, GitLocalView, GitSnapshot } from "@keepdeck/plugin-api";
 import { VirtualList } from "@keepdeck/ui-kit/VirtualList";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { OpenFile } from "./filePreview";
 import { ChangeRow } from "./ChangeRow";
 import { gitName } from "./names";
@@ -40,12 +40,19 @@ function renderRow(row: Row, tabIndex: number | undefined, snapshot: GitSnapshot
   );
 }
 
-export function WorkingTree({ snapshot, open }: { snapshot: GitSnapshot; open: OpenFile }) {
+export function WorkingTree({ snapshot, open, previewKey }: { snapshot: GitSnapshot; open: OpenFile; previewKey?: string }) {
   const rows = workingRows(snapshot.changes);
   // One Tab stop at the current reading position, even after scrolling
   // far enough for the first row to leave the mounted window.
   const [top, setTop] = useState<string | null>(null);
   const [focus, setFocus] = useState<{ key: string; how: { focusVisible: true } } | null>(null);
+  const previous = useRef(previewKey);
+  useLayoutEffect(() => {
+    const key = previous.current;
+    previous.current = previewKey;
+    // An insertion can move the selected row outside the mounted window.
+    if (key && !previewKey && rows.length) setFocus({ key, how: { focusVisible: true } });
+  }, [previewKey, rows.length]);
   if (!rows.length) {
     return <p className="kdg-clean" role="status">{snapshot.repository ? "Working tree clean" : "No changes in this folder"}</p>;
   }

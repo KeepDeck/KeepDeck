@@ -125,7 +125,6 @@
   overflow: auto;
   overflow-wrap: anywhere;
   color: var(--kd-text-2);
-  user-select: text;
 }
 .kdg-meta strong { color: var(--kd-text); }
 .kdg-matches, .kdg-loading { margin: 0; padding: 5px 9px; color: var(--kd-text-2); }

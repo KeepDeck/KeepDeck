@@ -49,10 +49,12 @@ function textOf(file: GitFileVersion | null) {
   return file.content.kind === "text" ? file.content.text : undefined;
 }
 
-export function Comparison({ comparison }: { comparison: GitComparison }) {
+export function Comparison({ comparison }: { comparison: GitComparison | undefined }) {
   const [mode, setMode] = useState<DiffMode>("hunks");
   const [wrap, setWrap] = useState(true);
   const scroll = useRef<HTMLDivElement>(null);
+  // Keep view preferences while the new snapshot is being read.
+  if (!comparison) return null;
   const { before, after, edits } = comparison;
   const left = textOf(before);
   const right = textOf(after);
