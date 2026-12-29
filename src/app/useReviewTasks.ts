@@ -46,8 +46,8 @@ export function useReviewTasks(
       const page = await review.thread(thread, 0);
       if (!current()) return;
       if (!page) return deny(true);
-      setIssue("link");
-      return;
+      // A lost receipt may hide a committed link. Only this UID confirms it.
+      if (!page.tasks.includes(uid)) return setIssue("link");
     }
     setAdded(previous => [...previous, uid]);
     setIssue(null);

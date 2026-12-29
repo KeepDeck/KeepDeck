@@ -5,7 +5,49 @@ import { expect, it, vi } from "vitest";
 import { heldAt, shownAt } from "../presentation/tasks/published.test-support";
 import type { ReviewDestination } from "./reviewNotices";
 import { appliedAs, boardRig, teamedWorkspaces } from "./tasks/testSupport";
-import { useReviewTasks } from "./useReviewTasks";
+import { useReviewTasks, type TaskDoors } from "./useReviewTasks";
+
+async function mountTasks(workspace: TaskDoors["workspace"], review: ReviewDestination, tasks: TaskDoors["tasks"]) {
+  const denied = vi.fn();
+  const onOpenTask = vi.fn();
+  let view: ReturnType<typeof useReviewTasks>;
+  function Probe() {
+    view = useReviewTasks({ workspace, tasks, onOpenTask }, review, "thread", [], denied);
+    return null;
+  }
+  const root = createRoot(document.createElement("div"));
+  await act(async () => root.render(<Probe />));
+  return { read: () => view, denied, onOpenTask, close: () => act(() => root.unmount()) };
+}
+
+it("confirms a lost receipt only when the thread contains the selected UID", async () => {
+  const { access, publish } = boardRig();
+  publish(shownAt(1, 3));
+  const task = heldAt(1, 3).snapshot.tasks[0].head;
+  const link = vi.fn<ReviewDestination["link"]>().mockResolvedValue(false);
+  const links = [task.id];
+  const workspace = teamedWorkspaces()[0];
+  const { read, close } = await mountTasks(workspace, {
+    workspace, number: 7, choices: [], current: () => true, subscribe: () => () => {}, link,
+    thread: async () => ({
+      root: { id: "original", body: "comment", round: 1 }, quote: null, tasks: links, replies: [], next: null,
+    }),
+  }, access);
+  try {
+    act(() => read().setKey(task.id));
+    await act(async () => read().attach());
+    expect(read().issue).toBe("link");
+    expect(read().linked).toEqual([]);
+    links.push(task.uid);
+    await act(async () => read().attach());
+    expect(read().issue).toBeNull();
+    expect(read().key).toBe("");
+    expect(read().linked).toEqual([task]);
+    expect(link).toHaveBeenCalledTimes(2);
+  } finally {
+    close();
+  }
+});
 
 it("only links the selected UID, creates from a typed title once and keeps the key on a failed link", async () => {
   const workspace = teamedWorkspaces()[0];
@@ -27,38 +69,29 @@ it("only links the selected UID, creates from a typed title once and keeps the k
       quote: "code", tasks: [], replies: [], next: null,
     }),
   };
-  const denied = vi.fn();
-  const onOpenTask = vi.fn();
-  let view: ReturnType<typeof useReviewTasks>;
-  function Probe() {
-    view = useReviewTasks({ workspace, tasks: access, onOpenTask }, review, "thread", [], denied);
-    return null;
-  }
-  const root = createRoot(document.createElement("div"));
+  const { read, denied, onOpenTask, close } = await mountTasks(workspace, review, access);
   try {
-    await act(async () => root.render(<Probe />));
     expect(intents).toEqual([]);
     expect(link).not.toHaveBeenCalled();
-    act(() => view.setKey(sample.head.id));
-    await act(async () => view.attach());
+    act(() => read().setKey(sample.head.id));
+    await act(async () => read().attach());
     expect(link).toHaveBeenCalledWith("thread", { task: sample.head.id, uid: sample.head.uid, life: 1 });
     expect(intents).toEqual([]);
-    act(() => view.open(sample.head.uid));
+    act(() => read().open(sample.head.uid));
     expect(onOpenTask).toHaveBeenCalledWith({ workspaceId: workspace.id, taskId: sample.head.id, expanded: true });
-    act(() => view.setTitle("Check rendering"));
-    await act(async () => { await Promise.all([view.create(), view.create()]); });
+    act(() => read().setTitle("Check rendering"));
+    await act(async () => { await Promise.all([read().create(), read().create()]); });
     expect(intents).toEqual([{ kind: "create", uid: expect.any(String), task: { title: "Check rendering" } }]);
     expect(link).toHaveBeenLastCalledWith("thread", { task: "task-42", uid: expect.any(String), life: 1 });
-    const read = () => view;
     expect(read().issue).toBe("link");
     expect(read().key).toBe("task-42");
     expect(read().title).toBe("");
     review.thread = async () => null;
-    act(() => view.setTitle("No longer allowed"));
-    await act(async () => view.create());
+    act(() => read().setTitle("No longer allowed"));
+    await act(async () => read().create());
     expect(denied).toHaveBeenCalledWith(true);
     expect(intents).toHaveLength(1);
   } finally {
-    act(() => root.unmount());
+    close();
   }
 });
