@@ -59,8 +59,12 @@ export function createReviewNotices(notify: NotificationCenter["notify"], port =
       });
       if (accepted) unconfirmed.add(item.id);
       if (!live(scope)) return;
-      await port.received(scope, item, accepted);
-      unconfirmed.delete(item.id);
+      try {
+        await port.received(scope, item, accepted);
+        unconfirmed.delete(item.id);
+      } catch {
+        // Retry this receipt on the next wake. Other reviews are independent.
+      }
     }
   }
 

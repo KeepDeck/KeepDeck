@@ -413,7 +413,7 @@ describe("mail.send", () => {
 });
 
 describe("mail.inbox", () => {
-  function reviewFixture() {
+  function reviewFixture(second = false) {
     const { registry, mail, workspaces } = setup(true);
     const [ws] = workspaces;
     const [pane] = ws.panes;
@@ -424,7 +424,8 @@ describe("mail.inbox", () => {
       routes: async () => ["grant"],
       inbox: async () => ({
         pane: pane.id, team: pane.team.teamId, session: 7, assignmentUuid: "first",
-        workspace: ws.id, instance: ws.instance, items: [item],
+        workspace: ws.id, instance: ws.instance,
+        items: second ? [item, { ...item, id: "second", publication: "other" }] : [item],
       }),
       received: vi.fn(async () => {}),
       delivered: vi.fn(async () => [item.id]),
@@ -441,6 +442,15 @@ describe("mail.inbox", () => {
     carrier.start();
     return { port, carrier, mail, pane, read, replace: () => { live += 1; } };
   }
+
+  it("delivers the next review when the first receipt fails", async () => {
+    const { port, carrier, read } = reviewFixture(true);
+    port.received.mockRejectedValueOnce(new Error());
+    port.delivered.mockResolvedValueOnce(["second"]);
+    await vi.waitFor(() => expect(port.received).toHaveBeenCalledTimes(2));
+    expect(await read(7)).toMatchObject([{ reviewLink: { publication: "other" } }]);
+    carrier.dispose();
+  });
 
   it("holds one review link after a lost receipt and rechecks the grant for ordinary and all reads", async () => {
     const { port, carrier, mail, pane, read } = reviewFixture();

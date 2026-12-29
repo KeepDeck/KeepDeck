@@ -58,6 +58,24 @@ it("reports refusal and retries a lost receipt without bringing a dismissed revi
   carrier.dispose();
 });
 
+it("continues the batch while a receipt repeatedly fails and retries only on wake", async () => {
+  const { carrier, scope, center, port, refresh } = setup();
+  const next = { ...notice, id: "next", publication: "next-publication", number: 8 };
+  port.pending.mockResolvedValueOnce([notice, next]);
+  port.received.mockRejectedValueOnce(new Error()).mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error());
+  await vi.waitFor(() => expect(port.received).toHaveBeenCalledWith(scope, next, true));
+  expect(center.getNotifications()).toHaveLength(2);
+  center.clearAllNotifications();
+  refresh();
+  await vi.waitFor(() => expect(port.received).toHaveBeenCalledTimes(3));
+  expect(port.pending).toHaveBeenCalledTimes(2);
+  expect(center.getNotifications()).toEqual([]);
+  refresh();
+  await vi.waitFor(() => expect(port.received).toHaveBeenCalledTimes(4));
+  expect(center.getNotifications()).toEqual([]);
+  carrier.dispose();
+});
+
 it("resolves the stored link on click and discards late content on revocation", async () => {
   const { carrier, center, revoke } = setup();
   await vi.waitFor(() => expect(center.getNotifications()).toHaveLength(1));
