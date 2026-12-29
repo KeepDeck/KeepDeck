@@ -1,9 +1,11 @@
 // @vitest-environment happy-dom
 import { afterEach, expect, it, vi } from "vitest";
-import { API_VERSION, MIN_COMPATIBLE_API_VERSION, type PluginManifest } from "@keepdeck/plugin-api";
+import { API_VERSION, MIN_COMPATIBLE_API_VERSION, type PluginContext, type PluginManifest } from "@keepdeck/plugin-api";
 import { connectPluginGuest } from "../../packages/plugin-guest/src/connect";
 import { createWorkspaceInstance } from "../domain/workspaceInstance";
 import { DEFAULT_SETTINGS } from "../domain/settings";
+import * as fsIpc from "../ipc/projectFs";
+import * as gitIpc from "../ipc/projectGit";
 import * as agents from "../ipc/agents";
 import * as permissions from "../ipc/permissions";
 import * as plugins from "../ipc/plugins";
@@ -231,6 +233,89 @@ it("quarantines an incompatible package and rechecks consent when a supported bu
   scan.mockResolvedValueOnce([]);
   await manager.rescanPlugins();
   expect(host.getInstalled().filter((entry) => entry.source === "external")).toEqual([]);
+});
+
+it.each(["fs", "git"] as const)("rechecks live %s grants when the deck changes", async (service) => {
+  const prefs = structuredClone(DEFAULT_SETTINGS);
+  prefs.plugins.enabled["keepdeck.files"] = true;
+  vi.spyOn(settings, "initSettings").mockResolvedValue();
+  vi.spyOn(settings, "getSettings").mockReturnValue(prefs);
+  vi.spyOn(agents, "detectBins").mockResolvedValue([]);
+  vi.spyOn(plugins, "scanPlugins").mockResolvedValue([]);
+  vi.spyOn(permissions, "resolvePluginPermissions").mockResolvedValue(NO_PERMISSIONS);
+
+  let emit: (path: string) => void = () => { throw new Error("no listener"); };
+  const subscribe = async (handler: (path: string) => void) => {
+    emit = handler;
+    return () => {};
+  };
+  const start = vi.fn(async (path: string, roots: string[], everywhere: boolean, join: boolean) => {
+    if (join && !everywhere && !roots.includes(path)) throw new Error("watch_unavailable");
+  });
+  const stop = vi.fn(async () => {});
+  if (service === "fs") {
+    vi.spyOn(fsIpc, "onProjectFsChange").mockImplementation(subscribe);
+    vi.spyOn(fsIpc, "projectFsWatch").mockImplementation(start);
+    vi.spyOn(fsIpc, "projectFsUnwatch").mockImplementation(stop);
+  } else {
+    vi.spyOn(gitIpc, "onProjectGitChange").mockImplementation(subscribe);
+    vi.spyOn(gitIpc, "projectGitWatch").mockImplementation(start);
+    vi.spyOn(gitIpc, "projectGitUnwatch").mockImplementation(stop);
+  }
+
+  const wide = vi.fn<(ctx: PluginContext) => void>();
+  const narrow = vi.fn<(ctx: PluginContext) => void>();
+  const manager = createPluginManager(
+    new DownloadManager(tauriDownloadBackend),
+    { lease: vi.fn(), workspace: () => null, claimed: vi.fn() }, commands,
+    async () => (["git", "files"] as const).map((source) => ({
+      source,
+      manifest: {
+        id: "keepdeck." + source, name: source, version: "1.0.0", minApiVersion: API_VERSION,
+        category: "deck", contributes: {},
+        capabilities: [{ kind: service, scope: source === "git" ? "everywhere" : "workspace" }],
+      },
+      load: async () => ({ activate: source === "git" ? wide : narrow }),
+    })),
+  );
+  const workspace = { id: "ws", instance: createWorkspaceInstance(), cwd: "/repo", name: "ws", worktreeBaseDir: null, panes: [] };
+  let open = true;
+  const access = { workspaces: () => open ? [workspace] : [], setPluginSlot: vi.fn() };
+  manager.wireDeckAccess(access);
+  await manager.bootstrapPlugins();
+  const always = vi.fn();
+  const scoped = vi.fn();
+  const limited = narrow.mock.calls[0][0].services[service];
+  const owner = wide.mock.calls[0][0].services[service].watch("/repo", always);
+  await owner.ready;
+  const peer = limited.watch("/repo", scoped);
+  await peer.ready;
+  manager.pluginDeckEvents.emitDeckChanged();
+  expect(start.mock.calls).toEqual([["/repo", [], true, false], ["/repo", ["/repo"], false, true]]);
+  emit("/repo");
+  expect(scoped).toHaveBeenCalledOnce();
+
+  open = false;
+  manager.pluginDeckEvents.emitDeckChanged();
+  expect(start).toHaveBeenLastCalledWith("/repo", [], false, true);
+  emit("/repo");
+  await expect(limited.watch("/repo", scoped).ready).rejects.toThrow("watch_unavailable");
+  expect(start.mock.calls.slice(2)).toEqual([["/repo", [], false, true], ["/repo", [], false, true]]);
+  expect(scoped).toHaveBeenCalledOnce();
+  expect(always).toHaveBeenCalledTimes(2);
+  expect(stop).not.toHaveBeenCalled();
+
+  open = true;
+  manager.wireDeckAccess(access);
+  await limited.watch("/repo", scoped).ready;
+  emit("/repo");
+  expect(scoped).toHaveBeenCalledTimes(2);
+  peer.dispose();
+  open = false;
+  manager.wireDeckAccess(access);
+  expect(start).toHaveBeenLastCalledWith("/repo", [], false, true);
+  owner.dispose();
+  await vi.waitFor(() => expect(stop).toHaveBeenCalledExactlyOnceWith("/repo"));
 });
 
 it("validates the workspace lifetime and view registration before submitting a reveal", () => {

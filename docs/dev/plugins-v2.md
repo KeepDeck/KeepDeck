@@ -73,6 +73,8 @@ The host reports facts, including visibility while a modal blocks interaction. I
 
 Every asynchronous result belongs to a particular owner and request. Invalidate outstanding reads before cleanup, including error paths. A late answer may neither publish into a replacement nor arm a new watcher. Dispose handles returned after their owner went away. Host cleanup remains effective if plugin cleanup throws.
 
+For `services.fs.watch` and `services.git.watch`, each handle needs its own grant even when several subscribers share an OS watch. Await `ready` to detect refusal. A workspace change can revoke access after a successful start. During a recheck the host holds back notifications and coalesces them into one refresh if access survives. A refused handle stays silent. Dispose it and subscribe again when opening an available directory. The built-in Git view separately follows its checkout through `waitForChange`.
+
 ### External plugins
 
 A package has three kinds of entry point at its root.

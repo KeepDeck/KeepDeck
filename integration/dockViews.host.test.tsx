@@ -52,6 +52,13 @@ function Tools({ deck }: { deck: Deck }) {
   );
 }
 
+// Joining or rechecking a subscriber doesn't create another OS watch.
+function fileStarts(h: Host) {
+  return callsOf(h, "project_fs_watch").filter((args) =>
+    !(typeof args === "object" && args !== null && "join" in args && args.join === true),
+  ).length;
+}
+
 function fileWatches(h: Host, live: number) {
   const watch = "project_fs_watch";
   const unwatch = "project_fs_unwatch";
@@ -60,7 +67,7 @@ function fileWatches(h: Host, live: number) {
   expect(started.length).toBeGreaterThan(0);
   expect(answersTo(h, watch)).toHaveLength(started.length);
   expect(answersTo(h, unwatch)).toHaveLength(stopped.length);
-  expect(started.length - stopped.length).toBe(live);
+  expect(fileStarts(h) - stopped.length).toBe(live);
   for (const call of [...started, ...stopped]) expect(call).toMatchObject({ path: h.work });
   // The host fan-out keeps one event listener per service for the runtime.
   // Local subscriptions come and go without adding a listener each visit.
@@ -163,7 +170,7 @@ describe("Files and Git on the host", () => {
       };
       const served = (command: string) => answersTo(h, command).length === callsOf(h, command).length;
       const filesLive = () => served("project_fs_watch") && served("project_fs_unwatch")
-        && callsOf(h, "project_fs_watch").length - callsOf(h, "project_fs_unwatch").length === 1;
+        && fileStarts(h) - callsOf(h, "project_fs_unwatch").length === 1;
       // Releasing a scope rejects its pending wait. Count replies of both kinds.
       const pendingWaits = () => callsOf(h, "git_operations_wait").length - repliedTo(h, "git_operations_wait").length;
       const gitOwners = () => callsOf(h, "git_operations_bind").length - answersTo(h, "git_operations_revoke").length;
@@ -174,7 +181,7 @@ describe("Files and Git on the host", () => {
       const hidden = async () => {
         await click('[aria-label="Close tools"]');
         await until("the host has released Files and Git", () => gitReleased()
-          && answersTo(h, "project_fs_unwatch").length === callsOf(h, "project_fs_watch").length);
+          && answersTo(h, "project_fs_unwatch").length === fileStarts(h));
         fileWatches(h, 0);
         expect(callsOf(h, "git_operations_revoke")).toEqual(answersTo(h, "git_operations_bind").map(owner => ({ owner })));
         expect(mount.querySelector(".kdg-preview")).toBeNull();
