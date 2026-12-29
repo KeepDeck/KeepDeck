@@ -15,6 +15,7 @@ import { createGraphModel, type GraphModel } from "./graphModel";
 import type { FirstPages } from "./history";
 import { gitName } from "./names";
 import { createSession, type Session } from "./session";
+import { GitActivity } from "./GitActivity";
 import { WorkingTree } from "./WorkingTree";
 import "./view.css";
 
@@ -240,6 +241,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
               ) : (
                 <>
                   <Changes key={snapshot.scope} snapshot={snapshot} open={openWorkingFile} tipJump={graph.jump()}
+                    changeIndex={session.changeIndex} indexDisabled={!interactive || loading || !!state.index}
                     navigation={navigation} />
                   {repo && (
                     <label className="kdg-draft">
@@ -254,6 +256,8 @@ function Panel({ session, graph, git, preview, clipboard }: {
           </div>
         ) : loading && <p className="kdg-clean" role="status">Reading working tree…</p>}
       </div>
+      {repo && <GitActivity key={snapshot.scope} index={state.index} recent={state.recent} loading={loading}
+        cancel={session.cancelIndex} refresh={session.refresh} />}
       {interactive && menu && <ContextMenu owner={menu.owner} at={menu.point} ariaLabel="Git actions"
         actions={actionsFor(menu.item, workspace, graph, activate, copy)} onClose={() => setMenu(undefined)} />}
     </section>

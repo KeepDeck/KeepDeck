@@ -1,0 +1,40 @@
+.kdg-activity {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  max-height: max(36px, 40%);
+  border-top: 1px solid var(--kd-seam);
+  background: var(--kd-strip);
+  color: var(--kd-text-2);
+}
+.kdg-activity-bar, .kdg-receipts li {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 3px 8px;
+}
+.kdg-activity-bar { flex: none; }
+.kdg-activity-bar > button { flex: none; }
+.kdg-activity-bar > span {
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.kdg-receipts {
+  list-style: none;
+  margin: 0;
+  padding: 4px 0;
+  max-height: 160px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-bottom: 1px solid var(--kd-seam);
+}
+.kdg-receipts time {
+  color: var(--kd-text-2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.kdg-activity [data-result] { color: var(--kd-warn-strong); }
+.kdg-activity [data-result="applied"] { color: var(--kd-ok-strong); }
+.kdg-activity [data-result="cancelled"] { color: var(--kd-text-2); }

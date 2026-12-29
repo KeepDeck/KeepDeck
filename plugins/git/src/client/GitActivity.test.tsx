@@ -1,0 +1,67 @@
+// @vitest-environment happy-dom
+import { act, type ComponentProps } from "react";
+import { createRoot } from "react-dom/client";
+import { expect, it, vi } from "vitest";
+import { createActivity } from "./activity";
+import { GitActivity } from "./GitActivity";
+
+it("bounds receipts across checkouts and only exposes the requested checkout", () => {
+  const activity = createActivity();
+  activity.add("old", "stage", 99, "applied");
+  for (let i = 1; i <= 50; i++) activity.add(i % 2 ? "one" : "two", "stage", i, "applied");
+  expect(activity.forTarget("old")).toEqual([]);
+  expect(activity.forTarget("one")).toHaveLength(25);
+  expect(activity.forTarget("two").map(entry => entry.count)).toEqual(Array.from({ length: 25 }, (_, i) => 50 - i * 2));
+  activity.clear();
+  expect(activity.forTarget("one")).toEqual([]);
+  expect(activity.forTarget("two")).toEqual([]);
+});
+
+it("offers cancellation before publication and refresh after uncertainty without repeating a write", () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const cancel = vi.fn();
+  const refresh = vi.fn();
+  const activity = createActivity();
+  const target = "/private/checkout";
+  function show(index?: ComponentProps<typeof GitActivity>["index"], loading = false) {
+    act(() => root.render(<GitActivity cancel={cancel} refresh={refresh} loading={loading}
+      recent={activity.forTarget(target)} index={index} />));
+  }
+  const button = (name: string) => [...host.querySelectorAll("button")].find(b => b.textContent?.includes(name));
+  try {
+    show();
+    expect(host.querySelector("footer")).toBeNull();
+    show({ kind: "preparing", action: "stage" });
+    act(() => button("Cancel")?.click());
+    expect(cancel).toHaveBeenCalledOnce();
+    show({ kind: "cancelling", action: "stage" });
+    expect(button("Cancel")).toBeUndefined();
+    activity.add(target, "stage", 1, "cancelled");
+    show({ kind: "publishing", action: "unstage" });
+    expect(button("Cancel")).toBeUndefined();
+    activity.add(target, "unstage", 2, "unknown");
+    show(undefined, true);
+    expect(button("Refresh")?.disabled).toBe(true);
+    show();
+    expect(host.querySelector('[role="status"]')?.textContent).toContain("Result unknown");
+    act(() => button("Refresh")?.click());
+    expect(refresh).toHaveBeenCalledOnce();
+    act(() => button("Activity")?.click());
+    const list = host.querySelector("ol");
+    if (!list) throw new Error("Missing Git operation history");
+    expect(list.children).toHaveLength(2);
+    expect([...list.children].map(node => node.getAttribute("data-result"))).toEqual(["unknown", "cancelled"]);
+    expect(host.innerHTML).not.toContain(target);
+    act(() => { list.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+    expect(host.querySelector("ol")).toBeNull();
+    expect(document.activeElement).toBe(button("Activity"));
+    activity.add(target, "stage", 1, "applied");
+    show();
+    expect(button("Refresh")).toBeUndefined();
+    expect(host.querySelector('[role="status"]')?.getAttribute("data-result")).toBe("applied");
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});

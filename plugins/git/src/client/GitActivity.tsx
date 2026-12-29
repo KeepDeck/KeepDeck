@@ -1,0 +1,70 @@
+import { Button, ChevronDownIcon, ChevronUpIcon } from "@keepdeck/ui-kit";
+import { useId, useRef, useState } from "react";
+import type { Entry } from "./activity";
+import type { SessionState } from "./session";
+import "./activity.css";
+
+const reasons = {
+  busy: "The index is busy. Wait for Git to finish, then refresh.",
+  changed: "The checkout changed. Refresh before trying again.",
+  stale: "Changes are out of date. Check the refreshed file list.",
+  revoked: "The working directory is no longer available.",
+  notCheckout: "Open the root of the working tree.",
+  unavailable: "Git couldn’t update this selection. Check the files and repository settings.",
+  unknown: "Result unknown. Check the index before trying again.",
+};
+
+function describe({ action, count, outcome }: Entry) {
+  const files = count + (count === 1 ? " file" : " files");
+  if (outcome === "applied") return (action === "stage" ? "Staged " : "Unstaged ") + files;
+  const name = (action === "stage" ? "Stage " : "Unstage ") + files;
+  return name + " · " + (outcome === "cancelled" ? "Cancelled" : reasons[outcome]);
+}
+
+const time = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+
+export function GitActivity({ index, recent = [], cancel, refresh, loading }: Pick<SessionState, "index" | "recent" | "loading"> & {
+  cancel(): void;
+  refresh(): void;
+}) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  const toggle = useRef<HTMLButtonElement>(null);
+  const last = recent[0];
+  if (!index && !last) return null;
+  const text = !index ? describe(last)
+    : index.kind === "cancelling" ? "Cancelling…"
+    : index.kind === "publishing" ? "Updating the index…"
+    : index.action === "stage" ? "Preparing to stage…" : "Preparing to unstage…";
+  const expanded = open && !!last;
+  return (
+    <footer className="kdg-activity" onKeyDown={event => {
+      if (event.key !== "Escape" || !expanded || event.defaultPrevented) return;
+      event.stopPropagation();
+      setOpen(false);
+      toggle.current?.focus();
+    }}>
+      {expanded && (
+        <ol id={id} className="kdg-receipts" aria-label="Recent Git operations" tabIndex={0}>
+          {recent.map(entry => (
+            <li key={entry.id} data-result={entry.outcome}>
+              <time dateTime={new Date(entry.at).toISOString()}>{time.format(entry.at)}</time>
+              <span>{describe(entry)}</span>
+            </li>
+          ))}
+        </ol>
+      )}
+      <div className="kdg-activity-bar">
+        <Button size="sm" variant="ghost" label="Activity" ref={toggle} disabled={!last}
+          expanded={expanded} controls={expanded ? id : undefined} onClick={() => setOpen(!expanded)}>
+          Activity {recent.length || null} {expanded ? <ChevronDownIcon /> : <ChevronUpIcon />}
+        </Button>
+        <span role="status" title={text} data-result={index ? undefined : last.outcome}>{text}</span>
+        {index?.kind === "preparing" && <Button size="sm" onClick={cancel}>Cancel</Button>}
+        {!index && last.outcome in reasons && (
+          <Button size="sm" disabled={loading} onClick={refresh}>Refresh</Button>
+        )}
+      </div>
+    </footer>
+  );
+}
