@@ -3,6 +3,7 @@
 
 pub mod control;
 pub mod plan;
+pub mod start;
 
 use crate::checkout::Checkout;
 use crate::guard;

@@ -11,6 +11,7 @@ use keepdeck_fs::beneath::{open_beneath, open_dir, Kind};
 use std::collections::HashSet;
 use std::fs::File;
 use std::path::Path;
+use std::process::Command;
 use std::sync::atomic::AtomicBool;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -52,7 +53,7 @@ fn required(dir: &File, name: &str, limit: u64) -> Result<Vec<u8>, Error> {
         .ok_or(Unsupported)
 }
 
-fn object(dir: &File, name: &str, width: usize) -> Result<String, Error> {
+pub(super) fn object(dir: &File, name: &str, width: usize) -> Result<String, Error> {
     let raw = required(dir, name, 128)?;
     oid(raw.strip_suffix(b"\n").ok_or(Unsupported)?, width).ok_or(Unsupported)
 }
@@ -61,7 +62,7 @@ fn object(dir: &File, name: &str, width: usize) -> Result<String, Error> {
 // checkout may additionally smudge, invoke a merge driver or change which
 // conditional config is active when HEAD is reattached. Refuse these before
 // any worktree comparison. The guard supplies core.hooksPath itself.
-fn check_config(checkout: &Checkout) -> Result<(), Error> {
+pub(super) fn check_config(checkout: &Checkout) -> Result<(), Error> {
     let keys = guard::read(
         checkout.selected(),
         &[
@@ -70,7 +71,7 @@ fn check_config(checkout: &Checkout) -> Result<(), Error> {
             "--name-only",
             "-z",
             "--get-regexp",
-            r"^(core\.hookspath$|hook\.|filter\.|merge\..*\.driver$|includeif\.onbranch:|diff\..*\.textconv$)",
+            r"^(core\.hookspath$|hook\.|filter\.|merge\..*\.driver$|includeif\.onbranch:|diff\..*\.textconv$|branch\..*\.mergeoptions$)",
         ],
         16 * 1024,
     )?;
@@ -96,13 +97,23 @@ fn inspect(root: &Path, args: &[&str]) -> Result<Vec<u8>, Error> {
 // A hard reset can remove ignored paths. Only allow untracked entries
 // outside the top-level names restored by reset or changed by a later
 // pick. Use the same conservative boundary for file/directory conflicts.
-fn protect_untracked(
+pub(super) fn protect_untracked(
     root: &Path,
-    listing: &[u8],
-    head: &str,
-    plan: &Plan,
-    action: Action,
+    reset: Option<&str>,
+    remaining: &[String],
 ) -> Result<(), Error> {
+    // Refuse skip-worktree and assume-unchanged even with clean status.
+    let listing = inspect(
+        root,
+        &[
+            "ls-files",
+            "-v",
+            "-z",
+            "--cached",
+            "--others",
+            "--directory",
+        ],
+    )?;
     let top = |path: &[u8]| {
         let name = path.split(|c| *c == b'/').next().ok_or(Unsupported)?;
         if name.is_empty() || !name.is_ascii() {
@@ -116,7 +127,7 @@ fn protect_untracked(
         match row.first() {
             Some(b'H' | b'M') => {}
             Some(b'?') => {
-                if action != Action::Continue || !plan.remaining.is_empty() {
+                if reset.is_some() || !remaining.is_empty() {
                     others.insert(top(row.strip_prefix(b"? ").ok_or(Unsupported)?)?);
                 }
             }
@@ -135,15 +146,10 @@ fn protect_untracked(
         }
         Ok(())
     };
-    if action != Action::Continue {
-        let target = if action == Action::Abort {
-            &plan.original
-        } else {
-            head
-        };
+    if let Some(target) = reset {
         check(&["ls-tree", "-z", "--name-only", target, "--"])?;
     }
-    if action != Action::Abort && !plan.remaining.is_empty() {
+    if !remaining.is_empty() {
         let mut args = vec![
             "-c",
             "log.showSignature=false",
@@ -157,7 +163,7 @@ fn protect_untracked(
             "--root",
             "-z",
         ];
-        args.extend(plan.remaining.iter().map(String::as_str));
+        args.extend(remaining.iter().map(String::as_str));
         args.push("--");
         check(&args)?;
     }
@@ -182,25 +188,17 @@ fn check_edits(
     }) {
         return Err(Dirty);
     }
-    // Refuse skip-worktree and assume-unchanged even with clean status.
-    let listing = inspect(
-        root,
-        &[
-            "ls-files",
-            "-v",
-            "-z",
-            "--cached",
-            "--others",
-            "--directory",
-        ],
-    )?;
-    protect_untracked(
-        root,
-        &listing,
-        status.oid.as_deref().ok_or(Unsupported)?,
-        plan,
-        action,
-    )?;
+    let reset = match action {
+        Action::Continue => None,
+        Action::Skip => status.oid.as_deref(),
+        Action::Abort => Some(plan.original.as_str()),
+    };
+    let remaining = if action == Action::Abort {
+        &[][..]
+    } else {
+        &plan.remaining
+    };
+    protect_untracked(root, reset, remaining)?;
 
     // AUTO_MERGE is the tree written by ort when it stopped. Cleanly
     // merged staged files belong to that tree. Only paths whose original
@@ -273,6 +271,7 @@ fn linear_rebase(
             "author-script"
             | "done"
             | "drop_redundant_commits"
+            | "keep_redundant_commits"
             | "end"
             | "git-rebase-todo"
             | "git-rebase-todo.backup"
@@ -396,7 +395,7 @@ fn plan(private: &File, snapshot: &Snapshot, action: Action) -> Result<Plan, Err
     }
 }
 
-fn unmerged(snapshot: &Snapshot) -> bool {
+pub(super) fn unmerged(snapshot: &Snapshot) -> bool {
     snapshot
         .status
         .entries
@@ -435,7 +434,7 @@ fn outcome(checkout: &Checkout, plan: &Plan, action: Action, exit: bool) -> Outc
     Outcome::Unknown
 }
 
-fn current(checkout: &Checkout, version: &str) -> Result<Snapshot, Error> {
+pub(super) fn current(checkout: &Checkout, version: &str) -> Result<Snapshot, Error> {
     let snapshot = snapshot::read_for_index(checkout).map_err(|e| match e {
         SnapshotError::Changed => Changed,
         SnapshotError::Unavailable => Unavailable,
@@ -491,34 +490,7 @@ pub fn run(checkout: &Checkout, version: &str, action: Action) -> Result<Outcome
         Action::Skip => "--skip",
         Action::Abort => "--abort",
     };
-    let (mut git, shown) = guard::guarded_command(
-        root,
-        &[
-            "-c",
-            "commit.gpgSign=false",
-            "-c",
-            "merge.verifySignatures=false",
-            "-c",
-            "rerere.enabled=false",
-            "-c",
-            "submodule.recurse=false",
-            "-c",
-            "notes.rewrite.rebase=false",
-            "-c",
-            "rebase.updateRefs=false",
-            "-c",
-            "gc.auto=0",
-            "-c",
-            "maintenance.auto=false",
-            verb,
-            flag,
-        ],
-    )?;
-    git.env("GIT_EDITOR", ":")
-        .env("GIT_SEQUENCE_EDITOR", "false")
-        .env("GIT_MERGE_AUTOEDIT", "no")
-        .env_remove("GIT_EXTERNAL_DIFF")
-        .env_remove("GIT_NOTES_REWRITE_REF");
+    let git = command(root, &[verb, flag])?;
     // Both refs and external edits may change during preflight. Marker
     // files (especially todo) are not part of the status version.
     let latest = current(checkout, version)?;
@@ -530,12 +502,50 @@ pub fn run(checkout: &Checkout, version: &str, action: Action) -> Result<Outcome
     if status::index_stamp(&private).map_err(|_| Unavailable)? != before {
         return Err(Changed);
     }
+    Ok(dispatch(git, |success| {
+        outcome(checkout, &plan, action, success)
+    }))
+}
+
+pub(super) fn command(root: &Path, args: &[&str]) -> Result<(Command, Vec<String>), Error> {
+    let mut options = vec![
+        "-c",
+        "commit.gpgSign=false",
+        "-c",
+        "merge.verifySignatures=false",
+        "-c",
+        "rerere.enabled=false",
+        "-c",
+        "submodule.recurse=false",
+        "-c",
+        "notes.rewrite.rebase=false",
+        "-c",
+        "rebase.updateRefs=false",
+        "-c",
+        "gc.auto=0",
+        "-c",
+        "maintenance.auto=false",
+    ];
+    options.extend_from_slice(args);
+    let (mut git, shown) = guard::guarded_command(root, &options)?;
+    git.env("GIT_EDITOR", ":")
+        .env("GIT_SEQUENCE_EDITOR", "false")
+        .env("GIT_MERGE_AUTOEDIT", "no")
+        .env_remove("GIT_EXTERNAL_DIFF")
+        .env_remove("GIT_NOTES_REWRITE_REF");
+    Ok((git, shown))
+}
+
+pub(super) fn dispatch(
+    (git, shown): (Command, Vec<String>),
+    verify: impl FnOnce(bool) -> Outcome,
+) -> Outcome {
     match guard::run(git, shown, compare::MAX_BYTES) {
-        Ok(out) if !out.truncated => Ok(outcome(checkout, &plan, action, true)),
+        Ok(out) if !out.truncated => verify(true),
         Err(GitError::Command {
             status: Some(1), ..
-        }) => Ok(outcome(checkout, &plan, action, false)),
-        _ => Ok(Outcome::Unknown),
+        }) => verify(false),
+        _ => Outcome::Unknown,
     }
 }
 
