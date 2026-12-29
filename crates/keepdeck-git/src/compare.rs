@@ -40,10 +40,32 @@ fn invalid() -> GitError {
     GitError::InvalidInput("compare".into())
 }
 
-fn output(dir: &Path, args: &[&str], cancelled: &AtomicBool) -> Result<Vec<u8>, GitError> {
+// Preserve resource limits across parsing and Git reads. The legacy
+// parent-only API still exposes GitError, while ranges distinguish limits.
+enum ReadError {
+    Git(GitError),
+    TooLarge,
+}
+
+impl From<GitError> for ReadError {
+    fn from(error: GitError) -> Self {
+        Self::Git(error)
+    }
+}
+
+impl From<ReadError> for GitError {
+    fn from(error: ReadError) -> Self {
+        match error {
+            ReadError::Git(error) => error,
+            ReadError::TooLarge => invalid(),
+        }
+    }
+}
+
+fn output(dir: &Path, args: &[&str], cancelled: &AtomicBool) -> Result<Vec<u8>, ReadError> {
     let result = run_git_cancellable(dir, args.iter().map(OsStr::new), MAX_BYTES, Some(cancelled))?;
     if result.truncated {
-        return Err(invalid());
+        return Err(ReadError::TooLarge);
     }
     Ok(result.bytes)
 }
@@ -99,15 +121,15 @@ fn parent_diff(
     commit: &str,
     parent: Option<&str>,
     cancelled: &AtomicBool,
-) -> Result<(String, &'static str, Vec<Change>), GitError> {
+) -> Result<(String, &'static str, Vec<Change>), ReadError> {
     if !is_commit_sha(commit)
         || parent.is_some_and(|p| p.len() != commit.len() || !is_commit_sha(p))
     {
-        return Err(invalid());
+        return Err(invalid().into());
     }
     // cat-file commit by itself would peel an annotated tag.
     if output(dir, &["cat-file", "-t", commit], cancelled)? != b"commit\n" {
-        return Err(invalid());
+        return Err(invalid().into());
     }
     verify_parent(
         &output(dir, &["cat-file", "commit", commit], cancelled)?,
@@ -129,9 +151,9 @@ fn parent_diff(
     let (detection, bytes) = match diff(COPIES) {
         // Similarity needs file data that may be absent from a partial clone.
         // A raw add/delete pair still describes both sides without the blobs.
-        Err(GitError::Command {
+        Err(ReadError::Git(GitError::Command {
             status: Some(_), ..
-        }) => ("--no-renames", diff("--no-renames")?),
+        })) => ("--no-renames", diff("--no-renames")?),
         result => (COPIES, result?),
     };
     Ok((
@@ -153,7 +175,7 @@ pub(crate) fn paths(dir: &Path, base: Option<&str>, commit: &str) -> Result<Vec<
         "--no-renames",
         &cancelled,
     )?;
-    parse(&bytes, commit.len(), &cancelled)
+    parse(&bytes, commit.len(), &cancelled).map_err(Into::into)
 }
 
 fn raw(
@@ -162,7 +184,7 @@ fn raw(
     commit: &str,
     detection: &str,
     cancelled: &AtomicBool,
-) -> Result<Vec<u8>, GitError> {
+) -> Result<Vec<u8>, ReadError> {
     output(dir, &diff_args(base, commit, detection, false), cancelled)
 }
 
@@ -235,7 +257,7 @@ fn status(code: &str) -> Result<(Kind, Option<u8>), GitError> {
     })
 }
 
-fn parse(bytes: &[u8], width: usize, cancelled: &AtomicBool) -> Result<Vec<Change>, GitError> {
+fn parse(bytes: &[u8], width: usize, cancelled: &AtomicBool) -> Result<Vec<Change>, ReadError> {
     let mut changes = Vec::new();
     if bytes.is_empty() {
         return Ok(changes);
@@ -246,10 +268,10 @@ fn parse(bytes: &[u8], width: usize, cancelled: &AtomicBool) -> Result<Vec<Chang
         .split(|b| *b == 0);
     while let Some(header) = fields.next() {
         if cancelled.load(Ordering::Acquire) {
-            return Err(GitError::Spawn(std::io::ErrorKind::Interrupted.into()));
+            return Err(GitError::Spawn(std::io::ErrorKind::Interrupted.into()).into());
         }
         if changes.len() == MAX_CHANGES {
-            return Err(invalid());
+            return Err(ReadError::TooLarge);
         }
         let header = header.strip_prefix(b":").ok_or_else(invalid)?;
         let mut parts = std::str::from_utf8(header)
@@ -259,7 +281,7 @@ fn parse(bytes: &[u8], width: usize, cancelled: &AtomicBool) -> Result<Vec<Chang
         let (old_mode, new_mode, old_id, new_id) = (field()?, field()?, field()?, field()?);
         let (kind, score) = status(field()?)?;
         if parts.next().is_some() {
-            return Err(invalid());
+            return Err(invalid().into());
         }
         let mut path = || {
             fields
@@ -275,7 +297,7 @@ fn parse(bytes: &[u8], width: usize, cancelled: &AtomicBool) -> Result<Vec<Chang
         let before = side(old, old_mode, old_id, width)?;
         let after = side(new, new_mode, new_id, width)?;
         if before.is_none() != (kind == Kind::Added) || after.is_none() != (kind == Kind::Deleted) {
-            return Err(invalid());
+            return Err(invalid().into());
         }
         changes.push(Change {
             kind,

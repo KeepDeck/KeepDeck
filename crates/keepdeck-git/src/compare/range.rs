@@ -1,6 +1,6 @@
 //! Directional comparisons. A working tree is rebuilt in scratch space on
 //! each read. Its object ID, not just file metadata, must match the preview.
-use super::{diff_args, invalid, output, parse, Change, Side, COPIES, MAX_BYTES};
+use super::{diff_args, invalid, output, parse, Change, ReadError, Side, COPIES, MAX_BYTES};
 use crate::{
     blob, checkout::Checkout, head::is_commit_sha, index, snapshot, status::StatusKind, GitError,
 };
@@ -19,6 +19,15 @@ pub enum Error {
 impl From<GitError> for Error {
     fn from(_: GitError) -> Self {
         Self::Unavailable
+    }
+}
+
+impl From<ReadError> for Error {
+    fn from(error: ReadError) -> Self {
+        match error {
+            ReadError::TooLarge => Self::TooLarge,
+            ReadError::Git(error) => error.into(),
+        }
     }
 }
 
@@ -128,9 +137,9 @@ fn common(
         &["merge-base", "--all", left, right],
         cancel,
     ) {
-        Err(GitError::Command {
+        Err(ReadError::Git(GitError::Command {
             status: Some(1), ..
-        }) => return Err(Error::NoBase),
+        })) => return Err(Error::NoBase),
         result => result?,
     };
     let mut lines = bytes.split_inclusive(|b| *b == b'\n');

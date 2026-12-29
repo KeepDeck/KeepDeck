@@ -261,6 +261,48 @@ fn working_rename_with_intent_to_add_moves_both_paths_in_the_private_index() {
 }
 
 #[test]
+fn committed_ranges_distinguish_oversized_patches_and_file_lists() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-qb", "main"], b"");
+    let blob = git(
+        root,
+        &["hash-object", "-w", "--stdin"],
+        &vec![b'x'; 8 * 1024 * 1024],
+    );
+    let one = tree(root, &[("100644 blob", &blob, b"file")]);
+    let large = git(root, &["commit-tree", &one], b"large");
+    git(root, &["update-ref", "HEAD", &large], b"");
+    let checkout = Checkout::open(root).unwrap();
+    let snapshot = snapshot::read_for_index(&checkout).unwrap();
+    let graph = snapshot.graph_version.as_deref().unwrap();
+    let cancel = AtomicBool::new(false);
+    let parent = |commit: &str| {
+        prepare(
+            &checkout,
+            graph,
+            Choice::Parent {
+                commit,
+                parent: None,
+            },
+            &cancel,
+        )
+    };
+    let range = parent(&large).unwrap();
+    assert_eq!(range.patch(&checkout, &cancel), Err(Error::TooLarge));
+
+    let empty = git(root, &["hash-object", "-w", "--stdin"], b"");
+    let names: Vec<_> = (0..8193).map(|i| format!("p{i}")).collect();
+    let files: Vec<_> = names
+        .iter()
+        .map(|name| ("100644 blob", empty.as_str(), name.as_bytes()))
+        .collect();
+    let many = tree(root, &files);
+    let commit = git(root, &["commit-tree", &many], b"many");
+    assert!(matches!(parent(&commit), Err(Error::TooLarge)));
+}
+
+#[test]
 fn patch_export_creates_only_a_complete_new_file() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("changes.patch");
