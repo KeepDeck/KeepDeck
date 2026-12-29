@@ -400,6 +400,26 @@ export interface GitAmend {
   published: boolean;
 }
 
+export type GitDirection = "fetch" | "push";
+export type GitAccess = "anonymous" | "systemCredentials" | "sshAgent";
+
+export interface GitContact {
+  scope: string;
+  version: string;
+  token: string;
+  name: string;
+  direction: GitDirection;
+  access: GitAccess;
+  address: string;
+}
+
+export interface GitAdvertisement {
+  scope: string;
+  version: string;
+  branches: number;
+  tags: number;
+}
+
 export interface GitCommitPlan {
   scope: string;
   token: string;
@@ -415,6 +435,7 @@ export type GitNotice = "changed" | "lost";
 export type GitFailure = "unavailable" | "revoked" | "changed" | "notCheckout" | "headUnavailable"
   | "worktreeMain" | "worktreeLocked" | "worktreeDestination" | "worktreeExists" | "worktreeUnsupported"
   | "remoteInvalid" | "remoteUrl" | "remoteExists" | "remoteUnsupported"
+  | "remoteCredentials" | "remoteCancelled" | "remoteTooLarge" | "remoteTimeout" | "remoteFailed"
   | "branchInvalid" | "branchExists" | "branchActive" | "branchUnmerged" | "branchOccupied" | "branchReserved"
   | "rangeNoBase" | "rangeMultipleBases" | "rangeUnsupported" | "rangeTooLarge" | "patchDestination"
   | "busy" | "stale" | "indexTooLarge" | "indexUnsupported" | "indexJournal"
@@ -439,6 +460,12 @@ export interface GitOperations {
    * Refresh and inspect history on an unknown result. Never retry automatically. */
   commit(scope: string, version: string, message: string, click: MouseEvent):
     Promise<GitResult<GitCommitResult> & { receiptId?: string }>;
+  /** Resolve the destination locally. Only a separate confirmation may contact it. */
+  planContact(scope: string, version: string, name: string, direction: GitDirection, access: GitAccess):
+    Promise<GitResult<GitContact>>;
+  /** Read advertised refs once. Even at the push address this does not establish write access. */
+  inspectContact(scope: string, token: string, click: MouseEvent): Promise<GitResult<GitAdvertisement>>;
+  cancelContact(scope: string, token: string): Promise<void>;
   /** Prepare an amend or SSH-signed commit. The agent is contacted only on confirmation. */
   planCommit(scope: string, version: string, message: string, amend: boolean, publicKey: string | null):
     Promise<GitResult<GitCommitPlan>>;

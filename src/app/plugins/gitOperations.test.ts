@@ -115,6 +115,9 @@ function fixture(doors?: Parameters<typeof createGitOperations>[3]) {
     compareCommit: vi.fn<typeof gitOperations.compareCommit>(),
     file: vi.fn<typeof gitOperations.file>(),
     fileTrace: vi.fn<typeof gitOperations.fileTrace>(),
+    planContact: vi.fn<typeof gitOperations.planContact>(),
+    inspectContact: vi.fn<typeof gitOperations.inspectContact>(),
+    cancelContact: vi.fn<typeof gitOperations.cancelContact>(),
     planCommit: vi.fn<typeof gitOperations.planCommit>(),
     publishCommit: vi.fn<typeof gitOperations.publishCommit>(),
     cancelCommit: vi.fn<typeof gitOperations.cancelCommit>(),
@@ -159,6 +162,41 @@ describe("Git activation and scope", () => {
     await service.changes("first", "refs", range);
     expect(await activate("gitExport", "pair", save)).toEqual(stale);
     expect(ipc.exportPatch).toHaveBeenCalledTimes(1);
+  });
+
+  it("checks only the approved destination and discards a late advertisement after cancellation", async () => {
+    const { ipc, service } = fixture();
+    ipc.snapshot.mockResolvedValue(checkout("first"));
+    await service.discover(workspace);
+    await service.snapshot("first");
+    const plan = { scope: "first", token: "check", version: "v", name: "origin",
+      direction: "fetch", access: "anonymous", address: "https://example.invalid/repo" } as const;
+    ipc.planContact.mockResolvedValue(plan);
+    const preview = () => service.planContact("first", "v", "origin", "fetch", "anonymous");
+    expect(await preview()).toEqual({ ok: true, value: plan });
+    expect(ipc.planContact).toHaveBeenCalledWith("owner", "first",
+      { attempt: 1, version: "v", name: "origin", direction: "fetch", access: "anonymous" });
+    const check = (click: MouseEvent) => service.inspectContact("first", "check", click);
+    expect(await check(new MouseEvent("click"))).toEqual(revoked);
+    expect(await activate("gitPlan", "other", check)).toEqual(revoked);
+    expect(await activate("gitPlan", "check", e => service.startPlan("first", "check", e))).toEqual(stale);
+    expect(await activate("gitPlan", "check", e => service.publishCommit("first", "check", e))).toEqual(stale);
+    expect(ipc.inspectContact).not.toHaveBeenCalled();
+    const empty = { scope: "first", version: "v", branches: 0, tags: 0 };
+    const arrival = deferred<typeof empty>();
+    ipc.inspectContact.mockReturnValueOnce(arrival.promise).mockResolvedValue(empty);
+    const pending = activate("gitPlan", "check", check);
+    expect(await activate("gitPlan", "check", check)).toEqual(stale);
+    await service.cancelContact("first", "other");
+    await service.cancelContact("first", "check");
+    expect(ipc.cancelContact).toHaveBeenCalledExactlyOnceWith("owner", "first", "check");
+    expect(ipc.inspectContact).toHaveBeenCalledExactlyOnceWith("owner", "first", "check");
+    ipc.planContact.mockResolvedValue({ ...plan, token: "retry" });
+    await preview();
+    arrival.resolve(empty);
+    expect(await pending).toEqual(stale);
+    expect(await activate("gitPlan", "retry", e => service.inspectContact("first", "retry", e)))
+      .toEqual({ ok: true, value: empty });
   });
 
   it("binds an amend to its own single click and cancels only the active publication", async () => {

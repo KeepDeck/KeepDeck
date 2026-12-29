@@ -1,5 +1,5 @@
 import type {
-  GitTracePage, GitWorktreePlan, GitCommitPlan, GitCommitResult,
+  GitTracePage, GitWorktreePlan, GitContact, GitCommitPlan, GitCommitResult,
   GitIndexAction, GitCommitPage, GitComparison, GitFile, GitGraphPage, GitTreePage, GitNotice, GitOperations, GitResult,
   GitRemotePlan, GitBranchPlan, GitIntegrationPlan, GitConflictOutcome, GitConflictAction, GitConflictFile, GitScope, GitSnapshot, WorkspaceRef,
 } from "@keepdeck/plugin-api";
@@ -24,7 +24,8 @@ type Attempt = {
   next?: string;
   rows?: { selection: string; count: number };
   planToken?: string;
-  commitPlan?: boolean;
+  planKind?: "operation" | "commit" | "contact";
+  inspecting?: string;
   resolution?: { index: number; token: string };
 };
 type Source =
@@ -131,6 +132,11 @@ function failure(error: unknown): { ok: false; error: GitFailure } {
     case "remoteUrl":
     case "remoteExists":
     case "remoteUnsupported":
+    case "remoteCredentials":
+    case "remoteCancelled":
+    case "remoteTooLarge":
+    case "remoteTimeout":
+    case "remoteFailed":
     case "branchInvalid":
     case "branchExists":
     case "branchActive":
@@ -319,7 +325,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
       }
     }
 
-    async function versioned<T extends Page | GitComparison | GitFile | GitTracePage | GitConflictFile | GitIntegrationPlan | GitBranchPlan | GitRemotePlan | GitWorktreePlan | GitCommitPlan>(
+    async function versioned<T extends Page | GitComparison | GitFile | GitTracePage | GitConflictFile | GitIntegrationPlan | GitBranchPlan | GitRemotePlan | GitWorktreePlan | GitCommitPlan | GitContact>(
       source: Source,
       scope: string,
       version: string,
@@ -365,7 +371,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
         }
         if (source.stream === "plan") {
           if (!("token" in value) || !value.token) return failure("stale");
-          pending.commitPlan = "amend" in value;
+          pending.planKind = "amend" in value ? "commit" : "access" in value ? "contact" : "operation";
           if (!("relation" in value) || value.relation !== "current") pending.planToken = value.token;
         }
         if ("selection" in value) {
@@ -599,6 +605,45 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
       planIntegration: (scope, version, kind, target, reference) =>
         versioned({ stream: "plan" }, scope, version,
           (key, attempt) => ipc.planIntegration(key, scope, { version, kind, target, reference, attempt })),
+      planContact: (scope, version, name, direction, access) =>
+        versioned({ stream: "plan" }, scope, version,
+          (key, attempt) => ipc.planContact(key, scope, { version, name, direction, access, attempt })),
+      async inspectContact(scope, token, click) {
+        const selection = selected;
+        const key = owner;
+        if (!key || !selection || !current(selection) || selection.scope !== scope || !takeClick(click, { token })) {
+          return failure("revoked");
+        }
+        const plan = selection.plan;
+        if (!token || plan?.planKind !== "contact" || plan.planToken !== token) return failure("stale");
+        plan.planToken = undefined;
+        plan.inspecting = token;
+        try {
+          const value = await ipc.inspectContact(key, scope, token);
+          if (!current(selection)) return failure("revoked");
+          if (selection.plan !== plan || value.scope !== scope || value.version !== selection.snapshot?.version) {
+            return failure("stale");
+          }
+          return { ok: true, value };
+        } catch (error) {
+          if (!current(selection)) return failure("revoked");
+          if (selection.plan !== plan) return failure("stale");
+          const result = failure(error);
+          if (result.error === "revoked" || result.error === "changed") invalidate(selection, result.error);
+          return result;
+        } finally {
+          if (selection.plan === plan) selection.plan = undefined;
+        }
+      },
+      async cancelContact(scope, token) {
+        const selection = selected;
+        const plan = selection?.plan;
+        if (token && owner && selection && selection.scope === scope && plan?.planKind === "contact" &&
+            (plan.planToken === token || plan.inspecting === token)) {
+          selection.plan = undefined;
+          await ipc.cancelContact(owner, scope, token);
+        }
+      },
       planRemote: (scope, version, action) =>
         versioned({ stream: "plan" }, scope, version,
           (key, attempt) => ipc.planRemote(key, scope, { version, action, attempt })),
@@ -612,7 +657,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
           return failure("revoked");
         }
         if (selection.writing) return failure("busy");
-        if (!token || selection.plan?.planToken !== token || selection.plan.commitPlan) return failure("stale");
+        if (!token || selection.plan?.planToken !== token || selection.plan.planKind !== "operation") return failure("stale");
         selection.plan = undefined;
         selection.parent = undefined;
         const id = crypto.randomUUID();
@@ -681,7 +726,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
           return failure("revoked");
         }
         if (selection.writing) return failure("busy");
-        if (!token || !selection.plan?.commitPlan || selection.plan.planToken !== token) return failure("stale");
+        if (!token || selection.plan?.planKind !== "commit" || selection.plan.planToken !== token) return failure("stale");
         selection.plan = undefined;
         selection.publishing = token;
         try {

@@ -6,6 +6,7 @@ use keepdeck_fsm_runtime::At;
 use keepdeck_git_operations::domain::wire::{
     GitBranchPlan, GitBranchRequest, GitRemote, GitRemotePlan, GitRemoteRequest,
     GitCommitPlan, GitCommitPlanRequest,
+    GitContact, GitContactRequest, GitAdvertisement,
     GitCommitPage, GitCommitRange, GitCommitRequest, GitCommitRequirements, GitCommitResult,
     GitConflictActionRequest, GitConflictOutcome, GitIntegrationPlan, GitPlanRequest, GitStartRequest,
     GitComparison, GitConflictFile, GitConflictRequest, GitFailure, GitFile, GitFileRequest,
@@ -164,6 +165,43 @@ pub async fn git_operations_commit_requirements<R: Runtime>(
 ) -> Result<GitCommitRequirements, GitFailure> {
     main_page(&webview)?;
     git.commit_requirements(owner, scope).await
+}
+
+#[tauri::command]
+pub async fn git_operations_plan_contact<R: Runtime>(
+    webview: Webview<R>,
+    git: tauri::State<'_, GitOperations>,
+    owner: String,
+    scope: String,
+    request: GitContactRequest,
+) -> Result<std::sync::Arc<GitContact>, GitFailure> {
+    main_page(&webview)?;
+    git.plan_contact(owner, scope, request).await
+}
+
+#[tauri::command]
+pub async fn git_operations_inspect_contact<R: Runtime>(
+    webview: Webview<R>,
+    git: tauri::State<'_, GitOperations>,
+    owner: String,
+    scope: String,
+    token: String,
+) -> Result<GitAdvertisement, GitFailure> {
+    main_page(&webview)?;
+    git.inspect_contact(owner, scope, token).await
+}
+
+#[tauri::command]
+pub fn git_operations_cancel_contact<R: Runtime>(
+    webview: Webview<R>,
+    git: tauri::State<'_, GitOperations>,
+    owner: String,
+    scope: String,
+    token: String,
+) -> Result<(), GitFailure> {
+    main_page(&webview)?;
+    git.cancel_contact(owner, scope, token);
+    Ok(())
 }
 
 #[tauri::command]
