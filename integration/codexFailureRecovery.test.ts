@@ -52,7 +52,6 @@ describe("Codex terminal failures through the status lane", () => {
     const { tracker, hook, tail } = setup();
     hook("UserPromptSubmit", failedAt - 3000);
     hook("UserPromptSubmit", failedAt - 2000, "turn-2");
-    hook("PermissionRequest", failedAt - 1000, "turn-2");
     const before = tracker.getSnapshot();
     tail();
     expect(tracker.getSnapshot()).toBe(before);

@@ -153,10 +153,10 @@ export const CODEX_MAIL_CHANNELS: readonly MailChannel[] = protocol.mailChannels
  * root's session id and process group).
  *
  * A subagent's report never moves the pane: its prompt is not the pane's
- * turn, its tool use resolves no wait of the pane's, and it ends with
- * `SubagentStop`, which is not armed. A report nobody can attribute — one the
- * reporter cut down to its name — keeps moving the pane as before: a
- * stranded Stop is the failure the reduction exists to prevent.
+ * turn, and it ends with `SubagentStop`, which is not armed. A report nobody
+ * can attribute — one the reporter cut down to its name — keeps moving the
+ * pane as before: a stranded Stop is the failure the reduction exists to
+ * prevent.
  */
 export const attributeCodexEvent = (payload: unknown): EventAttribution | null => {
   const decoded = decodeStatusPayload(payload);
@@ -194,11 +194,23 @@ export const renderCodexMail: MailReplyRenderer = (input) => {
       // is in front of the model before it works on.
       return additionalContextReply(event, text);
     default:
-      // PermissionRequest reports a fact and reads nothing back; printing
-      // there would leave a history cell for no effect.
+      // The other events read nothing back; printing there would leave a
+      // history cell for no effect.
       return null;
   }
 };
+
+function continuesFromReply(reply?: string): boolean {
+  if (!reply) return false;
+  try {
+    const output: unknown = JSON.parse(reply);
+    if (!isJsonRecord(output) || output.continue === false) return false;
+    return (output.decision === "block" && typeof output.reason === "string" && output.reason.trim() !== "") ||
+      (output.should_block === true && typeof output.block_reason === "string" && output.block_reason.trim() !== "");
+  } catch {
+    return false;
+  }
+}
 
 /**
  * codex's turn-lifecycle payloads → status edges. The reporter wraps each
@@ -222,32 +234,14 @@ export const renderCodexMail: MailReplyRenderer = (input) => {
  * in questions.ts; the ones a turn runs on beside come through these hooks
  * (asyncQuestions.ts). The transient RequestUserInput event is not persisted.
  *
- * The real gap is that codex never reports an approval ANSWER. Measured
- * sequence for one escalated command:
- *
- *   UserPromptSubmit · PreToolUse · PostToolUse (the sandbox refused)
- *   PreToolUse · PermissionRequest        ← the ask
- *      [the user answers — nothing is emitted, and the rollout is silent too]
- *   PostToolUse                           ← the approved command FINISHED
- *   Stop
- *
- * `PreToolUse` fires BEFORE the ask, so arming it would buy no resolution.
- * The host closes this itself, from the user's own keystroke. The
- * `PostToolUse` case below therefore remains the backstop for an answer
- * given some other way, not the primary resolution.
+ * No hook says that the user is asked for an approval. PermissionRequest
+ * runs BEFORE codex chooses who answers — a hook, its automatic reviewer or
+ * the user — and its payload is the same for all of them (read in 0.180.0).
+ * PostToolUse does not end a wait either: the tool may have run beside the
+ * one still asked about, and a refused one reports nothing. The terminal's
+ * own status has both edges (normalizeCodexProgram below), so approvals are
+ * read from there alone.
  */
-function continuesFromReply(reply?: string): boolean {
-  if (!reply) return false;
-  try {
-    const output: unknown = JSON.parse(reply);
-    if (!isJsonRecord(output) || output.continue === false) return false;
-    return (output.decision === "block" && typeof output.reason === "string" && output.reason.trim() !== "") ||
-      (output.should_block === true && typeof output.block_reason === "string" && output.block_reason.trim() !== "");
-  } catch {
-    return false;
-  }
-}
-
 const readCodexStatus = (
   payload: unknown,
   at: number,
@@ -278,8 +272,6 @@ const readCodexStatus = (
       if (state?.program) return null;
       if (continuesFromReply(context?.reply)) return { kind: "turn-observed", at };
       return { kind: "turn-end", at };
-    case "PermissionRequest":
-      return { kind: "waiting", at, reason: "permission" };
     case "PostCompact":
       // The context was rebuilt — what retires a recorded failure, as it
       // does for claude's compaction. A manual `/compact` reports it at once.
@@ -298,14 +290,6 @@ const readCodexStatus = (
       // The user's Esc on the main thread (codex runs it for no subagent),
       // the same edge the rollout's turn_aborted reports later.
       return { kind: "interrupted", at };
-    case "PostToolUse":
-      // The backstop, not the resolution: an approved tool's completion is
-      // the first post-approval hook codex sends, which is as late as the
-      // command is long. The host's own read of the user's answer clears
-      // the wait when it is given; this still settles a pane whose answer
-      // never came through us. Mid-turn repeats are absorbed by the reducer
-      // without an emit.
-      return { kind: "resumed", at, reason: "permission" };
     default:
       return null;
   }

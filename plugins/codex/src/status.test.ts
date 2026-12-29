@@ -91,7 +91,7 @@ describe("renderCodexMail", () => {
   it("carries nothing on the events that can carry nothing", () => {
     // Printing on these leaves a history cell in codex's transcript for no
     // effect at all.
-    expect(render("PermissionRequest")).toBeNull();
+    expect(render("PreModelRequest")).toBeNull();
   });
 
   it("reaches a RUNNING turn through PostToolUse", () => {
@@ -150,21 +150,19 @@ describe("renderCodexMail", () => {
 });
 
 describe("normalizeCodexStatus", () => {
-  it("maps the turn boundaries and the permission wait", () => {
+  it("maps the turn boundaries, and reads no approval from a hook", () => {
     expect(
       normalizeCodexStatus(wrap({ hook_event_name: "UserPromptSubmit" }), 100),
     ).toEqual({ kind: "turn-start", at: 100 });
     expect(
       normalizeCodexStatus(wrap({ hook_event_name: "Stop" }), 200),
     ).toEqual({ kind: "turn-end", at: 200 });
-    // The approval-resolution stand-in: an approved tool's completion is
-    // the first post-approval hook codex offers.
-    expect(
-      normalizeCodexStatus(wrap({ hook_event_name: "PostToolUse" }), 250),
-    ).toEqual({ kind: "resumed", at: 250, reason: "permission" });
-    expect(
-      normalizeCodexStatus(wrap({ hook_event_name: "PermissionRequest" }), 300),
-    ).toEqual({ kind: "waiting", at: 300, reason: "permission" });
+    // Codex runs PermissionRequest before it chooses who answers, its own
+    // reviewer or the user, and a tool that ends may have run beside the one
+    // still asked about. Only the terminal knows of a prompt.
+    for (const hook_event_name of ["PermissionRequest", "PostToolUse"]) {
+      expect(normalizeCodexStatus(wrap({ hook_event_name }), 250), hook_event_name).toBeNull();
+    }
   });
 
   it("follows a goal into a new request and refines the terminal error only for that request", () => {
@@ -273,7 +271,7 @@ describe("the armed events and the renderer agree", () => {
         `${event} is armed to ask but renders nothing`,
       ).not.toBeNull();
     }
-    for (const event of ["PermissionRequest"]) {
+    for (const event of ["PreModelRequest", "Interrupt", "PostCompact"]) {
       expect(
         renderCodexMail({
           event: { hook_event_name: event },
@@ -347,7 +345,7 @@ describe("attributeCodexEvent", () => {
   });
 
   it("reads agent_id as a subagent's, which never moves the pane", () => {
-    for (const event of ["UserPromptSubmit", "PermissionRequest", "PostToolUse"]) {
+    for (const event of ["UserPromptSubmit", "PostToolUse"]) {
       expect(
         attributeCodexEvent(wrap({ hook_event_name: event, ...root, agent_id: "019f-child", agent_type: "default" })),
       ).toEqual({ event, actor: "child", status: false });

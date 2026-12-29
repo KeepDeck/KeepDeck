@@ -173,20 +173,6 @@ it("announces a question once, though the terminal reports one of its own over i
   expect(deck.state()).toBe("working");
 });
 
-it("shows an approval over the question, and the question again however the approval ends", () => {
-  deck.prompt("t1", "build it");
-  deck.ask("t1", "one");
-  deck.hook("PermissionRequest", "t1");
-  deck.tool("t1");
-  expect(deck.shown).toEqual(["working", "question", "permission", "question"]);
-  // By the user's key, which only the deck sees: the next hook puts it right.
-  deck.hook("PermissionRequest", "t1");
-  deck.tracker.answered("pane", clock += 10);
-  expect(deck.state()).toBe("working");
-  deck.tool("t1");
-  expect(deck.state()).toBe("question");
-});
-
 it("keeps a blocking Plan question apart from the ones beside it", () => {
   deck.prompt("t1", "plan it");
   deck.record({ type: "turn_context", payload: { collaboration_mode: { mode: "plan" } } });
@@ -221,9 +207,11 @@ it("keeps the terminal's prompt over the question, and brings the question back 
   deck.ask("t1", "two");
   deck.program("blocked", "permission");
   deck.prompt("t1", envelope(id("two")));
+  // A tool that ran beside the one asked about answers nothing.
+  deck.tool("t1");
   expect(deck.state()).toBe("permission");
   deck.program("working");
-  expect(deck.state()).toBe("question");
+  expect(deck.shown).toEqual(["working", "question", "permission", "question"]);
   // All of them do: the prompt's end leaves nothing to ask.
   deck.program("blocked", "permission");
   deck.prompt("t1", envelope(id("one")));

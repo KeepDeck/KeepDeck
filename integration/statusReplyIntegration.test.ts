@@ -401,6 +401,27 @@ describe("Codex terminal lifecycle", () => {
     expect(announcements).toEqual(["done"]);
   });
 
+  it("waits for approval by the terminal's word alone, and hands mail over once the prompt is gone", async () => {
+    const h = await setup(codex);
+    h.program("working", 110);
+    // Codex's own reviewer decides, and may refuse: no tool then completes.
+    h.emit("PermissionRequest", 120);
+    h.emit("PreModelRequest", 130, false, { kind: "sampling", turn_id: "one" });
+    expect(h.states).toEqual([]);
+    h.emit("PermissionRequest", 140);
+    h.program("blocked", 150, { reason: "permission" });
+    h.send();
+    // A tool that ran beside the one asked about.
+    h.emit("PostToolUse", 160, true);
+    h.press(180);
+    expect(h.activity()).toEqual({ state: "waiting", since: 150, reason: "permission" });
+    expect(h.manager.waiting("pane")).toBe(1);
+    h.program("working", 190);
+    h.emit("PostToolUse", 200, true);
+    expect(h.reply.mock.calls.map((call) => call[2])).toEqual(["", expect.stringContaining("Check the parser")]);
+    expect(h.states).toEqual(["waiting", "working"]);
+  });
+
   it("keeps the result of a second turn after a provisional Stop", async () => {
     const h = await setup(codex);
     h.program("working", 110);
@@ -470,18 +491,15 @@ describe("verified status → mail handover → delivered hook reply", () => {
   });
 
   it("a codex subagent neither moves the pane nor takes its mail", async () => {
-    // Verified live on codex 0.163.0: a subagent's UserPromptSubmit,
-    // PermissionRequest and PostToolUse reach the pane's reporter with the
-    // root's session id; only agent_id tells them apart.
+    // Verified live on codex 0.163.0: a subagent's UserPromptSubmit and
+    // PostToolUse reach the pane's reporter with the root's session id; only
+    // agent_id tells them apart.
     const h = await setup(dialects[1]);
-    h.emit("PermissionRequest", 150);
-    expect(h.activity()?.state).toBe("waiting");
     h.send();
     const child = { agent_id: "019f-child", agent_type: "default" };
     h.emit("UserPromptSubmit", 200, true, child);
-    h.emit("PermissionRequest", 210, false, child);
     h.emit("PostToolUse", 220, true, child);
-    expect(h.activity()).toMatchObject({ state: "waiting", since: 150 });
+    expect(h.activity()).toEqual({ state: "working", since: 100 });
     // Each ask is answered — with nothing, so its hook does not wait out a
     // timeout — and the message stays queued.
     const bodies = () => h.reply.mock.calls.map((call) => call[2]);
