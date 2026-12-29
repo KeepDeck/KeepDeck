@@ -237,7 +237,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
                 </section>
               ) : (
                 <>
-                  <Changes key={snapshot.scope} snapshot={snapshot} open={openWorkingFile}
+                  <Changes key={snapshot.scope} snapshot={snapshot} open={openWorkingFile} tipJump={graph.jump()}
                     navigation={navigation} />
                   {repo && (
                     <label className="kdg-draft">

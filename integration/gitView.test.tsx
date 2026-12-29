@@ -57,8 +57,11 @@ it("keeps the Git draft through a document move but drops it when the workspace 
     discover: vi.fn(async () => ({ scope: "scope-" + number, extent: "checkout" as const, head, linked: false })),
     snapshot: vi.fn(async (_owner: string, scope: string): Promise<GitSnapshot> => ({
       scope, version: conflict ? "conflict" : inserted ? "new-version" : refreshed ? "refreshed" : scope, head,
-      repository: { graphVersion: "v", refs: ["refs/heads/topic", "refs/remotes/origin/topic"].map(name =>
-        ({ get name() { return refName(name); }, oid: head.oid, symbolic: null, upstream: null })), upstream: "origin/topic", ahead: 1, behind: 0, operation: { kind: "none" } },
+      repository: { graphVersion: "v", refs: [
+        ...["refs/heads/topic", "refs/remotes/origin/topic"].map(name =>
+          ({ get name() { return refName(name); }, oid: head.oid, symbolic: null, upstream: null })),
+        { name: "refs/tags/release", oid: match.oid, symbolic: null, upstream: null },
+      ], upstream: "origin/topic", ahead: 1, behind: 0, operation: { kind: "none" } },
       changes: conflict ? [{ path, staged: "U", unstaged: "U",
         detail: { kind: "unmerged", sub: "N...", base: stage, ours: stage, theirs: stage, worktreeMode: 33188 } }]
         : (inserted ? [...Array.from({ length: 100 }, (_, i) => "a" + i + ".txt"), path] : [path, "other.txt"]).map(path =>
@@ -243,6 +246,40 @@ it("keeps the Git draft through a document move but drops it when the workspace 
     await show("window", false);
     expect(menuItems().length).toBe(0);
     await show("window");
+    // The detached window owns shortcuts only while this view accepts input.
+    ipc.compareLocal.mockResolvedValueOnce({
+      ...comparison("scope-1", "scope-1", path),
+      before: { path, oid: null, mode: 33188, content: { kind: "text", text: "same\n" } },
+      after: { path, oid: null, mode: 33188, content: { kind: "text", text: "first\nsame\nlast\n" } },
+      edits: [{ before: 0, after: 0, removed: 0, added: 1 }, { before: 1, after: 2, removed: 0, added: 1 }],
+    });
+    await act(async () => change().click());
+    const jump = async (target: HTMLElement, key: string) => {
+      const event = new secondWindow.KeyboardEvent("keydown", { key, altKey: true, bubbles: true, cancelable: true });
+      await act(async () => { target.dispatchEvent(event); });
+      return event.defaultPrevented;
+    };
+    const current = () => host.querySelector("[data-current-change] .kd-code__text")?.textContent;
+    expect(await jump(closeDiff(), "ArrowDown")).toBe(true);
+    expect(current()).toBe("last");
+    expect(await jump(change(), "ArrowUp")).toBe(true);
+    expect(current()).toBe("first");
+    expect(await jump(field(), "ArrowDown")).toBe(false);
+    await show("window", false);
+    expect(await jump(closeDiff(), "ArrowDown")).toBe(false);
+    await show("window");
+    await act(async () => modes()[3].click());
+    expect(await jump(closeDiff(), "ArrowUp")).toBe(false);
+    // The old file should not take focus while a tag is being resolved.
+    const nav = present(host.querySelector<HTMLButtonElement>('[aria-label="Git navigation"]'), "navigation");
+    await act(async () => nav.click());
+    const tag = present(host.querySelector<HTMLButtonElement>('.kdg-nav-item[aria-label="release"]'), "tag");
+    tag.focus();
+    await key(tag, "Enter");
+    expect(host.querySelector(".kdg-meta code")?.textContent).toBe(match.oid);
+    expect(detached.activeElement).toBe(nav);
+    await key(nav, "Escape");
+    expect(field().value).toBe("A draft");
     path = "renamed.txt";
     await act(async () => { window.dispatchEvent(new Event("focus")); });
     expect(ipc.snapshot).toHaveBeenCalledTimes(1);

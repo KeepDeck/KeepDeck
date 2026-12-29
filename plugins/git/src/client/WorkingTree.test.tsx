@@ -32,7 +32,7 @@ afterEach(() => {
   restore();
 });
 
-function show(changes: GitChange[], folder = false, source?: FileSource) {
+function show(changes: GitChange[], folder = false, source?: FileSource, tipJump = 0) {
   const snapshot: GitSnapshot = {
     scope: "scope", version: "snapshot",
     head: { kind: "branch", branch: "main", oid: "b".repeat(40) },
@@ -43,7 +43,7 @@ function show(changes: GitChange[], folder = false, source?: FileSource) {
   };
   const open = vi.fn<OpenFile>();
   const navigation = source && { source, close: vi.fn(), steps: { current: null } };
-  act(() => root.render(<WorkingTree snapshot={snapshot} open={open} navigation={navigation} />));
+  act(() => root.render(<WorkingTree snapshot={snapshot} open={open} navigation={navigation} tipJump={tipJump} />));
   return open;
 }
 
@@ -94,7 +94,33 @@ it("steps across the heading between the two sides of MM and returns focus to th
   act(() => {
     button('[data-group="staged"]').dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }));
   });
-  expect(document.activeElement).toBe(button('[data-group="unstaged"]'));
+  const unstaged = button('[data-group="unstaged"]');
+  expect(document.activeElement).toBe(unstaged);
+  const nextEdit = new KeyboardEvent("keydown", { key: "ArrowDown", altKey: true, bubbles: true, cancelable: true });
+  act(() => { unstaged.dispatchEvent(nextEdit); });
+  expect(nextEdit.defaultPrevented).toBe(false);
+  expect(document.activeElement).toBe(unstaged);
+});
+
+it("leaves focus with navigation while a tip loads and restores it on the next ordinary close", () => {
+  const changes: GitChange[] = [{ path: "local", staged: ".", unstaged: "M", detail: tracked }];
+  const open = show(changes);
+  const file = present(host.querySelector<HTMLButtonElement>(".kdg-change"), "changed file");
+  file.click();
+  const source = open.mock.calls[0][0];
+  show(changes, false, source);
+  const navigation = document.createElement("button");
+  host.before(navigation);
+  try {
+    navigation.focus();
+    show(changes, false, undefined, 1);
+    expect(document.activeElement).toBe(navigation);
+    show(changes, false, source, 1);
+    show(changes, false, undefined, 1);
+    expect(document.activeElement).toBe(file);
+  } finally {
+    navigation.remove();
+  }
 });
 
 it("shows the old byte path only on the renamed side of RM", () => {

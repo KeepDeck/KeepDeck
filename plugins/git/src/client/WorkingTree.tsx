@@ -52,9 +52,10 @@ interface Props {
   snapshot: GitSnapshot;
   open: OpenFile;
   navigation?: FileNavigation;
+  tipJump: number;
 }
 
-export function WorkingTree({ snapshot, open, navigation }: Props) {
+export function WorkingTree({ snapshot, open, navigation, tipJump }: Props) {
   const rows = workingRows(snapshot.changes);
   const previewKey = navigation?.source.kind === "local" ? navigation.source.key : undefined;
   const selected = useMemo(() => previewKey ? rows.findIndex(row => row.key === previewKey) : -1, [rows, previewKey]);
@@ -70,13 +71,16 @@ export function WorkingTree({ snapshot, open, navigation }: Props) {
   // far enough for the first row to leave the mounted window.
   const [top, setTop] = useState<string | null>(null);
   const [focus, setFocus] = useState<{ key: string; how: { focusVisible: true } } | null>(null);
-  const previous = useRef(previewKey);
+  const previous = useRef({ previewKey, tipJump });
   useLayoutEffect(() => {
-    const key = previous.current;
-    previous.current = previewKey;
+    const { previewKey: key, tipJump: jump } = previous.current;
+    previous.current = { previewKey, tipJump };
+    // A reference jump closes the diff too, but navigation owns focus
+    // while the requested commit loads and replaces this list.
+    if (jump !== tipJump) return;
     // An insertion can move the selected row outside the mounted window.
     if (key && !previewKey && rows.length) setFocus({ key, how: { focusVisible: true } });
-  }, [previewKey, rows.length]);
+  }, [previewKey, rows.length, tipJump]);
   if (!rows.length) {
     return <p className="kdg-clean" role="status">{snapshot.repository ? "Working tree clean" : "No changes in this folder"}</p>;
   }
@@ -100,6 +104,8 @@ export function WorkingTree({ snapshot, open, navigation }: Props) {
         onItemFocused={() => setFocus(null)}
         render={(row, index) => (
           <div onKeyDown={event => {
+            if (event.defaultPrevented || event.nativeEvent.isComposing || event.altKey ||
+                event.ctrlKey || event.metaKey || event.shiftKey) return;
             if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
             const next = adjacent(rows, index, event.key === "ArrowDown" ? 1 : -1);
             if (next) {
