@@ -447,6 +447,7 @@ impl Handler {
                         keepdeck_lifecycle_api::BranchClaim {
                             changes_attachment: true,
                             names: vec![plan.branch.clone()],
+                            ..Default::default()
                         },
                     ),
                     _ => Write::Shared(checkout.layout(), Default::default()),

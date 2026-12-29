@@ -318,8 +318,8 @@ pub(super) enum WriteTarget {
 /// Admission and the hold are one step. The lifecycle's own directory is
 /// the one teardown must wait for, even after it stops publishing the root.
 pub(super) fn begin_root_write(state: &mut State, ask: AskId, workspace: WorkspaceId, team: Option<TeamId>, generation: u64, target: WriteTarget, fx: &mut Fx) {
-    let root = state.live_roots().0.get(&workspace).and_then(|ws| match team {
-        Some(id) => ws.teams.get(&id),
+    let root = state.live_roots().0.get(&workspace).and_then(|ws| match &team {
+        Some(id) => ws.teams.get(id),
         None => Some(&ws.directory),
     });
     let Some(root) = root else { return refused(fx, ask, Refusal::Busy) };
@@ -344,14 +344,23 @@ pub(super) fn begin_root_write(state: &mut State, ask: AskId, workspace: Workspa
             (Default::default(), Some(child), held.into_iter().collect())
         }
     };
-    if claim.changes_attachment && state.world.teams.values().any(|row| matches!(
-        &row.at,
-        crate::domain::world::TeamAt::Attached { cwd, branch: Some(_) } if cwd == &dir
-    )) {
-        return refused(fx, ask, Refusal::LocationHeld);
+    let mut attachment = None;
+    if claim.changes_attachment || claim.updates_tip {
+        for (id, row) in &state.world.teams {
+            let crate::domain::world::TeamAt::Attached { cwd, branch: Some(branch) } = &row.at else { continue };
+            if cwd != &dir {
+                continue;
+            }
+            if claim.changes_attachment || team.as_ref() != Some(id) || row.workspace != workspace
+                || claim.names.as_slice() != std::slice::from_ref(branch)
+            {
+                return refused(fx, ask, Refusal::LocationHeld);
+            }
+            attachment = Some(id);
+        }
     }
     if !claim.names.is_empty() {
-        let held = create::held(state, &workspace);
+        let held = create::held_except(state, &workspace, attachment);
         if held.reading {
             return refused(fx, ask, Refusal::Busy);
         }

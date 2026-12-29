@@ -404,7 +404,21 @@ pub(super) fn shares_branches(state: &State, asking: &WorkspaceId, owner: &Works
 /// unrelated repository's do not. A close's are counted by the repository
 /// it keeps with them, its workspace's row gone or not.
 pub(super) fn held(state: &State, workspace: &WorkspaceId) -> Held {
+    held_except(state, workspace, None)
+}
+
+/// Exempt only the verified attachment. Another owner of the same name,
+/// including a cleanup or concurrent writer, keeps its own reservation.
+pub(super) fn held_except(state: &State, workspace: &WorkspaceId, attachment: Option<&TeamId>) -> Held {
     let mine = space_of(state, workspace);
+    let shared_with = |owner: &WorkspaceId| {
+        if attachment.is_some() {
+            let repo = state.world.workspaces.get(owner).and_then(|ws| ws.repo.as_ref());
+            same_repository(state, workspace, repo)
+        } else {
+            counts(mine, space_of(state, owner))
+        }
+    };
     let mut held = Held::default();
     let mut hold = |path: &Dir, branches: &mut dyn Iterator<Item = String>, shared: bool| {
         held.paths.insert(path.clone());
@@ -412,10 +426,10 @@ pub(super) fn held(state: &State, workspace: &WorkspaceId) -> Held {
             held.branches.extend(branches);
         }
     };
-    for team in state.world.teams.values() {
-        let shared = counts(mine, space_of(state, &team.workspace));
+    for (id, team) in &state.world.teams {
+        let shared = shared_with(&team.workspace);
         match &team.at {
-            TeamAt::Attached { cwd, branch } => hold(cwd, &mut branch.clone().into_iter(), shared),
+            TeamAt::Attached { cwd, branch } => hold(cwd, &mut branch.clone().into_iter(), shared && Some(id) != attachment),
             TeamAt::Creating { ticket, .. } | TeamAt::Failed { ticket } => hold(&ticket.path, &mut std::iter::once(ticket.branch.clone()), shared),
             TeamAt::Unplaced => {}
         }
@@ -429,7 +443,7 @@ pub(super) fn held(state: &State, workspace: &WorkspaceId) -> Held {
             }
         }
         if let Some(create) = create_of(op) {
-            let shared = counts(mine, space_of(state, &op.workspace));
+            let shared = shared_with(&op.workspace);
             if let Some(ticket) = &create.ticket {
                 hold(&ticket.path, &mut std::iter::once(ticket.branch.clone()), shared);
             }

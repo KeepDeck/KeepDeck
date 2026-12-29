@@ -21,6 +21,7 @@ async fn open(
             };
             assert_eq!(claim.names, ["main"]);
             assert!(!claim.changes_attachment);
+            assert!(claim.updates_tip);
             publish()
         },
         move || state.clone(),

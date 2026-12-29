@@ -98,6 +98,7 @@ impl GitResetPlan {
     pub(crate) fn claim(&self) -> keepdeck_lifecycle_api::BranchClaim {
         let mut claim = keepdeck_lifecycle_api::BranchClaim::default();
         if self.before != self.after {
+            claim.updates_tip = true;
             if let Some(GitName::Text(branch)) = &self.branch {
                 claim.names.push(branch.clone());
             }

@@ -9560,6 +9560,7 @@ fn root_write_reserves_branch_names_until_release_without_rebinding_a_team() {
         let claim = keepdeck_lifecycle_api::BranchClaim {
             names: names.iter().map(|name| name.to_string()).collect(),
             changes_attachment,
+            ..Default::default()
         };
         sim.send(Event::BeginRootWrite { ask, workspace: ws(), team: location, generation, claim });
         sim.answer(ask).unwrap()
@@ -9580,6 +9581,34 @@ fn root_write_reserves_branch_names_until_release_without_rebinding_a_team() {
 }
 
 #[test]
+fn moving_a_tip_exempts_only_the_requesting_teams_exact_attachment() {
+    let mut sim = Sim::starting(root_facts());
+    let begin = |sim: &mut Sim, location: Option<TeamId>, names: &[&str], updates_tip| {
+        let live = &sim.state.live_roots().0[&ws()];
+        let generation = location.as_ref().map_or(live.directory.generation, |id| live.teams[id].generation);
+        let ask = sim.next_ask();
+        let claim = keepdeck_lifecycle_api::BranchClaim {
+            names: names.iter().map(|name| name.to_string()).collect(),
+            updates_tip,
+            ..Default::default()
+        };
+        sim.send(Event::BeginRootWrite { ask, workspace: ws(), team: location, generation, claim });
+        sim.answer(ask).unwrap()
+    };
+    let denied = Answer::refused(Refusal::LocationHeld);
+    let own = &["kd/app/1"];
+    assert_eq!(begin(&mut sim, None, own, true), denied);
+    assert_eq!(begin(&mut sim, Some(team("1")), own, false), denied);
+    for wrong in [&[][..], &["foreign"], &["kd/app/1", "extra"]] {
+        assert_eq!(begin(&mut sim, Some(team("1")), wrong, true), denied);
+    }
+    let Answer::Leased { permit } = begin(&mut sim, Some(team("1")), own, true) else { panic!("reset") };
+    assert_eq!(begin(&mut sim, Some(team("1")), own, true), denied);
+    sim.send(Event::WriteEnded { permit });
+    assert!(matches!(begin(&mut sim, Some(team("1")), own, true), Answer::Leased { .. }));
+}
+
+#[test]
 fn a_delayed_branch_read_blocks_new_names_until_its_plan_holds_the_observed_names() {
     for (origin, busy) in [(Some("/shared"), true), (Some("/different"), false), (None, true)] {
         let mut sim = Sim::starting(root_facts());
@@ -9588,7 +9617,7 @@ fn a_delayed_branch_read_blocks_new_names_until_its_plan_holds_the_observed_name
         let begin = |sim: &mut Sim, name: &str| {
             let ask = sim.next_ask();
             let generation = sim.state.live_roots().0[&elsewhere()].directory.generation;
-            let claim = keepdeck_lifecycle_api::BranchClaim { names: vec![name.into()], changes_attachment: false };
+            let claim = keepdeck_lifecycle_api::BranchClaim { names: vec![name.into()], ..Default::default() };
             sim.send(Event::BeginRootWrite { ask, workspace: elsewhere(), team: None, generation, claim });
             sim.answer(ask).unwrap()
         };
@@ -9633,7 +9662,7 @@ fn a_root_write_holds_the_original_repository_when_its_workspace_moves() {
         sim.intent(describe(elsewhere(), "/b", origin));
         let generation = sim.state.live_roots().0[&elsewhere()].directory.generation;
         let ask = sim.next_ask();
-        let claim = keepdeck_lifecycle_api::BranchClaim { names: vec!["topic".into()], changes_attachment: false };
+        let claim = keepdeck_lifecycle_api::BranchClaim { names: vec!["topic".into()], ..Default::default() };
         sim.send(Event::BeginRootWrite { ask, workspace: elsewhere(), team: None, generation, claim });
         let Some(Answer::Leased { permit }) = sim.answer(ask) else { panic!("writer") };
         sim.intent(describe(elsewhere(), "/other", Some(Dir::new("/other/.git"))));

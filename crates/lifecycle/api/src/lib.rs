@@ -85,6 +85,10 @@ pub struct LiveWorkspace {
 pub struct BranchClaim {
     pub names: Vec<String>,
     pub changes_attachment: bool,
+    /// Move only the current HEAD's tip without changing the attachment.
+    /// A named tip must still match the selected team's exact branch.
+    #[serde(default)]
+    pub updates_tip: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
