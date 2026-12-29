@@ -121,6 +121,15 @@ pub enum GitCommitIndexStatus {
 #[ts(export, export_to = "gitOperations/")]
 pub enum GitIndexRecovery {
     Unavailable,
+    Branch {
+        id: String,
+        #[ts(type = "number")]
+        at: u64,
+        operation: super::GitBranchKind,
+        head: Option<String>,
+        target: String,
+        status: GitIndexStatus,
+    },
     Integration {
         id: String,
         #[ts(type = "number")]

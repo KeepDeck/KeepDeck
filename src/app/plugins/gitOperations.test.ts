@@ -99,7 +99,8 @@ function fixture() {
     compareLocal: vi.fn<typeof gitOperations.compareLocal>(),
     conflict: vi.fn<typeof gitOperations.conflict>(),
     planIntegration: vi.fn<typeof gitOperations.planIntegration>(),
-    startIntegration: vi.fn<typeof gitOperations.startIntegration>(),
+    planBranch: vi.fn<typeof gitOperations.planBranch>(),
+    startPlan: vi.fn<typeof gitOperations.startPlan>(),
     applyConflict: vi.fn<typeof gitOperations.applyConflict>(),
     saveResolution: vi.fn<typeof gitOperations.saveResolution>(),
   };
@@ -109,6 +110,43 @@ function fixture() {
 }
 
 describe("Git activation and scope", () => {
+  it("shares one confirmation between branch and integration plans and checks the button token", async () => {
+    const { ipc, service } = fixture();
+    ipc.snapshot.mockResolvedValue(checkout("first"));
+    await service.discover(workspace);
+    await service.snapshot("first");
+    const common = { scope: "first", version: "v", head: "base", branch: "main", target: "tip", reference: "refs/heads/dev" };
+    const action = { kind: "create", name: "review" } as const;
+    ipc.planIntegration.mockResolvedValue({ ...common, kind: "merge", token: "old", relation: "fastForward", commits: [], published: false });
+    ipc.planBranch.mockResolvedValue({ ...common, kind: "branch", token: "new", action });
+    ipc.startPlan.mockResolvedValue("completed");
+    await service.planIntegration("first", "v", "merge", common.target, common.reference);
+    await service.planBranch("first", "v", action, common.target, common.reference);
+    expect(ipc.planBranch).toHaveBeenCalledWith("owner", "first",
+      { version: "v", attempt: 2, action, target: common.target, reference: common.reference });
+    const button = document.createElement("button");
+    document.body.append(button);
+    function confirm(token: string) {
+      const click = new MouseEvent("click", { bubbles: true });
+      Object.defineProperty(click, "isTrusted", { value: true });
+      let result: ReturnType<typeof service.startPlan> | undefined;
+      button.onclick = event => { result = service.startPlan("first", token, event); };
+      button.dispatchEvent(click);
+      return result;
+    }
+    try {
+      button.dataset.gitPlan = "old";
+      expect(await confirm("new")).toEqual(revoked);
+      expect(await confirm("old")).toEqual(stale);
+      button.dataset.gitPlan = "new";
+      expect(await confirm("new")).toMatchObject({ ok: true, value: "completed" });
+      expect(await confirm("new")).toEqual(stale);
+      expect(ipc.startPlan).toHaveBeenCalledExactlyOnceWith("owner", "first", { id: expect.any(String), token: "new" });
+    } finally {
+      button.remove();
+    }
+  });
+
   it("only accepts the latest conflict for the selected checkout, snapshot and row", async () => {
     const { ipc, service, root } = fixture();
     await service.discover(workspace);

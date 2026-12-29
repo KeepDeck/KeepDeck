@@ -1,6 +1,6 @@
 import type {
   GitIndexAction, GitCommitPage, GitComparison, GitFile, GitGraphPage, GitTreePage, GitNotice, GitOperations, GitResult,
-  GitIntegrationPlan, GitConflictOutcome, GitConflictAction, GitConflictFile, GitScope, GitSnapshot, WorkspaceRef,
+  GitBranchPlan, GitIntegrationPlan, GitConflictOutcome, GitConflictAction, GitConflictFile, GitScope, GitSnapshot, WorkspaceRef,
 } from "@keepdeck/plugin-api";
 import type { GitFailure } from "../../ipc/generated/gitOperations/GitFailure";
 import type { GitIndexSelection as WireSelection } from "../../ipc/generated/gitOperations/GitIndexSelection";
@@ -22,14 +22,14 @@ type Attempt = {
   attempt: number;
   next?: string;
   rows?: { selection: string; count: number };
-  integration?: string;
+  planToken?: string;
   resolution?: { index: number; token: string };
 };
 type Source =
   | { stream: PageStream; next: string | undefined }
   | { stream: "local" | "conflict"; index: number }
   | { stream: "compareCommit"; selection: string; index: number }
-  | { stream: "integration" | "file" };
+  | { stream: "plan" | "file" };
 type Selection = {
   target: GitTarget;
   stopWaiting?: () => void;
@@ -50,7 +50,7 @@ type Selection = {
   file?: Attempt;
   local?: Attempt;
   conflict?: Attempt;
-  integration?: Attempt;
+  plan?: Attempt;
 };
 
 const maxResolutionBytes = 1_048_576;
@@ -66,7 +66,7 @@ function takeClick(click: MouseEvent, action: GitIndexAction | "commit" | "resol
       "localName" in node && node.localName === "button" && "dataset" in node);
     if (!button?.isConnected || button.matches(":disabled") || button.closest("[inert], [aria-disabled=true]")) return false;
     if (typeof action === "object" && "token" in action) {
-      if (button.dataset.gitIntegration !== action.token) return false;
+      if (button.dataset.gitPlan !== action.token) return false;
     } else if (typeof action === "object") {
       const expected = action.kind === "resolve" ? action.choice + "-" + action.index : action.kind;
       if (button.dataset.gitConflict !== expected) return false;
@@ -101,6 +101,12 @@ function failure(error: unknown): { ok: false; error: GitFailure } {
     case "commitMessage":
     case "resolutionUnsupported":
     case "resolutionTooLarge":
+    case "branchInvalid":
+    case "branchExists":
+    case "branchActive":
+    case "branchUnmerged":
+    case "branchOccupied":
+    case "branchReserved":
     case "operationDirty":
     case "operationUnsupported":
     case "operationUnresolved":
@@ -151,7 +157,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
     let sequence = 0;
     // Do not retain file text after the plugin releases a comparison.
     const compared = new WeakMap<GitComparison, Attempt>();
-    const attempts = { history: 0, search: 0, tree: 0, changes: 0, file: 0, local: 0, conflict: 0, integration: 0 };
+    const attempts = { history: 0, search: 0, tree: 0, changes: 0, file: 0, local: 0, conflict: 0, plan: 0 };
     let revoked = false;
 
     function current(selection: Selection) {
@@ -224,12 +230,12 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
             if (value.version !== selection.snapshot?.version) {
               selection.local = undefined;
               selection.conflict = undefined;
-              selection.integration = undefined;
+              selection.plan = undefined;
             }
             selection.snapshot = { version: value.version, count: value.changes.length };
             const version = value.repository?.graphVersion ?? null;
             if (version !== selection.graphVersion) {
-              selection.integration = undefined;
+              selection.plan = undefined;
               selection.history = undefined;
               selection.search = undefined;
               selection.tree = undefined;
@@ -270,7 +276,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
       }
     }
 
-    async function versioned<T extends Page | GitComparison | GitFile | GitConflictFile | GitIntegrationPlan>(
+    async function versioned<T extends Page | GitComparison | GitFile | GitConflictFile | GitIntegrationPlan | GitBranchPlan>(
       source: Source,
       scope: string,
       version: string,
@@ -280,7 +286,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
       if (!owner || !selection || !current(selection) || typeof scope !== "string" || selection.scope !== scope) {
         return failure("revoked");
       }
-      if (source.stream === "integration") {
+      if (source.stream === "plan") {
         if (selection.graphVersion == null) return failure("notCheckout");
         if (selection.snapshot?.version !== version) return failure("stale");
       } else if (source.stream === "local" || source.stream === "conflict") {
@@ -314,9 +320,9 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
           if (!("index" in value) || !("token" in value) || value.index !== source.index || !value.token) return failure("stale");
           pending.resolution = { index: value.index, token: value.token };
         }
-        if (source.stream === "integration") {
-          if (!("token" in value) || !value.token || !("relation" in value)) return failure("stale");
-          if (value.relation !== "current") pending.integration = value.token;
+        if (source.stream === "plan") {
+          if (!("token" in value) || !value.token) return failure("stale");
+          if (!("relation" in value) || value.relation !== "current") pending.planToken = value.token;
         }
         if ("selection" in value) {
           if (pending.rows && pending.rows.selection !== value.selection) return failure("stale");
@@ -439,19 +445,22 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
       conflict: (scope, version, index) => versioned({ stream: "conflict", index }, scope, version,
         (key, attempt) => ipc.conflict(key, scope, { version, index, attempt })),
       planIntegration: (scope, version, kind, target, reference) =>
-        versioned({ stream: "integration" }, scope, version,
+        versioned({ stream: "plan" }, scope, version,
           (key, attempt) => ipc.planIntegration(key, scope, { version, kind, target, reference, attempt })),
-      async startIntegration(scope, token, click) {
+      planBranch: (scope, version, action, target, reference) =>
+        versioned({ stream: "plan" }, scope, version,
+          (key, attempt) => ipc.planBranch(key, scope, { version, action, target, reference, attempt })),
+      async startPlan(scope, token, click) {
         const selection = selected;
         const key = owner;
         if (!key || !selection || !current(selection) || selection.scope !== scope || !takeClick(click, { token })) {
           return failure("revoked");
         }
         if (selection.writing) return failure("busy");
-        if (!token || selection.integration?.integration !== token) return failure("stale");
-        selection.integration = undefined;
+        if (!token || selection.plan?.planToken !== token) return failure("stale");
+        selection.plan = undefined;
         const id = crypto.randomUUID();
-        return runOperation(selection, id, () => ipc.startIntegration(key, scope, { id, token }));
+        return runOperation(selection, id, () => ipc.startPlan(key, scope, { id, token }));
       },
       async applyConflict(scope, version, action, token, click) {
         const selection = selected;

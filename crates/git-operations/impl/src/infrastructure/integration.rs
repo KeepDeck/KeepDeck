@@ -4,7 +4,7 @@ use crate::domain::{
         GitFailure, GitIntegrationKind, GitIntegrationPlan, GitPlanEntry, GitPlanRequest,
         GitRelation,
     },
-    Event, Observed,
+    Approval, Event, Observed, Preview,
 };
 use keepdeck_git::operation::plan;
 use std::sync::{atomic::AtomicBool, Arc};
@@ -18,16 +18,16 @@ impl GitOperations {
         request: GitPlanRequest,
     ) -> Result<Arc<GitIntegrationPlan>, GitFailure> {
         match self
-            .request(|ask| Event::PlanIntegration {
+            .request(|ask| Event::Preview {
                 ask,
                 owner,
                 key,
-                request,
+                request: Preview::Integration(request),
                 roots: (self.latest)(),
             })
             .await?
         {
-            Observed::Integration(plan) => Ok(plan),
+            Observed::Approved(Approval::Integration(plan)) => Ok(plan),
             _ => Err(GitFailure::Unavailable),
         }
     }
@@ -42,12 +42,11 @@ impl From<GitIntegrationKind> for plan::Kind {
     }
 }
 
-pub(super) fn preview(
-    pin: &Pin,
-    scope: String,
-    request: GitPlanRequest,
-    cancelled: &AtomicBool,
-) -> Reply {
+pub(super) fn preview(pin: &Pin, scope: String, request: Preview, cancelled: &AtomicBool) -> Reply {
+    let request = match request {
+        Preview::Branch(r) => return super::branch::preview(pin, scope, r, cancelled),
+        Preview::Integration(r) => r,
+    };
     let checkout = pin.checkout.get().ok_or(GitFailure::Revoked)?;
     let plan = content::checked(checkout, cancelled, || {
         plan::preview(
@@ -59,30 +58,32 @@ pub(super) fn preview(
         )
         .map_err(super::conflict_action::failure)
     })?;
-    Ok(Observed::Integration(Arc::new(GitIntegrationPlan {
-        scope,
-        token: Uuid::new_v4().to_string(),
-        version: request.version,
-        kind: request.kind,
-        reference: request.reference,
-        head: plan.head,
-        target: plan.target,
-        branch: plan.branch,
-        published: plan.published,
-        relation: match plan.relation {
-            plan::Relation::Current => GitRelation::Current,
-            plan::Relation::FastForward => GitRelation::FastForward,
-            plan::Relation::Diverged => GitRelation::Diverged,
+    Ok(Observed::Approved(Approval::Integration(Arc::new(
+        GitIntegrationPlan {
+            scope,
+            token: Uuid::new_v4().to_string(),
+            version: request.version,
+            kind: request.kind,
+            reference: request.reference,
+            head: plan.head,
+            target: plan.target,
+            branch: plan.branch,
+            published: plan.published,
+            relation: match plan.relation {
+                plan::Relation::Current => GitRelation::Current,
+                plan::Relation::FastForward => GitRelation::FastForward,
+                plan::Relation::Diverged => GitRelation::Diverged,
+            },
+            commits: plan
+                .commits
+                .into_iter()
+                .map(|e| GitPlanEntry {
+                    oid: e.oid,
+                    subject: e.subject,
+                })
+                .collect(),
         },
-        commits: plan
-            .commits
-            .into_iter()
-            .map(|e| GitPlanEntry {
-                oid: e.oid,
-                subject: e.subject,
-            })
-            .collect(),
-    })))
+    ))))
 }
 
 impl From<&GitIntegrationPlan> for plan::Plan {

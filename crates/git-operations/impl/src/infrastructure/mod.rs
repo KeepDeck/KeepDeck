@@ -1,6 +1,7 @@
 //! One local service per host. Only its handler holds directory descriptors.
 //! A late open cannot overwrite the descriptor of a newer selection.
 
+mod branch;
 mod commit;
 mod comparison;
 mod conflict;
@@ -33,11 +34,14 @@ use uuid::Uuid;
 
 type Source = Arc<dyn Fn() -> Roots + Send + Sync>;
 
-/// A commit publishes a shared ref as well as reserving the private index.
+/// Updates to shared refs hold the common repository and private index locks.
 pub enum Write<'a> {
     Index(&'a keepdeck_git::layout::Layout),
     Resolution(&'a keepdeck_git::layout::Layout),
-    Commit(&'a keepdeck_git::layout::Layout),
+    Shared(
+        &'a keepdeck_git::layout::Layout,
+        keepdeck_lifecycle_api::BranchClaim,
+    ),
 }
 
 type Publish<'a> = Box<dyn FnOnce() -> Result<(), GitFailure> + 'a>;

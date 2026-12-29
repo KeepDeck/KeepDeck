@@ -86,7 +86,7 @@ impl RepoLocks {
         write: impl FnOnce() -> Result<T, GitFailure>,
     ) -> Result<T, GitFailure> {
         let layout = match kind {
-            GitWrite::Index(layout) | GitWrite::Resolution(layout) | GitWrite::Commit(layout) => {
+            GitWrite::Index(layout) | GitWrite::Resolution(layout) | GitWrite::Shared(layout, _) => {
                 layout
             }
         };
@@ -96,7 +96,7 @@ impl RepoLocks {
             GitWrite::Index(_) | GitWrite::Resolution(_) => {
                 (Some(common.try_read().map_err(lock_failure)?), None)
             }
-            GitWrite::Commit(_) => (None, Some(common.try_write().map_err(lock_failure)?)),
+            GitWrite::Shared(_, _) => (None, Some(common.try_write().map_err(lock_failure)?)),
         };
         let _index = private.try_lock().map_err(lock_failure)?;
         let reply = tokio::runtime::Handle::current().block_on(machine.request(|ask| Event::BeginRootWrite {
@@ -104,11 +104,15 @@ impl RepoLocks {
             workspace: target.workspace.clone(),
             team: target.team.as_ref().map(|team| team.id.clone()),
             generation,
-            claim: Default::default(),
+            claim: match kind {
+                GitWrite::Shared(_, claim) => claim,
+                _ => Default::default(),
+            },
         }));
         let permit = match reply {
             Response::Replied(Answer::Leased { permit }) => permit,
             Response::Replied(Answer::Refused { refusal: Refusal::Busy }) => return Err(GitFailure::Busy),
+            Response::Replied(Answer::Refused { refusal: Refusal::LocationHeld }) => return Err(GitFailure::BranchReserved),
             Response::Replied(Answer::Refused { .. }) => return Err(GitFailure::Revoked),
             _ => return Err(GitFailure::Unavailable),
         };
@@ -880,7 +884,7 @@ mod tests {
                     Err(GitFailure::Busy)
                 );
                 assert_eq!(
-                    check(&other, second, GitWrite::Commit(&sibling)),
+                    check(&other, second, GitWrite::Shared(&sibling, Default::default())),
                     Err(GitFailure::Busy)
                 );
                 assert_eq!(check(&other, second, GitWrite::Index(&sibling)), Ok(()));

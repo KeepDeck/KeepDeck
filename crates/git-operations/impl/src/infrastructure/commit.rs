@@ -100,7 +100,7 @@ impl Handler {
                     &with_write,
                     &target,
                     generation,
-                    Write::Commit(checkout.layout()),
+                    Write::Shared(checkout.layout(), Default::default()),
                     || publish(checkout, request, &journal),
                 ))
             })

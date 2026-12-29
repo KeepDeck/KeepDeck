@@ -47,7 +47,28 @@ export interface GitIntegrationPlan {
   published: boolean;
 }
 
+export type GitBranchAction =
+  | { kind: "create"; name: string }
+  | { kind: "rename"; name: string }
+  | { kind: "switch" }
+  | { kind: "delete" }
+  | { kind: "detach" };
+
+export interface GitBranchPlan {
+  kind: "branch";
+  action: GitBranchAction;
+  scope: string;
+  version: string;
+  token: string;
+  head: string | null;
+  branch: string | null;
+  reference: string | null;
+  target: string;
+}
+
 export type GitIndexRecovery =
+  | { kind: "branch"; id: string; at: number; operation: GitBranchAction["kind"]; head: string | null;
+    target: string; status: PublicationStatus }
   | { kind: "integration"; id: string; at: number; operation: GitIntegrationKind; head: string;
     target: string; status: PublicationStatus }
   | { kind: "conflict"; id: string; at: number; action: GitConflictAction; status: PublicationStatus }
@@ -304,6 +325,7 @@ export type GitCommitResult = { kind: "committed"; oid: string } | { kind: "unkn
 
 export type GitNotice = "changed" | "lost";
 export type GitFailure = "unavailable" | "revoked" | "changed" | "notCheckout" | "headUnavailable"
+  | "branchInvalid" | "branchExists" | "branchActive" | "branchUnmerged" | "branchOccupied" | "branchReserved"
   | "busy" | "stale" | "indexTooLarge" | "indexUnsupported" | "indexJournal"
   | "commitMessage" | "commitUnsupported" | "commitIdentity"
   | "resolutionUnsupported" | "resolutionTooLarge" | "operationDirty" | "operationUnresolved" | "operationUnsupported";
@@ -350,8 +372,11 @@ export interface GitOperations {
   /** Preview a full commit ID, optionally pinned to a branch reference. */
   planIntegration(scope: string, version: string, kind: GitIntegrationKind, target: string, reference: string | null):
     Promise<GitResult<GitIntegrationPlan>>;
-  /** Start exactly the plan returned by this scope. Never retry a lost response. */
-  startIntegration(scope: string, token: string, click: MouseEvent):
+  /** Use a full commit ID and a full reference when acting on a named ref. */
+  planBranch(scope: string, version: string, action: GitBranchAction, target: string, reference: string | null):
+    Promise<GitResult<GitBranchPlan>>;
+  /** Start the latest preview for this scope once. Never retry a lost response. */
+  startPlan(scope: string, token: string, click: MouseEvent):
     Promise<GitResult<GitConflictOutcome> & { receiptId?: string }>;
   /** Read an unmerged text file at the checkout root. Replaces the previous save token. */
   conflict(scope: string, version: string, index: number): Promise<GitResult<GitConflictFile>>;

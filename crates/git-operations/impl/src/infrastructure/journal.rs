@@ -211,6 +211,25 @@ impl Journal {
         )
     }
 
+    pub(super) fn begin_branch(
+        &self,
+        checkout: &Checkout,
+        id: String,
+        plan: &crate::domain::wire::GitBranchPlan,
+    ) -> io::Result<Pending<'_>> {
+        let evidence = index::evidence(checkout).map_err(|_| invalid())?;
+        self.start(
+            checkout,
+            evidence,
+            id,
+            Operation::Branch {
+                branch: plan.operation(),
+                head: plan.head.clone(),
+                target: plan.target.clone(),
+            },
+        )
+    }
+
     pub(super) fn begin_integration(
         &self,
         checkout: &Checkout,

@@ -4,6 +4,7 @@
 use crate::window_frame::MAIN;
 use keepdeck_fsm_runtime::At;
 use keepdeck_git_operations::domain::wire::{
+    GitBranchPlan, GitBranchRequest,
     GitCommitPage, GitCommitRange, GitCommitRequest, GitCommitRequirements, GitCommitResult,
     GitConflictActionRequest, GitConflictOutcome, GitIntegrationPlan, GitPlanRequest, GitStartRequest,
     GitComparison, GitConflictFile, GitConflictRequest, GitFailure, GitFile, GitFileRequest,
@@ -190,7 +191,19 @@ pub async fn git_operations_plan_integration<R: Runtime>(
 }
 
 #[tauri::command]
-pub async fn git_operations_start_integration<R: Runtime>(
+pub async fn git_operations_plan_branch<R: Runtime>(
+    webview: Webview<R>,
+    git: tauri::State<'_, GitOperations>,
+    owner: String,
+    scope: String,
+    request: GitBranchRequest,
+) -> Result<std::sync::Arc<GitBranchPlan>, GitFailure> {
+    main_page(&webview)?;
+    git.plan_branch(owner, scope, request).await
+}
+
+#[tauri::command]
+pub async fn git_operations_start_plan<R: Runtime>(
     webview: Webview<R>,
     git: tauri::State<'_, GitOperations>,
     owner: String,
@@ -198,7 +211,7 @@ pub async fn git_operations_start_integration<R: Runtime>(
     request: GitStartRequest,
 ) -> Result<GitConflictOutcome, GitFailure> {
     main_page(&webview)?;
-    git.start_integration(owner, scope, request).await
+    git.start_plan(owner, scope, request).await
 }
 
 #[tauri::command]

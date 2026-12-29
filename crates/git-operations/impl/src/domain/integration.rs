@@ -1,13 +1,38 @@
 //! A confirmed operation can only consume the latest displayed plan once.
-use super::wire::{GitFailure, GitIntegrationPlan, GitPlanRequest, GitRelation, GitStartRequest};
+use super::wire::{
+    GitBranchPlan, GitBranchRequest, GitFailure, GitIntegrationPlan, GitPlanRequest, GitRelation,
+    GitStartRequest,
+};
 use super::{Effect, Observed, Reply, Selection};
 use std::sync::Arc;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Preview {
+    Integration(GitPlanRequest),
+    Branch(GitBranchRequest),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Approval {
+    Integration(Arc<GitIntegrationPlan>),
+    Branch(Arc<GitBranchPlan>),
+}
+
+impl Approval {
+    fn matches(&self, token: &str, selection: &super::comparison::Comparison) -> bool {
+        let (expected, version) = match self {
+            Self::Integration(plan) => (&plan.token, &plan.version),
+            Self::Branch(plan) => (&plan.token, &plan.version),
+        };
+        token == expected && selection.matches(version)
+    }
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Planner {
     attempt: u64,
     pending: Option<u64>,
-    grant: Option<Arc<GitIntegrationPlan>>,
+    grant: Option<Approval>,
 }
 
 impl Planner {
@@ -24,9 +49,9 @@ impl Planner {
             return false;
         }
         self.pending = None;
-        if let Ok(Observed::Integration(plan)) = result {
-            if plan.relation != GitRelation::Current {
-                self.grant = Some(Arc::clone(plan));
+        if let Ok(Observed::Approved(plan)) = result {
+            if !matches!(plan, Approval::Integration(p) if p.relation == GitRelation::Current) {
+                self.grant = Some(plan.clone());
             }
         }
         true
@@ -34,12 +59,16 @@ impl Planner {
 }
 
 impl Selection {
-    pub(super) fn plan(&mut self, ask: u64, request: GitPlanRequest, effects: &mut Vec<Effect>) {
-        if request.attempt <= self.planner.attempt || !self.comparison.matches(&request.version) {
+    pub(super) fn plan(&mut self, ask: u64, request: Preview, effects: &mut Vec<Effect>) {
+        let (attempt, version) = match &request {
+            Preview::Integration(r) => (r.attempt, &r.version),
+            Preview::Branch(r) => (r.attempt, &r.version),
+        };
+        if attempt <= self.planner.attempt || !self.comparison.matches(version) {
             effects.push(Effect::Answer(ask, Err(GitFailure::Stale)));
             return;
         }
-        self.planner.attempt = request.attempt;
+        self.planner.attempt = attempt;
         self.planner.stop(GitFailure::Stale, effects);
         self.planner.pending = Some(ask);
         effects.push(Effect::ReadPlan {
@@ -49,7 +78,7 @@ impl Selection {
         });
     }
 
-    pub(super) fn start_integration(
+    pub(super) fn start_plan(
         &mut self,
         ask: u64,
         request: GitStartRequest,
@@ -58,7 +87,7 @@ impl Selection {
         let Some(plan) = self
             .planner
             .grant
-            .take_if(|plan| plan.token == request.token && self.comparison.matches(&plan.version))
+            .take_if(|plan| plan.matches(&request.token, &self.comparison))
         else {
             effects.push(Effect::Answer(ask, Err(GitFailure::Stale)));
             return;

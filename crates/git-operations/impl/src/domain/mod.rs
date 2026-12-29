@@ -1,7 +1,9 @@
 //! One selected checkout per activation. The lifecycle link supplies whole
 //! snapshots, including at the two ends of every disk request.
 
+mod branch;
 pub(crate) mod comparison;
+pub(crate) use integration::{Approval, Preview};
 mod conflict;
 mod graph;
 pub(crate) mod index;
@@ -112,7 +114,7 @@ pub(crate) enum Observed {
     },
     Resolution(wire::GitResolutionOutcome),
     OperationResult(wire::GitConflictOutcome),
-    Integration(Arc<wire::GitIntegrationPlan>),
+    Approved(Approval),
     Selected(GitScope),
     Plan(wire::GitIndexPlan),
     Outcome(wire::GitIndexOutcome),
@@ -137,22 +139,19 @@ pub(crate) enum Read {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum OperationWrite {
     Conflict(wire::GitConflictActionRequest),
-    Start {
-        id: String,
-        plan: Arc<wire::GitIntegrationPlan>,
-    },
+    Start { id: String, plan: Approval },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Event {
-    PlanIntegration {
+    Preview {
         ask: u64,
         owner: String,
         key: String,
         roots: Roots,
-        request: wire::GitPlanRequest,
+        request: Preview,
     },
-    StartIntegration {
+    StartPlan {
         ask: u64,
         owner: String,
         key: String,
@@ -325,7 +324,7 @@ pub(crate) enum Effect {
     ReadPlan {
         ask: u64,
         key: String,
-        request: wire::GitPlanRequest,
+        request: Preview,
     },
     StopPlan,
     ReadConflict {
@@ -483,7 +482,7 @@ impl State {
 
     fn step(&mut self, event: Event, effects: &mut Vec<Effect>) {
         match event {
-            Event::PlanIntegration {
+            Event::Preview {
                 ask,
                 owner,
                 key,
@@ -494,7 +493,7 @@ impl State {
                     selected.plan(ask, request, effects);
                 }
             }
-            Event::StartIntegration {
+            Event::StartPlan {
                 ask,
                 owner,
                 key,
@@ -502,7 +501,7 @@ impl State {
                 request,
             } => {
                 if let Some(selected) = self.reader(roots, &owner, &key, ask, true, effects) {
-                    selected.start_integration(ask, request, effects);
+                    selected.start_plan(ask, request, effects);
                 }
             }
             Event::Conflict {

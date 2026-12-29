@@ -1,3 +1,5 @@
+mod branch;
+pub use branch::*;
 mod comparison;
 mod integration;
 pub use integration::*;
@@ -141,6 +143,12 @@ pub enum GitFailure {
     ResolutionTooLarge,
     OperationDirty,
     OperationUnsupported,
+    BranchInvalid,
+    BranchExists,
+    BranchActive,
+    BranchUnmerged,
+    BranchOccupied,
+    BranchReserved,
     OperationUnresolved,
 }
 

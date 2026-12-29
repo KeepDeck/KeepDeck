@@ -3,12 +3,12 @@ use crate::domain::wire::{
     GitConflictAction, GitConflictActionRequest, GitConflictChoice, GitConflictOutcome as Outcome,
     GitFailure as Failure, GitTarget,
 };
-use crate::domain::{wire::GitStartRequest, Event, Observed, OperationWrite};
+use crate::domain::{wire::GitStartRequest, Approval, Event, Observed, OperationWrite};
 use keepdeck_fsm_runtime::{supervised, Events};
 use keepdeck_git::{
     checkout::Checkout,
     conflict::{self as file, Choice},
-    operation::{control, start},
+    operation::{branch, control, start},
 };
 
 impl GitOperations {
@@ -28,13 +28,13 @@ impl GitOperations {
         .await
     }
 
-    pub async fn start_integration(
+    pub async fn start_plan(
         &self,
         owner: String,
         key: String,
         request: GitStartRequest,
     ) -> Result<Outcome, Failure> {
-        self.operation(|ask| Event::StartIntegration {
+        self.operation(|ask| Event::StartPlan {
             ask,
             owner,
             key,
@@ -84,11 +84,14 @@ fn perform(checkout: &Checkout, request: &GitConflictActionRequest) -> Result<Ou
 }
 
 fn outcome(result: Result<control::Outcome, control::Error>) -> Result<Outcome, Failure> {
-    match result {
-        Ok(control::Outcome::Completed) => Ok(Outcome::Completed),
-        Ok(control::Outcome::Conflict) => Ok(Outcome::Conflict),
-        Ok(control::Outcome::Unknown) => Ok(Outcome::Unknown),
-        Err(error) => Err(failure(error)),
+    result.map(to_outcome).map_err(failure)
+}
+
+fn to_outcome(value: control::Outcome) -> Outcome {
+    match value {
+        control::Outcome::Completed => Outcome::Completed,
+        control::Outcome::Conflict => Outcome::Conflict,
+        control::Outcome::Unknown => Outcome::Unknown,
     }
 }
 
@@ -110,7 +113,10 @@ fn recorded(
     request: OperationWrite,
 ) -> Result<Outcome, Failure> {
     let pending = match &request {
-        OperationWrite::Start { id, plan } => journal.begin_integration(checkout, id.clone(), plan),
+        OperationWrite::Start { id, plan } => match plan {
+            Approval::Integration(plan) => journal.begin_integration(checkout, id.clone(), plan),
+            Approval::Branch(plan) => journal.begin_branch(checkout, id.clone(), plan),
+        },
         OperationWrite::Conflict(request) => {
             journal.begin_conflict(checkout, request.id.clone(), request.action)
         }
@@ -118,7 +124,25 @@ fn recorded(
     .map_err(|_| Failure::IndexJournal)?;
     let result = match request {
         OperationWrite::Conflict(request) => perform(checkout, &request),
-        OperationWrite::Start { plan, .. } => outcome(start::run(
+        OperationWrite::Start {
+            plan: Approval::Branch(plan),
+            ..
+        } => {
+            let result = branch::run(
+                checkout,
+                &plan.version,
+                &(&plan.action).into(),
+                &plan.target,
+                plan.reference.as_deref(),
+                &plan.evidence,
+            )
+            .map_err(super::branch::failure);
+            result.map(to_outcome)
+        }
+        OperationWrite::Start {
+            plan: Approval::Integration(plan),
+            ..
+        } => outcome(start::run(
             checkout,
             &plan.version,
             plan.kind.into(),
@@ -159,7 +183,11 @@ impl Handler {
                         action: GitConflictAction::Resolve { .. },
                         ..
                     }) => Write::Resolution(checkout.layout()),
-                    _ => Write::Commit(checkout.layout()),
+                    OperationWrite::Start {
+                        plan: Approval::Branch(plan),
+                        ..
+                    } => Write::Shared(checkout.layout(), plan.claim()),
+                    _ => Write::Shared(checkout.layout(), Default::default()),
                 };
                 Ok(guarded(&with_write, &target, generation, write, || {
                     recorded(&journal, checkout, request)

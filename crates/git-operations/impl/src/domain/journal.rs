@@ -34,6 +34,11 @@ pub(crate) enum Operation {
         count: u32,
         lines: bool,
     },
+    Branch {
+        branch: super::wire::GitBranchKind,
+        head: Option<String>,
+        target: String,
+    },
     Integration {
         integration: super::wire::GitIntegrationKind,
         head: String,
@@ -52,7 +57,7 @@ pub(crate) enum Operation {
 impl Operation {
     fn supersedes(&self, earlier: &Self) -> bool {
         match (self, earlier) {
-            (Self::Integration { .. }, _) => false,
+            (Self::Integration { .. } | Self::Branch { .. }, _) => false,
             // A second resolution can refer to an entirely different file,
             // even when the old status index has been reused.
             (
@@ -70,6 +75,13 @@ impl Operation {
 
     fn valid(&self) -> bool {
         match self {
+            Self::Branch { head, target, .. } => {
+                matches!(target.len(), 40 | 64)
+                    && target.bytes().all(|b| b.is_ascii_hexdigit())
+                    && head.as_ref().is_none_or(|oid| {
+                        oid.len() == target.len() && oid.bytes().all(|b| b.is_ascii_hexdigit())
+                    })
+            }
             Self::Conflict { .. } => true,
             Self::Index { count, .. } => *count > 0,
             Self::Commit { oid, tree, .. }
@@ -138,6 +150,8 @@ impl Record {
         let status = match (self.outcome(), observed) {
             (Some(true), _) => Applied,
             (Some(false), _) => Failed,
+            // An unchanged index and HEAD say nothing about another branch.
+            (None, _) if matches!(self.operation, Operation::Branch { .. }) => Unknown,
             (None, None) => Unknown,
             (None, Some((context, index))) => match self.compare(context, index) {
                 Comparison::Before => Before,
@@ -146,6 +160,18 @@ impl Record {
             },
         };
         match self.operation {
+            Operation::Branch {
+                branch,
+                head,
+                target,
+            } => GitIndexRecovery::Branch {
+                id: self.id,
+                at: self.at,
+                operation: branch,
+                head,
+                target,
+                status,
+            },
             Operation::Integration {
                 integration,
                 head,

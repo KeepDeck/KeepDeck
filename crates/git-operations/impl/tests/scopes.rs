@@ -174,7 +174,7 @@ async fn local_commit_rechecks_the_branch_and_index_and_keeps_unstaged_edits() {
         |selected, generation, write, publish| {
             assert_eq!(selected, &target());
             assert_eq!(generation, 1);
-            assert!(matches!(write, Write::Commit(_)));
+            assert!(matches!(write, Write::Shared(_, _)));
             publish()
         },
         move || state.clone(),
@@ -1139,6 +1139,115 @@ async fn rebase_snapshot_keeps_resolved_paths_outside_status_and_inside_checkout
 }
 
 #[tokio::test]
+async fn a_branch_claim_requires_the_latest_preview_and_reopens_as_a_receipt() {
+    use keepdeck_git_operations::domain::wire::{
+        GitBranchAction, GitBranchKind, GitBranchRequest, GitConflictOutcome, GitIndexRecovery,
+        GitIndexStatus, GitIntegrationKind, GitPlanRequest, GitStartRequest,
+    };
+    use keepdeck_git_operations::infrastructure::Write;
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    git(dir, &["init", "-q", "-b", "main"]);
+    git(dir, &["commit", "--allow-empty", "-m", "root"]);
+    git(dir, &["branch", "feature"]);
+    git(dir, &["switch", "feature"]);
+    git(dir, &["commit", "--allow-empty", "-m", "topic"]);
+    git(dir, &["switch", "main"]);
+    let oid = String::from_utf8(
+        command(dir)
+            .args(["rev-parse", "feature"])
+            .output()
+            .unwrap()
+            .stdout,
+    )
+    .unwrap();
+    let oid = oid.trim();
+    let state = roots(dir);
+    let home = tempfile::tempdir().unwrap();
+    let ops = GitOperations::start(
+        home.path().join("git-index.json"),
+        move |_, _, write, publish| {
+            let Write::Shared(_, claim) = write else {
+                panic!("no repository lock")
+            };
+            assert_eq!(claim.names, ["review"]);
+            assert!(!claim.changes_attachment);
+            publish()
+        },
+        move || state.clone(),
+        |_, _| None,
+    );
+    let owner = ops.bind().unwrap();
+    let scope = ops
+        .discover(owner.clone(), target(), 1)
+        .await
+        .unwrap()
+        .scope;
+    let version = ops
+        .snapshot(owner.clone(), scope.clone())
+        .await
+        .unwrap()
+        .version;
+    let prior = ops
+        .plan_integration(
+            owner.clone(),
+            scope.clone(),
+            GitPlanRequest {
+                version: version.clone(),
+                kind: GitIntegrationKind::Merge,
+                target: oid.into(),
+                reference: Some("refs/heads/feature".into()),
+                attempt: 1,
+            },
+        )
+        .await
+        .unwrap();
+    let plan = ops
+        .plan_branch(
+            owner.clone(),
+            scope.clone(),
+            GitBranchRequest {
+                version,
+                action: GitBranchAction::Create {
+                    name: "review".into(),
+                },
+                target: oid.into(),
+                reference: Some("refs/heads/feature".into()),
+                attempt: 2,
+            },
+        )
+        .await
+        .unwrap();
+    let wire = serde_json::to_value(&plan).unwrap();
+    assert_eq!(wire["kind"], "branch");
+    assert!(wire.get("evidence").is_none());
+    let start = |token| {
+        ops.start_plan(
+            owner.clone(),
+            scope.clone(),
+            GitStartRequest {
+                id: uuid::Uuid::new_v4().to_string(),
+                token,
+            },
+        )
+    };
+    assert_eq!(start(prior.token.clone()).await, Err(GitFailure::Stale));
+    assert_eq!(
+        start(plan.token.clone()).await,
+        Ok(GitConflictOutcome::Completed)
+    );
+    assert_eq!(start(plan.token.clone()).await, Err(GitFailure::Stale));
+    let opened = ops.discover(owner, target(), 2).await.unwrap();
+    assert!(
+        matches!(opened.head, GitHead::Branch { branch: GitName::Text(name), .. } if name == "main")
+    );
+    assert!(matches!(opened.recovery, Some(GitIndexRecovery::Branch {
+        operation: GitBranchKind::Create, target, status: GitIndexStatus::Applied, ..
+    }) if target == oid));
+    git(dir, &["show-ref", "--verify", "refs/heads/review"]);
+}
+
+#[tokio::test]
 async fn resolving_a_file_and_finishing_its_merge_are_separate_one_shot_writes() {
     use keepdeck_git_operations::domain::wire::{
         GitConflictAction as Action, GitConflictActionRequest, GitConflictChoice,
@@ -1161,7 +1270,7 @@ async fn resolving_a_file_and_finishing_its_merge_are_separate_one_shot_writes()
             writes
                 .lock()
                 .unwrap()
-                .push(matches!(write, Write::Commit(_)));
+                .push(matches!(write, Write::Shared(_, _)));
             publish()
         },
         move || state.clone(),
@@ -1211,7 +1320,7 @@ async fn resolving_a_file_and_finishing_its_merge_are_separate_one_shot_writes()
         )
     };
     let start = |token| {
-        ops.start_integration(
+        ops.start_plan(
             owner.clone(),
             scope.clone(),
             GitStartRequest {

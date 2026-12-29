@@ -465,7 +465,7 @@ describe("PluginHost", () => {
       changes: vi.fn(),
       compareCommit: vi.fn(),
       file: vi.fn(),
-      conflict: vi.fn(), applyConflict: vi.fn(), planIntegration: vi.fn(), startIntegration: vi.fn(), saveResolution: vi.fn(), commit: vi.fn(), commitRequirements: vi.fn(), prepareIndex: vi.fn(), decideIndex: vi.fn(),
+      conflict: vi.fn(), applyConflict: vi.fn(), planIntegration: vi.fn(), planBranch: vi.fn(), startPlan: vi.fn(), saveResolution: vi.fn(), commit: vi.fn(), commitRequirements: vi.fn(), prepareIndex: vi.fn(), decideIndex: vi.fn(),
       compareLocal: vi.fn(),
       wait: vi.fn(),
     };
