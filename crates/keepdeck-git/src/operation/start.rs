@@ -94,7 +94,7 @@ fn outcome(checkout: &Checkout, private: &File, kind: Kind, plan: &Plan, success
                     && after.status.oid.as_ref() == Some(&plan.head)
                     && heads.as_slice() == std::slice::from_ref(&plan.target) =>
             {
-                return Outcome::Conflict
+                return Outcome::Conflict(after.stop)
             }
             (
                 Kind::Rebase,
@@ -112,7 +112,7 @@ fn outcome(checkout: &Checkout, private: &File, kind: Kind, plan: &Plan, success
                     .get(progress.step as usize - 1)
                     .is_some_and(|entry| entry.oid == stopped) =>
             {
-                return Outcome::Conflict
+                return Outcome::Conflict(after.stop)
             }
             _ => {}
         }

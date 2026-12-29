@@ -302,6 +302,14 @@ pub struct GitSnapshot {
     pub repository: Option<GitRepository>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "gitOperations/")]
+pub enum GitStopMatch {
+    Start,
+    Step,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "gitOperations/")]
@@ -312,6 +320,9 @@ pub struct GitRepository {
     pub behind: Option<u32>,
     pub refs: Vec<GitReference>,
     pub operation: GitOperation,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub stop_match: Option<GitStopMatch>,
     /// Resolutions confirmed for this operation, including unchanged paths.
     pub resolved: Vec<GitName>,
 }

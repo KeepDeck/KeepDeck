@@ -77,7 +77,11 @@ impl GitOperations {
     }
 }
 
-fn perform(checkout: &Checkout, request: &GitConflictActionRequest) -> Result<Outcome, Failure> {
+fn perform(
+    checkout: &Checkout,
+    request: &GitConflictActionRequest,
+    stop: &mut Option<[u8; 32]>,
+) -> Result<Outcome, Failure> {
     use control::Action;
     let action = match request.action {
         GitConflictAction::Resolve { index, choice } => {
@@ -103,17 +107,23 @@ fn perform(checkout: &Checkout, request: &GitConflictActionRequest) -> Result<Ou
         GitConflictAction::Skip => Action::Skip,
         GitConflictAction::Abort => Action::Abort,
     };
-    outcome(control::run(checkout, &request.version, action))
+    outcome(control::run(checkout, &request.version, action), stop)
 }
 
-fn outcome(result: Result<control::Outcome, control::Error>) -> Result<Outcome, Failure> {
+fn outcome(
+    result: Result<control::Outcome, control::Error>,
+    stop: &mut Option<[u8; 32]>,
+) -> Result<Outcome, Failure> {
+    if let Ok(control::Outcome::Conflict(marker)) = result {
+        *stop = marker;
+    }
     result.map(to_outcome).map_err(failure)
 }
 
 fn to_outcome(value: control::Outcome) -> Outcome {
     match value {
         control::Outcome::Completed => Outcome::Completed,
-        control::Outcome::Conflict => Outcome::Conflict,
+        control::Outcome::Conflict(_) => Outcome::Conflict,
         control::Outcome::Unknown => Outcome::Unknown,
     }
 }
@@ -179,13 +189,14 @@ fn recorded(
         }
     }
     .map_err(|_| Failure::IndexJournal)?;
+    let mut stop = None;
     let result = match request {
         OperationWrite::AcknowledgePush(_) => return Err(Failure::Stale),
         OperationWrite::Start {
             plan: Approval::Worktree(_) | Approval::Push(_),
             ..
         } => Err(Failure::WorktreeUnsupported),
-        OperationWrite::Conflict(request) => perform(checkout, &request),
+        OperationWrite::Conflict(request) => perform(checkout, &request, &mut stop),
         OperationWrite::Start {
             plan: Approval::Fetch(_),
             ..
@@ -227,18 +238,26 @@ fn recorded(
         OperationWrite::Start {
             plan: Approval::Integration(plan),
             ..
-        } => outcome(start::run(
-            checkout,
-            &plan.version,
-            plan.kind.into(),
-            &plan.target,
-            plan.reference.as_deref(),
-            &plan.as_ref().into(),
-        )),
+        } => outcome(
+            start::run(
+                checkout,
+                &plan.version,
+                plan.kind.into(),
+                &plan.target,
+                plan.reference.as_deref(),
+                &plan.as_ref().into(),
+            ),
+            &mut stop,
+        ),
     };
     // Reaching the next conflict proves the operation advanced. A lost
     // acknowledgement leaves a Started receipt for discovery, never a retry.
-    if result != Ok(Outcome::Unknown) && pending.finish(result.is_ok()).is_err() {
+    let persisted = match result {
+        Ok(Outcome::Unknown) => return result,
+        Ok(Outcome::Conflict) => pending.stopped(stop),
+        _ => pending.finish(result.is_ok()),
+    };
+    if persisted.is_err() {
         return Ok(Outcome::Unknown);
     }
     result

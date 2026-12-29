@@ -9,6 +9,7 @@ mod inputs;
 mod lock;
 mod partial;
 
+pub(crate) use evidence::state_digest;
 pub use evidence::{evidence, Evidence};
 pub use partial::Partial;
 

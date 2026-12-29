@@ -158,6 +158,7 @@ pub enum GitIndexRecovery {
         status: GitIndexStatus,
     },
     Integration {
+        stopped: bool,
         id: String,
         #[ts(type = "number")]
         at: u64,
@@ -167,6 +168,7 @@ pub enum GitIndexRecovery {
         status: GitIndexStatus,
     },
     Conflict {
+        stopped: bool,
         id: String,
         #[ts(type = "number")]
         at: u64,

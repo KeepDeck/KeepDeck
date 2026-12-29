@@ -244,7 +244,7 @@ mod tests {
 
         let pin = Pin::default();
         pin.checkout.set(Checkout::open(dir).unwrap()).unwrap();
-        let state = snapshot::read(&pin, "scope".into(), true, None).unwrap();
+        let state = snapshot::read(&pin, None, "scope".into(), true, None).unwrap();
         let repo = state.repository.unwrap();
         let reference = |name: &str| {
             let name = GitName::Text(format!("refs/tags/{name}"));
@@ -289,7 +289,7 @@ mod tests {
         let pin = Pin::default();
         pin.checkout.set(Checkout::open(dir).unwrap()).unwrap();
         let walk = Walk::default();
-        let load = || snapshot::read(&pin, "scope".into(), true, Some(&walk.shared)).unwrap();
+        let load = || snapshot::read(&pin, None, "scope".into(), true, Some(&walk.shared)).unwrap();
         load();
         assert!(matches!(*walk.shared.slot.lock().unwrap(), Slot::Opening));
         std::fs::write(dir.join(".git/shallow"), format!("{tip}\n")).unwrap();

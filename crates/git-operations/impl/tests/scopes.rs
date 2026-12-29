@@ -1970,22 +1970,8 @@ async fn resolving_a_file_and_finishing_its_merge_are_separate_one_shot_writes()
         .await
         .unwrap()
         .scope;
-    let snapshot = || ops.snapshot(owner.clone(), scope.clone());
-    let apply = |version: &str, action, token, attempt| {
-        ops.apply_conflict(
-            owner.clone(),
-            scope.clone(),
-            GitConflictActionRequest {
-                id: uuid::Uuid::new_v4().to_string(),
-                version: version.into(),
-                action,
-                token,
-                attempt,
-            },
-        )
-    };
     git(dir, &["merge", "--abort"]);
-    let clean = snapshot().await.unwrap();
+    let clean = ops.snapshot(owner.clone(), scope.clone()).await.unwrap();
     let topic = String::from_utf8(
         command(dir)
             .args(["rev-parse", "topic"])
@@ -2025,7 +2011,32 @@ async fn resolving_a_file_and_finishing_its_merge_are_separate_one_shot_writes()
         Ok(GitConflictOutcome::Conflict)
     );
     assert_eq!(start(approved.token.clone()).await, Err(GitFailure::Stale));
-    let version = snapshot().await.unwrap().version;
+    let reopened = ops.discover(owner.clone(), target(), 2).await.unwrap();
+    assert!(matches!(
+        reopened.recovery,
+        Some(GitIndexRecovery::Integration { stopped: true, .. })
+    ));
+    let scope = reopened.scope;
+    let apply = |version: &str, action, token, attempt| {
+        ops.apply_conflict(
+            owner.clone(),
+            scope.clone(),
+            GitConflictActionRequest {
+                id: uuid::Uuid::new_v4().to_string(),
+                version: version.into(),
+                action,
+                token,
+                attempt,
+            },
+        )
+    };
+    let stopped = ops.snapshot(owner.clone(), scope.clone()).await.unwrap();
+    assert_eq!(
+        stopped.repository.unwrap().stop_match,
+        Some(keepdeck_git_operations::domain::wire::GitStopMatch::Start)
+    );
+    let snapshot = || ops.snapshot(owner.clone(), scope.clone());
+    let version = stopped.version;
     let read = ops
         .conflict(
             owner.clone(),
@@ -2052,6 +2063,10 @@ async fn resolving_a_file_and_finishing_its_merge_are_separate_one_shot_writes()
     );
     assert_eq!(apply(&version, pick, None, 2).await, Err(GitFailure::Stale));
     let ready = snapshot().await.unwrap();
+    assert_eq!(
+        ready.repository.as_ref().unwrap().stop_match,
+        Some(keepdeck_git_operations::domain::wire::GitStopMatch::Start)
+    );
     assert!(matches!(
         ready.repository.unwrap().operation,
         GitOperation::Merge { .. }
@@ -2070,10 +2085,11 @@ async fn resolving_a_file_and_finishing_its_merge_are_separate_one_shot_writes()
         snapshot().await.unwrap().repository.unwrap().operation,
         GitOperation::None
     ));
-    let recovered = ops.discover(owner, target(), 2).await.unwrap().recovery;
+    let recovered = ops.discover(owner, target(), 3).await.unwrap().recovery;
     assert!(matches!(
         recovered,
         Some(GitIndexRecovery::Conflict {
+            stopped: false,
             action: Action::Continue,
             status: GitIndexStatus::Applied,
             ..

@@ -104,11 +104,19 @@ fn progress(hash: &mut Sha256, progress: &Progress) {
 }
 
 fn context(base: &Base, oid: Option<&str>) -> [u8; 32] {
+    state_digest(base.branch.as_deref(), oid, &base.operation)
+}
+
+pub(crate) fn state_digest(
+    branch: Option<&[u8]>,
+    oid: Option<&str>,
+    operation: &Operation,
+) -> [u8; 32] {
     let mut hash = Sha256::new();
     hash.update(b"keepdeck-index-context-v1\0");
-    field(&mut hash, base.branch.as_deref());
+    field(&mut hash, branch);
     field(&mut hash, oid.map(str::as_bytes));
-    match &base.operation {
+    match operation {
         Operation::None => hash.update([0]),
         Operation::Merge { heads } => {
             hash.update([1]);
@@ -141,7 +149,7 @@ fn context(base: &Base, oid: Option<&str>) -> [u8; 32] {
             progress(&mut hash, step);
         }
         Operation::CherryPick { head, sequenced } | Operation::Revert { head, sequenced } => {
-            let tag = if matches!(base.operation, Operation::CherryPick { .. }) {
+            let tag = if matches!(operation, Operation::CherryPick { .. }) {
                 4
             } else {
                 5

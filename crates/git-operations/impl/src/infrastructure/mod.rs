@@ -918,7 +918,7 @@ fn probe(
     let path = match read {
         Read::Open(path) => path,
         Read::Snapshot { include_shared, .. } => {
-            return snapshot::read(pin, scope, include_shared, preload)
+            return snapshot::read(pin, Some(journal), scope, include_shared, preload)
                 .map(|value| Observed::Snapshot(Box::new(value)));
         }
     };

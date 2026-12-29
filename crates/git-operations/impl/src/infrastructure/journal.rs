@@ -414,6 +414,20 @@ impl Journal {
         store.persist(&self.path, Event::AcknowledgePush { id, checkout: key })
     }
 
+    pub(super) fn matching_stop(
+        &self,
+        checkout: &Checkout,
+        marker: Digest,
+    ) -> Option<crate::domain::wire::GitStopMatch> {
+        let key = identity(checkout).ok()?;
+        let mut store = self.lock().ok()?;
+        if store.active.contains(&key) {
+            return None;
+        }
+        store.refresh(&self.path).ok()?;
+        store.records.matching_stop(key, marker)
+    }
+
     pub(super) fn latest(&self, checkout: &Checkout) -> io::Result<Option<Record>> {
         let checkout = identity(checkout)?;
         let mut store = self.lock()?;
@@ -513,6 +527,12 @@ impl Pending<'_> {
         self.journal
             .lock()?
             .persist(&self.journal.path, Event::Prepared(&self.id, digest))
+    }
+
+    pub(super) fn stopped(self, marker: Option<Digest>) -> io::Result<()> {
+        self.journal
+            .lock()?
+            .persist(&self.journal.path, Event::Stopped(&self.id, marker))
     }
 
     pub(super) fn finish(self, applied: bool) -> io::Result<()> {

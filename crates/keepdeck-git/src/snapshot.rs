@@ -32,6 +32,8 @@ pub struct Snapshot {
     pub graph_version: Option<String>,
     pub shallow: Option<Shallow>,
     pub operation: Option<Operation>,
+    /// Matches one observed conflict step, not a claim about its author.
+    pub stop: Option<[u8; 32]>,
     /// Confirmed resolve-undo paths for this step, including paths absent
     /// from status. An empty list says nothing about whether Git can proceed.
     pub resolved: Vec<Vec<u8>>,
@@ -196,7 +198,10 @@ fn observe(
         .as_ref()
         .and_then(|op| resolved::read(path, op, &status))
         .unwrap_or_default();
-    (&status, &operation, &resolved, config).hash(&mut hash);
+    let stop = operation
+        .as_ref()
+        .and_then(|op| stop_marker(checkout, &status, op));
+    (&status, &operation, &resolved, config, stop).hash(&mut hash);
     hash_worktree(dir, &status.entries, &mut hash, files)?;
     Ok(Snapshot {
         status,
@@ -205,9 +210,49 @@ fn observe(
         graph_version,
         shallow,
         operation,
+        stop,
         resolved,
         version: format!("{:016x}", hash.finish()),
     })
+}
+
+// A new merge of the same target may have identical HEAD, index and conflict
+// stages. Both passes of the snapshot must see the same marker instance.
+// Staging a resolution alone must not break the link to the observed stop.
+fn stop_marker(checkout: &Checkout, status: &RepoStatus, op: &Operation) -> Option<[u8; 32]> {
+    use sha2::{Digest, Sha256};
+    let names: &[&str] = match op {
+        Operation::Merge { .. } => &["MERGE_HEAD"],
+        Operation::Rebase {
+            backend: operation::RebaseBackend::Merge,
+            ..
+        } => &[
+            "rebase-merge/orig-head",
+            "rebase-merge/head-name",
+            "rebase-merge/onto",
+            "REBASE_HEAD",
+        ],
+        _ => return None,
+    };
+    let private = open_dir(&checkout.layout().private).ok()?;
+    let mut hash = Sha256::new();
+    hash.update(b"keepdeck-conflict-stop-v1\0");
+    hash.update(crate::index::state_digest(
+        status.branch.as_deref(),
+        status.oid.as_deref(),
+        op,
+    ));
+    for name in names {
+        let marker = stat_beneath(&private, Path::new(name)).ok()?;
+        if marker.kind != Kind::File {
+            return None;
+        }
+        hash.update(marker.dev.to_le_bytes());
+        hash.update(marker.ino.to_le_bytes());
+        hash.update(marker.changed.0.to_le_bytes());
+        hash.update(marker.changed.1.to_le_bytes());
+    }
+    Some(hash.finalize().into())
 }
 
 fn hash_worktree(

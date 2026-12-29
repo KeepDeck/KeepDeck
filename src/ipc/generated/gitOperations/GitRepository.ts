@@ -2,8 +2,9 @@
 import type { GitName } from "./GitName";
 import type { GitOperation } from "./GitOperation";
 import type { GitReference } from "./GitReference";
+import type { GitStopMatch } from "./GitStopMatch";
 
-export type GitRepository = { graphVersion: string, upstream: GitName | null, ahead: number | null, behind: number | null, refs: Array<GitReference>, operation: GitOperation, 
+export type GitRepository = { graphVersion: string, upstream: GitName | null, ahead: number | null, behind: number | null, refs: Array<GitReference>, operation: GitOperation, stopMatch?: GitStopMatch, 
 /**
  * Resolutions confirmed for this operation, including unchanged paths.
  */

@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 pub(super) fn read(
     pin: &super::Pin,
+    journal: Option<&super::journal::Journal>,
     scope: String,
     include_shared: bool,
     preload: Option<&super::graph::Shared>,
@@ -52,6 +53,9 @@ pub(super) fn read(
                 })
                 .collect(),
             operation: operation.into(),
+            stop_match: observation
+                .stop
+                .and_then(|marker| journal?.matching_stop(checkout, marker)),
             resolved: observation.resolved.into_iter().map(Into::into).collect(),
         }),
         (false, None, None, None) => None,

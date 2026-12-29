@@ -143,7 +143,31 @@ fn stopped_merge_can_be_resolved_and_continued() {
             Some(TOPIC),
             &plan
         ),
-        Ok(Outcome::Conflict)
+        Ok(Outcome::Conflict(
+            snapshot::read_for_index(&checkout).unwrap().stop
+        ))
+    );
+    let first = snapshot::read_for_index(&checkout).unwrap();
+    assert!(first.stop.is_some());
+    let _hold = fs::File::open(checkout.layout().private.join("MERGE_HEAD")).unwrap();
+    git(root, &["merge", "--abort"]);
+    let (fresh, plan) = preview(&checkout, Kind::Merge, TOPIC);
+    let next = start::run(
+        &checkout,
+        &fresh,
+        Kind::Merge,
+        &plan.target,
+        Some(TOPIC),
+        &plan,
+    );
+    let restarted = snapshot::read_for_index(&checkout).unwrap();
+    assert_eq!(next, Ok(Outcome::Conflict(restarted.stop)));
+    assert_ne!(first.stop, restarted.stop);
+    assert_eq!(first.graph_version, restarted.graph_version);
+    assert_ne!(first.version, restarted.version);
+    assert_eq!(
+        control::run(&checkout, &first.version, Action::Abort),
+        Err(Error::Changed)
     );
     fs::write(root.join("one"), "resolved\n").unwrap();
     git(root, &["add", "one"]);
@@ -220,7 +244,9 @@ fn skip_reaches_the_second_conflict_and_abort_restores_the_original_tip() {
             Some(MAIN),
             &plan
         ),
-        Ok(Outcome::Conflict)
+        Ok(Outcome::Conflict(
+            snapshot::read_for_index(&checkout).unwrap().stop
+        ))
     );
     assert_eq!(
         git(root, &["rev-parse", "REBASE_HEAD"]),
@@ -228,7 +254,9 @@ fn skip_reaches_the_second_conflict_and_abort_restores_the_original_tip() {
     );
     assert_eq!(
         control::run(&checkout, &version(&checkout), Action::Skip),
-        Ok(Outcome::Conflict)
+        Ok(Outcome::Conflict(
+            snapshot::read_for_index(&checkout).unwrap().stop
+        ))
     );
     assert_eq!(
         git(root, &["rev-parse", "REBASE_HEAD"]),

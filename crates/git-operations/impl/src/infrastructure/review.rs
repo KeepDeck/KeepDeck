@@ -88,7 +88,7 @@ impl ReviewFile {
         let pin = Pin::default();
         pin.checkout.set(checkout).map_err(|_| GitFailure::Stale)?;
         let checkout = pin.checkout.get().ok_or(GitFailure::Revoked)?;
-        let state = snapshot::read(&pin, String::new(), true, None)?;
+        let state = snapshot::read(&pin, None, String::new(), true, None)?;
         let file = match selection {
             Selection::Local(req) => Self::local(&pin, source, &state, req, cancel)?,
             Selection::Commit {

@@ -24,7 +24,7 @@ pub enum Action {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Outcome {
     Completed,
-    Conflict,
+    Conflict(Option<[u8; 32]>),
     /// The command was dispatched but its final effect was not confirmed.
     Unknown,
 }
@@ -431,7 +431,7 @@ fn outcome(checkout: &Checkout, plan: &Plan, action: Action, exit: bool) -> Outc
         ) = (plan.step, after.operation)
         {
             if progress.step > previous.step && progress.total == previous.total {
-                return Outcome::Conflict;
+                return Outcome::Conflict(after.stop);
             }
         }
     }
@@ -739,7 +739,10 @@ mod tests {
         let checkout = stopped(root, true);
         assert_eq!(apply(&checkout, Action::Continue), Err(Unresolved));
         resolve(root, "one");
-        assert_eq!(apply(&checkout, Action::Continue), Ok(Outcome::Conflict));
+        assert!(matches!(
+            apply(&checkout, Action::Continue),
+            Ok(Outcome::Conflict(Some(_)))
+        ));
         resolve(root, "two");
         assert_eq!(apply(&checkout, Action::Continue), Ok(Outcome::Completed));
         assert!(!root.join("editor-ran").exists());
@@ -791,7 +794,10 @@ mod tests {
         assert_eq!(fs::read(&one).unwrap(), b"manual\n");
         assert_eq!(index(), original);
         fs::write(&one, initial).unwrap();
-        assert_eq!(apply(&checkout, Action::Skip), Ok(Outcome::Conflict));
+        assert!(matches!(
+            apply(&checkout, Action::Skip),
+            Ok(Outcome::Conflict(Some(_)))
+        ));
         assert_eq!(fs::read(&one).unwrap(), b"main\n");
         fs::write(root.join("other"), "external\n").unwrap();
         assert_eq!(apply(&checkout, Action::Abort), Err(Dirty));

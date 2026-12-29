@@ -156,6 +156,7 @@ enum Phase {
     Started,
     Prepared(Digest),
     Finished(bool),
+    Stopped(Option<Digest>),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -185,6 +186,7 @@ impl Record {
     pub(crate) fn outcome(&self) -> Option<bool> {
         match self.phase {
             Phase::Finished(applied) => Some(applied),
+            Phase::Stopped(_) => Some(true),
             _ => None,
         }
     }
@@ -284,6 +286,7 @@ impl Record {
                 head,
                 target,
             } => GitIndexRecovery::Integration {
+                stopped: matches!(self.phase, Phase::Stopped(_)),
                 id: self.id,
                 at: self.at,
                 operation: integration,
@@ -292,6 +295,7 @@ impl Record {
                 status,
             },
             Operation::Conflict { conflict } => GitIndexRecovery::Conflict {
+                stopped: matches!(self.phase, Phase::Stopped(_)),
                 id: self.id,
                 at: self.at,
                 action: conflict,
@@ -333,6 +337,26 @@ impl Ledger {
             })
     }
 
+    pub(crate) fn matching_stop(
+        &self,
+        checkout: Digest,
+        marker: Digest,
+    ) -> Option<super::wire::GitStopMatch> {
+        use super::wire::GitStopMatch;
+        let record = self
+            .0
+            .iter()
+            .rev()
+            .find(|r| r.checkout == checkout && matches!(r.phase, Phase::Stopped(_)))?;
+        match record.phase {
+            Phase::Stopped(Some(saved)) if saved == marker => Some(match record.operation {
+                Operation::Integration { .. } => GitStopMatch::Start,
+                _ => GitStopMatch::Step,
+            }),
+            _ => None,
+        }
+    }
+
     pub(crate) fn pending_pushes(&self, checkout: Digest) -> impl Iterator<Item = &Record> {
         self.0.iter().rev().filter(move |r| {
             r.checkout == checkout
@@ -363,6 +387,7 @@ pub(crate) enum Event<'a> {
     },
     Prepared(&'a str, Digest),
     Finished(&'a str, bool),
+    Stopped(&'a str, Option<Digest>),
     AcknowledgePush {
         id: &'a str,
         checkout: Digest,
@@ -423,6 +448,24 @@ pub(crate) fn update(ledger: &Ledger, event: Event<'_>) -> Next<Ledger, ()> {
             };
             // User dismissed this reminder. Never record success or rejection on their behalf.
             records.remove(position);
+        }
+        Event::Stopped(id, marker) => {
+            use super::wire::GitConflictAction::{Continue, Skip};
+            let Some(r) = records.iter_mut().find(|r| r.id == id) else {
+                return stay();
+            };
+            if !matches!(r.phase, Phase::Started)
+                || !matches!(
+                    r.operation,
+                    Operation::Integration { .. }
+                        | Operation::Conflict {
+                            conflict: Continue | Skip
+                        }
+                )
+            {
+                return stay();
+            }
+            r.phase = Phase::Stopped(marker);
         }
         Event::Finished(id, applied) => {
             let Some(r) = records.iter_mut().find(|r| r.id == id) else {
