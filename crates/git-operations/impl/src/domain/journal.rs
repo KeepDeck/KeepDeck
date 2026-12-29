@@ -199,6 +199,12 @@ enum Phase {
     Started,
     Prepared(Digest),
     Finished(bool),
+    // Local evidence at recovery time does not identify the writer.
+    // Keep these shorter than Started to preserve active writers' space.
+    #[serde(rename = "Before")]
+    FetchBefore,
+    #[serde(rename = "After")]
+    FetchAfter,
     Empty,
     Stopped(Option<Digest>),
 }
@@ -235,7 +241,22 @@ impl Record {
                 ..
             }
         ) && matches!(self.phase, Phase::Stopped(_));
-        !paused && self.outcome().is_some()
+        !paused && !self.pending()
+    }
+
+    pub(crate) fn pending(&self) -> bool {
+        matches!(self.phase, Phase::Started | Phase::Prepared(_))
+    }
+
+    fn observed_fetch(&self, tracking: Digest) -> Option<Phase> {
+        if !matches!(self.operation, Operation::Fetch { .. }) || !matches!(self.phase, Phase::Started) {
+            return None;
+        }
+        match self.compare(tracking, None) {
+            Comparison::Before => Some(Phase::FetchBefore),
+            Comparison::After => Some(Phase::FetchAfter),
+            Comparison::Diverged => None,
+        }
     }
 
     pub(crate) fn outcome(&self) -> Option<bool> {
@@ -282,6 +303,8 @@ impl Record {
         let empty = matches!(self.phase, Phase::Empty).then_some(true);
         use GitIndexStatus::*;
         let status = match (self.outcome(), observed) {
+            _ if matches!(self.phase, Phase::FetchBefore) => Before,
+            _ if matches!(self.phase, Phase::FetchAfter) => After,
             (Some(true), _) => Applied,
             (Some(false), _) => Failed,
             // An unchanged index and HEAD say nothing about another branch.
@@ -456,6 +479,8 @@ impl Ledger {
                     && !matches!(&r.operation,Operation::Reset {point,..} if !valid_id(point))
                     && ids.insert(&r.id)
                     && r.operation.valid()
+                    && (!matches!(r.phase, Phase::FetchBefore | Phase::FetchAfter)
+                        || matches!(r.operation, Operation::Fetch { .. }))
                     && r.at <= LAST_DATE
             })
     }
@@ -535,7 +560,7 @@ impl Ledger {
             .rev()
             .filter(|r| r.checkout == checkout)
             .skip(1)
-            .find(|r| r.outcome().is_none())
+            .find(|r| r.pending())
     }
 }
 
@@ -551,6 +576,11 @@ pub(crate) enum Event<'a> {
         original: Option<Digest>,
     },
     Prepared(&'a str, Digest),
+    ObserveFetch {
+        checkout: Digest,
+        id: &'a str,
+        tracking: Digest,
+    },
     Finished(&'a str, bool),
     Empty(&'a str),
     Stopped(&'a str, Option<Digest>),
@@ -695,12 +725,19 @@ pub(crate) fn update(ledger: &Ledger, event: Event<'_>) -> Next<Ledger, ()> {
             // No ref was published. Do not settle any older unknown write.
             r.phase = Phase::Empty;
         }
+        Event::ObserveFetch { checkout, id, tracking } => {
+            let Some(r) = records.iter_mut().find(|r| r.id == id && r.checkout == checkout) else {
+                return stay();
+            };
+            let Some(phase) = r.observed_fetch(tracking) else { return stay() };
+            r.phase = phase;
+        }
         Event::Finished(id, applied) => {
             let Some(r) = records.iter_mut().find(|r| r.id == id) else {
                 return stay();
             };
             let index = matches!(r.operation, Operation::Index { .. });
-            if r.outcome().is_some() || (applied && index && !matches!(r.phase, Phase::Prepared(_)))
+            if !r.pending() || (applied && index && !matches!(r.phase, Phase::Prepared(_)))
             {
                 return stay();
             }
@@ -864,6 +901,42 @@ mod tests {
                 .recovery(now.map(|byte| ([byte; 32], None)), None);
             assert!(matches!(item,GitIndexRecovery::Fetch {status,..} if status == expected));
         }
+        let observe = |byte| Event::ObserveFetch {
+            id: "1", checkout: [1; 32], tracking: [byte; 32],
+        };
+        assert!(update(&reopened, observe(4)).state.is_none());
+        let mut full = reopened;
+        for n in 2..=LIMIT {
+            full = step(&full, begin(n, 1));
+        }
+        assert!(update(&full, begin(LIMIT + 1, 1)).state.is_none());
+        for byte in [3, 9] {
+            let recovered = step(&ledger, observe(byte));
+            let next = step(&recovered, begin(2, 1));
+            assert!(next.earlier_interruption([1; 32]).is_none());
+            let observed = step(&full, observe(byte));
+            assert!(observed.0[0].reclaimable());
+            assert!(update(&observed, Event::Finished("1", true)).state.is_none());
+            let admitted = step(&observed, begin(LIMIT + 1, 1));
+            assert_eq!(admitted.0.len(), LIMIT);
+            assert_eq!(admitted.0[0].id, "2");
+        }
+    }
+
+    #[test]
+    fn a_local_tracking_match_cannot_settle_an_interrupted_remote_edit() {
+        let mut event = begin(1, 1);
+        if let Event::Begin { operation, .. } = &mut event {
+            *operation = Operation::Remote { remote: super::super::wire::GitRemoteKind::SetUrl };
+        }
+        let ledger = step(&Ledger::default(), event);
+        assert!(update(&ledger, Event::ObserveFetch {
+            checkout: [1; 32], id: "1", tracking: [3; 32],
+        }).state.is_none());
+        let ledger = step(&ledger, begin(2, 1));
+        let earlier = ledger.earlier_interruption([1; 32]).unwrap().clone();
+        assert!(matches!(earlier.recovery(Some(([3; 32], None)), None),
+            GitIndexRecovery::Remote { status: GitIndexStatus::Unknown, .. }));
     }
 
     #[test]

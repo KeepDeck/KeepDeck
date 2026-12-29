@@ -613,6 +613,16 @@ impl Journal {
         store.records.matching_stop(key, marker)
     }
 
+    fn observe_fetch(&self, checkout: &Checkout, id: &str, tracking: Digest) -> io::Result<()> {
+        checkout.verify().map_err(|_| invalid())?;
+        let key = identity(checkout)?;
+        let mut store = self.lock()?;
+        if store.active.contains(&key) {
+            return Err(ErrorKind::WouldBlock.into());
+        }
+        store.persist(&self.path, Event::ObserveFetch { checkout: key, id, tracking })
+    }
+
     fn latest(&self, checkout: &Checkout) -> io::Result<Option<(Record, Option<Record>)>> {
         let checkout = identity(checkout)?;
         let mut store = self.lock()?;
@@ -684,7 +694,7 @@ pub(super) fn recover(
         Err(_) => return Ok((Some(GitIndexRecovery::Unavailable), None)),
     };
     let needs_index = std::iter::once(&latest).chain(earlier.as_ref()).any(|r| {
-        r.outcome().is_none()
+        r.pending()
             && !matches!(r.operation, Operation::Push { .. } | Operation::Fetch { .. })
     });
     let local = if needs_index {
@@ -697,8 +707,8 @@ pub(super) fn recover(
         None
     };
     Ok((
-        Some(observe(checkout, latest, current, local)),
-        earlier.map(|r| observe(checkout, r, current, local)),
+        Some(observe(checkout, journal, latest, current, local)),
+        earlier.map(|r| observe(checkout, journal, r, current, local)),
     ))
 }
 
@@ -713,6 +723,7 @@ pub(super) fn index_locked(checkout: &Checkout) -> Option<bool> {
 
 fn observe(
     checkout: &Checkout,
+    journal: &Journal,
     record: Record,
     current: Option<&str>,
     local: Option<(Digest, Option<Digest>)>,
@@ -722,16 +733,19 @@ fn observe(
     if matches!(record.operation, Operation::Push { .. }) {
         return record.recovery(None, None);
     }
-    let observed = if record.outcome().is_none() {
+    let observed = if record.pending() {
         if let Operation::Fetch {
             fetch: remote,
             destination,
             ..
         } = &record.operation
         {
-            fetch::observe(checkout, remote, destination)
-                .ok()
-                .map(|now| (now, None))
+            fetch::observe(checkout, remote, destination).ok().map(|now| {
+                // A failed save keeps the old interruption protected.
+                // Still report what we could observe in this checkout.
+                let _ = journal.observe_fetch(checkout, &record.id, now);
+                (now, None)
+            })
         } else {
             local
         }
@@ -1294,7 +1308,11 @@ mod tests {
             other => panic!("expected a tracking receipt, got {other:?}"),
         };
         assert_eq!(status(), GitIndexStatus::Before);
+        assert_ne!(fs::read_to_string(&path).unwrap(), receipt);
         git(dir, &["update-ref", reference, "HEAD"], b"");
+        assert_eq!(status(), GitIndexStatus::Before);
+        // Recreate the same crash with publication on the other side.
+        fs::write(&path, &receipt).unwrap();
         fs::write(dir.join("file"), b"dirty").unwrap();
         git(dir, &["add", "file"], b"");
         assert_eq!(status(), GitIndexStatus::After);
@@ -1303,6 +1321,8 @@ mod tests {
             &["update-ref", "refs/remotes/private-server/other", "HEAD"],
             b"",
         );
+        assert_eq!(status(), GitIndexStatus::After);
+        fs::write(&path, &receipt).unwrap();
         assert_eq!(status(), GitIndexStatus::Diverged);
         git(
             dir,
