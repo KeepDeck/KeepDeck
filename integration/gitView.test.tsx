@@ -264,6 +264,19 @@ it("keeps the Git draft through a document move but drops it when the workspace 
     expect(current()).toBe("last");
     expect(await jump(change(), "ArrowUp")).toBe(true);
     expect(current()).toBe("first");
+    // PortableTab adopts the same nodes, whose prototypes can still belong
+    // to the document where React created them.
+    const sameButton = closeDiff();
+    document.body.appendChild(host);
+    await show("panel");
+    expect(closeDiff()).toBe(sameButton);
+    expect(await jump(sameButton, "ArrowDown")).toBe(true);
+    expect(current()).toBe("last");
+    detached.body.appendChild(host);
+    await show("window");
+    expect(closeDiff()).toBe(sameButton);
+    expect(await jump(sameButton, "ArrowUp")).toBe(true);
+    expect(current()).toBe("first");
     expect(await jump(field(), "ArrowDown")).toBe(false);
     await show("window", false);
     expect(await jump(closeDiff(), "ArrowDown")).toBe(false);
