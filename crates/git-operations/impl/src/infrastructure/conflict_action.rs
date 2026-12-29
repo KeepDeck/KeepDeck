@@ -153,6 +153,28 @@ fn recorded(
     request: OperationWrite,
     slot: Option<Slot>,
 ) -> Result<Outcome, Failure> {
+    if let OperationWrite::Start {
+        id,
+        plan: Approval::Integration(plan),
+    } = &request
+    {
+        if plan.rewrite.is_some() {
+            return super::rewrite::run(journal, checkout, id.clone(), plan);
+        }
+    }
+    if !matches!(
+        &request,
+        OperationWrite::Conflict(GitConflictActionRequest {
+            action: GitConflictAction::Resolve { .. },
+            ..
+        }) | OperationWrite::AcknowledgePush(_)
+    ) && journal
+        .rewrite_marker(checkout)
+        .map_err(|_| Failure::IndexJournal)?
+        .is_some()
+    {
+        return Err(Failure::Busy);
+    }
     let mut download = None;
     let pending = match &request {
         OperationWrite::AcknowledgePush(id) => {
@@ -386,6 +408,16 @@ impl Handler {
                         plan: Approval::Branch(plan),
                         ..
                     } => Write::Shared(checkout.layout(), plan.claim()),
+                    OperationWrite::Start {
+                        plan: Approval::Integration(plan),
+                        ..
+                    } if plan.rewrite.is_some() => Write::Shared(
+                        checkout.layout(),
+                        keepdeck_lifecycle_api::BranchClaim {
+                            changes_attachment: true,
+                            names: vec![plan.branch.clone()],
+                        },
+                    ),
                     _ => Write::Shared(checkout.layout(), Default::default()),
                 };
                 Ok(guarded(&with_write, &target, generation, write, || {

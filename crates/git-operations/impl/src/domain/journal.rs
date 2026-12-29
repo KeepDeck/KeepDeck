@@ -67,6 +67,8 @@ pub(crate) enum Operation {
     },
     Integration {
         integration: super::wire::GitIntegrationKind,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rewrite: Option<String>,
         head: String,
         target: String,
     },
@@ -335,7 +337,9 @@ impl Record {
                 integration,
                 head,
                 target,
+                rewrite,
             } => GitIndexRecovery::Integration {
+                rewrite,
                 observed: match current {
                     Some(oid) if oid == head => GitIntegrationHead::Original,
                     Some(oid) if oid == target => GitIntegrationHead::Target,
@@ -388,6 +392,25 @@ impl Ledger {
             && self.0.iter().all(|r| {
                 valid_id(&r.id) && ids.insert(&r.id) && r.operation.valid() && r.at <= LAST_DATE
             })
+    }
+
+    // A missing marker for an active rewrite means interrupted execution.
+    // Only the most recent receipt can authorize a matching checkpoint.
+    pub(crate) fn rewrite(&self, checkout: Digest) -> Option<(&str, Option<Digest>)> {
+        self.0
+            .iter()
+            .rev()
+            .find_map(|r| match &r.operation {
+                Operation::Integration {
+                    rewrite: Some(id), ..
+                } if r.checkout == checkout => Some(match r.phase {
+                    Phase::Finished(_) => None,
+                    Phase::Stopped(marker) => Some((id.as_str(), marker)),
+                    _ => Some((id.as_str(), None)),
+                }),
+                _ => None,
+            })
+            .flatten()
     }
 
     pub(crate) fn matching_stop(
@@ -464,8 +487,30 @@ pub(crate) fn update(ledger: &Ledger, event: Event<'_>) -> Next<Ledger, ()> {
             if !operation.valid() || at > LAST_DATE || records.iter().any(|r| r.id == id) {
                 return stay();
             }
+            if let Operation::Integration {
+                rewrite: Some(active),
+                ..
+            } = &operation
+            {
+                for r in records.iter_mut().filter(|r| r.checkout == checkout) {
+                    if matches!(&r.operation,Operation::Integration {rewrite:Some(previous),..} if previous==active)
+                        && matches!(r.phase, Phase::Stopped(_))
+                    {
+                        r.phase = Phase::Finished(true);
+                    }
+                }
+            }
             if records.len() >= LIMIT {
-                let Some(oldest) = records.iter().position(|r| r.outcome().is_some()) else {
+                let Some(oldest) = records.iter().position(|r| {
+                    let paused = matches!(
+                        r.operation,
+                        Operation::Integration {
+                            rewrite: Some(_),
+                            ..
+                        }
+                    ) && matches!(r.phase, Phase::Stopped(_));
+                    !paused && r.outcome().is_some()
+                }) else {
                     return stay();
                 };
                 records.remove(oldest);

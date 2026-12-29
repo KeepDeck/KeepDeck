@@ -184,6 +184,13 @@ fn publish(
     cancelled: &AtomicBool,
     journal: &Journal,
 ) -> ResultOfCommit {
+    if journal
+        .rewrite_marker(checkout)
+        .map_err(|_| GitFailure::IndexJournal)?
+        .is_some()
+    {
+        return Err(GitFailure::Busy);
+    }
     let mut pending = None;
     let result = candidate.apply_cancellable(checkout, cancelled, |prepared| {
         pending = Some(journal.begin_commit(checkout, id, prepared)?);

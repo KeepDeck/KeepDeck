@@ -121,6 +121,7 @@ impl fmt::Debug for GitConflictActionRequest {
 #[ts(export, export_to = "gitOperations/")]
 pub enum GitConflictOutcome {
     Completed,
+    Paused,
     Partial,
     Conflict,
     Unknown,

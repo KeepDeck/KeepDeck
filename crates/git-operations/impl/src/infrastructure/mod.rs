@@ -17,6 +17,7 @@ mod remote;
 pub mod review;
 pub mod review_access;
 mod revision;
+mod rewrite;
 mod setup;
 mod snapshot;
 mod stash;

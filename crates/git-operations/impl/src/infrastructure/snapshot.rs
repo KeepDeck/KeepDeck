@@ -52,7 +52,12 @@ pub(super) fn read(
                     upstream: reference.upstream.map(Into::into),
                 })
                 .collect(),
-            operation: operation.into(),
+            operation: journal
+                .and_then(|journal| super::rewrite::status(journal, checkout, &observation.version))
+                .map_or_else(
+                    || operation.into(),
+                    |status| GitOperation::Rewrite { status },
+                ),
             stop_match: observation
                 .stop
                 .and_then(|marker| journal?.matching_stop(checkout, marker)),

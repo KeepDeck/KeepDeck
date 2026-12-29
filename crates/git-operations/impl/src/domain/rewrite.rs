@@ -71,7 +71,129 @@ pub(crate) fn arrange<'a>(
     if groups.is_empty() {
         return Err(invalid);
     }
-    Ok(GitRewritePlan { steps, groups })
+    Ok(GitRewritePlan {
+        steps,
+        groups,
+        resume: None,
+    })
+}
+
+use keepdeck_fsm::{stay, to, Next};
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub(crate) struct Cursor {
+    pub group: usize,
+    pub member: usize,
+    pub phase: Phase,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum Phase {
+    #[default]
+    Ready,
+    Applying,
+    Conflict,
+    Edit,
+    Committing,
+    Finished,
+}
+
+pub(crate) enum Event {
+    Start,
+    Applied { conflict: bool },
+    Resume { abort: bool },
+    Committed,
+}
+
+pub(crate) enum Effect {
+    Apply,
+    Commit,
+    Pause,
+    Restore,
+    Publish,
+}
+
+impl Cursor {
+    pub(crate) fn paused(&self) -> bool {
+        matches!(self.phase, Phase::Edit | Phase::Conflict)
+    }
+
+    pub(crate) fn resume(
+        self,
+        plan: &mut GitRewritePlan,
+        abort: bool,
+        message: Option<String>,
+        unchanged: bool,
+        resolved: bool,
+    ) -> Result<(), GitFailure> {
+        if !self.paused() || (abort && (!unchanged || message.is_some())) || (!abort && !resolved) {
+            return Err(GitFailure::Stale);
+        }
+        let group = plan.groups.get_mut(self.group).ok_or(GitFailure::Stale)?;
+        if let Some(text) = message {
+            if text.trim().is_empty() || text.contains('\0') || text.len() > MAX_MESSAGE {
+                return Err(GitFailure::CommitMessage);
+            }
+            group.message = text;
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn update(plan: &GitRewritePlan, state: Cursor, event: Event) -> Next<Cursor, Effect> {
+    let Some(group) = plan.groups.get(state.group) else {
+        return stay();
+    };
+    let mut next = state;
+    let effect = match (state.phase, event) {
+        (Phase::Ready, Event::Start) => {
+            next.phase = Phase::Applying;
+            Effect::Apply
+        }
+        (Phase::Edit | Phase::Conflict, Event::Resume { abort: true }) => {
+            next.phase = Phase::Finished;
+            Effect::Restore
+        }
+        (Phase::Applying, Event::Applied { conflict: true }) => {
+            next.phase = Phase::Conflict;
+            Effect::Pause
+        }
+        (Phase::Conflict, Event::Resume { abort: false })
+        | (Phase::Applying, Event::Applied { conflict: false }) => {
+            if state.member + 1 < group.members.len() {
+                next.member += 1;
+                next.phase = Phase::Applying;
+                Effect::Apply
+            } else if plan
+                .steps
+                .iter()
+                .any(|s| s.action == Action::Edit && group.members.first() == Some(&s.oid))
+            {
+                next.phase = Phase::Edit;
+                Effect::Pause
+            } else {
+                next.phase = Phase::Committing;
+                Effect::Commit
+            }
+        }
+        (Phase::Edit, Event::Resume { abort: false }) => {
+            next.phase = Phase::Committing;
+            Effect::Commit
+        }
+        (Phase::Committing, Event::Committed) if state.group + 1 < plan.groups.len() => {
+            next.group += 1;
+            next.member = 0;
+            next.phase = Phase::Applying;
+            Effect::Apply
+        }
+        (Phase::Committing, Event::Committed) => {
+            next.phase = Phase::Finished;
+            Effect::Publish
+        }
+        _ => return stay(),
+    };
+    to(next).run(effect)
 }
 
 #[cfg(test)]
@@ -118,6 +240,28 @@ mod tests {
             ]),
             Err(GitFailure::CommitMessage)
         ));
+    }
+    #[test]
+    fn conflict_in_a_fold_resumes_without_reapplying_and_still_stops_for_edit() {
+        let plan = plan(&[("a", Edit, None), ("b", Squash, None), ("c", Pick, None)]).unwrap();
+        let mut cursor = Cursor::default();
+        for (event, phase, member) in [
+            (Event::Start, Phase::Applying, 0),
+            (Event::Applied { conflict: false }, Phase::Applying, 1),
+            (Event::Applied { conflict: true }, Phase::Conflict, 1),
+            (Event::Resume { abort: false }, Phase::Edit, 1),
+            (Event::Resume { abort: false }, Phase::Committing, 1),
+            (Event::Committed, Phase::Applying, 0),
+        ] {
+            let next = update(&plan, cursor, event);
+            cursor = next.state.unwrap();
+            assert!(cursor.phase == phase);
+            assert_eq!(cursor.member, member);
+        }
+        assert_eq!(cursor.group, 1);
+        assert!(update(&plan, cursor, Event::Resume { abort: true })
+            .effects
+            .is_empty());
     }
     #[test]
     fn rewrite_combines_messages_in_reordered_groups_and_preserves_explicit_text() {

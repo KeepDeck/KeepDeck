@@ -407,6 +407,9 @@ pub struct GitStage {
 #[ts(export, export_to = "gitOperations/")]
 pub enum GitOperation {
     None,
+    Rewrite {
+        status: GitRewriteStatus,
+    },
     Merge {
         heads: Vec<String>,
     },

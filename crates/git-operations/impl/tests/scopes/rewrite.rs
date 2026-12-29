@@ -1,0 +1,296 @@
+use super::{command, git, roots, target, GitOperations};
+use keepdeck_git_operations::domain::wire::{
+    GitConflictOutcome as Outcome, GitFailure, GitIntegrationKind, GitOperation, GitPlanRequest,
+    GitRewriteAction as Action, GitRewriteRequest as Request, GitRewriteStatus as Status,
+    GitRewriteStep, GitStartRequest,
+};
+use keepdeck_git_operations::infrastructure::Write;
+use std::{fs, path::Path};
+use uuid::Uuid;
+
+fn read(root: &Path, args: &[&str]) -> String {
+    let output = command(root).args(args).output().unwrap();
+    assert!(output.status.success());
+    String::from_utf8(output.stdout).unwrap().trim().to_owned()
+}
+
+fn fixture(root: &Path) -> (String, Vec<GitRewriteStep>) {
+    fs::create_dir(root).unwrap();
+    git(root, &["init", "-qb", "main"]);
+    git(root, &["config", "user.name", "Writer"]);
+    git(root, &["config", "user.email", "writer@example.invalid"]);
+    fs::write(root.join("keep"), "keep").unwrap();
+    let change = |path, text| {
+        fs::write(root.join(path), text).unwrap();
+        git(root, &["add", "."]);
+        git(root, &["commit", "-qm", text]);
+        read(root, &["rev-parse", "HEAD"])
+    };
+    let base = change("one", "base");
+    let steps = [
+        change("one", "first"),
+        change("two", "second"),
+        change("one", "third"),
+    ]
+    .into_iter()
+    .map(|oid| GitRewriteStep {
+        oid,
+        action: Action::Pick,
+        message: None,
+    })
+    .collect();
+    (base, steps)
+}
+
+struct Session {
+    ops: GitOperations,
+    owner: String,
+    scope: String,
+}
+
+impl Session {
+    async fn open(root: &Path) -> Self {
+        let state = roots(root);
+        let ops = GitOperations::start(
+            |_, _, _| unreachable!(),
+            root.parent().unwrap().join("journal"),
+            |_, _, write, publish| {
+                assert!(
+                    matches!(write,Write::Shared(_,claim) if claim.changes_attachment && claim.names==["main"])
+                );
+                publish()
+            },
+            move || state.clone(),
+            |_, _| None,
+        );
+        let owner = ops.bind().unwrap();
+        let scope = ops
+            .discover(owner.clone(), target(), 1)
+            .await
+            .unwrap()
+            .scope;
+        Self { ops, owner, scope }
+    }
+
+    async fn status(&self) -> GitOperation {
+        self.ops
+            .snapshot(self.owner.clone(), self.scope.clone())
+            .await
+            .unwrap()
+            .repository
+            .unwrap()
+            .operation
+    }
+
+    async fn preview(&self, base: &str, attempt: u64, req: Request) -> Result<String, GitFailure> {
+        let version = self
+            .ops
+            .snapshot(self.owner.clone(), self.scope.clone())
+            .await
+            .unwrap()
+            .version;
+        let result = self
+            .ops
+            .plan_integration(
+                self.owner.clone(),
+                self.scope.clone(),
+                GitPlanRequest {
+                    version,
+                    attempt,
+                    target: base.into(),
+                    kind: GitIntegrationKind::Rebase,
+                    reference: None,
+                    rewrite: Some(req),
+                },
+            )
+            .await?;
+        Ok(result.token.clone())
+    }
+
+    async fn start(&self, id: &str, token: &str) -> Result<Outcome, GitFailure> {
+        self.ops
+            .start_plan(
+                self.owner.clone(),
+                self.scope.clone(),
+                GitStartRequest {
+                    id: id.into(),
+                    token: token.into(),
+                },
+            )
+            .await
+    }
+}
+
+fn id() -> String {
+    Uuid::new_v4().to_string()
+}
+
+#[tokio::test]
+async fn edit_reopens_without_unmerged_files_and_commits_the_confirmed_message_and_index() {
+    let home = tempfile::tempdir().unwrap();
+    let root = &home.path().join("repo");
+    let (base, mut steps) = fixture(root);
+    steps[0].action = Action::Edit;
+    steps[1].action = Action::Fixup;
+    steps[2].action = Action::Drop;
+    let session = Session::open(root).await;
+    let token = session
+        .preview(&base, 1, Request::Plan { steps: Some(steps) })
+        .await
+        .unwrap();
+    let original = id();
+    assert_eq!(session.start(&original, &token).await, Ok(Outcome::Paused));
+    assert_eq!(session.start(&id(), &token).await, Err(GitFailure::Stale));
+    drop(session);
+    let session = Session::open(root).await;
+    assert!(
+        matches!(session.status().await,GitOperation::Rewrite{status:Status::Paused{id,conflict:false,can_abort:true,..}} if id==original)
+    );
+    fs::remove_file(root.join("keep")).unwrap();
+    assert!(session
+        .preview(
+            &base,
+            1,
+            Request::Resume {
+                id: original.clone(),
+                abort: true,
+                message: None
+            }
+        )
+        .await
+        .is_err());
+    assert!(!root.join("keep").exists());
+    fs::write(root.join("keep"), "keep").unwrap();
+    fs::write(root.join("one"), "edited").unwrap();
+    git(root, &["add", "one"]);
+    let token = session
+        .preview(
+            &base,
+            2,
+            Request::Resume {
+                id: original,
+                abort: false,
+                message: Some("Changed".into()),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(session.start(&id(), &token).await, Ok(Outcome::Completed));
+    assert_eq!(read(root, &["log", "-1", "--format=%s"]), "Changed");
+    assert_eq!(read(root, &["show", "HEAD:one"]), "edited");
+    assert_eq!(read(root, &["show", "HEAD:two"]), "second");
+    assert_eq!(read(root, &["rev-parse", "main^"]), base);
+    assert_eq!(session.status().await, GitOperation::None);
+}
+
+async fn conflict(root: &Path) -> (String, String, String) {
+    let (base, mut steps) = fixture(root);
+    let original = steps[2].oid.clone();
+    steps.rotate_left(1);
+    steps[2].action = Action::Drop;
+    let session = Session::open(root).await;
+    let token = session
+        .preview(&base, 1, Request::Plan { steps: Some(steps) })
+        .await
+        .unwrap();
+    let start = id();
+    assert_eq!(session.start(&start, &token).await, Ok(Outcome::Conflict));
+    assert_eq!(read(root, &["rev-parse", "main"]), original);
+    (base, original, start)
+}
+
+#[tokio::test]
+async fn conflict_after_a_group_reopens_and_continues_from_the_resolution() {
+    let home = tempfile::tempdir().unwrap();
+    let root = &home.path().join("repo");
+    let (base, _, start) = conflict(root).await;
+    let session = Session::open(root).await;
+    assert!(matches!(
+        session.status().await,
+        GitOperation::Rewrite {
+            status: Status::Paused {
+                group: 2,
+                can_continue: false,
+                conflict: true,
+                ..
+            }
+        }
+    ));
+    fs::write(root.join("one"), "resolved").unwrap();
+    git(root, &["add", "one"]);
+    let token = session
+        .preview(
+            &base,
+            1,
+            Request::Resume {
+                id: start,
+                abort: false,
+                message: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(session.start(&id(), &token).await, Ok(Outcome::Completed));
+    assert_eq!(read(root, &["show", "main:one"]), "resolved");
+    assert_eq!(read(root, &["log", "-2", "--format=%s"]), "third\nsecond");
+    assert_eq!(read(root, &["rev-parse", "main^^"]), base);
+}
+
+#[tokio::test]
+async fn abort_discards_only_an_unchanged_stop_and_reattaches_the_original_branch() {
+    let home = tempfile::tempdir().unwrap();
+    let root = &home.path().join("repo");
+    let (base, original, start) = conflict(root).await;
+    let session = Session::open(root).await;
+    let token = session
+        .preview(
+            &base,
+            1,
+            Request::Resume {
+                id: start,
+                abort: true,
+                message: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(session.start(&id(), &token).await, Ok(Outcome::Completed));
+    assert_eq!(read(root, &["rev-parse", "HEAD"]), original);
+    assert_eq!(read(root, &["symbolic-ref", "HEAD"]), "refs/heads/main");
+    assert_eq!(read(root, &["status", "--short"]), "");
+}
+
+#[tokio::test]
+async fn lost_checkpoint_after_confirmation_is_unknown_and_never_resets() {
+    let home = tempfile::tempdir().unwrap();
+    let root = &home.path().join("repo");
+    let (base, original, start) = conflict(root).await;
+    let session = Session::open(root).await;
+    let token = session
+        .preview(
+            &base,
+            1,
+            Request::Resume {
+                id: start,
+                abort: true,
+                message: None,
+            },
+        )
+        .await
+        .unwrap();
+    let file = fs::read_dir(home.path())
+        .unwrap()
+        .flatten()
+        .find(|f| f.file_name().to_string_lossy().contains(".rewrite-"))
+        .unwrap();
+    fs::write(file.path(), b"{}").unwrap();
+    assert!(session.start(&id(), &token).await.is_err());
+    assert!(matches!(
+        session.status().await,
+        GitOperation::Rewrite {
+            status: Status::Unknown
+        }
+    ));
+    assert_eq!(read(root, &["rev-parse", "main"]), original);
+    assert!(read(root, &["status", "--short"]).contains("UU one"));
+}

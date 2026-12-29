@@ -184,6 +184,9 @@ pub enum GitIndexRecovery {
         status: GitIndexStatus,
     },
     Integration {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        rewrite: Option<String>,
         stopped: bool,
         observed: GitIntegrationHead,
         index: GitCommitIndexStatus,

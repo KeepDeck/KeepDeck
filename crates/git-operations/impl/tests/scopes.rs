@@ -3123,3 +3123,6 @@ async fn rewrite_reads_the_exact_ancestor_range_and_warns_about_published_commit
     assert_eq!(groups[0].members,[b,a]);
     assert_eq!(groups[0].message,"second\n");
 }
+
+#[path = "scopes/rewrite.rs"]
+mod rewrite;

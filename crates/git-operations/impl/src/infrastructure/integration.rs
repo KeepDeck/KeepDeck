@@ -63,23 +63,28 @@ pub(super) fn preview(
     };
     let checkout = pin.checkout.get().ok_or(GitFailure::Revoked)?;
     let (plan, rewrite) = content::checked(checkout, cancelled, || {
-        if let Some(crate::domain::wire::GitRewriteRequest::Plan { steps }) = request.rewrite {
+        use crate::domain::wire::GitRewriteRequest;
+        if let Some(rewrite) = request.rewrite {
             if request.kind != GitIntegrationKind::Rebase {
                 return Err(GitFailure::OperationUnsupported);
             }
-            let (plan, messages) = plan::rewrite(
-                checkout,
-                &request.version,
-                &request.target,
-                request.reference.as_deref(),
-            )
-            .map_err(super::conflict_action::failure)?;
-            let originals = plan
-                .commits
-                .iter()
-                .map(|row| row.oid.as_str())
-                .zip(messages.iter().map(String::as_str));
-            let approved = crate::domain::rewrite::arrange(originals, steps)?;
+            let (plan, approved) = match rewrite {
+                GitRewriteRequest::Plan { steps } => super::rewrite::initial(
+                    checkout,
+                    &request.version,
+                    &request.target,
+                    request.reference.as_deref(),
+                    steps,
+                )?,
+                GitRewriteRequest::Resume { id, abort, message } => {
+                    if request.reference.is_some() {
+                        return Err(GitFailure::OperationUnsupported);
+                    }
+                    let (plan, approved, ..) = super::rewrite::Resume { id, abort, message }
+                        .preview(journal, checkout, &request.version, &request.target)?;
+                    (plan, approved)
+                }
+            };
             return Ok((plan, Some(approved)));
         }
         plan::preview(

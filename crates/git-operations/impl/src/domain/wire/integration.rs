@@ -9,7 +9,7 @@ pub enum GitIntegrationKind {
     Rebase,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, TS)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "gitOperations/")]
 pub enum GitRelation {
@@ -81,7 +81,7 @@ pub struct GitPlanRequest {
     pub attempt: u64,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, TS)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "gitOperations/")]
 pub struct GitPlanEntry {
@@ -89,7 +89,7 @@ pub struct GitPlanEntry {
     pub subject: String,
 }
 
-#[derive(Clone, Eq, PartialEq, Serialize, TS)]
+#[derive(Clone, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "gitOperations/")]
 pub struct GitIntegrationPlan {
@@ -163,11 +163,18 @@ impl std::fmt::Debug for GitRewriteStep {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize, TS)]
+#[derive(Clone, Eq, PartialEq, Deserialize, Serialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 #[ts(export, export_to = "gitOperations/")]
 pub enum GitRewriteRequest {
-    Plan { steps: Option<Vec<GitRewriteStep>> },
+    Plan {
+        steps: Option<Vec<GitRewriteStep>>,
+    },
+    Resume {
+        id: String,
+        abort: bool,
+        message: Option<String>,
+    },
 }
 
 #[derive(Clone, Eq, PartialEq, Deserialize, Serialize, TS)]
@@ -184,4 +191,51 @@ pub struct GitRewriteGroup {
 pub struct GitRewritePlan {
     pub steps: Vec<GitRewriteStep>,
     pub groups: Vec<GitRewriteGroup>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub resume: Option<GitRewriteResume>,
+}
+
+#[derive(Clone, Eq, PartialEq, Deserialize, Serialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export, export_to = "gitOperations/")]
+pub struct GitRewriteResume {
+    pub id: String,
+    pub group: u32,
+    pub abort: bool,
+    pub stamp: String,
+}
+
+#[derive(Clone, Eq, PartialEq, Serialize, TS)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+#[ts(export, export_to = "gitOperations/")]
+pub enum GitRewriteStatus {
+    Unknown,
+    Paused {
+        id: String,
+        branch: String,
+        target: String,
+        group: u32,
+        total: u32,
+        oid: String,
+        message: String,
+        conflict: bool,
+        can_abort: bool,
+        can_continue: bool,
+    },
+}
+
+impl std::fmt::Debug for GitRewriteRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GitRewriteRequest").finish_non_exhaustive()
+    }
+}
+impl std::fmt::Debug for GitRewriteStatus {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GitRewriteStatus").finish_non_exhaustive()
+    }
 }

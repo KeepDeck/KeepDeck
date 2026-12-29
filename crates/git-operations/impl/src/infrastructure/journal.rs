@@ -23,6 +23,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
 const VERSION: u8 = 1;
+const REWRITE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_BYTES: u64 = 128 * 1024;
 
 #[derive(Deserialize, Serialize)]
@@ -134,31 +135,35 @@ impl Store {
         if bytes.len() as u64 > MAX_BYTES {
             return Err(invalid());
         }
-        let parent = path.parent().ok_or_else(invalid)?;
-        if !parent.try_exists()? {
-            fs::DirBuilder::new()
-                .recursive(true)
-                .mode(0o700)
-                .create(parent)?;
-            open_dir(parent.parent().ok_or_else(invalid)?)?.sync_all()?;
-        }
-        let dir = open_dir(parent)?;
-        let name = path.file_name().ok_or_else(invalid)?;
-        // A crash can leave a regular scratch file. Never truncate a link
-        // or a device in its place.
-        let mut tmp = name.to_owned();
-        tmp.push(".tmp");
-        match fs::symlink_metadata(parent.join(tmp)) {
-            Ok(m) if m.is_file() && m.nlink() == 1 => {}
-            Err(e) if e.kind() == ErrorKind::NotFound => {}
-            _ => return Err(invalid()),
-        }
-        keepdeck_fs::write_atomic_mode(path, &bytes, Some(0o600))?;
-        dir.sync_all()?;
-        self.stamp = Some(stat_beneath(&dir, Path::new(name))?);
+        self.stamp = Some(persist_bytes(path, &bytes)?);
         self.records = disk.records;
         Ok(())
     }
+}
+
+fn persist_bytes(path: &Path, bytes: &[u8]) -> io::Result<Stat> {
+    let parent = path.parent().ok_or_else(invalid)?;
+    if !parent.try_exists()? {
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(parent)?;
+        open_dir(parent.parent().ok_or_else(invalid)?)?.sync_all()?;
+    }
+    let dir = open_dir(parent)?;
+    let name = path.file_name().ok_or_else(invalid)?;
+    // A crash can leave a regular scratch file. Never truncate a link
+    // or a device in its place.
+    let mut tmp = name.to_owned();
+    tmp.push(".tmp");
+    match fs::symlink_metadata(parent.join(tmp)) {
+        Ok(m) if m.is_file() && m.nlink() == 1 => {}
+        Err(e) if e.kind() == ErrorKind::NotFound => {}
+        _ => return Err(invalid()),
+    }
+    keepdeck_fs::write_atomic_mode(path, bytes, Some(0o600))?;
+    dir.sync_all()?;
+    stat_beneath(&dir, Path::new(name))
 }
 
 impl Journal {
@@ -334,6 +339,11 @@ impl Journal {
         id: String,
         plan: &crate::domain::wire::GitIntegrationPlan,
     ) -> io::Result<Pending<'_>> {
+        let rewrite = plan.rewrite.as_ref().map(|plan| {
+            plan.resume
+                .as_ref()
+                .map_or_else(|| id.clone(), |r| r.id.clone())
+        });
         let evidence = index::evidence(checkout).map_err(|_| invalid())?;
         self.start(
             checkout,
@@ -341,6 +351,7 @@ impl Journal {
             id,
             Operation::Integration {
                 integration: plan.kind,
+                rewrite,
                 head: plan.head.clone(),
                 target: plan.target.clone(),
             },
@@ -440,6 +451,61 @@ impl Journal {
             return Err(ErrorKind::WouldBlock.into());
         }
         store.persist(&self.path, Event::AcknowledgePush { id, checkout: key })
+    }
+
+    pub(super) fn rewrite_marker(
+        &self,
+        checkout: &Checkout,
+    ) -> io::Result<Option<(String, Option<Digest>)>> {
+        let key = identity(checkout)?;
+        let mut store = self.lock()?;
+        store.refresh(&self.path)?;
+        Ok(store
+            .records
+            .rewrite(key)
+            .map(|(id, marker)| (id.to_owned(), marker)))
+    }
+
+    fn rewrite_path(&self, checkout: &Checkout) -> io::Result<PathBuf> {
+        let key = identity(checkout)?;
+        let mut name = self.path.file_name().ok_or_else(invalid)?.to_owned();
+        name.push(format!(".rewrite-{:x}", Sha256::digest(key)));
+        Ok(self.path.with_file_name(name))
+    }
+
+    pub(super) fn save_rewrite(&self, checkout: &Checkout, data: &[u8]) -> io::Result<Digest> {
+        if data.len() > REWRITE_BYTES {
+            return Err(invalid());
+        }
+        persist_bytes(&self.rewrite_path(checkout)?, data)?;
+        Ok(Sha256::digest(data).into())
+    }
+
+    pub(super) fn load_rewrite(
+        &self,
+        checkout: &Checkout,
+        expected: Digest,
+    ) -> io::Result<Vec<u8>> {
+        let path = self.rewrite_path(checkout)?;
+        let dir = open_dir(path.parent().ok_or_else(invalid)?)?;
+        let name = Path::new(path.file_name().ok_or_else(invalid)?);
+        if stat_beneath(&dir, name)?.kind != Kind::File {
+            return Err(invalid());
+        }
+        let mut bytes = Vec::new();
+        open_beneath(&dir, name)?
+            .take(REWRITE_BYTES as u64 + 1)
+            .read_to_end(&mut bytes)?;
+        if bytes.len() > REWRITE_BYTES || Digest::from(Sha256::digest(&bytes)) != expected {
+            return Err(invalid());
+        }
+        Ok(bytes)
+    }
+
+    pub(super) fn clear_rewrite(&self, checkout: &Checkout) -> io::Result<()> {
+        let path = self.rewrite_path(checkout)?;
+        fs::remove_file(&path)?;
+        open_dir(path.parent().ok_or_else(invalid)?)?.sync_all()
     }
 
     pub(super) fn matching_stop(
@@ -790,6 +856,44 @@ mod tests {
     }
 
     #[test]
+    fn interrupted_rewrite_cannot_resume_from_the_previous_pause_before_publication() {
+        use crate::domain::wire::{GitIntegrationKind, GitRewriteStatus};
+        let (_home, checkout, path) = fixture();
+        let root = checkout.selected();
+        git(root, &["commit", "-qm", "root", "--allow-empty"], b"");
+        let head = git(root, &["rev-parse", "HEAD"], b"");
+        let journal = Journal::new(path.clone());
+        let id = Uuid::new_v4().to_string();
+        let receipt = |key| {
+            journal
+                .start(
+                    &checkout,
+                    index::evidence(&checkout).unwrap(),
+                    key,
+                    Operation::Integration {
+                        integration: GitIntegrationKind::Rebase,
+                        rewrite: Some(id.clone()),
+                        head: head.clone(),
+                        target: "c".repeat(40),
+                    },
+                )
+                .unwrap()
+        };
+        receipt(id.clone()).stopped(Some([1; 32])).unwrap();
+        drop(receipt(Uuid::new_v4().to_string()));
+        let reopened = Journal::new(path);
+        assert_eq!(
+            reopened.rewrite_marker(&checkout).unwrap(),
+            Some((id, None))
+        );
+        assert_eq!(
+            crate::infrastructure::rewrite::status(&reopened, &checkout, ""),
+            Some(GitRewriteStatus::Unknown)
+        );
+        assert_eq!(git(root, &["rev-parse", "main"], b""), head);
+    }
+
+    #[test]
     fn reopening_reports_only_the_latest_recorded_conflict_step() {
         use crate::domain::wire::{GitConflictAction, GitStopMatch};
         let (_home, checkout, path) = fixture();
@@ -805,6 +909,7 @@ mod tests {
                 Uuid::new_v4().to_string(),
                 Operation::Integration {
                     integration: crate::domain::wire::GitIntegrationKind::Rebase,
+                    rewrite: None,
                     head: git(checkout.selected(), &["rev-parse", "HEAD"], b""),
                     target: "c".repeat(40),
                 },
@@ -865,6 +970,7 @@ mod tests {
                     Uuid::new_v4().to_string(),
                     Operation::Integration {
                         integration: GitIntegrationKind::Merge,
+                        rewrite: None,
                         head: head.clone(),
                         target: target.clone(),
                     },
