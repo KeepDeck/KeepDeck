@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import * as codeKit from "@keepdeck/code-kit";
 import type { GitComparison, GitContent, GitFileVersion, GitName } from "@keepdeck/plugin-api";
 import { present } from "@keepdeck/plugin-api/testing";
 import { pickerNamed } from "@keepdeck/ui-kit/dropdown.test-support";
@@ -21,6 +22,7 @@ beforeEach(() => {
 
 afterEach(() => {
   act(() => root.unmount());
+  vi.restoreAllMocks();
   host.remove();
   restore();
 });
@@ -54,6 +56,17 @@ it("keeps the original source available across modes for a deleted file", async 
   expect(host.querySelector(".kd-code--wrap")).toBeNull();
   await choose("File");
   expect(host.querySelector('[data-revision="before"] [data-side="before"]')?.textContent).toBe("removed");
+});
+
+it.each([
+  ["print(1)", "", "python"],
+  ["", "alert(1)", "javascript"],
+  ["print(1)", "alert(1)", null],
+] as const)("chooses a shared grammar for a .py to .js rename with %j and %j", async (left, right, lang) => {
+  const highlight = vi.spyOn(codeKit, "useHighlights").mockReturnValue(null);
+  await show(file({ kind: "text", text: left }, "prev.py"), file({ kind: "text", text: right }, "new.js"),
+    [{ before: 0, after: 0, removed: left ? 1 : 0, added: right ? 1 : 0 }]);
+  expect(highlight).toHaveBeenLastCalledWith([left, right], lang);
 });
 
 it("distinguishes an empty addition from a metadata-only change to a byte-named file", async () => {

@@ -57,7 +57,6 @@ export function Comparison({ comparison }: { comparison: GitComparison }) {
   const left = textOf(before);
   const right = textOf(after);
   const summary = details(comparison);
-  const path = after?.path ?? before?.path;
 
   if (!edits || left === undefined || right === undefined || (!before && !after)) {
     return (
@@ -73,6 +72,11 @@ export function Comparison({ comparison }: { comparison: GitComparison }) {
     return <p className="kdg-comparison-info" role="status">{summary && <bdi dir="ltr">{summary}</bdi>}Empty file</p>;
   }
 
+  // DiffView uses one grammar for both sides, even after switching to File.
+  const original = typeof before?.path === "string" ? langFor(before.path) : null;
+  const updated = typeof after?.path === "string" ? langFor(after.path) : null;
+  const lang = left && right && original !== updated ? null : left ? original : updated;
+
   return (
     <div className="kdg-comparison">
       {summary && <bdi className="kdg-comparison-summary" title={summary} dir="ltr">{summary}</bdi>}
@@ -87,8 +91,7 @@ export function Comparison({ comparison }: { comparison: GitComparison }) {
         {after && !right && <span>Empty after</span>}
       </div>
       <div className="kdg-comparison-scroll" role="region" aria-label="File comparison" tabIndex={0} ref={scroll}>
-        <DiffView before={left} after={right} changes={edits} mode={mode} wrap={wrap}
-          lang={typeof path === "string" ? langFor(path) : null} scrollRef={scroll} />
+        <DiffView before={left} after={right} changes={edits} mode={mode} wrap={wrap} lang={lang} scrollRef={scroll} />
       </div>
     </div>
   );
