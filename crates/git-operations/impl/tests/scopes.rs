@@ -1965,6 +1965,7 @@ async fn a_branch_claim_requires_the_latest_preview_and_reopens_as_a_receipt() {
             owner.clone(),
             scope.clone(),
             GitPlanRequest {
+                mainline: None,
                 version: version.clone(),
                 kind: GitIntegrationKind::Merge,
                 rewrite: None,
@@ -2156,6 +2157,7 @@ async fn resolving_a_file_and_finishing_its_merge_are_separate_one_shot_writes()
             owner.clone(),
             scope.clone(),
             GitPlanRequest {
+                mainline: None,
                 version: clean.version.clone(),
                 kind,
                 rewrite: None,
@@ -3101,6 +3103,7 @@ async fn rewrite_reads_the_exact_ancestor_range_and_warns_about_published_commit
     let scope = ops.discover(owner.clone(), target(), 1).await.unwrap().scope;
     let version = ops.snapshot(owner.clone(), scope.clone()).await.unwrap().version;
     let plan = |attempt, rewrite| ops.plan_integration(owner.clone(), scope.clone(), GitPlanRequest {
+        mainline: None,
         attempt, version:version.clone(), target:base.clone(), reference:None,
         kind:GitIntegrationKind::Rebase, rewrite,
     });
@@ -3126,3 +3129,6 @@ async fn rewrite_reads_the_exact_ancestor_range_and_warns_about_published_commit
 
 #[path = "scopes/rewrite.rs"]
 mod rewrite;
+
+#[path = "scopes/single.rs"]
+mod single;

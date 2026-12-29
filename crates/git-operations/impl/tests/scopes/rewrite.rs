@@ -95,6 +95,7 @@ impl Session {
                 self.owner.clone(),
                 self.scope.clone(),
                 GitPlanRequest {
+                    mainline: None,
                     version,
                     attempt,
                     target: base.into(),

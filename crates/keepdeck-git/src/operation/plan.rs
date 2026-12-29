@@ -26,6 +26,7 @@ pub enum Kind {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Relation {
+    Single,
     Current,
     FastForward,
     Diverged,
@@ -260,14 +261,12 @@ fn read_entries(
     Ok(commits)
 }
 
-/// The caller must repeat this read under the write permit before starting.
-pub fn preview(
+fn destination(
     checkout: &Checkout,
     version: &str,
-    kind: Kind,
     target: &str,
     reference: Option<&str>,
-) -> Result<Plan, Error> {
+) -> Result<(String, String, String, Vec<Reference>), Error> {
     if checkout.selected() != checkout.layout().root {
         return Err(Unsupported);
     }
@@ -297,6 +296,71 @@ pub fn preview(
     {
         return Err(Unsupported);
     }
+    Ok((head, target, branch, refs))
+}
+
+/// Select one visible change, including the root and unrelated histories.
+/// The caller names an exact parent. Only Git receives its one-based index.
+pub fn single(
+    checkout: &Checkout,
+    version: &str,
+    target: &str,
+    mainline: Option<&str>,
+) -> Result<(Plan, Option<usize>), Error> {
+    let (head, target, branch, _) = destination(checkout, version, target, None)?;
+    let root = checkout.selected();
+    let parents = parents(root, &target)?;
+    let number = match (parents.len(), mainline) {
+        (0 | 1, None) => None,
+        (2.., Some(parent)) => Some(
+            1 + parents
+                .iter()
+                .position(|oid| oid == parent)
+                .ok_or(Unsupported)?,
+        ),
+        _ => return Err(Unsupported),
+    };
+    let commits = read_entries(root, &target, None, None, 1, None)?;
+    if commits.len() != 1 || commits[0].oid != target {
+        return Err(Changed);
+    }
+    observe(checkout, version)?;
+    Ok((
+        Plan {
+            head,
+            target,
+            branch,
+            relation: Relation::Single,
+            commits,
+            published: false,
+        },
+        number,
+    ))
+}
+
+pub(crate) fn parents(root: &Path, target: &str) -> Result<Vec<String>, Error> {
+    let line = git(root, &["rev-list", "--parents", "-1", target, "--"])?;
+    let mut ids = line
+        .strip_suffix(b"\n")
+        .ok_or(Unsupported)?
+        .split(|b| *b == b' ');
+    if ids.next() != Some(target.as_bytes()) {
+        return Err(Changed);
+    }
+    ids.map(|id| oid(id, target.len()).ok_or(Unsupported))
+        .collect()
+}
+
+/// The caller must repeat this read under the write permit before starting.
+pub fn preview(
+    checkout: &Checkout,
+    version: &str,
+    kind: Kind,
+    target: &str,
+    reference: Option<&str>,
+) -> Result<Plan, Error> {
+    let root = checkout.selected();
+    let (head, target, branch, refs) = destination(checkout, version, target, reference)?;
     let base = common_base(root, &head, &target)?;
     let relation = if base == target {
         Relation::Current

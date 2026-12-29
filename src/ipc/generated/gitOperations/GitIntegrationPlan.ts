@@ -4,4 +4,4 @@ import type { GitPlanEntry } from "./GitPlanEntry";
 import type { GitRelation } from "./GitRelation";
 import type { GitRewritePlan } from "./GitRewritePlan";
 
-export type GitIntegrationPlan = { scope: string, token: string, version: string, kind: GitIntegrationKind, head: string, target: string, reference: string | null, branch: string, relation: GitRelation, commits: Array<GitPlanEntry>, rewrite?: GitRewritePlan, published: boolean, };
+export type GitIntegrationPlan = { scope: string, token: string, version: string, kind: GitIntegrationKind, head: string, target: string, reference: string | null, branch: string, relation: GitRelation, commits: Array<GitPlanEntry>, rewrite?: GitRewritePlan, mainline?: string, published: boolean, };

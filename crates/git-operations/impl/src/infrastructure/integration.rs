@@ -33,13 +33,47 @@ impl GitOperations {
     }
 }
 
-impl From<GitIntegrationKind> for plan::Kind {
-    fn from(kind: GitIntegrationKind) -> Self {
-        match kind {
-            GitIntegrationKind::Merge => Self::Merge,
-            GitIntegrationKind::Rebase => Self::Rebase,
+use keepdeck_git::operation::{control, single, start};
+
+impl GitIntegrationKind {
+    fn single(self) -> Option<single::Kind> {
+        match self {
+            Self::CherryPick => Some(single::Kind::CherryPick),
+            Self::Revert => Some(single::Kind::Revert),
+            Self::Merge | Self::Rebase => None,
         }
     }
+
+    fn range(self) -> Result<plan::Kind, control::Error> {
+        match self {
+            Self::Merge => Ok(plan::Kind::Merge),
+            Self::Rebase => Ok(plan::Kind::Rebase),
+            _ => Err(control::Error::Unsupported),
+        }
+    }
+}
+
+pub(super) fn run(
+    checkout: &keepdeck_git::checkout::Checkout,
+    approved: &GitIntegrationPlan,
+) -> Result<control::Outcome, control::Error> {
+    if let Some(kind) = approved.kind.single() {
+        return single::run(
+            checkout,
+            &approved.version,
+            kind,
+            approved.mainline.as_deref(),
+            &approved.into(),
+        );
+    }
+    start::run(
+        checkout,
+        &approved.version,
+        approved.kind.range()?,
+        &approved.target,
+        approved.reference.as_deref(),
+        &approved.into(),
+    )
 }
 
 pub(super) fn preview(
@@ -64,6 +98,22 @@ pub(super) fn preview(
     let checkout = pin.checkout.get().ok_or(GitFailure::Revoked)?;
     let (plan, rewrite) = content::checked(checkout, cancelled, || {
         use crate::domain::wire::GitRewriteRequest;
+        if request.kind.single().is_some() {
+            if request.reference.is_some() || request.rewrite.is_some() {
+                return Err(GitFailure::OperationUnsupported);
+            }
+            return plan::single(
+                checkout,
+                &request.version,
+                &request.target,
+                request.mainline.as_deref(),
+            )
+            .map(|(plan, _)| (plan, None))
+            .map_err(super::conflict_action::failure);
+        }
+        if request.mainline.is_some() {
+            return Err(GitFailure::OperationUnsupported);
+        }
         if let Some(rewrite) = request.rewrite {
             if request.kind != GitIntegrationKind::Rebase {
                 return Err(GitFailure::OperationUnsupported);
@@ -90,7 +140,10 @@ pub(super) fn preview(
         plan::preview(
             checkout,
             &request.version,
-            request.kind.into(),
+            request
+                .kind
+                .range()
+                .map_err(super::conflict_action::failure)?,
             &request.target,
             request.reference.as_deref(),
         )
@@ -103,6 +156,7 @@ pub(super) fn preview(
             token: Uuid::new_v4().to_string(),
             version: request.version,
             kind: request.kind,
+            mainline: request.mainline,
             rewrite,
             reference: request.reference,
             head: plan.head,
@@ -110,6 +164,7 @@ pub(super) fn preview(
             branch: plan.branch,
             published: plan.published,
             relation: match plan.relation {
+                plan::Relation::Single => GitRelation::Single,
                 plan::Relation::Current => GitRelation::Current,
                 plan::Relation::FastForward => GitRelation::FastForward,
                 plan::Relation::Diverged => GitRelation::Diverged,
@@ -134,6 +189,7 @@ impl From<&GitIntegrationPlan> for plan::Plan {
             branch: value.branch.clone(),
             published: value.published,
             relation: match value.relation {
+                GitRelation::Single => plan::Relation::Single,
                 GitRelation::Current => plan::Relation::Current,
                 GitRelation::FastForward => plan::Relation::FastForward,
                 GitRelation::Diverged => plan::Relation::Diverged,

@@ -2,4 +2,4 @@
 import type { GitIntegrationKind } from "./GitIntegrationKind";
 import type { GitRewriteRequest } from "./GitRewriteRequest";
 
-export type GitPlanRequest = { version: string, kind: GitIntegrationKind, rewrite?: GitRewriteRequest, target: string, reference: string | null, attempt: number, };
+export type GitPlanRequest = { version: string, kind: GitIntegrationKind, rewrite?: GitRewriteRequest, mainline?: string, target: string, reference: string | null, attempt: number, };

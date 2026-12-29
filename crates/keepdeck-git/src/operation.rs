@@ -6,6 +6,7 @@ pub mod control;
 pub mod plan;
 pub mod remote;
 pub mod rewrite;
+pub mod single;
 pub mod start;
 pub mod tag;
 pub mod worktree;

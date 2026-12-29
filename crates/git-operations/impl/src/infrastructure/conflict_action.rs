@@ -10,7 +10,7 @@ use keepdeck_git::operation::remote::connection::push;
 use keepdeck_git::{
     checkout::Checkout,
     conflict::{self as file, Choice},
-    operation::{branch, control, start},
+    operation::{branch, control},
 };
 
 impl GitOperations {
@@ -122,6 +122,7 @@ fn outcome(
 
 fn to_outcome(value: control::Outcome) -> Outcome {
     match value {
+        control::Outcome::Empty => Outcome::Empty,
         control::Outcome::Completed => Outcome::Completed,
         control::Outcome::Conflict(_) => Outcome::Conflict,
         control::Outcome::Unknown => Outcome::Unknown,
@@ -265,17 +266,7 @@ fn recorded(
         OperationWrite::Start {
             plan: Approval::Integration(plan),
             ..
-        } => outcome(
-            start::run(
-                checkout,
-                &plan.version,
-                plan.kind.into(),
-                &plan.target,
-                plan.reference.as_deref(),
-                &plan.as_ref().into(),
-            ),
-            &mut stop,
-        ),
+        } => outcome(super::integration::run(checkout, &plan), &mut stop),
     };
     // Reaching the next conflict proves the operation advanced. A lost
     // acknowledgement leaves a Started receipt for discovery, never a retry.

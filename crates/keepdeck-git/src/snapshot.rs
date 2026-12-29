@@ -223,6 +223,14 @@ fn stop_marker(checkout: &Checkout, status: &RepoStatus, op: &Operation) -> Opti
     use sha2::{Digest, Sha256};
     let names: &[&str] = match op {
         Operation::Merge { .. } => &["MERGE_HEAD"],
+        Operation::CherryPick {
+            head: Some(_),
+            sequenced: false,
+        } => &["CHERRY_PICK_HEAD", "MERGE_MSG", "AUTO_MERGE"],
+        Operation::Revert {
+            head: Some(_),
+            sequenced: false,
+        } => &["REVERT_HEAD", "MERGE_MSG", "AUTO_MERGE"],
         Operation::Rebase {
             backend: operation::RebaseBackend::Merge,
             ..

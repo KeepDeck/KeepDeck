@@ -5,6 +5,8 @@ use ts_rs::TS;
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "gitOperations/")]
 pub enum GitIntegrationKind {
+    CherryPick,
+    Revert,
     Merge,
     Rebase,
 }
@@ -13,6 +15,7 @@ pub enum GitIntegrationKind {
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "gitOperations/")]
 pub enum GitRelation {
+    Single,
     Current,
     FastForward,
     Diverged,
@@ -75,6 +78,8 @@ pub struct GitPlanRequest {
     pub kind: GitIntegrationKind,
     #[ts(optional)]
     pub rewrite: Option<GitRewriteRequest>,
+    #[ts(optional)]
+    pub mainline: Option<String>,
     pub target: String,
     pub reference: Option<String>,
     #[ts(type = "number")]
@@ -106,6 +111,9 @@ pub struct GitIntegrationPlan {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub rewrite: Option<GitRewritePlan>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub mainline: Option<String>,
     pub published: bool,
 }
 
