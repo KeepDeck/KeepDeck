@@ -9,6 +9,7 @@ export function previewError(reason: unknown) {
     case "changed": return "The file changed. Reopen it to see the new version.";
     case "tooLarge": return "This file exceeds the preview limits.";
     case "denied": return "This file is outside the available working directories.";
+    case "symlink": return "Files can’t preview symbolic links. Select the original file.";
     case "unsupported": return "This format is not supported.";
     case "invalid": return "The file could not be decoded.";
     case "busy": return "The preview service is busy. Try again shortly.";

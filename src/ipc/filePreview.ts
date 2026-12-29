@@ -8,7 +8,7 @@ export type { PreviewFailure, PreviewOpen, PreviewMode, PreviewRender };
 
 function failure(reason: unknown): PreviewFailure {
   switch (reason) {
-    case "busy": case "cancelled": case "changed": case "denied":
+    case "busy": case "cancelled": case "changed": case "denied": case "symlink":
     case "invalid": case "locked": case "tooLarge": case "unsupported": return reason;
     default: return "unavailable";
   }
