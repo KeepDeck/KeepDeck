@@ -4,7 +4,7 @@ import { targetOf, type Session } from "./session";
 
 export interface HistoryState {
   rows: Rows<GitGraphRow>;
-  preview?: boolean;
+  preview?: readonly GitGraphRow[];
   loading: boolean;
   more: boolean;
   failure?: GitFailure;
@@ -13,27 +13,46 @@ export interface HistoryState {
 
 export type History = ReturnType<typeof createHistory>;
 
+// A symbol identifies a panel without keeping it alive. Store the response
+// rows alone: a Rows view closes over the whole growing walk.
+export type FirstPages = Map<symbol, { target: string; version: string; rows: GitGraphRow[] }>;
+
+function remember(pages: FirstPages, key: symbol, { target, version }: Walk, rows: GitGraphRow[]) {
+  pages.delete(key);
+  if (!rows.length || rows.length > 128) return;
+  let units = target.length + version.length;
+  for (const row of rows) {
+    units += row.oid.length + row.author.length + row.subject.length;
+    for (const parent of row.parents) units += parent.length;
+    if (units > 65_536) return;
+  }
+  if (pages.size >= 4) {
+    const oldest = pages.keys().next();
+    if (!oldest.done) pages.delete(oldest.value);
+  }
+  pages.set(key, { target, version, rows });
+}
+
 interface Walk {
   target: string;
   scope: string;
   version: string;
   rows: ReturnType<typeof createRows<GitGraphRow>>;
   next?: string;
+  pending?: symbol;
   pages: number;
   restartAfter: number;
 }
 
 const empty: HistoryState = { rows: emptyRows(), loading: false, more: false, selected: null };
 
-export function createHistory(git: GitOperations, session: Session) {
+export function createHistory(git: GitOperations, session: Session, pages: FirstPages) {
+  const key = Symbol();
   const listeners = new Set<() => void>();
   const selections = new Map<string, string>();
   let state = empty;
   let explicitSelection = false;
   let active: Walk | undefined;
-  // A published Rows view closes over the whole growing table. Keep only
-  // the first response's rows, independent of the scope and continuation.
-  let first: { target: string; version: string; rows: GitGraphRow[] } | undefined;
   let refreshing: Pick<Walk, "target" | "pages"> | undefined;
   let disposed = false;
 
@@ -58,23 +77,32 @@ export function createHistory(git: GitOperations, session: Session) {
     return { ...empty, selected: explicitSelection ? state.selected : null };
   }
 
-  async function read(walk: Walk, preview?: GitGraphRow[]) {
+  function read(walk: Walk, preview?: GitGraphRow[]) {
     const { scope, version, next } = walk;
     walk.next = undefined;
     if (preview) {
       publish({
         rows: createRows<GitGraphRow>().append(preview), selected: restored(preview, null),
-        preview: true, loading: true, more: false,
+        preview, loading: true, more: false,
       });
     } else {
       publish({ ...(next === undefined ? withoutRows() : state), loading: true, more: false });
     }
     if (active !== walk) return;
+    walk.pending = Symbol();
     const request = next === undefined ? git.graph(scope, version) : git.graph(scope, version, next);
+    void receive(walk.pending, request);
+  }
+
+  // A pending request must not pin the preview or an abandoned walk.
+  async function receive(token: symbol, request: ReturnType<GitOperations["graph"]>) {
     const result = await request.catch(() => ({ ok: false, error: "unavailable" } as const));
-    if (active !== walk) return;
+    if (active?.pending !== token) return;
+    const walk = active;
+    const { scope } = walk;
+    const preview = state.preview;
     if (!result.ok) {
-      first = undefined;
+      pages.delete(key);
       if (result.error === "changed" || result.error === "revoked") return session.invalidate(scope, result.error);
       if (result.error === "stale" && walk.pages > walk.restartAfter) {
         if (preview) publish({ ...withoutRows(), loading: true });
@@ -85,7 +113,7 @@ export function createHistory(git: GitOperations, session: Session) {
       return;
     }
     const page = result.value;
-    if (!walk.pages) first = page.rows.length ? { target: walk.target, version, rows: page.rows } : undefined;
+    if (!walk.pages) remember(pages, key, walk, page.rows);
     walk.next = page.next ?? undefined;
     walk.pages++;
     // Rebind a preview selection by oid, but keep independent search hits.
@@ -98,10 +126,11 @@ export function createHistory(git: GitOperations, session: Session) {
   function sync() {
     const { facts, teamId, snapshot, scope, loading, failure } = session.getSnapshot();
     const target = facts.place === "hidden" ? undefined : targetOf(facts, teamId);
+    const first = pages.get(key);
     if (target !== refreshing?.target || failure) refreshing = undefined;
     if (!target || scope?.extent !== "checkout" || snapshot?.scope !== scope.scope || !snapshot.repository) {
       const reopening = !active && loading && !failure && target === first?.target && !snapshot && scope?.extent !== "folder";
-      if (facts.place !== "hidden" && !reopening) first = undefined;
+      if (facts.place !== "hidden" && !reopening) pages.delete(key);
       active = undefined;
       explicitSelection = false;
       if (state !== empty) publish(empty);
@@ -112,12 +141,13 @@ export function createHistory(git: GitOperations, session: Session) {
     const sameGraph = active?.scope === scope.scope && active.version === version && active.target === target;
     if (!refreshing && sameGraph) return;
     if (!sameGraph) explicitSelection = false;
-    if (active || first?.target !== target || first.version !== version) first = undefined;
+    const preview = !active && first?.target === target && first.version === version ? first.rows : undefined;
+    if (!preview) pages.delete(key);
     // Scrolling can immediately request the same pages after a restart.
     // Only recover automatically again once we get past the failed page.
     active = { target, scope: scope.scope, version, rows: createRows(), pages: 0, restartAfter: refreshing?.pages ?? -1 };
     refreshing = undefined;
-    void read(active, first?.rows);
+    read(active, preview);
   }
 
   function select(row: GitGraphRow | null) {
@@ -137,7 +167,7 @@ export function createHistory(git: GitOperations, session: Session) {
       return () => { listeners.delete(listener); };
     },
     more() {
-      if (active?.next !== undefined) void read(active);
+      if (active?.next !== undefined) read(active);
     },
     retry() {
       if (!active || !state.failure || refreshing) return;
@@ -145,7 +175,7 @@ export function createHistory(git: GitOperations, session: Session) {
         refresh(active);
       } else {
         active = { ...active, rows: createRows(), pages: 0, restartAfter: -1 };
-        void read(active);
+        read(active);
       }
     },
     select,
@@ -157,7 +187,7 @@ export function createHistory(git: GitOperations, session: Session) {
       disposed = true;
       unsubscribe();
       active = undefined;
-      first = undefined;
+      pages.delete(key);
       state = empty;
       selections.clear();
       listeners.clear();

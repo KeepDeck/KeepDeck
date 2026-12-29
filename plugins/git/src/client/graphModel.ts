@@ -1,7 +1,7 @@
 import type { GitFailure, GitGraphRow, GitOperations, GitSearch, GitSnapshot } from "@keepdeck/plugin-api";
 import { gitName } from "./names";
 import { createRows, emptyRows, type Rows } from "./rows";
-import { createHistory } from "./history";
+import { createHistory, type FirstPages } from "./history";
 import { createLanes, type LaneRow } from "./lanes";
 import type { Session } from "./session";
 
@@ -36,8 +36,8 @@ export type GraphModel = ReturnType<typeof createGraphModel>;
 
 // The view owns both walks. A move between documents unmounts the list,
 // but must not consume another continuation or reset its reading position.
-export function createGraphModel(git: GitOperations, session: Session) {
-  const history = createHistory(git, session);
+export function createGraphModel(git: GitOperations, session: Session, pages: FirstPages) {
+  const history = createHistory(git, session, pages);
   const listeners = new Set<() => void>();
   let results: Results | null = null;
   let matches = createRows<GitGraphRow>();

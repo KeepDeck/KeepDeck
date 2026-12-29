@@ -2,8 +2,8 @@ import { expect, it, vi } from "vitest";
 import type {
   GitGraphPage, GitGraphRow, GitHead, GitOperations, GitResult, GitSnapshot, VisibleView,
 } from "@keepdeck/plugin-api";
-import { createHistory, type History } from "./history";
-import { createSession } from "./session";
+import { createHistory, type FirstPages, type History } from "./history";
+import { createSession, targetOf } from "./session";
 
 const panel: VisibleView = {
   place: "panel", interactive: true, selectedPaneId: null,
@@ -25,7 +25,7 @@ const snapshot = (scope: string, graphVersion = "g1", version = "w1"): GitSnapsh
 const page = (oids: string[], next: string | null = null, scope = "root", version = "g1") =>
   ok({ scope, version, rows: oids.map(row), next });
 
-function fixture() {
+function fixture(pages: FirstPages = new Map()) {
   const git = {
     discover: vi.fn<GitOperations["discover"]>().mockImplementation(async (_, team) =>
       ok({ scope: team ?? "root", head, linked: false, extent: "checkout" as const })),
@@ -35,7 +35,7 @@ function fixture() {
     close: vi.fn(), search: vi.fn(), tree: vi.fn(), changes: vi.fn(), file: vi.fn(), compareCommit: vi.fn(), compareLocal: vi.fn(),
   } satisfies GitOperations;
   const session = createSession(git, panel);
-  const history = createHistory(git, session);
+  const history = createHistory(git, session, pages);
   return { git, session, history };
 }
 
@@ -80,6 +80,72 @@ it("keeps the walk, cursor and selection through WIP, draft edits and moves betw
   expect(loaded(history)).toEqual([row("first"), row("second")]);
   expect(history.getSnapshot()).toMatchObject({ loading: false, more: false, selected: row("first") });
   expect(git.graph.mock.calls).toEqual([["root", "g1"], ["root", "g1", "cursor"]]);
+});
+
+it("keeps the last four first pages across panels without sharing selections or rows between them", async () => {
+  const pages: FirstPages = new Map();
+  const panels = [];
+  for (let i = 0; i < 5; i++) {
+    const instance = fixture(pages);
+    panels.push(instance);
+    const { git, session, history } = instance;
+    git.graph.mockResolvedValueOnce(page([String(i)], "cursor"));
+    await until(history, s => s.more);
+    history.select(row(String(i)));
+    session.update({ place: "hidden" });
+    expect(loaded(history)).toEqual([]);
+  }
+  expect(pages.size).toBe(4);
+  for (const { git, session } of panels) {
+    git.graph.mockReturnValueOnce(new Promise(() => {}));
+    session.update(panel);
+  }
+  for (const { history } of panels) await until(history, s => s.loading);
+  expect(panels.map(({ history }) => loaded(history))).toEqual([[], [row("1")], [row("2")], [row("3")], [row("4")]]);
+  expect(panels.map(({ history }) => history.getSnapshot().selected?.oid)).toEqual([undefined, "1", "2", "3", "4"]);
+  for (const { history, session } of panels) {
+    history.dispose();
+    session.dispose();
+  }
+  expect(pages.size).toBe(0);
+});
+
+it("replaces a cached page only in the owning view and drops it on an oversized refresh", async () => {
+  const left: FirstPages = new Map();
+  const right: FirstPages = new Map();
+  const a = fixture(left);
+  const b = fixture(right);
+  await until(a.history, s => !!s.rows.length);
+  await until(b.history, s => !!s.rows.length);
+  a.session.update({ place: "hidden" });
+  b.session.update({ place: "hidden" });
+  a.git.graph.mockResolvedValueOnce(page(["x".repeat(65_536)]));
+  a.session.update(panel);
+  await until(a.history, s => s.loading);
+  await until(a.history, s => !s.loading);
+  expect(left.size).toBe(0);
+  expect(right.size).toBe(1);
+});
+
+it.each([
+  { count: 128, extra: 0, cached: true },
+  { count: 128, extra: 1, cached: false },
+  { count: 129, extra: 0, cached: false },
+])("bounds a whole page of $count commits at 65536 + $extra UTF-16 units", async ({ count, extra, cached }) => {
+  const pages: FirstPages = new Map();
+  const { git, session, history } = fixture(pages);
+  const rows = Array.from({ length: count }, (_, i) => ({ ...row(String(i)), parents: ["left", "right"] }));
+  const used = (targetOf(panel)?.length ?? 0) + "g1".length + rows.reduce((sum, item) =>
+    sum + item.oid.length + item.author.length + item.subject.length + item.parents.join("").length, 0);
+  rows[0].subject += "x".repeat(65_536 + extra - used);
+  git.graph.mockResolvedValueOnce(ok({ scope: "root", version: "g1", rows, next: null }));
+  await until(history, s => !!s.rows.length);
+  expect(history.getSnapshot().rows.length).toBe(count);
+  session.update({ place: "hidden" });
+  expect(pages.size).toBe(cached ? 1 : 0);
+  session.update(panel);
+  await until(history, s => s.loading);
+  expect(history.getSnapshot().rows.length).toBe(cached ? count : 0);
 });
 
 it("previews only the first page after a matching snapshot and resumes from the new walk", async () => {

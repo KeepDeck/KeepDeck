@@ -31,7 +31,7 @@ async function fixture(lost = true) {
   } satisfies GitOperations;
   if (!lost) git.waitForChange.mockImplementation(() => new Promise(() => {}));
   const session = createSession(git, panel);
-  const graph = createGraphModel(git, session);
+  const graph = createGraphModel(git, session, new Map());
   await vi.waitFor(() => expect(graph.history.getSnapshot().rows.length).toBe(1));
   expect(session.getSnapshot().watchLost).toBe(lost);
   return { git, session, graph, snapshot };

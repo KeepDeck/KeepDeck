@@ -7,6 +7,7 @@ import type { Steps } from "./FileSteps";
 import { CommitFiles } from "./CommitFiles";
 import { commitDate, Graph } from "./Graph";
 import { createGraphModel, type GraphModel } from "./graphModel";
+import type { FirstPages } from "./history";
 import { gitName } from "./names";
 import { createSession, type Session } from "./session";
 import { WorkingTree } from "./WorkingTree";
@@ -193,13 +194,14 @@ function Panel({ session, graph, git, preview }: {
 }
 
 export function gitView(git: GitOperations): ViewContribution {
+  const pages: FirstPages = new Map();
   return {
     id: "git",
     label: "Git",
     detachable: true,
     create(initial) {
       const session = createSession(git, initial);
-      const graph = createGraphModel(git, session);
+      const graph = createGraphModel(git, session, pages);
       const preview = createFilePreview(git, session, graph.history);
       return {
         update: session.update,
