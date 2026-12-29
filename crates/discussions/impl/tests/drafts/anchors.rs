@@ -287,6 +287,59 @@ fn an_anchor_is_private_and_rolls_back_and_disappears_with_its_workspace() {
 }
 
 #[test]
+fn rejects_impossible_context_or_substituted_source_when_reading_a_stored_anchor() {
+    let home = tempdir().unwrap();
+    let path = home.path().join("db");
+    let owner = Owner::default();
+    let mut store = Store::open(&path, owner.clone()).unwrap();
+    let original = selection(b"file", 2);
+    let add = on(&git(), anchored(None, "k", original.clone()));
+    let saved = draft(owner.run(&mut store, agent(FIRST), add));
+    let db = Connection::open(&path).unwrap();
+    let get = on(&git(), read(&saved.message, None));
+    for corrupt in 0..5 {
+        let mut damaged = original.clone();
+        let Anchor::GitV1(ref mut anchor) = damaged else {
+            unreachable!()
+        };
+        match corrupt {
+            0 => {
+                anchor.excerpt.start = 0;
+                anchor.excerpt.end = anchor.excerpt.quote.encode_utf16().count() as u32;
+            }
+            1 => anchor.comparison[0] ^= 1,
+            2 => anchor.source = Comparison::Staged { head: None },
+            3 => anchor.excerpt.prefix = "no break".into(),
+            _ => {
+                anchor
+                    .before
+                    .as_mut()
+                    .unwrap()
+                    .context
+                    .as_mut()
+                    .unwrap()
+                    .first_line = u32::MAX
+            }
+        }
+        db.execute(
+            "UPDATE anchors SET payload = ?1",
+            [serde_json::to_string(&damaged).unwrap()],
+        )
+        .unwrap();
+        assert_eq!(
+            owner.run(&mut store, agent(FIRST), get.clone()),
+            Err(Failure::Unavailable)
+        );
+    }
+    db.execute(
+        "UPDATE anchors SET payload = ?1",
+        [serde_json::to_string(&original).unwrap()],
+    )
+    .unwrap();
+    assert_eq!(draft(owner.run(&mut store, agent(FIRST), get)), saved);
+}
+
+#[test]
 fn a_v1_thread_stays_unanchored_when_another_thread_adds_the_first_comparison() {
     let home = tempdir().unwrap();
     let path = home.path().join("db");

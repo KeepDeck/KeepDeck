@@ -109,6 +109,16 @@ impl Anchor {
         source
             && !anchor.lines.is_empty()
             && anchor.excerpt.valid()
+            && anchor.lines.start <= anchor.excerpt.start
+            && (anchor.excerpt.prefix.is_empty() || anchor.excerpt.prefix.ends_with('\n'))
+            && anchor
+                .excerpt
+                .prefix
+                .bytes()
+                .filter(|b| *b == b'\n')
+                .count()
+                <= anchor.lines.start as usize
+            && (anchor.excerpt.suffix.is_empty() || anchor.excerpt.quote.ends_with('\n'))
             && file.context.is_none()
             && anchor.excerpt.quote.split_inclusive('\n').count() == anchor.lines.len()
             && [anchor.before.as_ref(), anchor.after.as_ref()]
@@ -118,9 +128,12 @@ impl Anchor {
                     (1..=4096).contains(&f.path.len())
                         && !f.path.contains(&0)
                         && f.oid.as_ref().is_none_or(oid)
-                        && f.context
-                            .as_ref()
-                            .is_none_or(|c| c.text.len() <= QUOTE_LIMIT)
+                        && f.context.as_ref().is_none_or(|c| {
+                            c.text.len() <= QUOTE_LIMIT
+                                && c.first_line
+                                    .checked_add(c.text.split_inclusive('\n').count() as u32)
+                                    .is_some()
+                        })
                 })
     }
 }
@@ -187,6 +200,11 @@ impl Excerpt {
             && self.quote.len() <= QUOTE_LIMIT
             && self.prefix.len() <= CONTEXT_LIMIT
             && self.suffix.len() <= CONTEXT_LIMIT
+            && self.prefix.encode_utf16().count() <= self.start as usize
+            && self
+                .end
+                .checked_add(self.suffix.encode_utf16().count() as u32)
+                .is_some()
             && self.end.checked_sub(self.start) == Some(self.quote.encode_utf16().count() as u32)
     }
 
@@ -248,6 +266,19 @@ mod tests {
             Location::Missing
         );
         assert_eq!(unique.quote, "Срок & цена");
+    }
+
+    #[test]
+    fn stored_context_must_fit_on_both_sides_in_utf16_units() {
+        let mut quote = Excerpt::capture("🚀a🚀", 4..5, 0..9).unwrap();
+        assert!(quote.valid());
+        quote.start = 1;
+        quote.end = 2;
+        assert!(!quote.valid());
+        assert_eq!(quote.locate(Some("🚀a🚀")), Location::Unavailable);
+        quote.start = u32::MAX - 2;
+        quote.end = u32::MAX - 1;
+        assert!(!quote.valid());
     }
 
     #[test]
