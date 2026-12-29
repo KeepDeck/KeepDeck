@@ -23,9 +23,9 @@ import {
   type SessionClaimKey,
   type Workspace,
 } from "../domain/deck";
-import { handleFromHit, recordedYolo, type SessionHandle } from "../domain/journal";
+import { handleFromHit, type SessionHandle } from "../domain/journal";
 import { directoryStateOf } from "../presentation/agentLocationView";
-import { presetPick, type SessionPreset } from "../presentation/sessionPickView";
+import { presetPick, recordedYolo, type SessionPreset } from "../presentation/sessionPickView";
 import { seatsOnTeam, type TeamSeat } from "../domain/mail";
 
 import { indexSearch } from "../ipc/history";
@@ -163,7 +163,9 @@ export function useAgentDialog(
   blockedPanes: Record<string, string>,
   /** Where a confirmed dialog goes — the "+ Team" and "Add member" doors. */
   agentDoors: AgentDoors,
-  storeId: (agent: string) => string = (agent) => agent,
+  /** Which store an agent's sessions are in: two clients of one history
+   * name the same. */
+  storeId: (agent: string) => string,
 ) {
   const [dialog, setDialog] = useState<AgentDialogSpec | null>(null);
   /** The open "create anyway?" question, if one is standing. */
@@ -385,12 +387,12 @@ export function useAgentDialog(
     offset: number,
   ): Promise<Page<SessionPickRow>> => {
     const page = await indexSearch(query, limit, offset, storeId(agent));
-    const journal = deckRef.current.journal.records;
+    const ranYoloOf = dialog ? recordedYolo(deckRef.current.journal.records, dialog.workspace.id, storeId) : null;
     return {
       rows: page.hits.map((hit) => {
         // The index key says where to search. The picker owns which CLI to launch.
         const handle = handleFromHit({ ...hit, agent });
-        const ranYolo = dialog ? recordedYolo(journal, handle, dialog.workspace.id) : undefined;
+        const ranYolo = ranYoloOf?.(handle);
         return { handle, mtime: hit.mtime, ...(ranYolo !== undefined && { ranYolo }) };
       }),
       total: page.total,
@@ -455,7 +457,7 @@ export function useAgentDialog(
     role: string,
   ) => {
     if (mode === "fork") {
-      const ranYolo = recordedYolo(deckRef.current.journal.records, handle, ws.id);
+      const ranYolo = recordedYolo(deckRef.current.journal.records, ws.id, storeId)(handle);
       void openFor(ws, { kind: "member", teamId, role, session: { mode, handle, ranYolo } });
       return;
     }

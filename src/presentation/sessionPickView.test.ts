@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ResumeBlock, SessionPickRow } from "../domain/agents";
-import { sessionPickItems, sessionPickKey } from "./sessionPickView";
+import type { SessionRecord } from "../domain/journal";
+import { recordedYolo, sessionPickItems, sessionPickKey } from "./sessionPickView";
 
 const NOW = 1_000_000;
 const row = (sessionId: string, extra: Partial<SessionPickRow["handle"]> = {}): SessionPickRow => ({
@@ -13,6 +14,52 @@ const facts = (over: Partial<Parameters<typeof sessionPickItems>[1]> = {}) => ({
   pickedId: null,
   now: NOW,
   ...over,
+});
+
+describe("recordedYolo", () => {
+  const record = (sessionId: string, yolo?: boolean, agent = "claude"): SessionRecord => ({
+    agent,
+    sessionId,
+    cwd: "/repo",
+    boundAt: "2026-07-19T10:00:00.000Z",
+    ...(yolo !== undefined && { yolo }),
+    state: "closed",
+    endedAt: "2026-07-19T11:00:00.000Z",
+  });
+  // Two clients of one history, as their manifests declare them.
+  const storeId = (agent: string) => (agent === "opencode-native" ? "opencode" : agent);
+  // `away` first: home answering first must be the rule, not key order.
+  const ran = recordedYolo(
+    {
+      away: [record("away", true), record("both", true), record("on-off", true), record("off-on"), record("agreed", true), record("shared", true, "opencode-native")],
+      far: [record("on-off"), record("off-on", true), record("agreed", true)],
+      home: [record("on", true), record("off"), record("both"), record("shared-home", true, "opencode")],
+    },
+    "home",
+    storeId,
+  );
+  const asked = (sessionId: string, agent = "claude") => ran({ agent, sessionId });
+
+  it("answers how a session ran, absent meaning without — the home workspace first, then any other", () => {
+    expect(asked("on")).toBe(true);
+    expect(asked("off")).toBe(false);
+    expect(asked("away")).toBe(true);
+    expect(asked("both")).toBe(false);
+  });
+
+  it("says on for a session other workspaces recorded only when they all ran it so, in either order", () => {
+    expect(asked("agreed")).toBe(true);
+    expect(asked("on-off")).toBe(false);
+    expect(asked("off-on")).toBe(false);
+  });
+
+  it("knows a session by its store: another client of the same history, not another agent with the same id", () => {
+    expect(asked("shared", "opencode")).toBe(true);
+    expect(asked("shared-home", "opencode-native")).toBe(true);
+    expect(asked("on", "codex")).toBeUndefined();
+    expect(asked("shared")).toBeUndefined();
+    expect(asked("never")).toBeUndefined();
+  });
 });
 
 describe("sessionPickItems — the Start-from picker's list", () => {
