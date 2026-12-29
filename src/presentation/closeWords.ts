@@ -130,3 +130,10 @@ function leftLine(name: string, why: string): string {
 export function worktreeNotDeletedNotice(path: string, reason: string): { title: string; body: string } {
   return { title: "Failed to delete worktree", body: leftLine(path, reason) };
 }
+
+export function worktreeRecoveryNotice(path: string, partial: boolean): { title: string; body: string } {
+  return {
+    title: partial ? "Worktree operation partially completed" : "Worktree result unknown",
+    body: `KeepDeck did not repeat the operation after restart. Check ${path} before trying again.`,
+  };
+}

@@ -6,6 +6,19 @@ import { createNoticesOwner } from "./notices";
 import { createPluginsOwner } from "./plugins";
 
 describe("the notices' owner", () => {
+  it("reports an interrupted worktree operation under its own notification tag", async () => {
+    const notify = vi.fn(async () => true);
+    const owner = createNoticesOwner({ notify });
+    for (const partial of [false, true]) {
+      const cmd: Cmd = { kind: "worktreeRecovery", workspace: "ws-a", path: "/wt/1", partial };
+      expect(await carry(owner, cmd)).toEqual({ kind: "applied", revision: null });
+      expect(notify).toHaveBeenLastCalledWith(expect.objectContaining({
+        title: partial ? "Worktree operation partially completed" : "Worktree result unknown",
+        body: expect.stringContaining("/wt/1"), severity: "warning", tag: "worktree-recovery:1:/wt/1",
+      }));
+    }
+  });
+
   it("leaves one notice per worktree a cleanup could not delete, replaced rather than stacked", async () => {
     const notify = vi.fn(async () => true);
     const owner = createNoticesOwner({ notify });

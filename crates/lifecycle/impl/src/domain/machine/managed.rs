@@ -1,13 +1,14 @@
 //! A standalone checkout has no team. Its single journaled Git step is
 //! never repeated on boot.
-use super::{capture, create, finish, snapshot::Reading, Effect, Event, Fx, Kind, Op, State};
+use super::{capture, create, finish, snapshot::Reading, Effect, Event, Fx, Kind, Op, State, Warning};
 use crate::domain::{
+    command::Cmd,
     dir::Dir,
     ids::{AskId, OpId, WorkspaceId},
     model::{Answer, Refusal, Site},
 };
 use keepdeck_fsm::Owed;
-use keepdeck_lifecycle_api::worktree::{Action, Failure, Request, StepResult};
+use keepdeck_lifecycle_api::worktree::{Action, Failure, Request, Status, StepResult};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -184,8 +185,12 @@ pub(super) fn capture(state: &mut State, ask: AskId, request: Box<Request>, fx: 
 pub(super) fn advance(state: &mut State, id: OpId) {
     let op = &state.ops[&id];
     let job = job(op).expect("standalone ticket");
-    if job.result.is_some() {
-        finish(state, id);
+    // A restart with a pending notice resumes delivery of that observation.
+    // A later filesystem change must not replace the result already recorded.
+    if job.result.is_some() || op.sent.iter().any(|sent| matches!(sent.cmd, Cmd::WorktreeRecovery { .. })) {
+        if op.all_settled(state.saved) {
+            finish(state, id);
+        }
         return;
     }
     if job.protected.is_some() || !super::durable(id, op, state.saved) {
@@ -218,15 +223,20 @@ pub(super) fn work(id: OpId, job: &Job, owed: Owed<Effect, Event>) -> Owed<Effec
     }
 }
 
-pub(super) fn done(state: &mut State, id: OpId, result: StepResult) {
-    let Some(Op {
-        kind: Kind::ManageWorktree(job),
-        ..
-    }) = state.ops.get_mut(&id)
-    else {
+pub(super) fn done(state: &mut State, id: OpId, result: StepResult, fx: &mut Fx) {
+    let Some(op) = state.ops.get_mut(&id) else { return };
+    let Kind::ManageWorktree(job) = &mut op.kind else { return };
+    if job.protected.is_none() || job.result.is_some() {
         return;
-    };
-    if job.protected.is_some() && job.result.is_none() {
-        job.result = Some(result);
+    }
+    job.result = Some(result);
+    if job.recovering && result != Ok(Status::Completed) {
+        let path = Dir::new(&job.request.ticket.path);
+        fx.warn(Warning::WorktreeRecovery { op: id, path: path.clone(), result });
+        op.send(Cmd::WorktreeRecovery {
+            workspace: op.workspace.clone(),
+            path,
+            partial: result == Ok(Status::Partial),
+        });
     }
 }

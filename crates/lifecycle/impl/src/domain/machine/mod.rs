@@ -418,6 +418,7 @@ pub enum Warning {
     JournalNotWritten { op: OpId, attempt: u32, error: String },
     /// An operation's entry was not removed: the next launch finishes it.
     JournalNotRemoved { op: OpId, error: String },
+    WorktreeRecovery { op: OpId, path: Dir, result: keepdeck_lifecycle_api::worktree::StepResult },
     /// The operations were still moving after `rounds` rounds of settling.
     NotSettled { rounds: u32 },
     /// The branches of a checkout to remove could not be read.
@@ -549,7 +550,7 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
 fn step(state: &mut State, event: Event, fx: &mut Fx) {
     match event {
         Event::ManageWorktree { ask, request } => managed::capture(state, ask, request, fx),
-        Event::WorktreeDone { op, result } => managed::done(state, op, result),
+        Event::WorktreeDone { op, result } => managed::done(state, op, result, fx),
         Event::ActivatePage { ask, page } => page::activate(state, ask, page, fx),
         Event::Page { page, event } => page::receive(state, page, event, fx),
         // Events recorded before pages were numbered belong to page zero.

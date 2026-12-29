@@ -17,6 +17,7 @@ fn words(warning: &Warning) -> String {
         Warning::JournalNotWritten { op, attempt, error } => format!("{op}: the journal entry was not written ({error}) — attempt {attempt}"),
         Warning::JournalNotRemoved { op, error } => format!("{op}: the journal entry was not removed ({error}); the next launch finishes it"),
         Warning::NotSettled { rounds } => format!("the lifecycle machine did not settle in {rounds} rounds"),
+        Warning::WorktreeRecovery { op, path, result } => format!("{op} worktree recovery {result:?} {}", path.as_str()),
         Warning::BranchesUnread { op, path, error } => format!("{op}: the branches of {} could not be read ({error})", path.as_str()),
         Warning::RegistrationOverdue { op } => format!("{op}: still waiting for a started session to register"),
         Warning::DeckWriteRefused { command } => format!("{}: the deck refused command {}", command.op, command.index),

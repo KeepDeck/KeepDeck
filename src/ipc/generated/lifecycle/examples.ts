@@ -1134,6 +1134,19 @@ export const dues: Due[] = [
   },
   {
     "cmd": {
+      "kind": "worktreeRecovery",
+      "partial": false,
+      "path": "/wt/kd-app-1",
+      "workspace": "ws-a"
+    },
+    "id": {
+      "index": 38,
+      "op": 1
+    },
+    "owner": "notices"
+  },
+  {
+    "cmd": {
       "cwd": "/repo",
       "draft": {
         "agentType": "cli-a"
@@ -1147,7 +1160,7 @@ export const dues: Due[] = [
       "workspace": "ws-a"
     },
     "id": {
-      "index": 38,
+      "index": 39,
       "op": 1
     },
     "owner": "forkStep"
@@ -1158,7 +1171,7 @@ export const dues: Due[] = [
       "workspace": "ws-a"
     },
     "id": {
-      "index": 39,
+      "index": 40,
       "op": 1
     },
     "owner": "plugins"
@@ -1171,7 +1184,7 @@ export const dues: Due[] = [
       "kind": "identifyAssignments"
     },
     "id": {
-      "index": 40,
+      "index": 41,
       "op": 1
     },
     "owner": "deck"

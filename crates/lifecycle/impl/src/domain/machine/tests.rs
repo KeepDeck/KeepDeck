@@ -5158,6 +5158,7 @@ fn every_due() -> Vec<Due> {
         Cmd::DropBuild { op: OpId(3) },
         Cmd::ReportBinding { workspace: w(), pane: p(6), op: OpId(3) },
         Cmd::WorktreeNotDeleted { workspace: w(), path: Dir::new("/wt/kd-app-1"), reason: "busy".into() },
+        Cmd::WorktreeRecovery { workspace: w(), path: Dir::new("/wt/kd-app-1"), partial: false },
         Cmd::Fork { workspace: w(), pane: p(1), source: SessionKey { agent: "cli-a".into(), session: "s-1".into() }, cwd: Dir::new("/repo"), draft: draft() },
         Cmd::ReleasePlugins { workspace: w() },
         Cmd::IdentifyAssignments { assignments: BTreeMap::from([(p(1), ASSIGNMENT.into())]) },
@@ -5201,6 +5202,7 @@ fn every_due() -> Vec<Due> {
             | Cmd::ReportBinding { .. }
             | Cmd::ReleasePlugins { .. }
             | Cmd::WorktreeNotDeleted { .. }
+            | Cmd::WorktreeRecovery { .. }
             | Cmd::Fork { .. } => {}
         }
     }
@@ -9431,7 +9433,18 @@ fn standalone_holds_both_paths_until_the_result_is_durable_and_only_observes_on_
     recovered.drive();
     assert!(recovered.owed().iter().any(|e| matches!(e, Effect::ManageWorktree { recovering: true, .. })));
     recovered.send(Event::WorktreeDone { op, result: Ok(Status::Unknown) });
+    recovered.flush_journals();
+    assert!(recovered.warnings().contains(&Warning::WorktreeRecovery { op, path: Dir::new("/old"), result: Ok(Status::Unknown) }));
+    assert!(matches!(recovered.disk[&op].commands.as_slice(), [sent] if !sent.settled
+        && matches!(&sent.command.cmd, Cmd::WorktreeRecovery { path, partial: false, .. } if path == &Dir::new("/old"))));
+    assert!(!recovered.owed().iter().any(|e| matches!(e, Effect::ManageWorktree { .. })));
+    let mut restarted = Sim::booted_with(start_deck(), vec![recovered.disk[&op].clone()]);
+    restarted.drive();
+    assert!(!restarted.owed().iter().any(|e| matches!(e, Effect::ManageWorktree { .. })));
+    assert_eq!(restarted.carried.iter().filter(|cmd| matches!(cmd, Cmd::WorktreeRecovery { .. })).count(), 1);
+    assert!(restarted.disk.is_empty());
     recovered.drive();
+    assert_eq!(recovered.carried.iter().filter(|cmd| matches!(cmd, Cmd::WorktreeRecovery { .. })).count(), 1);
     assert!(recovered.disk.is_empty());
     let mut baseline = Sim::booted_with(start_deck(), Vec::new());
     baseline.drive();

@@ -288,6 +288,7 @@ pub enum Cmd {
     ReleasePlugins { workspace: WorkspaceId },
     // ------------------------------------------------------------ notices
     WorktreeNotDeleted { workspace: WorkspaceId, path: Dir, reason: String },
+    WorktreeRecovery { workspace: WorkspaceId, path: Dir, partial: bool },
     // ------------------------------------------------------------ the fork step
     /// Carry `source` into `cwd` for `pane`, by the agent plugin's hook, as
     /// its own ask's `draft` says. An entry journaled before the draft rode
@@ -353,7 +354,7 @@ impl Cmd {
             | Cmd::DropBuild { .. }
             | Cmd::ReportBinding { .. } => Owner::RunState,
             Cmd::ReleasePlugins { .. } => Owner::Plugins,
-            Cmd::WorktreeNotDeleted { .. } => Owner::Notices,
+            Cmd::WorktreeNotDeleted { .. } | Cmd::WorktreeRecovery { .. } => Owner::Notices,
             Cmd::Fork { .. } => Owner::ForkStep,
         }
     }
