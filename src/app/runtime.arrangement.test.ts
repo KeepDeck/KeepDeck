@@ -89,7 +89,7 @@ describe("the runtime's start, for the arrangement", () => {
   });
 
   function started() {
-    const runtime = createAppRuntime(backend(), createCommandRegistry());
+    const runtime = createAppRuntime({ kind: "pageActivated", page: 1, revision: 0 }, backend(), createCommandRegistry());
     dispose = () => runtime.dispose();
     runtime.start(document);
     return runtime;

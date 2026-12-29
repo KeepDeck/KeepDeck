@@ -25,7 +25,7 @@ void initSettings();
 // The usage ledger is heard, and the runtime is made once the role
 // catalog's first catalog is in (appBoot); the boot screen stands meanwhile,
 // and says why when there is no app to make.
-void bootRuntime(() => createAppRuntime()).then(startApp, refuseToStart);
+void bootRuntime(page => createAppRuntime(page)).then(startApp, refuseToStart);
 
 function refuseToStart(e: unknown): void {
   log.error("web:boot", `KeepDeck does not start: ${errorMessage(e)}`);

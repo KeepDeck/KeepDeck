@@ -17,6 +17,7 @@ import { createAgentStatusChannel } from "./agentStatusChannel";
 import { createApplicationController } from "./applicationController";
 import { listenBannerClicks } from "./bannerClicks";
 import { createAgentDoors } from "./agentDoors";
+import type { DeckPage } from "../ipc/state";
 import { createDeckPersistence } from "./deckPersistence";
 import { createDeckStore } from "./deckStore";
 import { cancelDragOnDeck } from "./deckDragCancel";
@@ -72,7 +73,6 @@ import {
   sendStartFacts,
   subscribeLifecycle,
 } from "../ipc/lifecycle";
-import { createStartFactsSender } from "./lifecycle/startFacts";
 import { createGitOperations } from "./plugins/gitOperations";
 import { createSizeMoves } from "./sizeMoves";
 import { createPlanInputs } from "./planInputs";
@@ -211,6 +211,7 @@ function agentCatalogPort(
  * built-in plugins: the app's own by default, the test plugin where the page
  * runs on the host harness. */
 export function createAppRuntime(
+  { page, revision }: DeckPage,
   downloadBackend: DownloadBackend = tauriDownloadBackend,
   registry: CommandRegistry = commands,
   builtins?: BuiltinPlugins,
@@ -242,7 +243,7 @@ export function createAppRuntime(
   /** How a pane reads, for anything that has to name one. Read per call — a
    * plugin can be installed or removed while the deck is up. */
   const agentLabels = () => plugins.pluginRegistries.agents.list().map(({ entry }) => titleAgentOf(entry));
-  const deckStore = createDeckStore(undefined, agentLabels);
+  const deckStore = createDeckStore(undefined, agentLabels, revision + 1);
   // The page life's one owner of pointer drags: one session for the whole
   // app, whichever view starts it — ended when the deck moves what it
   // stands on.
@@ -301,10 +302,9 @@ export function createAppRuntime(
   // release and double-click asked as items of the team's shape.
   const stageGesture = createStageGesture({ track: arrangementTrack, frame: arrangementFrame, zones: arrangementZones, stage: stageActions, measure: stageMeasure });
   // A deck command is durable only once a saved deck at or past its
-  // revision is on disk: the machine hears every save — again after a
-  // report that failed, and again whenever it starts over.
+  // revision is on disk. A revision can advance without a file write.
   const savedDeck = createSavedDeckReporter({
-    report: reportDeckSaved,
+    report: saved => reportDeckSaved(page, saved),
     warn: (message) => log.warn("web:lifecycle", message),
   });
   // How the stored deck was read, when the person should know — a file too
@@ -312,6 +312,7 @@ export function createAppRuntime(
   // an empty deck with no word is not something to puzzle out.
   const deckPersistence = createDeckPersistence(
     deckStore,
+    page,
     (notice) => notify({ ...deckNoticeWords(notice), source: { type: "app" } }),
     (revision) => savedDeck.saved(revision),
   );
@@ -655,7 +656,7 @@ export function createAppRuntime(
       runState: { carry: (due) => orchestrator.runState.runState.carry(due) },
       forkStep: { carry: (due) => orchestrator.runState.forkStep.carry(due) },
     },
-    answer: reportApplied,
+    answer: (id, outcome) => reportApplied(page, id, outcome),
     hookEnded: reportHookEnded,
     warn: (message) => log.warn("web:lifecycle", message),
   });
@@ -733,31 +734,21 @@ export function createAppRuntime(
   // The page's connection to the machine: subscribe, then — once the deck
   // has loaded — the handshake that lowers the barrier.
   const lifecycleConnection = connectLifecycle({
-    ports: { subscribe: subscribeLifecycle, handshake: bootHandshake },
+    page,
+    ports: {
+      subscribe: subscribeLifecycle,
+      handshake: (deck, load, starts) => bootHandshake(page, deck, load, starts),
+      sendStartFacts: facts => sendStartFacts(page, facts),
+    },
     snapshot: lifecycleSnapshot,
     loaded: () => {
       const load = deckPersistence.getSnapshot().load;
       return load === null ? null : { workspaces: deckStore.getSnapshot().workspaces, load };
     },
     subscribeLoaded: deckPersistence.subscribe,
-    starts: () => orchestrator.startFacts.current(),
-    resumeStarts: taken => orchestrator.startFacts.resumeAfter(taken),
-    booted: () => savedDeck.again(),
+    starts: orchestrator.startFacts,
+    booted: deckPersistence.connected,
     stopped: () => standing.stopped(),
-    warn: (message) => log.warn("web:lifecycle", message),
-  });
-  // The page's start facts, to the machine once it holds the page's first
-  // set: the newest each time it moves, until it is taken.
-  const startFactsSender = createStartFactsSender({
-    facts: orchestrator.startFacts,
-    send: sendStartFacts,
-    taken: () => lifecycleConnection.taken(),
-    subscribe(listener) {
-      const stops = [orchestrator.startFacts.subscribe(listener), lifecycleConnection.subscribe(listener)];
-      return () => {
-        for (const stop of stops) stop();
-      };
-    },
     warn: (message) => log.warn("web:lifecycle", message),
   });
   const stopStanding = lifecycleSnapshot.subscribe(() => {
@@ -975,11 +966,9 @@ export function createAppRuntime(
       stopStanding();
       stopStandingWords();
       lifecycleConnection.dispose();
-      startFactsSender.dispose();
       orchestrator.startFacts.dispose();
       sizeMoves.dispose();
       planInputs.dispose();
-      lifecycleSnapshot.dispose();
       deckOwner.dispose();
       savedDeck.dispose();
       mail.dispose();

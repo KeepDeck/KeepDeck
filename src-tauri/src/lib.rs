@@ -356,6 +356,7 @@ fn compose<R: tauri::Runtime>(
                 git_operations::page_gone(view.app_handle(), view.label());
             }
         })
+        .manage(state::DeckFile::default())
         .manage(history::HistoryIndex::default())
         .manage(artifacts::ArtifactsState::new())
         .manage(exec_once::OnceRunner::new())
@@ -591,6 +592,7 @@ fn compose<R: tauri::Runtime>(
             mcp::library::mcp_library_save,
             mcp::library::mcp_library_delete,
             mcp::library::mcp_library_rename,
+            state::deck_connect,
             state::deck_state_load,
             state::deck_state_save,
             state::deck_state_quarantine,

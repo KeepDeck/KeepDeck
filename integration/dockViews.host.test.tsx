@@ -32,7 +32,9 @@ function Tools({ deck }: { deck: Deck }) {
   const { plugins, paneUsage } = deck.runtime;
   // A real agent report renders the page again, including its workspace facts.
   useSyncExternalStore(paneUsage.subscribe, paneUsage.getSnapshot);
-  const [selected, select] = useState("keepdeck.files:files");
+  const store = deck.runtime.deckStore;
+  const { viewByWs } = useSyncExternalStore(store.subscribe, store.getSnapshot);
+  const wsId = deck.workspace().id;
   const [pinned, pin] = useState(false);
   return (
     <AppRuntimeProvider runtime={{ ...deck.runtime, windowPointer }}>
@@ -45,8 +47,8 @@ function Tools({ deck }: { deck: Deck }) {
           instance: deck.workspace().instance, snapshot: () => toWorkspaceSnapshot(deck.workspace()),
           selectedPaneId: null, crashes: [], onOpenPreview() {},
         }}
-        activeTab={selected}
-        onSelectTab={select}
+        activeTab={viewByWs[wsId]?.dockTab ?? "keepdeck.files:files"}
+        onSelectTab={tabId => store.dispatch({ type: "setDockTab", wsId, tabId })}
       />
     </AppRuntimeProvider>
   );
@@ -113,7 +115,8 @@ describe("Files and Git on the host", () => {
 
   it("loads Git on demand, follows edits in the dock and releases even an open comparison when hidden", async () => {
     const h = host();
-    const d = await startDeck(h, {}, { plugins: [install("files", filesManifest, files), install("git", gitManifest, git)] });
+    const open = () => startDeck(h, {}, { plugins: [install("files", filesManifest, files), install("git", gitManifest, git)] });
+    let d = await open();
     const mount = document.body.appendChild(document.createElement("main"));
     const root = createRoot(mount);
     installResizeObserver();
@@ -260,6 +263,23 @@ describe("Files and Git on the host", () => {
         if (cycle === 1) await openLocal(`changed-${cycle}`);
       }
       await hidden();
+
+      // Reload the page, keeping the native host, repo and lifecycle alive.
+      await act(async () => root.render(null));
+      const first = d.workspace();
+      await d.deckSaved();
+      d.dispose();
+      const mark = h.tape.length;
+      d = await open();
+      await h.until("the workspace is restored", () => d.runtime.deckStore.getSnapshot().activeId === first.id);
+      expect(d.workspace().instance).not.toBe(first.instance);
+      await act(async () => root.render(<Tools deck={d} />));
+      await hover();
+      await until("Git reopened for the new workspace instance", () => history() && !!trackedRow());
+      expect(callsOf(h, "git_operations_discover", mark)).toContainEqual(expect.objectContaining({
+        target: expect.objectContaining({ workspace: first.id, instance: d.workspace().instance }),
+      }));
+      expect(callsOf(h, "pty_open", mark)).toHaveLength(0);
     } finally {
       await act(async () => root.unmount());
       restoreDiff();

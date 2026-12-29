@@ -15,6 +15,8 @@ const catalog = vi.hoisted(() => {
 vi.mock("./roleCatalogManager", () => ({
   initRoleCatalog: () => (catalog.refuse ? Promise.reject(catalog.refuse) : catalog.first),
 }));
+const active = vi.hoisted(() => ({ kind: "pageActivated", page: 2, revision: 80 }));
+vi.mock("../ipc/state", () => ({ connectDeck: async () => active }));
 const usage = vi.hoisted(() => ({ init: vi.fn(() => Promise.resolve()) }));
 vi.mock("./usageFeed", () => ({ usageLedger: usage }));
 
@@ -37,7 +39,7 @@ describe("bootRuntime", () => {
     expect(usage.init).toHaveBeenCalledTimes(1);
     catalog.arrive();
     expect(await booted).toBe(made);
-    expect(make).toHaveBeenCalledTimes(1);
+    expect(make).toHaveBeenCalledExactlyOnceWith(active);
   });
 
   it("makes no runtime when the catalog cannot be subscribed, and says why", async () => {
@@ -52,7 +54,7 @@ describe("bootRuntime", () => {
     // The app's own boot runs only in the real app, which no test starts —
     // so its source is held to the one rule the host's page is tested on.
     const entry = readFileSync(join(__dirname, "..", "main.tsx"), "utf8");
-    expect(entry).toContain("bootRuntime(() => createAppRuntime())");
+    expect(entry).toContain("bootRuntime(page => createAppRuntime(page))");
     expect(entry.match(/createAppRuntime\(/g)).toHaveLength(1);
     expect(entry).not.toMatch(/usageLedger/);
   });

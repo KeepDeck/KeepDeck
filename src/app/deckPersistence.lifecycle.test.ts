@@ -53,7 +53,7 @@ describe("the deck's boot snapshot and saved revisions", () => {
 
   async function loadedAs(file: () => Promise<string | null>): Promise<DeckLoad | null> {
     ipc.loadDeckState.mockImplementation(file);
-    persistence = createDeckPersistence(createDeckStore());
+    persistence = createDeckPersistence(createDeckStore(), 1);
     expect(persistence.getSnapshot().load).toBeNull();
     await settled();
     await settled();
@@ -75,12 +75,27 @@ describe("the deck's boot snapshot and saved revisions", () => {
     expect(await loadedAs(() => Promise.reject(new Error("EACCES")))).toBe("readFailed");
   });
 
+  it("waits for the new page to connect before writing its hydrated revision", async () => {
+    vi.useFakeTimers();
+    ipc.loadDeckState.mockResolvedValue(STORED);
+    const store = createDeckStore(undefined, undefined, 81);
+    persistence = createDeckPersistence(store, 2);
+    await vi.runAllTimersAsync();
+    expect(persistence.getSnapshot().load).toBe("loaded");
+    expect(store.revision()).toBeGreaterThan(81);
+    expect(ipc.saveDeckState).not.toHaveBeenCalled();
+    persistence.connected();
+    await vi.runAllTimersAsync();
+    expect(ipc.saveDeckState).toHaveBeenCalledExactlyOnceWith(expect.any(String), 2, store.revision());
+  });
+
   it("names the revision of every snapshot it got on disk, and none it did not", async () => {
     vi.useFakeTimers();
     ipc.loadDeckState.mockResolvedValue(STORED);
     const store = createDeckStore();
     const saved = vi.fn<(revision: number) => void>();
-    persistence = createDeckPersistence(store, () => {}, saved);
+    persistence = createDeckPersistence(store, 1, () => {}, saved);
+    persistence.connected();
     await vi.runAllTimersAsync();
     expect(saved).toHaveBeenLastCalledWith(store.revision());
 
@@ -99,7 +114,8 @@ describe("the deck's boot snapshot and saved revisions", () => {
     ipc.loadDeckState.mockResolvedValue(STORED);
     const store = createDeckStore();
     const saved = vi.fn<(revision: number) => void>();
-    persistence = createDeckPersistence(store, () => {}, saved);
+    persistence = createDeckPersistence(store, 1, () => {}, saved);
+    persistence.connected();
     await vi.runAllTimersAsync();
     ipc.saveDeckState.mockClear();
     saved.mockClear();
@@ -118,7 +134,8 @@ describe("the deck's boot snapshot and saved revisions", () => {
     ipc.loadDeckState.mockResolvedValue(STORED);
     const store = createDeckStore();
     const saved = vi.fn<(revision: number) => void>();
-    persistence = createDeckPersistence(store, () => {}, saved);
+    persistence = createDeckPersistence(store, 1, () => {}, saved);
+    persistence.connected();
     await vi.runAllTimersAsync();
     ipc.saveDeckState.mockClear();
     saved.mockClear();
@@ -147,7 +164,8 @@ describe("the deck's boot snapshot and saved revisions", () => {
     ipc.loadDeckState.mockResolvedValue("not json");
     ipc.quarantineDeckState.mockRejectedValue(new Error("the disk said no"));
     const store = createDeckStore();
-    persistence = createDeckPersistence(store);
+    persistence = createDeckPersistence(store, 1);
+    persistence.connected();
     await vi.runAllTimersAsync();
     expect(persistence.getSnapshot()).toEqual({ restoring: false, frozen: { kind: "unreadable" }, load: "quarantineFailed" });
 

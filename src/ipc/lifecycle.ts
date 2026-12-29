@@ -40,8 +40,8 @@ export async function subscribeLifecycle(onHeard: (heard: Heard) => void): Promi
 
 /** The deck as loaded, and how it loaded, with the page's first facts
  * about its panes: the barrier comes down on it. */
-export function bootHandshake(deck: DeckFacts, load: Load, starts: StartFacts): Promise<Reply> {
-  return invoke<Reply>("lifecycle_boot_handshake", { deck, load, starts });
+export function bootHandshake(page: number, deck: DeckFacts, load: Load, starts: StartFacts): Promise<Reply> {
+  return invoke<Reply>("lifecycle_boot_handshake", { page, deck, load, starts });
 }
 
 export function sendIntent(intent: Intent): Promise<Reply> {
@@ -54,8 +54,8 @@ export function askLease(lease: LeaseAsk): Promise<Reply> {
 
 /** The page's facts of its panes, a whole newer set: which set the machine
  * took, its snapshot says. */
-export function sendStartFacts(facts: StartFacts): Promise<void> {
-  return invoke("lifecycle_start_facts", { facts });
+export function sendStartFacts(page: number, facts: StartFacts): Promise<void> {
+  return invoke("lifecycle_start_facts", { page, facts });
 }
 
 /** A pane's process ended, as the page saw it: what the machine makes of
@@ -69,8 +69,8 @@ export function releaseLease(permit: PermitId): Promise<void> {
 }
 
 /** An owner's answer to a command of the snapshot. */
-export function reportApplied(id: CommandId, outcome: Outcome): Promise<void> {
-  return invoke("lifecycle_applied", { id, outcome });
+export function reportApplied(page: number, id: CommandId, outcome: Outcome): Promise<void> {
+  return invoke("lifecycle_applied", { page, id, outcome });
 }
 
 /** The fork step's hook call has ended — its outcome or not. */
@@ -79,8 +79,8 @@ export function reportHookEnded(op: OpId): Promise<void> {
 }
 
 /** A deck at this revision is on disk. */
-export function reportDeckSaved(revision: Revision): Promise<void> {
-  return invoke("lifecycle_deck_saved", { revision });
+export function reportDeckSaved(page: number, revision: Revision): Promise<void> {
+  return invoke("lifecycle_deck_saved", { page, revision });
 }
 
 export function previewIntent(intent: Intent): Promise<Preview> {

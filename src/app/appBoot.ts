@@ -10,13 +10,14 @@
  * not be subscribed at all; then there is no app to make, and the boot says
  * so rather than starting one whose readers of roles would throw.
  */
+import { connectDeck, type DeckPage } from "../ipc/state";
 import { initRoleCatalog } from "./roleCatalogManager";
 import { usageLedger } from "./usageFeed";
 
 /** Make the runtime. The usage ledger is heard at once, beside the catalog:
  * nothing of it waits on the runtime. */
-export async function bootRuntime<R>(make: () => R): Promise<R> {
+export async function bootRuntime<R>(make: (page: DeckPage) => R): Promise<R> {
   void usageLedger.init();
-  await initRoleCatalog();
-  return make();
+  const [page] = await Promise.all([connectDeck(), initRoleCatalog()]);
+  return make(page);
 }

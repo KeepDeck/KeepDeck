@@ -30,6 +30,8 @@ export type DeckPark =
 export interface DeckPersistence {
   getSnapshot(): DeckPersistenceSnapshot;
   subscribe(listener: () => void): () => void;
+  /** The machine accepted this page. Until then even the normalizing save waits. */
+  connected(): void;
   dispose(): void;
 }
 
@@ -41,6 +43,7 @@ export interface DeckPersistence {
  * every snapshot once it is on disk. */
 export function createDeckPersistence(
   deck: DeckStore,
+  page: number,
   onNotice: (notice: DeckNotice) => void = () => {},
   onSaved: (revision: number) => void = () => {},
 ): DeckPersistence {
@@ -49,6 +52,7 @@ export function createDeckPersistence(
   let snapshot: DeckPersistenceSnapshot = { restoring: true, frozen: null, load: null };
   let load: DeckLoad = "loaded";
   let loaded = false;
+  let connected = false;
   let frozen = false;
   let disposed = false;
   let lastSaved: string | null = null;
@@ -105,7 +109,7 @@ export function createDeckPersistence(
   }
 
   function flushNow(): void {
-    if (disposed || frozen) return;
+    if (disposed || frozen || !connected) return;
     clearTimer();
     dirtySince = null;
     if (saving) return;
@@ -113,7 +117,7 @@ export function createDeckPersistence(
     const immediateAtStart = immediate;
     const revisionAtStart = deck.revision();
     saving = true;
-    void saveDeckState(serializedAtStart).then(
+    void saveDeckState(serializedAtStart, page, revisionAtStart).then(
       () => {
         if (disposed) return;
         lastSaved = serializedAtStart;
@@ -138,7 +142,7 @@ export function createDeckPersistence(
   }
 
   function reconcileSave(): void {
-    if (!loaded || serialized === lastSaved || frozen || disposed) return;
+    if (!connected || !loaded || serialized === lastSaved || frozen || disposed) return;
     if (immediate !== lastImmediate) {
       flushNow();
       return;
@@ -171,7 +175,7 @@ export function createDeckPersistence(
   const browserWindow = typeof window === "undefined" ? null : window;
   browserWindow?.addEventListener("beforeunload", beforeUnload);
 
-  void Promise.all([loadDeckState(), initSettings()])
+  void Promise.all([loadDeckState(page), initSettings()])
     .then(([json]) => {
       if (disposed || json === null) return;
       const result = hydrateDeck(json);
@@ -202,7 +206,7 @@ export function createDeckPersistence(
         );
         // Waited on: whether the unreadable file was set aside is part of
         // how the deck loaded.
-        return quarantineDeckState().then(
+        return quarantineDeckState(page).then(
           () => {
             load = "quarantined";
             // Told only once the file is set aside: the notice says it was.
@@ -248,6 +252,11 @@ export function createDeckPersistence(
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
+    },
+    connected() {
+      if (connected || disposed) return;
+      connected = true;
+      reconcileSave();
     },
     dispose() {
       if (disposed) return;

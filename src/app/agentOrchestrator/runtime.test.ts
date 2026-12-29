@@ -34,6 +34,7 @@ const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 /** The machine's word once its barrier is down: open, naming no pane. */
 const OPEN: Snapshot = {
+  page: 1,
   open: true,
   sessionsDown: false,
   forgotten: { workspaces: [], teams: [], panes: [] },
@@ -151,6 +152,7 @@ describe("a pane's start", () => {
   it("skips acknowledgement-only publications but refreshes direct selectors and action targets", () => {
     const { orchestrator, machine, machineMoved, store } = orchestratorOver(ONE);
     const starts: NonNullable<Snapshot["starts"]> = {
+      page: 1,
       seq: 1, runningTeams: {}, teams: {
         "team-1": { suspend: { take: [], skip: ["stopped"] }, resume: { take: [], skip: ["running"] } },
       },
@@ -227,7 +229,7 @@ describe("a pane's start", () => {
     const { orchestrator, machine, machineMoved, store } = orchestratorOver(ONE);
     machine.snapshot = () => ({
       ...OPEN,
-      starts: { seq: 1, teams: {}, runningTeams: {}, panes: { "pane-1": {
+      starts: { page: 1, seq: 1, teams: {}, runningTeams: {}, panes: { "pane-1": {
         run: 1, status: { kind: "exited" }, cause: "exited",
         actions: { canWake: false, suspendBlock: "stopped", canStop: false, restart: null },
         missingDir: null, failedBuild: null, wakeFailed: null, occupied: null, permit: null,
@@ -245,7 +247,7 @@ describe("a pane's start", () => {
     const { orchestrator, machine } = orchestratorOver(ONE);
     machine.snapshot = () => ({
       ...OPEN,
-      starts: { teams: { "team-1": { suspend: { take: [], skip: ["stopped"] }, resume: { take: [], skip: ["running"] } } }, runningTeams: {}, seq: 1, panes: { "pane-1": {
+      starts: { page: 1, teams: { "team-1": { suspend: { take: [], skip: ["stopped"] }, resume: { take: [], skip: ["running"] } } }, runningTeams: {}, seq: 1, panes: { "pane-1": {
         run: 7, status: { kind: "exited" }, cause: "exited", actions: { canWake: false, suspendBlock: "stopped", canStop: false, restart: null },
         missingDir: null, failedBuild: null, wakeFailed: null, occupied: null, permit: null,
       } } },
@@ -281,14 +283,14 @@ describe("a pane's wake", () => {
     expect(empty.orchestrator.getView().paneActions["pane-1"]).toBeUndefined();
     empty.machine.snapshot = () => ({
       ...OPEN,
-      starts: { teams: {}, runningTeams: {}, seq: 1, panes: { "pane-1": { run: null, status: { kind: "stopped" }, cause: "parked", actions: { canWake: true, suspendBlock: "stopped", canStop: false, restart: null }, missingDir: null, failedBuild: null, wakeFailed: null, occupied: null, permit: null } } },
+      starts: { page: 1, teams: {}, runningTeams: {}, seq: 1, panes: { "pane-1": { run: null, status: { kind: "stopped" }, cause: "parked", actions: { canWake: true, suspendBlock: "stopped", canStop: false, restart: null }, missingDir: null, failedBuild: null, wakeFailed: null, occupied: null, permit: null } } },
     });
     empty.machineMoved();
     expect(empty.orchestrator.getView().paneActions["pane-1"]?.canWake).toBe(true);
     const offered = (canWake: boolean) => {
       machine.snapshot = () => ({
         ...OPEN,
-        starts: { teams: {}, runningTeams: {}, seq: 1, panes: { "pane-1": { run: null, status: { kind: "stopped" }, cause: "parked", actions: { canWake, suspendBlock: "stopped", canStop: false, restart: null }, missingDir: null, failedBuild: null, wakeFailed: null, occupied: null, permit: null } } },
+        starts: { page: 1, teams: {}, runningTeams: {}, seq: 1, panes: { "pane-1": { run: null, status: { kind: "stopped" }, cause: "parked", actions: { canWake, suspendBlock: "stopped", canStop: false, restart: null }, missingDir: null, failedBuild: null, wakeFailed: null, occupied: null, permit: null } } },
       });
       machineMoved();
       return orchestrator.getView().paneActions["pane-1"]?.canWake;
@@ -304,7 +306,7 @@ describe("a plan the machine holds as failed", () => {
     const held = (cause: "planFailed" | "exited") => {
       machine.snapshot = () => ({
         ...OPEN,
-        starts: { teams: {}, runningTeams: {}, seq: 1, panes: { "pane-1": { run: 4, status: { kind: "failed-to-start" }, cause, actions: { canWake: false, suspendBlock: "stopped", canStop: false, restart: null }, missingDir: null, failedBuild: cause === "planFailed" ? { op: 9, index: 0 } : null, wakeFailed: null, occupied: null, permit: null } } },
+        starts: { page: 1, teams: {}, runningTeams: {}, seq: 1, panes: { "pane-1": { run: 4, status: { kind: "failed-to-start" }, cause, actions: { canWake: false, suspendBlock: "stopped", canStop: false, restart: null }, missingDir: null, failedBuild: cause === "planFailed" ? { op: 9, index: 0 } : null, wakeFailed: null, occupied: null, permit: null } } },
       });
       machineMoved();
       return orchestrator.getView().planFailed["pane-1"];
@@ -319,7 +321,7 @@ describe("a card's Try again and Leave it", () => {
     const { orchestrator, machine } = orchestratorOver(ONE);
     machine.snapshot = () => ({
       ...OPEN,
-      starts: { teams: {}, runningTeams: {}, seq: 1, panes: { "pane-1": { run: 7, status: { kind: "exited" }, cause: "occupied", actions: { canWake: false, suspendBlock: "stopped", canStop: false, restart: null }, missingDir: null, failedBuild: null, wakeFailed: null, occupied: "live", permit: null } } },
+      starts: { page: 1, teams: {}, runningTeams: {}, seq: 1, panes: { "pane-1": { run: 7, status: { kind: "exited" }, cause: "occupied", actions: { canWake: false, suspendBlock: "stopped", canStop: false, restart: null }, missingDir: null, failedBuild: null, wakeFailed: null, occupied: "live", permit: null } } },
     });
     orchestrator.retryPlanBuild("pane-1", { run: 4, build: { op: 9, index: 0 } });
     orchestrator.dismissOccupied("pane-1", 4);
@@ -360,7 +362,7 @@ describe("a wake by request that failed", () => {
     const held = (attempt: number, wakeFailed: WakeFailure | null) => {
       machine.snapshot = () => ({
         ...OPEN,
-        starts: { teams: {}, runningTeams: {}, seq: facts.seq, panes: { "pane-1": { run: attempt, status: { kind: "stopped" }, cause: "parked", actions: { canWake: true, suspendBlock: "stopped", canStop: false, restart: null }, missingDir: null, failedBuild: null, wakeFailed, occupied: null, permit: null } } },
+        starts: { page: 1, teams: {}, runningTeams: {}, seq: facts.seq, panes: { "pane-1": { run: attempt, status: { kind: "stopped" }, cause: "parked", actions: { canWake: true, suspendBlock: "stopped", canStop: false, restart: null }, missingDir: null, failedBuild: null, wakeFailed, occupied: null, permit: null } } },
       });
       machineMoved();
       return orchestrator.getView().wakeFailed["pane-1"];
@@ -417,7 +419,7 @@ describe("a process's end", () => {
     const pane = facts.panes["pane-1"];
     run.machine.snapshot = () => ({
       ...OPEN,
-      starts: { teams: {}, runningTeams: {}, seq: facts.seq, panes: { "pane-1": { run: 4, status: { kind: "starting" }, cause: "ready", actions: { canWake: false, suspendBlock: null, canStop: true, restart: null }, missingDir: null, failedBuild: null, wakeFailed: null, occupied: null, permit: 11 } } },
+      starts: { page: 1, teams: {}, runningTeams: {}, seq: facts.seq, panes: { "pane-1": { run: 4, status: { kind: "starting" }, cause: "ready", actions: { canWake: false, suspendBlock: null, canStop: true, restart: null }, missingDir: null, failedBuild: null, wakeFailed: null, occupied: null, permit: 11 } } },
     });
     const target = { workspace: "ws-1", instance: pane.instance, pane: "pane-1", run: 4, input: pane.input };
     const carry = (id: CommandId, cmd: Cmd) => run.orchestrator.runState.runState.carry({ id, owner: "runState", cmd });

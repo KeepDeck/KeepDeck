@@ -24,7 +24,6 @@ pub use stores::{AppStores, StoreDoors};
 
 use crate::fs_claim::{self, ClaimedRoot};
 use crate::single::Owned;
-use keepdeck_lifecycle::domain::command::Owner;
 use keepdeck_lifecycle::domain::doors::Doors;
 use keepdeck_lifecycle::infrastructure::machine;
 use keepdeck_lifecycle::infrastructure::requester::Requester;
@@ -35,7 +34,7 @@ use std::sync::Arc;
 /// command has two carriers. The boards' are their machines'
 /// (`tasks::link`): a forgotten workspace's board, and a board held to the
 /// teams its workspace has.
-pub const CARRIED: &[Owner] = &[Owner::Boards];
+pub use keepdeck_lifecycle::domain::command::CARRIED;
 
 /// The running machine, in the app's managed state, with the claim it runs
 /// on. Not `Clone`: the claim is held once. What needs the machine apart

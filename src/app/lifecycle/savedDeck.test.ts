@@ -45,18 +45,6 @@ describe("the saved deck's report to the lifecycle", () => {
     expect(r.reported).toEqual([3, 5]);
   });
 
-  it("says again what is on disk to a machine that started over, with nothing new saved", async () => {
-    const r = rig();
-    r.reporter.again();
-    await settle();
-    // Nothing on disk yet, nothing to say.
-    expect(r.reported).toEqual([]);
-    r.reporter.saved(7);
-    r.reporter.again();
-    await settle();
-    expect(r.reported).toEqual([7, 7]);
-  });
-
   it("sends a failed report again, and drops the retry once a newer save says more", async () => {
     const r = rig();
     r.failNext(1);
@@ -83,7 +71,7 @@ describe("the saved deck's report to the lifecycle", () => {
     await settle();
     r.reporter.dispose();
     expect(r.timer()).toBeNull();
-    r.reporter.again();
+    r.reporter.saved(3);
     await settle();
     expect(r.reported).toEqual([]);
   });

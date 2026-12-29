@@ -409,7 +409,8 @@ describe("a pane's reports through the bridge, on the host", () => {
       vi.resetModules();
       const { createAppRuntime } = await import("./runtime");
       const { createCommandRegistry } = await import("./commands/registry");
-      const runtime = createAppRuntime(undefined, createCommandRegistry(), () => Promise.resolve([]));
+      const { connectDeck } = await import("../ipc/state");
+      const runtime = createAppRuntime(await connectDeck(), undefined, createCommandRegistry(), () => Promise.resolve([]));
       runtime.start(styledDocument());
       runtime.dispose();
       await roundTrip();

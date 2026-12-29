@@ -57,6 +57,7 @@ function mutablePersistence(initial: DeckPersistenceSnapshot): {
   const listeners = new Set<() => void>();
   return {
     port: {
+      connected() {},
       getSnapshot: () => snapshot,
       subscribe(listener) {
         listeners.add(listener);

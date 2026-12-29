@@ -64,7 +64,7 @@ describe("createDeckPersistence — what the person is told about the stored dec
   it("sets a too-old deck aside and hands over why, as a code, once it is set aside", async () => {
     ipc.loadDeckState.mockResolvedValue(V10);
     const heard = vi.fn<(notice: DeckNotice) => void>();
-    persistence = createDeckPersistence(createDeckStore(), heard);
+    persistence = createDeckPersistence(createDeckStore(), 1, heard);
     await settled();
     await settled();
     expect(ipc.quarantineDeckState).toHaveBeenCalledTimes(1);
@@ -76,7 +76,7 @@ describe("createDeckPersistence — what the person is told about the stored dec
   it("says nothing for a deck it reads", async () => {
     ipc.loadDeckState.mockResolvedValue(V11);
     const heard = vi.fn<(notice: DeckNotice) => void>();
-    persistence = createDeckPersistence(createDeckStore(), heard);
+    persistence = createDeckPersistence(createDeckStore(), 1, heard);
     await settled();
     await settled();
     expect(heard).not.toHaveBeenCalled();
@@ -87,7 +87,7 @@ describe("createDeckPersistence — what the person is told about the stored dec
     ipc.loadDeckState.mockResolvedValue(V10);
     ipc.quarantineDeckState.mockRejectedValue(new Error("read-only disk"));
     const heard = vi.fn<(notice: DeckNotice) => void>();
-    persistence = createDeckPersistence(createDeckStore(), heard);
+    persistence = createDeckPersistence(createDeckStore(), 1, heard);
     await settled();
     await settled();
     expect(heard).not.toHaveBeenCalled();

@@ -389,9 +389,11 @@ mod tests {
                     .status()
                     .unwrap()
                     .success());
+                let activated = call("deck_connect", json!({})).unwrap();
                 call(
                     "lifecycle_boot_handshake",
                     json!({
+                        "page": activated["page"],
                         "load": "loaded",
                         "deck": {"workspaces": [{
                             "id": "ws-git", "name": "Git", "cwd": repo,

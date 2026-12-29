@@ -10,7 +10,7 @@ import type { StartWorkspace } from "../ipc/generated/lifecycle/StartWorkspace";
 
 export interface DeckStore {
   getSnapshot(): DeckState;
-  /** How many times the deck has changed this run. A deck command's answer
+  /** The deck's revision across page reloads in this run. A deck command's answer
    * names the revision its change landed at; a save names the revision it
    * wrote — the lifecycle holds a change durable once a save reaches it. */
   revision(): number;
@@ -50,9 +50,10 @@ export function createDeckStore(
   /** The live agent catalog. A deck with none names panes by what their
    * terminals said, undecorated by nothing — no glyph is stripped. */
   titleAgents: () => readonly TitleAgent[] = () => [],
+  initialRevision = 0,
 ): DeckStore {
   let state = initialState;
-  let revision = 0;
+  let revision = initialRevision;
   let roots = new Map<string, StartWorkspace>();
   function trackRoots(deck: DeckState): void {
     const next = new Map<string, StartWorkspace>();

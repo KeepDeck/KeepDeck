@@ -6,7 +6,8 @@ import type { StartFacts } from "../../ipc/generated/lifecycle/StartFacts";
 import type { Versioned } from "../../ipc/generated/lifecycle/Versioned";
 import type { WorkspaceFacts } from "../../ipc/generated/lifecycle/WorkspaceFacts";
 import type { NotDriven } from "../../ipc/generated/pty/NotDriven";
-import { askLease, bootHandshake, claimsOn, subscribeLifecycle } from "../../ipc/lifecycle";
+import { askLease, bootHandshake, claimsOn, reportDeckSaved, sendStartFacts, subscribeLifecycle } from "../../ipc/lifecycle";
+import { connectDeck, loadDeckState, quarantineDeckState, saveDeckState } from "../../ipc/state";
 import { openSession } from "../../ipc/session";
 import { createPtyManager } from "../../app/ptyManager";
 import { useHost } from "./host";
@@ -60,14 +61,44 @@ describe("the host harness — the page's IPC against the app itself", () => {
 
   it("carries a channel's messages to the page in their order, those after the command returned too", async () => {
     const heard: Heard[] = [];
+    const { page } = await connectDeck();
     await subscribeLifecycle((message) => heard.push(message));
     await host().until("the first snapshot", () => snapshots(heard).length > 0);
     expect(snapshots(heard)[0]?.snapshot.open).toBe(false);
-    await bootHandshake({ workspaces: [workspace(host().work)] }, "loaded", STARTS);
+    await bootHandshake(page, { workspaces: [workspace(host().work)] }, "loaded", STARTS);
     await host().until("the barrier down", () => snapshots(heard).some(({ snapshot }) => snapshot.open));
     const versions = snapshots(heard).map(({ version }) => version);
     expect(versions).toEqual([...versions].sort((a, b) => a - b));
     expect(new Set(versions).size).toBe(versions.length);
+  });
+
+  it("rejects delayed deck writes and facts after a page takes over the same machine", async () => {
+    const a = await connectDeck();
+    const deck = { workspaces: [workspace(host().work)] };
+    await bootHandshake(a.page, deck, "loaded", { ...STARTS, seq: 80, deckRev: 80 });
+    await saveDeckState("first", a.page, 80);
+    const held = host().hold({ request: "deck_state_save" });
+    const stale = saveDeckState("late", a.page, 81);
+    await held.caught;
+    const b = await connectDeck();
+    expect(b.revision).toBe(80);
+    expect(await loadDeckState(b.page)).toBe("first");
+    held.release();
+    await expect(stale).rejects.toBe("stalePage");
+    await expect(quarantineDeckState(a.page)).rejects.toBe("stalePage");
+    await expect(loadDeckState(a.page)).rejects.toBe("stalePage");
+    const seen: Heard[] = [];
+    await subscribeLifecycle(message => seen.push(message));
+    await reportDeckSaved(a.page, 1024);
+    await sendStartFacts(a.page, { ...STARTS, seq: 81, deckRev: 1024 });
+    await sendStartFacts(b.page, { ...STARTS, seq: 81, deckRev: 81 });
+    await host().until("the new page owns the acknowledgement", () =>
+      snapshots(seen).some(({ snapshot }) => snapshot.starts?.page === b.page && snapshot.starts.seq === 81));
+    expect(snapshots(seen).some(({ snapshot }) => snapshot.starts?.page === a.page && snapshot.starts.seq === 81)).toBe(false);
+    await saveDeckState("second", b.page, 81);
+    const c = await connectDeck();
+    expect(c.revision).toBe(81);
+    expect(await loadDeckState(c.page)).toBe("second");
   });
 
   it("holds a request, and the host's reply, until each is let go", async () => {
@@ -90,8 +121,9 @@ describe("the host harness — the page's IPC against the app itself", () => {
   });
 
   it("starts a real process on the machine's lease, and the page's registry hears it speak and end", async () => {
+    const { page } = await connectDeck();
     await subscribeLifecycle(() => {});
-    await bootHandshake({ workspaces: [workspace(host().work)] }, "loaded", STARTS);
+    await bootHandshake(page, { workspaces: [workspace(host().work)] }, "loaded", STARTS);
     // A pane's process is let in by the machine's own start: a plugin's is
     // leased at the door.
     const owner = { kind: "plugin", plugin: "host-harness", workspace: "ws-1" } as const;

@@ -54,7 +54,7 @@ let frozen: ReturnType<typeof usePersistence>["frozen"];
 function Probe() {
   const [owners] = useState(() => {
     const store = createDeckStore();
-    return { store, persistence: createDeckPersistence(store) };
+    return { store, persistence: createDeckPersistence(store, 1) };
   });
   const { store } = owners;
   persistence = owners.persistence;
@@ -84,6 +84,7 @@ describe("usePersistence", () => {
 
   const mount = async () => {
     await act(async () => root.render(createElement(Probe)));
+    persistence.connected();
     // Let the load promise chain settle inside act.
     await act(async () => {});
   };
