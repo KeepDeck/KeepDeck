@@ -47,6 +47,11 @@ pub trait Authority {
         operation: &Operation,
     ) -> Option<(Subject, Self::Guard<'a>)>;
 
+    /// Check the breakdown against the same snapshot pinned for delivery.
+    fn storage_workspace_visible(&self, _guard: &Self::Guard<'_>, _workspace: &str) -> bool {
+        false
+    }
+
     /// Separate permission for this work, checked with the original grant at every gate.
     fn can_present(
         &self,

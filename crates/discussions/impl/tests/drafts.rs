@@ -50,6 +50,10 @@ impl Authority for Owner {
     type Grant = Grant;
     type Guard<'a> = MutexGuard<'a, Access>;
 
+    fn storage_workspace_visible(&self, _: &Self::Guard<'_>, _: &str) -> bool {
+        true
+    }
+
     fn can_present(&self, grant: &Grant, _: &Self::Guard<'_>, _: &Target, _: &str) -> bool {
         matches!(grant.subject, Subject::Agent { .. })
     }

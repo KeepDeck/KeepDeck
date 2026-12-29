@@ -683,3 +683,67 @@ fn the_storage_page_cannot_be_substituted_and_only_aggregates_cross_the_wire() {
     assert_eq!(host.db.execute(stale, |_| panic!()), Err(Failure::Denied));
     assert_eq!(host.db.execute(read(), |_| panic!()), Err(Failure::Denied));
 }
+
+#[test]
+fn storage_hides_a_closed_workspace_while_its_cleanup_is_pending() {
+    use keepdeck_discussions_api::{StorageLimits, StorageRequest};
+    use keepdeck_lifecycle::domain::journal::{Entry, Target, Work};
+
+    let home = tempfile::tempdir().unwrap();
+    let host = Host::open(home.path(), FIRST, Forget::default().gate());
+    host.run(host.agent(create())).unwrap();
+    let storage = |request| {
+        let grant = Grant::Storage {
+            page: host.page(),
+            operation: Operation::Storage(request),
+            deadline: deadline(),
+        };
+        let mut reply = None;
+        host.db
+            .execute(grant, |answer| reply = Some(answer.unwrap()))
+            .unwrap();
+        let Some(Reply::Storage(report)) = reply else {
+            panic!()
+        };
+        report
+    };
+    let before = storage(StorageRequest::Read);
+    assert_eq!(before.workspaces[0].workspace, ws().0);
+    assert!(before.profile.used > 0);
+
+    // Recover a journaled close without running the pending cleanup.
+    host.lifecycle.send_modify(|at| {
+        at.value = State::start(vec![Entry {
+            op: OpId(9),
+            workspace: ws(),
+            work: Work::Close {
+                target: Target::Workspace,
+                teams: vec![TeamId("team-r".into())],
+                panes: vec![PaneId(1)],
+                consent: Default::default(),
+                removals: vec![],
+                space: None,
+            },
+            joined: vec![],
+            commands: vec![],
+            done: vec![],
+        }]);
+    });
+    let pending = storage(StorageRequest::Read);
+    assert!(pending.workspaces.is_empty());
+    assert_eq!(pending.profile.used, before.profile.used);
+    let saved = storage(StorageRequest::Set {
+        version: pending.version,
+        limits: StorageLimits {
+            workspace_mib: 256,
+            profile_mib: 512,
+        },
+    });
+    assert!(saved.workspaces.is_empty());
+    assert_eq!(saved.profile.used, before.profile.used);
+
+    host.db.forget(&ws().0).unwrap();
+    let after = storage(StorageRequest::Read);
+    assert!(after.workspaces.is_empty());
+    assert!(after.profile.used < before.profile.used);
+}

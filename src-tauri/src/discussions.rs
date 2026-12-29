@@ -310,6 +310,16 @@ impl Authority for Access {
     type Grant = Grant;
     type Guard<'a> = Option<Live<'a>>;
 
+    fn storage_workspace_visible(&self, guard: &Self::Guard<'_>, workspace: &str) -> bool {
+        guard.as_ref().is_some_and(|live| {
+            !live
+                .state
+                .value
+                .forgotten
+                .source(&WorkspaceId(workspace.to_owned()), None, None)
+        })
+    }
+
     fn presence(
         &self,
         guard: &Self::Guard<'_>,

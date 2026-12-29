@@ -216,7 +216,7 @@ impl<A: Authority> Store<A> {
         } = self.acquire(grant, operation)?;
         let mut state = State::New;
         let begin = step(&mut state, Event::Begin(operation, subject.clone()), update).pop();
-        let reply = match begin {
+        let mut reply = match begin {
             Some(Effect::Inspect) => {
                 let author = match &subject {
                     Subject::User => format!("user:{}", self.profile),
@@ -311,7 +311,7 @@ impl<A: Authority> Store<A> {
         // A draft is bound to the workspace instance and its live grant.
         // Storage reports cover multiple workspaces: keep them serialized
         // with cleanup until delivered so a forgotten project cannot reappear.
-        let (now, _delivery_guard) = if matches!(operation, Operation::Draft { .. }) {
+        let (now, delivery_guard) = if matches!(operation, Operation::Draft { .. }) {
             drop(db);
             let held = self.acquire(grant, operation)?;
             db = held.db;
@@ -324,6 +324,13 @@ impl<A: Authority> Store<A> {
             Some(Effect::Deliver)
         ) {
             return Err(Failure::Denied);
+        }
+        if let Ok(Reply::Storage(report)) = &mut reply {
+            // Profile usage still counts the bytes awaiting cleanup.
+            report.workspaces.retain(|row| {
+                self.authority
+                    .storage_workspace_visible(&delivery_guard, &row.workspace)
+            });
         }
         deliver(reply);
         drop(db);
