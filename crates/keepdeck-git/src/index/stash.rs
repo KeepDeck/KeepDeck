@@ -5,9 +5,17 @@ mod objects;
 mod stack;
 mod write;
 use super::{validate_paths, Changed, Checkout, Error, Invalid, Stage, TooLarge, Unsupported};
-use crate::{compare, guard, operation, snapshot};
+use crate::{cmd, compare, guard, operation, snapshot};
 use std::collections::BTreeMap;
-pub use write::{preview, run, Action, Plan};
+use std::sync::atomic::{AtomicBool, Ordering};
+pub use write::{preview, preview_with_cancel, run, Action, Plan};
+
+fn check(cancelled: &AtomicBool) -> Result<(), Error> {
+    if cancelled.load(Ordering::Acquire) {
+        return Err(Changed);
+    }
+    Ok(())
+}
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub struct Key {
@@ -45,14 +53,32 @@ fn current(c: &Checkout, version: &str) -> Result<snapshot::Snapshot, Error> {
 
 /// Newest first. Never return an incomplete stack as an empty result.
 pub fn list(c: &Checkout, version: &str) -> Result<Vec<Entry>, Error> {
+    list_with_cancel(c, version, &AtomicBool::new(false))
+}
+
+pub fn list_with_cancel(
+    c: &Checkout,
+    version: &str,
+    cancelled: &AtomicBool,
+) -> Result<Vec<Entry>, Error> {
+    check(cancelled)?;
     current(c, version)?;
+    check(cancelled)?;
     let stack = stack::Stack::read(c)?;
+    check(cancelled)?;
     c.verify().map_err(|_| Changed)?;
     Ok(stack.entries)
 }
 
-fn parents(c: &Checkout, oid: &str) -> Result<Vec<String>, Error> {
-    let raw = guard::read(c.selected(), &["cat-file", "commit", oid], 256 * 1024)?;
+fn parents(c: &Checkout, oid: &str, cancelled: &AtomicBool) -> Result<Vec<String>, Error> {
+    let raw = cmd::run_git_cancellable(
+        c.selected(),
+        ["cat-file", "commit", oid]
+            .into_iter()
+            .map(std::ffi::OsStr::new),
+        256 * 1024,
+        Some(cancelled),
+    )?;
     if raw.truncated {
         return Err(TooLarge);
     }
@@ -71,12 +97,12 @@ fn stage(side: Option<compare::Side>) -> Option<Stage> {
     })
 }
 
-fn contents(c: &Checkout, oid: &str) -> Result<Vec<File>, Error> {
-    let commits = parents(c, oid)?;
+fn contents(c: &Checkout, oid: &str, cancelled: &AtomicBool) -> Result<Vec<File>, Error> {
+    let commits = parents(c, oid, cancelled)?;
     let [base, index, rest @ ..] = commits.as_slice() else {
         return Err(Unsupported);
     };
-    if rest.len() > 1 || parents(c, index)?.as_slice() != std::slice::from_ref(base) {
+    if rest.len() > 1 || parents(c, index, cancelled)?.as_slice() != std::slice::from_ref(base) {
         return Err(Unsupported);
     }
     // Read H -> I and I -> W separately. When W equals H, I may still
@@ -86,7 +112,7 @@ fn contents(c: &Checkout, oid: &str) -> Result<Vec<File>, Error> {
         (base.as_str(), index.as_str(), true),
         (index.as_str(), oid, false),
     ] {
-        for change in compare::paths(c.selected(), Some(from), to)? {
+        for change in compare::paths_with_cancel(c.selected(), Some(from), to, cancelled)? {
             let path = change
                 .before
                 .as_ref()
@@ -114,10 +140,10 @@ fn contents(c: &Checkout, oid: &str) -> Result<Vec<File>, Error> {
     }
     let mut files: Vec<_> = files.into_values().collect();
     if let [other] = rest {
-        if !parents(c, other)?.is_empty() {
+        if !parents(c, other, cancelled)?.is_empty() {
             return Err(Unsupported);
         }
-        for change in compare::paths(c.selected(), None, other)? {
+        for change in compare::paths_with_cancel(c.selected(), None, other, cancelled)? {
             let entry = change.after.ok_or(Unsupported)?;
             // After rm --cached, U can share a path with H → I → W.
             // Keep both rows, even if the two working images happen to match.
@@ -145,7 +171,7 @@ fn contents(c: &Checkout, oid: &str) -> Result<Vec<File>, Error> {
 pub fn read(c: &Checkout, version: &str, key: &Key) -> Result<Vec<File>, Error> {
     current(c, version)?;
     stack::Stack::read(c)?.check(key)?;
-    let files = contents(c, &key.oid)?;
+    let files = contents(c, &key.oid, &AtomicBool::new(false))?;
     stack::Stack::read(c)?.check(key)?;
     c.verify().map_err(|_| Changed)?;
     Ok(files)

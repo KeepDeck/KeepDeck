@@ -48,14 +48,23 @@ fn paths(files: &[File]) -> Vec<Vec<u8>> {
     files.iter().map(|f| f.path.clone()).collect()
 }
 
-fn build(c: &Checkout, version: &str, action: &Action, seconds: Option<u64>) -> Result<Job, Error> {
+fn build(
+    c: &Checkout,
+    version: &str,
+    action: &Action,
+    seconds: Option<u64>,
+    cancelled: &AtomicBool,
+) -> Result<Job, Error> {
+    check(cancelled)?;
     let snap = current(c, version)?;
+    check(cancelled)?;
     if snap.operation != Some(operation::Operation::None) || snap.status.submodules_unchecked {
         return Err(Unsupported);
     }
     let base = Base::read(c)?;
     let head = base.oid.as_deref().ok_or(Unsupported)?;
     let stack = Stack::read(c)?;
+    check(cancelled)?;
     if commit::hook(c.selected(), "reference-transaction")? {
         return Err(Unsupported);
     }
@@ -95,7 +104,7 @@ fn build(c: &Checkout, version: &str, action: &Action, seconds: Option<u64>) -> 
         }
         Action::Apply { key, .. } | Action::Drop { key } => {
             stack.check(key)?;
-            contents(c, &key.oid)?
+            contents(c, &key.oid, cancelled)?
         }
     };
     let paths = paths(&files);
@@ -127,7 +136,8 @@ fn build(c: &Checkout, version: &str, action: &Action, seconds: Option<u64>) -> 
         if files.is_empty() || files.len() > discard::MAX_FILES {
             return Err(Unsupported);
         }
-        let mut edit = Edit::new(&base, &mut inputs, false)?;
+        check(cancelled)?;
+        let mut edit = Edit::preview(&base, &mut inputs, cancelled)?;
         let staged = edit.working_base(&paths)?;
         edit.git(&["read-tree", head], &[], 0)?;
         let committed = edit.selected(&paths)?;
@@ -135,6 +145,7 @@ fn build(c: &Checkout, version: &str, action: &Action, seconds: Option<u64>) -> 
         let mut names = HashSet::new();
         let mut remaining = WORK_BYTES;
         for ((file, before), at_head) in files.iter_mut().zip(staged).zip(committed) {
+            check(cancelled)?;
             if !names.insert(file.path.to_ascii_lowercase()) {
                 return Err(Unsupported);
             }
@@ -200,8 +211,10 @@ fn build(c: &Checkout, version: &str, action: &Action, seconds: Option<u64>) -> 
             Action::Drop { .. } => return Err(Invalid),
         }
     };
+    check(cancelled)?;
     inputs.verify(&base.layout, &[])?;
     stack.verify(c)?;
+    check(cancelled)?;
     base.verify(c)?;
     current(c, version)?;
     let proof = operation::fingerprint((
@@ -234,7 +247,18 @@ fn build(c: &Checkout, version: &str, action: &Action, seconds: Option<u64>) -> 
 }
 
 pub fn preview(c: &Checkout, version: &str, action: &Action) -> Result<Plan, Error> {
-    Ok(build(c, version, action, None)?.plan)
+    preview_with_cancel(c, version, action, &AtomicBool::new(false))
+}
+
+pub fn preview_with_cancel(
+    c: &Checkout,
+    version: &str,
+    action: &Action,
+    cancelled: &AtomicBool,
+) -> Result<Plan, Error> {
+    let job = build(c, version, action, None, cancelled)?;
+    check(cancelled)?;
+    Ok(job.plan)
 }
 
 impl Job {
@@ -263,7 +287,7 @@ impl Job {
         }
         let stamp = lock.owned()?;
         let root = open_dir(c.selected())?;
-        let verify = || {
+        let mut verify = || {
             base.verify(c)?;
             inputs.verify(&base.layout, &[])?;
             self.stack.verify(c)
@@ -314,7 +338,7 @@ pub fn run(c: &Checkout, version: &str, action: &Action, expected: &str) -> Resu
     let base = Base::read(c)?;
     let lock = FileLock::index(&open_dir(&base.layout.private)?)?;
     let mut head = Head::acquire(&base)?;
-    let mut job = build(c, version, action, Some(time))?;
+    let mut job = build(c, version, action, Some(time), &AtomicBool::new(false))?;
     if job.plan.evidence != expected || !job.plan.conflicts.is_empty() {
         return Err(Changed);
     }
@@ -344,7 +368,9 @@ pub fn run(c: &Checkout, version: &str, action: &Action, expected: &str) -> Resu
                     Some(time),
                 )?
                 .0;
-                if oid != job.plan.oid || contents(c, &job.plan.oid)? != job.plan.files {
+                if oid != job.plan.oid
+                    || contents(c, &job.plan.oid, &AtomicBool::new(false))? != job.plan.files
+                {
                     return Err(Changed);
                 }
                 job.stack = job.stack.push(c, &job.plan.oid, message)?;

@@ -12,6 +12,7 @@ use std::io::{Seek, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 use std::process::Stdio;
+use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
 pub(crate) struct Edit<'a> {
@@ -21,6 +22,7 @@ pub(crate) struct Edit<'a> {
     pub index: PathBuf,
     publish: bool,
     durable: bool,
+    cancelled: Option<&'a AtomicBool>,
     config: Arc<Frozen>,
 }
 
@@ -41,6 +43,16 @@ impl<'a> Edit<'a> {
             publish,
             Arc::new(Frozen::for_index(&base.layout)?),
         )
+    }
+
+    pub(super) fn preview(
+        base: &'a Base,
+        inputs: &'a mut Inputs,
+        cancelled: &'a AtomicBool,
+    ) -> Result<Self, Error> {
+        let mut edit = Self::new(base, inputs, false)?;
+        edit.cancelled = Some(cancelled);
+        Ok(edit)
     }
 
     pub(crate) fn publishing(
@@ -73,6 +85,7 @@ impl<'a> Edit<'a> {
             index,
             publish,
             durable: false,
+            cancelled: None,
         })
     }
 
@@ -181,8 +194,14 @@ impl<'a> Edit<'a> {
             git.arg("--path").arg(OsStr::from_bytes(path));
         }
         let ignore = args.first() == Some(&"check-ignore");
-        let result =
-            cmd::run_interruptible(git, stdin, shown, Some(cap), Some(cmd::GIT_TIMEOUT), None);
+        let result = cmd::run_interruptible(
+            git,
+            stdin,
+            shown,
+            Some(cap),
+            Some(cmd::GIT_TIMEOUT),
+            self.cancelled,
+        );
         self.config.verify().map_err(|_| Changed)?;
         match result {
             Err(GitError::Command {
@@ -245,7 +264,7 @@ impl<'a> Edit<'a> {
             shown,
             Some(0),
             Some(cmd::GIT_TIMEOUT),
-            None,
+            self.cancelled,
         )
         .map_err(|_| Unsupported)?;
         if output.truncated {
@@ -678,4 +697,30 @@ fn entries<'a>(data: &'a [u8], positions: &HashMap<&[u8], usize>) -> Result<Entr
         });
     }
     Ok((selected, other))
+}
+
+#[test]
+fn cancelling_stash_preview_stops_scratch_object_creation() {
+    use crate::{checkout::Checkout, support::git};
+    use std::sync::atomic::Ordering;
+
+    let home = tempfile::tempdir().unwrap();
+    let dir = home.path();
+    git(dir, &["init", "-qb", "main"], b"");
+    let checkout = Checkout::open(dir).unwrap();
+    let base = Base::read(&checkout).unwrap();
+    let mut inputs = Inputs::index_only(&base.layout).unwrap();
+    let cancelled = AtomicBool::new(false);
+    let edit = Edit::preview(&base, &mut inputs, &cancelled).unwrap();
+    let scratch = edit.scratch.path().to_owned();
+    let first = edit.stash_object(b"first", false).unwrap();
+    let next = git(dir, &["hash-object", "--stdin"], b"next");
+    let object = |id: &str| scratch.join("objects").join(&id[..2]).join(&id[2..]);
+    assert!(object(&first).is_file());
+    cancelled.store(true, Ordering::Release);
+    assert!(edit.stash_object(b"next", false).is_err());
+    assert!(!object(&next).exists());
+    drop(edit);
+    assert!(!scratch.exists());
+    assert!(!dir.join(".git/index.lock").exists());
 }

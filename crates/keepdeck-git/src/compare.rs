@@ -167,15 +167,24 @@ fn parent_diff(
 // a replayed commit to its parent (or the empty tree for a root commit).
 #[cfg(unix)]
 pub(crate) fn paths(dir: &Path, base: Option<&str>, commit: &str) -> Result<Vec<Change>, GitError> {
-    let cancelled = AtomicBool::new(false);
+    paths_with_cancel(dir, base, commit, &AtomicBool::new(false))
+}
+
+#[cfg(unix)]
+pub(crate) fn paths_with_cancel(
+    dir: &Path,
+    base: Option<&str>,
+    commit: &str,
+    cancelled: &AtomicBool,
+) -> Result<Vec<Change>, GitError> {
     let bytes = raw(
         dir,
         base.unwrap_or("--root"),
         commit,
         "--no-renames",
-        &cancelled,
+        cancelled,
     )?;
-    parse(&bytes, commit.len(), &cancelled).map_err(Into::into)
+    parse(&bytes, commit.len(), cancelled).map_err(Into::into)
 }
 
 fn raw(

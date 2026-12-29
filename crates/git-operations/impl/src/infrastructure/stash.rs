@@ -70,7 +70,7 @@ impl From<&GitStashKey> for stash::Key {
 pub(super) fn read(pin: &Pin, version: &str, cancelled: &AtomicBool) -> Reply {
     let checkout = pin.checkout.get().ok_or(GitFailure::Revoked)?;
     content::checked(checkout, cancelled, || {
-        let entries = stash::list(checkout, version).map_err(failure)?;
+        let entries = stash::list_with_cancel(checkout, version, cancelled).map_err(failure)?;
         Ok(Observed::Stashes(
             entries
                 .into_iter()
@@ -120,7 +120,13 @@ pub(super) fn preview(
         } else {
             Vec::new()
         };
-        stash::preview(checkout, &request.version, &native(&request.action, paths)).map_err(failure)
+        stash::preview_with_cancel(
+            checkout,
+            &request.version,
+            &native(&request.action, paths),
+            cancelled,
+        )
+        .map_err(failure)
     })?;
     Ok(Observed::Approved(Approval::Stash(Arc::new(
         GitStashPlan {
