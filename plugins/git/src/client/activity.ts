@@ -45,9 +45,6 @@ export function createActivity() {
     },
     restore(target: string, recovery?: GitIndexRecovery) {
       const receipt = recovery?.kind === "receipt" ? recovery : undefined;
-      // Only a freshly verified checkout can supply a historical receipt.
-      const old = recent.findIndex(item => item.target === target && item.bound && item.entry.receiptId !== receipt?.id);
-      if (old !== -1) recent.splice(old, 1);
       if (!receipt) return;
       const { id, at, action, count, lines, status } = receipt;
       record(target, {
@@ -55,8 +52,12 @@ export function createActivity() {
         outcome: status === "applied" || status === "failed" ? status : "unknown",
       });
     },
-    forTarget(target: string, verified = true) {
-      return recent.filter(item => item.target === target && (verified || !item.bound)).map(item => item.entry);
+    forTarget(target: string, recovery?: GitIndexRecovery) {
+      // Retain the binding in the bounded history so a late reply cannot
+      // recreate a recovered entry under another checkout at the same path.
+      const verified = recovery?.kind === "receipt" ? recovery.id : undefined;
+      return recent.filter(item => item.target === target && (!item.bound || item.entry.receiptId === verified))
+        .map(item => item.entry);
     },
     clear() {
       recent.length = 0;

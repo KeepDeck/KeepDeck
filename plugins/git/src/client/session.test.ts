@@ -181,7 +181,7 @@ it("retains a confirmed receipt if publication loses its reply after reopening",
   session.dispose();
 });
 
-it.each(["revoked", "replacement"] as const)("hides a recovered edit on %s after a late success", async next => {
+it.each(["revoked", "replacement", "reply last"] as const)("hides a recovered edit across checkout changes (%s)", async next => {
   const { session, git, publishing, result, done } = await writing();
   publishing("plan");
   session.update({ place: "hidden" });
@@ -190,14 +190,20 @@ it.each(["revoked", "replacement"] as const)("hides a recovered edit on %s after
   } }));
   session.update(panel);
   await until(session, s => !!s.snapshot);
-  result.resolve(ok("applied"));
-  await done;
+  if (next !== "reply last") {
+    result.resolve(ok("applied"));
+    await done;
+  }
   expect(session.getSnapshot().recent).toMatchObject([{ outcome: "applied" }]);
   session.update({ place: "hidden" });
   git.discover.mockResolvedValueOnce(next === "revoked" ? { ok: false, error: "revoked" } : ok(scope("other")));
   session.update(panel);
   expect(session.getSnapshot().recent).toEqual([]);
   await until(session, s => !s.loading);
+  if (next === "reply last") {
+    result.resolve(ok("applied"));
+    await done;
+  }
   expect(session.getSnapshot().recent).toEqual([]);
   session.dispose();
 });

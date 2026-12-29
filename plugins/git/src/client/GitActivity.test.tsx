@@ -2,6 +2,7 @@
 import { act, type ComponentProps } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
+import type { GitIndexRecovery } from "@keepdeck/plugin-api";
 import { createActivity } from "./activity";
 import { GitActivity } from "./GitActivity";
 
@@ -24,9 +25,10 @@ it("offers cancellation before publication and refresh after uncertainty without
   const refresh = vi.fn();
   const activity = createActivity();
   const target = "/private/checkout";
+  let recovery: GitIndexRecovery | undefined;
   function show(index?: ComponentProps<typeof GitActivity>["index"], loading = false) {
     act(() => root.render(<GitActivity cancel={cancel} refresh={refresh} loading={loading}
-      recent={activity.forTarget(target)} index={index} />));
+      recent={activity.forTarget(target, recovery)} index={index} />));
   }
   const button = (name: string) => [...host.querySelectorAll("button")].find(b => b.textContent?.includes(name));
   try {
@@ -77,11 +79,13 @@ it("offers cancellation before publication and refresh after uncertainty without
     const receipt = { kind: "receipt", id: "plan", at: 123, action: "stage", lines: false, count: 1 } as const;
     activity.add(target, "stage", 1, "unknown", "files", receipt.id);
     const size = activity.forTarget(target).length;
-    activity.restore(target, { ...receipt, status: "after" });
+    recovery = { ...receipt, status: "after" };
+    activity.restore(target, recovery);
     show();
-    expect(activity.forTarget(target)).toHaveLength(size);
+    expect(activity.forTarget(target, recovery)).toHaveLength(size);
     expect(host.querySelector('[role="status"]')?.textContent).toMatch(/Result unknown.*matched the prepared changes/);
-    activity.restore(target, { ...receipt, status: "applied" });
+    recovery = { ...receipt, status: "applied" };
+    activity.restore(target, recovery);
     show();
     expect(host.querySelector('[role="status"]')?.textContent).toContain("Previous operation · Staged 1 file");
   } finally {
