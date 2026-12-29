@@ -537,6 +537,7 @@ describe("mail.inbox", () => {
     const inbox = registry.list().find((command) => command.id === "mail.inbox");
     const all = inbox?.args.find((arg) => arg.name === "all")?.description ?? "";
     expect(all).toContain("nothing marks which of them you have answered");
+    expect(all).toContain("review links still available to your current assignment");
     expect(all).not.toContain("on the hook");
   });
 

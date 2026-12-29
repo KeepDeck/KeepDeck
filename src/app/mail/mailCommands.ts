@@ -314,7 +314,7 @@ export function registerMailCommands(
           name: "all",
           type: "boolean",
           description:
-            "Re-read recent messages, including delivered review links still available to your current assignment after a restart. Newest last. This does not show which messages you answered. Omit for just the new ones",
+            "Re-read recent messages, including delivered review links still available to your current assignment after a restart. As many as fit, newest last. The list is for context and nothing marks which of them you have answered. Omit for just the new ones",
         },
       ],
       run: async (args, source) => {
