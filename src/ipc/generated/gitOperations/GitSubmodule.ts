@@ -2,4 +2,4 @@
 import type { GitName } from "./GitName";
 import type { GitSubmoduleState } from "./GitSubmoduleState";
 
-export type GitSubmodule = { path: GitName, index: string, head: string | null, state: GitSubmoduleState, };
+export type GitSubmodule = { path: GitName, index: string | null, head: string | null, state: GitSubmoduleState, };
