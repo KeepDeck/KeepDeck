@@ -275,7 +275,29 @@ pub(super) fn check_edits(
     } else {
         remaining
     };
-    protect_untracked(root, reset, remaining)?;
+    if action == Action::Abort
+        && matches!(
+            snapshot.operation,
+            Some(Operation::CherryPick { .. } | Operation::Revert { .. })
+        )
+    {
+        // A single pick or revert keeps HEAD in place. read-tree restores
+        // only its index delta, including unmerged paths and staged deletes.
+        protect_paths(root, &[vec![
+            "diff-index",
+            "--cached",
+            "--name-only",
+            "--no-renames",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--ignore-submodules=none",
+            "-z",
+            original,
+            "--",
+        ]])?;
+    } else {
+        protect_untracked(root, reset, remaining)?;
+    }
 
     // AUTO_MERGE is the tree written by ort when it stopped. Cleanly
     // merged staged files belong to that tree. Only paths whose original

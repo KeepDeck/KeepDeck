@@ -368,6 +368,44 @@ async fn single_abort_restores_only_the_unmodified_stop_and_never_runs_a_foreign
 }
 
 #[tokio::test]
+async fn abort_protects_a_restored_path_but_preserves_an_unrelated_ignored_cache() {
+    let home = tempfile::tempdir().unwrap();
+    let root = &home.path().join("repo");
+    init(root);
+    fs::create_dir(root.join("other")).unwrap();
+    commit(root, "other/foo", "unchanged");
+    commit(root, "settings.local", "tracked");
+    fs::create_dir_all(root.join(".git/info")).unwrap();
+    fs::write(root.join(".git/info/exclude"), "settings.local\nother/cache\n").unwrap();
+    git(root, &["checkout", "-qb", "side"]);
+    git(root, &["rm", "-q", "settings.local"]);
+    let change = commit(root, "file", "incoming");
+    git(root, &["checkout", "-q", "main"]);
+    let head = commit(root, "file", "local");
+    let cache = root.join("other/cache");
+    fs::write(&cache, "preserve").unwrap();
+    let session = Session::open(root).await;
+    let plan = session.preview(Kind::CherryPick, &change, None, 1).await.unwrap();
+    assert_eq!(session.start(&plan).await, Ok(Outcome::Conflict));
+    let settings = root.join("settings.local");
+    assert!(!settings.exists());
+    fs::write(&settings, "ignored").unwrap();
+    assert_eq!(
+        session.control(Action::Abort, 1).await,
+        Err(GitFailure::OperationDirty)
+    );
+    assert_eq!(fs::read(&settings).unwrap(), b"ignored");
+    assert_eq!(fs::read(&cache).unwrap(), b"preserve");
+    fs::remove_file(&settings).unwrap();
+    assert_eq!(session.control(Action::Abort, 2).await, Ok(Outcome::Completed));
+    assert_eq!(read(root, &["rev-parse", "HEAD"]), head);
+    assert_eq!(fs::read(&settings).unwrap(), b"tracked");
+    assert_eq!(fs::read(&cache).unwrap(), b"preserve");
+    assert_eq!(fs::read(root.join("file")).unwrap(), b"local");
+    assert_eq!(read(root, &["status", "--short"]), "");
+}
+
+#[tokio::test]
 async fn resolving_to_ours_drops_the_empty_pick_without_a_commit() {
     let home = tempfile::tempdir().unwrap();
     let root = &home.path().join("repo");
