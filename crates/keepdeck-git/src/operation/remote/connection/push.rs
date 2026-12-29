@@ -15,7 +15,9 @@ use std::{
 use ContactError::*;
 use Error::*;
 
+mod branch;
 mod history;
+pub use branch::{Branch, BranchPlan, Intent};
 pub use history::{BranchError, History};
 
 #[cfg(test)]
@@ -66,6 +68,7 @@ pub struct Prepared {
     version: String,
     scratch: Scratch,
     receipt: Receipt,
+    local_branch: Option<String>,
 }
 
 fn check_cancelled(cancelled: &AtomicBool) -> Result<(), Error> {
@@ -223,6 +226,7 @@ impl Contact {
             version: version.into(),
             scratch,
             receipt,
+            local_branch: None,
         };
         plan.verify(checkout)?;
         check_cancelled(cancelled)?;
@@ -238,6 +242,10 @@ impl Prepared {
     /// Local check for use under the caller's repository permits before
     /// recording intent. No credential lookup or network operation.
     pub fn verify(&self, checkout: &Checkout) -> Result<(), Error> {
+        self.verify_with(checkout, &AtomicBool::new(false))
+    }
+
+    fn verify_with(&self, checkout: &Checkout, cancelled: &AtomicBool) -> Result<(), Error> {
         if checkout.layout() != &self.layout {
             return Err(Changed.into());
         }
@@ -247,8 +255,14 @@ impl Prepared {
             .as_deref()
             .or(r.before.as_deref())
             .ok_or(Unsupported)?;
-        self.contact
-            .check_source(checkout, &self.version, &r.reference, oid)?;
+        if let Some(name) = &self.local_branch {
+            history::source(checkout, &self.version, name, oid)?;
+            policy(checkout)?;
+            branch::verify(&self.scratch, r, cancelled)?;
+        } else {
+            self.contact
+                .check_source(checkout, &self.version, &r.reference, oid)?;
+        }
         self.contact.verify(checkout)?;
         Ok(())
     }
@@ -264,7 +278,7 @@ impl Prepared {
         command: impl FnOnce(&Contact, &Scratch) -> Result<Command, ContactError>,
     ) -> Result<Outcome, Error> {
         check_cancelled(cancelled)?;
-        self.verify(checkout)?;
+        self.verify_with(checkout, cancelled)?;
         let git = command(&self.contact, &self.scratch)?;
         check_cancelled(cancelled)?;
         Ok(send(git, &self.receipt, cancelled))
@@ -278,6 +292,11 @@ fn send(mut git: Command, receipt: &Receipt, cancelled: &AtomicBool) -> Outcome 
     let reference = &receipt.reference;
     let old = receipt.before.as_deref().unwrap_or("");
     let new = receipt.after.as_deref().unwrap_or("");
+    let refspec = if branch::projection(receipt).is_some() {
+        branch::REFSPEC.to_owned()
+    } else {
+        format!("{new}:{reference}")
+    };
     git.args([
         "-c",
         "pack.threads=1",
@@ -292,7 +311,7 @@ fn send(mut git: Command, receipt: &Receipt, cancelled: &AtomicBool) -> Outcome 
     ])
     .arg(format!("--force-with-lease={reference}:{old}"))
     .arg("peer")
-    .arg(format!("{new}:{reference}"));
+    .arg(refspec);
     match cmd::push_reply(git, cancelled) {
         Some((success, bytes)) => outcome(receipt, success, &bytes),
         None => Outcome::Unknown,
@@ -317,7 +336,11 @@ fn outcome(receipt: &Receipt, success: bool, bytes: &[u8]) -> Outcome {
     else {
         return Outcome::Unknown;
     };
-    let source = receipt.after.as_deref().unwrap_or("");
+    let projected = branch::projection(receipt);
+    let source = projected
+        .as_deref()
+        .or(receipt.after.as_deref())
+        .unwrap_or("");
     if pair != format!("{source}:{}", receipt.reference).as_bytes()
         && !(source.is_empty()
             && flag == b"!"

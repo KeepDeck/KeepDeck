@@ -216,7 +216,7 @@ impl Contact {
         &self,
         checkout: &Checkout,
         cancelled: &AtomicBool,
-        deleting_branch: Option<&str>,
+        branch: Option<&str>,
         command: impl FnOnce(&Self, &Scratch) -> Result<Command, Error>,
     ) -> Result<BTreeMap<String, String>, Error> {
         if cancelled.load(Ordering::Acquire) {
@@ -224,12 +224,7 @@ impl Contact {
         }
         self.verify(checkout)?;
         let scratch = Scratch::new(self.width, cancelled)?;
-        let result = advertise(
-            command(self, &scratch)?,
-            self.width,
-            cancelled,
-            deleting_branch,
-        )?;
+        let result = advertise(command(self, &scratch)?, self.width, cancelled, branch)?;
         self.verify(checkout)?;
         if cancelled.load(Ordering::Acquire) {
             return Err(Error::Cancelled);
@@ -242,9 +237,9 @@ fn advertise(
     mut git: Command,
     width: usize,
     cancelled: &AtomicBool,
-    deleting_branch: Option<&str>,
+    branch: Option<&str>,
 ) -> Result<BTreeMap<String, String>, Error> {
-    if deleting_branch.is_some() {
+    if branch.is_some() {
         // Ask for all advertised links, including users outside heads/tags.
         // Older peers may negotiate v0 and omit symbolic link information.
         git.args([
@@ -259,13 +254,13 @@ fn advertise(
         git.args(["ls-remote", "--refs", "peer", "refs/heads/*", "refs/tags/*"]);
     }
     let bytes = trusted::run(git, Stdio::null(), 8 * 1024 * 1024, cancelled)?;
-    parse(&bytes, width, deleting_branch)
+    parse(&bytes, width, branch)
 }
 
 fn parse(
     bytes: &[u8],
     width: usize,
-    deleting_branch: Option<&str>,
+    branch: Option<&str>,
 ) -> Result<BTreeMap<String, String>, Error> {
     let mut tips = BTreeMap::new();
     if bytes.is_empty() {
@@ -280,7 +275,7 @@ fn parse(
             return Err(Error::Limit);
         }
         let (oid, reference) = line.split_once('\t').ok_or(Error::Failed)?;
-        if let Some(full) = deleting_branch {
+        if let Some(full) = branch {
             if reference != full
                 && operation::branch::conflicts(reference.as_bytes(), full.as_bytes())
             {

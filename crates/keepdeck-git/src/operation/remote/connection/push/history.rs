@@ -35,6 +35,12 @@ impl From<ContactError> for BranchError {
 
 impl From<control::Error> for BranchError {
     fn from(error: control::Error) -> Self {
+        Self::Push(error.into())
+    }
+}
+
+impl From<control::Error> for Error {
+    fn from(error: control::Error) -> Self {
         match error {
             control::Error::Changed => ContactError::Changed,
             control::Error::Unavailable => ContactError::Unavailable,
@@ -60,7 +66,7 @@ pub(super) fn source(
     version: &str,
     name: &str,
     oid: &str,
-) -> Result<Snapshot, BranchError> {
+) -> Result<Snapshot, Error> {
     let dir = checkout.selected();
     if dir != checkout.layout().root {
         return Err(ContactError::Unsupported.into());

@@ -7,6 +7,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 mod branch;
+mod publish;
 
 const NAME: &str = "release/one";
 const FULL: &str = "refs/tags/release/one";
