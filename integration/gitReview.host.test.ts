@@ -68,6 +68,9 @@ describe("Git reviews with the dock closed", () => {
       });
       const draft = record(record(created.result).draft);
       const { reviewUid, messageId } = record(draft.message);
+      expect(await call(author, "drafts", { file: original.file })).toMatchObject({
+        result: { items: [{ message: { messageId }, body: "Please clarify" }] },
+      });
       expect(await call(worker, "drafts", { file: other.file })).toMatchObject({ result: { items: [] } });
       const published = await call(author, "publish", {
         ...original, review: reviewUid, round: 1, key: "send", selected: JSON.stringify([{ messageId, version: draft.version }]),
@@ -88,9 +91,11 @@ describe("Git reviews with the dock closed", () => {
         ...other, review: reviewUid, round: 1, thread: draft.threadId, version: 0, action: "ready", key: "ready", assignmentEpoch,
       };
       expect(await call(worker, "transition", ready)).toMatchObject({ result: { kind: "decision" } });
-      expect(await port.review(file.value, original.snapshot, {
+      const revoked = await port.review(file.value, original.snapshot, {
         kind: "assign", current, assignmentUuid: null, expectedEpoch: assignmentEpoch,
-      })).toMatchObject({ ok: true, result: { kind: "assignment", assignment: { assignmentUuid: null } } });
+      });
+      if (!revoked.ok || revoked.result.kind !== "assignment") throw new Error(JSON.stringify(revoked));
+      expect(revoked.result.assignment.assignmentUuid).toBeNull();
       writeFileSync(path, "fixed\n");
       const replacement = await diff(worker);
       const denied = await d.ask(worker, "keepdeck.git.present", {
@@ -98,6 +103,19 @@ describe("Git reviews with the dock closed", () => {
       });
       if (denied.ok) throw new Error("Retired assignment presented a new round");
       expect(JSON.parse(denied.error.message)).toEqual({ code: "denied" });
+
+      const updated = await port.snapshot(scope.value.scope);
+      if (!updated.ok) throw new Error(updated.error);
+      const next = await port.compareLocal(scope.value.scope, updated.value.version, 0, { kind: "working" });
+      if (!next.ok) throw new Error(next.error);
+      const renewed = await port.review(next.value, replacement.snapshot, {
+        kind: "assign", current, assignmentUuid, expectedEpoch: revoked.result.assignment.epoch,
+      });
+      if (!renewed.ok || renewed.result.kind !== "assignment") throw new Error(JSON.stringify(renewed));
+      expect(renewed.result.assignment.epoch).not.toBe(assignmentEpoch);
+      expect(await call(worker, "present", {
+        ...replacement, review: reviewUid, round: 1, assignmentEpoch: renewed.result.assignment.epoch, key: "renewed",
+      })).toMatchObject({ result: { kind: "round", current: { reviewUid, number: 2 } } });
     } finally {
       d.dispose();
     }
