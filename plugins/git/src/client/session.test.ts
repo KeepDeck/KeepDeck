@@ -27,7 +27,8 @@ function fixture() {
   return {
     discover: vi.fn<GitOperations["discover"]>().mockResolvedValue(ok(scope("root"))),
     snapshot: vi.fn<GitOperations["snapshot"]>().mockImplementation(async (id) => ok(snapshot(id, "v1"))),
-    conflict: vi.fn(), applyConflict: vi.fn(), planIntegration: vi.fn(), startIntegration: vi.fn(), saveResolution: vi.fn(), commit: vi.fn<GitOperations["commit"]>(), commitRequirements: vi.fn<GitOperations["commitRequirements"]>(),
+    conflict: vi.fn(), applyConflict: vi.fn(), planIntegration: vi.fn(), planBranch: vi.fn(), startPlan: vi.fn<GitOperations["startPlan"]>(),
+    saveResolution: vi.fn(), commit: vi.fn<GitOperations["commit"]>(), commitRequirements: vi.fn<GitOperations["commitRequirements"]>(),
     waitForChange: vi.fn<GitOperations["waitForChange"]>().mockImplementation(() => new Promise(() => {})),
     close: vi.fn<GitOperations["close"]>(),
     graph: vi.fn(), search: vi.fn(), tree: vi.fn(), changes: vi.fn(), file: vi.fn(), compareCommit: vi.fn(), compareLocal: vi.fn(),
@@ -45,6 +46,44 @@ async function until(session: Session, ready: (state: SessionState) => boolean) 
     });
   });
 }
+
+it("publishes a current branch plan once and reconciles a lost reply on reopening", async () => {
+  const git = fixture();
+  const target = "a".repeat(40);
+  const initial: GitSnapshot = {
+    ...snapshot("root", "first", { kind: "detached", oid: target }),
+    repository: { graphVersion: "g", ahead: null, behind: null, refs: [], upstream: null, resolved: [], operation: { kind: "none" } },
+  };
+  const plan = {
+    scope: initial.scope, version: initial.version, token: "once", kind: "branch", head: target,
+    action: { kind: "create", name: "work" }, target, branch: null, reference: null,
+  } as const;
+  git.snapshot.mockResolvedValueOnce(ok(initial));
+  const response = deferred<Awaited<ReturnType<GitOperations["startPlan"]>>>();
+  git.startPlan.mockReturnValueOnce(response.promise);
+  const session = createSession(git, panel);
+  await until(session, s => s.snapshot === initial);
+  const click = new MouseEvent("click");
+  session.startPlan(initial, { ...plan, version: "older" }, click);
+  expect(git.startPlan).not.toHaveBeenCalled();
+  const done = session.startPlan(initial, plan, click);
+  session.startPlan(initial, plan, click);
+  expect(git.startPlan).toHaveBeenCalledExactlyOnceWith("root", "once", click);
+  expect(session.getSnapshot().applying).toBe("create");
+  session.update({ place: "hidden" });
+  git.discover.mockResolvedValueOnce(ok({ ...scope("new"), recovery: {
+    kind: "branch", id: "receipt", at: 1, operation: "create", head: target, target, status: "applied",
+  } }));
+  session.update(panel);
+  await until(session, s => s.scope?.scope === "new");
+  response.resolve({ ...ok("unknown" as const), receiptId: "receipt" });
+  await done;
+  expect(session.getSnapshot().recent).toMatchObject([
+    { action: "operation", command: "create", outcome: "completed", previousHead: target },
+  ]);
+  expect(git.startPlan).toHaveBeenCalledOnce();
+  session.dispose();
+});
 
 async function writing() {
   const git = fixture();

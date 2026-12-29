@@ -1,11 +1,12 @@
 import { Button, ChevronDownIcon, ChevronUpIcon } from "@keepdeck/ui-kit";
 import { useId, useRef, useState } from "react";
-import { commitRefusals, indexRefusals, resolutionRefusals, type Entry } from "./activity";
+import { branchLabels, branchRefusals, commitRefusals, indexRefusals, resolutionRefusals, type Entry } from "./activity";
 import { headUnavailable } from "./names";
 import type { SessionState } from "./session";
 import "./activity.css";
 
 export const reasons = {
+  ...branchRefusals,
   ...indexRefusals,
   ...commitRefusals,
   ...resolutionRefusals,
@@ -27,8 +28,8 @@ const recoveryText = {
 };
 
 function describe(entry: Entry) {
-  if (entry.action === "conflict") {
-    const name = { resolve: "Resolve file", continue: "Continue", skip: "Skip", abort: "Abort",
+  if (entry.action === "operation") {
+    const name = { ...branchLabels, resolve: "Resolve file", continue: "Continue", skip: "Skip", abort: "Abort",
       merge: "Merge", rebase: "Rebase" }[entry.command];
     if (entry.outcome === "completed") return name + (entry.recovered ? " · Previously applied" : " · Applied");
     if (entry.outcome === "conflict") return name + " · Git stopped at a conflict.";
@@ -101,7 +102,7 @@ export function GitActivity({ index, recent = [], cancel, refresh, loading, show
           {recent.map(entry => (
             <li key={entry.id} data-result={entry.outcome}>
               <time dateTime={new Date(entry.at).toISOString()} title={new Date(entry.at).toLocaleString()}>{time.format(entry.at)}</time>
-              <span>{describe(entry)}{entry.action === "conflict" && entry.previousHead &&
+              <span>{describe(entry)}{entry.action === "operation" && entry.previousHead &&
                 <> · Previous HEAD <code className="kd-selectable">{entry.previousHead}</code></>}</span>
             </li>
           ))}

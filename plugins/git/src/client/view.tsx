@@ -16,7 +16,7 @@ import { createGraphModel, type GraphModel } from "./graphModel";
 import type { FirstPages } from "./history";
 import { gitName, headUnavailable } from "./names";
 import { canCommit, createSession, targetOf, type Session } from "./session";
-import { commitRefusals, indexRefusals, resolutionRefusals } from "./activity";
+import { branchRefusals, commitRefusals, indexRefusals, resolutionRefusals } from "./activity";
 import { hasMarkers } from "./resolutionOptions";
 import { FileResolution, type ActionControls } from "./ConflictActions";
 import { IntegrationPreview, useIntegration } from "./IntegrationPreview";
@@ -29,6 +29,7 @@ import "./view.css";
 const Changes = memo(WorkingTree);
 
 const problems: Record<GitFailure, string> = {
+  ...branchRefusals,
   ...indexRefusals,
   ...commitRefusals,
   ...resolutionRefusals,
@@ -252,7 +253,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
       {snapshot && integration.preview && <IntegrationPreview preview={integration.preview}
         busy={actions.busy || preview.hasDrafts()} close={integration.close}
         start={(plan, click) => {
-          void session.startIntegration(snapshot, plan, click);
+          void session.startPlan(snapshot, plan, click);
           integration.close();
           preview.close();
           graph.workingTree();

@@ -57,7 +57,7 @@ export function IntegrationPreview({ preview, busy, close, start }: {
         <Button size="sm" onClick={close}>Cancel</Button>
         {plan && plan.relation !== "current" &&
           <button type="button" className="kd-btn kd-btn--sm kd-btn--primary" disabled={busy}
-            data-git-integration={plan.token} onClick={event => start(plan, event.nativeEvent)}>{name}</button>}
+            data-git-plan={plan.token} onClick={event => start(plan, event.nativeEvent)}>{name}</button>}
       </header>
       {!result ? <span role="status">Checking history…</span>
         : !result.ok && <span role="alert">{reasons[result.error]}</span>}

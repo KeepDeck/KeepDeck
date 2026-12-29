@@ -1,4 +1,18 @@
-import type { GitIntegrationKind, GitConflictAction, GitConflictOutcome, GitFailure, GitIndexAction, GitIndexRecovery, GitIndexResult, GitIndexSelection } from "@keepdeck/plugin-api";
+import type { GitBranchAction, GitIntegrationKind, GitConflictAction, GitConflictOutcome, GitFailure, GitIndexAction, GitIndexRecovery, GitIndexResult, GitIndexSelection } from "@keepdeck/plugin-api";
+
+export const branchRefusals = {
+  branchInvalid: "Enter a valid local branch name.",
+  branchExists: "A branch with that name already exists.",
+  branchActive: "This branch is checked out here. Switch to another branch first.",
+  branchUnmerged: "This branch has unmerged commits. Merge them before deleting it.",
+  branchOccupied: "This branch is checked out in another working directory.",
+  branchReserved: "This branch is reserved by a workspace or team.",
+};
+
+export const branchLabels = {
+  create: "Create branch", rename: "Rename branch", switch: "Switch branch",
+  delete: "Delete branch", detach: "Detach HEAD",
+} satisfies Record<GitBranchAction["kind"], string>;
 
 export const resolutionRefusals = {
   operationDirty: "Local edits could be overwritten. Inspect the working tree before proceeding.",
@@ -34,18 +48,20 @@ interface IndexEntry {
   recovered?: Receipt["status"];
 }
 
-interface ConflictEntry {
+export type Operation = GitConflictAction["kind"] | GitIntegrationKind | GitBranchAction["kind"];
+
+interface OperationEntry {
   id: number;
   at: number;
-  action: "conflict";
-  command: GitConflictAction["kind"] | GitIntegrationKind;
+  action: "operation";
+  command: Operation;
   previousHead?: string;
   outcome: GitConflictOutcome | GitFailure | "failed";
   receiptId?: string;
   recovered?: Receipt["status"];
 }
 
-export type Entry = IndexEntry | ConflictEntry | {
+export type Entry = IndexEntry | OperationEntry | {
   id: number;
   at: number;
   action: "commit";
@@ -76,8 +92,8 @@ export function createActivity() {
     if (recent.length > 50) recent.pop();
   }
   return {
-    operation(target: string, command: ConflictEntry["command"], outcome: ConflictEntry["outcome"], receiptId?: string, previousHead?: string) {
-      record(target, { id: ++serial, at: Date.now(), action: "conflict", command, outcome, receiptId, previousHead });
+    operation(target: string, command: Operation, outcome: OperationEntry["outcome"], receiptId?: string, previousHead?: string) {
+      record(target, { id: ++serial, at: Date.now(), action: "operation", command, outcome, receiptId, previousHead });
     },
     commit(target: string, outcome: "applied" | "unknown" | GitFailure, oid?: string, receiptId?: string) {
       record(target, { id: ++serial, at: Date.now(), action: "commit", outcome, oid, receiptId });
@@ -90,11 +106,11 @@ export function createActivity() {
       const { id, at, status } = recovery;
       const outcome = status === "applied" || status === "failed" ? status : "unknown";
       const receipt = { id: ++serial, receiptId: id, at, recovered: status };
-      if (recovery.kind === "integration") {
-        record(target, { ...receipt, action: "conflict", command: recovery.operation, previousHead: recovery.head,
+      if (recovery.kind === "integration" || recovery.kind === "branch") {
+        record(target, { ...receipt, action: "operation", command: recovery.operation, previousHead: recovery.head ?? undefined,
           outcome: outcome === "applied" ? "completed" : outcome });
       } else if (recovery.kind === "conflict") {
-        record(target, { ...receipt, action: "conflict", command: recovery.action.kind,
+        record(target, { ...receipt, action: "operation", command: recovery.action.kind,
           outcome: outcome === "applied" ? "completed" : outcome });
       } else if (recovery.kind === "commit") {
         record(target, { ...receipt, action: "commit", outcome, oid: recovery.oid, index: recovery.index });
