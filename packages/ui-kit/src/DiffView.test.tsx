@@ -74,25 +74,34 @@ describe("DiffView", () => {
   });
 
   it.each(["inline", "split"] as const)("corrects the %s reveal after wrapped context is measured", async (mode) => {
+    const scrollRef = createRef<HTMLDivElement>();
     const rect = Element.prototype.getBoundingClientRect;
     Element.prototype.getBoundingClientRect = function () {
       return this.matches(".kd-code--wrap .kd-code__row") && this.textContent?.includes("wide")
         ? new DOMRect(0, 0, 800, 260) : rect.call(this);
     };
-    const prefix = "same\n".repeat(89) + "wide" + " lorem".repeat(200) + "\n";
+    // The first window grows enough to move the edit outside overscan.
+    // The line just before the edit grows only when its own window mounts.
+    const wide = "wide" + " lorem".repeat(200) + "\n";
+    const prefix = "same\n".repeat(10) + wide.repeat(2) + "same\n".repeat(77) + wide;
     const edits = [{ before: 90, after: 90, removed: 1, added: 1 }];
-    const display = (view: DiffMode) => show(view, prefix + before, prefix + after, edits, true);
-    const scroll = () => act(() => { panel.dispatchEvent(new Event("scroll")); });
     for (const view of [mode, "hunks", mode] as const) {
-      await display(view);
+      await act(async () => {
+        root.render(<div className="panel" ref={scrollRef}>
+          <DiffView before={prefix + before} after={prefix + after} changes={edits}
+            lang={null} mode={view} wrap scrollRef={scrollRef} />
+        </div>);
+      });
+      const box = scrollRef.current;
+      if (!box) throw new Error("Missing scroll panel");
       // The first scroll mounts the estimated window, the second the corrected one.
-      scroll();
-      scroll();
-      const row = panel.querySelector(".kd-diff__before")?.closest<HTMLElement>(".kd-code__row");
+      act(() => { box.dispatchEvent(new Event("scroll")); });
+      act(() => { box.dispatchEvent(new Event("scroll")); });
+      const row = box.querySelector(".kd-diff__before")?.closest<HTMLElement>(".kd-code__row");
       if (!row) throw new Error("Missing edit");
       const top = Number.parseFloat(row.style.top);
-      expect(top).toBeGreaterThanOrEqual(panel.scrollTop);
-      expect(top + row.offsetHeight).toBeLessThanOrEqual(panel.scrollTop + panel.clientHeight);
+      expect(top).toBeGreaterThanOrEqual(box.scrollTop);
+      expect(top + row.offsetHeight).toBeLessThanOrEqual(box.scrollTop + box.clientHeight);
     }
   });
 

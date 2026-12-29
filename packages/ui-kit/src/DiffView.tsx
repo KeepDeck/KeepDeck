@@ -96,8 +96,10 @@ function WindowedDiff({ lines, sources, mode, scrollRef, wrap, lang, side, setSi
   });
   useLayoutEffect(() => {
     const panel = scrollRef.current;
-    // The parent can attach its scroll ref after this first layout effect.
-    if (!panel) return;
+    // A parent ref can attach before the virtualizer mounts its first
+    // window. Measure that window before aiming at a distant edit: a tall
+    // line here can put the edit beyond even the destination's overscan.
+    if (!panel || (lines.length && rows.lastIndex < 0)) return;
     const last = previous.current;
     const pending = waiting.current;
     waiting.current = null;
