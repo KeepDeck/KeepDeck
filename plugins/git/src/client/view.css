@@ -14,9 +14,9 @@
   gap: 8px;
 }
 
-.kdg-toolbar, .kdg-branch {
+.kdg-toolbar {
   flex: none;
-  padding: 5px 8px;
+  padding: 3px 8px;
 }
 
 .kdg-target, .kdg-branch strong, .kdg-upstream {
@@ -26,8 +26,15 @@
   white-space: nowrap;
 }
 
-.kdg-target { flex: 1; }
-.kdg-branch { color: var(--kd-text-2); padding-bottom: 9px; }
+.kdg-panel > .kdg-toolbar > .kdg-target { max-width: 32%; }
+.kdg-panel > .kdg-toolbar > button:last-child { margin-inline-start: auto; }
+.kdg-branch { min-width: 0; color: var(--kd-text-2); }
+.kdg-branch > span { white-space: nowrap; }
+@container git-panel (width < 520px) {
+  .kdg-panel > .kdg-toolbar { flex-wrap: wrap; row-gap: 2px; }
+  .kdg-panel > .kdg-toolbar > .kdg-target { max-width: calc(100% - 80px); }
+  .kdg-branch { order: 1; flex-basis: 100%; }
+}
 .kdg-branch strong { color: var(--kd-text); }
 .kdg-branch svg { flex: none; }
 .kdg-ahead, .kdg-behind { flex: none; font-variant-numeric: tabular-nums; }

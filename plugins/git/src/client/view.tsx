@@ -156,20 +156,20 @@ function Panel({ session, graph, git, preview, clipboard }: {
           </svg>
         </Button>
         <strong className="kdg-target" title={directory?.cwd}>{directory?.name ?? "Removed team"}</strong>
+        {name && (
+          <div className="kdg-branch">
+            <GitBranchIcon />
+            <strong title={name}>{name}</strong>
+            {repo?.upstream && <span className="kdg-upstream" title={gitName(repo.upstream)}>→ {gitName(repo.upstream)}</span>}
+            {!!repo?.ahead && <span className="kdg-ahead" aria-label={repo.ahead + " ahead"}>↑{repo.ahead}</span>}
+            {!!repo?.behind && <span className="kdg-behind" aria-label={repo.behind + " behind"}>↓{repo.behind}</span>}
+            {scope?.extent === "folder" && <span>Folder only</span>}
+          </div>
+        )}
         <Button size="sm" variant="ghost" title="Refresh Git" disabled={!interactive || loading} onClick={session.refresh}>
           <RefreshIcon />
         </Button>
       </header>
-      {name && (
-        <div className="kdg-branch">
-          <GitBranchIcon />
-          <strong title={name}>{name}</strong>
-          {repo?.upstream && <span className="kdg-upstream" title={gitName(repo.upstream)}>→ {gitName(repo.upstream)}</span>}
-          {!!repo?.ahead && <span className="kdg-ahead" aria-label={repo.ahead + " ahead"}>↑{repo.ahead}</span>}
-          {!!repo?.behind && <span className="kdg-behind" aria-label={repo.behind + " behind"}>↓{repo.behind}</span>}
-          {scope?.extent === "folder" && <span>Folder only</span>}
-        </div>
-      )}
       {failure ? <p className="kdg-note" role="status">{problems[failure]}</p>
         : watchLost && <p className="kdg-note" role="status">Automatic updates stopped. Refresh to reconnect.</p>}
       {copyFailed && <div className="kdg-note" role="alert">Couldn’t copy to the clipboard.{" "}
