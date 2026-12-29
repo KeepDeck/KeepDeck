@@ -20,6 +20,7 @@ mod revision;
 mod rewrite;
 mod setup;
 mod snapshot;
+mod discard;
 mod reset;
 mod stash;
 mod submodule;
@@ -126,6 +127,7 @@ impl Gate {
 
 #[derive(Clone)]
 pub struct GitOperations {
+    journal: Arc<journal::Journal>,
     reviews: review_access::Registry,
     requests: Requester<State, Event, u64, Reply>,
     latest: Source,
@@ -154,13 +156,14 @@ impl GitOperations {
         let latest: Source = Arc::new(latest);
         let pending = PendingReplies::default();
         let reviews = review_access::Registry::default();
+        let journal = Arc::new(journal::Journal::with_roots(journal_path, latest.clone()));
         let handler = Handler {
             reviews: reviews.clone(),
             latest: latest.clone(),
             pending: pending.clone(),
             pin: None,
             index: None,
-            journal: Arc::new(journal::Journal::with_roots(journal_path, latest.clone())),
+            journal: journal.clone(),
             with_write: Arc::new(with_write),
             manage_worktree: Arc::new(manage_worktree),
             tips: None,
@@ -183,6 +186,7 @@ impl GitOperations {
         };
         let machine = Runtime::start(State::new(latest()), update, work, handler);
         Self {
+            journal,
             reviews,
             requests: Requester::new(machine, pending, |id| id),
             latest,
@@ -716,6 +720,7 @@ impl Effects<Effect, Event> for Handler {
                         key,
                         move |pin, scope, cancelled| match catalog {
                             Catalog::Submodules { version } => submodule::read(pin, &version, cancelled),
+                            Catalog::DiscardPoints { version } => discard::read(pin, &version, &journal, cancelled),
                             Catalog::ResetPoints { version } => reset::read(pin, &version, &journal, cancelled),
                             Catalog::Stashes { version } => stash::read(pin, &version, cancelled),
                             Catalog::Tag { version, name } => {

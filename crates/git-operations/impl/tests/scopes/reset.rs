@@ -210,6 +210,80 @@ async fn reset_uses_one_grant_and_recovers_outside_the_rotating_receipt_even_at_
 }
 
 #[tokio::test]
+async fn discard_recovers_a_partial_index_after_restart_and_exports_while_locked() {
+    use keepdeck_git_operations::domain::wire::{
+        GitDiscardAction, GitDiscardKind, GitDiscardRequest, GitName, GitRecoveryExport,
+        GitRecoveryKind,
+    };
+    let repo = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let dir = repo.path();
+    fixture(dir);
+    fs::write(dir.join("neighbour"), "private").unwrap();
+    let service = || {
+        let state = roots(dir);
+        GitOperations::start(
+            |_, _, _| unreachable!(),
+            home.path().join("journal.json"),
+            |_, _, write, publish| {
+                assert!(matches!(write, Write::Index(_)));
+                publish()
+            },
+            move || state.clone(),
+            |_, _| None,
+        )
+    };
+    let start = |token| GitStartRequest { id: Uuid::new_v4().to_string(), token };
+    {
+        let ops = service();
+        let owner = ops.bind().unwrap();
+        let scope = ops.discover(owner.clone(), target(), 1).await.unwrap().scope;
+        let version = ops.snapshot(owner.clone(), scope.clone()).await.unwrap().version;
+        let plan = ops.plan_discard(owner.clone(), scope.clone(), GitDiscardRequest {
+            version, attempt: 1,
+            action: GitDiscardAction::Discard { paths: vec![GitName::Text("file".into())] },
+        }).await.unwrap();
+        assert_eq!(plan.files.len(), 1);
+        assert_eq!(plan.files[0].before.as_ref().unwrap().bytes, 7);
+        assert_eq!(plan.files[0].after.as_ref().unwrap().bytes, 6);
+        assert_eq!(fs::read(dir.join("file")).unwrap(), b"working");
+        let run = || ops.start_plan(owner.clone(), scope.clone(), start(plan.token.clone()));
+        assert_eq!(run().await, Ok(GitConflictOutcome::Completed));
+        assert_eq!(run().await, Err(GitFailure::Stale));
+        assert_eq!(fs::read(dir.join("file")).unwrap(), b"staged");
+    }
+    git(dir, &["status", "--short"]);
+    let index = fs::read(dir.join(".git/index")).unwrap();
+    let lock = dir.join(".git/index.lock");
+    fs::write(&lock, "other").unwrap();
+    let ops = service();
+    let owner = ops.bind().unwrap();
+    let opened = ops.discover(owner.clone(), target(), 1).await.unwrap();
+    assert_eq!(opened.index_locked, Some(true));
+    let Some(GitIndexRecovery::Discard {
+        operation: GitDiscardKind::Discard, point, status: GitIndexStatus::Applied, ..
+    }) = opened.recovery else { panic!("missing discard receipt") };
+    let scope = opened.scope;
+    let version = ops.snapshot(owner.clone(), scope.clone()).await.unwrap().version;
+    let points = ops.discard_points(owner.clone(), scope.clone(), version.clone()).await.unwrap();
+    assert_eq!(points[0].id, point);
+    let output = ops.export_recovery(owner.clone(), scope.clone(), GitRecoveryExport {
+        kind: GitRecoveryKind::Discard, version: version.clone(), id: point.clone(),
+    }, home.path().to_owned()).await.unwrap();
+    assert_eq!(fs::read(home.path().join(output).join("working-0.bin")).unwrap(), b"working");
+    assert_eq!(fs::read(&lock).unwrap(), b"other");
+    fs::remove_file(lock).unwrap();
+    let plan = ops.plan_discard(owner.clone(), scope.clone(), GitDiscardRequest {
+        version, attempt: 1, action: GitDiscardAction::Restore { id: point },
+    }).await.unwrap();
+    assert_eq!(ops.start_plan(owner, scope, start(plan.token.clone())).await,
+        Ok(GitConflictOutcome::Completed));
+    assert_eq!(fs::read(dir.join("file")).unwrap(), b"working");
+    assert_eq!(fs::read(dir.join("neighbour")).unwrap(), b"private");
+    assert_eq!(fs::read(dir.join(".git/index")).unwrap(), index);
+}
+
+#[tokio::test]
 async fn refuse_archive_inside_a_different_checkout() {
     let other = tempfile::tempdir().unwrap();
     git(other.path(), &["init", "-q"]);

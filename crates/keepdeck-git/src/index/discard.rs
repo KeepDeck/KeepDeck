@@ -105,6 +105,10 @@ pub struct Candidate {
 }
 
 impl Candidate {
+    pub fn evidence(&self) -> &Evidence {
+        &self.expected
+    }
+
     pub fn changes(&self) -> &[Change] {
         &self.changes
     }
@@ -382,6 +386,12 @@ impl Archive {
             files,
         })
     }
+}
+
+/// Validate the same archive identity used for restore without consulting
+/// the current index or worktree contents.
+pub fn file_count(c: &Checkout, backup: &Path, digest: [u8; 32]) -> Result<u32, Error> {
+    Ok(Archive::load(c, backup, digest)?.entries.len() as u32)
 }
 
 /// Read only the pinned archive. Neither an index lock nor later edits

@@ -152,6 +152,14 @@ pub enum GitIndexRecovery {
         oid: String,
         status: GitIndexStatus,
     },
+    Discard {
+        id: String,
+        #[ts(type = "number")]
+        at: u64,
+        operation: super::GitDiscardKind,
+        point: String,
+        status: GitIndexStatus,
+    },
     Reset {
         id: String,
         #[ts(type = "number")]

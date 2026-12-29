@@ -16,6 +16,7 @@ pub(crate) enum Preview {
     Integration(GitPlanRequest),
     Branch(GitBranchRequest),
     Submodule(super::wire::GitSubmoduleRequest),
+    Discard(super::wire::GitDiscardRequest),
     Reset(super::wire::GitResetRequest),
     Stash(GitStashRequest),
     Tag(GitTagRequest),
@@ -32,6 +33,7 @@ pub(crate) enum Approval {
     Integration(Arc<GitIntegrationPlan>),
     Branch(Arc<GitBranchPlan>),
     Submodule(Arc<super::wire::GitSubmodulePlan>),
+    Discard(Arc<super::wire::GitDiscardPlan>),
     Reset(Arc<super::wire::GitResetPlan>),
     Stash(Arc<GitStashPlan>),
     Tag(Arc<GitTagPlan>),
@@ -43,6 +45,7 @@ impl Approval {
     fn matches(&self, token: &str, selection: &super::comparison::Comparison) -> bool {
         let (expected, version) = match self {
             Self::Submodule(plan) => (&plan.token, &plan.version),
+            Self::Discard(plan) => (&plan.token, &plan.version),
             Self::Reset(plan) => (&plan.token, &plan.version),
             Self::Stash(plan) => (&plan.token, &plan.version),
             Self::Tag(plan) => (&plan.token, &plan.version),
@@ -178,6 +181,7 @@ impl Selection {
             Preview::Worktree(r) => (r.attempt, &r.version),
             Preview::Remote(r) => (r.attempt, &r.version),
             Preview::Submodule(r) => (r.attempt, &r.version),
+            Preview::Discard(r) => (r.attempt, &r.version),
             Preview::Reset(r) => (r.attempt, &r.version),
             Preview::Stash(r) => (r.attempt, &r.version),
             Preview::Tag(r) => (r.attempt, &r.version),

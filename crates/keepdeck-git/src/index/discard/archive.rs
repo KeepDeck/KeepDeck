@@ -100,6 +100,12 @@ impl Archive {
 }
 
 impl Candidate {
+    /// Pin the exact archive and reserve its encoded size before writing it.
+    pub fn archive_info(&self) -> ([u8; 32], u64) {
+        let data = self.archive.encode();
+        (Sha256::digest(&data).into(), data.len() as u64)
+    }
+
     /// A fresh path in a private directory outside the checkout. The
     /// caller must retain this file independently of journal compaction.
     pub fn backup(&self, c: &Checkout, path: &Path) -> Result<[u8; 32], Error> {

@@ -2,6 +2,8 @@ mod setup;
 pub use setup::*;
 mod submodule;
 pub use submodule::*;
+mod discard;
+pub use discard::*;
 mod reset;
 pub use reset::*;
 mod stash;
@@ -199,6 +201,8 @@ pub enum GitFailure {
     RangeUnsupported,
     RangeTooLarge,
     PatchDestination,
+    RecoveryDestination,
+    RecoveryIncomplete,
     WorktreeMain,
     WorktreeLocked,
     WorktreeDestination,

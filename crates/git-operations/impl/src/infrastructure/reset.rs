@@ -97,13 +97,13 @@ impl From<reset::Mode> for GitResetMode {
     }
 }
 
-struct Directory {
-    path: PathBuf,
-    prefix: String,
+pub(super) struct Directory {
+    pub path: PathBuf,
+    pub prefix: String,
 }
 
 impl Directory {
-    fn new(c: &Checkout, journal: &Journal) -> Result<Self, GitFailure> {
+    pub(super) fn new(c: &Checkout, journal: &Journal) -> Result<Self, GitFailure> {
         let path = journal.reset_dir();
         let key = identity(c).map_err(|_| IndexJournal)?;
         Ok(Self {
@@ -112,14 +112,14 @@ impl Directory {
         })
     }
 
-    fn file(&self, id: &str) -> Result<PathBuf, GitFailure> {
+    pub(super) fn file(&self, id: &str) -> Result<PathBuf, GitFailure> {
         if !valid_id(id) {
             return Err(Stale);
         }
         Ok(self.path.join(format!("{}{id}", self.prefix)))
     }
 
-    fn check(&self, journal: &Journal) -> Result<(), GitFailure> {
+    pub(super) fn check(&self, journal: &Journal) -> Result<(), GitFailure> {
         match fs::symlink_metadata(&self.path) {
             Ok(m) if m.is_dir() && m.mode() & 0o077 == 0 => {}
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
@@ -164,11 +164,11 @@ impl Directory {
         Ok(())
     }
 
-    fn entries(&self) -> Result<fs::ReadDir, GitFailure> {
+    pub(super) fn entries(&self) -> Result<fs::ReadDir, GitFailure> {
         fs::read_dir(&self.path).map_err(|_| IndexJournal)
     }
 
-    fn prepare(&self, journal: &Journal) -> Result<u64, GitFailure> {
+    pub(super) fn prepare(&self, journal: &Journal) -> Result<u64, GitFailure> {
         self.check(journal)?;
         if !self.path.try_exists().map_err(|_| IndexJournal)? {
             fs::DirBuilder::new()

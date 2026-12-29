@@ -293,6 +293,17 @@ impl Journal {
         self.path.with_extension("reset")
     }
 
+    pub(super) fn begin_discard(
+        &self,
+        checkout: &Checkout,
+        id: String,
+        evidence: Evidence,
+        discard: crate::domain::wire::GitDiscardKind,
+        point: String,
+    ) -> io::Result<Pending<'_>> {
+        self.start(checkout, evidence, id, Operation::Discard { discard, point })
+    }
+
     pub(super) fn begin_reset(
         &self,
         checkout: &Checkout,

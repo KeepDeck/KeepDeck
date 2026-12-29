@@ -234,6 +234,7 @@ fn recorded(
             Approval::Remote(plan) => {
                 journal.begin_remote(checkout, id.clone(), plan.action.operation())
             }
+            Approval::Discard(plan) => return super::discard::run(checkout, plan, id, journal),
             Approval::Reset(plan) => {
                 super::reset::check_storage(checkout, journal)?;
                 journal.begin_reset(checkout, id.clone(), plan)
@@ -251,7 +252,7 @@ fn recorded(
     let result = match request {
         OperationWrite::AcknowledgePush(_) => return Err(Failure::Stale),
         OperationWrite::Start {
-            plan: Approval::Worktree(_) | Approval::Submodule(_) | Approval::Push(_),
+            plan: Approval::Worktree(_) | Approval::Submodule(_) | Approval::Push(_) | Approval::Discard(_),
             ..
         } => Err(Failure::WorktreeUnsupported),
         OperationWrite::Conflict(request) => perform(checkout, &request, single_stop, &mut stop),
@@ -430,6 +431,7 @@ impl Handler {
                 }
                 // Continuing or aborting can move shared refs as well as HEAD.
                 let write = match &request {
+                    OperationWrite::Start { plan: Approval::Discard(_), .. } => Write::Index(checkout.layout()),
                     OperationWrite::Conflict(GitConflictActionRequest {
                         action: GitConflictAction::Resolve { .. },
                         ..

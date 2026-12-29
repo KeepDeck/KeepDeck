@@ -50,6 +50,10 @@ pub(crate) enum Operation {
         submodule: bool,
         oid: String,
     },
+    Discard {
+        discard: super::wire::GitDiscardKind,
+        point: String,
+    },
     Reset {
         reset: super::wire::GitResetKind,
         mode: super::wire::GitResetMode,
@@ -95,6 +99,7 @@ impl Operation {
             (
                 Self::Push { .. }
                 | Self::Fetch { .. }
+                | Self::Discard { .. }
                 | Self::Reset { .. }
                 | Self::Stash { .. }
                 | Self::Submodule { .. }
@@ -164,6 +169,7 @@ impl Operation {
             }
             Self::Tag { .. } | Self::Remote { .. } | Self::Conflict { .. } => true,
             Self::Index { count, .. } => *count > 0,
+            Self::Discard { point, .. } => point.len() == 101 && point.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'),
             Self::Reset {
                 before: oid,
                 after: tree,
@@ -271,6 +277,7 @@ impl Record {
                     self.operation,
                     Operation::Branch { .. }
                         | Operation::Remote { .. }
+                        | Operation::Discard { .. }
                         | Operation::Reset { .. }
                         | Operation::Stash { .. }
                         | Operation::Submodule { .. }
@@ -316,6 +323,13 @@ impl Record {
                 at: self.at,
                 init: submodule,
                 oid,
+                status,
+            },
+            Operation::Discard { discard, point } => GitIndexRecovery::Discard {
+                id: self.id,
+                at: self.at,
+                operation: discard,
+                point,
                 status,
             },
             Operation::Reset {
