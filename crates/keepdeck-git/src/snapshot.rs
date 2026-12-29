@@ -18,6 +18,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::sync::OnceLock;
 
+mod resolved;
 mod worktree;
 pub use worktree::WorktreeFile;
 
@@ -31,6 +32,9 @@ pub struct Snapshot {
     pub graph_version: Option<String>,
     pub shallow: Option<Shallow>,
     pub operation: Option<Operation>,
+    /// Confirmed resolve-undo paths for this step, including paths absent
+    /// from status. An empty list says nothing about whether Git can proceed.
+    pub resolved: Vec<Vec<u8>>,
     /// Process-local change detector for the visible state, including WIP
     /// metadata. Does not fingerprint file contents or the entire index.
     pub version: String,
@@ -170,7 +174,11 @@ fn observe(
     });
     // HEAD plus the visible changes carry the staged modes, OIDs and conflict
     // stages. The unchecked flag is part of the visible status too.
-    (&status, &operation).hash(&mut hash);
+    let resolved = operation
+        .as_ref()
+        .and_then(|op| resolved::read(path, op, &status))
+        .unwrap_or_default();
+    (&status, &operation, &resolved).hash(&mut hash);
     hash_worktree(dir, &status.entries, &mut hash, files)?;
     Ok(Snapshot {
         status,
@@ -179,6 +187,7 @@ fn observe(
         graph_version,
         shallow,
         operation,
+        resolved,
         version: format!("{:016x}", hash.finish()),
     })
 }

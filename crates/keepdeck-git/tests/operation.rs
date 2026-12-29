@@ -2,6 +2,8 @@
 
 use keepdeck_git::checkout::Checkout;
 use keepdeck_git::operation::{read, Operation, Progress, RebaseBackend};
+use keepdeck_git::snapshot;
+use keepdeck_git::status::StatusKind;
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::Path;
@@ -93,10 +95,80 @@ fn merge_belongs_only_to_the_linked_checkout_and_survives_add() {
 }
 
 #[test]
+fn only_this_merges_confirmed_resolutions_survive_reopening_without_a_status_row() {
+    let dir = fresh();
+    let repo = dir.path();
+    let name = "first\tline\nx";
+    git(repo, &["commit", "--allow-empty", "-qm", "root"]);
+    git(repo, &["checkout", "-qb", "side"]);
+    for path in [name, "second", "automatic"] {
+        fs::write(repo.join(path), "theirs").unwrap();
+    }
+    git(repo, &["add", "."]);
+    git(repo, &["commit", "-qm", "side"]);
+    git(repo, &["checkout", "-q", "main"]);
+    for path in [name, "second"] {
+        fs::write(repo.join(path), "ours").unwrap();
+    }
+    git(repo, &["add", "."]);
+    git(repo, &["commit", "-qm", "main"]);
+    conflict(repo, &["merge", "side"]);
+    let reopen = || snapshot::read(&Checkout::open(repo).unwrap(), true).unwrap();
+    let unresolved = |view: &snapshot::Snapshot| {
+        view.status
+            .entries
+            .iter()
+            .filter(|e| matches!(e.kind, StatusKind::Unmerged(_)))
+            .count()
+    };
+    let initial = reopen();
+    assert_eq!(unresolved(&initial), 2);
+    assert!(initial.resolved.is_empty());
+    git(repo, &["checkout", "--ours", "--", name]);
+    git(repo, &["add", "--", name]);
+    let partial = reopen();
+    assert_eq!(unresolved(&partial), 1);
+    assert_eq!(partial.resolved, [name.as_bytes()]);
+    assert!(partial
+        .status
+        .entries
+        .iter()
+        .all(|e| e.path.as_ref() != name.as_bytes()));
+    assert!(partial
+        .status
+        .entries
+        .iter()
+        .any(|e| e.path.as_ref() == b"automatic" && e.staged == 'A'));
+
+    // Keep the index, including its undo records, but replace the marker.
+    let marker = repo.join(".git/MERGE_HEAD");
+    let previous = fs::read(&marker).unwrap();
+    fs::write(&marker, git(repo, &["rev-parse", "HEAD^"])).unwrap();
+    assert!(reopen().resolved.is_empty());
+    fs::write(&marker, previous).unwrap();
+    git(repo, &["update-index", "--clear-resolve-undo"]);
+    let cleared = reopen();
+    assert_eq!(partial.status, cleared.status);
+    assert!(cleared.resolved.is_empty());
+    assert_ne!(partial.version, cleared.version);
+}
+
+#[test]
 fn a_stopped_rebase_keeps_its_progress_independently_of_conflicts() {
     let dir = fresh();
     let repo = dir.path();
-    diverge(repo);
+    git(repo, &["commit", "--allow-empty", "-qm", "root"]);
+    git(repo, &["checkout", "-qb", "side"]);
+    fs::write(repo.join("file"), "theirs").unwrap();
+    git(repo, &["add", "file"]);
+    git(repo, &["commit", "-qm", "theirs"]);
+    let onto = git(repo, &["rev-parse", "HEAD"]);
+    git(repo, &["checkout", "-q", "main"]);
+    for path in ["clean", "file"] {
+        fs::write(repo.join(path), "ours").unwrap();
+        git(repo, &["add", path]);
+        git(repo, &["commit", "-qm", path]);
+    }
     let checkout = Checkout::open(repo).unwrap();
     let original = git(repo, &["rev-parse", "HEAD"]);
     for (flag, backend) in [
@@ -106,12 +178,15 @@ fn a_stopped_rebase_keeps_its_progress_independently_of_conflicts() {
         conflict(repo, &["rebase", flag, "side"]);
         let expected = Operation::Rebase {
             backend,
-            progress: Progress { step: 1, total: 1 },
+            progress: Progress { step: 2, total: 2 },
             head: Some(original.clone()),
+            onto: Some(onto.clone()),
         };
+        assert_ne!(git(repo, &["rev-parse", "HEAD"]), onto);
         assert_eq!(read(&checkout).unwrap(), expected);
         resolve(repo);
         assert_eq!(read(&checkout).unwrap(), expected);
+        assert_eq!(snapshot::read(&checkout, true).unwrap().resolved, [b"file"]);
         git(repo, &["rebase", "--abort"]);
         assert_eq!(read(&checkout).unwrap(), Operation::None);
     }
@@ -212,8 +287,16 @@ fn distinguishes_multiple_merge_heads_nested_operations_and_partial_markers() {
             backend: RebaseBackend::Merge,
             progress: Progress { step: 2, total: 3 },
             head: None,
+            onto: None,
         }
     );
+    for bad in ["0".repeat(40), "f".repeat(64), "HEAD".into()] {
+        fs::write(rebase.join("onto"), bad).unwrap();
+        assert!(matches!(
+            read(&checkout).unwrap(),
+            Operation::Rebase { onto: None, .. }
+        ));
+    }
     fs::write(rebase.join("end"), "1\n").unwrap();
     assert_eq!(read(&checkout).unwrap(), Operation::Incomplete);
     fs::remove_file(rebase.join("end")).unwrap();

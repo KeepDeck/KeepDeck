@@ -120,6 +120,7 @@ fn context(base: &Base, oid: Option<&str>) -> [u8; 32] {
             backend,
             progress: step,
             head,
+            onto,
         } => {
             hash.update([
                 2,
@@ -130,6 +131,10 @@ fn context(base: &Base, oid: Option<&str>) -> [u8; 32] {
             ]);
             progress(&mut hash, step);
             field(&mut hash, head.as_deref().map(str::as_bytes));
+            // Preserve the previous context when no destination is known.
+            if let Some(onto) = onto {
+                field(&mut hash, Some(onto.as_bytes()));
+            }
         }
         Operation::Am { progress: step } => {
             hash.update([3]);

@@ -5,8 +5,8 @@ use std::ffi::OsStr;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-const MAX_BYTES: usize = 8 * 1024 * 1024;
-const MAX_CHANGES: usize = 8192;
+pub(crate) const MAX_BYTES: usize = 8 * 1024 * 1024;
+pub(crate) const MAX_CHANGES: usize = 8192;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -113,29 +113,7 @@ pub fn read(
     };
     // Ordinary -C includes renames and considers only changed sources.
     // Scanning unchanged files would walk the whole tree even for one edit.
-    let diff = |detection: &str| {
-        output(
-            dir,
-            &[
-                "diff-tree",
-                "--no-commit-id",
-                "--raw",
-                "-r",
-                "-z",
-                "--no-abbrev",
-                "--no-ext-diff",
-                "--no-textconv",
-                "--ignore-submodules=none",
-                "--no-relative",
-                detection,
-                "-l256",
-                base,
-                commit,
-                "--",
-            ],
-            cancelled,
-        )
-    };
+    let diff = |detection: &str| raw(dir, base, commit, detection, cancelled);
     let bytes = match diff("--find-copies=50%") {
         // Similarity needs file data that may be absent from a partial clone.
         // A raw add/delete pair still describes both sides without the blobs.
@@ -145,6 +123,51 @@ pub fn read(
         result => result?,
     };
     parse(&bytes, commit.len(), cancelled)
+}
+
+// Exact path changes for resolve-undo. With no explicit base, Git compares
+// a replayed commit to its parent (or the empty tree for a root commit).
+#[cfg(unix)]
+pub(crate) fn paths(dir: &Path, base: Option<&str>, commit: &str) -> Result<Vec<Change>, GitError> {
+    let cancelled = AtomicBool::new(false);
+    let bytes = raw(
+        dir,
+        base.unwrap_or("--root"),
+        commit,
+        "--no-renames",
+        &cancelled,
+    )?;
+    parse(&bytes, commit.len(), &cancelled)
+}
+
+fn raw(
+    dir: &Path,
+    base: &str,
+    commit: &str,
+    detection: &str,
+    cancelled: &AtomicBool,
+) -> Result<Vec<u8>, GitError> {
+    output(
+        dir,
+        &[
+            "diff-tree",
+            "--no-commit-id",
+            "--raw",
+            "-r",
+            "-z",
+            "--no-abbrev",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--ignore-submodules=none",
+            "--no-relative",
+            detection,
+            "-l256",
+            base,
+            commit,
+            "--",
+        ],
+        cancelled,
+    )
 }
 
 fn side(path: &[u8], mode: &str, id: &str, width: usize) -> Result<Option<Side>, GitError> {

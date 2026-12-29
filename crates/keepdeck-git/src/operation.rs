@@ -33,6 +33,8 @@ pub enum Operation {
         backend: RebaseBackend,
         progress: Progress,
         head: Option<String>,
+        /// Original destination, even after earlier steps moved HEAD.
+        onto: Option<String>,
     },
     Am {
         progress: Progress,
@@ -294,10 +296,16 @@ fn inspect(dir: &File, path: &Path) -> Result<Operation, GitError> {
         if heads.rebase.is_some() && head.is_none() {
             return Ok(Incomplete);
         }
+        let destination = match backend {
+            RebaseBackend::Merge => "rebase-merge/onto",
+            RebaseBackend::Apply => "rebase-apply/onto",
+        };
+        let onto = marker(dir, destination, 128)?.as_deref().and_then(single);
         return Ok(Operation::Rebase {
             backend,
             progress,
             head,
+            onto,
         });
     }
     if !picking {
