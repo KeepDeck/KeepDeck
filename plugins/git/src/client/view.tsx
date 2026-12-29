@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import type { GitBranchPlan, GitCommitRequirements, GitFailure, GitHead, GitOperations, GitRemotePlan, PluginClipboard, ViewContribution } from "@keepdeck/plugin-api";
+import type { GitBranchPlan, GitCommitRequirements, GitFailure, GitGraphRow, GitHead, GitOperations, GitRemotePlan, PluginClipboard, ViewContribution } from "@keepdeck/plugin-api";
 import { BackIcon, Button, ContextMenu, GitBranchIcon, noAutoCorrect, RefreshIcon } from "@keepdeck/ui-kit";
 import type { StepChange } from "@keepdeck/ui-kit/DiffView";
 import { isEventNode } from "@keepdeck/ui-kit/useAwayClose";
@@ -14,6 +14,7 @@ import { Comparison } from "./Comparison";
 import { createFilePreview, type FilePreview, type FileSource } from "./filePreview";
 import type { Steps } from "./FileSteps";
 import { CommitFiles } from "./CommitFiles";
+import { RevisionBrowser, type RevisionFile } from "./RevisionBrowser";
 import { commitDate, Graph } from "./Graph";
 import { createGraphModel, type GraphModel } from "./graphModel";
 import type { FirstPages } from "./history";
@@ -92,6 +93,18 @@ function Panel({ session, graph, git, preview, clipboard }: {
   }>();
   const [copyFailed, setCopyFailed] = useState(false);
   const version = snapshot?.repository?.graphVersion;
+  // Keep the original file mounted while inspecting one of its commits.
+  // A new checkout, graph version or unrelated selection retires the visit.
+  const [revision, setRevision] = useState<{
+    scope: string; version: string; row: GitGraphRow; initial?: RevisionFile; visiting?: string;
+  }>();
+  const browser = revision && revision.scope === snapshot?.scope && revision.version === version &&
+    (revision.visiting ?? revision.row.oid) === selected?.oid ? revision : undefined;
+  const backToFile = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (revision && !browser) setRevision(undefined);
+    if (browser?.visiting) backToFile.current?.focus({ preventScroll: true });
+  }, [browser, revision]);
   const interactive = facts.place !== "hidden" && facts.interactive;
   const integration = useIntegration(git, snapshot, interactive, facts.place);
   const [request, setForm] = useState<{ target: FormTarget; header: boolean; key: string }>();
@@ -371,10 +384,17 @@ function Panel({ session, graph, git, preview, clipboard }: {
             {(repo || file) && (
               <div className="kdg-main">
                 {repo && (
-                  <div className="kdg-history" inert={!!file}>
+                  <div className="kdg-history" inert={!!file || !!browser && !browser.visiting}>
                     <Graph key={snapshot.scope} graph={graph} snapshot={snapshot} onMenu={openMenu} />
                   </div>
                 )}
+                {browser && <RevisionBrowser git={git} scope={browser.scope} version={browser.version}
+                  commit={browser.row.oid} initial={browser.initial} visiting={!!browser.visiting}
+                  invalidate={session.invalidate} close={() => setRevision(undefined)}
+                  visit={row => {
+                    setRevision({ ...browser, visiting: row.oid });
+                    graph.history.select(row, graph.history.getSnapshot().rows.locate(row.oid));
+                  }} />}
                 {file && (
                   <section className="kdg-preview" aria-label="Changes in file">
                     {conflict && <FileResolution key={JSON.stringify([file.source.scope, file.source.version,
@@ -406,13 +426,27 @@ function Panel({ session, graph, git, preview, clipboard }: {
             <div className="kdg-inspector">
               {repo && selected ? (
                 <section className="kdg-detail" aria-label="Commit details">
+                  {browser?.visiting && <div className="kdg-toolbar">
+                    <Button size="sm" ref={backToFile} onClick={() => {
+                      preview.close();
+                      graph.history.select(browser.row);
+                      setRevision({ ...browser, visiting: undefined });
+                    }}><BackIcon />Back to file</Button>
+                  </div>}
                   <header className="kdg-meta kd-selectable">
                     <strong>{selected.subject || "(no subject)"}{selected.subjectTruncated && "…"}</strong>
                     <span>{selected.author}{selected.authorTruncated && "…"} · {commitDate(selected.timestamp)}</span>
                     <code>{selected.oid}</code>
                   </header>
                   <CommitFiles key={[snapshot.scope, repo.graphVersion, selected.oid].join(":")}
-                    git={git} scope={snapshot.scope} version={repo.graphVersion} row={selected} invalidate={session.invalidate} open={preview.open} navigation={navigation} />
+                    git={git} scope={snapshot.scope} version={repo.graphVersion} row={selected} invalidate={session.invalidate}
+                    open={source => {
+                      if (!browser?.visiting) setRevision(undefined);
+                      preview.open(source);
+                    }} navigation={navigation} browse={browser ? undefined : initial => {
+                      preview.close();
+                      setRevision({ scope: snapshot.scope, version: repo.graphVersion, row: selected, initial });
+                    }} />
                 </section>
               ) : (
                 <>

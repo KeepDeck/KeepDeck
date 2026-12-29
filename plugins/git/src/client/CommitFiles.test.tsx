@@ -9,6 +9,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { CommitFiles } from "./CommitFiles";
+import { gitView } from "./view";
 import type { FileSource, OpenFile } from "./filePreview";
 import type { Steps } from "./FileSteps";
 
@@ -65,7 +66,7 @@ function fixture() {
     root.render(<CommitFiles git={git} scope="scope" version="refs" row={row} invalidate={invalidate} open={open}
       navigation={current && { source: current, close, steps }} />);
   });
-  return { show, changes, invalidate, open, close, steps };
+  return { git, show, changes, invalidate, open, close, steps };
 }
 
 it("steps across a loading page once and back through the same file selection", async () => {
@@ -189,4 +190,100 @@ it.each(["expired", "replaced"])("restarts a comparison when the next page is %s
   expect(changes.mock.calls[2]).toEqual(["scope", "refs", range]);
   expect(host.querySelector(".kdg-change")).toBeNull();
   expect(invalidate).toHaveBeenCalledWith("scope", "changed");
+});
+
+function click(label: string) {
+  const button = present([...host.querySelectorAll("button")].find(node => !node.closest("[inert]") &&
+    (node.getAttribute("aria-label") === label || node.textContent === label)), label);
+  return act(async () => button.click());
+}
+
+const original: GitGraphRow = {
+  oid: commit, parents, subject: "Selected", author: "Alice", timestamp: 0, authorTruncated: false, subjectTruncated: false,
+};
+const origin = { ...original, oid: "e".repeat(40), parents: [], subject: "Original version", author: "Bob" };
+
+async function inspect(change: GitCommitChange) {
+  const { git, changes } = fixture();
+  const head = { kind: "detached" as const, oid: commit };
+  git.discover = async () => ({ ok: true, value: { scope: "scope", head, extent: "checkout", linked: false } });
+  git.snapshot = async () => ({ ok: true, value: {
+    scope: "scope", version: "dirty", head, changes: [], submodulesUnchecked: false,
+    repository: { graphVersion: "refs", refs: [], upstream: null, ahead: null, behind: null, resolved: [], operation: { kind: "none" } },
+  } });
+  git.waitForChange = () => new Promise(() => {});
+  git.graph = async () => ({ ok: true, value: { scope: "scope", version: "refs", rows: [original], next: null } });
+  changes.mockImplementation(async (_scope, _version, range) => page(range, [change]));
+  vi.mocked(git.file).mockImplementation(async (scope, version, _commit, path) => ({
+    ok: true, value: { scope, version, file: { ...side(path), content: { kind: "text", text: "first\nsecond\n" } } },
+  }));
+  vi.mocked(git.compareCommit).mockResolvedValue({ ok: false, error: "unavailable" });
+  const view = gitView(git, { writeText: vi.fn() }).create({
+    place: "panel", interactive: true, selectedPaneId: null,
+    workspace: { id: "ws", instance: "one", name: "Project", cwd: "/root", teams: [], panes: [] },
+  });
+  const unpin = pinListViewport("kdg-commits", 204, 640, 34);
+  const old = restore;
+  restore = () => { view.dispose(); unpin(); old(); };
+  await act(async () => root.render(<view.Component />));
+  await act(async () => present(host.querySelector<HTMLButtonElement>(".kdg-commit"), "commit").click());
+  return git;
+}
+
+it("returns from an off-graph blame commit to the same byte path, page and scroll position", async () => {
+  const git = await inspect(added(0));
+  const path = { bytes: [100, 47, 255] };
+  const entry = { ...side("d"), kind: "tree" as const, size: null };
+  vi.mocked(git.tree).mockImplementation(async (scope, version, directory) => ({
+    ok: true, value: { scope, version, commit: directory.commit, tree: "tree", next: null,
+      entries: directory.path === "" ? [entry] : [{ ...entry, path, kind: "blob" }] },
+  }));
+  vi.mocked(git.fileTrace).mockImplementation(async (scope, version, _commit, _path, _mode, offset) => ({
+    ok: true, value: { scope, version, rows: [origin], lines: [0], nextOffset: offset ? null : 1 },
+  }));
+  await click("Browse files");
+  await click("Folder d");
+  await click("File d/\\xff");
+  await click("Blame");
+  await click("Next page");
+  expect(git.fileTrace).toHaveBeenLastCalledWith("scope", "refs", commit, path, "blame", 1);
+  const list = present(host.querySelector<HTMLElement>('[aria-label="Line authors"]'), "attributions");
+  const viewport = present(list.parentElement, "file history viewport");
+  viewport.scrollLeft = 42;
+  expect(list.textContent).toContain("second");
+  const line = present(list.querySelector("button"), "line");
+  await act(async () => line.click());
+  expect(host.querySelector(".kdg-meta code")?.textContent).toBe(origin.oid);
+  expect(list.closest("[inert]")).toBeTruthy();
+  await click("Back to file");
+  expect(host.querySelector(".kdg-meta code")?.textContent).toBe(commit);
+  expect(list.closest("[inert]")).toBeNull();
+  expect(viewport.scrollLeft).toBe(42);
+  expect(document.activeElement).toBe(line);
+  expect(git.file).toHaveBeenCalledExactlyOnceWith("scope", "refs", commit, path);
+  expect(git.fileTrace).toHaveBeenCalledTimes(2);
+  await click("Previous page");
+  expect(host.querySelector('[aria-label="Line authors"]')?.textContent).toContain("first");
+});
+
+it("opens the deleted file at the chosen parent and includes the deletion in its history", async () => {
+  const git = await inspect({ ...added(0), kind: "deleted", after: null, before: side("gone") });
+  vi.mocked(git.fileTrace).mockImplementation(async (scope, version) => ({
+    ok: true, value: { scope, version, rows: [original, origin], lines: [], nextOffset: null },
+  }));
+  act(() => present(pickerNamed("Compare with", host), "parent picker").click());
+  await act(async () => present(document.querySelectorAll<HTMLButtonElement>('[role="option"]')[1], "second parent").click());
+  await act(async () => present(host.querySelector<HTMLButtonElement>(".kdg-change"), "deletion").click());
+  await click("Before deletion");
+  expect(git.file).toHaveBeenCalledWith("scope", "refs", parents[1], "gone");
+  await click("History");
+  expect(git.fileTrace).toHaveBeenCalledWith("scope", "refs", commit, "gone", "history", 0);
+  const list = present(host.querySelector('[aria-label="File history"]'), "file history");
+  expect(list.textContent).toContain("Selected");
+  await act(async () => present(list.querySelectorAll("button")[1], "prior commit").click());
+  expect(host.querySelector(".kdg-meta code")?.textContent).toBe(origin.oid);
+  await click("Back to file");
+  expect(host.querySelector('[aria-label="File history"]')).toBe(list);
+  await click("Blame");
+  expect(git.fileTrace).toHaveBeenLastCalledWith("scope", "refs", parents[1], "gone", "blame", 0);
 });

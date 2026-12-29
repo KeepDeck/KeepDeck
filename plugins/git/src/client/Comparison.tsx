@@ -19,7 +19,7 @@ function bytes(size: number) {
   return size + (size === 1 ? " byte" : " bytes");
 }
 
-function describe(file: GitFileVersion | null) {
+export function describeFile(file: GitFileVersion | null) {
   if (!file) return "Absent";
   const { content, oid } = file;
   switch (content.kind) {
@@ -125,8 +125,8 @@ function Content({ comparison, controls, left, right, mode, wrap, stepRef }: {
       <div className="kdg-comparison-info">
         {summary && <bdi dir="ltr">{summary}</bdi>}
         <strong>Line comparison unavailable</strong>
-        <div>Before · {describe(before)}</div>
-        <div>After · {describe(after)}</div>
+        <div>Before · {describeFile(before)}</div>
+        <div>After · {describeFile(after)}</div>
       </div>
     );
   }

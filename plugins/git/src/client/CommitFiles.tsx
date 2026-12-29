@@ -8,6 +8,7 @@ import { gitName } from "./names";
 import { createRows, emptyRows, type Rows } from "./rows";
 import type { OpenFile } from "./filePreview";
 import type { Session } from "./session";
+import type { RevisionFile } from "./RevisionBrowser";
 
 interface Props {
   git: GitOperations;
@@ -16,6 +17,7 @@ interface Props {
   row: GitGraphRow;
   invalidate: Session["invalidate"];
   open: OpenFile;
+  browse?(file?: RevisionFile): void;
   navigation?: FileNavigation;
 }
 
@@ -42,7 +44,7 @@ function pathOf({ kind, before, after }: GitCommitChange) {
 // The index is the host's immutable file ID within this comparison.
 const keyOf = (change: GitCommitChange) => String(change.index);
 
-function FileList({ git, scope, version, row: { oid }, parent, invalidate, open, navigation, retry }: Props & {
+function FileList({ git, scope, version, row: { oid }, parent, invalidate, open, browse, navigation, retry }: Props & {
   parent: string | null;
   retry(): void;
 }) {
@@ -107,6 +109,9 @@ function FileList({ git, scope, version, row: { oid }, parent, invalidate, open,
   });
 
   const previous = selected && files.rows.at(selected.index - 1);
+  const change = selected && files.rows.at(selected.index);
+  const file = change?.after ? { path: change.after.path }
+    : change?.before && parent ? { path: change.before.path, before: parent } : undefined;
   const next = selected && files.rows.at(selected.index + 1);
   function advance() {
     if (next) show(next);
@@ -118,6 +123,9 @@ function FileList({ git, scope, version, row: { oid }, parent, invalidate, open,
 
   return (
     <>
+      {browse && file && <div className="kdg-toolbar">
+        <Button size="sm" onClick={() => browse(file)}>{file.before ? "Before deletion" : "Open file"}</Button>
+      </div>}
       {navigation && selected && (
         <FileSteps navigation={navigation}
           previous={previous && (() => show(previous))}
@@ -164,6 +172,7 @@ export function CommitFiles(props: Props) {
               setParent(value);
             }} />
         ) : parent ? <span title={parent}>Parent · {parent.slice(0, 10)}</span> : <span>No visible parent</span>}
+        {props.browse && <Button size="sm" onClick={() => props.browse?.()}>Browse files</Button>}
       </div>
       <FileList {...props} key={parent + ":" + attempt} parent={parent} retry={() => {
         props.navigation?.close();

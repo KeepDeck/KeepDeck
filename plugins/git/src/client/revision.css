@@ -1,0 +1,38 @@
+.kdg-revision, .kdg-directory {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  flex: 1;
+}
+
+.kdg-revision {
+  position: absolute;
+  inset: 0;
+  background: var(--kd-tile);
+}
+
+.kdg-revision[inert], .kdg-directory[inert] {
+  position: absolute;
+  inset: 0;
+  visibility: hidden;
+}
+
+.kdg-revision .kdg-toolbar {
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--kd-seam);
+}
+
+.kdg-revision .kdg-toolbar > .kdg-target { flex: 1; }
+.kdg-revision code { font-family: var(--kd-font-mono); }
+.kdg-size { margin-inline-start: auto; color: var(--kd-text-2); white-space: nowrap; }
+.kdg-trace .kdg-change { white-space: nowrap; }
+.kdg-trace .kdg-target { flex: none; width: 14ch; color: var(--kd-text-2); }
+.kdg-trace .kdg-number { min-width: 5ch; font-variant-numeric: tabular-nums; color: var(--kd-text-2); text-align: end; }
+.kdg-trace .kdg-source { white-space: pre; tab-size: 4; }
+.kdg-trace .kdg-path { flex: 1; }
+
+@container git-panel (width < 760px) {
+  .kdg-main:has(.kdg-revision:not([inert])) + .kdg-inspector { flex: 1; }
+  .kdg-trace .kdg-target { width: 9ch; }
+}
