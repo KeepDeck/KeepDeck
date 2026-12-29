@@ -79,12 +79,15 @@ fn replacing_a_direct_ref_with_a_same_oid_alias_aborts_the_whole_prepared_batch(
         b"",
     );
     let plan = fetch(&checkout, remote.path(), true).unwrap();
-    let _keep = plan.import(&checkout, deadline()).unwrap();
-    assert_eq!(plan.write_refs(&checkout, Instant::now()), Err(Timeout));
+    let imported = plan.import(&checkout, deadline()).unwrap();
+    assert_eq!(
+        plan.write_refs(&checkout, imported.as_ref(), Instant::now()),
+        Err(Timeout)
+    );
     // Replace the source after the caller's last unlocked observation.
     git(dir, &["symbolic-ref", MAIN, "refs/heads/main"], b"");
     assert!(matches!(
-        plan.write_refs(&checkout, deadline()),
+        plan.write_refs(&checkout, imported.as_ref(), deadline()),
         Err(Unsupported | Changed)
     ));
     assert_eq!(git(dir, &["symbolic-ref", MAIN], b""), "refs/heads/main");
@@ -92,6 +95,119 @@ fn replacing_a_direct_ref_with_a_same_oid_alias_aborts_the_whole_prepared_batch(
     assert_eq!(git(dir, &["rev-parse", OLD], b""), old);
     assert_eq!(git(dir, &["for-each-ref", NEW], b""), "");
     assert!(!dir.join(".git/refs/remotes/origin/main.lock").exists());
+}
+
+fn pack_contents(dir: &Path) -> Vec<Vec<String>> {
+    let mut packs = Vec::new();
+    for entry in fs::read_dir(dir.join(".git/objects/pack")).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_some_and(|ext| ext == "idx") {
+            let rows = git(dir, &["show-index"], &fs::read(path).unwrap());
+            let mut ids: Vec<_> = rows
+                .lines()
+                .map(|line| line.split_whitespace().nth(1).unwrap().to_owned())
+                .collect();
+            ids.sort();
+            packs.push(ids);
+        }
+    }
+    packs.sort();
+    packs
+}
+
+#[test]
+fn successive_publications_store_only_new_objects_including_the_second_parent() {
+    let local = tempfile::tempdir().unwrap();
+    let dir = &local.path().join("checkout: one");
+    fs::create_dir(dir).unwrap();
+    let format = "--object-format=sha1";
+    let (checkout, _) = init(dir, format);
+    let remote = tempfile::tempdir().unwrap();
+    let repo = remote.path();
+    let root = server(repo, format);
+    let blob = git(repo, &["hash-object", "-w", "--stdin"], b"shared");
+    let tree = support::tree(repo, &[("100644 blob", &blob, b"file[*]\t\n")]);
+    let first = git(repo, &["commit-tree", &tree, "-p", &root, "-m", "one"], b"");
+    git(repo, &["update-ref", "refs/heads/main", &first], b"");
+    let initial = fetch(&checkout, repo, false).unwrap();
+    assert_eq!(initial.publish(&checkout), Ok(Outcome::Completed));
+    // The local initial commit already owns the empty tree.
+    let mut one = vec![root.clone(), blob, tree.clone(), first.clone()];
+    one.sort();
+    assert_eq!(pack_contents(dir), vec![one.clone()]);
+
+    let other = git(repo, &["hash-object", "-w", "--stdin"], b"side only");
+    let side_tree = support::tree(repo, &[("100644 blob", &other, b"side")]);
+    let side = git(repo, &["commit-tree", &side_tree, "-p", &root, "-m", "side"], b"");
+    git(repo, &["tag", "-a", "v1", "-m", "side", &side], b"");
+    let merge = git(
+        repo,
+        &["commit-tree", &tree, "-p", &first, "-p", &side, "-m", "merge"],
+        b"",
+    );
+    git(repo, &["update-ref", "refs/heads/main", &merge], b"");
+    let next = fetch(&checkout, repo, false).unwrap();
+    let scratch = next.scratch.root().to_path_buf();
+    drop(remote);
+    assert_eq!(next.publish(&checkout), Ok(Outcome::Completed));
+    assert!(!scratch.exists());
+    assert_eq!(git(dir, &["rev-parse", MAIN], b""), merge);
+    assert_eq!(git(dir, &["tag", "-l"], b""), "");
+    let mut two = vec![other, side_tree, side, merge];
+    two.sort();
+    let mut expected = vec![one, two];
+    expected.sort();
+    assert_eq!(pack_contents(dir), expected);
+    assert!(!dir.join(".git/objects/info/alternates").exists());
+    git(dir, &["fsck", "--full", "--strict"], b"");
+}
+
+#[test]
+fn repack_can_move_the_base_but_pruning_a_reused_blob_aborts_all_ref_edits() {
+    let local = tempfile::tempdir().unwrap();
+    let dir = local.path();
+    let format = "--object-format=sha1";
+    let (checkout, old) = init(dir, format);
+    git(dir, &["update-ref", OLD, &old], b"");
+    let remote = tempfile::tempdir().unwrap();
+    let repo = remote.path();
+    let root = server(repo, format);
+    let blob = git(repo, &["hash-object", "-w", "--stdin"], b"reuse me");
+    assert_eq!(git(dir, &["hash-object", "-w", "--stdin"], b"reuse me"), blob);
+    let tree = support::tree(repo, &[("100644 blob", &blob, b"file")]);
+    let tip = git(repo, &["commit-tree", &tree, "-p", &root, "-m", "reuse"], b"");
+    git(repo, &["update-ref", "refs/heads/main", &tip], b"");
+    let plan = fetch(&checkout, repo, true).unwrap();
+    let alternates = dir.join(".git/objects/info/alternates");
+    fs::write(&alternates, b"").unwrap();
+    assert!(matches!(plan.import(&checkout, deadline()), Err(Unsupported)));
+    fs::remove_file(alternates).unwrap();
+    let imported = plan.import(&checkout, deadline()).unwrap();
+    git(dir, &["prune", "--expire=now"], b"");
+    let loose = dir.join(".git/objects").join(&blob[..2]).join(&blob[2..]);
+    assert!(!loose.exists());
+    assert_eq!(git(dir, &["cat-file", "-t", &tip], b""), "commit");
+    assert_eq!(
+        plan.write_refs(&checkout, imported.as_ref(), deadline()),
+        Err(Changed)
+    );
+    assert_eq!(git(dir, &["rev-parse", MAIN], b""), old);
+    assert_eq!(git(dir, &["rev-parse", OLD], b""), old);
+
+    // Reuse the installed tip, fill the hole below it, and tolerate a
+    // concurrent repack of the existing reachable base before publication.
+    let repaired = plan.import(&checkout, deadline()).unwrap();
+    git(dir, &["repack", "-ad"], b"");
+    assert_eq!(
+        plan.write_refs(&checkout, repaired.as_ref(), deadline()),
+        Ok(true)
+    );
+    drop(imported);
+    drop(repaired);
+    drop(plan);
+    assert_eq!(git(dir, &["rev-parse", MAIN], b""), tip);
+    assert_eq!(git(dir, &["for-each-ref", OLD], b""), "");
+    git(dir, &["fsck", "--full", "--strict"], b"");
 }
 
 #[test]

@@ -1,5 +1,6 @@
 //! Publication is a second, local action. The caller has checked the
 //! workspace version, acquired shared write permits and recorded the receipt.
+use super::incremental::Imported;
 use super::{observe, Change, Error, Local, Prepared, Settings};
 use crate::{
     checkout::Checkout,
@@ -91,9 +92,20 @@ impl Prepared {
         Ok(())
     }
 
-    pub(super) fn write_refs(&self, checkout: &Checkout, deadline: Instant) -> Result<bool, Error> {
+    pub(super) fn write_refs(
+        &self,
+        checkout: &Checkout,
+        imported: Option<&Imported>,
+        deadline: Instant,
+    ) -> Result<bool, Error> {
         write_refs(checkout, &self.changes, deadline, || {
-            self.verify(checkout, deadline)
+            self.verify(checkout, deadline)?;
+            // A repack may move objects. A prune must not leave the
+            // proposed tips incomplete while their ref locks are held.
+            if let Some(objects) = imported {
+                objects.verify(self, checkout, deadline)?;
+            }
+            Ok(())
         })
     }
 
@@ -105,16 +117,16 @@ impl Prepared {
         if self.changes.is_empty() {
             return Ok(Outcome::Completed);
         }
-        let mut keep = self.import(checkout, deadline)?;
+        let mut imported = self.import(checkout, deadline)?;
         self.verify(checkout, deadline)?;
-        let acknowledged = self.write_refs(checkout, deadline)?;
+        let acknowledged = self.write_refs(checkout, imported.as_ref(), deadline)?;
         match self.current(checkout) {
             Ok(state) if state == self.receipt.after && acknowledged => Ok(Outcome::Completed),
             Ok(state) if state == self.receipt.after || state == self.receipt.before => {
                 Ok(Outcome::Unknown)
             }
             _ => {
-                if let Some(marker) = &mut keep {
+                if let Some(marker) = imported.as_mut().and_then(|i| i.keep.as_mut()) {
                     marker.retain();
                 }
                 Ok(Outcome::Unknown)

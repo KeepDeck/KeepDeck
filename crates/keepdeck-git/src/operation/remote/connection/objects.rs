@@ -1,11 +1,11 @@
-//! Build and check isolated, self-contained object databases. Only the
-//! exporting process can see the source. It has no transport.
+//! Build and check isolated object databases. Only local commands may
+//! read an existing checkout. A transport never sees its object store.
 use super::{Error, Scratch};
 use crate::{checkout::Checkout, operation, trusted};
 use keepdeck_fs::beneath::{open_dir, stat_beneath, stat_of, Kind};
 use std::fs;
 use std::io::{self, Seek, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
@@ -14,7 +14,7 @@ use Error::*;
 pub(crate) const FILE_BYTES: u64 = 128 * 1024 * 1024;
 pub(crate) const DISK_BYTES: u64 = 2 * FILE_BYTES;
 const LOGICAL_BYTES: u64 = 1024 * 1024 * 1024;
-const OBJECTS: usize = 200_000;
+pub(super) const OBJECTS: usize = 200_000;
 
 pub(crate) fn space(path: &Path) -> Result<(), Error> {
     let disk = rustix::fs::statfs(path).map_err(|_| Unavailable)?;
@@ -69,45 +69,54 @@ fn io_error(_: io::Error) -> Error {
     Unavailable
 }
 
-pub(super) fn stage<'a>(
+pub(super) fn input(bytes: &[u8]) -> Result<Stdio, Error> {
+    let mut file = tempfile::tempfile().map_err(io_error)?;
+    file.write_all(bytes).map_err(io_error)?;
+    file.rewind().map_err(io_error)?;
+    Ok(file.into())
+}
+
+pub(super) enum Pack<'a> {
+    Tip(&'a str),
+    Outgoing(&'a str, &'a LocalObjects),
+    Missing(&'a [u8], &'a LocalObjects),
+}
+
+pub(super) fn stage(
     source: &Scratch,
-    objects: Option<&Path>,
-    ids: impl Iterator<Item = &'a str>,
+    contents: Pack<'_>,
     width: usize,
     cancelled: &AtomicBool,
     deadline: Instant,
 ) -> Result<(Scratch, String), Error> {
     space(source.root())?;
-    let mut input = tempfile::tempfile().map_err(io_error)?;
-    for oid in ids {
-        operation::oid(oid.as_bytes(), width).ok_or(Unsupported)?;
-        writeln!(input, "{oid}").map_err(io_error)?;
-    }
-    input.rewind().map_err(io_error)?;
     let mut export = source.git();
     export.args([
         "pack-objects",
         "--stdout",
-        "--revs",
         "--threads=1",
         "--window-memory=32m",
     ]);
-    if let Some(path) = objects {
-        export
-            .env("GIT_OBJECT_DIRECTORY", path)
-            .args(["--no-reuse-delta", "--no-reuse-object"]);
+    if !matches!(contents, Pack::Tip(_)) {
+        export.args(["--no-reuse-delta", "--no-reuse-object"]);
     }
-    let bytes = trusted::run_until(
-        export,
-        input.into(),
-        FILE_BYTES as usize,
-        cancelled,
-        deadline,
-    )?;
+    if let Pack::Outgoing(_, local) = &contents {
+        export.env("GIT_OBJECT_DIRECTORY", &local.path);
+    }
+    let (stdin, base) = match contents {
+        Pack::Tip(tip) | Pack::Outgoing(tip, _) => {
+            operation::oid(tip.as_bytes(), width).ok_or(Unsupported)?;
+            export.arg("--revs");
+            (input(format!("{tip}\n").as_bytes())?, None)
+        }
+        // Literal OIDs only. No revision traversal and no thin deltas.
+        Pack::Missing(ids, local) => (input(ids)?, Some(local)),
+    };
+    let bytes = trusted::run_until(export, stdin, FILE_BYTES as usize, cancelled, deadline)?;
     let mut pack = tempfile::tempfile().map_err(io_error)?;
     pack.write_all(&bytes).map_err(io_error)?;
     drop(bytes);
-    unpack(pack, width, cancelled, deadline)
+    unpack(pack, base, width, cancelled, deadline)
 }
 
 /// Opening a local recovery pack must prove completeness without using
@@ -117,7 +126,7 @@ pub(crate) fn open_pack(bytes: &[u8], width: usize) -> Result<(Scratch, String),
     let cancelled = &AtomicBool::new(false);
     let mut pack = tempfile::tempfile().map_err(io_error)?;
     pack.write_all(bytes).map_err(io_error)?;
-    let (scratch, hash) = unpack(pack, width, cancelled, deadline)?;
+    let (scratch, hash) = unpack(pack, None, width, cancelled, deadline)?;
     disk(scratch.root(), cancelled, deadline)?;
     verify(&scratch, None, cancelled, deadline)?;
     Ok((scratch, hash))
@@ -125,6 +134,7 @@ pub(crate) fn open_pack(bytes: &[u8], width: usize) -> Result<(Scratch, String),
 
 fn unpack(
     mut pack: fs::File,
+    base: Option<&LocalObjects>,
     width: usize,
     cancelled: &AtomicBool,
     deadline: Instant,
@@ -136,6 +146,18 @@ fn unpack(
     import
         .args(["index-pack", "--strict", "--stdin", "--threads=1"])
         .arg(format!("--max-input-size={}", FILE_BYTES));
+    if let Some(local) = base {
+        // Only this local strict check can resolve parents outside the
+        // new pack. Git splits unquoted alternate paths at ':'.
+        use std::fmt::Write as _;
+        use std::os::unix::ffi::OsStrExt;
+        let mut quoted = String::from("\"");
+        for byte in local.path.as_os_str().as_bytes() {
+            write!(quoted, "\\{byte:03o}").map_err(|_| Failed)?;
+        }
+        quoted.push('"');
+        import.env("GIT_ALTERNATE_OBJECT_DIRECTORIES", quoted);
+    }
     let reply = trusted::run_until(import, pack.into(), 128, cancelled, deadline)?;
     let hash = reply
         .strip_prefix(b"pack\t")
@@ -143,6 +165,42 @@ fn unpack(
         .and_then(|id| operation::oid(id, width))
         .ok_or(Failed)?;
     Ok((staging, hash))
+}
+
+pub(super) struct LocalObjects {
+    pub(super) path: PathBuf,
+    dir: fs::File,
+}
+
+impl LocalObjects {
+    pub(super) fn open(checkout: &Checkout) -> Result<Self, Error> {
+        // The caller verifies Git routing around the operation. Only
+        // re-open the local store for each batch of object reads.
+        let common = open_dir(&checkout.layout().common).map_err(|_| Changed)?;
+        let path = checkout.layout().common.join("objects");
+        let dir = keepdeck_fs::beneath::open_beneath(&common, Path::new("objects"))
+            .map_err(|_| Unsupported)?;
+        if stat_of(&dir).map_err(io_error)?.kind != Kind::Dir
+            || !matches!(
+                stat_beneath(&dir, Path::new("info/alternates")),
+                Err(e) if e.kind() == io::ErrorKind::NotFound
+            )
+        {
+            return Err(Unsupported);
+        }
+        operation::exists(&dir, "pack", Kind::Dir).map_err(|_| Unsupported)?;
+        Ok(Self { path, dir })
+    }
+
+    pub(super) fn verify(&self, checkout: &Checkout) -> Result<(), Error> {
+        let current = Self::open(checkout)?;
+        let held = stat_of(&self.dir).map_err(io_error)?;
+        let now = stat_of(&current.dir).map_err(io_error)?;
+        if (held.dev, held.ino) != (now.dev, now.ino) {
+            return Err(Changed);
+        }
+        Ok(())
+    }
 }
 
 /// Never give a transport the checkout's object directory. Repack the
@@ -156,32 +214,16 @@ pub(super) fn outgoing(
     let deadline = Instant::now() + crate::cmd::GIT_TIMEOUT;
     check(cancelled, deadline)?;
     checkout.verify().map_err(|_| Changed)?;
-    let common = open_dir(&checkout.layout().common).map_err(|_| Changed)?;
-    let path = checkout.layout().common.join("objects");
-    let dir = keepdeck_fs::beneath::open_beneath(&common, Path::new("objects"))
-        .map_err(|_| Unsupported)?;
-    let pinned = stat_of(&dir).map_err(io_error)?;
-    if pinned.kind != Kind::Dir
-        || !matches!(
-            stat_beneath(&dir, Path::new("info/alternates")),
-            Err(e) if e.kind() == io::ErrorKind::NotFound
-        )
-    {
-        return Err(Unsupported);
-    }
+    let local = LocalObjects::open(checkout)?;
     let source = Scratch::new(width, cancelled)?;
     let (scratch, _) = stage(
         &source,
-        Some(&path),
-        std::iter::once(tip),
+        Pack::Outgoing(tip, &local),
         width,
         cancelled,
         deadline,
     )?;
-    let current = stat_beneath(&common, Path::new("objects")).map_err(|_| Changed)?;
-    if (current.dev, current.ino) != (pinned.dev, pinned.ino) {
-        return Err(Changed);
-    }
+    local.verify(checkout)?;
     checkout.verify().map_err(|_| Changed)?;
     disk(scratch.root(), cancelled, deadline)?;
     verify(&scratch, Some(tip), cancelled, deadline)?;

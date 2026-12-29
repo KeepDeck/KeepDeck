@@ -1,7 +1,6 @@
-//! Build a non-thin pack from the approved tips only. Validate it in a
-//! second, empty object database before placing anything in the checkout.
+//! Place a validated pack without replacing another writer's files.
 use super::super::objects;
-use super::{Error, Prepared};
+use super::Error;
 use crate::{checkout::Checkout, operation};
 use keepdeck_fs::beneath::{open_beneath, open_dir, stat_at, stat_of, Kind, Stat};
 use rustix::fs::{linkat, openat, unlinkat, AtFlags, Mode, OFlags};
@@ -9,7 +8,6 @@ use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::path::Path;
-use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 use Error::*;
 
@@ -145,33 +143,6 @@ fn place(dir: &File, source: &Path, name: &str) -> Result<(), Error> {
     }
     linkat(dir, copy.name.as_str(), dir, name, AtFlags::empty()).map_err(|_| Changed)?;
     Ok(())
-}
-
-impl Prepared {
-    pub(super) fn import(
-        &self,
-        checkout: &Checkout,
-        deadline: Instant,
-    ) -> Result<Option<Keep>, Error> {
-        let mut ids = self
-            .changes
-            .iter()
-            .filter_map(|row| row.new.as_ref())
-            .peekable();
-        if ids.peek().is_none() {
-            return Ok(None);
-        }
-        let flag = AtomicBool::new(false);
-        let (staging, hash) = objects::stage(
-            &self.scratch,
-            None,
-            ids.map(String::as_str),
-            self.contact.width,
-            &flag,
-            deadline,
-        )?;
-        install(checkout, &staging, &hash, deadline).map(Some)
-    }
 }
 
 pub(crate) fn install(

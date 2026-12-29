@@ -7,6 +7,7 @@ use std::process::Command;
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
+mod incremental;
 pub(crate) mod pack;
 mod publish;
 mod receive;
@@ -111,8 +112,7 @@ impl Contact {
         }
         let (store, hash) = super::objects::stage(
             &scratch,
-            None,
-            std::iter::once(target),
+            super::objects::Pack::Tip(target),
             self.width,
             cancelled,
             deadline,
