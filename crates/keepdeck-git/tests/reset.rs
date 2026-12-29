@@ -87,6 +87,52 @@ fn refuse_hidden_index_state_and_untracked_replacements_before_confirmation() {
 }
 
 #[test]
+fn recover_between_file_publications_and_before_index_publication_without_stealing_a_lock() {
+    let home = tempfile::tempdir().unwrap();
+    let storage = private();
+    let path = storage.path().join("point");
+    let dir = home.path();
+    let (c, target) = setup(dir, "--object-format=sha1");
+    let head = git(dir, &["rev-parse", "HEAD"], b"");
+    fs::write(dir.join("added"), b"new").unwrap();
+    git(dir, &["add", "added"], b"");
+    let raw = fs::read(dir.join(".git/index")).unwrap();
+    run(&c, &target, Mode::Hard, &path);
+    git(dir, &["update-ref", "HEAD", &head], b"");
+    fs::write(dir.join(".git/index"), raw).unwrap();
+    for partial in [true, false] {
+        // "added" was removed first. "file" might still have its initial bytes.
+        if partial {
+            fs::write(dir.join("file"), b"C\0").unwrap();
+        } else {
+            fs::remove_file(dir.join("added")).unwrap();
+            fs::write(dir.join("file"), b"T").unwrap();
+        }
+        let c = Checkout::open(dir).unwrap();
+        let v = version(&c);
+        let plan = reset::preview_restore(&c, &v, &path).unwrap();
+        if partial {
+            let lock = dir.join(".git/index.lock");
+            fs::write(&lock, b"other").unwrap();
+            assert_eq!(
+                reset::restore(&c, &v, &path, &plan.evidence),
+                Err(Error::Busy)
+            );
+            assert_eq!(fs::read(&lock).unwrap(), b"other");
+            assert!(!dir.join("added").exists());
+            fs::remove_file(lock).unwrap();
+        }
+        let v = version(&c);
+        let plan = reset::preview_restore(&c, &v, &path).unwrap();
+        reset::restore(&c, &v, &path, &plan.evidence).unwrap();
+        assert_eq!(fs::read(dir.join("added")).unwrap(), b"new");
+        assert_eq!(fs::read(dir.join("file")).unwrap(), b"C\0");
+        assert_eq!(git(dir, &["rev-parse", "HEAD"], b""), head);
+        assert_eq!(git(dir, &["show", ":file"], b""), "B");
+    }
+}
+
+#[test]
 fn replacing_a_point_with_another_valid_archive_for_the_same_tips_is_detected_before_import() {
     let home = tempfile::tempdir().unwrap();
     let storage = private();
@@ -221,6 +267,14 @@ fn no_publication_without_a_new_private_archive_or_with_a_stale_approval() {
         let plan = reset::preview(&c, &v, &target, Mode::Mixed).unwrap();
         (v, plan.evidence)
     };
+    git(dir, &["branch", "alias"], b"");
+    let (v, expected) = check();
+    git(dir, &["symbolic-ref", "HEAD", "refs/heads/alias"], b"");
+    assert_eq!(
+        reset::run(&c, &v, &target, Mode::Mixed, &expected, &path, u64::MAX),
+        Err(Error::Changed)
+    );
+    assert_eq!(git(dir, &["rev-parse", "alias"], b""), p.before);
     let (v, expected) = check();
     git(dir, &["add", "file"], b"");
     assert_eq!(
