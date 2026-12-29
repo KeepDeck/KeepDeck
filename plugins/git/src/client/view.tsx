@@ -9,6 +9,7 @@ import { actionsFor, type BranchTarget, type GitItem, type OpenMenu, type Remote
 import { WorktreeForm } from "./WorktreeForm";
 import { PushRecovery } from "./PushRecovery";
 import { FetchForm } from "./FetchForm";
+import { PullForm } from "./PullForm";
 import { ContactForm } from "./ContactForm";
 import { StashForm } from "./StashForm";
 import { TagForm } from "./TagForm";
@@ -87,6 +88,7 @@ function commitNotice(requirements: GitCommitRequirements | "checking" | "unavai
 type Clipboard = Pick<PluginClipboard, "writeText">;
 type FormTarget = { type: "publish" } | { type: "recovery" } | { type: "fetch" } | { type: "branch"; action: BranchTarget } | { type: "remote"; action: RemoteSelection }
   | { type: "push"; action: PushTarget }
+  | { type: "pull" }
   | { type: "stash" }
   | { type: "tag"; action: TagTarget }
   | { type: "tracking"; action: TrackingTarget }
@@ -155,7 +157,10 @@ function Panel({ session, graph, git, preview, clipboard }: {
   const visible = !reviewing && (wide ? !state.sidebarCollapsed : drawer && interactive);
   const formKey = JSON.stringify([facts.place, snapshot?.scope, snapshot?.version, version]);
   const checkoutKey = JSON.stringify([facts.place, snapshot?.scope]);
-  const activeKey = request?.target.type === "fetch" || request?.target.type === "publish" ? checkoutKey : formKey;
+  function keyFor(type?: FormTarget["type"]) {
+    return type === "pull" || type === "fetch" || type === "publish" ? checkoutKey : formKey;
+  }
+  const activeKey = keyFor(request?.target.type);
   const form = request?.key === activeKey && interactive ? request : undefined;
   useLayoutEffect(() => {
     if (request && !form) {
@@ -247,6 +252,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
   const repo = snapshot?.repository;
   const head = snapshot?.head ?? scope?.head;
   const current = head?.kind === "branch" && typeof head.branch === "string" ? "refs/heads/" + head.branch : null;
+  const upstream = form?.target.type === "pull" && current ? repo?.refs.find(r => r.name === current)?.upstream : null;
   const name = head && branchLabel(head);
   const directory = teamId === undefined ? workspace : workspace.teams.find(team => team.id === teamId);
   const first = repo && snapshot && workingRows(snapshot.changes)[0];
@@ -273,7 +279,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
     integration.close();
     if (wide && state.sidebarCollapsed) session.toggleSidebar();
     if (!wide) setDrawer(true);
-    setForm({ target, header, key: target.type === "fetch" || target.type === "publish" ? checkoutKey : formKey });
+    setForm({ target, header, key: keyFor(target.type) });
   }
   function closeForm() {
     restoreFocus.current = form?.target.type;
@@ -372,6 +378,9 @@ function Panel({ session, graph, git, preview, clipboard }: {
             expanded={form?.target.type === "fetch"}
             onClick={() => form?.target.type === "fetch" ? closeForm() : openForm({ type: "fetch" })}>Fetch</Button>}
           {canPlan && current && <Button size="sm" variant="ghost" disabled={actions.busy}
+            expanded={form?.target.type === "pull"}
+            onClick={() => form?.target.type === "pull" ? closeForm() : openForm({ type: "pull" })}>Pull</Button>}
+          {canPlan && current && <Button size="sm" variant="ghost" disabled={actions.busy}
             expanded={form?.target.type === "publish"}
             onClick={() => form?.target.type === "publish" ? closeForm() : openForm({ type: "publish" })}>Push</Button>}
         <Button size="sm" variant="ghost" title="Refresh Git" disabled={!interactive || loading} onClick={session.refresh}>
@@ -393,7 +402,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
       {snapshot && repo && <OperationStatus key={snapshot.scope + snapshot.version} snapshot={snapshot}
         controls={actions} conflicts={conflicts} drafts={preview.hasDrafts()} />}
       {snapshot && integration.preview && <IntegrationPreview preview={integration.preview}
-        busy={actions.busy || preview.hasDrafts()} close={integration.close}
+        busy={actions.busy || preview.hasDrafts()} close={integration.close} replan={integration.open}
         start={(plan, click) => {
           void session.startPlan(snapshot, plan, click);
           integration.close();
@@ -438,6 +447,17 @@ function Panel({ session, graph, git, preview, clipboard }: {
                       openForm({ type: "tracking", action: { kind: "setUpstream", branch: snapshot.head.branch, upstream, suggested } });
                     }
                   }} /> : null
+            : target.type === "pull"
+            ? snapshot.head.kind === "branch" && typeof snapshot.head.branch === "string"
+              ? <PullForm key={JSON.stringify([snapshot.head.branch, snapshot.head.oid, upstream])}
+                  branch={snapshot.head.branch} upstream={typeof upstream === "string" ? upstream : null}
+                  session={session} git={git} snapshot={snapshot} busy={actions.busy} leaving={leaving} close={closeForm}
+                  track={() => {
+                    if (snapshot.head.kind === "branch" && typeof snapshot.head.branch === "string") {
+                      openForm({ type: "tracking", action: { kind: "setUpstream", branch: snapshot.head.branch,
+                        upstream: typeof upstream === "string" ? upstream : null } });
+                    }
+                  }} review={target => { enterBody(); integration.open(target); }} /> : null
             : target.type === "fetch"
             ? <FetchForm session={session} git={git} snapshot={snapshot} busy={actions.busy} leaving={leaving} close={closeForm} />
             : target.type === "worktree"

@@ -20,9 +20,18 @@ export function useIntegration(git: GitOperations, snapshot: GitSnapshot | undef
     close: () => setPreview(undefined),
     open(target: PlanTarget) {
       if (!snapshot || !interactive) return;
+      const { scope, version, head } = snapshot;
       const request = { target };
       setPreview(request);
       function accept(result: GitResult<GitIntegrationPlan>) {
+        if (result.ok) {
+          const plan = result.value;
+          if (plan.scope !== scope || plan.version !== version || plan.kind !== target.kind ||
+              plan.target !== target.oid || plan.reference !== target.reference || head.kind !== "branch" ||
+              plan.branch !== head.branch || plan.head !== head.oid || !plan.token) {
+            result = { ok: false, error: "stale" };
+          }
+        }
         setPreview(current => current === request ? { target, result } : current);
       }
       void git.planIntegration(snapshot.scope, snapshot.version, target.kind, target.oid, target.reference)
@@ -37,32 +46,40 @@ function consequence(plan: GitIntegrationPlan) {
   return plan.kind === "merge" ? "Create a merge commit." : "Replay these commits with new IDs.";
 }
 
-export function IntegrationPreview({ preview, busy, close, start }: {
+export function IntegrationPreview({ preview, busy, close, start, replan }: {
   preview: Preview;
   busy: boolean;
   close(): void;
+  replan(target: PlanTarget): void;
   start(plan: GitIntegrationPlan, click: MouseEvent): void;
 }) {
   const { target, result } = preview;
   const plan = result?.ok ? result.value : undefined;
-  const name = target.kind === "merge" ? "Merge" : "Rebase";
+  const name = target.ffOnly ? "Fast-forward" : target.kind === "merge" ? "Merge" : "Rebase";
+  const refused = target.ffOnly && plan?.relation !== "fastForward";
   const ref = target.reference?.replace(/^refs\/(heads|remotes)\//, "");
   const source = <bdi title={target.oid}>{ref && gitName(ref) + " "}{target.oid.slice(0, 10)}</bdi>;
   const branch = plan && <bdi title={plan.head}>{gitName(plan.branch)} {plan.head.slice(0, 10)}</bdi>;
   return (
     <section className="kdg-integration" aria-label={name + " preview"}>
       <header>
-        <strong>{target.kind === "merge" ? <>Merge {source} into {branch ?? "current branch"}</>
+        <strong>{target.kind === "merge" ? <>{name} {source} into {branch ?? "current branch"}</>
           : <>Rebase {branch ?? "current branch"} onto {source}</>}</strong>
         <Button size="sm" onClick={close}>Cancel</Button>
-        {plan && plan.relation !== "current" &&
+        {plan && !refused && plan.relation !== "current" &&
           <button type="button" className="kd-btn kd-btn--sm kd-btn--primary" disabled={busy}
             data-git-plan={plan.token} onClick={event => start(plan, event.nativeEvent)}>{name}</button>}
       </header>
       {!result ? <span role="status">Checking history…</span>
         : !result.ok && <span role="alert">{reasons[result.error]}</span>}
       {plan && <>
-        <span role="status">{consequence(plan)}</span>
+        {refused && plan.relation === "diverged"
+          ? <div>
+            <p role="alert">Branches have diverged. Fast-forward only cannot update this branch.</p>
+            <Button size="sm" disabled={busy} onClick={() => replan({ ...target, ffOnly: false })}>Review merge</Button>
+            <Button size="sm" disabled={busy} onClick={() => replan({ ...target, ffOnly: false, kind: "rebase" })}>Review rebase</Button>
+          </div>
+          : <span role="status">{consequence(plan)}</span>}
         {plan.published && <strong role="alert">At least one commit is on a remote-tracking branch.
           Rebasing rewrites shared history.</strong>}
         {plan.commits.length > 0 && <ol aria-label="Commits in plan" tabIndex={0}>

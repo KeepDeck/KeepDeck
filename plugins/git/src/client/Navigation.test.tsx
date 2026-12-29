@@ -697,6 +697,76 @@ function fetchButton(label: string) {
   return present([...host.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent === label), label);
 }
 
+async function pull(relation: "fastForward" | "diverged", changes: boolean, missing = false) {
+  const upstream = "refs/remotes/team/fork/main";
+  const tip = "d".repeat(40);
+  const local = { ...ref("refs/heads/topic"), upstream };
+  const tracked = { ...ref(upstream), oid: tip, commit: tip };
+  const actions = await client([local, changes ? ref(upstream) : tracked], [{ ...origin, name: "team/fork" }]);
+  const { git, planContact, inspectContact } = actions;
+  vi.mocked(git.planIntegration).mockImplementation(async (scope, version, kind, target, reference) => ({
+    ok: true, value: {
+      scope, version, target, reference, kind, branch: "topic", head: local.oid, token: "approve-" + kind, relation,
+      published: kind === "rebase", commits: [{ oid: tip, subject: kind === "rebase" ? "Local commit" : "Incoming commit" }],
+    },
+  }));
+  await act(async () => fetchButton("Pull").click());
+  expect(planContact).toHaveBeenLastCalledWith("scope", "status", "team/fork", "fetch", "anonymous",
+    { pull: { reference: "refs/heads/main" } });
+  expect(inspectContact).not.toHaveBeenCalled();
+  inspectContact.mockResolvedValueOnce({ ok: true, value: {
+    scope: "scope", version: "status", name: "team/fork", token: "download", heads: 1, prune: false,
+    tip: missing ? undefined : tip,
+    changes: changes ? [{ reference: upstream, old: local.oid, new: tip }] : [],
+  } });
+  await act(async () => contactButton("Download for review").click());
+  return { ...actions, local, tracked, upstream, tip };
+}
+
+it("fast-forwards only the requested upstream after publication and a fresh snapshot", async () => {
+  const { git, startPlan, local, tracked, tip, upstream } = await pull("fastForward", true);
+  const next = { ...snapshot([local, tracked]), version: "new" };
+  vi.mocked(git.snapshot).mockResolvedValue({ ok: true, value: next });
+  await act(async () => contactButton("Apply fetch").click());
+  expect(startPlan).toHaveBeenCalledExactlyOnceWith("scope", "download", expect.any(MouseEvent));
+  await act(async () => fetchButton("Compare before pull").click());
+  expect(git.planIntegration).toHaveBeenCalledExactlyOnceWith("scope", "new", "merge", tip, upstream);
+  expect(host.textContent).toContain("Incoming commit");
+  await act(async () => fetchButton("Fast-forward").click());
+  expect(startPlan).toHaveBeenLastCalledWith("scope", "approve-merge", expect.any(MouseEvent));
+});
+
+it.each(["merge", "rebase"] as const)("refuses divergent FF-only then reviews %s without another fetch", async kind => {
+  const { git, startPlan, inspectContact } = await pull("diverged", false);
+  await act(async () => contactButton("Continue").click());
+  await act(async () => fetchButton("Compare before pull").click());
+  expect(host.textContent).toContain("Branches have diverged");
+  expect(host.querySelector(".kdg-integration [data-git-plan]")).toBeNull();
+  await act(async () => fetchButton("Review " + kind).click());
+  expect(git.planIntegration).toHaveBeenCalledTimes(2);
+  expect(inspectContact).toHaveBeenCalledOnce();
+  expect(startPlan).not.toHaveBeenCalled();
+  expect(host.textContent).toContain(kind === "merge" ? "Create a merge commit" : "Rebasing rewrites shared history");
+  await act(async () => fetchButton(kind === "merge" ? "Merge" : "Rebase").click());
+  expect(startPlan).toHaveBeenCalledExactlyOnceWith("scope", "approve-" + kind, expect.any(MouseEvent));
+});
+
+it("never integrates a local tracking ref that disappeared from the server or changed during Fetch", async () => {
+  const { startPlan, git } = await pull("fastForward", false, true);
+  expect(host.textContent).toContain("did not advertise");
+  expect(host.querySelector(".kdg-contact-form [data-git-plan]")).toBeNull();
+  expect(git.planIntegration).not.toHaveBeenCalled();
+  expect(startPlan).not.toHaveBeenCalled();
+});
+
+it("stops after Fetch if the tracking ref no longer matches the observation", async () => {
+  const { git, startPlan } = await pull("fastForward", true);
+  await act(async () => contactButton("Apply fetch").click());
+  expect(host.textContent).toContain("no longer matches");
+  expect(git.planIntegration).not.toHaveBeenCalled();
+  expect(startPlan).toHaveBeenCalledOnce();
+});
+
 it("reviews outgoing commits and offers tracking only after a successful branch push", async () => {
   const { planContact, inspectContact, startPlan, planRemote } = await client([
     ref("refs/heads/topic"), ref("refs/remotes/origin/topic"),

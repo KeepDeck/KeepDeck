@@ -13,6 +13,7 @@ type Inspection = GitAdvertisement | GitFetchPlan | GitPushPlan | GitPushCheck;
 
 function samePurpose(asked: GitContactPurpose, received: GitContactPurpose) {
   if (typeof asked === "string" || typeof received === "string") return asked === received;
+  if ("pull" in asked) return "pull" in received && received.pull.reference === asked.pull.reference;
   if ("publishBranch" in asked) {
     const a = asked.publishBranch;
     const b = "publishBranch" in received ? received.publishBranch : undefined;
@@ -55,10 +56,9 @@ export function ContactForm({ git, snapshot, remote, busy, leaving, close, fetch
   reconcile?: { reconcilePush: { id: string } };
   upload?: { label: string; purpose: PushPurpose; start(plan: GitPushPlan, click: MouseEvent): void };
   fetch?: {
-    prune: boolean;
     start(plan: GitFetchPlan, click: MouseEvent): void;
-    skip(reason: string): void;
-  };
+  } & ({ prune: boolean; skip(reason: string): void } |
+    { prune: false; pull: string; unchanged(tip: string): void });
   git: Pick<GitOperations, "planContact" | "inspectContact" | "cancelContact">;
   snapshot: GitSnapshot;
   remote: GitRemote;
@@ -74,7 +74,10 @@ export function ContactForm({ git, snapshot, remote, busy, leaving, close, fetch
   const sending = useMemo(() => requested && force && "publishBranch" in requested
     ? { publishBranch: { ...requested.publishBranch, force: { token: force.token, expected: force.expected } } }
     : requested, [requested, force]);
-  const purpose = reconcile ?? sending ?? (!fetch ? "check" : fetch.prune ? "prune" : "fetch");
+  const pull = fetch && "pull" in fetch ? fetch : undefined;
+  const reference = pull?.pull;
+  const receive = useMemo(() => reference ? { pull: { reference } } : undefined, [reference]);
+  const purpose = reconcile ?? sending ?? receive ?? (!fetch ? "check" : fetch.prune ? "prune" : "fetch");
   const [direction, setDirection] = useState<GitDirection>(upload || reconcile ? "push" : "fetch");
   const [credentials, setCredentials] = useState(false);
   const destination = direction === "push" ? push ?? url : url;
@@ -154,7 +157,8 @@ export function ContactForm({ git, snapshot, remote, busy, leaving, close, fetch
   const disabled = busy || leaving || checking;
   const download = result?.ok && "changes" in result.value ? result.value : undefined;
   const send = result?.ok && "reference" in result.value ? result.value : undefined;
-  const title = reconcile ? "Check previous push" : upload?.label ?? (fetch ? "Fetch" : "Check connection");
+  const downloadedTip = download?.tip;
+  const title = pull ? "Pull" : reconcile ? "Check previous push" : upload?.label ?? (fetch ? "Fetch" : "Check connection");
   return (
     <section ref={form} className="kdg-plan-form kdg-contact-form" aria-label={title}>
       <header><strong>{title}</strong>
@@ -203,7 +207,9 @@ export function ContactForm({ git, snapshot, remote, busy, leaving, close, fetch
         <ConfirmPlan key={send.token} plan={send} disabled={disabled} label={upload.label} start={upload.start} />
         </>}
       </>}
-      {download && fetch && (download.changes.length
+      {download && pull && !download.tip
+        ? <p role="alert">The server did not advertise this upstream branch. Check the upstream settings.</p>
+        : download && fetch && (download.changes.length
         ? <TrackingChanges plan={download} disabled={disabled} start={fetch.start} />
         : <p role="status">Already up to date · {download.heads} remote branches</p>)}
       {result?.ok && "branches" in result.value && <p role="status">Connected. Branches {result.value.branches} · Tags {result.value.tags}.
@@ -215,7 +221,9 @@ export function ContactForm({ git, snapshot, remote, busy, leaving, close, fetch
           : "Read branch and tag names only. No files will be fetched or changes pushed."}</p>
         <ConfirmPlan plan={review.value} disabled={disabled} label={fetch ? "Download for review" : force ? "Recheck for force push" : upload ? "Inspect destination" : "Check remote"} start={check} />
       </>}
-      {fetch && !checking && <Button size="sm" disabled={disabled}
+      {pull && downloadedTip && !download?.changes.length &&
+        <Button size="sm" disabled={disabled} onClick={() => pull.unchanged(downloadedTip)}>Continue</Button>}
+      {fetch && "skip" in fetch && !checking && <Button size="sm" disabled={disabled}
         onClick={() => fetch.skip(download?.changes.length === 0 ? "Up to date" : failure ? reasons[failure] : "Skipped")}>
         {download?.changes.length === 0 ? "Continue" : "Skip remote"}</Button>}
       {(failure || (result && !fetch && !upload)) && <Button size="sm" disabled={disabled}

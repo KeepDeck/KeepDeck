@@ -7,7 +7,7 @@ import { branchLabels, remoteLabels, remoteRefusals, worktreeLabels, worktreeRef
 export type GitItem = NavigationItem | GitGraphRow;
 export type OpenMenu = (point: { x: number; y: number }, item: GitItem) => void;
 
-export type PlanTarget = { kind: GitIntegrationKind; oid: string; reference: string | null };
+export type PlanTarget = { kind: GitIntegrationKind; oid: string; reference: string | null; ffOnly?: boolean };
 export type BranchTarget = { kind: GitBranchAction["kind"]; oid: string | null; reference: string | null };
 export type TagTarget =
   | { kind: "create"; commit: string }
