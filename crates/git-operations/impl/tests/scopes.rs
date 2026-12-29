@@ -2584,3 +2584,167 @@ async fn index_refusals_distinguish_limits_and_unsupported_files_without_staging
     );
     assert!(!dir.join(".git/index").exists());
 }
+
+#[tokio::test]
+async fn confirmed_writes_do_not_follow_a_replacement_at_the_same_path() {
+    use keepdeck_git_operations::domain::wire::{
+        GitBranchAction, GitBranchRequest, GitIndexAction, GitIndexDecision, GitIndexRequest,
+        GitStartRequest,
+    };
+    use std::{fs, os::unix::fs::MetadataExt};
+
+    fn state(dir: &Path) -> Vec<Vec<u8>> {
+        let refs = command(dir)
+            .args([
+                "for-each-ref",
+                "--format=%(refname) %(objectname) %(symref)",
+            ])
+            .output()
+            .unwrap();
+        assert!(refs.status.success());
+        for lock in [
+            ".git/index.lock",
+            ".git/HEAD.lock",
+            ".git/refs/heads/review.lock",
+        ] {
+            assert!(!dir.join(lock).exists());
+        }
+        let mut files = vec![refs.stdout];
+        for name in [".git/HEAD", ".git/index", "f"] {
+            files.push(fs::read(dir.join(name)).unwrap());
+        }
+        files
+    }
+
+    for branch in [false, true] {
+        for replace_git in [false, true] {
+            let tmp = tempfile::tempdir().unwrap();
+            let dir = tmp.path().join("repo");
+            let old = tmp.path().join("old");
+            fs::create_dir(&dir).unwrap();
+            git(&dir, &["init", "-q", "-b", "main"]);
+            fs::write(dir.join("f"), "base").unwrap();
+            git(&dir, &["add", "f"]);
+            git(&dir, &["commit", "-qm", "root"]);
+            git(&dir, &["branch", "feature"]);
+            fs::write(dir.join("f"), "index").unwrap();
+            git(&dir, &["add", "f"]);
+            fs::write(dir.join("f"), "working").unwrap();
+            let roots = roots(&dir);
+            let ops = GitOperations::start(
+                |_, _, _| unreachable!(),
+                tmp.path().join("journal"),
+                |_, _, _, publish| publish(),
+                move || roots.clone(),
+                |_, _| None,
+            );
+            let owner = ops.bind().unwrap();
+            let key = ops
+                .discover(owner.clone(), target(), 1)
+                .await
+                .unwrap()
+                .scope;
+            let version = ops
+                .snapshot(owner.clone(), key.clone())
+                .await
+                .unwrap()
+                .version;
+            let token = if branch {
+                let output = command(&dir)
+                    .args(["rev-parse", "feature"])
+                    .output()
+                    .unwrap();
+                ops.plan_branch(
+                    owner.clone(),
+                    key.clone(),
+                    GitBranchRequest {
+                        version,
+                        attempt: 1,
+                        action: GitBranchAction::Create {
+                            name: "review".into(),
+                        },
+                        target: String::from_utf8(output.stdout).unwrap().trim().into(),
+                        reference: Some("refs/heads/feature".into()),
+                    },
+                )
+                .await
+                .unwrap()
+                .token
+                .clone()
+            } else {
+                ops.prepare_index(
+                    owner.clone(),
+                    key.clone(),
+                    GitIndexRequest {
+                        version,
+                        attempt: 1,
+                        action: GitIndexAction::Stage,
+                        selection: GitIndexSelection::Files { indices: vec![0] },
+                    },
+                )
+                .await
+                .unwrap()
+                .id
+                .clone()
+            };
+            let original = state(&dir);
+            fs::rename(&dir, &old).unwrap();
+            fs::create_dir(&dir).unwrap();
+            assert_ne!(
+                fs::metadata(&dir).unwrap().ino(),
+                fs::metadata(&old).unwrap().ino()
+            );
+            if replace_git {
+                fn copy_tree(from: &Path, to: &Path) {
+                    for entry in fs::read_dir(from).unwrap() {
+                        let entry = entry.unwrap();
+                        let target = to.join(entry.file_name());
+                        if entry.file_type().unwrap().is_dir() {
+                            fs::create_dir(&target).unwrap();
+                            copy_tree(&entry.path(), &target);
+                        } else {
+                            fs::copy(entry.path(), target).unwrap();
+                        }
+                    }
+                }
+                copy_tree(&old, &dir);
+            } else {
+                // Preserve both private metadata and file identities. Only the root changed.
+                for name in [".git", "f"] {
+                    fs::rename(old.join(name), dir.join(name)).unwrap();
+                }
+            }
+            assert_eq!(state(&dir), original);
+            let result = if branch {
+                ops.start_plan(
+                    owner,
+                    key,
+                    GitStartRequest {
+                        id: uuid::Uuid::new_v4().to_string(),
+                        token,
+                    },
+                )
+                .await
+                .map(|_| ())
+            } else {
+                ops.decide_index(owner, key, token, GitIndexDecision::Apply)
+                    .await
+                    .map(|_| ())
+            };
+            assert_eq!(state(&dir), original);
+            if replace_git {
+                assert_eq!(state(&old), original);
+            } else {
+                assert_eq!(fs::read_dir(old).unwrap().count(), 0);
+            }
+            // Stage verifies the checkout directly. Branch creation first
+            // captures journal evidence, which also verifies the pinned root.
+            assert!(
+                matches!(result, Err(GitFailure::Changed | GitFailure::Stale))
+                    || (branch && result == Err(GitFailure::IndexJournal)),
+                "branch={branch}, replace_git={replace_git}, result={result:?}"
+            );
+            assert!(!tmp.path().join("journal").exists());
+        }
+    }
+}
