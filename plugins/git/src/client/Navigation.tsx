@@ -11,6 +11,8 @@ interface Props {
   workspace: WorkspaceSnapshot;
   teamId?: string;
   referenceGroups: ReferenceGroups;
+  initialFolded?: ReadonlySet<Group>;
+  onFold(folded: ReadonlySet<Group>): void;
   onTarget(teamId?: string): void;
   onReference(ref: GitReference): void;
   onMenu(point: { x: number; y: number }, item: NavigationItem): void;
@@ -20,10 +22,10 @@ const height = 26;
 const keyOf = (row: NavigationRow) => row.key;
 const byKey = { focusVisible: true, preventScroll: true };
 
-export function Navigation({ workspace, teamId, referenceGroups, onTarget, onReference, onMenu }: Props) {
+export function Navigation({ workspace, teamId, referenceGroups, initialFolded, onFold, onTarget, onReference, onMenu }: Props) {
   const input = useRef<HTMLInputElement>(null);
   const [filter, setFilter] = useState("");
-  const [folded, setFolded] = useState(() => new Set<Group>());
+  const [folded, setFolded] = useState(() => new Set(initialFolded));
   const [top, setTop] = useState<string | null>(null);
   const [selected, setSelected] = useState<string>();
   const [focus, setFocus] = useState<{ key: string; how: typeof byKey } | null>(null);
@@ -33,7 +35,7 @@ export function Navigation({ workspace, teamId, referenceGroups, onTarget, onRef
 
   function search(text: string) {
     setFilter(text);
-    setFolded(new Set());
+    setFolded(new Set(text ? undefined : initialFolded));
     setSelected(undefined);
   }
 
@@ -42,6 +44,7 @@ export function Navigation({ workspace, teamId, referenceGroups, onTarget, onRef
     if (next.has(group)) next.delete(group);
     else next.add(group);
     setFolded(next);
+    if (!filter) onFold(next);
   }
 
   function activate({ item, key }: Entry) {

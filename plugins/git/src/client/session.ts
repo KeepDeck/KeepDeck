@@ -1,8 +1,11 @@
 import type {
   GitFailure, GitHead, GitOperations, GitScope, GitSnapshot, ViewFacts, VisibleView,
 } from "@keepdeck/plugin-api";
+import type { Group } from "./navigationModel";
 
 export interface SessionState {
+  sidebarCollapsed?: boolean;
+  folded?: ReadonlySet<Group>;
   facts: ViewFacts;
   teamId?: string;
   scope?: GitScope;
@@ -169,6 +172,12 @@ export function createSession(git: GitOperations, initial: VisibleView) {
         active.retryChange = true;
         void read(active, state.scope);
       }
+    },
+    toggleSidebar() {
+      if (!disposed) publish({ sidebarCollapsed: !state.sidebarCollapsed });
+    },
+    fold(folded: ReadonlySet<Group>) {
+      if (!disposed) publish({ folded });
     },
     setDraft(text: string) {
       if (!active || !state.scope || text === state.draft) return;

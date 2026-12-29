@@ -83,3 +83,30 @@ it("refreshes stale search once and restores a selected hit outside the loaded g
   graph.dispose();
   session.dispose();
 });
+
+it("opens a pinned tip outside the loaded rows without displacing a later choice or restarting the walk", async () => {
+  const { git, graph, session, snapshot } = await fixture(false);
+  const updated = snapshot("b");
+  const tag = "d".repeat(40);
+  updated.repository?.refs.push({ name: "refs/tags/release", oid: tag, symbolic: null, upstream: null });
+  git.snapshot.mockResolvedValueOnce(ok(updated));
+  session.refresh();
+  await vi.waitFor(() => expect(graph.labels(tag)).toEqual(["tag release"]));
+  git.search.mockResolvedValueOnce(ok({ scope: "repo", version: "b", rows: [hit], next: null }));
+  graph.openTip(tag);
+  await vi.waitFor(() => expect(graph.history.getSnapshot().selected?.oid).toBe(hit.oid));
+  expect(git.search).toHaveBeenCalledWith("repo", "b", { kind: "tip", oid: tag }, undefined);
+  const walks = git.graph.mock.calls.length;
+  graph.openTip(tag);
+  graph.openTip("a".repeat(40));
+  await Promise.all(git.search.mock.results.map(call => call.value));
+  expect(graph.history.getSnapshot().selected?.oid).toBe("a".repeat(40));
+  graph.openTip(tag);
+  graph.workingTree();
+  await Promise.all(git.search.mock.results.map(call => call.value));
+  expect(graph.history.getSnapshot().selected).toBeNull();
+  expect(graph.getSnapshot()).toBeNull();
+  expect(git.graph).toHaveBeenCalledTimes(walks);
+  graph.dispose();
+  session.dispose();
+});

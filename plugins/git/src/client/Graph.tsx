@@ -2,6 +2,7 @@ import { memo, useState, useSyncExternalStore } from "react";
 import type { GitGraphRow, GitSnapshot } from "@keepdeck/plugin-api";
 import { Button, CloseIcon, Dropdown, noAutoCorrect } from "@keepdeck/ui-kit";
 import { FixedList } from "@keepdeck/ui-kit/VirtualList";
+import type { OpenMenu } from "./objectMenu";
 import type { LaneRow } from "./lanes";
 import { Lane } from "./Lane";
 import type { GraphModel, SearchMode } from "./graphModel";
@@ -23,8 +24,8 @@ export function commitDate(seconds: number) {
 
 function SearchBox({ graph }: { graph: GraphModel }) {
   const results = useSyncExternalStore(graph.subscribe, graph.getSnapshot);
-  const [mode, setMode] = useState<SearchMode>(results?.mode ?? "message");
-  const [text, setText] = useState(results?.text ?? "");
+  const [mode, setMode] = useState<SearchMode>(results?.mode === "tip" ? "message" : results?.mode ?? "message");
+  const [text, setText] = useState(results?.mode === "tip" ? "" : results?.text ?? "");
   function clear() {
     setText("");
     graph.clear();
@@ -60,7 +61,8 @@ function SearchBox({ graph }: { graph: GraphModel }) {
   );
 }
 
-const Commit = memo(function Commit({ row, selected, tabIndex, refs, line, width, select }: {
+const Commit = memo(function Commit({ row, selected, tabIndex, refs, line, width, select, onMenu }: {
+  onMenu: OpenMenu;
   row: GitGraphRow;
   selected: boolean;
   tabIndex: number;
@@ -76,6 +78,19 @@ const Commit = memo(function Commit({ row, selected, tabIndex, refs, line, width
     <button type="button" className="kdg-commit" aria-pressed={selected}
       tabIndex={tabIndex}
       title={[subject, refs?.join(" · "), author + " · " + date, row.oid].filter(Boolean).join("\n")}
+      onContextMenu={event => {
+        event.preventDefault();
+        event.stopPropagation();
+        event.currentTarget.focus({ preventScroll: true });
+        onMenu({ x: event.clientX, y: event.clientY }, row);
+      }}
+      onKeyDown={event => {
+        if (event.key !== "ContextMenu" && !(event.key === "F10" && event.shiftKey)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const rect = event.currentTarget.getBoundingClientRect();
+        onMenu({ x: rect.left + 12, y: rect.bottom }, row);
+      }}
       onClick={event => {
         event.currentTarget.focus({ preventScroll: true });
         select(selected ? null : row);
@@ -90,7 +105,7 @@ const Commit = memo(function Commit({ row, selected, tabIndex, refs, line, width
   );
 });
 
-function Commits({ graph, matches }: { graph: GraphModel; matches: boolean }) {
+function Commits({ graph, matches, onMenu }: { graph: GraphModel; matches: boolean; onMenu: OpenMenu }) {
   const { history } = graph;
   const walk = useSyncExternalStore(history.subscribe, history.getSnapshot);
   const results = useSyncExternalStore(graph.subscribe, graph.getSnapshot);
@@ -98,7 +113,9 @@ function Commits({ graph, matches }: { graph: GraphModel; matches: boolean }) {
   const more = results ? graph.more : history.more;
   return (
     <>
-      {results && <div className="kdg-matches" role="status">{rows.length}{results.next || loading ? "+" : ""} {rows.length === 1 && !results.next && !loading ? "match" : "matches"} for “{results.text}”</div>}
+      {results?.mode === "tip" ? (
+        <div className="kdg-matches" role="status">{graph.labels(results.text)?.join(" · ")} · {results.text.slice(0, 10)}</div>
+      ) : results && <div className="kdg-matches" role="status">{rows.length}{results.next || loading ? "+" : ""} {rows.length === 1 && !results.next && !loading ? "match" : "matches"} for “{results.text}”</div>}
       {rows.length > 0 && (
         <FixedList
           className="kdg-commits"
@@ -108,12 +125,13 @@ function Commits({ graph, matches }: { graph: GraphModel; matches: boolean }) {
           rowHeight={34}
           onReachEnd={!results && walk.preview ? undefined : more}
           initialTop={graph.place(matches)}
+          revealIndex={matches ? undefined : walk.revealIndex}
           onScrollTop={position => graph.remember(matches, position)}
           render={(row, _index, tabIndex) => {
             const line = matches ? undefined : graph.line(row);
             return (
               <Commit row={row} selected={row.oid === walk.selected?.oid} tabIndex={tabIndex}
-                refs={graph.labels(row.oid)} line={line} width={graph.width()} select={history.select} />
+                refs={graph.labels(row.oid)} line={line} width={graph.width()} select={history.select} onMenu={onMenu} />
             );
           }}
         />
@@ -126,22 +144,22 @@ function Commits({ graph, matches }: { graph: GraphModel; matches: boolean }) {
       ) : loading ? <p className="kdg-loading" role="status">Reading commits…</p>
         : !rows.length && (results?.next || (!results && walk.more)
           ? <Button size="sm" onClick={more}>Load more</Button>
-          : <p className="kdg-clean" role="status">{matches ? "No matches" : "No commits yet"}</p>)}
+          : <p className="kdg-clean" role="status">{results?.mode === "tip" ? "This reference does not point to a commit." : matches ? "No matches" : "No commits yet"}</p>)}
     </>
   );
 }
 
-export const Graph = memo(function Graph({ graph, snapshot }: { graph: GraphModel; snapshot: GitSnapshot }) {
+export const Graph = memo(function Graph({ graph, snapshot, onMenu }: { graph: GraphModel; snapshot: GitSnapshot; onMenu: OpenMenu }) {
   const { history } = graph;
   const { selected } = useSyncExternalStore(history.subscribe, history.getSnapshot);
   const results = useSyncExternalStore(graph.subscribe, graph.getSnapshot);
   return (
     <div className="kdg-graph">
-      <SearchBox graph={graph} />
-      <button type="button" className="kdg-wip" aria-pressed={!selected} onClick={() => history.select(null)}>
+      <SearchBox key={graph.jump()} graph={graph} />
+      <button type="button" className="kdg-wip" aria-pressed={!selected} onClick={graph.workingTree}>
         Working tree <span>{snapshot.changes.length} {snapshot.changes.length === 1 ? "file" : "files"}</span>
       </button>
-      <Commits key={results ? results.mode + ":" + results.text : "graph"} graph={graph} matches={!!results} />
+      <Commits key={results ? results.mode + ":" + results.text : "graph"} graph={graph} matches={!!results} onMenu={onMenu} />
     </div>
   );
 });

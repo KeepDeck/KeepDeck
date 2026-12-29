@@ -9,6 +9,7 @@ export interface HistoryState {
   more: boolean;
   failure?: GitFailure;
   selected: GitGraphRow | null;
+  revealIndex?: number;
 }
 
 export type History = ReturnType<typeof createHistory>;
@@ -150,12 +151,12 @@ export function createHistory(git: GitOperations, session: Session, pages: First
     read(active, preview);
   }
 
-  function select(row: GitGraphRow | null) {
+  function select(row: GitGraphRow | null, revealIndex?: number) {
     if (!active) return;
     explicitSelection = !!row;
     if (row) selections.set(active.target, row.oid);
     else selections.delete(active.target);
-    if (state.selected !== row) publish({ ...state, selected: row });
+    if (state.selected !== row || state.revealIndex !== revealIndex) publish({ ...state, selected: row, revealIndex });
   }
 
   const unsubscribe = session.subscribe(sync);
@@ -179,6 +180,9 @@ export function createHistory(git: GitOperations, session: Session, pages: First
       }
     },
     select,
+    scrolled() {
+      if (state.revealIndex !== undefined) publish({ ...state, revealIndex: undefined });
+    },
     restoreFromMatches(rows: readonly GitGraphRow[]) {
       const selected = restored(rows);
       if (selected !== state.selected) publish({ ...state, selected });

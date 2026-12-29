@@ -5,7 +5,7 @@
   "minApiVersion": 101,
   "category": "deck",
   "description": "Browse Git history, inspect changes and compare files in the workspace and team worktrees.",
-  "capabilities": [],
+  "capabilities": [{ "kind": "clipboardWrite" }],
   "contributes": {
     "views": [
       {

@@ -12,6 +12,7 @@ import { createContributionRegistry } from "../src/plugins/registries/contributi
 
 it("keeps the Git draft through a document move but drops it when the workspace is removed", async () => {
   installResizeObserver();
+  const restoreNavigation = pinListViewport("kdg-nav-list", 312, 240, 26);
   const restore = pinListViewport("kdg-working", 300, 360, 28);
   const restoreGraph = pinListViewport("kdg-commits", 204, 640, 34);
   const restoreDiff = pinListViewport("kdg-comparison-scroll", 300, 640, 20);
@@ -83,7 +84,8 @@ it("keeps the Git draft through a document move but drops it when the workspace 
   const registry = createContributionRegistry<ViewContribution>();
   const report = vi.fn();
   const views = createPluginViews(registry, instance => roots.get("ws")?.instance === instance, report);
-  const handle = registry.add("keepdeck.git", gitView(activation.service));
+  const writeText = vi.fn(async (_value: string) => {});
+  const handle = registry.add("keepdeck.git", gitView(activation.service, { writeText }));
   const registration = present(registry.list()[0], "Git registration");
   const field = () => present(host.querySelector("textarea"), "draft");
   const show = async (place: VisibleView["place"], interactive = true) => {
@@ -183,6 +185,26 @@ it("keeps the Git draft through a document move but drops it when the workspace 
       list.scrollTop = 34 * 40;
       list.dispatchEvent(new Event("scroll"));
     });
+    const toggle = present(host.querySelector<HTMLButtonElement>('button[aria-label="Git navigation"]'), "navigation");
+    await act(async () => toggle.click());
+    const remotes = () => present([...host.querySelectorAll<HTMLButtonElement>(".kdg-nav-group")]
+      .find(button => button.textContent?.includes("Remotes")), "remotes group");
+    await act(async () => remotes().click());
+    const branch = present(host.querySelector<HTMLButtonElement>('.kdg-nav-item[aria-label="topic"]'), "branch");
+    await act(async () => branch.click());
+    expect(field().value).toBe("A draft");
+    await act(async () => { branch.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })); });
+    expect(list.scrollTop).toBe(0);
+    expect(host.querySelector(".kdg-meta code")?.textContent).toBe(head.oid);
+    expect(ipc.search).not.toHaveBeenCalled();
+    await act(async () => toggle.click());
+    expect(remotes().getAttribute("aria-expanded")).toBe("false");
+    await act(async () => toggle.click());
+    await act(async () => first().click());
+    await act(async () => {
+      list.scrollTop = 34 * 40;
+      list.dispatchEvent(new Event("scroll"));
+    });
     const input = present(host.querySelector<HTMLInputElement>(".kdg-find input"), "find");
     await act(async () => {
       const set = present(Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set, "input setter");
@@ -209,6 +231,18 @@ it("keeps the Git draft through a document move but drops it when the workspace 
     await show("window");
     expect(field().disabled).toBe(false);
     expect(ipc.discover).toHaveBeenCalledTimes(1);
+    const context = () => act(async () => {
+      first().dispatchEvent(new secondWindow.MouseEvent("contextmenu", { bubbles: true }));
+    });
+    const clicked = first().title.split("\n").pop();
+    await context();
+    const menuItems = () => detached.querySelectorAll<HTMLButtonElement>('[role="menuitem"]');
+    await act(async () => present(menuItems()[1], "copy SHA").click());
+    expect(writeText).toHaveBeenCalledWith(clicked);
+    await context();
+    await show("window", false);
+    expect(menuItems().length).toBe(0);
+    await show("window");
     path = "renamed.txt";
     await act(async () => { window.dispatchEvent(new Event("focus")); });
     expect(ipc.snapshot).toHaveBeenCalledTimes(1);
@@ -307,6 +341,7 @@ it("keeps the Git draft through a document move but drops it when the workspace 
     frame.remove();
     restoreDiff();
     restoreGraph();
+    restoreNavigation();
     restore();
   }
 });

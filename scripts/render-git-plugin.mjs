@@ -172,7 +172,7 @@ export async function checkGitRender(realm) {
       /** @param {ViewContribution} value */
       registerView(value) { tab = value; },
     },
-    services: { gitOperations: git.service },
+    services: { gitOperations: git.service, clipboard: { async writeText() {} } },
     log: { warn: (/** @type {string} */ message) => errors.push(new Error(message)) },
   };
   geometry.installResizeObserver();

@@ -1,6 +1,9 @@
-import { memo, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
-import type { GitFailure, GitHead, GitOperations, ViewContribution, WorkspaceSnapshot } from "@keepdeck/plugin-api";
-import { Button, Dropdown, GitBranchIcon, noAutoCorrect, RefreshIcon } from "@keepdeck/ui-kit";
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import type { GitFailure, GitHead, GitOperations, PluginClipboard, ViewContribution } from "@keepdeck/plugin-api";
+import { Button, ContextMenu, GitBranchIcon, noAutoCorrect, RefreshIcon } from "@keepdeck/ui-kit";
+import { Navigation } from "./Navigation";
+import type { NavigationItem } from "./navigationModel";
+import { actionsFor, type GitItem, type OpenMenu } from "./objectMenu";
 import { Comparison } from "./Comparison";
 import { createFilePreview, type FilePreview, type FileSource } from "./filePreview";
 import type { Steps } from "./FileSteps";
@@ -29,19 +32,6 @@ function branchLabel(head: GitHead) {
   return gitName(head.branch) + (head.kind === "unborn" ? " · No commits" : "");
 }
 
-function targets(workspace: WorkspaceSnapshot, selected?: string) {
-  const options = workspace.teams.map(team => ({
-    value: team.id,
-    label: team.name + (team.branch ? " · " + team.branch : ""),
-    disabled: !team.cwd,
-  }));
-  options.unshift({ value: "", label: workspace.name, disabled: false });
-  if (selected && !options.some(o => o.value === selected)) {
-    options.push({ value: selected, label: "Removed team", disabled: true });
-  }
-  return options;
-}
-
 function fileLabel(source: FileSource) {
   if (source.kind === "commit") return source.oid.slice(0, 10);
   if (source.view.kind === "staged") return "Staged";
@@ -49,7 +39,10 @@ function fileLabel(source: FileSource) {
   return "Ours → Theirs";
 }
 
-function Panel({ session, graph, git, preview }: {
+type Clipboard = Pick<PluginClipboard, "writeText">;
+
+function Panel({ session, graph, git, preview, clipboard }: {
+  clipboard: Clipboard;
   session: Session; graph: GraphModel; git: GitOperations; preview: FilePreview;
 }) {
   const file = useSyncExternalStore(preview.subscribe, preview.getSnapshot);
@@ -61,7 +54,56 @@ function Panel({ session, graph, git, preview }: {
   // A rename above the watched root can escape the native watcher. Listen
   // in the document that owns this renderer, including a detached window.
   const panel = useRef<HTMLElement>(null);
+  const toggle = useRef<HTMLButtonElement>(null);
+  const [wide, setWide] = useState(false);
+  const [drawer, setDrawer] = useState(false);
+  const [menu, setMenu] = useState<{
+    point: { x: number; y: number }; item: GitItem; owner: HTMLElement;
+  }>();
+  const [copyFailed, setCopyFailed] = useState(false);
+  const version = snapshot?.repository?.graphVersion;
+  const interactive = facts.place !== "hidden" && facts.interactive;
+  const visible = wide ? !state.sidebarCollapsed : drawer && interactive;
+  useLayoutEffect(() => {
+    const node = panel.current;
+    if (!node) return;
+    const measure = () => setWide(node.clientWidth >= 1080);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+  useLayoutEffect(() => { setDrawer(false); }, [wide, interactive, facts.place]);
+  useLayoutEffect(() => { setMenu(undefined); }, [facts, version, snapshot?.scope, visible]);
+  const openMenu: OpenMenu = useCallback((point, item) => {
+    if (panel.current && interactive) setMenu({ point, item, owner: panel.current });
+  }, [interactive]);
+  function dismissDrawer() {
+    setDrawer(false);
+    toggle.current?.focus({ preventScroll: true });
+  }
+  function activate(item: NavigationItem) {
+    if (!interactive) return;
+    if (!wide) dismissDrawer();
+    if ("oid" in item) {
+      preview.close();
+      graph.openTip(item.oid);
+    } else session.select(item.teamId);
+  }
+  async function copy(value: string) {
+    setCopyFailed(false);
+    try {
+      await clipboard.writeText(value);
+    } catch {
+      setCopyFailed(true);
+    }
+  }
   const source = file?.source;
+  const openWorkingFile = useCallback((file: FileSource) => {
+    // A pending reference lookup must not replace the file's inspector.
+    graph.workingTree();
+    preview.open(file);
+  }, [graph, preview]);
   const steps = useRef<Steps | null>(null);
   const navigation = source && { source, close: preview.close, steps };
   useLayoutEffect(() => {
@@ -87,25 +129,31 @@ function Panel({ session, graph, git, preview }: {
     return () => owner.removeEventListener("focus", session.refresh);
   }, [facts.place, session]);
   if (facts.place === "hidden") return null;
-  const { workspace, interactive } = facts;
+  const { workspace } = facts;
   const repo = snapshot?.repository;
   const head = snapshot?.head ?? scope?.head;
   const name = head && branchLabel(head);
-  const options = targets(workspace, teamId);
+  const directory = teamId === undefined ? workspace : workspace.teams.find(team => team.id === teamId);
   return (
     <section ref={panel} className="kdg-panel" aria-label="Git" inert={!interactive}
       onKeyDown={event => {
-        if (event.key === "Escape" && (file || selected) && !event.defaultPrevented && !event.nativeEvent.isComposing) {
+        if (event.key === "Escape" && !event.defaultPrevented && !event.nativeEvent.isComposing) {
+          if (!drawer && !file && !selected && graph.getSnapshot()?.mode !== "tip") return;
           event.stopPropagation();
-          if (file) preview.close();
-          else graph.history.select(null);
+          if (drawer) dismissDrawer();
+          else if (file) preview.close();
+          else graph.workingTree();
         }
       }}>
       <header className="kdg-toolbar">
-        {options.length > 1
-          ? <Dropdown options={options} value={teamId ?? ""} onChange={id => session.select(id || undefined)}
-              ariaLabel="Working directory" className="kdg-target" size="sm" disabled={!interactive} />
-          : <strong className="kdg-target" title={workspace.cwd}>{workspace.name}</strong>}
+        <Button ref={toggle} size="sm" variant="ghost" label="Git navigation" expanded={visible}
+          title={visible ? "Hide navigation" : "Show navigation"}
+          onClick={() => wide ? session.toggleSidebar() : setDrawer(!drawer)}>
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true">
+            <rect x="1.5" y="2.5" width="13" height="11" rx="1" /><path d="M6 3v10" />
+          </svg>
+        </Button>
+        <strong className="kdg-target" title={directory?.cwd}>{directory?.name ?? "Removed team"}</strong>
         <Button size="sm" variant="ghost" title="Refresh Git" disabled={!interactive || loading} onClick={session.refresh}>
           <RefreshIcon />
         </Button>
@@ -122,78 +170,89 @@ function Panel({ session, graph, git, preview }: {
       )}
       {failure ? <p className="kdg-note" role="status">{problems[failure]}</p>
         : watchLost && <p className="kdg-note" role="status">Automatic updates stopped. Refresh to reconnect.</p>}
-      {snapshot ? (
-        <div className="kdg-body" onKeyDownCapture={event => {
-          if (!source || event.defaultPrevented || event.nativeEvent.isComposing ||
-              event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
-          const element = event.currentTarget.ownerDocument.defaultView?.Element;
-          const target = event.target;
-          if (!element || !(target instanceof element) ||
-              !target.closest(".kdg-preview, .kdg-file-steps, .kdg-change") ||
-              target.closest("input, textarea, select, [contenteditable]")) return;
-          if (event.key === "ArrowLeft") {
-            if (target.closest('[role="radiogroup"]') || (source.kind === "local" && source.view.kind === "conflict")) return;
-            preview.close();
-          } else if (event.key === "ArrowUp" || event.key === "ArrowDown") {
-            const action = event.key === "ArrowUp" ? steps.current?.previous : steps.current?.next;
-            action?.();
-          } else return;
-          event.stopPropagation();
-          event.preventDefault();
-        }}>
-          {(repo || file) && (
-            <div className="kdg-main">
-              {repo && (
-                <div className="kdg-history" inert={!!file}>
-                  <Graph key={snapshot.scope} graph={graph} snapshot={snapshot} />
-                </div>
-              )}
-              {file && (
-                <section className="kdg-preview" aria-label="Changes in file">
-                  <Comparison comparison={file.comparison} path={file.source.path} versionLabel={fileLabel(file.source)}
-                    closeRef={closeDiff} onClose={preview.close} />
-                  {file.failure ? (
-                    <div className="kdg-note" role="status">
-                      {file.failure === "stale" ? "The comparison is out of date." : problems[file.failure]}{" "}
-                      <Button size="sm" onClick={() => preview.open(file.source)}>Retry</Button>
-                    </div>
-                  ) : !file.comparison && <p className="kdg-clean" role="status">Reading file…</p>}
+      {copyFailed && <div className="kdg-note" role="alert">Couldn’t copy to the clipboard.{" "}
+        <Button size="sm" onClick={() => setCopyFailed(false)}>Dismiss</Button>
+      </div>}
+      <div className="kdg-workspace">
+        {visible && <Navigation workspace={workspace} teamId={teamId} referenceGroups={graph.referenceGroups()}
+          initialFolded={state.folded} onFold={session.fold}
+          onTarget={teamId => activate({ teamId })} onReference={activate} onMenu={openMenu} />}
+        {snapshot ? (
+          <div className="kdg-body" onPointerDownCapture={() => setDrawer(false)}
+            onFocusCapture={() => setDrawer(false)} onKeyDownCapture={event => {
+              if (!source || event.defaultPrevented || event.nativeEvent.isComposing ||
+                  event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+              const element = event.currentTarget.ownerDocument.defaultView?.Element;
+              const target = event.target;
+              if (!element || !(target instanceof element) ||
+                  !target.closest(".kdg-preview, .kdg-file-steps, .kdg-change") ||
+                  target.closest("input, textarea, select, [contenteditable]")) return;
+              if (event.key === "ArrowLeft") {
+                if (target.closest('[role="radiogroup"]') || (source.kind === "local" && source.view.kind === "conflict")) return;
+                preview.close();
+              } else if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+                const action = event.key === "ArrowUp" ? steps.current?.previous : steps.current?.next;
+                action?.();
+              } else return;
+              event.stopPropagation();
+              event.preventDefault();
+            }}>
+            {(repo || file) && (
+              <div className="kdg-main">
+                {repo && (
+                  <div className="kdg-history" inert={!!file}>
+                    <Graph key={snapshot.scope} graph={graph} snapshot={snapshot} onMenu={openMenu} />
+                  </div>
+                )}
+                {file && (
+                  <section className="kdg-preview" aria-label="Changes in file">
+                    <Comparison comparison={file.comparison} path={file.source.path} versionLabel={fileLabel(file.source)}
+                      closeRef={closeDiff} onClose={preview.close} />
+                    {file.failure ? (
+                      <div className="kdg-note" role="status">
+                        {file.failure === "stale" ? "The comparison is out of date." : problems[file.failure]}{" "}
+                        <Button size="sm" onClick={() => preview.open(file.source)}>Retry</Button>
+                      </div>
+                    ) : !file.comparison && <p className="kdg-clean" role="status">Reading file…</p>}
+                  </section>
+                )}
+              </div>
+            )}
+            <div className="kdg-inspector">
+              {repo && selected ? (
+                <section className="kdg-detail" aria-label="Commit details">
+                  <header className="kdg-meta kd-selectable">
+                    <strong>{selected.subject || "(no subject)"}{selected.subjectTruncated && "…"}</strong>
+                    <span>{selected.author}{selected.authorTruncated && "…"} · {commitDate(selected.timestamp)}</span>
+                    <code>{selected.oid}</code>
+                  </header>
+                  <CommitFiles key={[snapshot.scope, repo.graphVersion, selected.oid].join(":")}
+                    git={git} scope={snapshot.scope} version={repo.graphVersion} row={selected} invalidate={session.invalidate} open={preview.open} navigation={navigation} />
                 </section>
+              ) : (
+                <>
+                  <Changes key={snapshot.scope} snapshot={snapshot} open={openWorkingFile}
+                    navigation={navigation} />
+                  {repo && (
+                    <label className="kdg-draft">
+                      Commit message
+                      <textarea rows={2} {...noAutoCorrect} disabled={!interactive} value={state.draft}
+                        placeholder="Describe the staged changes" onChange={event => session.setDraft(event.currentTarget.value)} />
+                    </label>
+                  )}
+                </>
               )}
             </div>
-          )}
-          <div className="kdg-inspector">
-            {repo && selected ? (
-              <section className="kdg-detail" aria-label="Commit details">
-                <header className="kdg-meta kd-selectable">
-                  <strong>{selected.subject || "(no subject)"}{selected.subjectTruncated && "…"}</strong>
-                  <span>{selected.author}{selected.authorTruncated && "…"} · {commitDate(selected.timestamp)}</span>
-                  <code>{selected.oid}</code>
-                </header>
-                <CommitFiles key={[snapshot.scope, repo.graphVersion, selected.oid].join(":")}
-                  git={git} scope={snapshot.scope} version={repo.graphVersion} row={selected} invalidate={session.invalidate} open={preview.open} navigation={navigation} />
-              </section>
-            ) : (
-              <>
-                <Changes key={snapshot.scope} snapshot={snapshot} open={preview.open}
-                  navigation={navigation} />
-                {repo && (
-                  <label className="kdg-draft">
-                    Commit message
-                    <textarea rows={2} {...noAutoCorrect} disabled={!interactive} value={state.draft}
-                      placeholder="Describe the staged changes" onChange={event => session.setDraft(event.currentTarget.value)} />
-                  </label>
-                )}
-              </>
-            )}
           </div>
-        </div>
-      ) : loading && <p className="kdg-clean" role="status">Reading working tree…</p>}
+        ) : loading && <p className="kdg-clean" role="status">Reading working tree…</p>}
+      </div>
+      {interactive && menu && <ContextMenu owner={menu.owner} at={menu.point} ariaLabel="Git actions"
+        actions={actionsFor(menu.item, workspace, graph, activate, copy)} onClose={() => setMenu(undefined)} />}
     </section>
   );
 }
 
-export function gitView(git: GitOperations): ViewContribution {
+export function gitView(git: GitOperations, clipboard: Clipboard): ViewContribution {
   const pages: FirstPages = new Map();
   return {
     id: "git",
@@ -211,7 +270,7 @@ export function gitView(git: GitOperations): ViewContribution {
           // Unmount the hooks holding previous history pages while the dock
           // is hidden. Moving between panel and window keeps the view visible.
           const visible = useSyncExternalStore(session.subscribe, isVisible);
-          return visible ? <Panel session={session} graph={graph} git={git} preview={preview} /> : null;
+          return visible ? <Panel session={session} graph={graph} git={git} preview={preview} clipboard={clipboard} /> : null;
         },
       };
     },

@@ -40,7 +40,7 @@ afterEach(() => {
 });
 
 function show(state?: GitSnapshot, teamId?: string) {
-  const handlers = { onTarget: vi.fn(), onReference: vi.fn(), onMenu: vi.fn() };
+  const handlers = { onFold: vi.fn(), onTarget: vi.fn(), onReference: vi.fn(), onMenu: vi.fn() };
   const { groups } = referenceIndex(state);
   act(() => root.render(<Navigation {...handlers} workspace={workspace} teamId={teamId} referenceGroups={groups} />));
   return handlers;
