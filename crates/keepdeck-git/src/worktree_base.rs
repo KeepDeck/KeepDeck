@@ -5,9 +5,13 @@
 //! for sibling worktrees isolated and removes it with the worktree's
 //! administrative record.
 
+use std::collections::HashSet;
+use std::io::{BufRead, BufReader};
 use std::path::Path;
+use std::process::Stdio;
+use std::time::Instant;
 
-use crate::cmd::run_git;
+use crate::cmd::{self, run_git};
 use crate::error::GitError;
 use crate::guard;
 use crate::head;
@@ -42,12 +46,14 @@ pub fn check_checkout(repo: &Path, commit: &str) -> Result<(), CheckoutError> {
     if !head::is_commit_sha(commit) {
         return Err(Unavailable);
     }
+    // Both local reads share the same budget while the repository is locked.
+    let deadline = Instant::now() + cmd::GIT_TIMEOUT;
     let names = guard::text(
         repo,
         &["for-each-ref", "--format=%(refname)", "refs/replace/"],
     )
     .map_err(|_| Unavailable)?;
-    let mut replaced = std::collections::HashSet::new();
+    let mut replaced = HashSet::new();
     for name in names.lines() {
         let oid = name.rsplit('/').next().ok_or(Unavailable)?;
         if !head::is_commit_sha(oid) || oid.len() != commit.len() {
@@ -55,7 +61,8 @@ pub fn check_checkout(repo: &Path, commit: &str) -> Result<(), CheckoutError> {
         }
         replaced.insert(oid.to_ascii_lowercase());
     }
-    if replaced.contains(commit) {
+    drop(names);
+    if replaced.contains(&commit.to_ascii_lowercase()) {
         return Err(Replaced);
     }
     let tree = format!("{commit}^{{tree}}");
@@ -71,21 +78,61 @@ pub fn check_checkout(repo: &Path, commit: &str) -> Result<(), CheckoutError> {
         args.push("--quiet");
     }
     args.extend([tree.as_str(), "--"]);
-    let objects = guard::read(repo, &args, 32 * 1024 * 1024).map_err(|_| Unavailable)?;
-    if objects.truncated || (objects.bytes.is_empty() && !replaced.is_empty()) {
+    let (git, _) = guard::command(repo, &args);
+    if Instant::now() >= deadline {
         return Err(Unavailable);
     }
-    for oid in std::str::from_utf8(&objects.bytes)
-        .map_err(|_| Unavailable)?
-        .lines()
-    {
-        // A missing tree or blob is reported as ?<oid> on a successful exit.
-        if !head::is_commit_sha(oid) || oid.len() != commit.len() {
+    let (mut child, _stderr) = cmd::spawn(git, Stdio::null()).map_err(|_| Unavailable)?;
+    let stdout = child.stdout.take().expect("stdout was piped");
+    let width = commit.len();
+    let (send, receive) = std::sync::mpsc::channel();
+    let reader = std::thread::Builder::new().spawn(move || {
+        let input = BufReader::with_capacity(8192, stdout);
+        let _ = send.send(check_objects(input, width, &replaced));
+    });
+    let checked = reader.map_err(|_| Unavailable).and_then(|_| {
+        receive
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .unwrap_or(Err(Unavailable))
+    });
+    let failure = match checked {
+        Ok(()) => match child.wait_until(deadline) {
+            Some(status) if status.success() => return Ok(()),
+            Some(_) => return Err(Unavailable),
+            None => Unavailable,
+        },
+        Err(error) => error,
+    };
+    child.kill_tree();
+    let _ = child.wait();
+    Err(failure)
+}
+
+fn check_objects(
+    mut input: impl BufRead,
+    width: usize,
+    replaced: &HashSet<String>,
+) -> Result<(), CheckoutError> {
+    use CheckoutError::{Replaced, Unavailable};
+    // Exactly one hex object ID and LF. A ?<oid> missing-object record,
+    // a partial line or a read error must never count as a clean checkout.
+    let mut record = [0; 65];
+    let mut seen = false;
+    while !input.fill_buf().map_err(|_| Unavailable)?.is_empty() {
+        input
+            .read_exact(&mut record[..=width])
+            .map_err(|_| Unavailable)?;
+        let oid = std::str::from_utf8(&record[..width]).map_err(|_| Unavailable)?;
+        if record[width] != b'\n' || !head::is_commit_sha(oid) {
             return Err(Unavailable);
         }
         if replaced.contains(oid) {
             return Err(Replaced);
         }
+        seen = true;
+    }
+    if !seen && !replaced.is_empty() {
+        return Err(Unavailable);
     }
     Ok(())
 }
@@ -295,4 +342,27 @@ fn read_commit(worktree: &Path, reference: &str) -> Result<Option<String>, GitEr
 fn non_empty(out: String) -> Option<String> {
     let value = out.trim();
     (!value.is_empty()).then(|| value.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn checks_split_object_records_and_rejects_missing_or_incomplete_tails() {
+        for width in [40, 64] {
+            let other = "a".repeat(width);
+            let changed = "b".repeat(width);
+            let replaced = HashSet::from([changed.clone()]);
+            let check = |tail: &str| {
+                let data = format!("{other}\n").repeat(256) + tail;
+                let chunks = BufReader::with_capacity(17, data.as_bytes());
+                check_objects(chunks, width, &replaced)
+            };
+            assert_eq!(check(""), Ok(()));
+            assert_eq!(check(&format!("{changed}\n")), Err(CheckoutError::Replaced));
+            assert_eq!(check(&format!("?{other}\n")), Err(CheckoutError::Unavailable));
+            assert_eq!(check(&other), Err(CheckoutError::Unavailable));
+        }
+    }
 }

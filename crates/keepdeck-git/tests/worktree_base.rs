@@ -73,6 +73,25 @@ fn add_worktree(repo_dir: &Path, root: &Path, branch: &str) -> (PathBuf, String)
 }
 
 #[test]
+fn checkout_ignores_unrelated_replacements_and_rejects_a_replaced_blob() {
+    let repo = init_repo();
+    let dir = repo.path();
+    let commit = git_out(dir, &["rev-parse", "HEAD"]);
+    let blob = git_out(dir, &["rev-parse", "HEAD:README.md"]);
+    fs::write(dir.join("other"), "other").unwrap();
+    let other = git_out(dir, &["hash-object", "-w", "other"]);
+    assert_eq!(worktree_base::check_checkout(dir, &commit), Ok(()));
+    git(dir, &["replace", &other, &blob]);
+    assert_eq!(worktree_base::check_checkout(dir, &commit), Ok(()));
+    git(dir, &["replace", "-d", &other]);
+    git(dir, &["replace", &blob, &other]);
+    assert_eq!(
+        worktree_base::check_checkout(dir, &commit),
+        Err(worktree_base::CheckoutError::Replaced)
+    );
+}
+
+#[test]
 fn records_isolated_private_refs_and_resolves_the_fork() {
     let repo_dir = init_repo();
     let worktrees = tempfile::tempdir().expect("worktree root");
