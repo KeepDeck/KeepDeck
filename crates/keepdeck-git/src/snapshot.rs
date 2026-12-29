@@ -130,7 +130,8 @@ fn observe(
 ) -> Result<Snapshot, SnapshotError> {
     let path = checkout.selected();
     let root = path == checkout.layout().root;
-    let status = status::read(path, root, cached_modes).map_err(|_| Unavailable)?;
+    let status =
+        status::read(path, Some(&checkout.layout().root), cached_modes).map_err(|_| Unavailable)?;
     // A ref alone doesn't guarantee its commit still exists. None is valid
     // for an unborn branch only.
     if repo::head_commit(path).map_err(|_| Unavailable)? != status.oid {

@@ -54,6 +54,24 @@ impl Checkout {
         if !requested.is_absolute() {
             return Err(changed());
         }
+        let result = Self::capture(requested)?;
+        result.verify()?;
+        Ok(result)
+    }
+
+    /// Bracket one read with discovery and verification. Keep the unverified
+    /// checkout private and discard the result if Git's routing changed.
+    pub(crate) fn read_once<T>(
+        requested: &Path,
+        read: impl FnOnce(&Path, &Layout) -> Result<T, GitError>,
+    ) -> Result<T, GitError> {
+        let held = Self::capture(requested)?;
+        let result = read(held.selected(), held.layout())?;
+        held.verify()?;
+        Ok(result)
+    }
+
+    fn capture(requested: &Path) -> Result<Self, GitError> {
         let selected = Directory::open(requested)?;
         let layout = discover(&selected.path)?;
         let mut other_dirs = Vec::new();
@@ -66,14 +84,12 @@ impl Checkout {
                 other_dirs.push(dir);
             }
         }
-        let result = Self {
+        Ok(Self {
             requested: requested.to_owned(),
             selected,
             layout,
             other_dirs,
-        };
-        result.verify()?;
-        Ok(result)
+        })
     }
 
     pub fn layout(&self) -> &Layout {

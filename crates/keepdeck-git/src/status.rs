@@ -83,20 +83,19 @@ fn invalid() -> GitError {
 /// Read without refreshing the index or taking index.lock. A truncated
 /// listing must never make the missing paths appear clean.
 pub fn status(path: &Path) -> Result<RepoStatus, GitError> {
+    #[cfg(not(unix))]
+    return read(path, None, None);
+
     #[cfg(unix)]
-    let (private, before) = {
-        let dir = crate::layout::path(path, crate::layout::PRIVATE)?;
-        let private = open_dir(&dir).map_err(|_| invalid())?;
+    crate::checkout::Checkout::read_once(path, |selected, layout| {
+        let private = open_dir(&layout.private).map_err(|_| invalid())?;
         let before = index_stamp(&private).map_err(|_| invalid())?;
-        (private, before)
-    };
-    let result = read(path, false, None)?;
-    #[cfg(unix)]
-    if index_stamp(&private).map_err(|_| invalid())? != before {
-        // Porcelain and the gitlink scan may describe different indexes.
-        return Err(GitError::InvalidInput("index changed during status".into()));
-    }
-    Ok(result)
+        let result = read(selected, Some(&layout.root), None)?;
+        if index_stamp(&private).map_err(|_| invalid())? != before {
+            return Err(GitError::InvalidInput("index changed during status".into()));
+        }
+        Ok(result)
+    })
 }
 
 /// An unborn checkout may have no index. A link cannot stand in for its
@@ -157,9 +156,34 @@ fn unchecked_modes(output: &CappedBytes) -> bool {
             .any(|mode| !matches!(mode, b"100644\0" | b"100755\0" | b"120000\0"))
 }
 
+// Porcelain paths are relative to the checkout root even for a pathspec.
+// Ask Git for the exact prefix if it might precompose Unicode on macOS.
+fn prefix(path: &Path, root: Option<&Path>, output: &CappedBytes) -> Result<Vec<u8>, GitError> {
+    if Some(path) == root
+        || output
+            .bytes
+            .split(|b| *b == 0)
+            .all(|r| r.is_empty() || r.starts_with(b"# "))
+    {
+        return Ok(Vec::new());
+    }
+    if let Some(root) = root {
+        let relative = path.strip_prefix(root).map_err(|_| invalid())?;
+        let bytes = relative.as_os_str().as_encoded_bytes();
+        if bytes.is_ascii() {
+            return Ok([bytes, b"/"].concat());
+        }
+    }
+    let mut prefix = probe_paths(path, &["--show-prefix"], None)?;
+    if prefix.pop() != Some(b'\n') {
+        return Err(invalid());
+    }
+    Ok(prefix)
+}
+
 pub(crate) fn read(
     path: &Path,
-    known_root: bool,
+    root: Option<&Path>,
     cached_modes: Option<bool>,
 ) -> Result<RepoStatus, GitError> {
     let (git, args) = guard::guarded_command(
@@ -179,21 +203,7 @@ pub(crate) fn read(
         ],
     )?;
     let output = guard::run(git, args, MAX_BYTES)?;
-    // Only headers on a clean checkout. Otherwise names are relative to
-    // the checkout root even when Git limits the result to a pathspec.
-    let response;
-    let prefix = if known_root
-        || output
-            .bytes
-            .split(|b| *b == 0)
-            .all(|r| r.is_empty() || r.starts_with(b"# "))
-    {
-        b"".as_slice()
-    } else {
-        response = probe_paths(path, &["--show-prefix"], None)?;
-        response.strip_suffix(b"\n").ok_or_else(invalid)?
-    };
-    let mut result = parse_status(&output, prefix)?;
+    let mut result = parse_status(&output, &prefix(path, root, &output)?)?;
     result.submodules_unchecked = cached_modes.unwrap_or_else(|| submodules_unchecked(path));
     // A real branch can also be named "(detached)".
     if result.branch.as_deref() == Some(b"(detached)") {

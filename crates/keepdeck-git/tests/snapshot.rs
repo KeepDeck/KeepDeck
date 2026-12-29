@@ -177,8 +177,13 @@ fn a_subdirectory_limits_even_requested_shared_data_and_tracks_untracked_files()
     let repo = dir.path();
     let sub = repo.join("app");
     let checkout = Checkout::open(&sub).unwrap();
+    let before = keepdeck_git::spawns();
+    assert!(read(&checkout, true).unwrap().status.entries.is_empty());
+    let baseline = keepdeck_git::spawns() - before;
     fs::write(sub.join("new"), "new").unwrap();
+    let before = keepdeck_git::spawns();
     let first = read(&checkout, true).unwrap();
+    assert_eq!(keepdeck_git::spawns() - before, baseline);
     assert_eq!(first.refs, None);
     assert_eq!(first.graph_version, None);
     assert_eq!(first.operation, None);
@@ -371,18 +376,28 @@ fn status_rejects_removing_the_last_gitlink_between_porcelain_and_modes() {
         ],
     );
     git(repo, &["commit", "-qm", "link"]);
+    fs::create_dir(repo.join("app/lib")).unwrap();
     let tmp = tempdir().unwrap();
-    let copy = tmp.path().join("copy");
+    let other = tmp.path().join("other");
     git(
         repo,
-        &["worktree", "add", "-q", "--detach", copy.to_str().unwrap()],
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            other.to_str().unwrap(),
+            "HEAD^",
+        ],
     );
-    let app = copy.join("app");
-    let initial = keepdeck_git::status::status(&app).unwrap();
-    assert!(initial.entries.is_empty() && initial.submodules_unchecked);
+    let alternate = Checkout::open(&other).unwrap();
+    let count = keepdeck_git::spawns();
+    let baseline = keepdeck_git::status::status(repo).unwrap();
+    let cost = keepdeck_git::spawns() - count;
+    assert!(baseline.entries.is_empty() && baseline.submodules_unchecked);
 
     // Keep PATH private to this process. Git itself reads both sides of
-    // the race, with a deterministic index replacement between commands.
+    // the race, with a deterministic replacement between commands.
     let script = tmp.path().join("git");
     fs::write(
         &script,
@@ -391,7 +406,13 @@ set -e
 "$REAL_GIT" "$@"
 for arg do
     if [ "$arg" = status ]; then
-        "$REAL_GIT" -C "$KEEPDECK_TEST_GITLINK_ROOT" update-index --force-remove lib
+        cd "$KEEPDECK_TEST_GITLINK_ROOT"
+        case "$CHANGE" in
+            index) "$REAL_GIT" update-index --force-remove lib ;;
+            redirect) cp "$HOME/other/.git" ../.git ;;
+            nested) cp "$HOME/other/.git" .git ;;
+            replace) mv "$PRIVATE" "$HOME/old"; cp -R "$ALTERNATE" "$PRIVATE" ;;
+        esac
     fi
 done
 "#,
@@ -399,7 +420,8 @@ done
     .unwrap();
     fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
     let path = keepdeck_env::augmented_path();
-    let child = Command::new(env::current_exe().unwrap())
+    let mut child = Command::new(env::current_exe().unwrap());
+    child
         .args([
             "--exact",
             "status_rejects_removing_the_last_gitlink_between_porcelain_and_modes",
@@ -413,11 +435,72 @@ done
             env::join_paths(std::iter::once(tmp.path().to_owned()).chain(env::split_paths(path)))
                 .unwrap(),
         )
-        .env(CHILD, &app)
-        .status()
-        .unwrap();
-    assert_eq!(git(&app, &["ls-files", "lib"]), "");
-    assert!(child.success());
+        .env("ALTERNATE", &alternate.layout().private);
+    for change in ["index", "redirect", "nested", "replace"] {
+        let copy = tmp.path().join(change);
+        git(
+            repo,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                change,
+                copy.to_str().unwrap(),
+            ],
+        );
+        let app = copy.join("app");
+        let held = Checkout::open(&app).unwrap();
+        let count = keepdeck_git::spawns();
+        let initial = keepdeck_git::status::status(&app).unwrap();
+        assert_eq!(keepdeck_git::spawns() - count, cost);
+        assert!(initial.entries.is_empty() && initial.submodules_unchecked);
+        let result = child
+            .env(CHILD, &app)
+            .env("CHANGE", change)
+            .env("PRIVATE", &held.layout().private)
+            .status()
+            .unwrap();
+        assert_eq!(git(&app, &["ls-files", "lib"]), "");
+        assert_eq!(held.verify().is_ok(), change == "index", "{change}");
+        assert!(result.success(), "{change}");
+    }
+}
+
+#[test]
+fn status_preserves_relative_gitdir_and_newlines_in_paths() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("repo\nname");
+    fs::create_dir(&root).unwrap();
+    git(&root, &["init", "-q", "-b", "main"]);
+    fs::rename(root.join(".git"), dir.path().join("data\nbase")).unwrap();
+    fs::write(root.join(".git"), b"gitdir: ../data\nbase\n").unwrap();
+    let sub = root.join("sub\n");
+    fs::create_dir(&sub).unwrap();
+    fs::write(sub.join("changed"), b"a").unwrap();
+    let held = Checkout::open(&sub).unwrap();
+    let status = keepdeck_git::status::status(&sub).unwrap();
+    assert_eq!(status, read(&held, false).unwrap().status);
+    assert_eq!(status.entries[0].path.as_ref(), b"changed");
+}
+
+#[test]
+fn subdirectory_status_respects_gits_unicode_prefix() {
+    let dir = committed();
+    let repo = dir.path();
+    let sub = repo.join("cafe\u{301}");
+    fs::create_dir(&sub).unwrap();
+    fs::write(sub.join("changed"), b"a").unwrap();
+    for precompose in ["true", "false"] {
+        git(repo, &["config", "core.precomposeUnicode", precompose]);
+        let status = keepdeck_git::status::status(&sub).unwrap();
+        assert_eq!(status.entries.len(), 1);
+        assert_eq!(status.entries[0].path.as_ref(), b"changed");
+        assert_eq!(
+            read(&Checkout::open(&sub).unwrap(), false).unwrap().status,
+            status
+        );
+    }
 }
 
 #[test]
