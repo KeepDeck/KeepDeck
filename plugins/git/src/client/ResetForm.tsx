@@ -4,6 +4,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { reasons } from "./GitActivity";
 import { commitDate } from "./Graph";
 import { gitName, submoduleNotice } from "./names";
+import { pointLabeler, RecoveryExport, type ExportControl } from "./RecoveryExport";
 import { ConfirmPlan } from "./NavigationForm";
 
 const modes = [
@@ -17,18 +18,6 @@ const effect = {
   hard: "Move HEAD and replace the index and tracked working files.",
 };
 
-function pointLabeler(points: GitResetPoint[]) {
-  const counts = new Map<string, number>();
-  for (const { id } of points) {
-    const prefix = id.slice(0, 8);
-    counts.set(prefix, (counts.get(prefix) ?? 0) + 1);
-  }
-  return (id: string) => {
-    const prefix = id.slice(0, 8);
-    return counts.get(prefix) === 1 ? prefix : id;
-  };
-}
-
 function image(stage: GitStage | null) {
   return stage ? <code title={stage.oid}>{stage.mode.toString(8)} {stage.oid.slice(0, 9)}</code> : "absent";
 }
@@ -40,6 +29,7 @@ function layer(name: string, from: GitStage | null, to: GitStage | null) {
 
 type Props = {
   git: Pick<GitOperations, "planReset" | "resetPoints">;
+  copies: ExportControl;
   snapshot: GitSnapshot;
   oid: string | null;
   busy: boolean;
@@ -80,14 +70,15 @@ function Preview({ plan, disabled, start }: Pick<Props, "start"> & { plan: GitRe
   </>;
 }
 
-export function ResetForm({ git, snapshot, oid, busy, leaving, close, start }: Props) {
+export function ResetForm({ git, copies, snapshot, oid, busy, leaving, close, start }: Props) {
   const { scope, version, head } = snapshot;
   const [points, setPoints] = useState<GitResult<GitResetPoint[]>>();
   const [point, select] = useState<GitResetPoint>();
   const [mode, change] = useState<GitResetMode>("soft");
   const [result, receive] = useState<GitResult<GitResetPlan>>();
   const cancel = useRef<HTMLButtonElement>(null);
-  const disabled = busy || leaving;
+  const { exporting } = copies;
+  const disabled = busy || leaving || exporting;
   const label = pointLabeler(points?.ok ? points.value : []);
   const title = oid === null ? "Restore a reset point" : "Reset to commit";
   useLayoutEffect(() => { cancel.current?.focus({ preventScroll: true }); }, []);
@@ -119,7 +110,7 @@ export function ResetForm({ git, snapshot, oid, busy, leaving, close, start }: P
     return () => { active = false; };
   }, [scope, version, git, leaving, head, oid, mode, point]);
   return <section className="kdg-plan-form kdg-stash" aria-label={title}>
-    <header><strong>{title}</strong><Button ref={cancel} size="sm" onClick={close}>Close</Button></header>
+    <header><strong>{title}</strong><Button ref={cancel} disabled={exporting} size="sm" onClick={close}>Close</Button></header>
     {snapshot.submodulesUnchecked && <p role="status">{submoduleNotice}</p>}
     {oid !== null ? <>
       <Segmented<GitResetMode> ariaLabel="Reset mode" size="sm" value={mode} disabled={disabled}
@@ -128,6 +119,8 @@ export function ResetForm({ git, snapshot, oid, busy, leaving, close, start }: P
     </> : point ? <>
       <Button size="sm" disabled={disabled} onClick={() => select(undefined)}>All reset points</Button>
       <small>Point {label(point.id)}</small>
+      <RecoveryExport key={point.id} control={copies} snapshot={snapshot} kind="reset" id={point.id}
+        disabled={disabled} />
     </>
       : !points ? <p role="status">Reading reset points…</p>
       : !points.ok ? <p role="alert">{reasons[points.error]}</p>

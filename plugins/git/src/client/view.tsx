@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import type { GitBranchPlan, GitCommitRequirements, GitFailure, GitGraphRow, GitHead, GitSubmodulePlan, GitResetPlan, GitStashPlan, GitTagPlan, GitOperations, GitRemotePlan, GitWorktreePlan, PluginClipboard, ViewContribution } from "@keepdeck/plugin-api";
+import type { GitBranchPlan, GitCommitRequirements, GitDiscardPlan, GitFailure, GitGraphRow, GitHead, GitSubmodulePlan, GitResetPlan, GitStashPlan, GitTagPlan, GitOperations, GitRemotePlan, GitWorktreePlan, PluginClipboard, ViewContribution } from "@keepdeck/plugin-api";
 import { BackIcon, Button, ContextMenu, GitBranchIcon, noAutoCorrect, RefreshIcon } from "@keepdeck/ui-kit";
 import type { StepChange } from "@keepdeck/ui-kit/DiffView";
 import { isEventNode } from "@keepdeck/ui-kit/useAwayClose";
@@ -14,6 +14,8 @@ import { FetchForm } from "./FetchForm";
 import { PullForm } from "./PullForm";
 import { ContactForm } from "./ContactForm";
 import { SubmoduleForm } from "./SubmoduleForm";
+import { useRecoveryExport } from "./RecoveryExport";
+import { DiscardForm } from "./DiscardForm";
 import { ResetForm } from "./ResetForm";
 import { StashForm } from "./StashForm";
 import { TagForm } from "./TagForm";
@@ -94,6 +96,7 @@ type FormTarget = { type: "publish" } | { type: "recovery" } | { type: "fetch" }
   | { type: "push"; action: PushTarget }
   | { type: "pull" }
   | { type: "submodule" }
+  | { type: "discard"; restore: boolean }
   | { type: "reset"; oid: string | null }
   | { type: "stash" }
   | { type: "tag"; action: TagTarget }
@@ -121,6 +124,8 @@ function Panel({ session, graph, git, preview, clipboard }: {
   const [menu, setMenu] = useState<{
     point: { x: number; y: number }; item: GitItem; owner: HTMLElement;
   }>();
+  const copies = useRecoveryExport(git);
+  const exporting = copies.pending;
   const [copyFailed, setCopyFailed] = useState(false);
   const version = snapshot?.repository?.graphVersion;
   const graphKey = JSON.stringify([snapshot?.scope, version]);
@@ -264,9 +269,10 @@ function Panel({ session, graph, git, preview, clipboard }: {
   useEffect(() => {
     const owner = panel.current?.ownerDocument.defaultView;
     if (!owner) return;
-    owner.addEventListener("focus", session.refresh);
-    return () => owner.removeEventListener("focus", session.refresh);
-  }, [facts.place, session]);
+    const refresh = () => { if (!exporting.current) session.refresh(); };
+    owner.addEventListener("focus", refresh);
+    return () => owner.removeEventListener("focus", refresh);
+  }, [facts.place, session, exporting]);
   if (facts.place === "hidden") return null;
   const { workspace } = facts;
   const repo = snapshot?.repository;
@@ -278,7 +284,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
   const first = repo && snapshot && workingRows(snapshot.changes)[0];
   const conflicts = first?.kind === "heading" && first.group === "conflict" ? first.count : 0;
   const actions: ActionControls = {
-    busy: !interactive || loading || !!state.index || !!state.committing || !!state.applying ||
+    busy: !interactive || loading || copies.exporting || !!state.index || !!state.committing || !!state.applying ||
       scope?.recovery?.kind === "unavailable" || file?.merge?.status === "saving",
     apply(action, click) {
       if (!snapshot) return;
@@ -288,6 +294,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
   };
   const canPlan = interactive && scope?.extent === "checkout" && repo?.operation.kind === "none"
     && scope.recovery?.kind !== "unavailable" && !preview.hasDrafts();
+  const canDiscard = canPlan && !scope?.indexLocked;
   const canBrowse = interactive && !!snapshot && !!repo && scope?.extent === "checkout";
   const [showTrees, setShowTrees] = useState(false);
   const creating = form?.target.type === "worktree" && form.target.action.kind === "create";
@@ -295,6 +302,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
     ? { read: session.worktrees, scope: snapshot.scope, revision: worktreeRevision } : undefined);
   function canShow(target: FormTarget) {
     if (target.type === "submodule") return interactive && !!snapshot?.submodulesUnchecked;
+    if (target.type === "discard") return target.restore ? canBrowse : canDiscard;
     if (target.type === "recovery") return canBrowse && !!scope?.pendingPushes?.length;
     if (target.type === "remote" && target.action.kind === "contact") return canBrowse;
     return target.type === "worktree" && target.action.kind === "open" ? canBrowse : canPlan;
@@ -317,7 +325,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
       toggle: () => expanded ? closeForm() : openForm(target, true),
     };
   }
-  function startPlan(plan: GitSubmodulePlan | GitResetPlan | GitStashPlan | GitTagPlan | GitBranchPlan | GitRemotePlan | GitWorktreePlan, click: MouseEvent) {
+  function startPlan(plan: GitSubmodulePlan | GitDiscardPlan | GitResetPlan | GitStashPlan | GitTagPlan | GitBranchPlan | GitRemotePlan | GitWorktreePlan, click: MouseEvent) {
     if (!snapshot) return;
     void session.startPlan(snapshot, plan, click);
     closeForm();
@@ -430,6 +438,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
       {scope?.recovery?.kind === "unavailable" && (
         <p className="kdg-note" role="status">Can’t read the recovery journal. Refresh before staging, unstaging or committing.</p>
       )}
+      {copies.notice}
       {copyFailed && <div className="kdg-note" role="alert">Couldn’t copy to the clipboard.{" "}
         <Button size="sm" onClick={() => setCopyFailed(false)}>Dismiss</Button>
       </div>}
@@ -509,8 +518,11 @@ function Panel({ session, graph, git, preview, clipboard }: {
             : target.type === "submodule"
             ? <SubmoduleForm git={git} snapshot={snapshot} writable={canPlan} busy={actions.busy}
                 leaving={leaving} close={closeForm} start={startPlan} />
+            : target.type === "discard"
+            ? <DiscardForm copies={copies} git={git} snapshot={snapshot} restore={target.restore} writable={canDiscard}
+                busy={actions.busy} leaving={leaving} close={closeForm} start={startPlan} />
             : target.type === "reset"
-            ? <ResetForm git={git} snapshot={snapshot} oid={target.oid} busy={actions.busy}
+            ? <ResetForm copies={copies} git={git} snapshot={snapshot} oid={target.oid} busy={actions.busy}
                 leaving={leaving} close={closeForm} start={startPlan} />
             : target.type === "stash"
             ? <StashForm git={git} snapshot={snapshot} busy={actions.busy} leaving={leaving} close={closeForm} start={startPlan} />
@@ -638,6 +650,14 @@ function Panel({ session, graph, git, preview, clipboard }: {
                     <Button key={draft.key} size="sm" onClick={draft.open} title={draft.path}>
                       Recover draft · {draft.path}
                     </Button>)}
+                  {!reviewing && canBrowse && <div className="kdg-toolbar-actions">
+                    {first?.group === "unstaged" && <Button size="sm" variant="ghost"
+                      disabled={!canDiscard || actions.busy} onClick={() => openForm({ type: "discard", restore: false })}>
+                      Discard…
+                    </Button>}
+                    <Button size="sm" variant="ghost" disabled={actions.busy}
+                      onClick={() => openForm({ type: "discard", restore: true })}>Restore discarded changes…</Button>
+                  </div>}
                   <Changes key={snapshot.scope} snapshot={snapshot} open={openWorkingFile} tipJump={graph.jump()}
                     stagedOnly={reviewing}
                     changeIndex={session.changeIndex} indexDisabled={actions.busy}

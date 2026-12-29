@@ -1522,6 +1522,91 @@ it("previews the selected commit and requires fresh consent after switching away
   expect(startPlan).toHaveBeenCalledExactlyOnceWith("scope", "hard", expect.any(MouseEvent));
 });
 
+it("reviews only selected working files and keeps a partially staged path out of index writes", async () => {
+  const { git, confirm, startPlan } = await client();
+  const stage = { mode: 0o100644, oid: "c".repeat(40) };
+  const tracked = { kind: "tracked", sub: "N...", head: stage, index: stage, worktreeMode: stage.mode, movement: null } as const;
+  const path = { bytes: [255] };
+  const state = snapshot([]);
+  state.changes = [
+    { path: "staged", staged: "M", unstaged: ".", detail: tracked },
+    { path: "both", staged: "M", unstaged: "M", detail: tracked },
+    { path: "keep", staged: "?", unstaged: "?", detail: { kind: "untracked" } },
+    { path, staged: "?", unstaged: "?", detail: { kind: "untracked" } },
+  ];
+  vi.mocked(git.commitRequirements).mockResolvedValue({ ok: true, value: { hooks: false, signing: false } });
+  vi.mocked(git.snapshot).mockResolvedValueOnce({ ok: true, value: state });
+  await act(async () => { window.dispatchEvent(new Event("focus")); });
+  const before = { mode: 0o644, bytes: 42, digest: "a".repeat(64) };
+  const after = { ...before, bytes: 24, digest: "b".repeat(64) };
+  vi.mocked(git.planDiscard).mockResolvedValue({ ok: true, value: {
+    kind: "discard", operation: "discard", scope: state.scope, version: state.version, token: "discard",
+    files: [{ path: "both", before, after }, { path, before, after: null }],
+  } });
+  await act(async () => fetchButton("Discard…").click());
+  const choices = host.querySelectorAll<HTMLInputElement>(".kdg-stash-list input");
+  expect(choices).toHaveLength(3);
+  act(() => choices[0].click());
+  act(() => choices[2].click());
+  await act(async () => fetchButton("Review selected (2)").click());
+  expect(git.planDiscard).toHaveBeenCalledExactlyOnceWith("scope", "status", { kind: "discard", paths: ["both", path] });
+  const losses = host.querySelector(".kdg-stash-list")?.textContent;
+  expect(losses).toContain("Replace both");
+  expect(losses).toContain("Delete \\xff");
+  expect(losses).not.toContain("keep");
+  expect(present(confirm(), "discard").disabled).toBe(true);
+  expect(startPlan).not.toHaveBeenCalled();
+  act(() => present(host.querySelector<HTMLInputElement>(".kdg-plan-form input"), "consent").click());
+  await act(async () => present(confirm(), "discard").click());
+  expect(startPlan).toHaveBeenCalledExactlyOnceWith("scope", "discard", expect.any(MouseEvent));
+  expect(git.changeIndex).not.toHaveBeenCalled();
+});
+
+it("restores a saved discard on a clean checkout after explicit consent", async () => {
+  const { git, confirm, startPlan } = await client();
+  const point = { id: "saved", timestamp: 100, count: 1 };
+  vi.mocked(git.discardPoints).mockResolvedValue({ ok: true, value: [point] });
+  vi.mocked(git.planDiscard).mockResolvedValue({ ok: true, value: {
+    kind: "discard", operation: "restoreDiscard", scope: "scope", version: "status", token: "restore",
+    files: [{ path: "new", before: null, after: { mode: 0o600, bytes: 300, digest: "c".repeat(64) } }],
+  } });
+  await act(async () => fetchButton("Restore discarded changes…").click());
+  await act(async () => present(host.querySelector<HTMLButtonElement>(".kdg-stash-entry"), "point").click());
+  expect(git.planDiscard).toHaveBeenCalledExactlyOnceWith("scope", "status", { kind: "restore", id: point.id });
+  expect(host.querySelector(".kdg-stash-list")?.textContent).toContain("Create new");
+  expect(present(confirm(), "restore").disabled).toBe(true);
+  act(() => present(host.querySelector<HTMLInputElement>(".kdg-plan-form input"), "consent").click());
+  await act(async () => present(confirm(), "restore").click());
+  expect(startPlan).toHaveBeenCalledExactlyOnceWith("scope", "restore", expect.any(MouseEvent));
+});
+
+it("keeps export available under an index lock when the native picker returns focus", async () => {
+  const { panel, view, discover, git, confirm, startPlan } = await client();
+  discover.mockResolvedValue({ ok: true, value: {
+    scope: "scope", head: snapshot([]).head, linked: false, extent: "checkout", indexLocked: true,
+  } });
+  await act(async () => view.update({ ...panel, workspace: { ...workspace, instance: "next" } }));
+  const point = { id: "saved", timestamp: 100, count: 1 };
+  vi.mocked(git.discardPoints).mockResolvedValue({ ok: true, value: [point] });
+  await act(async () => fetchButton("Restore discarded changes…").click());
+  await act(async () => present(host.querySelector<HTMLButtonElement>(".kdg-stash-entry"), "point").click());
+  expect(git.planDiscard).not.toHaveBeenCalled();
+  expect(confirm()).toBeNull();
+  const button = fetchButton("Export copies…");
+  expect(button.dataset.gitRecovery).toBe("discard/saved");
+  discover.mockClear();
+  vi.mocked(git.exportRecovery).mockImplementation(async () => {
+    window.dispatchEvent(new Event("focus"));
+    return { ok: true, value: "KeepDeck-files" };
+  });
+  await act(async () => button.click());
+  expect(discover).not.toHaveBeenCalled();
+  expect(git.exportRecovery).toHaveBeenCalledExactlyOnceWith("scope", "status", "discard", point.id, expect.any(MouseEvent));
+  expect(host.textContent).toContain("KeepDeck-files");
+  expect(host.textContent).toContain("manifest.tsv");
+  expect(startPlan).not.toHaveBeenCalled();
+});
+
 it("checks a saved point against the current checkout before offering to restore it", async () => {
   const { openCommit, confirm, git, startPlan } = await commitAction("Restore a reset point", []);
   const point = { id: "12345678-0000-4000-8000-000000000001", mode: "hard" as const, before: "a".repeat(40), after: "c".repeat(40),
@@ -1538,6 +1623,12 @@ it("checks a saved point against the current checkout before offering to restore
   await act(async () => present(entries[1], "point").click());
   expect(host.querySelector(".kdg-plan-form")?.textContent).toContain(point.id);
   expect(git.planReset).toHaveBeenCalledExactlyOnceWith("scope", "status", { kind: "restore", id: point.id });
+  vi.mocked(git.exportRecovery).mockResolvedValue({ ok: true, value: null });
+  const exportButton = fetchButton("Export copies…");
+  expect(exportButton.dataset.gitRecovery).toBe("reset/" + point.id);
+  await act(async () => exportButton.click());
+  expect(git.exportRecovery).toHaveBeenCalledExactlyOnceWith("scope", "status", "reset", point.id, expect.any(MouseEvent));
+  expect(host.textContent).toContain("Export cancelled.");
   expect(host.querySelector('.kdg-plan-form [role="alert"]')).not.toBeNull();
   expect(confirm()).toBeNull();
   expect(startPlan).not.toHaveBeenCalled();
