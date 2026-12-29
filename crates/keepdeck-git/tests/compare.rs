@@ -67,7 +67,7 @@ fn raw_changes_keep_both_sides_and_distinguish_empty_from_absent() {
         let target = tree(
             dir,
             &[
-                ("100644 blob", &copy, "текст".as_bytes()),
+                ("100644 blob", &regular, "текст".as_bytes()),
                 ("100644 blob", &copy, b"new"),
                 ("100755 blob", &moved, b"*\t\n\xff"),
                 ("120000 blob", &copy, b"mode"),
@@ -83,7 +83,8 @@ fn raw_changes_keep_both_sides_and_distinguish_empty_from_absent() {
             .all(|c| c.kind == Kind::Added && c.before.is_none()));
         let changes = read(dir, &commit, Some(&root), &active).unwrap();
         let find = |kind| changes.iter().find(|c| c.kind == kind).unwrap();
-        assert_eq!(changes.len(), 5);
+        assert_eq!(changes.len(), 6);
+        assert_eq!(find(Kind::Modified).after.as_ref().unwrap().oid, regular);
         let deleted = find(Kind::Deleted);
         assert_eq!(
             deleted.before,
@@ -168,6 +169,60 @@ fn a_merge_uses_the_named_real_parent_even_at_a_shallow_boundary() {
     assert_eq!(changes[0].kind, Kind::Modified);
     assert_eq!(changes[0].before.as_ref().unwrap().oid, other);
     assert_eq!(changes[0].after.as_ref().unwrap().oid, blob);
+}
+
+#[test]
+fn partial_clone_skips_unchanged_sources_and_keeps_changes_without_blob_data() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    git(dir, &["init", "-q"], b"");
+    git(dir, &["config", "uploadpack.allowFilter", "true"], b"");
+    let first = git(dir, &["hash-object", "-w", "--stdin"], b"one");
+    let second = git(dir, &["hash-object", "-w", "--stdin"], b"two");
+    let stable = ("100644 blob", first.as_str(), b"stable".as_slice());
+    let one = tree(dir, &[stable]);
+    let two = tree(dir, &[stable, ("100644 blob", &first, b"old")]);
+    let three = tree(dir, &[stable, ("100644 blob", &second, b"new")]);
+    let base = git(dir, &["commit-tree", &one], b"base");
+    let add = git(dir, &["commit-tree", &two, "-p", &base], b"add");
+    let change = git(dir, &["commit-tree", &three, "-p", &add], b"change");
+    git(dir, &["update-ref", "HEAD", &change], b"");
+    git(
+        dir,
+        &[
+            "clone",
+            "-q",
+            "--no-local",
+            "--no-checkout",
+            "--filter=blob:none",
+            ".",
+            "partial",
+        ],
+        b"",
+    );
+    let partial = dir.join("partial");
+    let missing = || {
+        git(
+            &partial,
+            &["rev-list", "--objects", "--missing=print", "HEAD"],
+            b"",
+        )
+        .lines()
+        .filter(|line| line.starts_with('?'))
+        .count()
+    };
+    assert_eq!(missing(), 2);
+    let cancelled = AtomicBool::new(false);
+    let added = read(&partial, &add, Some(&base), &cancelled).unwrap();
+    assert_eq!(added.len(), 1);
+    assert_eq!(added[0].kind, Kind::Added);
+    let changes = read(&partial, &change, Some(&add), &cancelled).unwrap();
+    assert_eq!(changes.len(), 2);
+    let new = changes.iter().find(|c| c.kind == Kind::Added).unwrap();
+    let old = changes.iter().find(|c| c.kind == Kind::Deleted).unwrap();
+    assert_eq!(new.after.as_ref().unwrap().oid, second);
+    assert_eq!(old.before.as_ref().unwrap().oid, first);
+    assert_eq!(missing(), 2);
 }
 
 #[test]

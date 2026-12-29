@@ -112,29 +112,39 @@ pub fn read(
             oid(empty.strip_suffix(b"\n").ok_or_else(invalid)?, commit.len())?
         }
     };
-    let bytes = output(
-        dir,
-        &[
-            "diff-tree",
-            "--no-commit-id",
-            "--raw",
-            "-r",
-            "-z",
-            "--no-abbrev",
-            "--no-ext-diff",
-            "--no-textconv",
-            "--ignore-submodules=none",
-            "--no-relative",
-            "--find-renames=50%",
-            "--find-copies=50%",
-            "--find-copies-harder",
-            "-l256",
-            base,
-            commit,
-            "--",
-        ],
-        cancelled,
-    )?;
+    // Ordinary -C includes renames and considers only changed sources.
+    // Scanning unchanged files would walk the whole tree even for one edit.
+    let diff = |detection: &str| {
+        output(
+            dir,
+            &[
+                "diff-tree",
+                "--no-commit-id",
+                "--raw",
+                "-r",
+                "-z",
+                "--no-abbrev",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--ignore-submodules=none",
+                "--no-relative",
+                detection,
+                "-l256",
+                base,
+                commit,
+                "--",
+            ],
+            cancelled,
+        )
+    };
+    let bytes = match diff("--find-copies=50%") {
+        // Similarity needs file data that may be absent from a partial clone.
+        // A raw add/delete pair still describes both sides without the blobs.
+        Err(GitError::Command {
+            status: Some(_), ..
+        }) => diff("--no-renames")?,
+        result => result?,
+    };
     parse(&bytes, commit.len(), cancelled)
 }
 
