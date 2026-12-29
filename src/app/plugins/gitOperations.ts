@@ -437,11 +437,11 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
         if (source.stream === "plan") {
           if (!("token" in value) || !value.token) return failure("stale");
           pending.planKind = "amend" in value ? "commit" : "access" in value ? "contact" : "operation";
-          // New rewrites stay preview-only. Recovery and verified pauses
-          // each require their own one-shot approval.
+          // An ancestor is actionable only for an approved interactive
+          // replay. Editable drafts have no matching grant in Rust.
           const actionable = !("relation" in value) ||
             (!(value.kind === "cherryPick" && value.mainline !== undefined) &&
-              (value.rewrite ? !!(value.rewrite.resume || value.rewrite.acknowledge) : value.relation !== "current"));
+              (value.rewrite ? !value.rewrite.needsMessage : value.relation !== "current"));
           const unchanged = "kind" in value && value.kind === "reset" && !value.changes;
           if (!unchanged && actionable && (!("conflicts" in value) || !value.conflicts.length)) pending.planToken = value.token;
         }

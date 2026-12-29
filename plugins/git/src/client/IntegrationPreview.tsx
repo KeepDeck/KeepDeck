@@ -89,7 +89,7 @@ export function IntegrationPreview({ preview, busy, close, start, replan, edit, 
   const name = single ? target.kind === "cherryPick" ? "Cherry-pick" : "Revert"
     : target.rewrite?.kind === "acknowledge" ? "Clear interrupted rebase"
     : target.rewrite?.kind === "resume" ? target.rewrite.abort ? "Abort rebase" : "Continue rebase"
-    : target.rewrite ? "Interactive rebase" : target.ffOnly ? "Fast-forward" : target.kind === "merge" ? "Merge" : "Rebase";
+    : target.rewrite ? "Start interactive rebase" : target.ffOnly ? "Fast-forward" : target.kind === "merge" ? "Merge" : "Rebase";
   const unsafePick = target.kind === "cherryPick" && !!target.mainline;
   const refused = unsafePick || target.ffOnly && plan?.relation !== "fastForward";
   const ref = target.reference?.replace(/^refs\/(heads|remotes)\//, "");
@@ -106,7 +106,7 @@ export function IntegrationPreview({ preview, busy, close, start, replan, edit, 
         <Button size="sm" onClick={close}>Cancel</Button>
         {original && !plan && !pending &&
           <Button size="sm" disabled={busy} onClick={() => replan(target)}>Review plan</Button>}
-        {plan && !refused && (plan.rewrite ? plan.rewrite.resume || plan.rewrite.acknowledge : plan.relation !== "current") &&
+        {plan && !refused && (plan.rewrite ? !plan.rewrite.needsMessage : plan.relation !== "current") &&
           <button type="button" className="kd-btn kd-btn--sm kd-btn--primary" disabled={busy}
             data-git-plan={plan.token} onClick={event => start(plan, event.nativeEvent)}>{name}</button>}
       </header>
@@ -127,8 +127,10 @@ export function IntegrationPreview({ preview, busy, close, start, replan, edit, 
         </div>
       )}
       {unsafePick && <strong role="alert">Preview only. Cherry-picking a merge commit could overwrite ignored files.</strong>}
-      {target.rewrite?.kind === "plan" && <span role="status">
-        Preview only. Starting an interactive rebase is unavailable while recovery after interruption is under review.
+      {plan?.rewrite?.needsMessage && <span role="alert">
+        {plan.rewrite.resume
+          ? "Enter a non-empty message for this group, then review the plan again."
+          : "Each commit needs a message. Change the message, combine the commit or drop it, then review the plan again."}
       </span>}
       {pending && <span role="status">Checking history…</span>}
       {result && !result.ok && <span role="alert">{target.rewrite && result.error === "commitMessage"

@@ -467,7 +467,7 @@ describe("Git activation and scope", () => {
     expect(ipc.startPlan).not.toHaveBeenCalled();
   });
 
-  it("passes the exact rewrite selection and grants only a verified continuation for a current ancestor", async () => {
+  it("refuses a draft token and grants a reviewed rewrite of a current ancestor only once", async () => {
     const { ipc, service } = fixture();
     ipc.snapshot.mockResolvedValue(checkout("first"));
     await service.discover(workspace);
@@ -476,18 +476,34 @@ describe("Git activation and scope", () => {
     const base = { scope: "first", version: "v", kind: "rebase", relation: "current", head: "head", branch: "main",
       target: "base", reference: null, commits: [], published: false } as const;
     ipc.planIntegration.mockResolvedValueOnce({ ...base, commits: [], token: "ordinary" })
-      .mockResolvedValueOnce({ ...base, commits: [], token: "review", rewrite: { steps, groups: [] } })
-      .mockResolvedValueOnce({ ...base, commits: [], token: "continue", rewrite: { steps, groups: [],
-        resume: { id: "paused", abort: false, group: 1, stamp: "verified" } } });
+      .mockResolvedValueOnce({ ...base, commits: [], token: "draft", rewrite: { steps, groups: [], needsMessage: true } })
+      .mockResolvedValueOnce({ ...base, commits: [], token: "review", rewrite: { steps,
+        groups: [{ members: ["a".repeat(40)], message: "New message" }] } });
     const confirm = (token: string) => activate("gitPlan", token, click => service.startPlan("first", token, click));
     await service.planIntegration("first", "v", "rebase", "base", null);
     expect(await confirm("ordinary")).toEqual(stale);
+    await service.planIntegration("first", "v", "rebase", "base", null, { kind: "plan", steps: null });
+    expect(await confirm("draft")).toEqual(stale);
+    expect(ipc.startPlan).not.toHaveBeenCalled();
     const rewrite = { kind: "plan" as const, steps };
     await service.planIntegration("first", "v", "rebase", "base", null, rewrite);
     expect(ipc.planIntegration).toHaveBeenLastCalledWith("owner", "first",
-      { version: "v", kind: "rebase", target: "base", reference: null, attempt: 2, rewrite });
+      { version: "v", kind: "rebase", target: "base", reference: null, attempt: 3, rewrite });
+    ipc.startPlan.mockResolvedValue("paused");
+    expect(await confirm("review")).toMatchObject({ ok: true, value: "paused" });
     expect(await confirm("review")).toEqual(stale);
-    expect(ipc.startPlan).not.toHaveBeenCalled();
+    expect(ipc.startPlan).toHaveBeenCalledExactlyOnceWith("owner", "first", { id: expect.any(String), token: "review" });
+  });
+
+  it("passes the exact continuation and consumes its approval once", async () => {
+    const { ipc, service } = fixture();
+    ipc.snapshot.mockResolvedValue(checkout("first"));
+    await service.discover(workspace);
+    await service.snapshot("first");
+    ipc.planIntegration.mockResolvedValueOnce({ scope: "first", version: "v", kind: "rebase", relation: "current",
+      head: "head", branch: "main", target: "base", reference: null, commits: [], published: false,
+      token: "continue", rewrite: { steps: [], groups: [], resume: { id: "paused", abort: false, group: 1, stamp: "verified" } } });
+    const confirm = (token: string) => activate("gitPlan", token, click => service.startPlan("first", token, click));
     const resume = { kind: "resume" as const, id: "paused", message: "New message", abort: false };
     await service.planIntegration("first", "v", "rebase", "base", null, resume);
     expect(ipc.planIntegration).toHaveBeenLastCalledWith("owner", "first", expect.objectContaining({ rewrite: resume }));

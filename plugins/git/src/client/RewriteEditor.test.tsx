@@ -37,7 +37,7 @@ function fixture(state: GitSnapshot) {
   return { host, start, plan: git.planIntegration, button, close() { act(() => root.unmount()); host.remove(); } };
 }
 
-it("rechecks the reordered selection and keeps new interactive plans preview-only", async () => {
+it("requires a fresh review after reordering and dropping a commit", async () => {
   const { host, start, plan, button, close } = fixture(snapshot);
   try {
     plan.mockResolvedValueOnce({ ok: true, value: { ...common, token: "old", rewrite: { steps, groups } } });
@@ -55,9 +55,30 @@ it("rechecks the reordered selection and keeps new interactive plans preview-onl
     await act(async () => button("Review plan").click());
     expect(plan).toHaveBeenLastCalledWith("scope", "version", "rebase", base, null, { kind: "plan", steps: revised });
     expect(host.textContent).toContain("Dropped commits · bbbbbbbbbb");
-    expect(host.textContent).toContain("Preview only");
-    expect(host.querySelector("[data-git-plan]")).toBeNull();
     expect(start).not.toHaveBeenCalled();
+    act(() => button("Start interactive rebase").click());
+    expect(start).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ token: "approved",
+      rewrite: expect.objectContaining({ steps: revised }) }), expect.anything());
+  } finally { close(); }
+});
+
+it("keeps a draft with an empty message editable until a replacement is reviewed", async () => {
+  const { host, button, plan, close } = fixture(snapshot);
+  try {
+    plan.mockResolvedValueOnce({ ok: true, value: { ...common, token: "draft", rewrite: {
+      steps, groups: [{ members: [a], message: "" }, { members: [b], message: "Two" }], needsMessage: true,
+    } } });
+    await act(async () => button("Open").click());
+    expect(host.textContent).toContain("Each commit needs a message");
+    expect(host.querySelector("[data-git-plan]")).toBeNull();
+    const field = present(host.querySelector("textarea"), "message");
+    const set = present(Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set, "value setter");
+    act(() => { set.call(field, "One"); field.dispatchEvent(new Event("input", { bubbles: true })); });
+    const revised: GitRewriteStep[] = [{ oid: a, action: "pick", message: "One" }, { oid: b, action: "pick", message: null }];
+    plan.mockResolvedValueOnce({ ok: true, value: { ...common, token: "approved", rewrite: { steps: revised, groups } } });
+    await act(async () => button("Review plan").click());
+    expect(plan).toHaveBeenLastCalledWith("scope", "version", "rebase", base, null, { kind: "plan", steps: revised });
+    expect(button("Start interactive rebase").getAttribute("data-git-plan")).toBe("approved");
   } finally { close(); }
 });
 
@@ -65,20 +86,27 @@ it("shows a clean detached edit and rechecks the replacement message before cont
   const { host, button, plan, close } = fixture({ ...snapshot, head: { kind: "detached", oid: base },
     repository: { refs: [], graphVersion: "g", upstream: null, ahead: null, behind: null, resolved: [],
       operation: { kind: "rewrite", status: { kind: "paused", branch: "topic", target: base, oid: a, id: "paused",
-        group: 1, total: 2, message: "One", conflict: false, blocked: false, canContinue: true, canAbort: false } } } });
+        group: 1, total: 2, message: "", conflict: false, blocked: false, canContinue: true, canAbort: false } } } });
   try {
     expect(button("Review abort").disabled).toBe(true);
     const resume = { id: "paused", group: 1, abort: false, stamp: "verified" };
-    plan.mockResolvedValue({ ok: true, value: { ...common, token: "new", rewrite: { steps, groups, resume } } });
+    plan.mockResolvedValueOnce({ ok: true, value: { ...common, token: "legacy", rewrite: {
+      steps, groups: [{ members: [a], message: "" }, { members: [b], message: "Two" }], resume, needsMessage: true,
+    } } });
     await act(async () => button("Review continuation").click());
-    expect(button("Continue rebase").disabled).toBe(false);
+    expect(host.querySelector("[data-git-plan]")).toBeNull();
+    expect(host.textContent).toContain("Enter a non-empty message");
     const field = present(host.querySelector("textarea"), "message");
     const set = present(Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set, "value setter");
     act(() => { set.call(field, "Revised"); field.dispatchEvent(new Event("input", { bubbles: true })); });
     expect(host.querySelector("[data-git-plan]")).toBeNull();
+    plan.mockResolvedValueOnce({ ok: true, value: { ...common, token: "new", rewrite: {
+      steps, groups: [{ members: [a], message: "Revised" }, { members: [b], message: "Two" }], resume,
+    } } });
     await act(async () => button("Review plan").click());
     expect(plan).toHaveBeenLastCalledWith("scope", "version", "rebase", base, null,
       { kind: "resume", id: "paused", abort: false, message: "Revised" });
+    expect(button("Continue rebase").getAttribute("data-git-plan")).toBe("new");
   } finally { close(); }
 });
 

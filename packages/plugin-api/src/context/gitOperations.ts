@@ -50,6 +50,7 @@ export interface GitRewritePlan {
   steps: GitRewriteStep[];
   groups: { members: string[]; message: string }[];
   acknowledge?: string;
+  needsMessage?: boolean;
   resume?: { id: string; group: number; abort: boolean; stamp: string };
 }
 
