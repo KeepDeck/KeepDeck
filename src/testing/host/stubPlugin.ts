@@ -45,6 +45,7 @@ import {
   type SpawnPlanInput,
   type SpawnPlanOutput,
   type SharedClientPlan,
+  yoloSwitch,
 } from "@keepdeck/plugin-api";
 import { inject } from "vitest";
 import type { PluginInstall } from "../../plugins/host/host";
@@ -384,7 +385,10 @@ export function stubPlugin(control: StubAgentControl): PluginInstall {
       ],
     },
   };
-  const run = (output: SpawnPlanOutput, args: string[]) => {
+  const run = (input: Pick<SpawnPlanInput, "yolo">, output: SpawnPlanOutput, args: string[]) => {
+    // The plan says it starts in YOLO, as every CLI's own does. The program
+    // asks nothing, so there is no switch to hand it.
+    if (control.yolo) yoloSwitch(input, output, []);
     // A program gone from where the plan names it: the spawn finds nothing.
     output.command = control.programGone ? join(control.storeDir, "gone", "node") : process.execPath;
     output.args = [program, ...args, ...(control.keepsStore ? ["--store", control.storeDir] : []), ...(control.deaf ? ["--deaf"] : []), ...(control.unbound ? ["--unbound"] : []), ...(control.startsWaiting ? ["--waiting"] : []), ...(control.sizes ? ["--sizes"] : [])];
@@ -505,7 +509,7 @@ export function stubPlugin(control: StubAgentControl): PluginInstall {
           "spawn.plan"(input, output) {
             control.plans.push({ hook: "spawn", input, folderStood: existsSync(input.cwd) });
             if (control.spawnPlanFails !== null) throw new Error(control.spawnPlanFails);
-            run(output, []);
+            run(input, output, []);
             if (input.role && control.roleCoverage) output.roleCoverage = control.roleCoverage;
           },
           ...(control.resumes && {
@@ -514,14 +518,14 @@ export function stubPlugin(control: StubAgentControl): PluginInstall {
               if (control.resumePlanFails !== null) throw new Error(control.resumePlanFails);
               const reject = control.rejectResumes > 0;
               if (reject) control.rejectResumes -= 1;
-              run(output, ["--resume", input.sessionId, ...(reject ? ["--reject"] : [])]);
+              run(input, output, ["--resume", input.sessionId, ...(reject ? ["--reject"] : [])]);
             },
           }),
           // Its store is its own process: the fork copies nothing, so it
           // leaves nothing to take back.
           "fork.plan"(input, output) {
             control.plans.push({ hook: "fork", input, folderStood: existsSync(input.cwd) });
-            run(output, ["--fork", input.sessionId, ...(control.rejectForks ? ["--reject"] : [])]);
+            run(input, output, ["--fork", input.sessionId, ...(control.rejectForks ? ["--reject"] : [])]);
           },
         },
       });

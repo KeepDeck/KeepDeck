@@ -28,6 +28,7 @@ import {
 } from "@keepdeck/plugin-api";
 import { findRollout, type StorePorts } from "./store";
 import { codexQuestionWatches } from "./questions";
+import { threadSettingsWatch } from "./mode";
 import { turnContextWatch } from "./turnContext";
 
 /**
@@ -76,7 +77,7 @@ export const codexRecords = {
     ],
     keep: ["timestamp", "payload.type", "payload.turn_id", "payload.error"],
     lane: "status",
-  }, turnContextWatch, ...codexQuestionWatches],
+  }, turnContextWatch, threadSettingsWatch, ...codexQuestionWatches],
 
   read: (record: CarriedRollout) => {
     const at = parseInstant(record.timestamp);

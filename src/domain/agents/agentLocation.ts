@@ -123,13 +123,6 @@ export type AgentLocation =
  * a new one (fork) ([F8] spawn-time continuation). */
 export type SessionStartMode = "new" | "resume" | "fork";
 
-/** A session the member dialog opens with, already picked — a busy or
- * stalled card forking its own, the role still to choose. */
-export interface SessionPreset {
-  mode: "fork";
-  handle: SessionHandle;
-}
-
 /** Why a listed session can't be RESUMED (forking stays possible — it is
  * exactly the escape hatch for these): its directory is gone, it never
  * recorded one, a pane already owns the binding — or an OUTSIDE process
@@ -171,13 +164,6 @@ export interface SessionPickRow {
    * handle's sparse `yolo`, whose absence means "ran without" on a journal
    * record and "never heard of" on a search hit. */
   ranYolo?: boolean;
-}
-
-/** The pick a dialog opened with a preset starts on. A preset is always a
- * pane's own session, so how it ran is known: its handle's `yolo`, absent
- * meaning off. */
-export function presetPick(preset: SessionPreset): SessionPickRow {
-  return { handle: preset.handle, mtime: 0, ranYolo: preset.handle.yolo === true };
 }
 
 /** Where the dialog's YOLO toggle stands until the person flips it. With a

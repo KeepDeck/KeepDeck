@@ -335,8 +335,8 @@ export const normalizeCodexStatus: StatusNormalizer = (payload, at, context) => 
     edge: readCodexStatus(payload, at, state, context),
     receivedAt: at,
   });
-  // A turn's settings also say the mode it runs in (mode.ts).
-  const mode = record ? codexModeEdge(record) : null;
+  // Recorded settings also say the mode codex runs in (mode.ts).
+  const mode = record ? codexModeEdge(record, context?.conversation) : null;
   return mode ? { ...reduction, events: [...reduction.events, mode] } : reduction;
 };
 

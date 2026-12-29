@@ -42,18 +42,18 @@ export type DoorOutcome =
    * SAME create, issued once the person says yes. */
   | { kind: "ask-shared"; holder: DirectoryHolder; path: string; anyway(): Promise<DoorOutcome> };
 
-/** A recorded session continued onto a team without the dialog — the
- * empty team's sessions list, where the role is the one thing asked. */
-export interface ContinueRequest {
+/** A recorded session resumed onto a team without the dialog — the empty
+ * team's sessions list, where the role is the one thing asked. */
+export interface ResumeRequest {
   workspace: WorkspaceRef;
   teamId: string;
-  session: { mode: "resume" | "fork"; handle: SessionHandle };
+  handle: SessionHandle;
   role: string;
 }
 
 export interface AgentDoors {
   confirm(request: DoorRequest): Promise<DoorOutcome>;
-  continueSession(request: ContinueRequest): Promise<DoorOutcome>;
+  resumeSession(request: ResumeRequest): Promise<DoorOutcome>;
 }
 
 export interface AgentDoorsDeps {
@@ -103,7 +103,7 @@ export function createAgentDoors(deps: AgentDoorsDeps): AgentDoors {
   async function continueOnto(
     workspace: WorkspaceRef,
     teamId: string,
-    session: ContinueRequest["session"],
+    session: NonNullable<AgentDialogResult["session"]>,
     opts: { name?: string; yolo?: boolean; role: string },
   ): Promise<DoorOutcome> {
     const ws = findWorkspaceByRef(deck.workspaces(), workspace);
@@ -123,7 +123,7 @@ export function createAgentDoors(deps: AgentDoorsDeps): AgentDoors {
   }
 
   return {
-    continueSession: ({ workspace, teamId, session, role }) => continueOnto(workspace, teamId, session, { role }),
+    resumeSession: ({ workspace, teamId, handle, role }) => continueOnto(workspace, teamId, { mode: "resume", handle }, { role }),
 
     async confirm({ workspace, target, result }) {
       const ws = findWorkspaceByRef(deck.workspaces(), workspace);
