@@ -6,7 +6,7 @@ use super::control::{self, Outcome};
 use super::{exists, fingerprint, git, oid, plan, Operation};
 use crate::checkout::Checkout;
 use crate::refs::Reference;
-use crate::{cmd, compare, guard, head, snapshot, status, GitError};
+use crate::{cmd, compare, guard, head, reflog, snapshot, status, GitError};
 use keepdeck_fs::beneath::{open_dir, stat_beneath, Kind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
@@ -14,6 +14,7 @@ use std::sync::atomic::AtomicBool;
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub enum Action {
     Create { name: String },
+    Restore { name: String },
     Rename { name: String },
     Delete,
     Switch,
@@ -61,6 +62,7 @@ pub struct Plan {
     pub branch: Option<String>,
     pub target: String,
     source: Option<String>,
+    recovery: Option<u64>,
     settings: Option<u64>,
     evidence: u64,
 }
@@ -138,7 +140,7 @@ pub(super) fn section(settings: &[u8], name: &str) -> Option<u64> {
 fn source<'a>(
     refs: &'a [Reference],
     reference: Option<&str>,
-    target: &str,
+    target: Option<&str>,
 ) -> Result<Option<&'a Reference>, Error> {
     let Some(name) = reference else {
         return Ok(None);
@@ -150,10 +152,32 @@ fn source<'a>(
     if entry.symbolic.is_some() {
         return Err(Unsupported);
     }
-    if entry.commit.as_deref() != Some(target) {
+    if target.is_some_and(|id| entry.commit.as_deref() != Some(id)) {
         return Err(Changed);
     }
     Ok(Some(entry))
+}
+
+// A reset can be the sole surviving record. Its old side is just as
+// useful as a new side, even when no current ref reaches the commit.
+fn recovery(checkout: &Checkout, reference: Option<&str>, target: &str) -> Result<u64, Error> {
+    let log =
+        reflog::read(checkout, reference, &AtomicBool::new(false)).map_err(
+            |error| match error {
+                reflog::Error::Changed => Changed,
+                reflog::Error::Invalid | reflog::Error::Unsupported => Unsupported,
+                reflog::Error::Unavailable | reflog::Error::Cancelled => Unavailable,
+            },
+        )?;
+    let entry = log
+        .entries
+        .iter()
+        .find(|row| {
+            (row.available && row.oid == target)
+                || (row.previous_available && row.previous.as_deref() == Some(target))
+        })
+        .ok_or(Changed)?;
+    Ok(fingerprint(entry))
 }
 
 fn clean_switch(root: &Path, snapshot: &snapshot::Snapshot, target: &str) -> Result<(), Error> {
@@ -184,7 +208,8 @@ pub(super) fn check_tree(root: &Path, target: &str) -> Result<(), Error> {
     Ok(())
 }
 
-/// The reference, when present, is fully qualified. The target is always
+/// The reference, when present, is fully qualified. Restore selects that
+/// branch's reflog or the private HEAD log when absent. The target is always
 /// the exact commit, including for annotated tags. A name in Action is short.
 pub fn preview(
     checkout: &Checkout,
@@ -242,7 +267,9 @@ pub fn preview(
         return Err(Unsupported);
     }
     let new = match action {
-        Action::Create { name } | Action::Rename { name } => Some(name.as_str()),
+        Action::Create { name } | Action::Restore { name } | Action::Rename { name } => {
+            Some(name.as_str())
+        }
         _ => None,
     };
     if let Some(name) = new {
@@ -280,7 +307,15 @@ pub fn preview(
         }
     }
     held.extend(destination.as_deref());
-    let source = source(refs, reference, target)?;
+    let (source, recovery) = if matches!(action, Action::Restore { .. }) {
+        // Verify the live branch at its current tip, not its historical one.
+        (
+            source(refs, reference, None)?,
+            Some(recovery(checkout, reference, target)?),
+        )
+    } else {
+        (source(refs, reference, Some(target))?, None)
+    };
     let worktrees = worktrees::check(checkout, &held)?;
     let settings = config(root)?;
     if new.is_some_and(|name| section(&settings, name).is_some()) {
@@ -294,6 +329,7 @@ pub fn preview(
         return Err(Unsupported);
     }
     if source.is_none()
+        && recovery.is_none()
         && !plan::reachable(
             root,
             target,
@@ -323,13 +359,14 @@ pub fn preview(
     }
     checkout.verify().map_err(|_| Changed)?;
     let evidence = fingerprint((
-        version, action, target, reference, source, settings, worktrees,
+        version, action, target, reference, source, recovery, settings, worktrees,
     ));
     Ok(Plan {
         head: head.map(str::to_owned),
         branch: branch.map(str::to_owned),
         target: target.to_owned(),
         source: source.map(|r| r.oid.clone()),
+        recovery,
         settings: prior,
         evidence,
     })
@@ -374,7 +411,7 @@ fn confirmed(checkout: &Checkout, plan: &Plan, action: &Action, reference: Optio
         return false;
     }
     match action {
-        Action::Create { name } => same && created(name),
+        Action::Create { name } | Action::Restore { name } => same && created(name),
         Action::Rename { name } => {
             let active = local(reference).ok() == plan.branch.as_deref();
             removed(Some(name))
@@ -393,15 +430,43 @@ fn confirmed(checkout: &Checkout, plan: &Plan, action: &Action, reference: Optio
     }
 }
 
-fn create(root: &Path, name: &str, plan: &Plan, reference: Option<&str>) -> Result<bool, Error> {
+fn create(
+    checkout: &Checkout,
+    name: &str,
+    plan: &Plan,
+    reference: Option<&str>,
+) -> Result<bool, Error> {
+    let root = checkout.selected();
     // All names are existing full ref names or checked by check-ref-format.
     // The ref transaction compares a tag object's own id, then creates the
     // branch at the peeled commit. Neither ref may be silently dereferenced.
     let mut edits = String::new();
     if let (Some(reference), Some(oid)) = (reference, &plan.source) {
         edits.push_str(&format!("verify {reference} {oid}\n"));
+    } else if plan.recovery.is_some() {
+        if let Some(head) = &plan.head {
+            edits.push_str(&format!("verify HEAD {head}\n"));
+        } else {
+            // With --no-deref newer Git rejects an unborn symbolic HEAD
+            // as an existing name. Verify its missing branch directly.
+            let branch = plan.branch.as_deref().ok_or(Changed)?;
+            check_name(root, branch)?;
+            edits.push_str(&format!("verify refs/heads/{branch}\n"));
+        }
     }
     edits.push_str(&format!("create refs/heads/{name} {}\n", plan.target));
+    if let Some(expected) = plan.recovery {
+        let layout = checkout.layout();
+        let config = guard::Frozen::for_update(layout)?;
+        if recovery(checkout, reference, &plan.target)? != expected {
+            return Err(Changed);
+        }
+        return Ok(control::transaction_with(
+            root,
+            &edits,
+            Some((layout, &config)),
+        )?);
+    }
     Ok(control::transaction(root, &edits)?)
 }
 
@@ -432,7 +497,7 @@ pub fn run(
         "--no-recurse-submodules",
     ];
     let command = match action {
-        Action::Create { .. } => None,
+        Action::Create { .. } | Action::Restore { .. } => None,
         Action::Rename { name } => Some(control::command(
             root,
             &["branch", "-m", "--", local(reference)?, name],
@@ -464,7 +529,9 @@ pub fn run(
         }
     };
     match (action, command) {
-        (Action::Create { name }, None) => Ok(verify(create(root, name, &plan, reference)?)),
+        (Action::Create { name } | Action::Restore { name }, None) => {
+            Ok(verify(create(checkout, name, &plan, reference)?))
+        }
         (_, Some(cmd)) => Ok(control::dispatch(cmd, verify)),
         _ => Err(Unsupported),
     }

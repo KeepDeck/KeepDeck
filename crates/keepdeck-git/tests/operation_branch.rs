@@ -45,6 +45,71 @@ fn create(name: &str) -> Action {
     Action::Create { name: name.into() }
 }
 
+fn restore(name: &str) -> Action {
+    Action::Restore { name: name.into() }
+}
+
+#[test]
+fn restore_uses_only_the_selected_log_and_preserves_a_dirty_checkout_after_reset() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let base = init(root);
+    git(root, &["branch", "topic"], b"");
+    commit(root, "lost");
+    let lost = git(root, &["rev-parse", "HEAD"], b"");
+    git(root, &["reflog", "expire", "--expire=all", "--all"], b"");
+    git(root, &["reset", "--soft", &base], b"");
+    fs::write(root.join("file"), "unsaved").unwrap();
+    let before = fs::read(root.join(".git/index")).unwrap();
+    let checkout = Checkout::open(root).unwrap();
+    let v = version(&checkout);
+    assert_eq!(
+        preview(&checkout, &v, &create("ordinary"), &lost, None),
+        Err(Error::Unsupported)
+    );
+    assert_eq!(
+        preview(&checkout, &v, &restore("other"), &lost, Some(TOPIC)),
+        Err(Error::Changed)
+    );
+    assert_eq!(
+        preview(&checkout, &v, &restore("topic"), &lost, Some(MAIN)),
+        Err(Error::Exists)
+    );
+    apply(&checkout, restore("found"), &lost, Some(MAIN));
+    assert_eq!(git(root, &["rev-parse", "found"], b""), lost);
+    assert_eq!(git(root, &["symbolic-ref", "HEAD"], b""), MAIN);
+    assert_eq!(git(root, &["rev-parse", "HEAD"], b""), base);
+    assert_eq!(fs::read(root.join(".git/index")).unwrap(), before);
+    assert_eq!(fs::read(root.join("file")).unwrap(), b"unsaved");
+}
+
+#[test]
+fn expiry_of_the_private_log_invalidates_approval_even_if_the_branch_log_survives() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let base = init(root);
+    commit(root, "lost");
+    let lost = git(root, &["rev-parse", "HEAD"], b"");
+    git(root, &["reset", "--soft", &base], b"");
+    let checkout = Checkout::open(root).unwrap();
+    let v = version(&checkout);
+    let action = restore("found");
+    let plan = preview(&checkout, &v, &action, &lost, None).unwrap();
+    git(root, &["reflog", "expire", "--expire=all", "HEAD"], b"");
+    assert_eq!(version(&checkout), v);
+    assert_eq!(
+        run(&checkout, &v, &action, &lost, None, &plan.evidence()),
+        Err(Error::Changed)
+    );
+    assert!(preview(&checkout, &v, &action, &lost, Some(MAIN)).is_ok());
+    fs::remove_file(root.join(".git/objects").join(&lost[..2]).join(&lost[2..])).unwrap();
+    assert_eq!(
+        preview(&checkout, &v, &action, &lost, Some(MAIN)),
+        Err(Error::Changed)
+    );
+    assert_eq!(git(root, &["branch", "--list", "found"], b""), "");
+}
+
 #[test]
 fn an_unborn_head_stays_unborn_until_switch_and_uses_the_repository_object_width() {
     let tmp = tempfile::tempdir().unwrap();
@@ -62,6 +127,8 @@ fn an_unborn_head_stays_unborn_until_switch_and_uses_the_repository_object_width
         preview(&checkout, &version(&checkout), &create("empty"), &tip, None),
         Err(Error::Exists)
     );
+    apply(&checkout, restore("from-head"), &tip, None);
+    assert_eq!(git(root, &["rev-parse", "from-head"], b""), tip);
     apply(&checkout, create("topic"), &tip, Some(MAIN));
     assert_eq!(
         git(root, &["symbolic-ref", "HEAD"], b""),
