@@ -319,36 +319,14 @@ export function createAgentStatusChannel(
     deliver(id, pane.agentType, record);
   });
 
-  // The user's own approval answer. Some CLIs report the prompt but not
-  // its resolution — measured on codex 0.146, the next hook after its approval
-  // prompt is the approved tool's COMPLETION, and claude's normalizer states
-  // the same gap — so a pane keeps claiming "Needs approval" for as long as
-  // the approved command runs. This is the only edge the host mints from
-  // what it SEES rather than from what an agent says, which is why it
-  // belongs here beside the reports and not in a plugin.
+  // Some agents report an approval prompt and stay silent until the command
+  // finishes. A key can resolve that wait early. Navigation and pasted text
+  // leave it open, and answerResolves keeps questions open until submission.
+  // Escape can also interrupt a turn. A later abort still settles the pane.
   //
-  // Reading the question back is not answering it, so navigation resolves
-  // nothing; other keys may resolve an approval. Text — a paste, a drop,
-  // dictation — answers nothing either, as no key was pressed. Tool-backed questions are
-  // excluded by answerResolves: typing text or advancing one question is not
-  // a submitted answer. Erring that way for approvals is
-  // deliberate: a wait cleared early self-corrects on claude (its idle nudge
-  // re-raises) and is settled by the agent's own edge on codex, while a wait
-  // left standing over an answered prompt is the silent lie this exists to
-  // remove.
-  //
-  // Escape is the one key whose meaning we cannot read: it answers codex's
-  // "No, and tell Codex what to do differently", and it INTERRUPTS claude.
-  // Both readings are handled without distinguishing them — this edge is
-  // stamped when the key is pressed, so an abort's marker (which the tailer
-  // stamps with its own, later time) is never absorbed as stale and still
-  // settles the pane on "Interrupted". The cost is a moment of "Working"
-  // in between.
-  //
-  // An agent whose terminal record says `blocked` needs none of this: it
-  // reports the end of the wait itself. A key may have answered only the
-  // first of several prompts, and the agent does not repeat a record that
-  // did not change (kimi 2.11), so a wait cleared here would stay cleared.
+  // A terminal reporting `blocked` owns the end of its wait. A key may
+  // answer only the first of several prompts. The same blocked record may
+  // never repeat, so clearing the wait here could hide the remaining ones.
   const unsubscribeKeys = keys.subscribe((paneId, entry) => {
     // Same live-process requirement the report lane carries, for the same
     // reason: a key pressed at a pane whose session has not started goes
