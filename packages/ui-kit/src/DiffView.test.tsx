@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act } from "react";
+import { act, createRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { DiffView, type DiffMode, type LineChange } from "./DiffView";
@@ -46,6 +46,56 @@ describe("DiffView", () => {
     panel.dispatchEvent(new ClipboardEvent("copy", { bubbles: true, cancelable: true, clipboardData }));
     return clipboardData.getData("text/plain");
   }
+
+  it.each(["inline", "split"] as const)("reveals a distant edit once when the %s panel mounts", async (mode) => {
+    const scrollRef = createRef<HTMLDivElement>();
+    const prefix = "same\n".repeat(90);
+    const edits = [{ before: 90, after: 90, removed: 1, added: 1 }];
+    const render = (wrap: boolean) => act(async () => {
+      root.render(<div className="panel" ref={scrollRef}>
+        <DiffView before={prefix + before} after={prefix + after} changes={edits}
+          lang={null} mode={mode} wrap={wrap} scrollRef={scrollRef} />
+      </div>);
+    });
+    await render(false);
+    const box = scrollRef.current;
+    if (!box) throw new Error("Missing scroll panel");
+    expect(box.scrollTop).toBeLessThanOrEqual(90 * 20);
+    expect(box.scrollTop + box.clientHeight).toBeGreaterThanOrEqual(91 * 20);
+    act(() => { box.dispatchEvent(new Event("scroll")); });
+    expect(box.querySelector(".kd-diff__before")?.textContent).toContain("before foo");
+    act(() => {
+      box.scrollTop = 100;
+      box.dispatchEvent(new Event("scroll"));
+    });
+    await render(true);
+    await render(true);
+    expect(box.scrollTop).toBe(100);
+  });
+
+  it("keeps the visible edit when leaving collapsed hunks, even with another edit just above the viewport", async () => {
+    const prefix = "same\n".repeat(80);
+    const gap = "gap\n".repeat(100);
+    const left = prefix + "old\n" + gap + "removed\n".repeat(30);
+    const right = prefix + "new\n" + gap;
+    const edits = [
+      { before: 80, after: 80, removed: 1, added: 1 },
+      { before: 181, after: 181, removed: 30, added: 0 },
+    ];
+    await show("hunks", left, right, edits);
+    act(() => {
+      // Start on the gap between the edits. Its row disappears in full context.
+      panel.scrollTop = 9 * 20;
+      panel.dispatchEvent(new Event("scroll"));
+    });
+    for (const mode of ["inline", "split"] as const) {
+      await show(mode, left, right, edits);
+      act(() => { panel.dispatchEvent(new Event("scroll")); });
+      expect(panel.querySelector(".kd-diff__before")?.textContent).toContain("removed");
+      expect(panel.scrollTop).toBeLessThanOrEqual(182 * 20);
+      expect(panel.scrollTop + panel.clientHeight).toBeGreaterThan(182 * 20);
+    }
+  });
 
   it("keeps the active side through a failed search, a retry, and select all", async () => {
     await show("split");
@@ -101,13 +151,21 @@ describe("DiffView", () => {
     act(() => { panel.dispatchEvent(new Event("scroll")); });
     expect(panel.querySelector("mark")?.textContent).toBe("needle");
     expect(panel.querySelector(".kd-diff__expand")).toBeNull();
+    await show("split", "a\n" + suffix, "b\n" + suffix);
+    act(() => { panel.dispatchEvent(new Event("scroll")); });
+    expect(panel.querySelector("mark")?.textContent).toBe("needle");
   });
 
   it("starts keyboard selection on a visible deletion, not at the top of the other side", async () => {
     const prefix = "item\n".repeat(80);
     const suffix = "context\n".repeat(80);
-    await show("inline", prefix + "deleted\n" + suffix, prefix + suffix,
-      [{ before: 80, removed: 1, after: 80, added: 0 }]);
+    const edits = [{ before: 80, removed: 1, after: 80, added: 0 }];
+    const display = (mode: DiffMode) => show(mode, prefix + "deleted\n" + suffix, prefix + suffix, edits);
+    await display("file");
+    expect(panel.scrollTop).toBe(0);
+    await display("hunks");
+    await display("inline");
+    expect(panel.scrollTop + panel.clientHeight).toBeGreaterThan(1600);
     act(() => {
       panel.scrollTop = 1600;
       panel.dispatchEvent(new Event("scroll"));

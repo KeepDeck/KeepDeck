@@ -61,7 +61,7 @@ function WindowedDiff({ lines, sources, mode, scrollRef, wrap, lang, side, setSi
   const rows = useRowWindow({ rows: lines, keyOf: diffKey, estimate: LINE_HEIGHT, scrollRef });
   useCodeLayout(rows, scrollRef, wrap, mode);
   const waiting = useRef<{ side: Side; line: number } | null>(null);
-  const previous = useRef(mode);
+  const previous = useRef<{ mode: DiffMode; edit?: DiffRow } | null>(null);
   function reveal(side: Side, line: number) {
     const index = diffIndex(lines, side, line);
     const target = lines[index];
@@ -86,12 +86,32 @@ function WindowedDiff({ lines, sources, mode, scrollRef, wrap, lang, side, setSi
     },
   });
   useLayoutEffect(() => {
-    const changed = previous.current !== mode;
-    previous.current = mode;
+    const panel = scrollRef.current;
+    // The parent can attach its scroll ref after this first layout effect.
+    if (!panel) return;
+    const last = previous.current;
     const pending = waiting.current;
     waiting.current = null;
     if (pending) reveal(pending.side, pending.line);
-    else if (changed && selection) reveal(selection.side, rowFor(selection.source, selection.focus));
+    else if (last?.mode !== mode) {
+      if (selection) reveal(selection.side, rowFor(selection.source, selection.focus));
+      else if (mode !== "file") {
+        const edit = last?.edit;
+        if (edit?.before !== undefined) reveal("before", edit.before);
+        else if (edit?.after !== undefined) reveal("after", edit.after);
+        else if (mode !== "hunks" && (!last || last.mode === "hunks")) {
+          const first = lines.findIndex(row => row.kind === "change");
+          if (first >= 0) revealCodeLine(rows, panel, first);
+        }
+      }
+    }
+
+    // Only the visible slice counts. Overscan may include an earlier hunk.
+    const top = panel.scrollTop;
+    const bottom = top + panel.clientHeight;
+    const visible = mode !== "file" && rows.items.find(({ index, start, end }) =>
+      start < bottom && end > top && lines[index].kind === "change");
+    previous.current = { mode, edit: visible ? lines[visible.index] : undefined };
   });
 
   const split = mode === "split";
