@@ -13,6 +13,7 @@ function feedback(status: SessionState["setupStatus"]) {
     case "remoteCancelled": return "Cancelled before installation. The folder was left unchanged.";
     case "worktreeDestination": return "Clone requires an empty folder. Existing files were kept.";
     case "remoteUrl": return "Use a public HTTPS URL without credentials, query parameters or fragments.";
+    case "remoteTooLarge": return "Clone exceeds the size limit or available disk space. No files were installed.";
     case "remoteTimeout": return "Git timed out. Check the connection and reopen the folder.";
     case "remoteFailed": return "Git could not prepare the repository. Check the source and available disk space.";
     case "changed": case "revoked": return "Folder access changed. Check the folder before opening it again.";

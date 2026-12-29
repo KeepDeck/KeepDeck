@@ -12,11 +12,11 @@ use std::time::Instant;
 use Error::*;
 
 pub(crate) const FILE_BYTES: u64 = 128 * 1024 * 1024;
-const DISK_BYTES: u64 = 2 * FILE_BYTES;
+pub(crate) const DISK_BYTES: u64 = 2 * FILE_BYTES;
 const LOGICAL_BYTES: u64 = 1024 * 1024 * 1024;
 const OBJECTS: usize = 200_000;
 
-pub(super) fn space(path: &Path) -> Result<(), Error> {
+pub(crate) fn space(path: &Path) -> Result<(), Error> {
     let disk = rustix::fs::statfs(path).map_err(|_| Unavailable)?;
     let free = disk.f_bavail.saturating_mul(disk.f_bsize as u64);
     if free < DISK_BYTES {
@@ -27,7 +27,7 @@ pub(super) fn space(path: &Path) -> Result<(), Error> {
 
 // The child enforces a hard per-file ceiling. Check the aggregate size
 // and shape before retaining a plan, including pack indexes and loose refs.
-pub(super) fn disk(root: &Path, cancelled: &AtomicBool, deadline: Instant) -> Result<(), Error> {
+pub(crate) fn disk(root: &Path, cancelled: &AtomicBool, deadline: Instant) -> Result<u64, Error> {
     let mut pending = vec![root.to_owned()];
     let mut bytes = 0u64;
     let mut count = 0;
@@ -52,7 +52,7 @@ pub(super) fn disk(root: &Path, cancelled: &AtomicBool, deadline: Instant) -> Re
             }
         }
     }
-    Ok(())
+    Ok(bytes)
 }
 
 pub(super) fn check(cancelled: &AtomicBool, deadline: Instant) -> Result<(), Error> {
@@ -243,13 +243,25 @@ fn checkout_with_limit(
     store: &Scratch,
     oid: &str,
     cancelled: &AtomicBool,
-    mut remaining: u64,
+    remaining: u64,
 ) -> Result<(), Error> {
     let mut list = store.git();
     list.args(["ls-tree", "-r", "-z", "--long", oid, "--"]);
     let rows = trusted::run(list, Stdio::null(), crate::compare::MAX_BYTES, cancelled)?;
-    operation::branch::check_tree_modes(&rows).map_err(|_| Unsupported)?;
+    check_materialization(&rows, remaining, false)
+}
+
+pub(crate) fn check_materialization(
+    rows: &[u8],
+    mut remaining: u64,
+    allow_gitlinks: bool,
+) -> Result<(), Error> {
     for row in rows.split_inclusive(|b| *b == 0) {
+        // A non-recursive clone leaves the submodule directory empty.
+        if allow_gitlinks && row.starts_with(b"160000 commit ") && row.ends_with(&[0]) {
+            continue;
+        }
+        operation::branch::check_tree_modes(row).map_err(|_| Unsupported)?;
         let header = row.split(|&b| b == b'\t').next().ok_or(Failed)?;
         let size = header.rsplit(|&b| b == b' ').next().ok_or(Failed)?;
         let bytes = std::str::from_utf8(size)

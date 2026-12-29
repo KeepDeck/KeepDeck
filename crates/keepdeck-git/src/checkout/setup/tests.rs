@@ -43,7 +43,7 @@ fn setup_on_another_device_uses_a_private_sibling_and_keeps_a_replacement() {
         assert_eq!(scratch.root().parent(), at.path().parent());
         assert_eq!(scratch.root().metadata().unwrap().mode() & 0o077, 0);
         let command = scratch.git();
-        stage(scratch, command, None, &stop).unwrap()
+        stage(scratch, command, None, &stop, objects::DISK_BYTES).unwrap()
     };
     let first = prepare();
     assert!(path.read_dir().unwrap().next().is_none());
@@ -83,6 +83,54 @@ fn clone_rejects_untrusted_addresses_before_running_git() {
     ));
 }
 
+fn local_clone(server: &Path, stop: &AtomicBool, limit: u64) -> Result<Prepared, Error> {
+    let scratch = Scratch::empty().unwrap();
+    let root = scratch.root().to_owned();
+    let mut cmd = scratch.git();
+    cmd.env("GIT_ALLOW_PROTOCOL", "file");
+    let result = stage(scratch, cmd, server.to_str(), stop, limit);
+    if result.is_err() {
+        assert!(!root.exists());
+    }
+    result
+}
+
+#[test]
+fn clone_preserves_an_empty_remote_without_trying_to_check_out_head() {
+    let server = tempdir().unwrap();
+    git(server.path(), &["init", "-q"], b"");
+    let stop = AtomicBool::new(false);
+    let pending = local_clone(server.path(), &stop, objects::DISK_BYTES).unwrap();
+    let home = tempdir().unwrap();
+    let at = Destination::inspect(home.path()).unwrap();
+    at.publish(pending, &stop).unwrap();
+    assert!(Checkout::open(home.path()).is_ok());
+    assert_eq!(home.path().read_dir().unwrap().count(), 1);
+}
+
+#[test]
+fn clone_budgets_the_pack_and_each_copy_of_a_blob_and_cleans_up_on_refusal() {
+    let server = tempdir().unwrap();
+    let dir = server.path();
+    git(dir, &["init", "-q"], b"");
+    let stop = AtomicBool::new(false);
+    let size = 64 * 1024;
+    for path in ["first", "second"] {
+        fs::write(dir.join(path), vec![b'a'; size]).unwrap();
+    }
+    git(dir, &["add", "first", "second"], b"");
+    git(dir, &["commit", "-qm", "repeat"], b"");
+    // Both copies alone fit exactly. Their shared pack also uses space.
+    let limit = 2 * size as u64;
+    assert!(matches!(local_clone(dir, &stop, limit), Err(Error::Limit)));
+    let pending = local_clone(dir, &stop, limit * 2).unwrap();
+    let home = tempdir().unwrap();
+    let at = Destination::inspect(home.path()).unwrap();
+    at.publish(pending, &stop).unwrap();
+    assert_eq!(fs::read(home.path().join("second")).unwrap().len(), size);
+    assert_eq!(git(home.path(), &["status", "--porcelain"], b""), "");
+}
+
 #[test]
 fn clone_reports_a_late_unrelated_file_without_removing_it_or_rolling_back() {
     let server = tempdir().unwrap();
@@ -95,10 +143,7 @@ fn clone_reports_a_late_unrelated_file_without_removing_it_or_rolling_back() {
     for late in ["note", "src/note"] {
         let home = tempdir().unwrap();
         let at = Destination::inspect(home.path()).unwrap();
-        let scratch = Scratch::empty().unwrap();
-        let mut cmd = scratch.git();
-        cmd.env("GIT_ALLOW_PROTOCOL", "file");
-        let pending = stage(scratch, cmd, server.path().to_str(), &stop).unwrap();
+        let pending = local_clone(server.path(), &stop, objects::DISK_BYTES).unwrap();
         let note = home.path().join(late);
         let result = at.install(pending, &stop, || {
             if !home.path().join(".git").exists() {
@@ -120,12 +165,7 @@ fn clone_cancellation_and_a_late_occupant_leave_the_destination_intact() {
     git(server.path(), &["add", "note"], b"");
     git(server.path(), &["commit", "-qm", "first"], b"");
     let stop = AtomicBool::new(false);
-    let prepare = || {
-        let scratch = Scratch::empty().unwrap();
-        let mut cmd = scratch.git();
-        cmd.env("GIT_ALLOW_PROTOCOL", "file");
-        stage(scratch, cmd, server.path().to_str(), &stop).unwrap()
-    };
+    let prepare = || local_clone(server.path(), &stop, objects::DISK_BYTES).unwrap();
     let home = tempdir().unwrap();
     let at = Destination::inspect(home.path()).unwrap();
     let pending = prepare();

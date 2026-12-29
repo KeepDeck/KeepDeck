@@ -40,6 +40,7 @@ fn failure(error: Error) -> GitFailure {
         Error::Changed => GitFailure::Changed,
         Error::Occupied => GitFailure::WorktreeDestination,
         Error::InvalidUrl => GitFailure::RemoteUrl,
+        Error::Limit => GitFailure::RemoteTooLarge,
         Error::Cancelled => GitFailure::RemoteCancelled,
         Error::Timeout => GitFailure::RemoteTimeout,
         Error::Failed => GitFailure::RemoteFailed,
