@@ -1,17 +1,12 @@
 import type { GitChange, GitSnapshot } from "@keepdeck/plugin-api";
 import { VirtualList } from "@keepdeck/ui-kit/VirtualList";
 import { useMemo, useState } from "react";
+import { ChangeRow } from "./ChangeRow";
 import { gitName } from "./names";
 
 const groups = ["conflict", "unstaged", "staged"] as const;
 type Group = typeof groups[number];
 const titles = { conflict: "Conflicts", unstaged: "Unstaged", staged: "Staged" };
-const statuses: Record<string, string> = {
-  M: "Modified", T: "Type changed", A: "Added", D: "Deleted", R: "Renamed", C: "Copied", "?": "Untracked",
-  DD: "Both deleted", AU: "Added by us", UD: "Deleted by them", UA: "Added by them",
-  DU: "Deleted by us", AA: "Both added", UU: "Both modified",
-};
-
 type Row = { key: string; group: Group } & (
   | { kind: "heading"; count: number }
   | { kind: "file"; change: GitChange; index: number; code: string }
@@ -66,19 +61,8 @@ function renderRow(row: Row, tabIndex: number | undefined) {
     );
   }
   const path = displayPath(row.change, row.code);
-  const status = statuses[row.code] ?? row.code;
   return (
-    <div
-      className="kdg-change"
-      data-group={row.group}
-      data-change-index={row.index}
-      role="group"
-      aria-label={[group, status, path].join(", ")}
-      tabIndex={tabIndex}
-    >
-      <span className="kdg-status" data-code={row.code} title={status} aria-hidden="true">{row.code}</span>
-      <bdi className="kdg-path" dir="ltr" title={path}>{path}</bdi>
-    </div>
+    <ChangeRow group={row.group} label={group} index={row.index} code={row.code} path={path} tabIndex={tabIndex} />
   );
 }
 

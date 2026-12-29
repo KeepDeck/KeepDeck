@@ -1,0 +1,108 @@
+// @vitest-environment happy-dom
+import type {
+  GitCommitChange, GitCommitPage, GitCommitRange, GitGraphRow, GitName, GitOperations, GitResult,
+} from "@keepdeck/plugin-api";
+import { present } from "@keepdeck/plugin-api/testing";
+import { pickerNamed } from "@keepdeck/ui-kit/dropdown.test-support";
+import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtualGeometry.test-support";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { CommitFiles } from "./CommitFiles";
+
+const commit = "c".repeat(40);
+const parents = ["a".repeat(40), "b".repeat(40)];
+const side = (path: GitName) => ({ path, mode: 0o100644, oid: "d".repeat(40) });
+const added = (index: number): GitCommitChange => ({
+  kind: "added", index, score: null, before: null, after: side("file-" + index),
+});
+function page(range: GitCommitRange, changes: GitCommitChange[], next: string | null = null): GitResult<GitCommitPage> {
+  return { ok: true, value: { scope: "scope", version: "refs", range, selection: "list", changes, next } };
+}
+
+let root: Root;
+let host: HTMLDivElement;
+let restore: () => void;
+
+beforeEach(() => {
+  installResizeObserver();
+  restore = pinListViewport("kdg-working", 280, 360, 28);
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+  restore();
+});
+
+function fixture() {
+  const changes = vi.fn<GitOperations["changes"]>();
+  const git: GitOperations = {
+    changes, discover: vi.fn(), snapshot: vi.fn(), waitForChange: vi.fn(), close: vi.fn(), graph: vi.fn(),
+    search: vi.fn(), tree: vi.fn(), file: vi.fn(), compareCommit: vi.fn(), compareLocal: vi.fn(),
+  };
+  const invalidate = vi.fn();
+  const show = (parents: string[]) => act(async () => {
+    const row: GitGraphRow = {
+      oid: commit, parents, subject: "Commit", timestamp: 0, author: "A", subjectTruncated: false, authorTruncated: false,
+    };
+    root.render(<CommitFiles git={git} scope="scope" version="refs" row={row} invalidate={invalidate} />);
+  });
+  return { show, changes, invalidate };
+}
+
+it("paginates a root from the empty tree without replacing earlier files", async () => {
+  const { changes, show } = fixture();
+  const range = { commit, parent: null };
+  changes.mockResolvedValueOnce(page(range, Array.from({ length: 128 }, (_, i) => added(i)), "next"))
+    .mockResolvedValueOnce(page(range, [added(128)]));
+  await show([]);
+  expect(changes.mock.calls).toEqual([["scope", "refs", range]]);
+  const list = present(host.querySelector<HTMLElement>(".kdg-working"), "changed files");
+  expect(list.querySelectorAll("li").length).toBeLessThan(128);
+  await act(async () => {
+    list.scrollTop = list.scrollHeight - list.clientHeight;
+    list.dispatchEvent(new Event("scroll"));
+  });
+  expect(changes.mock.calls[1]).toEqual(["scope", "refs", range, "next"]);
+  expect(list.querySelector('[data-change-index="127"]')?.textContent).toContain("file-127");
+  expect(list.querySelector('[data-change-index="128"]')?.textContent).toContain("file-128");
+});
+
+it("keeps the chosen merge parent through WIP and ignores the retired parent's late failure", async () => {
+  const { show, changes, invalidate } = fixture();
+  let resolve!: (result: GitResult<GitCommitPage>) => void;
+  const second = { commit, parent: parents[1] };
+  changes.mockReturnValueOnce(new Promise(done => { resolve = done; })).mockResolvedValueOnce(page(second, [{
+    kind: "renamed", index: 0, score: 100, before: side({ bytes: [254] }), after: side({ bytes: [255] }),
+  }]));
+  await show(parents);
+  act(() => present(pickerNamed("Compare with", host), "parent picker").click());
+  await act(async () => {
+    present(document.querySelectorAll<HTMLButtonElement>('[role="option"]')[1], "second parent").click();
+  });
+  await show([...parents]);
+  await act(async () => resolve({ ok: false, error: "revoked" }));
+  expect(invalidate).not.toHaveBeenCalled();
+  expect(changes.mock.calls).toEqual([
+    ["scope", "refs", { commit, parent: parents[0] }], ["scope", "refs", second],
+  ]);
+  expect(host.querySelector(".kdg-path")?.textContent).toBe("\\xfe → \\xff");
+});
+
+it("restarts an expired comparison and invalidates only a current checkout failure", async () => {
+  const { show, changes, invalidate } = fixture();
+  const range = { commit, parent: parents[0] };
+  changes.mockResolvedValueOnce(page(range, [added(0)], "expired"))
+    .mockResolvedValueOnce({ ok: false, error: "stale" })
+    .mockResolvedValueOnce({ ok: false, error: "changed" });
+  await show([parents[0]]);
+  expect(invalidate).not.toHaveBeenCalled();
+  await act(async () => present(host.querySelector("button"), "retry").click());
+  expect(changes.mock.calls[2]).toEqual(["scope", "refs", range]);
+  expect(host.querySelector(".kdg-change")).toBeNull();
+  expect(invalidate).toHaveBeenCalledWith("scope", "changed");
+});
