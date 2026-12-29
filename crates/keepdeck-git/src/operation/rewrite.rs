@@ -1,0 +1,346 @@
+//! Guarded primitives for replay on detached HEAD. No sequencer, todo file,
+//! editor or continuation of a Git-managed operation. The caller holds the
+//! repository write lock and records intent before dispatching each effect.
+use super::{
+    branch,
+    control::{self, Error},
+    git, oid, plan, start, Operation,
+};
+use crate::{checkout::Checkout, cmd, commit, compare, guard, index, snapshot, GitError};
+use keepdeck_fs::beneath::open_dir;
+use sha2::{Digest, Sha256};
+use std::{ffi::OsStr, os::unix::ffi::OsStrExt, path::Path, process::Command};
+use Error::{Busy, Changed, Dirty, Unavailable, Unsupported};
+
+pub struct Replay<'a> {
+    pub checkout: &'a Checkout,
+    pub branch: &'a str,
+    pub original: &'a str,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Point {
+    pub tip: String,
+    pub proof: [u8; 32],
+    pub version: String,
+    pub conflict: bool,
+    pub staged_only: bool,
+    pub clean: bool,
+}
+
+fn run((command, shown): (Command, Vec<String>), input: &[u8]) -> Result<Vec<u8>, GitError> {
+    let stdin = commit::input(input).map_err(|_| GitError::InvalidInput("stdin".into()))?;
+    let out = cmd::run_interruptible(
+        command,
+        stdin,
+        shown,
+        Some(4096),
+        Some(cmd::GIT_TIMEOUT),
+        None,
+    )?;
+    if out.truncated {
+        return Err(GitError::InvalidInput("output".into()));
+    }
+    Ok(out.bytes)
+}
+
+fn author(root: &Path, id: &str) -> Result<commit::Person, Error> {
+    let raw = guard::read(root, &["cat-file", "commit", id], compare::MAX_BYTES)?;
+    if raw.truncated {
+        return Err(Unsupported);
+    }
+    let line = raw
+        .bytes
+        .split(|b| *b == b'\n')
+        .take_while(|line| !line.is_empty())
+        .find_map(|line| line.strip_prefix(b"author "))
+        .ok_or(Unsupported)?;
+    commit::Person::parse(line).map_err(|_| Unsupported)
+}
+
+impl Replay<'_> {
+    fn reference(&self) -> String {
+        format!("refs/heads/{}", self.branch)
+    }
+
+    fn validate(&self, id: &str) -> Result<(), Error> {
+        oid(id.as_bytes(), self.original.len()).ok_or(Unsupported)?;
+        Ok(())
+    }
+
+    fn check(&self, tip: &str, attached: bool) -> Result<snapshot::Snapshot, Error> {
+        let c = self.checkout;
+        let root = c.selected();
+        self.validate(tip)?;
+        self.validate(self.original)?;
+        c.verify().map_err(|_| Changed)?;
+        start::ready(&open_dir(&c.layout().private).map_err(|_| Changed)?, root)?;
+        plan::check_history(c)?;
+        control::check_config(c)?;
+        branch::check_name(root, self.branch).map_err(|_| Unsupported)?;
+        let name = self.reference();
+        branch::worktrees::check(c, &[&name]).map_err(|_| Busy)?;
+        control::check_symbolic_users(c, &name)?;
+        let snap = snapshot::read_for_index(c).map_err(|_| Changed)?;
+        if snap.operation != Some(Operation::None)
+            || snap.status.submodules_unchecked
+            || snap.status.oid.as_deref() != Some(tip)
+            || snap.status.detached == attached
+        {
+            return Err(Changed);
+        }
+        if attached
+            && git(root, &["symbolic-ref", "--no-recurse", "HEAD"])?
+                != format!("{name}\n").as_bytes()
+        {
+            return Err(Changed);
+        }
+        plan::direct(
+            snap.refs.as_deref().ok_or(Unsupported)?,
+            &name,
+            if attached { tip } else { self.original },
+        )?;
+        Ok(snap)
+    }
+
+    /// The snapshot version is process-local. Bind destructive restoration
+    /// separately to the published index and worktree stamps across restarts.
+    pub fn observe(&self, tip: &str) -> Result<Point, Error> {
+        let snap = self.check(tip, false)?;
+        let evidence = index::evidence(self.checkout).map_err(|_| Changed)?;
+        let mut hash = Sha256::new();
+        hash.update(evidence.context);
+        hash.update(evidence.index.ok_or(Changed)?);
+        for file in &snap.worktree {
+            let stat = file.stat;
+            let path = &snap.status.entries[file.index].path;
+            hash.update(path.len().to_be_bytes());
+            hash.update(path);
+            hash.update(stat.dev.to_be_bytes());
+            hash.update(stat.ino.to_be_bytes());
+            hash.update(stat.len.to_be_bytes());
+            hash.update(stat.changed.0.to_be_bytes());
+            hash.update(stat.changed.1.to_be_bytes());
+        }
+        control::current(self.checkout, &snap.version)?;
+        Ok(Point {
+            tip: tip.to_owned(),
+            proof: hash.finalize().into(),
+            conflict: control::unmerged(&snap),
+            staged_only: snap.status.entries.iter().all(|e| e.unstaged == '.'),
+            clean: snap.status.entries.is_empty(),
+            version: snap.version,
+        })
+    }
+
+    pub fn prepare(&self, version: &str, base: &str, commits: &[String]) -> Result<(), Error> {
+        let root = self.checkout.selected();
+        self.validate(base)?;
+        let snap = self.check(self.original, true)?;
+        if snap.version != version || !snap.status.entries.is_empty() {
+            return Err(Changed);
+        }
+        commit::Person::read(root, "GIT_COMMITTER_IDENT").map_err(|_| Unsupported)?;
+        for id in commits {
+            self.validate(id)?;
+            author(root, id)?;
+            branch::check_tree(root, id).map_err(|_| Unsupported)?;
+        }
+        branch::check_tree(root, base).map_err(|_| Unsupported)?;
+        control::protect_untracked(root, Some(base), commits)?;
+        Ok(())
+    }
+
+    pub fn detach(&self, version: &str, base: &str) -> Result<Point, Error> {
+        self.validate(base)?;
+        let root = self.checkout.selected();
+        control::protect_untracked(root, Some(base), &[])?;
+        if self.check(self.original, true)?.version != version {
+            return Err(Changed);
+        }
+        run(
+            control::command(
+                root,
+                &[
+                    "switch",
+                    "--detach",
+                    "--no-overwrite-ignore",
+                    "--no-recurse-submodules",
+                    "--",
+                    base,
+                ],
+            )?,
+            b"",
+        )?;
+        let point = self.observe(base)?;
+        if !point.clean {
+            return Err(Dirty);
+        }
+        Ok(point)
+    }
+
+    fn verify(&self, point: &Point) -> Result<(), Error> {
+        if &self.observe(&point.tip)? != point {
+            return Err(Changed);
+        }
+        Ok(())
+    }
+
+    pub fn apply(&self, before: &Point, id: &str) -> Result<Point, Error> {
+        self.validate(id)?;
+        if before.conflict || !before.staged_only {
+            return Err(Dirty);
+        }
+        let root = self.checkout.selected();
+        let delta = guard::read(
+            root,
+            &[
+                "diff-tree",
+                "--no-commit-id",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--no-color",
+                "--binary",
+                "--full-index",
+                "--no-renames",
+                "--src-prefix=a/",
+                "--dst-prefix=b/",
+                "-p",
+                &format!("{id}^"),
+                id,
+                "--",
+            ],
+            compare::MAX_BYTES,
+        )?;
+        if delta.truncated {
+            return Err(Unsupported);
+        }
+        control::protect_untracked(root, None, &[id.to_owned()])?;
+        self.verify(before)?;
+        if delta.bytes.is_empty() {
+            return Ok(before.clone());
+        }
+        let conflict = match run(
+            control::command(
+                root,
+                &["apply", "--3way", "--index", "--whitespace=nowarn", "-"],
+            )?,
+            &delta.bytes,
+        ) {
+            Ok(_) => false,
+            Err(GitError::Command {
+                status: Some(1), ..
+            }) => true,
+            Err(_) => return Err(Unavailable),
+        };
+        let after = self.observe(&before.tip)?;
+        if after.conflict != conflict || (!conflict && !after.staged_only) {
+            return Err(Changed);
+        }
+        Ok(after)
+    }
+
+    pub fn commit(&self, before: &Point, first: &str, message: &str) -> Result<Point, Error> {
+        self.validate(first)?;
+        if before.conflict || !before.staged_only {
+            return Err(Dirty);
+        }
+        let root = self.checkout.selected();
+        self.verify(before)?;
+        let tree = run(control::command(root, &["write-tree"])?, b"")?;
+        let tree = oid(
+            tree.strip_suffix(b"\n").ok_or(Changed)?,
+            self.original.len(),
+        )
+        .ok_or(Changed)?;
+        branch::check_tree(root, &tree).map_err(|_| Unsupported)?;
+        let person = author(root, first)?;
+        let (mut git, shown) = control::command(
+            root,
+            &[
+                "commit-tree",
+                &tree,
+                "--no-gpg-sign",
+                "-p",
+                &before.tip,
+                "-F",
+                "-",
+            ],
+        )?;
+        git.env("GIT_AUTHOR_NAME", OsStr::from_bytes(&person.name))
+            .env("GIT_AUTHOR_EMAIL", OsStr::from_bytes(&person.email))
+            .env("GIT_AUTHOR_DATE", format!("@{}", person.date));
+        let id = run((git, shown), message.as_bytes())?;
+        let tip =
+            oid(id.strip_suffix(b"\n").ok_or(Changed)?, self.original.len()).ok_or(Changed)?;
+        let now = self.observe(&before.tip)?;
+        // write-tree can refresh the index's cache-tree extension.
+        if now.version != before.version {
+            return Err(Changed);
+        }
+        if !control::transaction(root, &format!("update HEAD {tip} {}\n", before.tip))? {
+            return Err(Changed);
+        }
+        let after = self.observe(&tip)?;
+        if !after.clean {
+            return Err(Changed);
+        }
+        Ok(after)
+    }
+
+    pub fn publish(&self, point: &Point) -> Result<(), Error> {
+        if !point.clean {
+            return Err(Dirty);
+        }
+        self.verify(point)?;
+        self.attach(&point.tip, &point.tip)
+    }
+
+    /// Caller supplies the exact recorded pause proof, never the refreshed
+    /// one. An intervening edit must survive an attempted abort.
+    pub fn restore(&self, point: &Point, recorded: [u8; 32]) -> Result<(), Error> {
+        if point.proof != recorded {
+            return Err(Changed);
+        }
+        let root = self.checkout.selected();
+        control::protect_untracked(root, Some(self.original), &[])?;
+        self.verify(point)?;
+        run(
+            control::command(root, &["read-tree", "--reset", "-u", self.original])?,
+            b"",
+        )?;
+        self.check(&point.tip, false)?;
+        self.attach(&point.tip, self.original)
+    }
+
+    fn attach(&self, tip: &str, target: &str) -> Result<(), Error> {
+        let name = self.reference();
+        let edit = if target == self.original {
+            format!("verify {name} {target}")
+        } else {
+            format!("update {name} {target} {}", self.original)
+        };
+        // File-backed HEAD only (ready rejects reftable). Hold its lock
+        // through the branch CAS even on Git without symref-update. A crash
+        // between publications leaves a detached tip for manual inspection.
+        let private = open_dir(&self.checkout.layout().private).map_err(|_| Changed)?;
+        let mut lock = index::FileLock::head(&private).map_err(|_| Busy)?;
+        if control::object(&private, "HEAD", tip.len())? != tip {
+            return Err(Changed);
+        }
+        let stamp = lock
+            .stage(format!("ref: {name}\n").as_bytes())
+            .map_err(|_| Unavailable)?;
+        if !control::transaction(self.checkout.selected(), &format!("{edit}\n"))? {
+            return Err(Changed);
+        }
+        lock.publish(stamp).map_err(|_| Unavailable)?;
+        if !self.check(target, true)?.status.entries.is_empty() {
+            return Err(Changed);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests;

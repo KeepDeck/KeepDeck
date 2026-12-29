@@ -21,6 +21,10 @@ pub(crate) struct FileLock {
 }
 
 impl FileLock {
+    pub(crate) fn head(private: &File) -> Result<Self, Error> {
+        Self::acquire(private, "HEAD.lock", "HEAD", Mode::from_raw_mode(0o666))
+    }
+
     pub fn index(private: &File) -> Result<Self, Error> {
         Self::acquire(private, "index.lock", "index", Mode::from_raw_mode(0o666))
     }
@@ -30,7 +34,7 @@ impl FileLock {
         Self::acquire(dir, "stash.lock", "stash", Mode::from_raw_mode(0o600))
     }
 
-    pub(super) fn stage(&mut self, data: &[u8]) -> Result<Stat, Error> {
+    pub(crate) fn stage(&mut self, data: &[u8]) -> Result<Stat, Error> {
         self.file.write_all(data)?;
         self.file.sync_all()?;
         self.owned()

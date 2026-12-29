@@ -107,7 +107,7 @@ impl Person {
         Self::parse(line)
     }
 
-    fn parse(line: &[u8]) -> Result<Self, Error> {
+    pub(crate) fn parse(line: &[u8]) -> Result<Self, Error> {
         if line.len() > 16 * 1024 || line.contains(&0) {
             return Err(Error::Identity);
         }

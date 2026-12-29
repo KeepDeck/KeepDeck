@@ -10,7 +10,7 @@ use std::path::Path;
 
 use Error::{Busy, Changed, Unsupported};
 
-fn ready(private: &File, root: &Path) -> Result<(), Error> {
+pub(super) fn ready(private: &File, root: &Path) -> Result<(), Error> {
     // Both previous-tip verification and conflict controls need Git's
     // file-backed ORIG_HEAD and AUTO_MERGE markers.
     let (table, _) = super::format(&git(

@@ -68,6 +68,9 @@ pub(crate) fn arrange<'a>(
             return Err(GitFailure::CommitMessage);
         }
     }
+    if groups.is_empty() {
+        return Err(invalid);
+    }
     Ok(GitRewritePlan { steps, groups })
 }
 
@@ -93,6 +96,7 @@ mod tests {
     #[test]
     fn rewrite_requires_every_original_once_and_a_real_group_before_folding() {
         for items in [
+            vec![("a", Drop, None), ("b", Drop, None), ("c", Drop, None)],
             vec![("a", Drop, None), ("b", Fixup, None), ("c", Pick, None)],
             vec![("a", Squash, None), ("b", Edit, None), ("c", Drop, None)],
             vec![("a", Pick, None), ("b", Edit, None)],
