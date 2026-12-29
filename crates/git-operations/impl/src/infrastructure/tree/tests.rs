@@ -196,6 +196,72 @@ fn continuation_keeps_one_listing_and_budgets_the_prefix_on_every_row() {
 }
 
 #[test]
+fn partial_clone_lists_every_page_without_fetching_missing_blobs() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    git(dir, &["init", "-q"], b"");
+    git(dir, &["config", "uploadpack.allowFilter", "true"], b"");
+    git(
+        dir,
+        &["config", "uploadpack.allowAnySHA1InWant", "true"],
+        b"",
+    );
+    let small = git(dir, &["hash-object", "-w", "--stdin"], b"x");
+    let mut files = Vec::new();
+    for i in 0..134 {
+        let name = format!("{i:03}");
+        let blob = if i < 128 {
+            small.clone()
+        } else {
+            git(dir, &["hash-object", "-w", "--stdin"], name.as_bytes())
+        };
+        record(&mut files, "100644 blob", &blob, name.as_bytes());
+    }
+    let tree = git(dir, &["mktree", "-z"], &files);
+    let commit = git(dir, &["commit-tree", &tree], b"initial");
+    git(dir, &["update-ref", "HEAD", &commit], b"");
+    git(
+        dir,
+        &[
+            "clone",
+            "-q",
+            "--no-local",
+            "--no-checkout",
+            "--filter=blob:limit=2",
+            ".",
+            "partial",
+        ],
+        b"",
+    );
+    let partial = dir.join("partial");
+    let missing = || {
+        git(
+            &partial,
+            &["rev-list", "--objects", "--missing=print", "HEAD"],
+            b"",
+        )
+        .lines()
+        .filter(|line| line.starts_with('?'))
+        .count()
+    };
+    assert_eq!(missing(), 6);
+    let checkout = Checkout::open(&partial).unwrap();
+    let walk = Walk::default();
+    let page = walk.reader().read(&checkout, &commit, b"").unwrap();
+    assert_eq!(page.entries.len(), 128);
+    assert!(page.has_more);
+    assert_eq!(missing(), 6);
+    let page = walk.reader().read(&checkout, &commit, b"").unwrap();
+    assert_eq!(page.entries.len(), 6);
+    assert!(!page.has_more);
+    assert!(page
+        .entries
+        .iter()
+        .all(|e| e.kind == GitTreeKind::Blob && e.size.is_none()));
+    assert_eq!(missing(), 6);
+}
+
+#[test]
 fn only_a_live_checkout_root_can_answer() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();

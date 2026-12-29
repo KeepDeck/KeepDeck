@@ -102,7 +102,6 @@ pub fn open(
             &[
                 "ls-tree".as_ref(),
                 "-z".as_ref(),
-                "--long".as_ref(),
                 "--full-tree".as_ref(),
                 commit.as_ref(),
                 "--".as_ref(),
@@ -117,7 +116,7 @@ pub fn open(
         }
         entry.oid
     };
-    let bytes = read(
+    let bytes = match read(
         dir,
         &[
             "ls-tree".as_ref(),
@@ -128,7 +127,24 @@ pub fn open(
         ],
         LEVEL_BYTES,
         cancelled,
-    )?;
+    ) {
+        // Older Git exits on the first missing size in a partial clone.
+        // Retry only that command failure, never a limit, timeout or signal.
+        Err(GitError::Command {
+            status: Some(_), ..
+        }) => read(
+            dir,
+            &[
+                "ls-tree".as_ref(),
+                "-z".as_ref(),
+                tree.as_ref(),
+                "--".as_ref(),
+            ],
+            LEVEL_BYTES,
+            cancelled,
+        )?,
+        result => result?,
+    };
     Ok(Listing {
         commit,
         tree,
@@ -174,15 +190,19 @@ fn parse(record: &[u8], oid_len: usize) -> Result<Entry, GitError> {
     let mode = u32::from_str_radix(fields.next().ok_or_else(invalid)?, 8).map_err(|_| invalid())?;
     let kind = fields.next().ok_or_else(invalid)?;
     let oid = fields.next().ok_or_else(invalid)?;
-    let size = fields.next().ok_or_else(invalid)?;
+    let size = fields.next();
     if fields.next().is_some() || oid.len() != oid_len || !is_commit_sha(oid) {
         return Err(invalid());
     }
     let (kind, size) = match (mode, kind, size) {
-        (0o040000, "tree", "-") => (Kind::Tree, None),
-        (0o160000, "commit", "-") => (Kind::Commit, None),
-        (0o100644 | 0o100755 | 0o120000, "blob", n) => {
-            (Kind::Blob, Some(n.parse().map_err(|_| invalid())?))
+        (0o040000, "tree", Some("-") | None) => (Kind::Tree, None),
+        (0o160000, "commit", Some("-") | None) => (Kind::Commit, None),
+        (0o100644 | 0o100755 | 0o120000, "blob", size) => {
+            let size = match size {
+                Some("BAD") | None => None,
+                Some(n) => Some(n.parse().map_err(|_| invalid())?),
+            };
+            (Kind::Blob, size)
         }
         _ => return Err(invalid()),
     };

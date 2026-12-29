@@ -179,7 +179,7 @@ where
     run(command, shown, Some(max_bytes), Some(GIT_TIMEOUT))
 }
 
-/// Capped read whose owner can revoke it even while stdout is blocked.
+/// Local-only capped read whose owner can revoke it even while stdout is blocked.
 pub(crate) fn run_git_cancellable<I, S>(
     dir: &Path,
     args: I,
@@ -190,7 +190,12 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
-    let (command, shown) = git_command(dir, args);
+    let (mut command, shown) = git_command(dir, args);
+    // Even metadata queries can fetch promised objects. Deny every transport
+    // as a backstop for Git versions without the lazy-fetch switch.
+    command
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .env("GIT_ALLOW_PROTOCOL", "");
     run_interruptible(
         command,
         shown,
