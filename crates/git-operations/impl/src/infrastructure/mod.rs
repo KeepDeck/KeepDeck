@@ -154,7 +154,7 @@ impl GitOperations {
             comparison: None,
             conflict: None,
             plan: None,
-            download: None,
+            transfer: None,
             publishing: None,
             requirements: None,
             catalogs: BTreeMap::new(),
@@ -519,7 +519,7 @@ struct Handler {
     comparison: Option<comparison::Pending>,
     conflict: Option<comparison::Pending>,
     plan: Option<comparison::Pending>,
-    download: Option<contact::Download>,
+    transfer: Option<contact::Slot>,
     publishing: Option<(String, comparison::Pending)>,
     requirements: Option<comparison::Pending>,
     catalogs: BTreeMap<crate::domain::CatalogSlot, comparison::Pending>,
@@ -594,8 +594,8 @@ impl Effects<Effect, Event> for Handler {
                     );
             }
             Effect::InspectContact { ask, key, plan } => {
-                let slot = contact::Download::default();
-                self.download = Some(slot.clone());
+                let slot = contact::Slot::default();
+                self.transfer = Some(slot.clone());
                 self.plan = Some(
                     self.read_selected(events, ask, key, move |pin, _, cancelled| {
                         contact::inspect(pin, &plan, cancelled, slot)
@@ -604,7 +604,7 @@ impl Effects<Effect, Event> for Handler {
             }
             Effect::StopPlan => {
                 self.plan = None;
-                if let Some(slot) = self.download.take() {
+                if let Some(slot) = self.transfer.take() {
                     // Scratch cleanup can involve many files. Never block the actor.
                     events.spawn(async move {
                         let _ = supervised(move || {
@@ -675,7 +675,9 @@ impl Effects<Effect, Event> for Handler {
                         ask,
                         key,
                         move |pin, scope, cancelled| match catalog {
-                            Catalog::Tag { version, name } => tag::read(pin, &version, &name, cancelled),
+                            Catalog::Tag { version, name } => {
+                                tag::read(pin, &version, &name, cancelled)
+                            }
                             Catalog::Remotes => remote::list(pin, scope, cancelled),
                             Catalog::Worktrees => worktree::list(pin, scope, cancelled),
                             Catalog::Reflog(reference) => {

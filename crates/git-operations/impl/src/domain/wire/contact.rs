@@ -65,7 +65,7 @@ pub struct GitAdvertisement {
     pub tags: u32,
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize, TS)]
+#[derive(Clone, Default, Eq, PartialEq, Deserialize, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "gitOperations/")]
 pub enum GitContactPurpose {
@@ -73,6 +73,59 @@ pub enum GitContactPurpose {
     Check,
     Fetch,
     Prune,
+    PublishTag {
+        name: String,
+        oid: String,
+    },
+    DeleteTag {
+        name: String,
+        oid: String,
+    },
+}
+
+impl std::fmt::Debug for GitContactPurpose {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Check => "Check",
+            Self::Fetch => "Fetch",
+            Self::Prune => "Prune",
+            Self::PublishTag { .. } => "PublishTag",
+            Self::DeleteTag { .. } => "DeleteTag",
+        })
+    }
+}
+
+impl GitContactPurpose {
+    pub(crate) fn allows(&self, direction: GitDirection) -> bool {
+        match self {
+            Self::Check => true,
+            Self::Fetch | Self::Prune => direction == GitDirection::Fetch,
+            Self::PublishTag { .. } | Self::DeleteTag { .. } => direction == GitDirection::Push,
+        }
+    }
+}
+
+#[derive(Clone, Eq, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "gitOperations/")]
+pub struct GitPushPlan {
+    pub scope: String,
+    pub version: String,
+    pub token: String,
+    pub name: String,
+    pub reference: String,
+    pub before: Option<String>,
+    pub after: Option<String>,
+    #[serde(skip)]
+    pub(crate) contact: String,
+}
+
+impl std::fmt::Debug for GitPushPlan {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GitPushPlan")
+            .field("deleting", &self.after.is_none())
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, TS)]
@@ -81,6 +134,7 @@ pub enum GitContactPurpose {
 pub enum GitInspection {
     Advertisement(GitAdvertisement),
     Fetch(std::sync::Arc<GitFetchPlan>),
+    Push(std::sync::Arc<GitPushPlan>),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, TS)]

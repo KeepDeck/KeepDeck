@@ -9,7 +9,7 @@ use keepdeck_git::{
     checkout::Checkout,
     commit::Prepared,
     index::{self, Evidence},
-    operation::remote::connection::fetch,
+    operation::remote::connection::{fetch, push},
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
@@ -216,6 +216,30 @@ impl Journal {
         )
     }
 
+    pub(super) fn begin_push(
+        &self,
+        checkout: &Checkout,
+        id: String,
+        name: &str,
+        receipt: push::Receipt,
+    ) -> io::Result<Pending<'_>> {
+        self.start(
+            checkout,
+            Evidence {
+                context: Sha256::digest(receipt.reference.as_bytes()).into(),
+                index: None,
+            },
+            id,
+            Operation::Push {
+                push: format!("{:x}", Sha256::digest(name.as_bytes())),
+                destination: receipt.destination,
+                reference: receipt.reference.into_boxed_str(),
+                before: receipt.before,
+                after: receipt.after,
+            },
+        )
+    }
+
     pub(super) fn begin_fetch(
         &self,
         checkout: &Checkout,
@@ -369,6 +393,11 @@ pub(super) fn recover(checkout: &Checkout, journal: &Journal) -> Option<GitIndex
         Ok(record) => record?,
         Err(_) => return Some(GitIndexRecovery::Unavailable),
     };
+    // Opening the dock cannot authorize a remote inspection. Local state
+    // provides no evidence of whether a server accepted the update.
+    if matches!(record.operation, Operation::Push { .. }) {
+        return Some(record.recovery(None));
+    }
     let observed = if record.outcome().is_none() {
         if let Operation::Fetch {
             fetch: remote,
@@ -477,6 +506,40 @@ mod tests {
             records,
         };
         assert!(serde_json::to_vec(&disk).unwrap().len() as u64 <= MAX_BYTES);
+    }
+
+    #[test]
+    fn reopening_a_push_never_infers_server_state_from_local_refs() {
+        let (_home, checkout, path) = fixture();
+        let dir = checkout.selected();
+        let remote = "private-server";
+        let url = "https://example.invalid/secret-project";
+        git(dir, &["remote", "add", remote, url], b"");
+        git(dir, &["commit", "-qm", "root", "--allow-empty"], b"");
+        git(dir, &["tag", "release"], b"");
+        let id = Uuid::new_v4().to_string();
+        let journal = Journal::new(path.clone());
+        let receipt = push::Receipt {
+            destination: format!("{:x}", Sha256::digest(url.as_bytes())),
+            reference: "refs/tags/release".into(),
+            before: Some("a".repeat(40)),
+            after: None,
+        };
+        let pending = journal
+            .begin_push(&checkout, id.clone(), remote, receipt)
+            .unwrap();
+        assert_eq!(recover(&checkout, &journal), None);
+        drop(pending);
+        let disk = fs::read_to_string(&path).unwrap();
+        assert!(!disk.contains(remote) && !disk.contains("secret-project"));
+        for remove in [false, true] {
+            if remove {
+                git(dir, &["tag", "-d", "release"], b"");
+            }
+            assert!(matches!(recover(&checkout, &Journal::new(path.clone())),
+                Some(GitIndexRecovery::Push { id: seen, deleting: true, status: GitIndexStatus::Unknown, .. }) if seen == id));
+            assert_eq!(fs::read_to_string(&path).unwrap(), disk);
+        }
     }
 
     #[test]

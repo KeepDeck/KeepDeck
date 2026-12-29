@@ -44,6 +44,12 @@ export const remoteRefusals = {
   remoteInvalid: "Enter a valid remote name.",
   remoteUrl: "Use a supported HTTPS or SSH address without credentials or URL parameters.",
   remoteExists: "That remote name or tracking namespace is already in use.",
+  remoteAlreadyCurrent: "The server already has this exact tag.",
+  remoteMissing: "The server didn’t advertise this tag. Nothing was deleted.",
+  remoteMismatch: "The remote tag points to a different object. No changes were sent.",
+  pushHooks: "A pre-push hook requires Git in a terminal.",
+  pushSigning: "This push requires signing. Use Git in a terminal.",
+  pushRejected: "The remote rejected the update. Check the destination and permissions.",
   remotePruneHead: "Pruning would remove the target of the remote’s default branch. Fetch without pruning or update its HEAD first.",
   remoteUnsupported: "This remote configuration can’t be changed safely here.",
 };
@@ -108,7 +114,7 @@ interface IndexEntry {
   recovered?: Receipt["status"];
 }
 
-export type Operation = "createTag" | "deleteTag" | "fetch" | GitConflictAction["kind"] | GitIntegrationKind | GitBranchAction["kind"]
+export type Operation = "createTag" | "deleteTag" | "publishTag" | "deleteRemoteTag" | "fetch" | GitConflictAction["kind"] | GitIntegrationKind | GitBranchAction["kind"]
   | ReturnType<typeof remoteOperation | typeof worktreeOperation>;
 
 interface OperationEntry {
@@ -169,6 +175,9 @@ export function createActivity() {
       const receipt = { id: ++serial, receiptId: id, at, recovered: status };
       if (recovery.kind === "integration" || recovery.kind === "branch") {
         record(target, { ...receipt, action: "operation", command: recovery.operation, previousHead: recovery.head ?? undefined,
+          outcome: outcome === "applied" ? "completed" : outcome });
+      } else if (recovery.kind === "push") {
+        record(target, { ...receipt, action: "operation", command: recovery.deleting ? "deleteRemoteTag" : "publishTag",
           outcome: outcome === "applied" ? "completed" : outcome });
       } else if (recovery.kind === "tag") {
         record(target, { ...receipt, action: "operation", command: recovery.deleting ? "deleteTag" : "createTag",

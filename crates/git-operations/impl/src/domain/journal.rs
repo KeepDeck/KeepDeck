@@ -34,6 +34,13 @@ pub(crate) enum Operation {
         count: u32,
         lines: bool,
     },
+    Push {
+        push: String,
+        destination: String,
+        reference: Box<str>,
+        before: Option<String>,
+        after: Option<String>,
+    },
     Fetch {
         fetch: String,
         destination: String,
@@ -69,7 +76,8 @@ impl Operation {
     fn supersedes(&self, earlier: &Self) -> bool {
         match (self, earlier) {
             (
-                Self::Fetch { .. }
+                Self::Push { .. }
+                | Self::Fetch { .. }
                 | Self::Tag { .. }
                 | Self::Remote { .. }
                 | Self::Integration { .. }
@@ -98,6 +106,24 @@ impl Operation {
                     && target.bytes().all(|b| b.is_ascii_hexdigit())
                     && head.as_ref().is_none_or(|oid| {
                         oid.len() == target.len() && oid.bytes().all(|b| b.is_ascii_hexdigit())
+                    })
+            }
+            Self::Push {
+                push,
+                destination,
+                reference,
+                before,
+                after,
+            } => {
+                [push, destination]
+                    .iter()
+                    .all(|d| d.len() == 64 && d.bytes().all(|b| b.is_ascii_hexdigit()))
+                    && reference.len() <= 4096
+                    && !reference.chars().any(char::is_control)
+                    && reference.starts_with("refs/tags/")
+                    && before.is_some() != after.is_some()
+                    && before.iter().chain(after).all(|oid| {
+                        matches!(oid.len(), 40 | 64) && oid.bytes().all(|b| b.is_ascii_hexdigit())
                     })
             }
             Self::Fetch {
@@ -177,7 +203,10 @@ impl Record {
             (None, _)
                 if matches!(
                     self.operation,
-                    Operation::Branch { .. } | Operation::Remote { .. } | Operation::Tag { .. }
+                    Operation::Branch { .. }
+                        | Operation::Remote { .. }
+                        | Operation::Tag { .. }
+                        | Operation::Push { .. }
                 ) =>
             {
                 Unknown
@@ -190,6 +219,12 @@ impl Record {
             },
         };
         match self.operation {
+            Operation::Push { after, .. } => GitIndexRecovery::Push {
+                id: self.id,
+                at: self.at,
+                deleting: after.is_none(),
+                status,
+            },
             Operation::Fetch { .. } => GitIndexRecovery::Fetch {
                 id: self.id,
                 at: self.at,

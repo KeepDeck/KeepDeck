@@ -12,6 +12,7 @@ export type BranchTarget = { kind: GitBranchAction["kind"]; oid: string | null; 
 export type TagTarget =
   | { kind: "create"; commit: string }
   | { kind: "show" | "delete"; name: string; oid: string; commit: string };
+export type PushTarget = { kind: "publishTag" | "deleteTag"; name: string; oid: string };
 export type TrackingTarget =
   | { kind: "setUpstream" | "unsetUpstream"; branch: string; upstream: string | null }
   | { kind: "forgetTracking"; reference: string };
@@ -23,7 +24,7 @@ export type WorktreeTarget = { kind: "create"; commit: string; branch: string | 
 export function actionsFor(item: GitItem, workspace: WorkspaceSnapshot, graph: GraphModel,
   activate: (item: NavigationItem) => void, copy: (value: string) => void,
   plan?: (target: PlanTarget) => void,
-  branches?: { tag?(target: TagTarget): void; track?(target: TrackingTarget): void; current: string | null; open(target: BranchTarget): void; reflog(reference: string | null): void },
+  branches?: { push?(target: PushTarget): void; tag?(target: TagTarget): void; track?(target: TrackingTarget): void; current: string | null; open(target: BranchTarget): void; reflog(reference: string | null): void },
   remotes?: { writable: boolean; open(target: RemoteSelection): void },
   worktrees?: { cwd?: string; writable: boolean; open(target: WorktreeTarget): void },
   ranges?: { left?: string; version: string; pin(oid: string): void; show(choice: GitRangeChoice): void }): MenuAction[] {
@@ -96,6 +97,12 @@ export function actionsFor(item: GitItem, workspace: WorkspaceSnapshot, graph: G
         const selected = { name: name.slice("refs/tags/".length), oid: item.oid, commit: item.commit };
         actions.push(
           { id: "showTag", label: "Show tag details…", onSelect: () => branches.tag?.({ kind: "show", ...selected }) },
+          ...branches.push ? [
+            { id: "publishTag", label: "Publish tag…",
+              onSelect: () => branches.push?.({ kind: "publishTag", ...selected }) },
+            { id: "deleteRemoteTag", label: "Delete remote tag…",
+              onSelect: () => branches.push?.({ kind: "deleteTag", ...selected }) },
+          ] : [],
           { id: "deleteTag", label: "Delete local tag…", onSelect: () => branches.tag?.({ kind: "delete", ...selected }) },
         );
       }

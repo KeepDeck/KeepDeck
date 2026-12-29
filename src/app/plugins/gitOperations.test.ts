@@ -230,6 +230,27 @@ describe("Git activation and scope", () => {
     expect(ipc.startPlan).toHaveBeenCalledOnce();
   });
 
+  it("never reuses inspection consent to publish a remote tag or repeat an uncertain push", async () => {
+    const { ipc, service } = fixture();
+    ipc.snapshot.mockResolvedValue(checkout("first"));
+    await service.discover(workspace);
+    await service.snapshot("first");
+    const purpose = { publishTag: { name: "v1", oid: "c".repeat(40) } };
+    ipc.planContact.mockResolvedValue({ scope: "first", token: "read", version: "v", name: "origin",
+      purpose, direction: "push", access: "sshAgent", address: "ssh://example.invalid/repo" });
+    ipc.inspectContact.mockResolvedValue({ scope: "first", version: "v", token: "send", name: "origin",
+      reference: "refs/tags/v1", before: null, after: purpose.publishTag.oid });
+    ipc.startPlan.mockResolvedValue("unknown");
+    const start = (token: string) => activate("gitPlan", token, e => service.startPlan("first", token, e));
+    await service.planContact("first", "v", "origin", "push", "sshAgent", purpose);
+    await activate("gitPlan", "read", e => service.inspectContact("first", "read", e));
+    expect(await start("read")).toEqual(stale);
+    expect(ipc.startPlan).not.toHaveBeenCalled();
+    expect(await start("send")).toMatchObject({ ok: true, value: "unknown" });
+    expect(await start("send")).toEqual(stale);
+    expect(ipc.startPlan).toHaveBeenCalledOnce();
+  });
+
   it("binds an amend to its own single click and cancels only the active publication", async () => {
     const { ipc, service } = fixture();
     ipc.snapshot.mockResolvedValue(checkout("first"));

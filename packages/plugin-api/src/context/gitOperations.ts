@@ -170,6 +170,7 @@ export interface GitRemotePlan {
 
 export type GitIndexRecovery =
   | { kind: "tag"; id: string; at: number; deleting: boolean; status: PublicationStatus }
+  | { kind: "push"; id: string; at: number; deleting: boolean; status: PublicationStatus }
   | { kind: "fetch"; id: string; at: number; status: PublicationStatus }
   | { kind: "remote"; id: string; at: number; operation: GitRemoteAction["kind"]; status: PublicationStatus }
   | { kind: "branch"; id: string; at: number; operation: GitBranchAction["kind"]; head: string | null;
@@ -453,7 +454,19 @@ export interface GitAmend {
 export type GitDirection = "fetch" | "push";
 export type GitAccess = "anonymous" | "systemCredentials" | "sshAgent";
 
-export type GitContactPurpose = "check" | "fetch" | "prune";
+export type GitContactPurpose = "check" | "fetch" | "prune"
+  | { publishTag: { name: string; oid: string } }
+  | { deleteTag: { name: string; oid: string } };
+
+export interface GitPushPlan {
+  scope: string;
+  version: string;
+  token: string;
+  name: string;
+  reference: string;
+  before: string | null;
+  after: string | null;
+}
 
 export interface GitTrackingChange {
   reference: string;
@@ -504,6 +517,7 @@ export type GitNotice = "changed" | "lost";
 export type GitFailure = "unavailable" | "revoked" | "changed" | "notCheckout" | "headUnavailable"
   | "worktreeMain" | "worktreeLocked" | "worktreeDestination" | "worktreeExists" | "worktreeUnsupported"
   | "remoteInvalid" | "remoteUrl" | "remoteExists" | "remoteUnsupported" | "remotePruneHead"
+  | "remoteAlreadyCurrent" | "remoteMissing" | "remoteMismatch" | "pushHooks" | "pushSigning" | "pushRejected"
   | "remoteCredentials" | "remoteCancelled" | "remoteTooLarge" | "remoteTimeout" | "remoteFailed"
   | "tagInvalid" | "tagMessage" | "tagExists" | "tagUnsupported" | "tagIdentity" | "tagSigning"
   | "branchInvalid" | "branchExists" | "branchActive" | "branchUnmerged" | "branchOccupied" | "branchReserved"
@@ -534,7 +548,7 @@ export interface GitOperations {
   planContact(scope: string, version: string, name: string, direction: GitDirection, access: GitAccess, purpose: GitContactPurpose):
     Promise<GitResult<GitContact>>;
   /** Contact once. A download stays isolated until startPlan confirms its separate token. */
-  inspectContact(scope: string, token: string, click: MouseEvent): Promise<GitResult<GitAdvertisement | GitFetchPlan>>;
+  inspectContact(scope: string, token: string, click: MouseEvent): Promise<GitResult<GitAdvertisement | GitFetchPlan | GitPushPlan>>;
   cancelContact(scope: string, token: string): Promise<void>;
   /** Prepare an amend or SSH-signed commit. The agent is contacted only on confirmation. */
   planCommit(scope: string, version: string, message: string, amend: boolean, publicKey: string | null):

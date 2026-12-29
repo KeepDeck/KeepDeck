@@ -5,12 +5,13 @@ import type { StepChange } from "@keepdeck/ui-kit/DiffView";
 import { isEventNode } from "@keepdeck/ui-kit/useAwayClose";
 import { Navigation } from "./Navigation";
 import type { NavigationItem } from "./navigationModel";
-import { actionsFor, type BranchTarget, type GitItem, type OpenMenu, type RemoteSelection, type TagTarget, type TrackingTarget, type WorktreeTarget } from "./objectMenu";
+import { actionsFor, type BranchTarget, type GitItem, type OpenMenu, type RemoteSelection, type PushTarget, type TagTarget, type TrackingTarget, type WorktreeTarget } from "./objectMenu";
 import { WorktreeForm } from "./WorktreeForm";
 import { FetchForm } from "./FetchForm";
 import { ContactForm } from "./ContactForm";
 import { TagForm } from "./TagForm";
 import { TrackingForm } from "./TrackingForm";
+import { PushForm } from "./PushForm";
 import { RemoteForm } from "./RemoteForm";
 import { ReflogForm } from "./ReflogForm";
 import { BranchForm } from "./BranchForm";
@@ -82,6 +83,7 @@ function commitNotice(requirements: GitCommitRequirements | "checking" | "unavai
 
 type Clipboard = Pick<PluginClipboard, "writeText">;
 type FormTarget = { type: "fetch" } | { type: "branch"; action: BranchTarget } | { type: "remote"; action: RemoteSelection }
+  | { type: "push"; action: PushTarget }
   | { type: "tag"; action: TagTarget }
   | { type: "tracking"; action: TrackingTarget }
   | { type: "reflog"; reference: string | null }
@@ -413,6 +415,9 @@ function Panel({ session, graph, git, preview, clipboard }: {
             : target.type === "worktree"
             ? <WorktreeForm git={git} snapshot={snapshot} target={target.action} busy={actions.busy}
                 leaving={leaving} revision={state.settingsRevision ?? 0} close={closeForm} start={startPlan} />
+            : target.type === "push"
+            ? <PushForm git={git} snapshot={snapshot} session={session} target={target.action}
+                busy={actions.busy} leaving={leaving} close={closeForm} />
             : target.type === "tag"
             ? <TagForm git={git} snapshot={snapshot} target={target.action}
                 busy={actions.busy} leaving={leaving} close={closeForm} start={startPlan} />
@@ -582,6 +587,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
           repo?.operation.kind === "none" && head?.kind === "branch" && !actions.busy && !preview.hasDrafts()
             ? target => { enterBody(); integration.open(target); } : undefined,
           canPlan && !actions.busy ? { current, open: action => openForm({ type: "branch", action }),
+            push: action => openForm({ type: "push", action }),
             tag: action => openForm({ type: "tag", action }),
             track: action => openForm({ type: "tracking", action }),
             reflog: reference => openForm({ type: "reflog", reference }) } : undefined,

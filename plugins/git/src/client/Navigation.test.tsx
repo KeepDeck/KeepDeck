@@ -604,6 +604,34 @@ function fetchButton(label: string) {
   return present([...host.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent === label), label);
 }
 
+it.each(["publishTag", "deleteTag"] as const)("reviews %s against the push URL and exact annotated tag", async kind => {
+  const oid = "d".repeat(40);
+  const deleting = kind === "deleteTag";
+  const label = deleting ? "Delete remote tag" : "Publish tag";
+  const { menu, planContact, inspectContact, startPlan } = await client([{ ...ref("refs/tags/release"), oid }], [origin]);
+  const open = menu("release")(label);
+  await act(async () => open.click());
+  expect(planContact).toHaveBeenLastCalledWith("scope", "status", "origin", "push", "sshAgent",
+    { [kind]: { name: "release", oid } });
+  expect(inspectContact).not.toHaveBeenCalled();
+  expect(host.querySelector(".kdg-contact-form")?.textContent).toContain("ssh://example.test/normalized");
+  const plan = { scope: "scope", version: "status", name: "origin", token: "send", reference: "refs/tags/release",
+    before: deleting ? oid : null, after: deleting ? null : oid };
+  const peeled = "c".repeat(40);
+  inspectContact.mockResolvedValueOnce({ ok: true, value: {
+    ...plan, before: deleting ? peeled : null, after: deleting ? null : peeled,
+  } }).mockResolvedValueOnce({ ok: true, value: plan });
+  await act(async () => contactButton("Inspect destination").click());
+  expect(host.querySelector(".kdg-contact-form [role=alert]")).not.toBeNull();
+  expect(host.querySelector(".kdg-contact-form [data-git-plan]")).toBeNull();
+  await act(async () => contactButton("Review again").click());
+  await act(async () => contactButton("Inspect destination").click());
+  expect(host.querySelector(".kdg-contact-form")?.textContent).toContain("refs/tags/release");
+  expect(startPlan).not.toHaveBeenCalled();
+  await act(async () => contactButton(label).click());
+  expect(startPlan).toHaveBeenCalledExactlyOnceWith("scope", "send", expect.any(MouseEvent));
+});
+
 it("reviews pruning before updating, refreshes the graph and keeps a separate result for a failed second remote", async () => {
   const { git, planContact, inspectContact, startPlan } = await client([], [origin, { ...origin, name: "backup" }]);
   await act(async () => fetchButton("Fetch").click());

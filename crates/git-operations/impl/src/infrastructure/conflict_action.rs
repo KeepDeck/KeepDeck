@@ -1,3 +1,4 @@
+use super::contact::{push_failure, Slot, Transfer};
 use super::{conflict, guarded, journal::Journal, GitOperations, Handler, Response, Write};
 use crate::domain::wire::{
     GitConflictAction, GitConflictActionRequest, GitConflictChoice, GitConflictOutcome as Outcome,
@@ -5,6 +6,7 @@ use crate::domain::wire::{
 };
 use crate::domain::{wire::GitStartRequest, Approval, Event, Observed, OperationWrite};
 use keepdeck_fsm_runtime::{supervised, Events};
+use keepdeck_git::operation::remote::connection::push;
 use keepdeck_git::{
     checkout::Checkout,
     conflict::{self as file, Choice},
@@ -107,20 +109,26 @@ pub(super) fn failure(error: control::Error) -> Failure {
     }
 }
 
+fn take_transfer(slot: Option<Slot>, token: &str) -> Result<Transfer, Failure> {
+    slot.and_then(|slot| slot.lock().unwrap().take())
+        .filter(|(approved, _)| approved == token)
+        .map(|(_, transfer)| transfer)
+        .ok_or(Failure::Stale)
+}
+
 fn recorded(
     journal: &Journal,
     checkout: &Checkout,
     request: OperationWrite,
-    slot: Option<super::contact::Download>,
+    slot: Option<Slot>,
 ) -> Result<Outcome, Failure> {
     let mut download = None;
     let pending = match &request {
         OperationWrite::Start { id, plan } => match plan {
             Approval::Fetch(plan) => {
-                let (_, prepared) = slot
-                    .and_then(|slot| slot.lock().unwrap().take())
-                    .filter(|(token, _)| token == &plan.token)
-                    .ok_or(Failure::Stale)?;
+                let Transfer::Fetch(prepared) = take_transfer(slot, &plan.token)? else {
+                    return Err(Failure::Stale);
+                };
                 let now =
                     keepdeck_git::snapshot::read_for_index(checkout).map_err(|_| Failure::Stale)?;
                 if now.version != plan.version {
@@ -131,6 +139,7 @@ fn recorded(
                 journal.begin_fetch(checkout, id.clone(), receipt)
             }
             Approval::Integration(plan) => journal.begin_integration(checkout, id.clone(), plan),
+            Approval::Push(_) => return Err(Failure::Stale),
             Approval::Worktree(_) => return Err(Failure::WorktreeUnsupported),
             Approval::Remote(plan) => {
                 journal.begin_remote(checkout, id.clone(), plan.action.operation())
@@ -145,7 +154,7 @@ fn recorded(
     .map_err(|_| Failure::IndexJournal)?;
     let result = match request {
         OperationWrite::Start {
-            plan: Approval::Worktree(_),
+            plan: Approval::Worktree(_) | Approval::Push(_),
             ..
         } => Err(Failure::WorktreeUnsupported),
         OperationWrite::Conflict(request) => perform(checkout, &request),
@@ -161,8 +170,13 @@ fn recorded(
             plan: Approval::Tag(plan),
             ..
         } => keepdeck_git::operation::tag::run(
-            checkout, &plan.version, &(&plan.action).into(), &plan.evidence,
-        ).map(to_outcome).map_err(super::tag::failure),
+            checkout,
+            &plan.version,
+            &(&plan.action).into(),
+            &plan.evidence,
+        )
+        .map(to_outcome)
+        .map_err(super::tag::failure),
         OperationWrite::Start {
             plan: Approval::Remote(plan),
             ..
@@ -215,12 +229,12 @@ impl Handler {
         let slot = if matches!(
             &request,
             OperationWrite::Start {
-                plan: Approval::Fetch(_),
+                plan: Approval::Fetch(_) | Approval::Push(_),
                 ..
             }
         ) {
             self.plan = None;
-            self.download.take()
+            self.transfer.take()
         } else {
             None
         };
@@ -241,6 +255,44 @@ impl Handler {
                 {
                     return Ok(super::worktree::confirmed(checkout, displayed)
                         .and_then(|plan| manage_worktree(&target, generation, &plan)));
+                }
+                // Reserve the exact intent under the checkout permit, but release
+                // lifecycle locks before waiting on a remote peer. Publication
+                // consumes immutable scratch data and rechecks the local pin.
+                if let OperationWrite::Start {
+                    id,
+                    plan: Approval::Push(plan),
+                } = &request
+                {
+                    let Ok(Transfer::Push(send)) = take_transfer(slot, &plan.token) else {
+                        return Ok(Err(Failure::Stale));
+                    };
+                    let pending = guarded(
+                        &with_write,
+                        &target,
+                        generation,
+                        Write::Shared(checkout.layout(), Default::default()),
+                        || {
+                            send.verify(checkout).map_err(push_failure)?;
+                            journal
+                                .begin_push(checkout, id.clone(), &plan.name, send.receipt())
+                                .map_err(|_| Failure::IndexJournal)
+                        },
+                    );
+                    return Ok(pending.and_then(|pending| {
+                        let outcome = match send
+                            .publish(checkout, &std::sync::atomic::AtomicBool::new(false))
+                        {
+                            Ok(push::Outcome::Completed) => Ok(Outcome::Completed),
+                            Ok(push::Outcome::Rejected) => Err(Failure::PushRejected),
+                            Ok(push::Outcome::Unknown) => return Ok(Outcome::Unknown),
+                            Err(err) => Err(push_failure(err)),
+                        };
+                        if pending.finish(outcome.is_ok()).is_err() {
+                            return Ok(Outcome::Unknown);
+                        }
+                        outcome
+                    }));
                 }
                 // Continuing or aborting can move shared refs as well as HEAD.
                 let write = match &request {

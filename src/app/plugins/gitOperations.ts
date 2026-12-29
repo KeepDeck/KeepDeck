@@ -141,6 +141,12 @@ function failure(error: unknown): { ok: false; error: GitFailure } {
     case "remoteExists":
     case "remoteUnsupported":
     case "remotePruneHead":
+    case "remoteAlreadyCurrent":
+    case "remoteMissing":
+    case "remoteMismatch":
+    case "pushHooks":
+    case "pushSigning":
+    case "pushRejected":
     case "remoteCredentials":
     case "remoteCancelled":
     case "remoteTooLarge":
@@ -634,7 +640,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
           if (selection.plan !== plan || value.scope !== scope || value.version !== selection.snapshot?.version) {
             return failure("stale");
           }
-          if ("changes" in value && value.changes.length) {
+          if ("reference" in value || ("changes" in value && value.changes.length)) {
             if (!value.token || value.token === token) return failure("stale");
             plan.planToken = value.token;
             plan.planKind = "operation";

@@ -3,9 +3,9 @@ use super::wire::{
     GitBranchPlan, GitBranchRequest, GitCommitPlan, GitCommitPlanRequest, GitFailure,
     GitIntegrationPlan, GitPlanRequest, GitRelation, GitStartRequest,
 };
-use super::wire::{GitContact, GitContactRequest, GitFetchPlan};
-use super::wire::{GitTagPlan, GitTagRequest};
+use super::wire::{GitContact, GitContactRequest, GitFetchPlan, GitPushPlan};
 use super::wire::{GitRemotePlan, GitRemoteRequest, GitWorktreePlan, GitWorktreeRequest};
+use super::wire::{GitTagPlan, GitTagRequest};
 use super::{Effect, Observed, Reply, Selection};
 use std::sync::Arc;
 
@@ -23,6 +23,7 @@ pub(crate) enum Preview {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Approval {
     Fetch(Arc<GitFetchPlan>),
+    Push(Arc<GitPushPlan>),
     Integration(Arc<GitIntegrationPlan>),
     Branch(Arc<GitBranchPlan>),
     Tag(Arc<GitTagPlan>),
@@ -34,6 +35,7 @@ impl Approval {
     fn matches(&self, token: &str, selection: &super::comparison::Comparison) -> bool {
         let (expected, version) = match self {
             Self::Tag(plan) => (&plan.token, &plan.version),
+            Self::Push(plan) => (&plan.token, &plan.version),
             Self::Fetch(plan) => (&plan.token, &plan.version),
             Self::Integration(plan) => (&plan.token, &plan.version),
             Self::Worktree(plan) => (&plan.token, &plan.version),
@@ -60,15 +62,16 @@ pub(super) struct Planner {
 }
 
 impl Planner {
-    pub(super) fn fetch(&self) -> Option<&GitFetchPlan> {
+    pub(super) fn transfer(&self) -> Option<(&str, &str)> {
         match &self.grant {
-            Some(Grant::Operation(Approval::Fetch(plan))) => Some(plan),
+            Some(Grant::Operation(Approval::Fetch(plan))) => Some((&plan.contact, &plan.token)),
+            Some(Grant::Operation(Approval::Push(plan))) => Some((&plan.contact, &plan.token)),
             _ => None,
         }
     }
 
     pub(super) fn stop(&mut self, reason: GitFailure, effects: &mut Vec<Effect>) {
-        if self.fetch().is_some() {
+        if self.transfer().is_some() {
             effects.push(Effect::StopPlan);
         }
         self.grant = None;
@@ -146,8 +149,8 @@ impl Selection {
         // Cancellation may arrive before the approval click crosses IPC.
         if self
             .planner
-            .fetch()
-            .is_some_and(|p| p.contact == token || p.token == token)
+            .transfer()
+            .is_some_and(|(contact, approval)| contact == token || approval == token)
             || self.planner.inspecting.as_deref() == Some(token)
             || matches!(&self.planner.grant, Some(Grant::Contact(p)) if p.token == token)
         {
@@ -199,7 +202,7 @@ impl Selection {
             return;
         };
         if !self.index.begin_write(ask) {
-            if matches!(plan, Approval::Fetch(_)) {
+            if matches!(plan, Approval::Fetch(_) | Approval::Push(_)) {
                 effects.push(Effect::StopPlan);
             }
             effects.push(Effect::Answer(ask, Err(GitFailure::Busy)));

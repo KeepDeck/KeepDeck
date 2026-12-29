@@ -921,7 +921,7 @@ impl State {
                     current.requirements = None;
                     effects.push(Effect::StopRequirements);
                 } else if current.planner.finish(ask, &result) {
-                    if current.planner.fetch().is_none() {
+                    if current.planner.transfer().is_none() {
                         effects.push(Effect::StopPlan);
                     }
                 } else if current.conflict.finish(ask, &result) {
@@ -1085,14 +1085,14 @@ pub(crate) fn work(state: &State) -> Owed<Effect, Event> {
     } else {
         owed
     };
-    // A prepared download owns a temporary repository until approval.
-    let owed = if let (Some(plan), Some(owner)) = (s.planner.fetch(), &state.owner) {
+    // Prepared transfers retain a temporary repository until approval.
+    let owed = if let (Some((_, token)), Some(owner)) = (s.planner.transfer(), &state.owner) {
         owed.after(
             std::time::Duration::from_secs(300),
             Event::CancelContact {
                 owner: owner.clone(),
                 key: s.key.clone(),
-                token: plan.token.clone(),
+                token: token.to_owned(),
             },
         )
     } else {

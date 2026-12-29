@@ -1,11 +1,29 @@
 import type {
-  GitAccess, GitAdvertisement, GitFetchPlan, GitContact, GitDirection, GitOperations, GitRemote, GitResult, GitSnapshot,
+  GitAccess, GitAdvertisement, GitFetchPlan, GitContactPurpose, GitPushPlan, GitContact, GitDirection, GitOperations, GitRemote, GitResult, GitSnapshot,
 } from "@keepdeck/plugin-api";
 import { Button, Segmented } from "@keepdeck/ui-kit";
-import { useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { reasons } from "./GitActivity";
 import { gitName } from "./names";
 import { ConfirmPlan } from "./NavigationForm";
+
+import type { PushPurpose } from "./PushForm";
+
+type Inspection = GitAdvertisement | GitFetchPlan | GitPushPlan;
+
+function samePurpose(asked: GitContactPurpose, received: GitContactPurpose) {
+  if (typeof asked === "string" || typeof received === "string") return asked === received;
+  if ("publishTag" in asked) return "publishTag" in received &&
+    received.publishTag.name === asked.publishTag.name && received.publishTag.oid === asked.publishTag.oid;
+  return "deleteTag" in received && received.deleteTag.name === asked.deleteTag.name && received.deleteTag.oid === asked.deleteTag.oid;
+}
+
+function matchesPush(plan: GitPushPlan, purpose: PushPurpose) {
+  const publish = "publishTag" in purpose;
+  const tag = publish ? purpose.publishTag : purpose.deleteTag;
+  return plan.reference === "refs/tags/" + tag.name &&
+    plan.before === (publish ? null : tag.oid) && plan.after === (publish ? tag.oid : null);
+}
 
 const explanation: Record<GitAccess, string> = {
   anonymous: "Connect over HTTPS without sending credentials.",
@@ -13,7 +31,9 @@ const explanation: Record<GitAccess, string> = {
   sshAgent: "Use your SSH agent to authenticate. The host key must already be trusted.",
 };
 
-export function ContactForm({ git, snapshot, remote, busy, leaving, close, fetch }: {
+export function ContactForm({ git, snapshot, remote, busy, leaving, close, fetch, upload, children }: {
+  children?: ReactNode;
+  upload?: { label: string; purpose: PushPurpose; start(plan: GitPushPlan, click: MouseEvent): void };
   fetch?: {
     prune: boolean;
     start(plan: GitFetchPlan, click: MouseEvent): void;
@@ -28,8 +48,8 @@ export function ContactForm({ git, snapshot, remote, busy, leaving, close, fetch
 }) {
   const { scope, version } = snapshot;
   const { name, url, push } = remote;
-  const purpose = !fetch ? "check" : fetch.prune ? "prune" : "fetch";
-  const [direction, setDirection] = useState<GitDirection>("fetch");
+  const purpose = upload?.purpose ?? (!fetch ? "check" : fetch.prune ? "prune" : "fetch");
+  const [direction, setDirection] = useState<GitDirection>(upload ? "push" : "fetch");
   const [credentials, setCredentials] = useState(false);
   const destination = direction === "push" ? push ?? url : url;
   const access: GitAccess = destination?.startsWith("https://")
@@ -38,7 +58,7 @@ export function ContactForm({ git, snapshot, remote, busy, leaving, close, fetch
   const [attempt, setAttempt] = useState(0);
   const [review, setReview] = useState<GitResult<GitContact>>();
   const [checking, setChecking] = useState(false);
-  const [result, setResult] = useState<GitResult<GitAdvertisement | GitFetchPlan>>();
+  const [result, setResult] = useState<GitResult<Inspection>>();
   const active = useRef<GitContact | null>(null);
   const form = useRef<HTMLElement>(null);
 
@@ -62,7 +82,7 @@ export function ContactForm({ git, snapshot, remote, busy, leaving, close, fetch
       if (reply.ok) {
         const plan = reply.value;
         if (plan.scope !== scope || plan.version !== version || plan.name !== name ||
-            plan.purpose !== purpose || plan.direction !== direction || plan.access !== access || !plan.address || !plan.token) {
+            !samePurpose(purpose, plan.purpose) || plan.direction !== direction || plan.access !== access || !plan.address || !plan.token) {
           release(plan);
           setReview({ ok: false, error: "stale" });
           return;
@@ -84,13 +104,15 @@ export function ContactForm({ git, snapshot, remote, busy, leaving, close, fetch
   function check(plan: GitContact, click: MouseEvent) {
     if (active.current !== plan || leaving || busy) return;
     setChecking(true);
-    function finish(reply: GitResult<GitAdvertisement | GitFetchPlan>) {
+    function finish(reply: GitResult<Inspection>) {
       if (active.current !== plan) return;
       setChecking(false);
       const value = reply.ok ? reply.value : undefined;
       const download = value && "changes" in value ? value : undefined;
-      if (!download?.changes.length) active.current = null;
-      if (value && (value.scope !== scope || value.version !== version || !!download !== !!fetch ||
+      const send = value && "reference" in value ? value : undefined;
+      if (!download?.changes.length && !send) active.current = null;
+      if (value && (value.scope !== scope || value.version !== version || !!download !== !!fetch || !!send !== !!upload ||
+          (send && (!upload || send.name !== name || !send.token || send.token === plan.token || !matchesPush(send, upload.purpose))) ||
           (download && (download.name !== name || download.prune !== !!fetch?.prune ||
             !download.token || download.token === plan.token || (!download.prune && download.changes.some(c => !c.new)))))) {
         setResult({ ok: false, error: "stale" });
@@ -103,42 +125,53 @@ export function ContactForm({ git, snapshot, remote, busy, leaving, close, fetch
   const failure = review && !review.ok ? review.error : result && !result.ok ? result.error : undefined;
   const disabled = busy || leaving || checking;
   const download = result?.ok && "changes" in result.value ? result.value : undefined;
-  const title = fetch ? "Fetch" : "Check connection";
+  const send = result?.ok && "reference" in result.value ? result.value : undefined;
+  const title = upload?.label ?? (fetch ? "Fetch" : "Check connection");
   return (
     <section ref={form} className="kdg-plan-form kdg-contact-form" aria-label={title}>
       <header><strong>{title}</strong>
-        <Button size="sm" onClick={close}>{result?.ok && !fetch ? "Close" : "Cancel"}</Button>
+        <Button size="sm" onClick={close}>{result?.ok && !fetch && !upload ? "Close" : "Cancel"}</Button>
       </header>
+      {children}
       <strong><bdi>{gitName(name)}</bdi></strong>
-      {!fetch && <Segmented<GitDirection> size="sm" ariaLabel="Destination" value={direction} disabled={disabled}
+      {!fetch && !upload && <Segmented<GitDirection> size="sm" ariaLabel="Destination" value={direction} disabled={disabled}
         onChange={next => { setCredentials(false); setDirection(next); }}
         options={[{ value: "fetch", label: "Fetch destination" }, { value: "push", label: "Push destination" }]} />}
       {review?.ok && <div className="kdg-plan-source kd-selectable">
         <span>Server address</span><bdi>{gitName(review.value.address)}</bdi>
       </div>}
       {access === "sshAgent" ? <strong>SSH agent</strong> :
-        <Segmented<GitAccess> size="sm" ariaLabel="HTTPS access" value={access} disabled={disabled || !!download}
+        <Segmented<GitAccess> size="sm" ariaLabel="HTTPS access" value={access} disabled={disabled || !!download || !!send}
           onChange={next => setCredentials(next === "systemCredentials")}
           options={[{ value: "anonymous", label: "Anonymous" }, { value: "systemCredentials", label: "System credentials" }]} />}
       <p>{explanation[access]}</p>
       {!review && <p role="status">Reading local settings…</p>}
       {checking && <p role="status">{fetch ? "Downloading into temporary storage…" : "Reading branches and tags…"}</p>}
       {failure && <p role="alert">{reasons[failure]}</p>}
+      {send && upload && <>
+        <div className="kdg-plan-source kd-selectable">
+          <span>Remote reference</span><bdi>{gitName(send.reference)}</bdi>
+          <span>Current</span><code>{send.before ?? "Not advertised"}</code>
+          <span>Requested</span><code>{send.after ?? "Delete"}</code>
+        </div>
+        <p>{send.after ? "Publish the tag and its reachable objects." : "Delete the tag on the server. Your local tag stays intact."}</p>
+        <ConfirmPlan key={send.token} plan={send} disabled={disabled} label={upload.label} start={upload.start} />
+      </>}
       {download && fetch && (download.changes.length
         ? <TrackingChanges plan={download} disabled={disabled} start={fetch.start} />
         : <p role="status">Already up to date · {download.heads} remote branches</p>)}
       {result?.ok && "branches" in result.value && <p role="status">Connected. Branches {result.value.branches} · Tags {result.value.tags}.
         {" "}Write access was not checked.</p>}
       {review?.ok && !checking && !result && <>
-        <p>{fetch
+        <p>{upload ? "Check this push address first. Sending changes requires a separate confirmation." : fetch
           ? "Download branches for review. Tracking refs won’t change until you apply the update."
           : "Read branch and tag names only. No files will be fetched or changes pushed."}</p>
-        <ConfirmPlan plan={review.value} disabled={disabled} label={fetch ? "Download for review" : "Check remote"} start={check} />
+        <ConfirmPlan plan={review.value} disabled={disabled} label={fetch ? "Download for review" : upload ? "Inspect destination" : "Check remote"} start={check} />
       </>}
       {fetch && !checking && <Button size="sm" disabled={disabled}
         onClick={() => fetch.skip(download?.changes.length === 0 ? "Up to date" : failure ? reasons[failure] : "Skipped")}>
         {download?.changes.length === 0 ? "Continue" : "Skip remote"}</Button>}
-      {(failure || (result && !fetch)) && <Button size="sm" disabled={disabled}
+      {(failure || (result && !fetch && !upload)) && <Button size="sm" disabled={disabled}
         onClick={() => setAttempt(value => value + 1)}>Review again</Button>}
     </section>
   );
