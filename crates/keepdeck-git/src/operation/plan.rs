@@ -1,0 +1,285 @@
+//! Read-only preview of a merge into the checked-out branch or a linear
+//! rebase of that branch onto a commit from the visible graph.
+use super::{control::Error, git, oid, Operation};
+use crate::{
+    checkout::Checkout,
+    cmd, guard,
+    refs::Reference,
+    snapshot::{self, Snapshot, SnapshotError},
+    GitError,
+};
+use keepdeck_fs::beneath::{open_dir, stat_beneath};
+use std::io::{BufWriter, ErrorKind, Seek, Write};
+use std::path::Path;
+
+use Error::{Busy, Changed, Dirty, Unavailable, Unsupported};
+
+const MAX_COMMITS: usize = 256;
+const MAX_BYTES: usize = 512 * 1024;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Kind {
+    Merge,
+    Rebase,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Relation {
+    Current,
+    FastForward,
+    Diverged,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Plan {
+    pub head: String,
+    pub target: String,
+    pub branch: String,
+    pub relation: Relation,
+    /// Incoming commits for merge or fast-forward, otherwise the linear replay, parents first.
+    pub commits: Vec<Entry>,
+    /// A remote-tracking ref contains at least one commit to replay.
+    pub published: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Entry {
+    pub oid: String,
+    pub subject: String,
+}
+
+fn observe(checkout: &Checkout, version: &str) -> Result<Snapshot, Error> {
+    let snap = snapshot::read_for_index(checkout).map_err(|e| match e {
+        SnapshotError::Changed => Changed,
+        SnapshotError::Unavailable => Unavailable,
+    })?;
+    if snap.version != version {
+        return Err(Changed);
+    }
+    if snap.operation != Some(Operation::None) {
+        return Err(Busy);
+    }
+    if snap.status.detached || snap.status.submodules_unchecked {
+        return Err(Unsupported);
+    }
+    if !snap.status.entries.is_empty() {
+        return Err(Dirty);
+    }
+    // A boundary or graft can change ancestry without moving either tip.
+    let common = open_dir(&checkout.layout().common).map_err(|_| Unavailable)?;
+    for file in ["shallow", "info/grafts"] {
+        if !stat_beneath(&common, Path::new(file)).is_err_and(|e| e.kind() == ErrorKind::NotFound) {
+            return Err(Unsupported);
+        }
+    }
+    if !git(
+        checkout.selected(),
+        &[
+            "for-each-ref",
+            "--count=1",
+            "--format=%(objectname)",
+            "refs/replace/",
+        ],
+    )?
+    .is_empty()
+    {
+        return Err(Unsupported);
+    }
+    Ok(snap)
+}
+
+fn direct(refs: &[Reference], name: &str, expected: &str) -> Result<(), Error> {
+    if !name.starts_with("refs/heads/") && !name.starts_with("refs/remotes/") {
+        return Err(Unsupported);
+    }
+    let entry = refs
+        .iter()
+        .find(|r| r.name == name.as_bytes())
+        .ok_or(Changed)?;
+    if entry.symbolic.is_some() {
+        return Err(Unsupported);
+    }
+    if entry.oid != expected {
+        return Err(Changed);
+    }
+    Ok(())
+}
+
+// Subtract the pinned graph tips from one commit. No output means at
+// least one of those tips reaches it. Never use --all (includes private
+// namespaces) or pass a user-provided ref as a revision expression.
+fn reachable<'a>(
+    root: &Path,
+    id: &str,
+    tips: impl Iterator<Item = &'a str>,
+) -> Result<bool, Error> {
+    let mut input = tempfile::tempfile().map_err(|_| Unavailable)?;
+    {
+        let mut out = BufWriter::new(&mut input);
+        writeln!(out, "{id}").map_err(|_| Unavailable)?;
+        for tip in tips {
+            writeln!(out, "^{tip}").map_err(|_| Unavailable)?;
+        }
+        out.flush().map_err(|_| Unavailable)?;
+    }
+    input.rewind().map_err(|_| Unavailable)?;
+    let (command, shown) = guard::command(root, &["rev-list", "--max-count=1", "--stdin"]);
+    let result = cmd::run_interruptible(
+        command,
+        input.into(),
+        shown,
+        Some(65),
+        Some(cmd::GIT_TIMEOUT),
+        None,
+    )?;
+    if result.truncated {
+        return Err(Unavailable);
+    }
+    Ok(result.bytes.is_empty())
+}
+
+fn common_base(root: &Path, head: &str, target: &str) -> Result<String, Error> {
+    let result = match guard::read(root, &["merge-base", "--all", "--", head, target], 65) {
+        Err(GitError::Command {
+            status: Some(1), ..
+        }) => return Err(Unsupported),
+        other => other?,
+    };
+    if result.truncated {
+        return Err(Unsupported);
+    }
+    // Require exactly one best base, including in a criss-cross history.
+    oid(
+        result.bytes.strip_suffix(b"\n").ok_or(Unsupported)?,
+        head.len(),
+    )
+    .ok_or(Unsupported)
+}
+
+fn entries(
+    root: &Path,
+    tip: &str,
+    exclude: &str,
+    linear_base: Option<&str>,
+) -> Result<Vec<Entry>, Error> {
+    let result = guard::read(
+        root,
+        &[
+            "log",
+            "--topo-order",
+            "--reverse",
+            &format!("--max-count={}", MAX_COMMITS + 1),
+            "-z",
+            "--no-decorate",
+            "--no-notes",
+            "--no-color",
+            "--no-show-signature",
+            "--no-patch",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--encoding=UTF-8",
+            "--format=%H%x00%P%x00%s",
+            tip,
+            &format!("^{exclude}"),
+            "--",
+        ],
+        MAX_BYTES,
+    )?;
+    if result.truncated {
+        return Err(Unsupported);
+    }
+    let raw = result.bytes.strip_suffix(&[0]).ok_or(Unavailable)?;
+    let mut fields = raw.split(|b| *b == 0);
+    let mut commits: Vec<Entry> = Vec::new();
+    while let Some(id) = fields.next() {
+        if commits.len() >= MAX_COMMITS {
+            return Err(Unsupported);
+        }
+        let parents = fields.next().ok_or(Unavailable)?;
+        let subject = fields.next().ok_or(Unavailable)?;
+        if let Some(base) = linear_base {
+            let previous = commits.last().map_or(base, |c| c.oid.as_str());
+            if parents != previous.as_bytes() {
+                return Err(Unsupported);
+            }
+        }
+        commits.push(Entry {
+            oid: oid(id, tip.len()).ok_or(Unavailable)?,
+            subject: String::from_utf8_lossy(subject).into_owned(),
+        });
+    }
+    if commits.last().is_none_or(|last| last.oid != tip) {
+        return Err(Unavailable);
+    }
+    Ok(commits)
+}
+
+/// The caller must repeat this read under the write permit before starting.
+pub fn preview(
+    checkout: &Checkout,
+    version: &str,
+    kind: Kind,
+    target: &str,
+    reference: Option<&str>,
+) -> Result<Plan, Error> {
+    if checkout.selected() != checkout.layout().root {
+        return Err(Unsupported);
+    }
+    let root = checkout.selected();
+    let snap = observe(checkout, version)?;
+    let head = snap.status.oid.ok_or(Unsupported)?;
+    let refs = snap.refs.ok_or(Unsupported)?;
+    let branch = String::from_utf8(snap.status.branch.ok_or(Unsupported)?.into_vec())
+        .map_err(|_| Unsupported)?;
+    let current = format!("refs/heads/{branch}");
+    direct(&refs, &current, &head)?;
+    if git(root, &["symbolic-ref", "--no-recurse", "HEAD"])? != format!("{current}\n").as_bytes() {
+        return Err(Unsupported);
+    }
+    let target = oid(target.as_bytes(), head.len())
+        .filter(|id| !id.bytes().any(|b| b.is_ascii_uppercase()))
+        .ok_or(Unsupported)?;
+    if let Some(name) = reference {
+        direct(&refs, name, &target)?;
+    }
+    if git(root, &["cat-file", "-t", &target])? != b"commit\n"
+        || !reachable(
+            root,
+            &target,
+            refs.iter().filter_map(|r| r.commit.as_deref()),
+        )?
+    {
+        return Err(Unsupported);
+    }
+    let base = common_base(root, &head, &target)?;
+    let relation = if base == target {
+        Relation::Current
+    } else if base == head {
+        Relation::FastForward
+    } else {
+        Relation::Diverged
+    };
+    let (commits, published) = match (relation, kind) {
+        (Relation::Current, _) => (Vec::new(), false),
+        (Relation::Diverged, Kind::Rebase) => {
+            let commits = entries(root, &head, &target, Some(&base))?;
+            // In a verified linear chain, every later commit contains the first.
+            let remotes = refs
+                .iter()
+                .filter(|r| r.name.starts_with(b"refs/remotes/"))
+                .map(|r| r.oid.as_str());
+            let published = reachable(root, &commits.first().ok_or(Unavailable)?.oid, remotes)?;
+            (commits, published)
+        }
+        _ => (entries(root, &target, &head, None)?, false),
+    };
+    observe(checkout, version)?;
+    Ok(Plan {
+        head,
+        target,
+        branch,
+        relation,
+        commits,
+        published,
+    })
+}

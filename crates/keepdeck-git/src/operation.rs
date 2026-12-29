@@ -2,6 +2,7 @@
 //! nor their absence identify an operation or say whether it can continue.
 
 pub mod control;
+pub mod plan;
 
 use crate::checkout::Checkout;
 use crate::guard;
