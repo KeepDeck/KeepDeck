@@ -38,6 +38,7 @@ type Source =
 type Selection = {
   target: GitTarget;
   stopWaiting?: () => void;
+  releaseReview?: () => void;
   scope?: string;
   reading?: boolean;
   checkingCommit?: boolean;
@@ -194,7 +195,7 @@ function targetOf(roots: Roots, ref: WorkspaceRef, teamId?: string): GitTarget |
 
 interface WorktreeDoors {
   // Host only. Never hand a plugin the activation key.
-  onReviewScope?(scope: { owner: string; key: string; target: GitTarget; current(): boolean }): void;
+  onReviewScope?(scope: { owner: string; key: string; target: GitTarget; current(): boolean }): () => void;
   pickParent(): Promise<string | null>;
   open(path: string): Promise<boolean>;
 }
@@ -254,10 +255,16 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
       });
     }
 
+    function clearSelection() {
+      const previous = selected;
+      selected = undefined;
+      previous?.stopWaiting?.();
+      previous?.releaseReview?.();
+    }
+
     function invalidate(selection: Selection, cause: GitFailure) {
       selection.failure = cause;
-      selection.stopWaiting?.();
-      selected = undefined;
+      clearSelection();
       retireOwner();
     }
 
@@ -546,8 +553,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
     const service: GitOperations = {
       async discover(workspace, teamId, signal) {
         if (revoked || !active() || signal?.aborted) return failure("revoked");
-        selected?.stopWaiting?.();
-        selected = undefined;
+        clearSelection();
         const target = targetOf(roots, workspace, teamId);
         if (!target) {
           retireOwner();
@@ -582,7 +588,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
             return { ...result, setup: setupAccess(selection, owner, sequence, cwd) };
           }
           if (result.ok && result.value.extent === "checkout" && owner) {
-            doors?.onReviewScope?.({ owner, key: result.value.scope, target, current: () => current(selection) });
+            selection.releaseReview = doors?.onReviewScope?.({ owner, key: result.value.scope, target, current: () => current(selection) });
           }
           return result;
         } finally {
@@ -935,7 +941,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
       waitForChange: (scope) => read(scope, "waiting", ipc.wait),
       close(scope) {
         if (!selected || typeof scope !== "string" || selected.scope !== scope) return;
-        selected = undefined;
+        clearSelection();
         retireOwner();
       },
     };
@@ -945,8 +951,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
       revoke() {
         if (revoked) return;
         revoked = true;
-        selected?.stopWaiting?.();
-        selected = undefined;
+        clearSelection();
         retireOwner();
       },
     };

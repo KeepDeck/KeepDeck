@@ -209,6 +209,7 @@ export function useAppController(runtime: AppRuntime) {
     openStats: modal.openStats,
     selectWeek: statsView.selectWeek,
     canOpenDialog,
+    showReview: modal.showReview,
     canOpenTasks: modal.canOpenTasks,
     openTasks: modal.openTasks,
     pushAlert,
@@ -625,6 +626,8 @@ export function useAppController(runtime: AppRuntime) {
       ? { open: dock !== "hidden", onToggle: () => tools.current?.toggle() }
       : null,
     closeArtifacts: modal.closeArtifacts,
+    review: modal.review,
+    closeReview: modal.closeReview,
     /** The Tasks door, gated like the artifacts one: null while the
      * feature is off, so the bar shows no way into a refusal. */
     openTasks: tasksDoors.open,

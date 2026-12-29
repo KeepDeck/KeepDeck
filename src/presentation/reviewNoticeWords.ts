@@ -1,3 +1,5 @@
+import type { GitName } from "../ipc/generated/gitOperations/GitName";
+
 export function reviewTitle(number: number): string {
   return `Review ${number}`;
 }
@@ -9,9 +11,8 @@ export function reviewMailBody(number: number): string {
   return reviewTitle(number) + " was published in KeepDeck.";
 }
 
-export function publishedReview(messages: readonly { body: string; quote: string | null }[]): string {
-  const comments = messages.map(({ body, quote }) => quote
-    ? `${quote.split("\n").map(line => `> ${line}`).join("\n")}\n${body}`
-    : body);
-  return ["Published comments from the original snapshot. The current files may differ.", ...comments].join("\n\n");
+export function reviewLocation(path: GitName, side: string, lines: { start: number; end: number }) {
+  const name = typeof path === "string" ? path : path.bytes.map(b => "\\x" + b.toString(16).padStart(2, "0")).join("");
+  const range = lines.start + 1 === lines.end ? "line " + lines.end : "lines " + (lines.start + 1) + "–" + lines.end;
+  return [name, side, range].join(" · ");
 }

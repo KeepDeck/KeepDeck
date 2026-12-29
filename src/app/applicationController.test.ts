@@ -69,6 +69,7 @@ function ui() {
     openSettings: vi.fn(() => true),
     openUsage: vi.fn(() => true),
     canOpenDialog: vi.fn(() => true),
+    showReview: vi.fn(),
     canOpenTasks: vi.fn(() => true),
     openTasks: vi.fn(() => true),
     setCreating: vi.fn(),

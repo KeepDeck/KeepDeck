@@ -1,3 +1,4 @@
+import type { ReviewDestination } from "./reviewNotices";
 /**
  * The app's UI as the application controller reaches it: the close flow
  * with what the app carries a close out with, and the one binding that fills
@@ -48,6 +49,7 @@ export interface ApplicationUiParts {
   openStats(tab?: StatsTab | null): boolean;
   selectWeek(week: number | null): void;
   canOpenDialog: boolean;
+  showReview(review: ReviewDestination): void;
   canOpenTasks: boolean;
   openTasks(focus?: TaskFocus | null, arrival?: Arrival): boolean;
   pushAlert(title: string, message: string): void;
@@ -76,6 +78,7 @@ export function useApplicationUiBinding(application: ApplicationController, part
         return current().openStats(tab);
       },
       canOpenDialog: () => current().canOpenDialog,
+      showReview: review => current().showReview(review),
       canOpenTasks: () => current().canOpenTasks,
       openTasks: (focus, arrival) => current().openTasks(focus, arrival),
       setCreating: (next) => current().setCreating(next),

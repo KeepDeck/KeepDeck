@@ -2,10 +2,12 @@ import { createReviewFeed } from "./reviewFeed";
 import type { NotificationSource } from "../domain/notifications";
 import { isWorkspaceInstance } from "../domain/workspaceInstance";
 import type { GitTarget } from "../ipc/generated/gitOperations/GitTarget";
-import { reviewNotices, type ReviewScope } from "../ipc/reviewNotices";
-import { publishedReview, reviewPublished, reviewTitle, reviewUnavailable } from "../presentation/reviewNoticeWords";
+import { reviewNotices, type NoticeThread, type ReviewChoice, type ReviewScope } from "../ipc/reviewNotices";
+import { reviewPublished, reviewTitle } from "../presentation/reviewNoticeWords";
 import type { NotificationCenter } from "./notificationCenter";
 import { getSettings, subscribeSettings } from "./settingsManager";
+
+export type { NoticeThread, ReviewChoice } from "../ipc/reviewNotices";
 
 interface Selection extends ReviewScope {
   target: GitTarget;
@@ -14,8 +16,24 @@ interface Selection extends ReviewScope {
 
 type ReviewSource = Extract<NotificationSource, { type: "review" }>;
 
+export interface ReviewDestination {
+  workspace: ReviewSource["workspace"];
+  number: number;
+  choices: ReviewChoice[];
+  current(): boolean;
+  subscribe(listener: () => void): () => void;
+  thread(id: string, after: number): Promise<NoticeThread | null>;
+}
+
 export function createReviewNotices(notify: NotificationCenter["notify"], port = reviewNotices) {
   let selected: Selection | undefined;
+  let opening = 0;
+  const listeners = new Set<() => void>();
+  function replaceScope(scope: Selection | undefined) {
+    selected = scope;
+    opening++;
+    for (const listener of listeners) listener();
+  }
   let unsubscribe: (() => void) | undefined;
   const feed = createReviewFeed(port.changed, async () => {
     if (selected) await read(selected);
@@ -47,8 +65,9 @@ export function createReviewNotices(notify: NotificationCenter["notify"], port =
 
   return {
     select(scope: Selection) {
-      selected = scope;
+      replaceScope(scope);
       feed.refresh();
+      return () => { if (selected === scope) replaceScope(undefined); };
     },
     start() {
       if (unsubscribe) return;
@@ -61,22 +80,38 @@ export function createReviewNotices(notify: NotificationCenter["notify"], port =
       });
       feed.start();
     },
-    async open(source: ReviewSource, show: (title: string, text: string) => void) {
+    async open(source: ReviewSource, show: (review: ReviewDestination | null) => void) {
       const scope = selected;
-      const title = reviewTitle(source.number);
+      const turn = ++opening;
       if (!scope || !live(scope) || scope.target.workspace !== source.workspace.id
         || scope.target.instance !== source.workspace.instance) {
-        show(title, reviewUnavailable);
+        show(null);
         return;
       }
-      const messages = await port.open(scope, source).catch(() => null);
-      if (live(scope)) show(title, messages ? publishedReview(messages) : reviewUnavailable);
+      const choices = await port.open(scope, source).catch(() => null);
+      if (turn !== opening || !live(scope)) return;
+      if (!choices?.length) return show(null);
+      show({
+        workspace: source.workspace,
+        number: source.number,
+        choices,
+        current: () => live(scope),
+        subscribe(listener) {
+          listeners.add(listener);
+          return () => listeners.delete(listener);
+        },
+        async thread(id, after) {
+          if (!live(scope)) return null;
+          const page = await port.thread(scope, source, id, after).catch(() => null);
+          return live(scope) ? page : null;
+        },
+      });
     },
     dispose() {
       feed.dispose();
       unsubscribe?.();
       unsubscribe = undefined;
-      selected = undefined;
+      replaceScope(undefined);
       unconfirmed.clear();
     },
   };

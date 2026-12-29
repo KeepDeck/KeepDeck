@@ -281,9 +281,23 @@ pub(crate) async fn review_notices<R: tauri::Runtime>(
     }
     let deadline = Instant::now() + Duration::from_secs(15);
     let page = service.access.lifecycle.borrow().value.page;
-    let scope = git.review_access(owner, key).await.map_err(|_| ())?;
-    let db = service.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || collect(&db, scope, page, action, deadline))
+    let reading = matches!(action, Action::Threads { .. } | Action::Thread { .. });
+    let scope = git
+        .review_access(owner.clone(), key.clone())
         .await
-        .map_err(|_| ())?
+        .map_err(|_| ())?;
+    let db = service.inner().clone();
+    let result =
+        tauri::async_runtime::spawn_blocking(move || collect(&db, scope, page, action, deadline))
+            .await
+            .map_err(|_| ())??;
+    if reading {
+        let scope = git.review_access(owner, key).await.map_err(|_| ())?;
+        let state = service.access.lifecycle.borrow();
+        let _held = scope.hold(state.value.live_roots()).ok_or(())?;
+        if state.value.page != page || Instant::now() >= deadline {
+            return Err(());
+        }
+    }
+    Ok(result)
 }

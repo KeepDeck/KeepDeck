@@ -1,3 +1,4 @@
+import type { GitName } from "./generated/gitOperations/GitName";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
@@ -16,9 +17,22 @@ export interface ReviewNotice extends ReviewLink {
   number: number;
 }
 
-export interface ReviewMessage {
+export interface ReviewChoice {
+  thread: string;
+  location: { path: GitName; side: "Before" | "After"; lines: { start: number; end: number } } | null;
+}
+
+export interface ReviewPost {
+  id: string;
   body: string;
+  round: number;
+}
+
+export interface NoticeThread {
+  root: ReviewPost;
   quote: string | null;
+  replies: ReviewPost[];
+  next: number | null;
 }
 
 export const reviewNotices = {
@@ -27,6 +41,8 @@ export const reviewNotices = {
   received: ({ owner, key }: ReviewScope, { id, publication }: ReviewNotice, accepted: boolean) =>
     invoke<void>("review_notices", { owner, key, action: { kind: "receipt", id, publication, accepted } }),
   open: ({ owner, key }: ReviewScope, { review, publication }: ReviewLink) =>
-    invoke<ReviewMessage[]>("review_notices", { owner, key, action: { kind: "open", review, publication } }),
+    invoke<ReviewChoice[]>("review_notices", { owner, key, action: { kind: "threads", review, publication } }),
+  thread: ({ owner, key }: ReviewScope, { review, publication }: ReviewLink, thread: string, after: number) =>
+    invoke<NoticeThread>("review_notices", { owner, key, action: { kind: "thread", review, publication, thread, after } }),
   changed: (refresh: () => void) => listen("review-published", refresh),
 };

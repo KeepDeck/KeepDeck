@@ -2,7 +2,7 @@ import { expect, it, vi } from "vitest";
 import { DEFAULT_SETTINGS } from "../domain/settings";
 import { createWorkspaceInstance } from "../domain/workspaceInstance";
 import { createNotificationCenter } from "./notificationCenter";
-import { createReviewNotices } from "./reviewNotices";
+import { createReviewNotices, type ReviewDestination } from "./reviewNotices";
 
 const settings = vi.hoisted(() => ({ enabled: true }));
 vi.mock("./settingsManager", () => ({
@@ -26,7 +26,8 @@ function setup() {
   const port = {
     pending: vi.fn(async () => [notice]),
     received: vi.fn(async () => {}),
-    open: vi.fn(async () => [{ body: "comment", quote: "original" }]),
+    open: vi.fn(async () => [{ thread: "thread", location: null }]),
+    thread: vi.fn(async () => ({ root: { id: "m", round: 1, body: "comment" }, quote: "original", replies: [], next: null })),
     changed: async (cb: () => void) => {
       wake = cb;
       return () => {};
@@ -61,11 +62,15 @@ it("resolves the stored link on click and discards late content on revocation", 
   await vi.waitFor(() => expect(center.getNotifications()).toHaveLength(1));
   const { source } = center.getNotifications()[0];
   if (source.type !== "review") throw new Error();
-  const show = vi.fn();
+  const show = vi.fn<(review: ReviewDestination | null) => void>();
   await carrier.open(source, show);
-  expect(show).toHaveBeenCalledWith("Review 7", expect.stringContaining("> original\ncomment"));
+  const review = show.mock.calls[0][0];
+  if (!review) throw new Error();
+  expect(await review.thread("thread", 0)).toMatchObject({ quote: "original", root: { body: "comment" } });
+  const reply = review.thread("thread", 0);
   const late = carrier.open(source, show);
   revoke();
+  expect(await reply).toBeNull();
   await late;
   expect(show).toHaveBeenCalledTimes(1);
   carrier.dispose();

@@ -36,6 +36,7 @@
 /* After form.css: the welcome screen reuses the form's create button. */
 @import "./welcome.css";
 @import "./confirm.css";
+@import "./reviewDialog.css";
 @import "./palette.css";
 @import "./settings.css";
 @import "./stats.css";

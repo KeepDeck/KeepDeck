@@ -1,6 +1,7 @@
 import { askForPaneBack } from "./app/resumeOutcome";
 import { ArtifactsDialog } from "./components/artifacts/ArtifactsDialog";
 import { GoToWindow } from "./components/goTo/GoToWindow";
+import { ReviewDialog } from "./components/ReviewDialog";
 import { TasksDialog } from "./components/tasks/TasksDialog";
 import { artifactsRegistryReads } from "./app/artifacts/registryRead";
 import { restartToUpdate } from "./app/updateManager";
@@ -135,6 +136,8 @@ function App({ runtime }: { runtime: AppRuntime }) {
     openArtifacts,
     dockControl,
     closeArtifacts,
+    review,
+    closeReview,
     openTaskFromArtifacts,
     openTasks,
     closeTasks,
@@ -482,6 +485,9 @@ function App({ runtime }: { runtime: AppRuntime }) {
               onClose={workspacesWindow.onClose}
               canClose={canCloseDialog}
             />
+          )}
+          {review && (
+            <ReviewDialog review={review} workspace={active} onClose={closeReview} canClose={canCloseDialog} />
           )}
           {tasksOpen && (
             <TasksDialog
