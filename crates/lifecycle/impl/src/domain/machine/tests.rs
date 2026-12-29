@@ -5424,6 +5424,24 @@ fn assignment_uuid_backfills_once_and_waits_for_matching_saved_facts() {
 }
 
 #[test]
+fn closing_a_workspace_releases_its_assignments_even_after_a_late_migration() {
+    let mut facts = start_facts();
+    facts.panes.get_mut(&PaneId(1)).unwrap().assignment_uuid = Some(ASSIGNMENT.into());
+    let mut sim = with_assignments(facts, vec!["b58230e2-459b-4f4a-b8a0-c5e60738d451".into()]);
+    let migration = sim.pending_matching(|cmd| matches!(cmd, Cmd::IdentifyAssignments { .. }));
+    let mut receipt = Sent::new(migration[0].cmd.clone());
+    receipt.outcome = Some(Outcome::Applied { revision: Some(Revision(1)) });
+    assert_eq!(sim.state.assignment_uuid(PaneId(1)), Some(ASSIGNMENT));
+    sim.drive();
+    sim.close(close_workspace());
+    sim.drive();
+    assert!(sim.state.world.panes.is_empty());
+    assert_eq!(sim.state.assignments, Default::default());
+    sim.state.assignments.received(&receipt, &sim.state.world);
+    assert_eq!(sim.state.assignments, Default::default());
+}
+
+#[test]
 fn assignment_uuid_never_repairs_corrupt_or_duplicate_owners_as_missing() {
     let mut facts = start_facts();
     for (id, pane) in &mut facts.panes {

@@ -72,7 +72,7 @@ impl Assignments {
         missing
     }
 
-    pub(super) fn received(&mut self, sent: &Sent) {
+    pub(super) fn received(&mut self, sent: &Sent, world: &World) {
         let Some(revision) = sent.outcome.as_ref().and_then(Outcome::revision) else {
             return;
         };
@@ -110,6 +110,10 @@ impl Assignments {
             } => remember(*pane, uuid),
             Cmd::IdentifyAssignments { assignments } => {
                 for (&pane, uuid) in assignments {
+                    // A boot migration can finish after the workspace has closed.
+                    if !world.panes.contains_key(&pane) {
+                        continue;
+                    }
                     // A seat change can overtake a repeated migration receipt.
                     let entry = self.0.entry(pane).or_insert_with(|| Expected {
                         uuid: uuid.clone(),

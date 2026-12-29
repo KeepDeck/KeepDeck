@@ -886,7 +886,13 @@ fn apply_world(state: &mut State, id: OpId) {
         Rows::RemoveWorkspace => {
             state.world.workspaces.remove(&workspace);
             state.world.teams.retain(|_, team| team.workspace != workspace);
-            state.world.panes.retain(|_, pane| pane.workspace != workspace);
+            state.world.panes.retain(|id, pane| {
+                if pane.workspace != workspace {
+                    return true;
+                }
+                state.assignments.remove(id);
+                false
+            });
         }
         Rows::MarkArchived => {
             if let Some(ws) = state.world.workspaces.get_mut(&workspace) {

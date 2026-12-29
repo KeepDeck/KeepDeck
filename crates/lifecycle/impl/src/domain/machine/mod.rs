@@ -616,7 +616,7 @@ fn answered(state: &mut State, id: CommandId, outcome: Outcome, from_page: bool,
     }
     if sent.needs_receipt {
         page::confirm(sent, outcome);
-        if !sent.needs_receipt { state.assignments.received(sent); }
+        if !sent.needs_receipt { state.assignments.received(sent, &state.world); }
         return;
     }
     if sent.answered() {
@@ -640,7 +640,7 @@ fn answered(state: &mut State, id: CommandId, outcome: Outcome, from_page: bool,
         Some(Err(_)) => Outcome::Rejected { why: Why(serde_json::json!({ "kind": "failed" })) },
         _ => outcome,
     });
-    state.assignments.received(sent);
+    state.assignments.received(sent, &state.world);
     start::step_answered(state, id.op);
     match seat {
         Some(Ok(panes)) => start::seated(state, id.op, panes, revision),
