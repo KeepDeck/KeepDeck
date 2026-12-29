@@ -440,14 +440,15 @@ describe("Codex terminal lifecycle", () => {
     expect(h.states).toEqual(["waiting", "working", "done"]);
   });
 
-  it("ends an approval answered while an editor held the terminal", async () => {
-    const h = await setup(codex);
+  it.each(["permission", "question"])("ends a %s wait that closed while an editor held the terminal", async (reason) => {
+    const h = await setup(codex, false);
     h.program("working", 110);
-    h.program("blocked", 120, { reason: "permission" });
-    h.program("clear", 130, { app: null });
-    expect(h.activity()).toMatchObject({ state: "waiting", reason: "permission" });
-    h.program("working", 140);
-    expect(h.activity()).toEqual({ state: "working", since: 140 });
+    h.program("done", 120);
+    h.program("blocked", 130, { reason });
+    h.program("clear", 140, { app: null });
+    expect(h.activity()).toMatchObject({ state: "waiting", reason });
+    h.program("working", 150);
+    expect(h.activity()).toEqual({ state: "working", since: 150 });
   });
 
   it("keeps the result of a second turn after a provisional Stop", async () => {

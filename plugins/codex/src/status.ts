@@ -339,9 +339,13 @@ export const normalizeCodexProgram: NonNullable<AgentStatus["program"]>["normali
     case "working":
       if (program === "working") return null;
       if (program === "blocked") return fold({ kind: "resumed", at }, "working");
-      // An approval may have closed while an editor held the terminal.
-      // A first working report cannot answer a Plan question from the rollout.
-      if (running) return fold({ kind: "resumed", reason: "permission", at }, "working");
+      // The terminal's own prompt may have closed while an editor held the
+      // screen. A Plan question the rollout still has open is not its to
+      // answer, and one the turn runs on beside is said again by the fold.
+      if (running) {
+        const planAsks = (state?.questions?.calls.size ?? 0) > 0;
+        return fold(planAsks ? { kind: "resumed", reason: "permission", at } : { kind: "resumed", at }, "working");
+      }
       return fold({ kind: "turn-observed", at }, "working");
     case "blocked": {
       const wait: AgentStatusEvent = { kind: "waiting", at, reason: report.reason === "question" ? "question" : "permission" };
