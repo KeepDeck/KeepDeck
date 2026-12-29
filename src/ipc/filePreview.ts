@@ -1,8 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { PreviewFailure } from "./generated/filePreview/PreviewFailure";
 import type { PreviewOpen } from "./generated/filePreview/PreviewOpen";
+import type { PreviewMode } from "./generated/filePreview/PreviewMode";
+import type { PreviewRender } from "./generated/filePreview/PreviewRender";
 
-export type { PreviewFailure, PreviewOpen };
+export type { PreviewFailure, PreviewOpen, PreviewMode, PreviewRender };
 
 function failure(reason: unknown): PreviewFailure {
   switch (reason) {
@@ -33,4 +35,10 @@ async function request<T>(command: string, args: Record<string, string>, signal?
 
 export function projectPreviewOpen(path: string, signal?: AbortSignal): Promise<PreviewOpen> {
   return request("project_preview_open", { path }, signal);
+}
+
+export function projectPreviewRender(
+  path: string, version: string, mode: PreviewMode, signal?: AbortSignal,
+): Promise<PreviewRender> {
+  return request("project_preview_render", { path, version, mode }, signal);
 }

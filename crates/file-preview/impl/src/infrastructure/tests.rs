@@ -154,3 +154,43 @@ fn content_selects_the_kind_and_preserves_a_split_character_as_truncated_text() 
         assert!(reply.file.is_binary && reply.file.text.is_none());
     }
 }
+
+#[test]
+fn rendering_needs_the_original_owner_file_and_verified_pixels() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("photo.txt");
+    let current = Arc::new(Mutex::new(roots(dir.path())));
+    let latest = current.clone();
+    let service = Arc::new(Previews::new(move || latest.lock().unwrap().clone()));
+    image::DynamicImage::new_rgb8(5, 3)
+        .save_with_format(&path, image::ImageFormat::Png)
+        .unwrap();
+    let original = request(&service, &path).open().unwrap();
+    assert_eq!(original.kind, PreviewKind::Image);
+    let render = || request(&service, &path).render(&original.version, PreviewMode::Image);
+    assert!(matches!(
+        render(),
+        Ok(PreviewRender::Image {
+            width: 5,
+            height: 3,
+            ..
+        })
+    ));
+    ws(&mut current.lock().unwrap()).directory.generation += 1;
+    assert_eq!(render().unwrap_err(), Error::Changed);
+    let version = request(&service, &path).open().unwrap().version;
+    fs::write(&path, b"GIF89a").unwrap();
+    assert_eq!(
+        request(&service, &path)
+            .render(&version, PreviewMode::Image)
+            .unwrap_err(),
+        Error::Changed
+    );
+    let broken = request(&service, &path).open().unwrap();
+    assert_eq!(
+        request(&service, &path)
+            .render(&broken.version, PreviewMode::Image)
+            .unwrap_err(),
+        Error::Invalid
+    );
+}

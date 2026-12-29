@@ -1,7 +1,8 @@
 //! Single worker at a time, with admission before entering the blocking pool.
 //! Hold no lifecycle borrow while waiting for the worker or reading files.
 use crate::domain::{
-    self, Binding, Effect, Event, PreviewFailure as Error, PreviewOpen, State, TEXT_LIMIT,
+    self, Binding, Effect, Event, PreviewFailure as Error, PreviewKind, PreviewMode, PreviewOpen,
+    PreviewRender, State, IMAGE_LIMIT, TEXT_LIMIT,
 };
 use keepdeck_fs::beneath::{open_beneath, open_dir, stat_beneath, stat_of, Kind, Stat};
 use keepdeck_lifecycle_api::LiveRoots;
@@ -15,6 +16,8 @@ use std::sync::{
     Arc, Mutex,
 };
 use uuid::Uuid;
+
+mod raster;
 
 type Result<T> = std::result::Result<T, Error>;
 
@@ -110,6 +113,34 @@ impl Request {
                 doc.stat.len,
                 version,
             ))
+        })
+    }
+
+    pub fn render(self, expected: &str, mode: PreviewMode) -> Result<PreviewRender> {
+        self.read(|doc, mut bytes, version| {
+            if version != expected {
+                return Err(Error::Changed);
+            }
+            match (mode, domain::kind(&bytes)) {
+                (PreviewMode::Image, Some(PreviewKind::Image)) => {
+                    if doc.stat.len > IMAGE_LIMIT {
+                        return Err(Error::TooLarge);
+                    }
+                    let offset = bytes.len();
+                    bytes.resize(doc.stat.len as usize, 0);
+                    (&doc.file)
+                        .read_exact(&mut bytes[offset..])
+                        .map_err(|_| Error::Changed)?;
+                    self.check()?;
+                    let image = raster::decode(&bytes)?;
+                    Ok(PreviewRender::Image {
+                        src: image.src,
+                        width: image.width,
+                        height: image.height,
+                    })
+                }
+                _ => Err(Error::Unsupported),
+            }
         })
     }
 

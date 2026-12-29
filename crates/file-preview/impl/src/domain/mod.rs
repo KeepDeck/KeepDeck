@@ -43,6 +43,28 @@ pub struct PreviewOpen {
     pub version: String,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, TS)]
+#[ts(export, export_to = "filePreview/")]
+#[serde(rename_all = "camelCase")]
+pub enum PreviewMode {
+    Html,
+    Image,
+}
+
+#[derive(Debug, Serialize, TS)]
+#[ts(export, export_to = "filePreview/")]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum PreviewRender {
+    Html {
+        html: String,
+    },
+    Image {
+        src: String,
+        width: u32,
+        height: u32,
+    },
+}
+
 pub struct Raster {
     pub src: String,
     pub width: u32,

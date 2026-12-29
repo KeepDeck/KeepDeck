@@ -1,7 +1,7 @@
 //! Trusted page adapter. The caller supplies no roots or filesystem grant.
 use crate::window_frame::MAIN;
 use keepdeck_file_preview::{
-    domain::{PreviewFailure, PreviewOpen},
+    domain::{PreviewFailure, PreviewMode, PreviewOpen, PreviewRender},
     infrastructure::Previews,
 };
 use std::sync::Arc;
@@ -38,6 +38,22 @@ pub async fn project_preview_open<R: Runtime>(
     main_page(&webview)?;
     let request = previews.inner().0.begin(request_id, path)?;
     tauri::async_runtime::spawn_blocking(move || request.open())
+        .await
+        .map_err(|_| PreviewFailure::Unavailable)?
+}
+
+#[tauri::command]
+pub async fn project_preview_render<R: Runtime>(
+    webview: Webview<R>,
+    previews: State<'_, FilePreviews>,
+    request_id: String,
+    path: String,
+    version: String,
+    mode: PreviewMode,
+) -> Result<PreviewRender, PreviewFailure> {
+    main_page(&webview)?;
+    let request = previews.inner().0.begin(request_id, path)?;
+    tauri::async_runtime::spawn_blocking(move || request.render(&version, mode))
         .await
         .map_err(|_| PreviewFailure::Unavailable)?
 }
