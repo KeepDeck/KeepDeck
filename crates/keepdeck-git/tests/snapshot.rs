@@ -506,6 +506,23 @@ fn status_reads_both_checkouts_with_relative_worktree_links() {
 }
 
 #[test]
+fn inactive_includes_do_not_require_paths_to_be_resolvable() {
+    let dir = committed();
+    let repo = dir.path();
+    for condition in ["onbranch:other", "gitdir:./elsewhere/", "hasconfig:remote.*.url:other"] {
+        git(repo, &[
+            "config",
+            &format!("includeIf.{condition}.path"),
+            "%(prefix)/share/gitconfig",
+        ]);
+    }
+    assert!(keepdeck_git::status::status(repo).unwrap().entries.is_empty());
+    git(repo, &["switch", "-qc", "other"]);
+    // The active unsupported expansion must still fail closed.
+    assert!(keepdeck_git::status::status(repo).is_err());
+}
+
+#[test]
 fn linked_status_freezes_nested_includes_without_losing_encoding_or_split_index() {
     use keepdeck_git::status::status;
     use std::{env, os::unix::fs::PermissionsExt};
@@ -609,6 +626,11 @@ exec "$REAL_GIT" "$@"
     let path = keepdeck_env::augmented_path();
     for (source, required) in [(&late, false), (&cfg, true)] {
         let original = fs::read(source).unwrap();
+        if source == &late {
+            // The active include has no origin in Git's listing until it
+            // appears during status. Its creation must invalidate the read.
+            fs::remove_file(source).unwrap();
+        }
         fs::write(home.join("change"), format!("\n[filter \"private-driver\"]\n clean = echo ran > {}/ran && exit 1\n required = {required}\n", home.display())).unwrap();
         let child = Command::new(env::current_exe().unwrap())
             .args([

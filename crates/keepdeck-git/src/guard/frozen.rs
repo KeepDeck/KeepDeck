@@ -15,6 +15,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+mod includes;
+
 const CONFIG_BYTES: usize = 1024 * 1024;
 
 fn invalid() -> GitError {
@@ -131,16 +133,6 @@ impl Frozen {
         if dump.truncated {
             return Err(invalid());
         }
-        let config = project(&layout.root, &dump.bytes, &mut sources, usage)?;
-        // An include may have changed before its origin became known.
-        if sources
-            .0
-            .values()
-            .flatten()
-            .any(|s| s.changed > (started.as_secs() as i64, started.subsec_nanos() as i64))
-        {
-            return Err(invalid());
-        }
         let common = tempfile::Builder::new()
             .permissions(fs::Permissions::from_mode(0o700))
             .tempdir()
@@ -150,6 +142,17 @@ impl Frozen {
             .canonicalize()
             .map_err(|_| invalid())?
             .starts_with(&layout.root)
+        {
+            return Err(invalid());
+        }
+        let (config, conditions) = project(&layout.root, &dump.bytes, &mut sources, usage)?;
+        conditions.watch(dir, common.path(), &mut sources)?;
+        // An include may have changed before its origin became known.
+        if sources
+            .0
+            .values()
+            .flatten()
+            .any(|s| s.changed > (started.as_secs() as i64, started.subsec_nanos() as i64))
         {
             return Err(invalid());
         }
@@ -197,12 +200,13 @@ impl Frozen {
 
 // Git's -z listing separates scope, origin and record with NUL. Only
 // the first LF of a record separates the key from a possibly empty value.
-fn project(
+fn project<'a>(
     root: &Path,
-    bytes: &[u8],
+    bytes: &'a [u8],
     sources: &mut Sources,
     usage: Use,
-) -> Result<Vec<u8>, GitError> {
+) -> Result<(Vec<u8>, includes::Conditions<'a>), GitError> {
+    let mut conditions = includes::Conditions::default();
     let mut fields = bytes
         .strip_suffix(&[0])
         .ok_or_else(invalid)?
@@ -245,7 +249,11 @@ fn project(
             }
         }
         match (section, sub, var) {
-            (b"include" | b"includeif", _, b"path") => {
+            (b"includeif", Some(condition), b"path") => {
+                conditions.push(file, condition, value)?;
+                continue;
+            }
+            (b"include", None, b"path") => {
                 sources.include(&file, value.ok_or_else(invalid)?)?;
                 continue;
             }
@@ -313,7 +321,7 @@ fn project(
             Some(b"true"),
         )?;
     }
-    Ok(out)
+    Ok((out, conditions))
 }
 
 fn write_entry(
