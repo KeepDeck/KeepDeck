@@ -46,6 +46,7 @@ function describe(entry: Entry) {
       "worktree.lock": worktreeLabels.lock, "worktree.unlock": worktreeLabels.unlock,
       resolve: "Resolve file", continue: "Continue", skip: "Skip", abort: "Abort",
       initSubmodule: "Initialize submodule", updateSubmodule: "Update submodule",
+      initRepository: "Initialize repository", cloneRepository: "Clone repository",
       discard: "Discard changes", restoreDiscard: "Restore discarded changes",
       reset: "Reset", restoreReset: "Restore reset point",
       createTag: "Create tag", deleteTag: "Delete local tag",
@@ -62,6 +63,11 @@ function describe(entry: Entry) {
     if (entry.outcome === "empty") return name + " · No changes to apply. No commit was created.";
     if (entry.outcome === "paused") return name + " · Interactive rebase paused.";
     if (entry.outcome === "conflict") return name + " · Git stopped at a conflict.";
+    if ((entry.command === "initRepository" || entry.command === "cloneRepository")
+        && (entry.outcome === "partial" || entry.outcome === "unknown")) {
+      return name + (entry.outcome === "partial" ? " · Partially installed." : " · Installation unconfirmed.")
+        + " Inspect the folder before trying again.";
+    }
     if (entry.outcome === "partial") return name + " · Partially applied. Check the directory and branch before retrying.";
     if (entry.command === "publishBranch" || entry.command === "forceBranch" || entry.command === "publishTag" ||
         entry.command === "deleteRemoteTag" || entry.command === "deleteRemoteBranch") {

@@ -99,6 +99,7 @@ export function createSession(git: GitOperations, initial: VisibleView) {
   const options = new Map<string, CommitOptions>();
   const pendingActions = new Map<string, Operation>();
   const pendingCommits = new Set<string>();
+  const pendingSetups = new Set<string>();
   const activity = createActivity();
   let state: SessionState = { facts: initial, loading: false, watchLost: false, draft: "" };
   let instance = initial.workspace.instance;
@@ -128,7 +129,8 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     const selection = target ? { target, retryChange, reading: false, queued: false, waiting: false } : undefined;
     active = selection;
     publish({
-      facts, teamId, setup: undefined, setupStatus: undefined, scope: undefined, snapshot: undefined, index: undefined, draft: "", requirements: undefined, loading: !!selection,
+      facts, teamId, setup: undefined, setupStatus: target && pendingSetups.has(target) ? "cancelling" : undefined,
+      scope: undefined, snapshot: undefined, index: undefined, draft: "", requirements: undefined, loading: !!selection,
       options: undefined, cancellation: undefined, stagedChanged: false,
       applying: target ? pendingActions.get(target) : undefined,
       committing: !!target && pendingCommits.has(target),
@@ -589,15 +591,35 @@ export function createSession(git: GitOperations, initial: VisibleView) {
       if (!selection || !state.setup || state.setupStatus || state.facts.place === "hidden" || !state.facts.interactive) return;
       const task = new AbortController();
       selection.setup = task;
+      pendingSetups.add(selection.target);
       const run = state.setup.run(request, click, task.signal);
       publish({ setupStatus: request.kind });
       const reply = await run.catch(unavailable);
-      if (active !== selection) return;
       selection.setup = undefined;
+      pendingSetups.delete(selection.target);
+      if (disposed) return;
+      const status = reply.ok ? reply.value === "partial" ? "partial" : "unknown" : reply.error;
+      if (active !== selection) {
+        // Hiding the panel requests cancellation. A late install may
+        // still finish, so retain its verdict only for the original root.
+        if (reply.ok || status === "unavailable") {
+          activity.operation(selection.target, request.kind === "init" ? "initRepository" : "cloneRepository",
+            reply.ok ? reply.value : "unknown");
+        }
+        if (state.facts.place !== "hidden" && targetOf(state.facts, state.teamId) === selection.target) {
+          if (reply.ok && reply.value === "completed" && active && !state.scope) {
+            start(state.facts, state.teamId);
+            return;
+          }
+          publish({ setupStatus: reply.ok && reply.value === "completed" ? undefined : status,
+            recent: activity.forTarget(selection.target, state.scope?.recovery, state.scope?.earlierRecovery) });
+        }
+        return;
+      }
       if (reply.ok && reply.value === "completed") {
         start(state.facts, state.teamId);
       } else {
-        publish({ setupStatus: reply.ok ? reply.value === "partial" ? "partial" : "unknown" : reply.error });
+        publish({ setupStatus: status });
       }
     },
     cancelSetup() {
@@ -606,7 +628,7 @@ export function createSession(git: GitOperations, initial: VisibleView) {
       publish({ setupStatus: "cancelling" });
     },
     select(teamId?: string) {
-      if (disposed || state.facts.place === "hidden") return;
+      if (disposed || state.facts.place === "hidden" || active?.setup) return;
       if (state.setup || teamId !== state.teamId || (!active && state.failure && targetOf(state.facts, teamId))) {
         start(state.facts, teamId);
       }

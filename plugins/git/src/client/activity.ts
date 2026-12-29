@@ -125,7 +125,7 @@ export const stashLabels = {
 } satisfies Record<GitStashKind, string>;
 
 export type Operation = "clearRewrite" | "discard" | "restoreDiscard" | "reset" | "restoreReset" | "initSubmodule" | "updateSubmodule" | GitStashKind | "createTag" | "deleteTag" | "publishBranch" | "forceBranch" | "publishTag" | "deleteRemoteTag" | "deleteRemoteBranch" | "fetch" | GitConflictAction["kind"] | GitIntegrationKind | GitBranchAction["kind"]
-  | ReturnType<typeof remoteOperation | typeof worktreeOperation>;
+  | "initRepository" | "cloneRepository" | ReturnType<typeof remoteOperation | typeof worktreeOperation>;
 
 interface OperationEntry {
   id: number;

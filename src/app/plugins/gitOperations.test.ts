@@ -1622,6 +1622,28 @@ it("only starts setup on the matching trusted click and cancels that selection o
   expect(await started).toEqual({ ok: true, value: "completed" });
 });
 
+it.each(["failed cancel", "reselection"])("keeps a partial setup result after %s", async mode => {
+  const { ipc, service } = fixture();
+  ipc.discover.mockRejectedValueOnce("notCheckout");
+  const { setup } = await service.discover(workspace);
+  if (!setup) throw new Error("Missing setup");
+  const controller = new AbortController();
+  const finished = deferred<"partial">();
+  ipc.setup.mockReturnValueOnce(finished.promise);
+  const started = activate("gitSetup", "init", event =>
+    setup.run({ kind: "init" }, event, controller.signal));
+  if (mode === "failed cancel") {
+    ipc.cancelSetup.mockRejectedValueOnce(new Error("lost reply"));
+    controller.abort();
+    await Promise.resolve();
+  } else {
+    await service.discover(workspace, "review");
+  }
+  finished.resolve("partial");
+  expect(await started).toEqual({ ok: true, value: "partial" });
+  expect(ipc.setup).toHaveBeenCalledOnce();
+});
+
 it("drops a setup capability on reselection and never grants one on a read error", async () => {
   const { ipc, service } = fixture();
   ipc.discover.mockRejectedValueOnce("notCheckout").mockRejectedValueOnce("unavailable");

@@ -40,6 +40,32 @@ function fixture() {
   } satisfies GitOperations;
 }
 
+it("blocks navigation during setup and keeps a late partial result with the original folder", async () => {
+  const git = fixture();
+  const reply = deferred<GitResult<"partial">>();
+  const setup = { cwd: "/repo", run: vi.fn(() => reply.promise), close: vi.fn() };
+  git.discover.mockResolvedValueOnce({ ok: false, error: "notCheckout", setup });
+  const session = createSession(git, panel);
+  await until(session, s => !!s.setup);
+  const done = session.setup({ kind: "init" }, new MouseEvent("click"));
+  session.select("review");
+  session.select();
+  expect(git.discover).toHaveBeenCalledOnce();
+  session.update({ place: "hidden" });
+  session.update(panel);
+  await until(session, s => !!s.snapshot);
+  session.select("review");
+  await until(session, s => !!s.snapshot);
+  reply.resolve(ok("partial"));
+  await done;
+  expect(session.getSnapshot().recent).toEqual([]);
+  session.select();
+  await until(session, s => !!s.snapshot);
+  expect(session.getSnapshot().recent).toMatchObject([{ command: "initRepository", outcome: "partial" }]);
+  expect(setup.run).toHaveBeenCalledOnce();
+  session.dispose();
+});
+
 async function until(session: Session, ready: (state: SessionState) => boolean) {
   if (ready(session.getSnapshot())) return;
   await new Promise<void>((resolve) => {

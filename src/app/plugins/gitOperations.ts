@@ -580,13 +580,15 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
           if (request.kind !== "init" && request.kind !== "clone") return failure("revoked");
           if (!takeClick(click, { setup: request.kind })) return failure("revoked");
           used = true;
-          const cancel = () => { void ipc.cancelSetup(key, id).catch(close); };
+          // A lost cancellation reply says nothing about installation.
+          // Keep the original write's result even if discovery moved on.
+          const cancel = () => { void ipc.cancelSetup(key, id).catch(() => {}); };
           signal.addEventListener("abort", cancel, { once: true });
           try {
             const value = await ipc.setup(key, id, request);
-            return current(selection) ? { ok: true, value } : failure("revoked");
+            return { ok: true, value };
           } catch (error) {
-            return current(selection) ? failure(error) : failure("revoked");
+            return failure(error);
           } finally {
             signal.removeEventListener("abort", cancel);
             close();
