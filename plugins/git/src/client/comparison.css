@@ -23,16 +23,6 @@
   font-family: var(--kd-font-mono);
 }
 
-.kdg-comparison-controls {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 5px;
-  padding: 5px 8px;
-  color: var(--kd-text-2);
-  border-bottom: 1px solid var(--kd-seam);
-}
-
 .kdg-comparison-scroll {
   flex: 1;
   min-height: 0;

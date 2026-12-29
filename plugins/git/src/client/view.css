@@ -183,14 +183,45 @@
   background: var(--kd-tile);
   border-top: 1px solid var(--kd-seam);
 }
-.kdg-preview > header { border-bottom: 1px solid var(--kd-seam); }
-.kdg-preview > header > span {
+.kdg-preview > header {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) auto minmax(0, 1fr) 22px;
+  grid-template-areas: "path path modes options close";
+  border-bottom: 1px solid var(--kd-seam);
+}
+.kdg-preview .kdg-target { grid-area: path; }
+.kdg-modes { grid-area: modes; justify-self: center; }
+.kdg-options {
+  grid-area: options;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.kdg-version {
   color: var(--kd-text-2);
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.kdg-preview > header > button { flex: none; }
+.kdg-close { grid-area: close; justify-self: end; }
+
+/* Keep the choice centered independently of the path and revision lengths.
+   In a dock the metadata gets its own line above the controls. */
+@container git-panel (width < 620px) {
+  .kdg-preview > header:has(.kdg-modes) {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    grid-template-areas:
+      "path path path path version version"
+      "wrap modes modes modes modes close";
+    gap: 4px;
+  }
+  .kdg-preview:has(.kdg-modes) .kdg-options { display: contents; }
+  .kdg-wrap { grid-area: wrap; justify-self: start; }
+  .kdg-version { grid-area: version; justify-self: end; max-width: 100%; }
+  .kdg-modes { flex-wrap: wrap; justify-content: center; max-width: 100%; }
+  .kdg-modes > button, .kdg-wrap { padding-inline: 5px; }
+}
 .kdg-change {
   width: 100%;
   border: 0;
