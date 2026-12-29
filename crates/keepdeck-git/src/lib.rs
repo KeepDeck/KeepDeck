@@ -30,6 +30,8 @@ pub mod checkout;
 #[cfg(unix)]
 pub mod commit;
 pub mod compare;
+#[cfg(unix)]
+pub mod conflict;
 pub mod diff;
 pub mod exclude;
 pub mod fork;

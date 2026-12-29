@@ -15,7 +15,7 @@ pub struct WorktreeFile {
     pub index: usize,
     pub(super) path: Box<[u8]>,
     pub(super) mode: Option<u32>,
-    pub(super) stat: Stat,
+    pub(crate) stat: Stat,
 }
 
 impl WorktreeFile {
