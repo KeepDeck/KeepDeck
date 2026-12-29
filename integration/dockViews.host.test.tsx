@@ -308,10 +308,13 @@ describe("Files and Git on the host", () => {
         !!mount.querySelector('[aria-label="Unstage tracked.unknown"]') &&
         !!mount.querySelector('[aria-label="Stage tracked.unknown"]'));
       const [decision] = callsOf(h, command);
-      expect(decision).toMatchObject({ decision: "apply", id: expect.any(String) });
+      if (!decision || typeof decision !== "object" || !("id" in decision) || typeof decision.id !== "string") {
+        throw new Error("Missing Git decision identifier");
+      }
+      expect(decision).toMatchObject({ decision: "apply" });
       expect(answersTo(h, "git_operations_discover", reopen)).toContainEqual(expect.objectContaining({
         recovery: expect.objectContaining({ kind: "receipt", action: "stage", status: "applied",
-          id: (decision as { id: string }).id }),
+          id: decision.id }),
       }));
       expect(callsOf(h, command)).toHaveLength(1);
       expect(run("show", ":tracked.unknown").toString()).toBe("changed-2\n");
