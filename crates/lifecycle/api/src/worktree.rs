@@ -58,6 +58,7 @@ pub type StepResult = Result<Status, Failure>;
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum Failure {
     Busy,
+    PathUnresolved,
     Dirty,
     Stale,
     Unsupported,

@@ -141,6 +141,7 @@ function failure(error: unknown): { ok: false; error: GitFailure } {
     case "worktreeDestination":
     case "worktreeExists":
     case "worktreeUnsupported":
+    case "worktreePathUnresolved":
     case "tagInvalid":
     case "tagMessage":
     case "tagExists":

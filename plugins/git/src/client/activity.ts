@@ -15,6 +15,7 @@ export const worktreeRefusals = {
   worktreeDestination: "Choose an available parent and enter one new directory name.",
   worktreeExists: "A file or worktree already occupies this path.",
   worktreeUnsupported: "This worktree is unavailable or in use. Check its files and running agents.",
+  worktreePathUnresolved: "A protected folder could not be resolved. Check for broken links in workspace and team paths, including archived workspaces.",
 };
 
 export const worktreeLabels = {

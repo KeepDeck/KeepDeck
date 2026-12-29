@@ -198,6 +198,7 @@ pub enum GitFailure {
     WorktreeDestination,
     WorktreeExists,
     WorktreeUnsupported,
+    WorktreePathUnresolved,
     RemoteInvalid,
     RemoteUrl,
     RemoteExists,

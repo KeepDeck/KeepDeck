@@ -112,6 +112,7 @@ fn failure(error: Error) -> Failure {
 fn report(error: Failure) -> GitFailure {
     worktree_failure(match error {
         Failure::Busy => Error::Busy,
+        Failure::PathUnresolved => return GitFailure::WorktreePathUnresolved,
         Failure::Dirty => Error::Dirty,
         Failure::Stale => Error::Changed,
         Failure::Unsupported => Error::Unsupported,
@@ -186,7 +187,7 @@ pub(super) fn resolved(dir: &Dir) -> Result<Dir, Failure> {
                     .symlink_metadata()
                     .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
                 {
-                    return Err(Failure::Busy);
+                    return Err(Failure::PathUnresolved);
                 }
             }
             Err(_) => return Err(Failure::Busy),
