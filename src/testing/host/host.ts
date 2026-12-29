@@ -128,9 +128,17 @@ export function callsOf(host: Pick<Host, "tape">, cmd: string, mark = 0): unknow
  * null while it has not answered. */
 function answerTo(host: Pick<Host, "tape">, id: unknown): object | null {
   if (typeof id !== "number") return null;
-  const answer = host.tape.find(({ way, line }) => way === "← host" && line.startsWith(`{"id":${String(id)},`));
-  const said: unknown = answer ? JSON.parse(answer.line) : null;
-  return typeof said === "object" ? said : null;
+  // The pipe sends two fields. Serde can put the id after the error.
+  // Check either end before parsing potentially large channel messages.
+  const first = `{"id":${id},`;
+  const last = `,"id":${id}}`;
+  for (const { way, line } of host.tape) {
+    if (way !== "← host" || (!line.startsWith(first) && !line.endsWith(last))) continue;
+    const reply: unknown = JSON.parse(line);
+    if (typeof reply === "object" && reply !== null && field(reply, "id") === id
+      && ("ok" in reply || "error" in reply)) return reply;
+  }
+  return null;
 }
 
 /** The arguments of every call of `cmd` from `mark` on that the app has
