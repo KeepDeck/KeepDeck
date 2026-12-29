@@ -51,7 +51,12 @@ export function dockPresentation<T extends Choice>(input: {
 }) {
   const { tabs, remembered, request, target, pinned, preview, expanded, blocked } = input;
   const requested = request && tabs.find((tab) => tab.registration === request && !tab.alert);
-  const selected = requested ?? tabs.find((tab) => tab.id === remembered) ?? tabs[0];
+  // An explicit Window gesture owns its exact tab until the window returns.
+  // A remembered plugin may register later while that tab is still opening.
+  const window = target ?? input.pending;
+  const temporary = window && tabs.find(tab => tab.detachable && !tab.alert &&
+    tab.id === window.tab && tab.registration === window.registration);
+  const selected = requested ?? temporary ?? tabs.find((tab) => tab.id === remembered) ?? tabs[0];
   const detached = !!target && !!selected?.detachable && selected.id === target.tab &&
     selected.registration === target.registration;
   const mode = input.mode ?? "normal";

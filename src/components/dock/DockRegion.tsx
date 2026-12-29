@@ -159,7 +159,10 @@ export function DockRegion({
           popup={closeWindow ? undefined : popup}
           onReturn={returnToPanel}
           activeTab={selected?.id ?? null}
-          onSelectTab={onSelectTab}
+          onSelectTab={id => {
+            if (pending && id !== pending.tab) closePopup?.();
+            onSelectTab(id);
+          }}
           visible={dock.panel}
           expanded={expanded}
           pinned={dock.pinShown}
