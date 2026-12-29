@@ -1,6 +1,7 @@
 import type { GitName } from "./gitOperations.ts";
 
 export type ReviewAuthor = { kind: "user" } | { kind: "agent"; assignmentUuid: string };
+export type ReviewAssignment = { assignmentUuid: string | null; epoch: string };
 export type ReviewRound = { reviewUid: string; number: number };
 export type ReviewSummary = { number: number; current: ReviewRound; snapshot: string };
 export type ReviewSpan = { start: number; end: number };
@@ -60,6 +61,7 @@ export type GitReviewAction =
   | { kind: "create"; key: string; review?: ReviewRound; side: ReviewAnchor["side"]; first: number; end: number; body: string }
   | { kind: "edit"; key: string; message: ReviewMessage; expectedVersion: number; body: string }
   | { kind: "replyDraft"; key: string; current: ReviewRound; threadId: string; body: string }
+  | { kind: "assign"; current: ReviewRound; expectedEpoch: string | null; assignmentUuid: string | null }
   | { kind: "present"; key: string; current: ReviewRound }
   | { kind: "transition"; key: string; current: ReviewRound; threadId: string; expectedVersion: number; action: ReviewTransition }
   | { kind: "publish"; key: string; reviewUid: string; round: number; selected: { messageId: string; version: number }[]; recipients: ReviewAuthor[] }
@@ -69,7 +71,8 @@ export type GitReviewResult =
   | { kind: "drafts"; items: ReviewDraft[] }
   | { kind: "draft"; draft: ReviewDraft }
   | { kind: "reviews"; items: ReviewSummary[]; before: number | null }
-  | { kind: "review"; review: ReviewSummary; items: ReviewItems; next: ReviewPage | null }
+  | { kind: "assignment"; assignment: ReviewAssignment }
+  | { kind: "review"; review: ReviewSummary; assignment: ReviewAssignment | null; items: ReviewItems; next: ReviewPage | null }
   | { kind: "publication"; publication: { id: string; reviewUid: string; number: number; round: number } }
   | { kind: "decision"; decision: ReviewDecision }
   | { kind: "round"; current: ReviewRound }

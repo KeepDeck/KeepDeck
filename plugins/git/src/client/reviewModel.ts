@@ -1,6 +1,6 @@
 import { sourceFile, type SourceFile } from "@keepdeck/code-kit";
 import type {
-  GitComparison, GitOperations, GitReviewAction, GitReviewFailure, GitReviewResult, ReviewAnchor, ReviewDecision,
+  GitComparison, GitOperations, GitReviewAction, GitReviewFailure, GitReviewResult, ReviewAnchor, ReviewAssignment, ReviewDecision,
   ReviewDraft, ReviewPage, ReviewPost, ReviewReceipt, ReviewRecipient, ReviewRound, ReviewSummary, ReviewThread, ReviewTransition,
 } from "@keepdeck/plugin-api";
 
@@ -17,6 +17,7 @@ type State = {
   catalog: ReviewSummary[];
   before?: number | null;
   current?: ReviewRound;
+  assignment?: ReviewAssignment | null;
   selected: string[];
   recipients: string[];
   publication?: Published;
@@ -33,7 +34,7 @@ type State = {
 };
 
 const emptyThread = { thread: undefined, replies: [], decisions: [] };
-const emptyReview = { ...emptyThread, threads: [], next: {}, selected: [], recipients: [], edit: undefined };
+const emptyReview = { ...emptyThread, assignment: undefined, threads: [], next: {}, selected: [], recipients: [], edit: undefined };
 const initial: State = {
   ...emptyReview, open: false, seats: [], drafts: [], catalog: [], body: "",
 };
@@ -124,6 +125,7 @@ export function createReview(git: Pick<GitOperations, "review">, file: GitCompar
     }
     const patch: Partial<State> = {
       current: review.current,
+      assignment: result.assignment,
       catalog: [review, ...state.catalog.filter(item => item.current.reviewUid !== reviewUid)],
       next: { ...state.next, [items.kind]: next },
     };
@@ -152,6 +154,7 @@ export function createReview(git: Pick<GitOperations, "review">, file: GitCompar
 
   function refresh() {
     return run(async id => {
+      set({ assignment: undefined });
       if (!await list(id)) return;
       await catalog(id);
       const current = state.current;
@@ -241,6 +244,19 @@ export function createReview(git: Pick<GitOperations, "review">, file: GitCompar
     });
   }
 
+  function assign(assignmentUuid: string | null) {
+    const { current, assignment, seats } = state;
+    if (!current || !currentSummary(state) || assignment === undefined) return;
+    if (assignmentUuid && !seats.some(seat => seat.assignmentUuid === assignmentUuid)) return;
+    return run(async id => {
+      const result = await request(id, {
+        kind: "assign", current, assignmentUuid, expectedEpoch: assignment?.epoch ?? null,
+      });
+      // A lost response can mean a successful change. Reload before another grant.
+      set({ assignment: result?.kind === "assignment" ? result.assignment : undefined });
+    });
+  }
+
   function submit(action?: ReviewTransition) {
     const { current, thread } = state;
     if (!current || state.body.trim() || (action && !thread)) return;
@@ -258,7 +274,7 @@ export function createReview(git: Pick<GitOperations, "review">, file: GitCompar
   return {
     subscribe(fn: () => void) { listeners.add(fn); return () => { listeners.delete(fn); }; },
     getSnapshot: () => state,
-    pick, show, save, openThread, select, publish, submit, refresh, currentExcerpt,
+    pick, show, save, openThread, select, publish, assign, submit, refresh, currentExcerpt,
     close() { set({ open: false }); },
     body(text: string) { set({ body: text }); },
     edit(edit?: ReviewDraft) { set({ span: undefined, edit, body: edit?.body ?? "" }); },

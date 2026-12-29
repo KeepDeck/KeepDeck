@@ -56,6 +56,41 @@ function Location({ anchor, model }: { anchor: ReviewAnchor | null; model: Revie
   );
 }
 
+function Implementer({ model, name, locked }: {
+  model: ReviewModel;
+  name: (author: ReviewAuthor) => string;
+  locked: boolean;
+}) {
+  const { seats, assignment } = model.getSnapshot();
+  const [candidate, setCandidate] = useState("");
+  const active = assignment?.assignmentUuid;
+  const candidates = seats.filter(seat => seat.assignmentUuid !== active);
+  const target = candidates.find(seat => seat.assignmentUuid === candidate);
+  if (!active && !candidates.length) return null;
+  return (
+    <div className="kdg-review-row">
+      <strong>Implementer</strong>
+      {active && <>
+        <span>{name({ kind: "agent", assignmentUuid: active })}</span>
+        <Button size="sm" variant="ghost" disabled={locked} onClick={() => void model.assign(null)}>Revoke</Button>
+      </>}
+      {!!candidates.length && <>
+        <select aria-label="Choose implementer" disabled={locked} value={target?.assignmentUuid ?? ""}
+          onChange={event => setCandidate(event.target.value)}>
+          <option value="">Choose agent…</option>
+          {candidates.map(({ assignmentUuid }) => <option key={assignmentUuid} value={assignmentUuid}>
+            {name({ kind: "agent", assignmentUuid })}
+          </option>)}
+        </select>
+        <Button size="sm" disabled={locked || !target} onClick={() => target && void model.assign(target.assignmentUuid)}>
+          {active ? "Reassign" : "Assign"}
+        </Button>
+      </>}
+      <span>Can present new rounds and mark fixes ready for review.</span>
+    </div>
+  );
+}
+
 export function ReviewPanel({ model, panes, copy, close }: PanelProps) {
   const state = useSyncExternalStore(model.subscribe, model.getSnapshot);
   const { loading, edit, current, thread, span, body, seats } = state;
@@ -127,6 +162,8 @@ export function ReviewPanel({ model, panes, copy, close }: PanelProps) {
         {loading && <span role="status">Updating review…</span>}
         {state.notice === "saved" && <span role="status">Draft saved · Only visible to you</span>}
         {state.notice === "published" && <span role="status">Published in KeepDeck</span>}
+        {summary && !thread && state.assignment !== undefined &&
+          <Implementer key={state.assignment?.epoch ?? summary.current.reviewUid} model={model} name={name} locked={!!locked} />}
         {anotherSnapshot && (
           <div className="kdg-review-row">This round covers another snapshot.
             <Button size="sm" disabled={locked} onClick={() => void model.submit()}>Present as next round</Button>

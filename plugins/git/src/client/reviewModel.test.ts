@@ -22,7 +22,39 @@ const root: ReviewThread = {
 function reply(result: GitReviewResult) {
   return { ok: true as const, snapshot: "s", result, recipients: [{ pane: "p", assignmentUuid: "seat" }] };
 }
-const history = reply({ kind: "review", review: summary, items: { kind: "threads", rows: [root] }, next: null });
+const history = reply({ kind: "review", review: summary, assignment: null, items: { kind: "threads", rows: [root] }, next: null });
+
+it("grants explicitly on a published review and reloads the assignment after a lost revocation receipt", async () => {
+  const review = vi.fn<GitOperations["review"]>()
+    .mockResolvedValueOnce(reply({ kind: "drafts", items: [] }))
+    .mockResolvedValueOnce(reply({ kind: "reviews", items: [summary], before: null }))
+    .mockResolvedValueOnce(history)
+    .mockResolvedValueOnce(reply({ kind: "assignment", assignment: { assignmentUuid: "seat", epoch: "first" } }))
+    .mockRejectedValueOnce(new Error("lost"))
+    .mockResolvedValueOnce(reply({ kind: "review", review: summary, assignment: { assignmentUuid: null, epoch: "second" },
+      items: { kind: "threads", rows: [] }, next: null }))
+    .mockResolvedValueOnce({ ok: false, error: "conflict" });
+  const model = createReview({ review }, file);
+  await model.refresh();
+  model.toggleRecipient("seat");
+  await model.assign("seat");
+  expect(review).toHaveBeenCalledTimes(2);
+  await model.select(current);
+  await model.assign("seat");
+  expect(model.getSnapshot().recipients).toEqual([]);
+  await model.assign(null);
+  await model.assign("seat");
+  expect(review).toHaveBeenCalledTimes(5);
+  expect(model.getSnapshot().assignment).toBeUndefined();
+  await model.select(current);
+  await model.assign("seat");
+  expect(model.getSnapshot().failure).toBe("conflict");
+  expect(review.mock.calls.map(call => call[2]).filter(a => a.kind === "assign")).toEqual([
+    { kind: "assign", current, assignmentUuid: "seat", expectedEpoch: null },
+    { kind: "assign", current, assignmentUuid: null, expectedEpoch: "first" },
+    { kind: "assign", current, assignmentUuid: "seat", expectedEpoch: "second" },
+  ]);
+});
 
 it("publishes only checked revisions and keeps the same key across an uncertain delivery", async () => {
   const review = vi.fn<GitOperations["review"]>()
@@ -61,8 +93,8 @@ it("keeps a reply on the published thread and separates changed lines from its o
     .mockResolvedValueOnce(reply({ kind: "drafts", items: [] }))
     .mockResolvedValueOnce(reply({ kind: "reviews", items: [summary], before: null }))
     .mockResolvedValueOnce(history)
-    .mockResolvedValueOnce(reply({ kind: "review", review: summary, items: { kind: "replies", rows: [] }, next: null }))
-    .mockResolvedValueOnce(reply({ kind: "review", review: summary, items: { kind: "decisions", rows: [] }, next: null }))
+    .mockResolvedValueOnce(reply({ kind: "review", review: summary, assignment: null, items: { kind: "replies", rows: [] }, next: null }))
+    .mockResolvedValueOnce(reply({ kind: "review", review: summary, assignment: null, items: { kind: "decisions", rows: [] }, next: null }))
     .mockResolvedValueOnce(reply({ kind: "draft", draft: { ...draft, body: "Question?" } }));
   const model = createReview({ review }, file);
   await model.refresh();

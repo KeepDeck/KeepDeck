@@ -248,6 +248,35 @@ it("keeps the staged draft across a failed check and a retry without probing on 
   expect(field.value).toBe("Update notes");
 });
 
+it("keeps revocation available when the assigned agent is no longer in the checkout", async () => {
+  const { host, click, button, git, pairs } = await mount();
+  const review = vi.mocked(git.review);
+  const scope = { snapshot: "s", recipients: [], ok: true as const };
+  const current = { reviewUid: "uid", number: 2 };
+  const summary = { current, number: 7, snapshot: "s" };
+  review.mockResolvedValueOnce({ ...scope, result: { kind: "drafts", items: [] } })
+    .mockResolvedValueOnce({ ...scope, result: { kind: "reviews", items: [summary], before: null } })
+    .mockResolvedValueOnce({ ...scope, result: {
+      kind: "review", review: summary, assignment: { assignmentUuid: "previous", epoch: "old" },
+      items: { kind: "threads", rows: [] }, next: null,
+    } })
+    .mockResolvedValueOnce({ ...scope, result: { kind: "assignment", assignment: { assignmentUuid: null, epoch: "new" } } });
+  await click("Unstaged, Modified, notes");
+  await click("Code review");
+  const field = present(host.querySelector<HTMLSelectElement>('select[aria-label="Review"]'), "review");
+  await act(async () => {
+    field.value = "uid";
+    field.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  const revoke = button("Revoke");
+  expect(host.querySelector('[aria-label="Choose implementer"]')).toBeNull();
+  await click("Revoke");
+  expect(review).toHaveBeenLastCalledWith(pairs[0], "s", {
+    kind: "assign", current, assignmentUuid: null, expectedEpoch: "old",
+  });
+  expect(revoke.isConnected).toBe(false);
+});
+
 it("comments on either split side without staging lines or moving the diff", async () => {
   const { host, click, button, git, pairs, changeIndex } = await mount();
   const review = vi.mocked(git.review);
