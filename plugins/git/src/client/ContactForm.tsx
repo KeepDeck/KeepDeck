@@ -51,8 +51,36 @@ export const explanation: Record<GitAccess, string> = {
   sshAgent: "Use your SSH agent to authenticate. The host key must already be trusted.",
 };
 
-export function ContactForm({ git, snapshot, remote, busy, leaving, close, fetch, upload, reconcile, children }: {
+export function ConnectionForm({ name, list, ...props }: {
+  name: string;
+  list?: GitResult<GitRemote[]>;
+  git: GitOperations;
+  snapshot: GitSnapshot;
+  busy: boolean;
+  leaving: boolean;
+  close(): void;
+}) {
+  const [direction, select] = useState<GitDirection>("fetch");
+  const current = list?.ok ? list.value.find(item => item.name === name) : undefined;
+  // A worktree notification can be unrelated. Keep a pending check mounted
+  // but prevent new contact until the destination has been verified again.
+  const [previous, remember] = useState(current);
+  useLayoutEffect(() => { if (list) remember(current); }, [list, current]);
+  const remote = list ? current : previous;
+  if (remote?.url) {
+    return <ContactForm key={JSON.stringify([name, remote.url, remote.push])} remote={remote}
+      {...props} busy={props.busy || !list} checkDirection={{ direction, select }} />;
+  }
+  return <section className="kdg-plan-form" aria-label="Check connection">
+    <header><strong>Check connection</strong><Button size="sm" onClick={props.close}>Close</Button></header>
+    {!list ? <p role="status">Reading remotes…</p> :
+      <p role="alert">{list.ok ? "This remote is no longer available." : reasons[list.error]}</p>}
+  </section>;
+}
+
+export function ContactForm({ git, snapshot, remote, busy, leaving, close, fetch, upload, reconcile, children, checkDirection }: {
   children?: ReactNode;
+  checkDirection?: { direction: GitDirection; select(value: GitDirection): void };
   reconcile?: { reconcilePush: { id: string } };
   upload?: { label: string; purpose: PushPurpose; start(plan: GitPushPlan, click: MouseEvent): void };
   fetch?: {
@@ -78,7 +106,7 @@ export function ContactForm({ git, snapshot, remote, busy, leaving, close, fetch
   const reference = pull?.pull;
   const receive = useMemo(() => reference ? { pull: { reference } } : undefined, [reference]);
   const purpose = reconcile ?? sending ?? receive ?? (!fetch ? "check" : fetch.prune ? "prune" : "fetch");
-  const [direction, setDirection] = useState<GitDirection>(upload || reconcile ? "push" : "fetch");
+  const direction = checkDirection?.direction ?? (upload || reconcile ? "push" : "fetch");
   const [credentials, setCredentials] = useState(false);
   const destination = direction === "push" ? push ?? url : url;
   const access: GitAccess = destination?.startsWith("https://")
@@ -171,8 +199,8 @@ export function ContactForm({ git, snapshot, remote, busy, leaving, close, fetch
       </header>
       {children}
       <strong><bdi>{gitName(name)}</bdi></strong>
-      {!fetch && !upload && !reconcile && <Segmented<GitDirection> size="sm" ariaLabel="Destination" value={direction} disabled={disabled}
-        onChange={next => { setCredentials(false); setDirection(next); }}
+      {checkDirection && <Segmented<GitDirection> size="sm" ariaLabel="Destination" value={direction} disabled={disabled}
+        onChange={next => { setCredentials(false); checkDirection.select(next); }}
         options={[{ value: "fetch", label: "Fetch destination" }, { value: "push", label: "Push destination" }]} />}
       {review?.ok && <div className="kdg-plan-source kd-selectable">
         <span>Server address</span><bdi>{gitName(review.value.address)}</bdi>

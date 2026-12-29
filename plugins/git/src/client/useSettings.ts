@@ -1,7 +1,7 @@
 import { useLayoutEffect, useState } from "react";
 import type { GitResult } from "@keepdeck/plugin-api";
 
-export interface Source<T> {
+interface Source<T> {
   read(scope: string, wanted: () => boolean): Promise<GitResult<T[]>>;
   scope: string;
   revision: number;

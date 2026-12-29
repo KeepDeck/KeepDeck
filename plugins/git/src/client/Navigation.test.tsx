@@ -1153,6 +1153,40 @@ async function connection() {
   return ui;
 }
 
+it("reloads the connection transport on focus and retires a removed remote on change", async () => {
+  const { remotes, planContact, cancelContact, inspectContact, changed, confirm } = await connection();
+  await act(async () => contactButton("System credentials").click());
+  const url = "ssh://example.test/other";
+  remotes.mockResolvedValue({ ok: true, value: [{ ...origin, url }] });
+  await act(async () => { window.dispatchEvent(new Event("focus")); });
+  expect(remotes).toHaveBeenCalledTimes(2);
+  expect(item("origin").title).toContain(url);
+  expect(cancelContact).toHaveBeenCalledWith("scope", "check-2");
+  expect(planContact).toHaveBeenLastCalledWith("scope", "status", "origin", "fetch", "sshAgent", "check");
+  expect(host.querySelector('[aria-label="HTTPS access"]')).toBeNull();
+  remotes.mockResolvedValue({ ok: true, value: [] });
+  await act(async () => changed());
+  expect(remotes).toHaveBeenCalledTimes(3);
+  expect(host.querySelector('.kdg-nav-item[aria-label="origin"]')).toBeNull();
+  expect(host.textContent).toContain("This remote is no longer available.");
+  expect(cancelContact).toHaveBeenCalledWith("scope", "check-3");
+  expect(confirm()).toBeNull();
+  expect(inspectContact).not.toHaveBeenCalled();
+});
+
+it("keeps the selected push destination across unrelated notifications and transport changes", async () => {
+  const { remotes, planContact, cancelContact, changed } = await connection();
+  await act(async () => contactButton("Push destination").click());
+  await act(async () => changed());
+  expect(planContact).toHaveBeenCalledTimes(2);
+  expect(cancelContact).not.toHaveBeenCalledWith("scope", "check-2");
+  remotes.mockResolvedValue({ ok: true, value: [{ ...origin, push: null }] });
+  await act(async () => changed());
+  expect(cancelContact).toHaveBeenCalledWith("scope", "check-2");
+  expect(planContact).toHaveBeenLastCalledWith("scope", "status", "origin", "push", "anonymous", "check");
+  expect(contactButton("Push destination").getAttribute("aria-checked")).toBe("true");
+});
+
 it("plans locally, resets HTTPS consent across destinations and reads refs once on confirmation", async () => {
   const { planContact, inspectContact, confirm, startPlan } = await connection();
   expect(planContact).toHaveBeenLastCalledWith("scope", "status", "origin", "fetch", "anonymous", "check");

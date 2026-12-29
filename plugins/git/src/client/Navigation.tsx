@@ -5,7 +5,6 @@ import { VirtualList } from "@keepdeck/ui-kit/VirtualList";
 import {
   canOpenWorktree, directories, navigationRows, remoteEntry, type Entry, type Group, type NavigationItem, type NavigationRow, type ReferenceGroups,
 } from "./navigationModel";
-import { useSettings, type Source } from "./useSettings";
 import "./navigation.css";
 
 interface AddControl {
@@ -27,7 +26,11 @@ interface Props {
   addRemote?: AddControl;
   addWorktree?: AddControl;
   addTag?: AddControl;
-  remotes?: Source<GitRemote> & { edit(remote: GitRemote): void };
+  remotes?: {
+    list?: GitResult<GitRemote[]>;
+    visible(show: boolean): void;
+    edit(remote: GitRemote): void;
+  };
   worktrees?: {
     list?: GitResult<GitWorktree[]>;
     visible(show: boolean): void;
@@ -61,7 +64,13 @@ export function Navigation({ workspace, teamId, referenceGroups, initialFolded, 
   const showRemotes = !!remotes;
   const expanded = remotes && !folded.has("remotes");
   // A folded group still needs its address matches to render the filtered heading.
-  const list = useSettings(expanded || filter.trim() ? remotes : undefined);
+  const needRemotes = !!expanded || !!filter.trim();
+  const remoteVisible = remotes?.visible;
+  useLayoutEffect(() => {
+    remoteVisible?.(needRemotes);
+    return () => remoteVisible?.(false);
+  }, [remoteVisible, needRemotes]);
+  const list = needRemotes ? remotes?.list : undefined;
   const showTrees = !!worktrees && !folded.has("directories");
   const visible = worktrees?.visible;
   useLayoutEffect(() => {

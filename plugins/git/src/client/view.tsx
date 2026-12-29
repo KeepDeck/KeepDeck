@@ -12,7 +12,7 @@ import { WorktreeForm } from "./WorktreeForm";
 import { PushRecovery } from "./PushRecovery";
 import { FetchForm } from "./FetchForm";
 import { PullForm } from "./PullForm";
-import { ContactForm } from "./ContactForm";
+import { ConnectionForm } from "./ContactForm";
 import { SubmoduleForm } from "./SubmoduleForm";
 import { useRecoveryExport } from "./RecoveryExport";
 import { DiscardForm } from "./DiscardForm";
@@ -203,8 +203,8 @@ function Panel({ session, graph, git, preview, clipboard }: {
     return () => observer.disconnect();
   }, []);
   useLayoutEffect(() => { setDrawer(false); }, [wide, interactive, facts.place]);
-  const worktreeRevision = (state.settingsRevision ?? 0) + (state.worktreeRevision ?? 0);
-  useLayoutEffect(() => { setMenu(undefined); }, [facts, version, snapshot?.scope, visible, worktreeRevision]);
+  const navigationRevision = (state.settingsRevision ?? 0) + (state.worktreeRevision ?? 0);
+  useLayoutEffect(() => { setMenu(undefined); }, [facts, version, snapshot?.scope, visible, navigationRevision]);
   const openMenu: OpenMenu = useCallback((point, item) => {
     if (panel.current && interactive) setMenu({ point, item, owner: panel.current });
   }, [interactive]);
@@ -297,10 +297,14 @@ function Panel({ session, graph, git, preview, clipboard }: {
     && scope.recovery?.kind !== "unavailable" && !preview.hasDrafts();
   const canDiscard = canPlan && !scope?.indexLocked;
   const canBrowse = interactive && !!snapshot && !!repo && scope?.extent === "checkout";
+  const [showRemotes, setShowRemotes] = useState(false);
+  const checking = form?.target.type === "remote" && form.target.action.kind === "contact";
+  const remotes = useSettings(visible && canBrowse && snapshot && (showRemotes || checking)
+    ? { read: session.remotes, scope: snapshot.scope, revision: navigationRevision } : undefined);
   const [showTrees, setShowTrees] = useState(false);
   const creating = form?.target.type === "worktree" && form.target.action.kind === "create";
   const trees = useSettings(visible && canBrowse && snapshot && (showTrees || creating)
-    ? { read: session.worktrees, scope: snapshot.scope, revision: worktreeRevision } : undefined);
+    ? { read: session.worktrees, scope: snapshot.scope, revision: navigationRevision } : undefined);
   function canShow(target: FormTarget) {
     if (target.type === "submodule") return interactive && !!snapshot?.submodulesUnchecked;
     if (target.type === "discard") return target.restore ? canBrowse : canDiscard;
@@ -480,7 +484,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
             cwd: directory?.cwd, open: tree => openForm({ type: "worktree", action: { kind: "open", tree } }),
           } : undefined}
           remotes={canBrowse && snapshot ? {
-            read: session.remotes, scope: snapshot.scope, revision: state.settingsRevision ?? 0,
+            list: remotes, visible: setShowRemotes,
             edit: remote => openForm({ type: "remote", action: { kind: "setUrl", remote } }),
           } : undefined}
           onTarget={teamId => activate({ teamId })} onReference={activate} onMenu={openMenu} />}
@@ -513,12 +517,12 @@ function Panel({ session, graph, git, preview, clipboard }: {
             ? <FetchForm session={session} git={git} snapshot={snapshot} busy={actions.busy} leaving={leaving} close={closeForm} />
             : target.type === "worktree"
             ? <WorktreeForm git={git} trees={trees} snapshot={snapshot} target={target.action} busy={actions.busy}
-                leaving={leaving} revision={worktreeRevision} close={closeForm} start={startPlan} />
+                leaving={leaving} revision={navigationRevision} close={closeForm} start={startPlan} />
             : target.type === "push"
             ? <PushForm git={git} snapshot={snapshot} session={session} target={target.action} revision={state.settingsRevision ?? 0}
                 busy={actions.busy} leaving={leaving} close={closeForm} />
             : target.type === "submodule"
-            ? <SubmoduleForm key={worktreeRevision} git={git} snapshot={snapshot} writable={canPlan} busy={actions.busy}
+            ? <SubmoduleForm key={navigationRevision} git={git} snapshot={snapshot} writable={canPlan} busy={actions.busy}
                 leaving={leaving} close={closeForm} start={startPlan} />
             : target.type === "discard"
             ? <DiscardForm copies={copies} git={git} snapshot={snapshot} restore={target.restore} writable={canDiscard}
@@ -536,7 +540,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
                 busy={actions.busy} leaving={leaving} close={closeForm} start={startPlan} revision={state.settingsRevision ?? 0} />
             : target.type === "remote"
             ? target.action.kind === "contact"
-              ? <ContactForm git={git} snapshot={snapshot} remote={target.action.remote}
+              ? <ConnectionForm git={git} snapshot={snapshot} name={target.action.remote.name} list={remotes}
                   busy={actions.busy} leaving={leaving} close={closeForm} />
               : <RemoteForm git={git} snapshot={snapshot} target={target.action} busy={actions.busy}
                   leaving={leaving} revision={state.settingsRevision ?? 0} close={closeForm} start={startPlan} />
