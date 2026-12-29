@@ -12,6 +12,29 @@
   flex: 1;
 }
 
+.files__pagePreview {
+  position: relative;
+  height: 100%;
+}
+.files__return {
+  position: absolute;
+  bottom: 8px;
+  left: 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--kd-seam);
+  border-radius: var(--kd-radius-mark);
+  background: var(--kd-float);
+  color: var(--kd-text-2);
+}
+.files__return:not(:focus-visible) {
+  opacity: 0;
+  pointer-events: none;
+}
+.files__return span {
+  margin-left: 8px;
+  color: var(--kd-text-3);
+}
+
 .files__html {
   display: block;
   width: 100%;

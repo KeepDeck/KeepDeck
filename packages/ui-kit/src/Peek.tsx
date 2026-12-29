@@ -127,7 +127,7 @@ export function Peek({
         // is not inside the scroll body — so these keys would reach nothing
         // at all. Hand them to the body rather than the focus back to it.
         const body = bodyRef.current;
-        if (!body || !SCROLL_KEYS.has(event.key)) return;
+        if (event.defaultPrevented || !body || !SCROLL_KEYS.has(event.key)) return;
         if (!inHeader(event.target)) return;
         event.preventDefault();
         // A page keeps a couple of lines of overlap, the way a browser's own

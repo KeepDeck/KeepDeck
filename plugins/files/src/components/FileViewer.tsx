@@ -101,7 +101,8 @@ export function FileViewer({ path, root, serial = 0, scope, onClose }: {
       {!opened && <p className="peek__note">Loading…</p>}
       {opened?.error && <p className="peek__note peek__note--bad" role="alert">{opened.error}</p>}
       {doc && (viewer === "image" || (viewer === "html" && showRendered)) &&
-        <Rendered key={serial + ":" + path} document={doc} mode={viewer} />}
+        <Rendered key={serial + ":" + path} document={doc} mode={viewer}
+          onSource={() => choose({ path, serial, rendered: false })} />}
       {doc && viewer === "pdf" && <PdfView key={serial + ":" + path} document={doc} />}
       {file && viewer === "binary" && (
         <div className="files__binary">

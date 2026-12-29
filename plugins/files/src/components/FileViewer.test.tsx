@@ -97,8 +97,9 @@ describe("FileViewer", () => {
     const ctx = makeCtx({});
     ctx.services.fs.preview = preview;
     setRuntime(ctx);
-    await act(async () => root.render(createElement(FileViewer, { path, serial, root: "/repo", onClose: vi.fn() })));
-    return ctx;
+    const onClose = vi.fn();
+    await act(async () => root.render(createElement(FileViewer, { path, serial, root: "/repo", onClose })));
+    return { ...ctx, onClose };
   }
 
   const press = async (label: string) => {
@@ -126,6 +127,40 @@ describe("FileViewer", () => {
     await press("Preview");
     expect(host.querySelector('[role="alert"]')?.textContent).toContain("changed");
     await press("Source");
+    expect(rowTexts()).toContain(file.text);
+  });
+
+  it("leaves Home and End with the mode controls and puts host controls on both sides of HTML", async () => {
+    const path = "/repo/page.html";
+    const file = fsFile(path, "<p>text</p>");
+    const { onClose } = await show(path, async () => ({
+      file, kind: "text", render: async () => ({ kind: "html" as const, html: "<p>text</p>" }),
+    }));
+    const body = present(host.querySelector<HTMLElement>(".peek__body"), "body");
+    const radios = host.querySelectorAll<HTMLButtonElement>('[role="radio"]');
+    const key = (node: HTMLElement, key: string) => act(() => {
+      node.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+    });
+    body.scrollTop = 90;
+    radios[0].focus();
+    key(radios[0], "End");
+    expect(document.activeElement).toBe(radios[1]);
+    expect(body.scrollTop).toBe(90);
+    key(radios[1], "Home");
+    expect(document.activeElement).toBe(radios[0]);
+    expect(body.scrollTop).toBe(90);
+    await press("Preview");
+    const frame = present(host.querySelector("iframe"), "frame");
+    const back = present(body.querySelector("button"), "return to source");
+    expect([...body.querySelectorAll("iframe,button")]).toEqual([frame, back]);
+    expect([body.tabIndex, frame.tabIndex, back.tabIndex]).toEqual([0, 0, 0]);
+    back.focus();
+    key(back, "Escape");
+    body.focus();
+    key(body, "Escape");
+    expect(onClose).toHaveBeenCalledTimes(2);
+    await act(async () => back.click());
+    expect(host.querySelector("iframe")).toBeNull();
     expect(rowTexts()).toContain(file.text);
   });
 
