@@ -43,13 +43,9 @@ impl Prepared {
                 self.lines,
             )
             .map_err(|_| GitFailure::IndexJournal)?;
-        let mut failed_recording = false;
-        let result = self.candidate.apply_recorded(checkout, |digest| {
-            pending.prepared(digest).map_err(|_| {
-                failed_recording = true;
-                Error::Unavailable
-            })
-        });
+        let result = self
+            .candidate
+            .apply_recorded(checkout, |digest| pending.prepared(digest));
         // After rename even a storage failure cannot establish that the
         // old index survived. Leave the last durable evidence for recovery.
         if result == Err(Error::Uncertain) {
@@ -59,7 +55,6 @@ impl Prepared {
         match result {
             Ok(()) if recorded.is_err() => Ok(GitIndexOutcome::Unknown),
             Ok(()) => Ok(GitIndexOutcome::Applied),
-            Err(_) if failed_recording => Err(GitFailure::IndexJournal),
             Err(error) => Err(failure(error)),
         }
     }
@@ -161,6 +156,7 @@ fn failure(error: Error) -> GitFailure {
         Error::Changed | Error::Invalid => GitFailure::Stale,
         Error::TooLarge => GitFailure::IndexTooLarge,
         Error::Unsupported => GitFailure::IndexUnsupported,
+        Error::Recording => GitFailure::IndexJournal,
         Error::Unavailable | Error::Uncertain => GitFailure::Unavailable,
     }
 }

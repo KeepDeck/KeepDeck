@@ -48,6 +48,8 @@ pub enum Error {
     Busy,
     TooLarge,
     Unsupported,
+    /// Recording failed before the index was replaced.
+    Recording,
     /// The rename succeeded but the directory sync failed.
     Uncertain,
 }
@@ -191,7 +193,7 @@ impl Candidate {
     pub fn apply_recorded(
         mut self,
         checkout: &Checkout,
-        prepared: impl FnOnce([u8; 32]) -> Result<(), Error>,
+        prepared: impl FnOnce([u8; 32]) -> io::Result<()>,
     ) -> Result<(), Error> {
         if checkout.selected() != self.base.layout.root || checkout.layout() != &self.base.layout {
             return Err(Changed);
@@ -208,7 +210,7 @@ impl Candidate {
         }
         index.write(&edit.index, self.inputs.mode)?;
         let (stamp, digest) = index.digest()?;
-        prepared(digest)?;
+        prepared(digest).map_err(|_| Error::Recording)?;
         index.verify(stamp, digest)?;
         self.base.verify(checkout)?;
         self.inputs.verify(&self.base.layout, &paths)?;

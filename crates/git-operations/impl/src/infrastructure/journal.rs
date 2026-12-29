@@ -252,6 +252,8 @@ impl Drop for Pending<'_> {
 mod tests {
     use super::*;
     use crate::domain::journal::Comparison;
+    use crate::domain::wire::{GitIndexRecovery, GitIndexStatus};
+    use crate::infrastructure::index::recover;
     use crate::infrastructure::tests::git;
     use keepdeck_git::index::{self, Action};
     use std::os::unix::fs::{symlink, PermissionsExt};
@@ -304,31 +306,43 @@ mod tests {
                 assert!(journal.latest(&checkout).unwrap().is_none());
                 assert!(begin(&journal, &checkout).is_err());
                 let result = candidate.apply_recorded(&checkout, |digest| {
-                    pending.prepared(digest).unwrap();
+                    pending.prepared(digest)?;
                     assert!(journal.latest(&checkout).unwrap().is_none());
                     if publish {
                         Ok(())
                     } else {
-                        Err(index::Error::Unavailable)
+                        Err(io::Error::other("interrupted before rename"))
                     }
                 });
-                assert_eq!(result.is_ok(), publish);
+                assert_eq!(
+                    result,
+                    if publish {
+                        Ok(())
+                    } else {
+                        Err(index::Error::Recording)
+                    }
+                );
                 // No finish, as if the worker disappeared before acknowledging.
             }
             let lock = root.join(".git/index.lock");
             fs::write(&lock, "another writer").unwrap();
             let reopened = Checkout::open(root).unwrap();
             let journal = Journal::new(path.clone());
-            let record = journal.latest(&reopened).unwrap().unwrap();
-            assert_eq!(record.id, id);
-            assert_eq!(record.outcome(), None);
-            let observed = index::evidence(&reopened).unwrap();
+            let Some(GitIndexRecovery::Receipt {
+                id: recovered,
+                status,
+                ..
+            }) = recover(&reopened, &journal)
+            else {
+                panic!("expected an interrupted receipt");
+            };
+            assert_eq!(recovered, id);
             assert_eq!(
-                record.compare(observed.context, observed.index),
+                status,
                 if publish {
-                    Comparison::After
+                    GitIndexStatus::After
                 } else {
-                    Comparison::Before
+                    GitIndexStatus::Before
                 }
             );
             assert_eq!(root.join(".git/index").exists(), publish);

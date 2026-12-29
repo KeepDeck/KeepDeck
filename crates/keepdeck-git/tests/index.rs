@@ -304,9 +304,10 @@ fn recording_can_veto_publication_and_cannot_bypass_final_checks() {
     let lock = root.join(".git/index.lock");
     let plan = || prepare(&checkout, Stage, &[b"file".to_vec()]).unwrap();
     assert_eq!(
-        plan().apply_recorded(&checkout, |_| Err(Error::Unavailable)),
-        Err(Error::Unavailable)
+        plan().apply_recorded(&checkout, |_| Err(std::io::Error::other("journal"))),
+        Err(Error::Recording)
     );
+    assert_eq!(index(root), original);
     assert!(!lock.exists());
     assert!(!root.join(".git/HEAD.lock").exists());
     let marker = root.join(".git/MERGE_HEAD");

@@ -76,12 +76,38 @@ impl Index {
     }
 
     pub fn publish(self, stamp: Stat) -> Result<(), Error> {
+        self.publish_with_sync(stamp, File::sync_all)
+    }
+
+    fn publish_with_sync(
+        self,
+        stamp: Stat,
+        sync_directory: impl FnOnce(&File) -> io::Result<()>,
+    ) -> Result<(), Error> {
         if self.owned()? != stamp {
             return Err(Changed);
         }
         renameat(&self.private, LOCK, &self.private, "index").map_err(|_| Unavailable)?;
-        self.private.sync_all().map_err(|_| Error::Uncertain)
+        sync_directory(&self.private).map_err(|_| Error::Uncertain)
     }
+}
+
+#[test]
+fn directory_sync_failure_after_rename_leaves_the_new_index_in_place() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = File::open(temp.path()).unwrap();
+    let path = temp.path().join("index");
+    std::fs::write(&path, "old").unwrap();
+    let mut lock = Index::acquire(&dir).unwrap();
+    lock.file.write_all(b"new").unwrap();
+    let (stamp, _) = lock.digest().unwrap();
+    let result = lock.publish_with_sync(stamp, |_| {
+        assert_eq!(std::fs::read(&path).unwrap(), b"new");
+        Err(io::Error::other("sync failed"))
+    });
+    assert_eq!(result, Err(Error::Uncertain));
+    assert_eq!(std::fs::read(path).unwrap(), b"new");
+    assert!(!temp.path().join(LOCK).exists());
 }
 
 impl Drop for Index {
