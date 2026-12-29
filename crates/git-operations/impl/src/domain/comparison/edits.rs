@@ -46,7 +46,10 @@ fn edits(
     let mut input = InternedInput::default();
     input.update_before(before);
     input.update_after(after);
-    let diff = Diff::compute(Algorithm::Histogram, &input);
+    // Histogram repeatedly scans the remaining suffix when edits alternate
+    // with unique unchanged lines. Myers prunes unmatched tokens up front
+    // and uses heuristics to bound the search for a split.
+    let diff = Diff::compute(Algorithm::Myers, &input);
     let mut edits = Vec::new();
     for hunk in diff.hunks() {
         if edits.len() == MAX_EDITS {
@@ -130,15 +133,23 @@ mod tests {
     }
 
     #[test]
-    fn never_publish_a_partial_edit_list() {
-        let mut before = String::new();
-        let mut after = String::new();
-        for n in 0..MAX_EDITS {
-            before.push_str(&format!("old\n{n}\n"));
-            after.push_str(&format!("new\n{n}\n"));
+    fn alternating_changes_preserve_every_anchor_or_omit_the_entire_list() {
+        let alternating = |pairs: usize| {
+            let mut before = String::new();
+            let mut after = String::new();
+            for n in 0..pairs {
+                before.push_str(&format!("old\n{n}\n"));
+                after.push_str(&format!("new\n{n}\n"));
+            }
+            compare(&before, &after)
+        };
+        let edits = alternating(MAX_EDITS).unwrap();
+        assert_eq!(edits.len(), MAX_EDITS);
+        for (i, change) in edits.into_iter().enumerate() {
+            let line = 2 * i as u32;
+            assert_eq!(change, edit(line, 1, line, 1));
         }
-        assert_eq!(compare(&before, &after).unwrap().len(), MAX_EDITS);
-        after.push_str("extra");
-        assert_eq!(compare(&before, &after), None);
+        assert_eq!(alternating(MAX_EDITS + 1), None);
+        assert_eq!(alternating(MAX_LINES / 4), None);
     }
 }
