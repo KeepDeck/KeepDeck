@@ -47,6 +47,7 @@ struct Identity {
     page: u64,
     root: u64,
     team: Option<u64>,
+    recipients: Vec<(PaneId, u64)>,
 }
 
 #[derive(Default)]
@@ -177,6 +178,18 @@ impl Access {
                 identity.team = Some(generation);
             }
         }
+        if let (
+            Caller::User {
+                scope: Some(scope), ..
+            },
+            Request::Publish { recipients, .. },
+        ) = (caller, request)
+        {
+            // Validate against the same checkout as the picker at approval
+            // and again under the transaction guard. Even a move away and
+            // back changes the directory generation of that recipient.
+            identity.recipients = review::membership(scope, &live.state.value, recipients)?;
+        }
         Some((identity, live))
     }
 
@@ -270,6 +283,7 @@ impl Access {
             page: machine.page,
             root: root.directory.generation,
             team: generation,
+            recipients: Vec::new(),
         };
         Some((
             identity,

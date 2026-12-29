@@ -57,12 +57,12 @@ async fn the_pinned_user_can_delegate_ready_and_present_only_to_the_live_checkou
     let draft = &output["result"]["draft"];
     assert_eq!(draft["anchor"]["quote"], "after\n");
     assert_eq!(draft["anchor"]["path"], "a");
-    let run = |scope: Option<ReviewAccess>, req: Request| {
+    let approve = |scope: Option<ReviewAccess>, req: Request| {
         let file = opened(&repo);
         let mut work = target();
         work.resource.source = file.source().clone();
         work.presentation = file.presentation();
-        let (ticket, _held) = host.db.approve(
+        host.db.approve(
             Caller::User {
                 page: host.page(),
                 scope: scope.map(Box::new),
@@ -70,7 +70,10 @@ async fn the_pinned_user_can_delegate_ready_and_present_only_to_the_live_checkou
             work,
             req,
             deadline(),
-        )?;
+        )
+    };
+    let run = |scope: Option<ReviewAccess>, req: Request| {
+        let (ticket, _held) = approve(scope, req)?;
         let (checkout, selection) = working(&repo);
         let mut out = None;
         host.db
@@ -78,20 +81,62 @@ async fn the_pinned_user_can_delegate_ready_and_present_only_to_the_live_checkou
         out.unwrap()
     };
     let uid = draft["message"]["reviewUid"].as_str().unwrap().to_owned();
-    run(
-        Some(scope().await.unwrap()),
-        Request::Publish {
-            review_uid: uid.clone(),
-            round: 1,
-            key: "publish".into(),
-            selected: vec![Selected {
-                message_id: draft["message"]["messageId"].as_str().unwrap().into(),
-                version: 1,
-            }],
-            recipients: vec![],
-        },
-    )
-    .unwrap();
+    let publish = |recipients| Request::Publish {
+        review_uid: uid.clone(),
+        round: 1,
+        key: "publish".into(),
+        selected: vec![Selected {
+            message_id: draft["message"]["messageId"].as_str().unwrap().into(),
+            version: 1,
+        }],
+        recipients,
+    };
+    let notify = || {
+        publish(vec![Author::Agent {
+            assignment_uuid: FIRST.into(),
+        }])
+    };
+    let (held, _active) = approve(Some(scope().await.unwrap()), notify()).unwrap();
+    // The workspace stays open while the recipient moves to a different
+    // checkout. The UUID and team name stay the same throughout.
+    let move_team = |cwd: &Path| {
+        host.lifecycle.send_modify(|at| {
+            let state = &mut at.value;
+            let team = TeamId("team-r".into());
+            let cwd = cwd.to_str().unwrap();
+            state.world.teams.get_mut(&team).unwrap().at =
+                keepdeck_lifecycle::domain::world::TeamAt::Attached {
+                    cwd: Dir::new(cwd),
+                    branch: None,
+                };
+            let mut facts = state.starts.facts.clone().unwrap();
+            facts.seq += 1;
+            facts.deck_rev = Revision(facts.deck_rev.0 + 1);
+            let directory = facts
+                .workspaces
+                .get_mut(&ws())
+                .unwrap()
+                .teams
+                .get_mut(&team)
+                .unwrap();
+            directory.cwd = cwd.into();
+            directory.assigned_at = facts.deck_rev;
+            let _effects = step(state, Event::StartFacts { facts }, update);
+        })
+    };
+    move_team(dir.path());
+    assert!(matches!(
+        approve(Some(scope().await.unwrap()), notify()),
+        Err(Failure::Denied)
+    ));
+    move_team(&repo);
+    let (checkout, selection) = working(&repo);
+    let mut result = None;
+    let refused = host
+        .db
+        .execute_git(held, checkout, selection, |answer| result = Some(answer));
+    assert_eq!(refused.and_then(|_| result.unwrap()), Err(Failure::Denied));
+    run(Some(scope().await.unwrap()), notify()).unwrap();
     let assign = |uuid: &str| Request::Assign {
         current: ReviewRound {
             review_uid: uid.clone(),

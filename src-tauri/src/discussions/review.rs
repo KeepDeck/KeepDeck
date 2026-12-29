@@ -55,6 +55,32 @@ pub(super) fn candidates<'a>(
         })
 }
 
+pub(super) fn membership(
+    scope: &ReviewAccess,
+    state: &State,
+    recipients: &[Author],
+) -> Option<Vec<(PaneId, u64)>> {
+    let mut requested: std::collections::BTreeSet<_> = recipients
+        .iter()
+        .filter_map(|author| match author {
+            Author::Agent { assignment_uuid } => Some(assignment_uuid.as_str()),
+            Author::User => None,
+        })
+        .collect();
+    let mut found = Vec::new();
+    if !requested.is_empty() {
+        for (pane, uuid, generation) in candidates(scope, state) {
+            if requested.remove(uuid) {
+                found.push((pane, generation));
+                if requested.is_empty() {
+                    break;
+                }
+            }
+        }
+    }
+    requested.is_empty().then_some(found)
+}
+
 fn recipients(scope: &ReviewAccess, state: &State) -> Vec<Recipient> {
     candidates(scope, state)
         .map(|(pane, uuid, _)| Recipient {
