@@ -15,7 +15,7 @@ export type TagTarget =
 export type PushTarget = { kind: "deleteBranch"; tracking: string; oid: string }
   | { kind: "publishTag" | "deleteTag"; name: string; oid: string };
 export type TrackingTarget =
-  | { kind: "setUpstream" | "unsetUpstream"; branch: string; upstream: string | null }
+  | { kind: "setUpstream" | "unsetUpstream"; branch: string; upstream: string | null; suggested?: string }
   | { kind: "forgetTracking"; reference: string };
 export type RemoteTarget = { kind: "add" } | { kind: "rename" | "remove" | "setUrl"; remote: GitRemote };
 export type RemoteSelection = RemoteTarget | { kind: "contact"; remote: GitRemote };

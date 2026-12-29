@@ -171,7 +171,7 @@ export interface GitRemotePlan {
 
 export type GitIndexRecovery =
   | { kind: "tag"; id: string; at: number; deleting: boolean; status: PublicationStatus }
-  | { kind: "push"; id: string; at: number; operation: "publishTag" | "deleteRemoteTag" | "deleteRemoteBranch"; status: PublicationStatus }
+  | { kind: "push"; id: string; at: number; operation: "publishBranch" | "publishTag" | "deleteRemoteTag" | "deleteRemoteBranch"; status: PublicationStatus }
   | { kind: "fetch"; id: string; at: number; status: PublicationStatus }
   | { kind: "remote"; id: string; at: number; operation: GitRemoteAction["kind"]; status: PublicationStatus }
   | { kind: "branch"; id: string; at: number; operation: GitBranchAction["kind"]; head: string | null;
@@ -476,12 +476,21 @@ export interface GitPushCheck {
 }
 
 export type GitContactPurpose = "check" | "fetch" | "prune"
+  | { publishBranch: { branch: string; oid: string; reference: string; force?: { token: string; expected: string } } }
   | { publishTag: { name: string; oid: string } }
   | { reconcilePush: { id: string } }
   | { deleteBranch: { reference: string; oid: string } }
   | { deleteTag: { name: string; oid: string } };
 
 export interface GitPushPlan {
+  history?: {
+    branch: string;
+    mode: "normal" | "diverged" | "force";
+    outgoing: { oid: string; subject: string }[];
+    lost: { oid: string; subject: string }[];
+    outgoingTotal: number;
+    lostTotal: number;
+  };
   scope: string;
   version: string;
   token: string;
@@ -540,7 +549,7 @@ export type GitNotice = "changed" | "lost";
 export type GitFailure = "unavailable" | "revoked" | "changed" | "notCheckout" | "headUnavailable"
   | "worktreeMain" | "worktreeLocked" | "worktreeDestination" | "worktreeExists" | "worktreeUnsupported"
   | "remoteInvalid" | "remoteUrl" | "remoteExists" | "remoteUnsupported" | "remotePruneHead"
-  | "remoteAlreadyCurrent" | "remoteMissing" | "remoteMismatch" | "pushHooks" | "pushSigning" | "pushRejected"
+  | "remoteAlreadyCurrent" | "remoteMissing" | "remoteMismatch" | "pushHooks" | "pushSigning" | "pushRejected" | "pushNeedsFetch"
   | "remoteCredentials" | "remoteCancelled" | "remoteTooLarge" | "remoteTimeout" | "remoteFailed"
   | "tagInvalid" | "tagMessage" | "tagExists" | "tagUnsupported" | "tagIdentity" | "tagSigning"
   | "branchInvalid" | "branchExists" | "branchActive" | "branchUnmerged" | "branchOccupied" | "branchReserved"

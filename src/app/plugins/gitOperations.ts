@@ -24,7 +24,7 @@ type Attempt = {
   next?: string;
   rows?: { selection: string; count: number };
   planToken?: string;
-  planKind?: "operation" | "commit" | "contact";
+  planKind?: "operation" | "commit" | "contact" | "diverged";
   inspecting?: string;
   resolution?: { index: number; token: string };
 };
@@ -148,6 +148,7 @@ function failure(error: unknown): { ok: false; error: GitFailure } {
     case "remoteMismatch":
     case "pushHooks":
     case "pushSigning":
+    case "pushNeedsFetch":
     case "pushRejected":
     case "remoteCredentials":
     case "remoteCancelled":
@@ -650,7 +651,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
           if ("reference" in value || ("changes" in value && value.changes.length)) {
             if (!value.token || value.token === token) return failure("stale");
             plan.planToken = value.token;
-            plan.planKind = "operation";
+            plan.planKind = "reference" in value && value.history?.mode === "diverged" ? "diverged" : "operation";
           }
           return { ok: true, value };
         } catch (error) {

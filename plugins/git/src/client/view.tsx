@@ -12,6 +12,7 @@ import { FetchForm } from "./FetchForm";
 import { ContactForm } from "./ContactForm";
 import { TagForm } from "./TagForm";
 import { TrackingForm } from "./TrackingForm";
+import { BranchPushForm } from "./BranchPushForm";
 import { PushForm } from "./PushForm";
 import { RemoteForm } from "./RemoteForm";
 import { ReflogForm } from "./ReflogForm";
@@ -83,7 +84,7 @@ function commitNotice(requirements: GitCommitRequirements | "checking" | "unavai
 }
 
 type Clipboard = Pick<PluginClipboard, "writeText">;
-type FormTarget = { type: "recovery" } | { type: "fetch" } | { type: "branch"; action: BranchTarget } | { type: "remote"; action: RemoteSelection }
+type FormTarget = { type: "publish" } | { type: "recovery" } | { type: "fetch" } | { type: "branch"; action: BranchTarget } | { type: "remote"; action: RemoteSelection }
   | { type: "push"; action: PushTarget }
   | { type: "tag"; action: TagTarget }
   | { type: "tracking"; action: TrackingTarget }
@@ -152,7 +153,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
   const visible = !reviewing && (wide ? !state.sidebarCollapsed : drawer && interactive);
   const formKey = JSON.stringify([facts.place, snapshot?.scope, snapshot?.version, version]);
   const checkoutKey = JSON.stringify([facts.place, snapshot?.scope]);
-  const activeKey = request?.target.type === "fetch" ? checkoutKey : formKey;
+  const activeKey = request?.target.type === "fetch" || request?.target.type === "publish" ? checkoutKey : formKey;
   const form = request?.key === activeKey && interactive ? request : undefined;
   useLayoutEffect(() => {
     if (request && !form) {
@@ -270,7 +271,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
     integration.close();
     if (wide && state.sidebarCollapsed) session.toggleSidebar();
     if (!wide) setDrawer(true);
-    setForm({ target, header, key: target.type === "fetch" ? checkoutKey : formKey });
+    setForm({ target, header, key: target.type === "fetch" || target.type === "publish" ? checkoutKey : formKey });
   }
   function closeForm() {
     restoreFocus.current = form?.target.type;
@@ -365,6 +366,9 @@ function Panel({ session, graph, git, preview, clipboard }: {
           {canPlan && <Button size="sm" variant="ghost" disabled={actions.busy}
             expanded={form?.target.type === "fetch"}
             onClick={() => form?.target.type === "fetch" ? closeForm() : openForm({ type: "fetch" })}>Fetch</Button>}
+          {canPlan && current && <Button size="sm" variant="ghost" disabled={actions.busy}
+            expanded={form?.target.type === "publish"}
+            onClick={() => form?.target.type === "publish" ? closeForm() : openForm({ type: "publish" })}>Push</Button>}
         <Button size="sm" variant="ghost" title="Refresh Git" disabled={!interactive || loading} onClick={session.refresh}>
           <RefreshIcon />
         </Button></div>}
@@ -420,6 +424,15 @@ function Panel({ session, graph, git, preview, clipboard }: {
           {(target, leaving) => target.type === "recovery"
             ? scope?.pendingPushes?.length ? <PushRecovery git={git} snapshot={snapshot} session={session}
                 reminders={scope.pendingPushes} busy={actions.busy} leaving={leaving} close={closeForm} /> : null
+            : target.type === "publish"
+            ? snapshot.head.kind === "branch" && typeof snapshot.head.branch === "string"
+              ? <BranchPushForm key={JSON.stringify([snapshot.head.branch, snapshot.head.oid])}
+                  branch={snapshot.head.branch} oid={snapshot.head.oid} git={git} session={session} snapshot={snapshot}
+                  busy={actions.busy} leaving={leaving} close={closeForm} track={(suggested, upstream) => {
+                    if (snapshot.head.kind === "branch" && typeof snapshot.head.branch === "string") {
+                      openForm({ type: "tracking", action: { kind: "setUpstream", branch: snapshot.head.branch, upstream, suggested } });
+                    }
+                  }} /> : null
             : target.type === "fetch"
             ? <FetchForm session={session} git={git} snapshot={snapshot} busy={actions.busy} leaving={leaving} close={closeForm} />
             : target.type === "worktree"

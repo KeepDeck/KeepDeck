@@ -44,7 +44,8 @@ export const remoteRefusals = {
   remoteInvalid: "Enter a valid remote name.",
   remoteUrl: "Use a supported HTTPS or SSH address without credentials or URL parameters.",
   remoteExists: "That remote name or tracking namespace is already in use.",
-  remoteAlreadyCurrent: "The server already has this exact tag.",
+  remoteAlreadyCurrent: "The server already has this exact version.",
+  pushNeedsFetch: "Fetch the remote branch before comparing it with your commits.",
   remoteMissing: "The server didn’t advertise this reference. Nothing was deleted.",
   remoteMismatch: "The remote reference points to a different object. No changes were sent.",
   pushHooks: "A pre-push hook requires Git in a terminal.",
@@ -114,7 +115,7 @@ interface IndexEntry {
   recovered?: Receipt["status"];
 }
 
-export type Operation = "createTag" | "deleteTag" | "publishTag" | "deleteRemoteTag" | "deleteRemoteBranch" | "fetch" | GitConflictAction["kind"] | GitIntegrationKind | GitBranchAction["kind"]
+export type Operation = "createTag" | "deleteTag" | "publishBranch" | "forceBranch" | "publishTag" | "deleteRemoteTag" | "deleteRemoteBranch" | "fetch" | GitConflictAction["kind"] | GitIntegrationKind | GitBranchAction["kind"]
   | ReturnType<typeof remoteOperation | typeof worktreeOperation>;
 
 interface OperationEntry {

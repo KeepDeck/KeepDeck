@@ -2,7 +2,7 @@ import type {
   GitAccess, GitPushCheck, GitAdvertisement, GitFetchPlan, GitContactPurpose, GitPushPlan, GitContact, GitDirection, GitOperations, GitRemote, GitResult, GitSnapshot,
 } from "@keepdeck/plugin-api";
 import { Button, Segmented } from "@keepdeck/ui-kit";
-import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { reasons } from "./GitActivity";
 import { gitName } from "./names";
 import { ConfirmPlan } from "./NavigationForm";
@@ -13,6 +13,12 @@ type Inspection = GitAdvertisement | GitFetchPlan | GitPushPlan | GitPushCheck;
 
 function samePurpose(asked: GitContactPurpose, received: GitContactPurpose) {
   if (typeof asked === "string" || typeof received === "string") return asked === received;
+  if ("publishBranch" in asked) {
+    const a = asked.publishBranch;
+    const b = "publishBranch" in received ? received.publishBranch : undefined;
+    return !!b && a.branch === b.branch && a.oid === b.oid && a.reference === b.reference
+      && a.force?.token === b.force?.token && a.force?.expected === b.force?.expected;
+  }
   if ("reconcilePush" in asked) return "reconcilePush" in received && received.reconcilePush.id === asked.reconcilePush.id;
   if ("deleteBranch" in asked) return "deleteBranch" in received &&
     received.deleteBranch.reference === asked.deleteBranch.reference && received.deleteBranch.oid === asked.deleteBranch.oid;
@@ -22,6 +28,14 @@ function samePurpose(asked: GitContactPurpose, received: GitContactPurpose) {
 }
 
 function matchesPush(plan: GitPushPlan, purpose: PushPurpose) {
+  if ("publishBranch" in purpose) {
+    const { branch, reference, oid, force } = purpose.publishBranch;
+    const h = plan.history;
+    if (!h || h.branch !== branch || plan.reference !== reference || plan.after !== oid) return false;
+    if (force) return h.mode === "force" && plan.before === force.expected && h.lost.length === h.lostTotal;
+    return h.mode === "normal" ? h.lostTotal === 0 : h.mode === "diverged" && h.lostTotal > 0 && !!plan.before;
+  }
+  if (plan.history) return false;
   if ("deleteBranch" in purpose) return plan.reference === purpose.deleteBranch.reference &&
     plan.before === purpose.deleteBranch.oid && plan.after === null;
   const publish = "publishTag" in purpose;
@@ -54,7 +68,13 @@ export function ContactForm({ git, snapshot, remote, busy, leaving, close, fetch
 }) {
   const { scope, version } = snapshot;
   const { name, url, push } = remote;
-  const purpose = reconcile ?? upload?.purpose ?? (!fetch ? "check" : fetch.prune ? "prune" : "fetch");
+  const [lease, setForce] = useState<{ token: string; expected: string; source: PushPurpose; name: string }>();
+  const requested = upload?.purpose;
+  const force = lease && lease.source === requested && lease.name === name ? lease : undefined;
+  const sending = useMemo(() => requested && force && "publishBranch" in requested
+    ? { publishBranch: { ...requested.publishBranch, force: { token: force.token, expected: force.expected } } }
+    : requested, [requested, force]);
+  const purpose = reconcile ?? sending ?? (!fetch ? "check" : fetch.prune ? "prune" : "fetch");
   const [direction, setDirection] = useState<GitDirection>(upload || reconcile ? "push" : "fetch");
   const [credentials, setCredentials] = useState(false);
   const destination = direction === "push" ? push ?? url : url;
@@ -120,7 +140,7 @@ export function ContactForm({ git, snapshot, remote, busy, leaving, close, fetch
       if (!download?.changes.length && !send) active.current = null;
       if (value && (value.scope !== scope || value.version !== version || !!download !== !!fetch || !!send !== !!upload ||
           !!check !== !!reconcile || (check && check.id !== reconcile?.reconcilePush.id) ||
-          (send && (!upload || send.name !== name || !send.token || send.token === plan.token || !matchesPush(send, upload.purpose))) ||
+          (send && (!sending || send.name !== name || !send.token || send.token === plan.token || !matchesPush(send, sending))) ||
           (download && (download.name !== name || download.prune !== !!fetch?.prune ||
             !download.token || download.token === plan.token || (!download.prune && download.changes.some(c => !c.new)))))) {
         setResult({ ok: false, error: "stale" });
@@ -149,7 +169,7 @@ export function ContactForm({ git, snapshot, remote, busy, leaving, close, fetch
         <span>Server address</span><bdi>{gitName(review.value.address)}</bdi>
       </div>}
       {access === "sshAgent" ? <strong>SSH agent</strong> :
-        <Segmented<GitAccess> size="sm" ariaLabel="HTTPS access" value={access} disabled={disabled || !!download || !!send}
+        <Segmented<GitAccess> size="sm" ariaLabel="HTTPS access" value={access} disabled={disabled || !!download || !!send || !!force}
           onChange={next => setCredentials(next === "systemCredentials")}
           options={[{ value: "anonymous", label: "Anonymous" }, { value: "systemCredentials", label: "System credentials" }]} />}
       <p>{explanation[access]}</p>
@@ -171,10 +191,17 @@ export function ContactForm({ git, snapshot, remote, busy, leaving, close, fetch
           <span>Current</span><code>{send.before ?? "Not advertised"}</code>
           <span>Requested</span><code>{send.after ?? "Delete"}</code>
         </div>
+        {send.history ? <BranchHistory plan={send} disabled={disabled} start={upload.start}
+          reviewForce={expected => {
+            // The next preview consumes this comparison. Cleanup must not cancel it first.
+            active.current = null;
+            setForce({ token: send.token, expected, source: upload.purpose, name });
+          }} /> : <>
         <p>{"deleteBranch" in upload.purpose
           ? "Delete the branch on the server. Local branches, tracking references and upstream settings stay intact."
           : send.after ? "Publish the tag and its reachable objects." : "Delete the tag on the server. Your local tag stays intact."}</p>
         <ConfirmPlan key={send.token} plan={send} disabled={disabled} label={upload.label} start={upload.start} />
+        </>}
       </>}
       {download && fetch && (download.changes.length
         ? <TrackingChanges plan={download} disabled={disabled} start={fetch.start} />
@@ -182,18 +209,49 @@ export function ContactForm({ git, snapshot, remote, busy, leaving, close, fetch
       {result?.ok && "branches" in result.value && <p role="status">Connected. Branches {result.value.branches} · Tags {result.value.tags}.
         {" "}Write access was not checked.</p>}
       {review?.ok && !checking && !result && <>
+        {force && <p role="alert">Check the destination again before replacing history. Expected tip <code>{force.expected}</code></p>}
         <p>{reconcile ? "Read the current reference at the original push address. Nothing will be sent again." : upload ? "Check this push address first. Sending changes requires a separate confirmation." : fetch
           ? "Download branches for review. Tracking refs won’t change until you apply the update."
           : "Read branch and tag names only. No files will be fetched or changes pushed."}</p>
-        <ConfirmPlan plan={review.value} disabled={disabled} label={fetch ? "Download for review" : upload ? "Inspect destination" : "Check remote"} start={check} />
+        <ConfirmPlan plan={review.value} disabled={disabled} label={fetch ? "Download for review" : force ? "Recheck for force push" : upload ? "Inspect destination" : "Check remote"} start={check} />
       </>}
       {fetch && !checking && <Button size="sm" disabled={disabled}
         onClick={() => fetch.skip(download?.changes.length === 0 ? "Up to date" : failure ? reasons[failure] : "Skipped")}>
         {download?.changes.length === 0 ? "Continue" : "Skip remote"}</Button>}
       {(failure || (result && !fetch && !upload)) && <Button size="sm" disabled={disabled}
-        onClick={() => setAttempt(value => value + 1)}>Review again</Button>}
+        onClick={() => { setForce(undefined); setAttempt(value => value + 1); }}>Review again</Button>}
     </section>
   );
+}
+
+function BranchHistory({ plan, disabled, start, reviewForce }: {
+  plan: GitPushPlan;
+  disabled: boolean;
+  start(plan: GitPushPlan, click: MouseEvent): void;
+  reviewForce(expected: string): void;
+}) {
+  const h = plan.history;
+  if (!h) return null;
+  const expected = plan.before;
+  return <>
+    <strong>Outgoing commits · {h.outgoingTotal}</strong>
+    {h.outgoing.length < h.outgoingTotal && <p>Showing the latest {h.outgoing.length} commits.</p>}
+    <div className="kdg-plan-source kd-selectable">
+      {h.outgoing.map(row => <div key={row.oid}><code title={row.oid}>{row.oid.slice(0, 10)}</code> <bdi>{row.subject}</bdi></div>)}
+    </div>
+    {h.lostTotal > 0 && <>
+      <p role="alert">Replacing this branch would remove {h.lostTotal} commits from its history.
+        Integrate the remote changes first, or review a force push.</p>
+      <div className="kdg-plan-source kd-selectable">
+        {h.lost.map(row => <div key={row.oid}><code title={row.oid}>{row.oid.slice(0, 10)}</code> <bdi>{row.subject}</bdi></div>)}
+      </div>
+    </>}
+    {h.mode === "diverged" ? expected && h.lost.length === h.lostTotal
+      ? <Button size="sm" disabled={disabled} onClick={() => reviewForce(expected)}>Review force push</Button>
+      : <p>Remote history is incomplete. Force push unavailable.</p>
+      : <ConfirmPlan key={plan.token} plan={plan} disabled={disabled}
+          label={h.mode === "force" ? "Force push with lease" : "Push"} start={start} />}
+  </>;
 }
 
 function TrackingChanges({ plan, disabled, start }: {

@@ -37,7 +37,8 @@ export function TrackingForm({ target, git, session, snapshot, busy, leaving, cl
   revision: number;
 }) {
   const [list, setList] = useState<GitResult<GitRemote[]>>();
-  const [choice, setChoice] = useState("");
+  const [choice, setChoice] = useState(() => target.kind === "setUpstream" && target.suggested
+    ? gitName(target.suggested.slice(prefix.length)) : "");
   const [review, setReview] = useState<GitRemoteAction>();
   const [result, setResult] = useState<GitResult<GitRemotePlan>>();
   const { scope, version } = snapshot;

@@ -1,0 +1,111 @@
+import type { GitFetchPlan, GitOperations, GitPushPlan, GitRemote, GitResult, GitSnapshot } from "@keepdeck/plugin-api";
+import { Button, Dropdown, noAutoCorrect } from "@keepdeck/ui-kit";
+import { useLayoutEffect, useMemo, useState } from "react";
+import { ContactForm } from "./ContactForm";
+import { reasons } from "./GitActivity";
+import { gitName } from "./names";
+import { prefix, resolveTracking } from "./tracking";
+import type { Session } from "./session";
+
+export function BranchPushForm({ git, snapshot, session, branch, oid, busy, leaving, close, track }: {
+  git: GitOperations;
+  snapshot: GitSnapshot;
+  session: Session;
+  branch: string;
+  oid: string;
+  busy: boolean;
+  leaving: boolean;
+  close(): void;
+  track(reference: string, upstream: string | null): void;
+}) {
+  const { scope } = snapshot;
+  const [list, setList] = useState<GitResult<GitRemote[]>>();
+  const [selected, select] = useState<string>();
+  const [name, rename] = useState<string>();
+  const [published, setPublished] = useState<GitPushPlan>();
+  const [refresh, setRefresh] = useState(false);
+  const [writing, setWriting] = useState(false);
+  const [failure, setFailure] = useState<string>();
+  useLayoutEffect(() => {
+    if (leaving) return;
+    let active = true;
+    void session.remotes(scope, () => active).then(result => { if (active) setList(result); });
+    return () => { active = false; };
+  }, [scope, session, leaving]);
+
+  const choices = list?.ok ? list.value : [];
+  const refs = snapshot.repository?.refs ?? [];
+  const current = refs.find(r => r.name === "refs/heads/" + branch)?.upstream ?? null;
+  const upstream = typeof current === "string" ? resolveTracking(current, choices) : undefined;
+  const remote = choices.find(r => r.name === (published?.name ?? selected ?? upstream?.remote ?? "origin")) ?? choices[0];
+  const destination = name ?? (upstream && remote?.name === upstream.remote
+    ? upstream.merge.slice("refs/heads/".length) : branch);
+  const reference = "refs/heads/" + destination;
+  const purpose = useMemo(() => ({ publishBranch: { branch, oid, reference } }), [branch, oid, reference]);
+  const disabled = busy || leaving || writing;
+  async function push(plan: GitPushPlan, click: MouseEvent) {
+    if (disabled || plan.history?.mode === "diverged") return;
+    setWriting(true);
+    const result = await session.startPlan(snapshot, { ...plan, kind: "push" }, click);
+    setWriting(false);
+    if (result?.ok && result.value === "completed") setPublished(plan);
+    else setFailure(!result ? reasons.stale : !result.ok ? reasons[result.error]
+      : "Push not confirmed. Check the destination before trying again.");
+  }
+
+  async function update(plan: GitFetchPlan, click: MouseEvent) {
+    if (disabled) return;
+    setWriting(true);
+    const result = await session.startPlan(snapshot, { ...plan, kind: "fetch" }, click);
+    setWriting(false);
+    setRefresh(false);
+    if (!result?.ok || result.value !== "completed") {
+      setFailure(!result ? reasons.stale : !result.ok ? reasons[result.error] : "Check the tracking references.");
+    }
+  }
+
+  if (writing || failure || !remote) return <section className="kdg-plan-form" aria-label="Push branch">
+    <header><strong>Push branch</strong><Button size="sm" onClick={close}>Close</Button></header>
+    {published && <p>Push completed.</p>}
+    {failure ? <p role="alert">{failure}</p> : writing ? <p role="status">{published ? "Updating tracking references…" : "Pushing…"}</p> :
+      !list ? <p role="status">Reading remotes…</p> : !list.ok ? <p role="alert">{reasons[list.error]}</p> :
+        <p>Add a remote in the navigation panel first.</p>}
+  </section>;
+
+  if (published) {
+    // The push destination need not be the fetch URL. Only an observed local
+    // tracking ref may be offered as upstream, after its own explicit fetch.
+    const short = published.reference.slice("refs/heads/".length);
+    const tracking = prefix + published.name + "/" + short;
+    const seen = refs.some(r => r.name === tracking && !r.symbolic && r.oid === published.after)
+      && resolveTracking(tracking, choices)?.remote === published.name;
+    return <>
+      <section className="kdg-plan-form" aria-label="Push completed">
+        <header><strong>Push completed</strong><Button size="sm" onClick={close}>Close</Button></header>
+        <bdi>{gitName(published.name + "/" + short)}</bdi>
+        {!seen && !refresh && <>
+          <p>Fetch from the read address to update the graph and check tracking.</p>
+          <Button size="sm" disabled={disabled} onClick={() => setRefresh(true)}>Review fetch</Button>
+        </>}
+        {seen && current === tracking && <p>This branch already tracks the destination.</p>}
+        {seen && current !== tracking && (current === null || typeof current === "string") &&
+          <Button size="sm" disabled={disabled} onClick={() => track(tracking, current)}>Set upstream</Button>}
+      </section>
+      {refresh && !seen && <ContactForm git={git} snapshot={snapshot} remote={remote} busy={busy} leaving={leaving}
+        close={() => setRefresh(false)} fetch={{ prune: false, start: update, skip: () => setRefresh(false) }} />}
+    </>;
+  }
+
+  const fields = <>
+    <div className="kdg-plan-source kd-selectable"><span>Local branch</span><bdi>{gitName(branch)}</bdi><code>{oid}</code></div>
+    <Dropdown ariaLabel="Push destination" size="sm" value={remote.name} disabled={disabled}
+      onChange={value => { select(value); rename(undefined); }}
+      options={choices.map(r => ({ value: r.name, label: gitName(r.name) }))} />
+    <label>Remote branch<input {...noAutoCorrect} disabled={disabled} value={destination}
+      onChange={event => rename(event.currentTarget.value)} /></label>
+  </>;
+  return <ContactForm git={git} snapshot={snapshot} remote={remote} busy={busy || !destination}
+    leaving={leaving} close={close} upload={{ label: "Push branch", purpose, start: push }}>
+    {fields}
+  </ContactForm>;
+}

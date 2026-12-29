@@ -637,6 +637,66 @@ function fetchButton(label: string) {
   return present([...host.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent === label), label);
 }
 
+it("reviews outgoing commits and offers tracking only after a successful branch push", async () => {
+  const { planContact, inspectContact, startPlan, planRemote } = await client([
+    ref("refs/heads/topic"), ref("refs/remotes/origin/topic"),
+  ], [origin]);
+  await act(async () => fetchButton("Push").click());
+  const oid = "c".repeat(40);
+  const reference = "refs/heads/topic";
+  expect(planContact).toHaveBeenLastCalledWith("scope", "status", "origin", "push", "sshAgent",
+    { publishBranch: { branch: "topic", oid, reference } });
+  expect(inspectContact).not.toHaveBeenCalled();
+  inspectContact.mockResolvedValueOnce({ ok: true, value: {
+    scope: "scope", version: "status", name: "origin", token: "approved", reference, before: null, after: oid,
+    history: { branch: "topic", mode: "normal", outgoing: [{ oid, subject: "Outgoing change" }],
+      outgoingTotal: 1, lost: [], lostTotal: 0 },
+  } });
+  await act(async () => contactButton("Inspect destination").click());
+  expect(host.textContent).toContain("Outgoing change");
+  expect(startPlan).not.toHaveBeenCalled();
+  await act(async () => contactButton("Push").click());
+  expect(startPlan).toHaveBeenCalledWith("scope", "approved", expect.any(MouseEvent));
+  expect(planRemote).not.toHaveBeenCalled();
+  await act(async () => fetchButton("Set upstream").click());
+  await act(async () => fetchButton("Review").click());
+  expect(planRemote).toHaveBeenCalledWith("scope", "status",
+    { kind: "setUpstream", branch: "topic", remote: "origin", merge: reference });
+  expect(startPlan).toHaveBeenCalledTimes(1);
+});
+
+it.each([true, false])("requires a fresh inspection and matching lease to force push (changed tip %s)", async changed => {
+  const { planContact, inspectContact, startPlan } = await client([], [origin]);
+  await act(async () => fetchButton("Push").click());
+  const before = "a".repeat(40);
+  const after = "c".repeat(40);
+  const reference = "refs/heads/topic";
+  const send = { scope: "scope", version: "status", name: "origin", reference, before, after };
+  const history = { branch: "topic", outgoing: [], outgoingTotal: 0,
+    lost: [{ oid: before, subject: "Remote only" }], lostTotal: 1 };
+  inspectContact.mockResolvedValueOnce({ ok: true, value: {
+    ...send, token: "comparison", history: { ...history, mode: "diverged" },
+  } }).mockResolvedValueOnce({ ok: true, value: {
+    ...send, token: "fresh", before: changed ? "b".repeat(40) : before, history: { ...history, mode: "force" },
+  } });
+  await act(async () => contactButton("Inspect destination").click());
+  expect(host.textContent).toContain("Remote only");
+  expect(host.querySelector(".kdg-contact-form [data-git-plan]")).toBeNull();
+  await act(async () => contactButton("Review force push").click());
+  expect(planContact).toHaveBeenLastCalledWith("scope", "status", "origin", "push", "sshAgent",
+    { publishBranch: { branch: "topic", oid: after, reference, force: { token: "comparison", expected: before } } });
+  expect(inspectContact).toHaveBeenCalledTimes(1);
+  await act(async () => contactButton("Recheck for force push").click());
+  expect(startPlan).not.toHaveBeenCalled();
+  if (changed) {
+    expect(host.querySelector(".kdg-contact-form [data-git-plan]")).toBeNull();
+    expect(host.querySelector(".kdg-contact-form [role=alert]")).not.toBeNull();
+  } else {
+    await act(async () => contactButton("Force push with lease").click());
+    expect(startPlan).toHaveBeenCalledWith("scope", "fresh", expect.any(MouseEvent));
+  }
+});
+
 it("checks a missing push reply without ever retrying the mutation", async () => {
   const reminder = { id: "uncertain", remote: "origin", at: 100, reference: "refs/tags/release", before: "a".repeat(40), after: null };
   const { planContact, inspectContact, startPlan, git } = await client([], [origin], [], [reminder]);

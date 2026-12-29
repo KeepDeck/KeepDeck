@@ -146,6 +146,26 @@ function fixture(doors?: Parameters<typeof createGitOperations>[3]) {
 }
 
 describe("Git activation and scope", () => {
+  it("does not grant a write for a comparison that would discard remote commits", async () => {
+    const { ipc, service } = fixture();
+    ipc.snapshot.mockResolvedValue(checkout("first"));
+    await service.discover(workspace);
+    await service.snapshot("first");
+    const reference = "refs/heads/topic";
+    const oid = "a".repeat(40);
+    const before = "b".repeat(40);
+    const purpose = { publishBranch: { branch: "topic", oid, reference } };
+    ipc.planContact.mockResolvedValue({ scope: "first", token: "check", version: "v", name: "origin",
+      purpose, direction: "push", access: "anonymous", address: "https://example.invalid/repo" });
+    await service.planContact("first", "v", "origin", "push", "anonymous", purpose);
+    ipc.inspectContact.mockResolvedValue({ scope: "first", token: "comparison", version: "v", name: "origin",
+      reference, before, after: oid, history: { branch: "topic", mode: "diverged", outgoing: [], outgoingTotal: 0,
+        lost: [{ oid: before, subject: "Remote only" }], lostTotal: 1 } });
+    expect((await activate("gitPlan", "check", e => service.inspectContact("first", "check", e))).ok).toBe(true);
+    expect(await activate("gitPlan", "comparison", e => service.startPlan("first", "comparison", e))).toEqual(stale);
+    expect(ipc.startPlan).not.toHaveBeenCalled();
+  });
+
   it("inspects an uncertain push without creating a send grant and dismisses only a matching reminder", async () => {
     const { ipc, service } = fixture();
     ipc.snapshot.mockResolvedValue(checkout("first"));

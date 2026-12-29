@@ -329,7 +329,8 @@ export function createSession(git: GitOperations, initial: VisibleView) {
         scope.recovery?.kind === "unavailable" || !snapshot.repository || snapshot !== state.snapshot) return;
     const target = selection.target;
     const operation = action.kind === "branch" ? action.action.kind
-      : action.kind === "push" ? action.reference.startsWith("refs/heads/") ? "deleteRemoteBranch"
+      : action.kind === "push" ? action.history ? action.history.mode === "force" ? "forceBranch" : "publishBranch"
+        : action.reference.startsWith("refs/heads/") ? "deleteRemoteBranch"
         : action.after === null ? "deleteRemoteTag" : "publishTag"
       : action.kind === "tag" ? action.deleting ? "deleteTag" : "createTag"
       : action.kind === "worktree" ? worktreeOperation(action.action.kind)
