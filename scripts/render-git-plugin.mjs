@@ -216,12 +216,13 @@ export async function checkGitRender(realm) {
     const diff = host.querySelector(".kdg-comparison-scroll");
     assert.equal(diff?.querySelector('[data-side="before"]')?.textContent, "previous line", host.textContent);
     assert.equal(diff?.querySelector('[data-side="after"]')?.textContent, "updated line", host.textContent);
-    const back = host.querySelector('button[title="Back to files"]');
-    assert.ok(back instanceof window.HTMLButtonElement);
-    back.click();
+    const close = host.querySelector(".kdg-preview > header")?.lastElementChild;
+    assert.ok(close instanceof window.HTMLButtonElement, "The diff header must end with a button");
+    assert.equal(close.title, "Close diff");
+    close.click();
     await settle();
-    assert.ok(!host.querySelector(".kdg-preview"), "Back must close the comparison");
-    assert.ok(window.document.activeElement === change, "Back must return focus to the file");
+    assert.ok(!host.querySelector(".kdg-preview"), "Close diff must dismiss the comparison");
+    assert.ok(window.document.activeElement === change, "Close diff must return focus to the file");
 
     git.refresh();
     await settle();
