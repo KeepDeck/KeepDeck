@@ -84,7 +84,14 @@ fn probe(root: &Path, args: &[&str], cancelled: &AtomicBool) -> Result<Option<Ve
         .chain(args.iter().copied()),
     );
     guard::local_only(&mut git);
-    match cmd::lookup(git, shown, 16 * 1024, cancelled)? {
+    // Some releases warn on an empty hook list. Any other diagnostic
+    // makes exit 1 inconclusive, even when stdout is empty.
+    git.env("LC_ALL", "C");
+    let no_match = match args {
+        ["hook", "list", "-z", event] => format!("warning: no hooks found for event '{event}'"),
+        _ => String::new(),
+    };
+    match cmd::lookup(git, shown, 16 * 1024, cancelled, &no_match)? {
         None => Ok(None),
         Some(out) if !out.truncated && !out.bytes.is_empty() => Ok(Some(out.bytes)),
         _ => Err(unavailable()),

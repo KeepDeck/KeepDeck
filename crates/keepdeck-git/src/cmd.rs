@@ -301,7 +301,7 @@ pub(crate) fn run_interruptible(
     timeout: Option<Duration>,
     cancelled: Option<&AtomicBool>,
 ) -> Result<CappedBytes, GitError> {
-    capture(command, stdin, shown, cap, timeout, cancelled, false)
+    capture(command, stdin, shown, cap, timeout, cancelled, None)
         .map(|out| out.expect("ordinary commands never accept missing results"))
 }
 
@@ -313,6 +313,7 @@ pub(crate) fn lookup(
     shown: Vec<String>,
     cap: usize,
     cancelled: &AtomicBool,
+    no_match: &str,
 ) -> Result<Option<CappedBytes>, GitError> {
     capture(
         command,
@@ -321,7 +322,7 @@ pub(crate) fn lookup(
         Some(cap),
         Some(GIT_TIMEOUT),
         Some(cancelled),
-        true,
+        Some(no_match),
     )
 }
 
@@ -332,7 +333,7 @@ fn capture(
     cap: Option<usize>,
     timeout: Option<Duration>,
     cancelled: Option<&AtomicBool>,
-    lookup: bool,
+    no_match: Option<&str>,
 ) -> Result<Option<CappedBytes>, GitError> {
     check(cancelled)?;
     let (mut child, stderr) = spawn(command, stdin)?;
@@ -421,9 +422,6 @@ fn capture(
     if let Some(error) = read_error {
         return Err(GitError::Spawn(error));
     }
-    if lookup && status.code() == Some(1) && !answer.truncated && answer.bytes.is_empty() {
-        return Ok(None);
-    }
 
     // A death by our closed pipe is ours; any other non-zero exit is the
     // child's own — a git that failed after writing more than the cap is
@@ -432,6 +430,13 @@ fn capture(
     if !cut_off && !status.success() {
         let stderr = stderr.finish_interruptible(cancelled);
         check(cancelled)?;
+        if status.code() == Some(1)
+            && !answer.truncated
+            && answer.bytes.is_empty()
+            && no_match.is_some_and(|expected| stderr.is_empty() || stderr == expected)
+        {
+            return Ok(None);
+        }
         return Err(GitError::Command {
             args: shown,
             status: status.code(),
@@ -557,10 +562,11 @@ mod tests {
         let query = |script| {
             let mut command = Command::new("sh");
             command.args(["-c", script]);
-            lookup(command, vec![], 8, &AtomicBool::new(false))
+            lookup(command, vec![], 8, &AtomicBool::new(false), "")
         };
         assert!(query("exit 1").unwrap().is_none());
         assert!(query("printf partial; exit 1").is_err());
+        assert!(query("printf failure >&2; exit 1").is_err());
         assert!(query("exit 2").is_err());
         assert!(sh("exit 1", Some(8), GIT_TIMEOUT).is_err());
     }
