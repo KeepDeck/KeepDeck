@@ -462,7 +462,11 @@ pub(super) fn held(state: &State, workspace: &WorkspaceId) -> Held {
 /// the original checkout. Only two known, distinct repositories exclude it.
 pub(super) fn same_repository(state: &State, workspace: &WorkspaceId, origin: Option<&Dir>) -> bool {
     let repo = state.world.workspaces.get(workspace).and_then(|row| row.repo.as_ref());
-    repo.zip(origin).is_none_or(|(a, b)| a == b)
+    spaces_overlap(repo, origin)
+}
+
+pub(super) fn spaces_overlap(a: Option<&Dir>, b: Option<&Dir>) -> bool {
+    a.zip(b).is_none_or(|(a, b)| a == b)
 }
 
 fn create_mut(op: &mut Op) -> Option<&mut Create> {

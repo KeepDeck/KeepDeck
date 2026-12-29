@@ -250,7 +250,12 @@ fn restore(state: &mut State, entry: &Entry, journal: &[Entry], closing: &Closin
             };
             let mut teardown = Teardown::new(kind, target.clone(), teams.clone(), panes.clone(), consent.clone());
             teardown.removals = removals.clone();
-            teardown.space = space.clone();
+            // Older closes substituted the checkout path for an unknown
+            // common directory. That path cannot rule out sibling writers.
+            teardown.space = space.clone().filter(|dir| {
+                !consent.folders.iter().any(|folder| &folder.repo == dir)
+                    && !removals.iter().any(|removal| &removal.repo == dir)
+            });
             teardown.joined = entry.joined.clone();
             teardown.done = entry.done.clone();
             teardown.restored = true;

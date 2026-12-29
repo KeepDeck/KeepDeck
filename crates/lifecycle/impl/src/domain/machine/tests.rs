@@ -2757,6 +2757,12 @@ fn a_restored_close_holds_its_branches_by_the_repository_its_entry_keeps() {
         commands: vec![],
         done: vec![],
     };
+    let mut legacy = close.clone();
+    if let Work::Close { space, .. } = &mut legacy.work {
+        *space = Some(Dir::new("/repo"));
+    }
+    let old = Sim::booted_with(facts.clone(), vec![legacy]);
+    assert!(super::create::held(&old.state, &twin).holds_branch("feature"), "fallback cwd does not identify a repository");
     let mut sim = Sim::booted_with(facts, vec![close]);
     assert!(sim.state.ops.contains_key(&OpId(7)), "restored, its cleanup owed");
     for branch in ["feature", "kd/app/1"] {
@@ -9579,6 +9585,14 @@ fn a_delayed_branch_read_blocks_new_names_until_its_plan_holds_the_observed_name
         let mut sim = Sim::starting(root_facts());
         sim.intent(Intent::Describe { workspace: ws(), name: "app".into(), cwd: Dir::new("/repo"), worktree_base: None, repo: origin.map(Dir::new) });
         sim.intent(Intent::Describe { workspace: elsewhere(), name: "b".into(), cwd: Dir::new("/b"), worktree_base: None, repo: Some(Dir::new("/shared")) });
+        let begin = |sim: &mut Sim, name: &str| {
+            let ask = sim.next_ask();
+            let generation = sim.state.live_roots().0[&elsewhere()].directory.generation;
+            let claim = keepdeck_lifecycle_api::BranchClaim { names: vec![name.into()], changes_attachment: false };
+            sim.send(Event::BeginRootWrite { ask, workspace: elsewhere(), team: None, generation, claim });
+            sim.answer(ask).unwrap()
+        };
+        let Answer::Leased { permit } = begin(&mut sim, "feature") else { panic!("before close") };
         sim.close(disband("1", consent_for_team_1()));
         for _ in 0..4 {
             sim.write_journals();
@@ -9590,17 +9604,13 @@ fn a_delayed_branch_read_blocks_new_names_until_its_plan_holds_the_observed_name
                 }
             }
         }
+        let reading = sim.owed().iter().any(|e| matches!(e, Effect::ReadBranches { .. }));
+        assert_eq!(reading, !busy, "an earlier writer in the same repository must finish first");
+        sim.send(Event::WriteEnded { permit });
         let (op, path) = sim.owed().into_iter().find_map(|e| match e {
             Effect::ReadBranches { op, path, .. } => Some((op, path)),
             _ => None,
         }).expect("read before cleanup");
-        let begin = |sim: &mut Sim, name: &str| {
-            let ask = sim.next_ask();
-            let generation = sim.state.live_roots().0[&elsewhere()].directory.generation;
-            let claim = keepdeck_lifecycle_api::BranchClaim { names: vec![name.into()], changes_attachment: false };
-            sim.send(Event::BeginRootWrite { ask, workspace: elsewhere(), team: None, generation, claim });
-            sim.answer(ask).unwrap()
-        };
         if !busy {
             assert!(matches!(begin(&mut sim, "feature"), Answer::Leased { .. }));
             continue;

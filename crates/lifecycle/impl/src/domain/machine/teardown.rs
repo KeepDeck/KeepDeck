@@ -610,8 +610,13 @@ fn leases_out(state: &State, op: &Op, teardown: &Teardown) -> bool {
 fn writes_out<'a>(state: &State, op: &Op, teardown: &Teardown, mut permits: impl Iterator<Item = &'a super::Permit>) -> bool {
     let folders = folders_of(state, op, teardown);
     permits.any(|permit| {
+        // A writer admitted on a sibling checkout may not have acquired
+        // the Git lock yet. Its name change must settle before ReadBranches.
+        let changing_names = !permit.branches.is_empty()
+            && !teardown.consent.folders.is_empty()
+            && super::create::spaces_overlap(permit.space.as_ref(), teardown.space.as_ref());
         permit.owner.is_none()
-            && (permit.dir.as_ref().is_some_and(|dir| folders.contains(dir)) || (teardown.whole_workspace() && permit.workspace == op.workspace))
+            && (changing_names || permit.dir.as_ref().is_some_and(|dir| folders.contains(dir)) || (teardown.whole_workspace() && permit.workspace == op.workspace))
     })
 }
 
