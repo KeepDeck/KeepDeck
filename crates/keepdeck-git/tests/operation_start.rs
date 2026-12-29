@@ -363,7 +363,7 @@ fn skip_reaches_the_second_conflict_and_abort_restores_the_original_tip() {
 }
 
 #[test]
-fn hidden_worktree_edits_and_ignored_collisions_are_not_overwritten() {
+fn ignored_collision_blocks_preview_and_an_earlier_approval() {
     let tmp = base();
     let root = tmp.path();
     commit(root, "one", "incoming\n");
@@ -371,7 +371,12 @@ fn hidden_worktree_edits_and_ignored_collisions_are_not_overwritten() {
     git(root, &["checkout", "-q", "main"]);
     let checkout = Checkout::open(root).unwrap();
     let (version, plan) = preview(&checkout, Kind::Rebase, TOPIC);
-    let start = || {
+    fs::write(root.join("secret"), "local\n").unwrap();
+    assert_eq!(
+        plan::preview(&checkout, &version, Kind::Rebase, &plan.target, Some(TOPIC)),
+        Err(Error::Dirty)
+    );
+    assert_eq!(
         start::run(
             &checkout,
             &version,
@@ -379,15 +384,40 @@ fn hidden_worktree_edits_and_ignored_collisions_are_not_overwritten() {
             &plan.target,
             Some(TOPIC),
             &plan,
-        )
-    };
-    fs::write(root.join("secret"), "local\n").unwrap();
-    assert_eq!(start(), Err(Error::Dirty));
+        ),
+        Err(Error::Dirty)
+    );
     assert_eq!(fs::read(root.join("secret")).unwrap(), b"local\n");
-    fs::remove_file(root.join("secret")).unwrap();
-    git(root, &["update-index", "--assume-unchanged", "one"]);
-    fs::write(root.join("one"), "external\n").unwrap();
-    assert_eq!(start(), Err(Error::Unsupported));
-    assert_eq!(fs::read(root.join("one")).unwrap(), b"external\n");
     assert_eq!(git(root, &["rev-parse", "HEAD"]), plan.head);
+}
+
+#[test]
+fn hidden_edits_block_both_preview_and_start_even_with_the_same_version() {
+    for flag in ["--assume-unchanged", "--skip-worktree"] {
+        let tmp = base();
+        let root = tmp.path();
+        commit(root, "one", "incoming\n");
+        git(root, &["checkout", "-q", "main"]);
+        let checkout = Checkout::open(root).unwrap();
+        let (before, plan) = preview(&checkout, Kind::Merge, TOPIC);
+        git(root, &["update-index", flag, "one"]);
+        fs::write(root.join("one"), "external\n").unwrap();
+        assert_eq!(version(&checkout), before);
+        let index = fs::read(root.join(".git/index")).unwrap();
+        for kind in [Kind::Merge, Kind::Rebase] {
+            assert_eq!(
+                plan::preview(&checkout, &before, kind, &plan.target, Some(TOPIC)),
+                Err(Error::Unsupported),
+                "{kind:?} {flag}"
+            );
+            assert_eq!(
+                start::run(&checkout, &before, kind, &plan.target, Some(TOPIC), &plan),
+                Err(Error::Unsupported),
+                "{kind:?} {flag}"
+            );
+        }
+        assert_eq!(fs::read(root.join("one")).unwrap(), b"external\n");
+        assert_eq!(fs::read(root.join(".git/index")).unwrap(), index);
+        assert_eq!(git(root, &["rev-parse", "HEAD"]), plan.head);
+    }
 }

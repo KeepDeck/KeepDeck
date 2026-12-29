@@ -369,9 +369,6 @@ pub fn preview(
     } else {
         Relation::Diverged
     };
-    if relation != Relation::Current {
-        super::control::check_integration(checkout, kind)?;
-    }
     let (commits, published) = match (relation, kind) {
         (Relation::Current, _) => (Vec::new(), false),
         (Relation::Diverged, Kind::Rebase) => {
@@ -386,6 +383,16 @@ pub fn preview(
         }
         _ => (entries(root, &target, &head, None)?, false),
     };
+    if relation != Relation::Current {
+        super::control::check_integration(checkout, kind)?;
+        // Status omits edits hidden by assume-unchanged or skip-worktree.
+        // Use the same index and collision check for preview and execution.
+        let mut picks = Vec::new();
+        if kind == Kind::Rebase && relation == Relation::Diverged {
+            picks.extend(commits.iter().map(|entry| entry.oid.clone()));
+        }
+        super::control::protect_untracked(root, Some(&target), &picks)?;
+    }
     observe(checkout, version)?;
     Ok(Plan {
         head,

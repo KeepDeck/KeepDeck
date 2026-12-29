@@ -130,6 +130,10 @@ pub fn run(
     reference: Option<&str>,
     expected: &Plan,
 ) -> Result<Outcome, Error> {
+    // Cover the index flags inspected by preview, even if the status
+    // version would remain identical after a concurrent index replacement.
+    let private = open_dir(&checkout.layout().private).map_err(|_| Changed)?;
+    let before = status::index_stamp(&private).map_err(|_| Error::Unavailable)?;
     let plan = plan::preview(checkout, version, kind, target, reference)?;
     if &plan != expected {
         return Err(Changed);
@@ -138,14 +142,7 @@ pub fn run(
         return Ok(Outcome::Completed);
     }
     let root = checkout.selected();
-    let private = open_dir(&checkout.layout().private).map_err(|_| Changed)?;
     ready(&private, root)?;
-    let before = status::index_stamp(&private).map_err(|_| Error::Unavailable)?;
-    let mut picks = Vec::new();
-    if kind == Kind::Rebase && plan.relation == Relation::Diverged {
-        picks.extend(plan.commits.iter().map(|entry| entry.oid.clone()));
-    }
-    control::protect_untracked(root, Some(&plan.target), &picks)?;
     let command = match kind {
         Kind::Merge => {
             let mode = if plan.relation == Relation::FastForward {
