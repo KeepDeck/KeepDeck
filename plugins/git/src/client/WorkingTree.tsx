@@ -5,7 +5,7 @@ import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { OpenFile } from "./filePreview";
 import { ChangeRow } from "./ChangeRow";
 import { FileSteps, type FileNavigation } from "./FileSteps";
-import { gitName } from "./names";
+import { gitName, submoduleNotice } from "./names";
 import type { Session } from "./session";
 import { workingRows, type Group, type Row } from "./workingRows";
 import "./workingTree.css";
@@ -110,10 +110,12 @@ export function WorkingTree({ snapshot, open, navigation, tipJump, changeIndex, 
     if (key && !previewKey && rows.length) setFocus({ key, how: { focusVisible: true } });
   }, [previewKey, rows.length, tipJump]);
   if (!rows.length) {
-    return <p className="kdg-clean" role="status">{snapshot.repository ? "Working tree clean" : "No changes in this folder"}</p>;
+    const empty = snapshot.repository ? "Working tree clean" : "No changes in this folder";
+    return <p className="kdg-clean" role="status">{snapshot.submodulesUnchecked ? submoduleNotice : empty}</p>;
   }
   return (
     <>
+      {snapshot.submodulesUnchecked && <p className="kdg-note" role="status">{submoduleNotice}</p>}
       {navigation && selected >= 0 && (
         <FileSteps navigation={navigation} previous={step(-1)} next={step(1)} />
       )}

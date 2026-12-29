@@ -190,6 +190,7 @@ pub struct GitSnapshot {
     pub version: String,
     pub head: GitHead,
     pub changes: Arc<Vec<GitChange>>,
+    pub submodules_unchecked: bool,
     pub repository: Option<GitRepository>,
 }
 

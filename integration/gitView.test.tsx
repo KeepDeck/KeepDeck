@@ -57,6 +57,7 @@ it("keeps the Git draft through a document move but drops it when the workspace 
     discover: vi.fn(async () => ({ scope: "scope-" + number, extent: "checkout" as const, head, linked: false })),
     snapshot: vi.fn(async (_owner: string, scope: string): Promise<GitSnapshot> => ({
       scope, version: conflict ? "conflict" : inserted ? "new-version" : refreshed ? "refreshed" : scope, head,
+      submodulesUnchecked: true,
       repository: { graphVersion: "v", refs: [
         ...["refs/heads/topic", "refs/remotes/origin/topic"].map(name =>
           ({ get name() { return refName(name); }, oid: head.oid, symbolic: null, upstream: null })),
@@ -109,6 +110,8 @@ it("keeps the Git draft through a document move but drops it when the workspace 
     expect(ipc.bind).not.toHaveBeenCalled();
     await show("panel");
     expect(host.textContent).toContain("first.txt");
+    expect(host.querySelector(".kdg-wip")?.textContent).toMatch(/2 files.*submodule/i);
+    expect(host.querySelector(".kdg-inspector")?.textContent).toMatch(/submodule/i);
     await act(async () => {
       const set = present(Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set, "value setter");
       set.call(field(), "A draft");

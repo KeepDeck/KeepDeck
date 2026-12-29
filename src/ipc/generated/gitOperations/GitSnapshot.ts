@@ -7,4 +7,4 @@ import type { GitRepository } from "./GitRepository";
  * A refresh token is only for invalidating the UI. A write requires its own
  * admission and preconditions.
  */
-export type GitSnapshot = { scope: string, version: string, head: GitHead, changes: Array<GitChange>, repository: GitRepository | null, };
+export type GitSnapshot = { scope: string, version: string, head: GitHead, changes: Array<GitChange>, submodulesUnchecked: boolean, repository: GitRepository | null, };

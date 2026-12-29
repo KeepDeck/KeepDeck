@@ -35,11 +35,14 @@ afterEach(() => {
   restore();
 });
 
-function show(changes: GitChange[], folder = false, source?: FileSource, tipJump = 0) {
+function show(changes: GitChange[], options: {
+  folder?: boolean; source?: FileSource; tipJump?: number; submodulesUnchecked?: boolean;
+} = {}) {
+  const { folder, source, tipJump = 0, submodulesUnchecked = false } = options;
   const snapshot: GitSnapshot = {
     scope: "scope", version: "snapshot",
     head: { kind: "branch", branch: "main", oid: "b".repeat(40) },
-    changes,
+    changes, submodulesUnchecked,
     repository: folder ? null : {
       graphVersion: "history", ahead: null, behind: null, upstream: null, refs: [], operation: { kind: "none" },
     },
@@ -99,7 +102,7 @@ it("submits only the clicked side of a file or group with its original native ev
   click("Stage all", "stage", [1, 3]);
   click("Unstage all", "unstage", [1, 2]);
   expect(open).not.toHaveBeenCalled();
-  show(changes, true);
+  show(changes, { folder: true });
   expect(host.querySelector("[data-git-index]")).toBeNull();
 });
 
@@ -109,13 +112,13 @@ it("steps across the heading between the two sides of MM and returns focus to th
   const first = show(changes);
   button('[data-group="unstaged"]').click();
   const working = first.mock.calls[0][0];
-  const forward = show(changes, false, working);
+  const forward = show(changes, { source: working });
   expect(button('[title="Previous file"]').disabled).toBe(true);
   expect(button('[aria-current="true"]').dataset.group).toBe("unstaged");
   button('[title="Next file"]').click();
   const staged = forward.mock.calls[0][0];
   expect(staged).toMatchObject({ index: 0, view: { kind: "staged" } });
-  const back = show(changes, false, staged);
+  const back = show(changes, { source: staged });
   expect(button('[title="Next file"]').disabled).toBe(true);
   expect(button('[aria-current="true"]').dataset.group).toBe("staged");
   button('[title="Previous file"]').click();
@@ -139,15 +142,15 @@ it("leaves focus with navigation while a tip loads and restores it on the next o
   const file = present(host.querySelector<HTMLButtonElement>(".kdg-change"), "changed file");
   file.click();
   const source = open.mock.calls[0][0];
-  show(changes, false, source);
+  show(changes, { source });
   const navigation = document.createElement("button");
   host.before(navigation);
   try {
     navigation.focus();
-    show(changes, false, undefined, 1);
+    show(changes, { tipJump: 1 });
     expect(document.activeElement).toBe(navigation);
-    show(changes, false, source, 1);
-    show(changes, false, undefined, 1);
+    show(changes, { source, tipJump: 1 });
+    show(changes, { tipJump: 1 });
     expect(document.activeElement).toBe(file);
   } finally {
     navigation.remove();
@@ -172,7 +175,7 @@ it("keeps one keyboard entry in the visible window and discards old rows on a cl
   const changes: GitChange[] = Array.from({ length: 500 }, (_, i) => ({
     path: "file-" + i, staged: ".", unstaged: "M", detail: tracked,
   }));
-  const open = show(changes);
+  const open = show(changes, { submodulesUnchecked: true });
   const list = present(host.querySelector<HTMLElement>(".kdg-working"), "working tree");
   present(list.querySelector<HTMLElement>('[data-change-index="0"]'), "first file").click();
   expect(list.querySelectorAll("li").length).toBeLessThan(500);
@@ -187,11 +190,18 @@ it("keeps one keyboard entry in the visible window and discards old rows on a cl
   expect(last.closest("li")?.getAttribute("aria-posinset")).toBe("501");
   expect(last.closest("li")?.getAttribute("aria-setsize")).toBe("501");
   expect(list.querySelectorAll('[tabindex="0"]')).toHaveLength(1);
-  show(changes, false, open.mock.calls[0][0]);
+  show(changes, { source: open.mock.calls[0][0] });
   expect(list.scrollTop).toBeLessThan(30);
   show([]);
   expect(host.querySelector("li")).toBeNull();
   expect(host.querySelector('[role="status"]')?.textContent).toBe("Working tree clean");
-  show([], true);
+  show([], { folder: true });
   expect(host.querySelector('[role="status"]')?.textContent).toBe("No changes in this folder");
+  for (const folder of [false, true]) {
+    show([], { folder, submodulesUnchecked: true });
+    const status = present(host.querySelector('[role="status"]'), "partial status");
+    expect(status.textContent).toMatch(/submodule/i);
+    expect(status.textContent).not.toMatch(/clean|no changes/i);
+    expect(host.querySelector("li, [data-git-index]")).toBeNull();
+  }
 });

@@ -31,7 +31,7 @@ const result = (scope: string): GitScope => ({
 });
 
 const snapshot = (scope: string): GitSnapshot => ({
-  scope, version: "v", head: result(scope).head, repository: null,
+  scope, version: "v", head: result(scope).head, submodulesUnchecked: false, repository: null,
   changes: ["a", "b"].map((path) => ({ path, staged: ".", unstaged: ".", detail: { kind: "untracked" } })),
 });
 

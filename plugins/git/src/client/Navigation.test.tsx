@@ -17,6 +17,7 @@ const ref = (name: GitReference["name"]): GitReference => ({
   name, oid: "c".repeat(40), symbolic: null, upstream: null,
 });
 const snapshot = (refs: GitReference[]): GitSnapshot => ({
+  submodulesUnchecked: false,
   scope: "scope", version: "status", changes: [], head: { kind: "branch", branch: "topic", oid: "c".repeat(40) },
   repository: { graphVersion: "v", refs, operation: { kind: "none" }, upstream: null, ahead: null, behind: null },
 });

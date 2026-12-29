@@ -50,6 +50,7 @@ pub(super) fn read(
         scope,
         head: super::git_head(status.branch, status.oid)?,
         version: observation.version,
+        submodules_unchecked: status.submodules_unchecked,
         changes: Arc::new(
             status
                 .entries

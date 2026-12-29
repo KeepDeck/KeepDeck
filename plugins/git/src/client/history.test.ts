@@ -19,7 +19,7 @@ const row = (oid: string): GitGraphRow => ({
   oid, parents: [], subject: oid, author: "A", timestamp: 0, authorTruncated: false, subjectTruncated: false,
 });
 const snapshot = (scope: string, graphVersion = "g1", version = "w1"): GitSnapshot => ({
-  scope, version, head, changes: [],
+  scope, version, head, changes: [], submodulesUnchecked: false,
   repository: { graphVersion, refs: [], upstream: null, ahead: null, behind: null, operation: { kind: "none" } },
 });
 const page = (oids: string[], next: string | null = null, scope = "root", version = "g1") =>

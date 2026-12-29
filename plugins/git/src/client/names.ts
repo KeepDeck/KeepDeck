@@ -1,5 +1,7 @@
 import type { GitName } from "@keepdeck/plugin-api";
 
+export const submoduleNotice = "Submodule contents not checked";
+
 function escapeText(char: string): string {
   switch (char) {
     case "\\": return "\\\\";

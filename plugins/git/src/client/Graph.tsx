@@ -6,6 +6,7 @@ import type { OpenMenu } from "./objectMenu";
 import type { LaneRow } from "./lanes";
 import { Lane } from "./Lane";
 import type { GraphModel, SearchMode } from "./graphModel";
+import { submoduleNotice } from "./names";
 
 const modes = [
   { value: "message", label: "Message" }, { value: "author", label: "Author" },
@@ -153,11 +154,14 @@ export const Graph = memo(function Graph({ graph, snapshot, onMenu }: { graph: G
   const { history } = graph;
   const { selected } = useSyncExternalStore(history.subscribe, history.getSnapshot);
   const results = useSyncExternalStore(graph.subscribe, graph.getSnapshot);
+  const count = snapshot.changes.length;
+  const files = count + (count === 1 ? " file" : " files");
+  const summary = !snapshot.submodulesUnchecked ? files : count ? files + " · " + submoduleNotice : submoduleNotice;
   return (
     <div className="kdg-graph">
       <SearchBox key={graph.jump()} graph={graph} />
       <button type="button" className="kdg-wip" aria-pressed={!selected} onClick={graph.workingTree}>
-        Working tree <span>{snapshot.changes.length} {snapshot.changes.length === 1 ? "file" : "files"}</span>
+        Working tree <span>{summary}</span>
       </button>
       <Commits key={results ? results.mode + ":" + results.text : "graph"} graph={graph} matches={!!results} onMenu={onMenu} />
     </div>

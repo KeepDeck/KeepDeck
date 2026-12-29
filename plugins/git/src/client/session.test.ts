@@ -14,7 +14,7 @@ const main: GitHead = { kind: "unborn", branch: "main" };
 const ok = <T>(value: T) => ({ ok: true, value } as const);
 const scope = (id: string): GitScope => ({ scope: id, head: main, linked: false, extent: "checkout" });
 const snapshot = (id: string, version: string, head: GitHead = main): GitSnapshot => ({
-  scope: id, version, head, changes: [], repository: null,
+  scope: id, version, head, changes: [], submodulesUnchecked: false, repository: null,
 });
 
 function deferred<T>() {

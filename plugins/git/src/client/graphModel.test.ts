@@ -16,7 +16,7 @@ const hit: GitGraphRow = {
 async function fixture(lost = true) {
   const head = { kind: "detached", oid: "a".repeat(40) } as const;
   const snapshot = (graphVersion: string): GitSnapshot => ({
-    scope: "repo", version: "status", head, changes: [],
+    scope: "repo", version: "status", head, changes: [], submodulesUnchecked: false,
     repository: { graphVersion, refs: [], upstream: null, ahead: null, behind: null, operation: { kind: "none" } },
   });
   const git = {

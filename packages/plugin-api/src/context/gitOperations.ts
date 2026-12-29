@@ -24,6 +24,8 @@ export interface GitSnapshot {
   version: string;
   head: GitHead;
   changes: GitChange[];
+  /** Changes inside submodules were not checked. Gitlink changes still appear. */
+  submodulesUnchecked: boolean;
   /** A folder selection never includes checkout-wide information. */
   repository: GitRepository | null;
 }
