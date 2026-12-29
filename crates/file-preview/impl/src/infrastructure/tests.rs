@@ -401,6 +401,32 @@ fn the_page_is_built_from_display_content_only() {
 }
 
 #[test]
+fn screen_styles_skip_disabled_and_print_rules_and_keep_commented_selectors() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path();
+    let path = base.join("page.html");
+    fs::write(base.join("hide.css"), "main {display: none}").unwrap();
+    fs::write(base.join("show.css"), "/* heading */ .card {color:red}").unwrap();
+    fs::write(
+        &path,
+        r#"<style media="print">p {display:none}</style>
+        <style disabled="false">b {display:none}</style>
+        <style media="screen and (max-width: 1px)">i {display:none}</style>
+        <link rel="stylesheet" media="print" href="hide.css">
+        <link rel="stylesheet" disabled href="hide.css">
+        <link rel="stylesheet" media="print, Screen" href="show.css">
+        <style media="all">/* a */ p{color:blue} /* b */ b{color:red}</style>
+        <main class="card">visible</main>"#,
+    )
+    .unwrap();
+    let html = render_html(&service(base), &path).unwrap();
+    assert!(!html.contains("display:none"));
+    assert!(html.contains("<style>.card{color:red;}</style>"));
+    assert!(html.contains("<style>p{color:blue;}b{color:red;}</style>"));
+    assert!(html.contains("visible"));
+}
+
+#[test]
 fn relative_styles_images_and_css_urls_share_the_nearest_document_root() {
     let dir = tempfile::tempdir().unwrap();
     let base = dir.path();

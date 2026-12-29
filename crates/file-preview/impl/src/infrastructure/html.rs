@@ -66,7 +66,7 @@ struct Builder<'a> {
     resources: Resources<'a>,
     out: String,
     stack: Vec<String>,
-    raw: Option<(String, String)>,
+    raw: Option<(String, Option<String>)>,
     omitted: Option<(String, usize)>,
     nodes: usize,
     in_text: bool,
@@ -113,6 +113,10 @@ fn attribute<'a>(tag: &'a Tag, key: &str) -> Option<&'a str> {
         .map(|a| a.value.as_ref())
 }
 
+fn screen_style(tag: &Tag) -> bool {
+    page::screen_style(attribute(tag, "media"), attribute(tag, "disabled").is_some())
+}
+
 impl Builder<'_> {
     fn count(&mut self) -> Result<()> {
         self.nodes += 1;
@@ -127,8 +131,8 @@ impl Builder<'_> {
         let tag = match token {
             Token::TagToken(tag) => tag,
             Token::CharacterTokens(text) => {
-                if let Some((name, raw)) = &mut self.raw {
-                    if name == "style" {
+                if let Some((_, css)) = &mut self.raw {
+                    if let Some(raw) = css {
                         raw.push_str(&text)
                     }
                 } else if self.omitted.is_none() {
@@ -147,10 +151,8 @@ impl Builder<'_> {
         let start = tag.kind == TagKind::StartTag;
         if let Some((raw, _)) = &self.raw {
             if !start && name == raw {
-                if let Some((_, css)) = self.raw.take() {
-                    if name == "style" {
-                        self.style(self.base, &css)
-                    }
+                if let Some((_, Some(css))) = self.raw.take() {
+                    self.style(self.base, &css)
                 }
             }
             return Ok(next);
@@ -178,7 +180,8 @@ impl Builder<'_> {
         self.count()?;
         match name {
             "script" | "style" | "title" | "textarea" | "iframe" | "noscript" | "xmp" => {
-                self.raw = Some((name.into(), String::new()));
+                let css = (name == "style" && screen_style(&tag)).then(String::new);
+                self.raw = Some((name.into(), css));
                 return Ok(TokenSinkResult::RawData(RawKind::Rawtext));
             }
             "svg" | "math" | "object" | "template" | "video" | "audio" | "canvas" => {
@@ -187,7 +190,8 @@ impl Builder<'_> {
                 }
             }
             "link" => {
-                if attribute(&tag, "rel").is_some_and(|rel| rel.eq_ignore_ascii_case("stylesheet"))
+                if screen_style(&tag)
+                    && attribute(&tag, "rel").is_some_and(|rel| rel.eq_ignore_ascii_case("stylesheet"))
                 {
                     if let Some((path, css)) = attribute(&tag, "href")
                         .and_then(|href| self.resources.stylesheet(self.base, href))

@@ -30,6 +30,22 @@ pub fn document(path: &str, size: u64, bytes: Vec<u8>) -> Result<String, Preview
         .ok_or(PreviewFailure::Invalid)
 }
 
+/// Unsupported media conditions must never become unconditional rules.
+pub fn screen_style(media: Option<&str>, disabled: bool) -> bool {
+    if disabled {
+        return false;
+    }
+    let media = media.unwrap_or_default().trim();
+    let mut applies = media.is_empty();
+    for kind in media.split(',').map(str::trim) {
+        if !kind.bytes().all(|c| c.is_ascii_alphabetic()) {
+            return false;
+        }
+        applies |= kind.eq_ignore_ascii_case("screen") || kind.eq_ignore_ascii_case("all");
+    }
+    applies
+}
+
 pub fn element(name: &str) -> bool {
     matches!(
         name,

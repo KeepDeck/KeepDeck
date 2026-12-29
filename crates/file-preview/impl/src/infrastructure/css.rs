@@ -7,6 +7,8 @@ pub(super) fn stylesheet(source: &str, mut image: impl FnMut(&str) -> Option<Str
     let mut input = ParserInput::new(source);
     let mut parser = Parser::new(&mut input);
     let mut out = String::new();
+    // Keep preceding whitespace and comments outside the selector slice.
+    parser.skip_whitespace();
     let mut start = parser.position();
     while !parser.is_exhausted() {
         let end = parser.position();
@@ -31,9 +33,13 @@ pub(super) fn stylesheet(source: &str, mut image: impl FnMut(&str) -> Option<Str
                         Ok(())
                     });
                 }
+                parser.skip_whitespace();
                 start = parser.position();
             }
-            Ok(Token::Semicolon) => start = parser.position(),
+            Ok(Token::Semicolon) => {
+                parser.skip_whitespace();
+                start = parser.position();
+            }
             Err(_) => break,
             _ => {}
         }
