@@ -1,6 +1,8 @@
 //! Use the same two independent locks as other Git writers. Never move a
 //! ref, and never unlink an index.lock left by somebody else.
-use super::{cmd, command, Base, Changed, Error, Layout, TooLarge, Unavailable, INDEX_BYTES};
+use super::{
+    cmd, guarded_command, Base, Changed, Error, Layout, TooLarge, Unavailable, INDEX_BYTES,
+};
 use std::fs::{self, File, OpenOptions, Permissions};
 use std::io::{self, Read, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
@@ -71,7 +73,8 @@ pub(super) struct Head(keepdeck_proc::Helper);
 
 impl Head {
     pub fn acquire(base: &Base) -> Result<Self, Error> {
-        let (git, _) = command(&base.layout.root, &["update-ref", "--stdin"]);
+        // Even a verify-only transaction fires reference-transaction hooks.
+        let (git, _) = guarded_command(&base.layout.root, &["update-ref", "--stdin"])?;
         let (child, _stderr) = cmd::spawn(git, Stdio::piped())?;
         let mut lock = Self(child);
         let mut stdout = lock.0.stdout.take().ok_or(Unavailable)?;

@@ -232,6 +232,81 @@ fn two_previews_cannot_overwrite_each_other_even_for_disjoint_paths() {
 }
 
 #[test]
+fn configured_hooks_never_run_for_previews_or_verify_only_transactions() {
+    let (dir, checkout) = committed();
+    let root = dir.path();
+    fs::write(
+        root.join(".git/included"),
+        r#"[hook "Case.trace=1"]
+    event = post-index-change
+    command = echo index >> .git/index-ran
+    enabled = true
+[hook "verify"]
+    event = reference-transaction
+    command = echo ref >> .git/ref-ran
+    enabled = true
+"#,
+    )
+    .unwrap();
+    git(root, &["config", "include.path", "included"], b"");
+    let mut ran = Vec::new();
+    let mut check = |action, step| {
+        for marker in ["index-ran", "ref-ran"] {
+            let path = root.join(".git").join(marker);
+            if path.exists() {
+                ran.push((action, step, marker));
+                fs::remove_file(path).unwrap();
+            }
+        }
+    };
+    for action in [Stage, Unstage] {
+        let before = index(root);
+        let pending = prepare(&checkout, action, &[b"file".to_vec()]).unwrap();
+        check(action, "preview");
+        assert_eq!(index(root), before);
+        pending.apply(&checkout).unwrap();
+        check(action, "apply");
+        assert_ne!(index(root), before);
+    }
+    assert!(ran.is_empty(), "{ran:?}");
+    assert_eq!(fs::read(root.join("file")).unwrap(), b"new\r\n");
+}
+
+#[test]
+fn oversized_hook_configuration_fails_closed_without_revealing_keys_or_commands() {
+    let (dir, checkout) = committed();
+    let root = dir.path();
+    let paths = [b"file".to_vec()];
+    let before = index(root);
+    let pending = prepare(&checkout, Stage, &paths).unwrap();
+    git(root, &["config", "include.path", "included"], b"");
+    let included = root.join(".git/included");
+    let hook = |name| {
+        format!("[hook \"private.{name}\"]\nevent = reference-transaction\ncommand = echo secret >> .git/ran\n")
+    };
+    fs::write(
+        &included,
+        (0..129).map(|i| hook(i.to_string())).collect::<String>(),
+    )
+    .unwrap();
+    assert_eq!(pending.apply(&checkout), Err(Error::Unavailable));
+    assert!(!root.join(".git/ran").exists());
+    assert!(!root.join(".git/index.lock").exists());
+    assert_eq!(index(root), before);
+
+    fs::write(included, hook("x".repeat(17 * 1024))).unwrap();
+    // The status probe still covers only filters, regardless of hook count.
+    let count = keepdeck_git::spawns();
+    assert_eq!(keepdeck_git::status::status(root).unwrap().entries.len(), 1);
+    assert_eq!(keepdeck_git::spawns() - count, 5);
+    assert_eq!(
+        prepare(&checkout, Stage, &paths).unwrap_err(),
+        Error::Unavailable
+    );
+    assert_eq!(index(root), before);
+}
+
+#[test]
 fn preview_never_runs_the_filter_of_an_unselected_racy_entry() {
     use keepdeck_git::snapshot;
     use std::time::{Duration, SystemTime};

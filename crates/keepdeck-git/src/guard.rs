@@ -57,6 +57,14 @@ pub(crate) fn guarded_command(
     args: &[&str],
 ) -> Result<(Command, Vec<String>), GitError> {
     let (mut git, shown) = command(dir, args);
+    // Status takes no optional locks. Its filter probe need not include
+    // hook configuration, however many hooks the repository has.
+    let hooks = args.first() != Some(&"status");
+    let pattern = if hooks {
+        r"^(filter|hook)\."
+    } else {
+        r"^filter\."
+    };
     // Prove that this Git honors our environment overrides in the same
     // process that lists driver names. A config file cannot supply command
     // scope. A missing probe or truncated listing must never mean no filters.
@@ -69,7 +77,7 @@ pub(crate) fn guarded_command(
             "--show-scope",
             "--name-only",
             "--get-regexp",
-            r"^filter\.",
+            pattern,
         ],
     );
     const PROBE: &str = "filter.keepdeck.guard";
@@ -77,8 +85,8 @@ pub(crate) fn guarded_command(
         .env("GIT_CONFIG_COUNT", "1")
         .env("GIT_CONFIG_KEY_0", PROBE)
         .env("GIT_CONFIG_VALUE_0", "1");
-    let keys = run(probe, probe_args, 16 * 1024)?;
-    let invalid = || GitError::InvalidInput("filter configuration".into());
+    let invalid = || GitError::InvalidInput("Git configuration".into());
+    let keys = run(probe, probe_args, 16 * 1024).map_err(|_| invalid())?;
     if keys.truncated {
         return Err(invalid());
     }
@@ -89,10 +97,15 @@ pub(crate) fn guarded_command(
         .split(|b| *b == 0);
     let mut supported = false;
     let mut drivers = HashSet::new();
+    let mut names = HashSet::new();
     while let Some(scope) = fields.next() {
         let key = fields.next().ok_or_else(invalid)?;
         if scope == b"command" && key == PROBE.as_bytes() {
             supported = true;
+        } else if key.starts_with(b"hook.") {
+            if let Some(name) = key.strip_suffix(b".command") {
+                names.insert(name);
+            }
         } else if let Some(driver) = key
             .strip_suffix(b".clean")
             .or_else(|| key.strip_suffix(b".process"))
@@ -102,20 +115,33 @@ pub(crate) fn guarded_command(
     }
     // Bound the environment passed to exec. Using separate keys and values
     // preserves driver names byte-for-byte, including dots and '='.
-    if !supported || drivers.len() > 128 {
+    if !supported || drivers.len() + names.len() > 128 {
         return Err(invalid());
     }
     let mut n = 0;
+    let mut set = |key: &[u8], value: &str| -> Result<(), GitError> {
+        #[cfg(unix)]
+        let key = OsStr::from_bytes(key);
+        #[cfg(not(unix))]
+        let key = OsStr::new(std::str::from_utf8(key).map_err(|_| invalid())?);
+        git.env(format!("GIT_CONFIG_KEY_{n}"), key)
+            .env(format!("GIT_CONFIG_VALUE_{n}"), value);
+        n += 1;
+        Ok(())
+    };
+    // hooksPath only redirects traditional hooks. Disable entire events
+    // even if another hook appears after the probe. Git 2.54 understands
+    // only per-name switches, so also disable every configured command.
+    if hooks {
+        set(b"hook.post-index-change.enabled", "false")?;
+        set(b"hook.reference-transaction.enabled", "false")?;
+        for name in names {
+            set(&[name, b".enabled"].concat(), "false")?;
+        }
+    }
     for driver in drivers {
         for (suffix, value) in [(".clean", ""), (".process", ""), (".required", "true")] {
-            let key = [driver, suffix.as_bytes()].concat();
-            #[cfg(unix)]
-            let key = OsStr::from_bytes(&key);
-            #[cfg(not(unix))]
-            let key = OsStr::new(std::str::from_utf8(&key).map_err(|_| invalid())?);
-            git.env(format!("GIT_CONFIG_KEY_{n}"), key)
-                .env(format!("GIT_CONFIG_VALUE_{n}"), value);
-            n += 1;
+            set(&[driver, suffix.as_bytes()].concat(), value)?;
         }
     }
     git.env("GIT_CONFIG_COUNT", n.to_string());
