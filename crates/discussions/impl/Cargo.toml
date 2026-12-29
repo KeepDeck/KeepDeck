@@ -1,0 +1,17 @@
+[package]
+name = "keepdeck-discussions"
+version = "0.1.0"
+edition = "2021"
+description = "Private review drafts, their revisions and durable ownership."
+
+[dependencies]
+keepdeck-discussions-api = { path = "../api" }
+keepdeck-fsm = { path = "../../keepdeck-fsm" }
+keepdeck-fsm-runtime = { path = "../../keepdeck-fsm-runtime" }
+rusqlite = { version = "0.40", features = ["bundled"] }
+serde_json = "1"
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+keepdeck-purity = { path = "../../keepdeck-purity" }
+tempfile = "3"

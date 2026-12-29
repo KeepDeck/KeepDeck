@@ -1,0 +1,413 @@
+use keepdeck_discussions::{Authority, Store, Subject};
+use keepdeck_discussions_api::{
+    Draft, Failure, Message, Operation, Presentation, Reply, Request, Resource, Source, Target,
+};
+use rusqlite::Connection;
+use std::sync::{Arc, Mutex, MutexGuard};
+use tempfile::tempdir;
+
+const FIRST: &str = "1b7ac324-a0a5-4bdd-8780-68dd358f8e3f";
+const SECOND: &str = "b58230e2-459b-4f4a-b8a0-c5e60738d451";
+
+fn agent(uuid: &str) -> Subject {
+    Subject::Agent {
+        assignment_uuid: uuid.into(),
+    }
+}
+
+#[derive(Default)]
+struct Access {
+    generation: u32,
+    checks: usize,
+    change_at: Option<usize>,
+    replace_with: Option<Subject>,
+}
+
+#[derive(Default, Clone)]
+struct Owner(Arc<Mutex<Access>>);
+
+struct Grant {
+    subject: Subject,
+    operation: Operation,
+    generation: u32,
+}
+
+impl Authority for Owner {
+    type Grant = Grant;
+    type Guard<'a> = MutexGuard<'a, Access>;
+
+    fn lock<'a>(
+        &'a self,
+        grant: &'a Grant,
+        operation: &Operation,
+    ) -> Option<(Subject, Self::Guard<'a>)> {
+        let mut state = self.0.try_lock().expect("the previous guard was released");
+        state.checks += 1;
+        let mut subject = grant.subject.clone();
+        if state.change_at == Some(state.checks) {
+            if let Some(new) = state.replace_with.take() {
+                subject = new;
+            } else {
+                // Both revoke and re-grant have happened since the last check.
+                state.generation += 2;
+            }
+        }
+        (grant.generation == state.generation && grant.operation == *operation)
+            .then_some((subject, state))
+    }
+}
+
+impl Owner {
+    fn issue(&self, subject: Subject, operation: &Operation) -> Grant {
+        Grant {
+            subject,
+            operation: operation.clone(),
+            generation: self.0.lock().unwrap().generation,
+        }
+    }
+
+    fn change(&self, at: usize, replace_with: Option<Subject>) {
+        let mut state = self.0.lock().unwrap();
+        state.change_at = Some(state.checks + at);
+        state.replace_with = replace_with;
+    }
+
+    fn run(
+        &self,
+        store: &mut Store<Self>,
+        subject: Subject,
+        operation: Operation,
+    ) -> Result<Reply, Failure> {
+        let grant = self.issue(subject, &operation);
+        let mut answer = None;
+        store.execute(&grant, &operation, |reply| {
+            assert!(self.0.try_lock().is_err(), "reply escaped the access guard");
+            answer = Some(reply);
+        })?;
+        answer.expect("a reply under the guard")
+    }
+}
+
+fn target() -> Target {
+    Target {
+        resource: Resource {
+            workspace: "workspace".into(),
+            instance: "instance-a".into(),
+            source: Source::Git {
+                repository: "repo".into(),
+                worktree: "checkout".into(),
+            },
+        },
+        presentation: Presentation::Git {
+            snapshot: "s1".into(),
+        },
+    }
+}
+
+fn on(target: &Target, request: Request) -> Operation {
+    Operation::Draft {
+        target: Box::new(target.clone()),
+        request,
+    }
+}
+
+fn create(review: Option<&str>, key: &str, body: &str) -> Request {
+    Request::Create {
+        review_uid: review.map(String::from),
+        key: key.into(),
+        body: body.into(),
+    }
+}
+
+fn edit(message: &Message, expected_version: u32, key: &str, body: &str) -> Request {
+    Request::Edit {
+        message: message.clone(),
+        expected_version,
+        key: key.into(),
+        body: body.into(),
+    }
+}
+
+fn read(message: &Message, version: Option<u32>) -> Request {
+    Request::Read {
+        message: message.clone(),
+        version,
+    }
+}
+
+fn draft(reply: Result<Reply, Failure>) -> Draft {
+    let Reply::Draft(found) = reply.unwrap() else {
+        panic!("expected one draft")
+    };
+    found
+}
+
+#[test]
+fn old_revisions_and_retries_survive_a_new_workspace_instance() {
+    let home = tempdir().unwrap();
+    let path = home.path().join("discussions.sqlite");
+    let owner = Owner::default();
+    let mut store = Store::open(&path, owner.clone()).unwrap();
+    let mut t = target();
+    let first = create(None, "new", "one");
+    let a = draft(owner.run(&mut store, Subject::User, on(&t, first.clone())));
+    let change = edit(&a.message, 1, "edit", "two");
+    let b = draft(owner.run(&mut store, Subject::User, on(&t, change.clone())));
+    assert_eq!(
+        b,
+        Draft {
+            body: "two".into(),
+            version: 2,
+            ..a.clone()
+        }
+    );
+    drop(store);
+    t.resource.instance = "instance-b".into();
+    let mut store = Store::open(&path, owner.clone()).unwrap();
+    let mut run = |request| owner.run(&mut store, Subject::User, on(&t, request));
+    assert_eq!(draft(run(read(&a.message, Some(1)))), a);
+    assert_eq!(draft(run(read(&a.message, None))), b);
+    assert_eq!(draft(run(first)), a);
+    assert_eq!(draft(run(change)), b);
+    assert_eq!(run(create(None, "new", "changed")), Err(Failure::Conflict));
+    assert_eq!(
+        run(edit(&a.message, 1, "stale", "lost")),
+        Err(Failure::Conflict)
+    );
+    assert_eq!(run(Request::List), Ok(Reply::Drafts(vec![b])));
+}
+
+#[test]
+fn independent_messages_and_parallel_reviews_share_only_the_intended_round() {
+    let home = tempdir().unwrap();
+    let owner = Owner::default();
+    let mut store = Store::open(&home.path().join("db"), owner.clone()).unwrap();
+    let mut run = |request| owner.run(&mut store, agent(FIRST), on(&target(), request));
+    let a = draft(run(create(None, "a", "one")));
+    let next = create(Some(&a.message.review_uid), "b", "two");
+    let b = draft(run(next.clone()));
+    let c = draft(run(create(None, "c", "one")));
+    assert_eq!(a.message.review_uid, b.message.review_uid);
+    assert_eq!((a.round, b.round), (1, 1));
+    assert_ne!(a.thread_id, b.thread_id);
+    assert_ne!(a.message.message_id, b.message.message_id);
+    assert_ne!(a.message.review_uid, c.message.review_uid);
+    assert_eq!(draft(run(next)), b);
+    assert_eq!(run(create(None, "b", "two")), Err(Failure::Conflict));
+    assert_eq!(draft(run(read(&a.message, None))), a);
+    let crossed = Message {
+        review_uid: c.message.review_uid,
+        message_id: b.message.message_id,
+    };
+    assert_eq!(run(read(&crossed, None)), Err(Failure::Missing));
+}
+
+#[test]
+fn a_new_assignment_at_the_same_address_cannot_read_edit_append_or_discover_by_retry() {
+    let home = tempdir().unwrap();
+    let path = home.path().join("db");
+    let owner = Owner::default();
+    let mut store = Store::open(&path, owner.clone()).unwrap();
+    let first = on(&target(), create(None, "reuse", "private"));
+    let a = draft(owner.run(&mut store, agent(FIRST), first.clone()));
+    drop(store);
+    let mut store = Store::open(&path, owner.clone()).unwrap();
+    for other in [agent(SECOND), Subject::User] {
+        let mut run = |request| owner.run(&mut store, other.clone(), on(&target(), request));
+        assert_eq!(run(Request::List), Ok(Reply::Drafts(vec![])));
+        assert_eq!(run(read(&a.message, Some(1))), Err(Failure::Missing));
+        assert_eq!(run(edit(&a.message, 1, "e", "new")), Err(Failure::Missing));
+        assert_eq!(
+            run(create(Some(&a.message.review_uid), "b", "new")),
+            Err(Failure::Missing)
+        );
+        let own = draft(run(create(None, "reuse", "private")));
+        assert_ne!(own.message, a.message);
+    }
+    assert_eq!(draft(owner.run(&mut store, agent(FIRST), first)), a);
+}
+
+#[test]
+fn another_workspace_checkout_generation_or_presentation_cannot_reuse_a_review() {
+    let home = tempdir().unwrap();
+    let owner = Owner::default();
+    let mut store = Store::open(&home.path().join("db"), owner.clone()).unwrap();
+    let git = target();
+    let mut artifact = git.clone();
+    artifact.resource.source = Source::Artifact {
+        slug: "plan".into(),
+        generation: "g1".into(),
+    };
+    artifact.presentation = Presentation::Artifact { version: 1 };
+    for base in [git, artifact] {
+        let a = draft(owner.run(
+            &mut store,
+            Subject::User,
+            on(&base, create(None, "k", "private")),
+        ));
+        let mut workspace = base.clone();
+        workspace.resource.workspace = "other".into();
+        let mut resource = base.clone();
+        match &mut resource.resource.source {
+            Source::Git { worktree, .. } => *worktree = "another".into(),
+            Source::Artifact { generation, .. } => *generation = "g2".into(),
+        }
+        let mut presented = base.clone();
+        match &mut presented.presentation {
+            Presentation::Git { snapshot } => *snapshot = "s2".into(),
+            Presentation::Artifact { version } => *version = 2,
+        }
+        for other in [workspace, resource, presented] {
+            let mut run = |request| owner.run(&mut store, Subject::User, on(&other, request));
+            assert_eq!(run(read(&a.message, None)), Err(Failure::Missing));
+            assert_eq!(
+                run(create(Some(&a.message.review_uid), "b", "x")),
+                Err(Failure::Missing)
+            );
+            assert_eq!(run(Request::List), Ok(Reply::Drafts(vec![])));
+        }
+    }
+}
+
+#[test]
+fn revocation_and_subject_changes_gate_the_transaction_and_the_reply_separately() {
+    for stage in 1..=3 {
+        for replacement in [None, Some(agent(SECOND))] {
+            if stage == 1 && replacement.is_some() {
+                continue;
+            }
+            let home = tempdir().unwrap();
+            let path = home.path().join("db");
+            let owner = Owner::default();
+            let mut store = Store::open(&path, owner.clone()).unwrap();
+            let create = on(&target(), create(None, "k", "secret"));
+            let grant = owner.issue(agent(FIRST), &create);
+            owner.change(stage, replacement);
+            assert_eq!(
+                store.execute(&grant, &create, |_| panic!("leaked reply")),
+                Err(Failure::Denied)
+            );
+            drop(store);
+            let mut store = Store::open(&path, owner.clone()).unwrap();
+            let list = on(&target(), Request::List);
+            let Reply::Drafts(before) = owner.run(&mut store, agent(FIRST), list.clone()).unwrap()
+            else {
+                panic!()
+            };
+            // Only a lost delivery leaves a committed revision to replay.
+            assert_eq!(before.len(), usize::from(stage == 3));
+            let saved = draft(owner.run(&mut store, agent(FIRST), create));
+            if stage == 3 {
+                assert_eq!(before[0], saved);
+            }
+            assert_eq!(
+                owner.run(&mut store, agent(FIRST), list),
+                Ok(Reply::Drafts(vec![saved]))
+            );
+        }
+    }
+}
+
+#[test]
+fn a_read_grant_cannot_be_substituted_and_a_late_revocation_hides_a_private_read() {
+    let home = tempdir().unwrap();
+    let owner = Owner::default();
+    let mut store = Store::open(&home.path().join("db"), owner.clone()).unwrap();
+    let add = on(&target(), create(None, "k", "secret"));
+    let saved = draft(owner.run(&mut store, Subject::User, add.clone()));
+    let operation = on(&target(), read(&saved.message, None));
+    let grant = owner.issue(Subject::User, &operation);
+    let mut new_page = target();
+    new_page.resource.instance = "other".into();
+    for changed in [add, on(&new_page, read(&saved.message, None))] {
+        assert_eq!(
+            store.execute(&grant, &changed, |_| panic!("substituted")),
+            Err(Failure::Denied)
+        );
+    }
+    owner.change(3, None);
+    assert_eq!(
+        store.execute(&grant, &operation, |_| panic!("leaked read")),
+        Err(Failure::Denied)
+    );
+}
+
+#[test]
+fn only_lifecycle_can_forget_a_workspace_and_cleanup_survives_retries_and_restart() {
+    let home = tempdir().unwrap();
+    let path = home.path().join("db");
+    let owner = Owner::default();
+    let mut store = Store::open(&path, owner.clone()).unwrap();
+    let mut elsewhere = target();
+    elsewhere.resource.workspace = "other".into();
+    let add = on(&target(), create(None, "k", "private"));
+    let other = draft(owner.run(
+        &mut store,
+        Subject::User,
+        on(&elsewhere, create(None, "k", "kept")),
+    ));
+    let a = draft(owner.run(&mut store, agent(FIRST), add.clone()));
+    owner
+        .run(
+            &mut store,
+            agent(FIRST),
+            on(&target(), edit(&a.message, 1, "e", "edited")),
+        )
+        .unwrap();
+    let forget = Operation::ForgetWorkspace {
+        workspace: target().resource.workspace,
+    };
+    assert_eq!(
+        owner.run(&mut store, Subject::User, forget.clone()),
+        Err(Failure::Denied)
+    );
+    owner.change(2, None);
+    assert_eq!(
+        owner.run(&mut store, Subject::Lifecycle, forget.clone()),
+        Err(Failure::Denied)
+    );
+    assert_eq!(draft(owner.run(&mut store, agent(FIRST), add.clone())), a);
+    for _ in 0..2 {
+        assert_eq!(
+            owner.run(&mut store, Subject::Lifecycle, forget.clone()),
+            Ok(Reply::Forgotten)
+        );
+    }
+    drop(store);
+    let check = Connection::open(&path).unwrap();
+    for table in ["reviews", "rounds", "messages", "revisions", "profile"] {
+        let count: i64 = check
+            .query_row(&format!("SELECT count(*) FROM {table}"), [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(count, 1, "{table}");
+    }
+    let mut store = Store::open(&path, owner.clone()).unwrap();
+    assert_eq!(
+        draft(owner.run(
+            &mut store,
+            Subject::User,
+            on(&elsewhere, read(&other.message, None))
+        )),
+        other
+    );
+    assert_ne!(
+        draft(owner.run(&mut store, agent(FIRST), add)).message,
+        a.message
+    );
+}
+
+#[test]
+fn damage_does_not_mint_a_replacement_profile() {
+    let home = tempdir().unwrap();
+    let path = home.path().join("db");
+    drop(Store::open(&path, Owner::default()).unwrap());
+    for sql in ["UPDATE profile SET uuid = 'bad'", "DELETE FROM profile"] {
+        Connection::open(&path).unwrap().execute(sql, []).unwrap();
+        assert!(matches!(
+            Store::open(&path, Owner::default()),
+            Err(Failure::Unavailable)
+        ));
+    }
+}

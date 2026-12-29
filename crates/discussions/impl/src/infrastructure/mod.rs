@@ -1,0 +1,137 @@
+use crate::domain::{update, Authority, Effect, Event, State, Subject};
+use keepdeck_discussions_api::{Failure, Operation, Reply};
+use keepdeck_fsm_runtime::step;
+use rusqlite::{Connection, TransactionBehavior};
+use std::path::Path;
+use std::time::Duration;
+use uuid::Uuid;
+
+mod rows;
+
+pub struct Store<A> {
+    db: Connection,
+    authority: A,
+    profile: String,
+}
+
+fn uuid() -> String {
+    Uuid::new_v4().to_string()
+}
+
+fn valid_uuid(value: &str) -> bool {
+    Uuid::parse_str(value).is_ok_and(|id| {
+        id.get_version_num() == 4
+            && id.get_variant() == uuid::Variant::RFC4122
+            && id.to_string() == value
+    })
+}
+
+fn unavailable<T>(_: T) -> Failure {
+    Failure::Unavailable
+}
+
+impl<A: Authority> Store<A> {
+    /// Open under exclusive ownership of the KeepDeck home. The profile is
+    /// minted only with the first schema, never to repair missing identity.
+    pub fn open(path: &Path, authority: A) -> Result<Self, Failure> {
+        let mut db = Connection::open(path).map_err(unavailable)?;
+        db.pragma_update(None, "foreign_keys", true)
+            .map_err(unavailable)?;
+        // A second writer must not make us wait while holding the grant.
+        db.busy_timeout(Duration::ZERO).map_err(unavailable)?;
+        let tx = db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(unavailable)?;
+        match tx
+            .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
+            .map_err(unavailable)?
+        {
+            0 => {
+                tx.execute_batch(include_str!("schema.sql"))
+                    .map_err(unavailable)?;
+                tx.execute("INSERT INTO profile VALUES (1, ?1)", [uuid()])
+                    .map_err(unavailable)?;
+            }
+            1 => {}
+            _ => return Err(Failure::Unavailable),
+        }
+        let profile: String = tx
+            .query_row("SELECT uuid FROM profile WHERE singleton = 1", [], |row| {
+                row.get(0)
+            })
+            .map_err(unavailable)?;
+        if !valid_uuid(&profile) {
+            return Err(Failure::Unavailable);
+        }
+        tx.commit().map_err(unavailable)?;
+        Ok(Self {
+            db,
+            authority,
+            profile,
+        })
+    }
+
+    /// Synchronous on the database worker. Deliver directly to the trusted
+    /// response sink under the guard. The sink must neither block nor reenter
+    /// the authority. A lost grant suppresses even errors revealing existence.
+    pub fn execute(
+        &mut self,
+        grant: &A::Grant,
+        operation: &Operation,
+        deliver: impl FnOnce(Result<Reply, Failure>),
+    ) -> Result<(), Failure> {
+        let lock = || self.authority.lock(grant, operation).ok_or(Failure::Denied);
+        let (subject, guard) = lock()?;
+        let mut state = State::New;
+        let begin = step(&mut state, Event::Begin(operation, subject.clone()), update).pop();
+        let reply = match begin {
+            Some(Effect::Inspect) => {
+                let author = match &subject {
+                    Subject::User => format!("user:{}", self.profile),
+                    Subject::Agent { assignment_uuid } if valid_uuid(assignment_uuid) => {
+                        format!("agent:{assignment_uuid}")
+                    }
+                    Subject::Agent { .. } => return Err(Failure::Denied),
+                    Subject::Lifecycle => String::new(),
+                };
+                let result = self
+                    .db
+                    .transaction_with_behavior(TransactionBehavior::Immediate)
+                    .map_err(unavailable)
+                    .and_then(|tx| {
+                        let facts = rows::inspect(&tx, operation, &author)?;
+                        let plan = step(&mut state, Event::Loaded(operation, facts), update).pop();
+                        let result = rows::apply(&tx, operation, &author, plan)?;
+                        drop(guard);
+                        let (now, _commit_guard) = lock()?;
+                        if !matches!(
+                            step(&mut state, Event::Commit(now), update).pop(),
+                            Some(Effect::Commit)
+                        ) {
+                            return Err(Failure::Denied);
+                        }
+                        tx.commit().map_err(unavailable)?;
+                        Ok(result)
+                    });
+                if result == Err(Failure::Denied) {
+                    return Err(Failure::Denied);
+                }
+                result
+            }
+            Some(Effect::Answer(reply)) => {
+                drop(guard);
+                reply
+            }
+            _ => return Err(Failure::Denied),
+        };
+        let (now, _delivery_guard) = lock()?;
+        if !matches!(
+            step(&mut state, Event::Deliver(now), update).pop(),
+            Some(Effect::Deliver)
+        ) {
+            return Err(Failure::Denied);
+        }
+        deliver(reply);
+        Ok(())
+    }
+}

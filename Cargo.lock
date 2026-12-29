@@ -3179,6 +3179,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "keepdeck-discussions"
+version = "0.1.0"
+dependencies = [
+ "keepdeck-discussions-api",
+ "keepdeck-fsm",
+ "keepdeck-fsm-runtime",
+ "keepdeck-purity",
+ "rusqlite",
+ "serde_json",
+ "tempfile",
+ "uuid",
+]
+
+[[package]]
+name = "keepdeck-discussions-api"
+version = "0.1.0"
+dependencies = [
+ "keepdeck-purity",
+ "serde",
+]
+
+[[package]]
 name = "keepdeck-env"
 version = "0.1.0"
 dependencies = [
