@@ -215,7 +215,7 @@ pub(super) fn collect(
     });
     let mut result = Err(());
     service
-        .execute_notices(ticket, route.checkout.clone(), receiver, |reply| {
+        .execute_stored(ticket, route.checkout.clone(), receiver, |reply| {
             if checking {
                 if let Ok(Reply::Deliveries(rows)) = reply {
                     result = Ok(Response::Delivered(

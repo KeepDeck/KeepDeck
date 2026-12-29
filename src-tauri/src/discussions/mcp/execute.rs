@@ -143,7 +143,7 @@ impl Work<'_> {
                 };
                 let ticket = self.ticket(Presentation::Unavailable, Request::Open { link })?;
                 let mut reply = Err(Failure::Unavailable);
-                self.service.execute_notices(
+                self.service.execute_stored(
                     ticket,
                     self.mount.checkout.clone(),
                     None,

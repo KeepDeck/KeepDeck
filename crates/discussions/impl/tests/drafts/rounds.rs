@@ -614,6 +614,71 @@ fn only_the_user_assigns_one_public_review_and_notices_do_not_grant_rights() {
 }
 
 #[test]
+fn stored_public_reviews_allow_exact_revocation_without_a_live_file() {
+    let dir = tempdir().unwrap();
+    let owner = Owner::default();
+    let mut store = Store::open(&dir.path().join("db"), owner.clone()).unwrap();
+    let mut run = |who, t: &Target, r| owner.run(&mut store, who, on(t, r));
+    let root = draft(run(Subject::User, &git(), create(None, "root", "issue")));
+    let stored = Target {
+        presentation: Presentation::Unavailable,
+        ..git()
+    };
+    let catalog = || Request::Reviews { before: None };
+    assert!(
+        matches!(run(Subject::User, &stored, catalog()), Ok(Reply::Reviews { items, .. }) if items.is_empty())
+    );
+    receipt(run(
+        Subject::User,
+        &git(),
+        publish(&root.message.review_uid, "p", &[&root]),
+    ));
+    assert!(
+        matches!(run(Subject::User, &stored, catalog()), Ok(Reply::Reviews { items, .. }) if items.len() == 1)
+    );
+    assert_eq!(
+        run(Subject::User, &stored, assign(&root)),
+        Err(Failure::Invalid)
+    );
+    let epoch = assigned(run(Subject::User, &git(), assign(&root)));
+    let revoke = |round_number| Request::Assign {
+        current: round(&root, round_number),
+        expected_epoch: Some(epoch.clone()),
+        assignment_uuid: None,
+    };
+    let mut other = stored.clone();
+    other.resource.workspace.push_str("-other");
+    assert_eq!(run(Subject::User, &other, revoke(1)), Err(Failure::Missing));
+    other = stored.clone();
+    other.resource.source = Source::Git {
+        repository: "repo".into(),
+        worktree: "foreign".into(),
+    };
+    assert_eq!(run(Subject::User, &other, revoke(1)), Err(Failure::Missing));
+    assert_eq!(run(agent(SECOND), &stored, revoke(1)), Err(Failure::Denied));
+    assert_eq!(
+        run(Subject::User, &stored, revoke(2)),
+        Err(Failure::Conflict)
+    );
+    let Ok(Reply::Assignment(revoked)) = run(Subject::User, &stored, revoke(1)) else {
+        panic!()
+    };
+    assert!(revoked.assignment_uuid.is_none());
+    assert_ne!(revoked.epoch, epoch);
+    assert_eq!(
+        run(Subject::User, &stored, revoke(1)),
+        Err(Failure::Conflict)
+    );
+    assert!(!store.with_current_assignment(
+        &stored.resource,
+        &root.message.review_uid,
+        SECOND,
+        &epoch,
+        || panic!("old recipient")
+    ));
+}
+
+#[test]
 fn revocation_and_reassignment_invalidate_queued_writes_replays_and_delayed_delivery() {
     let dir = tempdir().unwrap();
     let path = dir.path().join("db");

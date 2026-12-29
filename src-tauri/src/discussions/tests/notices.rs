@@ -9,7 +9,7 @@ fn run(
 ) -> Result<Reply, Failure> {
     let mut reply = None;
     host.db
-        .execute_notices(ticket, Checkout::open(repo).unwrap(), receiver, |answer| {
+        .execute_stored(ticket, Checkout::open(repo).unwrap(), receiver, |answer| {
             reply = Some(answer)
         })?;
     reply.unwrap()
@@ -374,7 +374,7 @@ fn checkout_identity_never_authorizes_a_file_or_another_worktree() {
     fs::rename(&repo, dir.path().join("moved")).unwrap();
     let (ticket, _held) = issue(&work, Request::Inbox);
     assert_eq!(
-        host.db.execute_notices(ticket, pinned, None, |_| panic!()),
+        host.db.execute_stored(ticket, pinned, None, |_| panic!()),
         Err(Failure::Denied)
     );
 }

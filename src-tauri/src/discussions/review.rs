@@ -94,9 +94,20 @@ use std::time::Duration;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Query {
-    selection: Selection,
+    selection: Option<Selection>,
     snapshot: Option<String>,
     action: Action,
+}
+
+pub(super) fn stored_target(scope: &ReviewAccess, checkout: &Checkout) -> Result<Target, Failure> {
+    Ok(Target {
+        resource: Resource {
+            workspace: scope.target().workspace.0.clone(),
+            instance: scope.target().instance.clone(),
+            source: identify(checkout).map_err(|_| Failure::Unavailable)?,
+        },
+        presentation: Presentation::Unavailable,
+    })
 }
 
 pub(super) fn run(
@@ -107,9 +118,24 @@ pub(super) fn run(
     deadline: Instant,
 ) -> Result<Answer, Failure> {
     let checkout = scope.checkout().ok_or(Failure::Denied)?;
+    let Some(selection) = query.selection else {
+        if query.snapshot.is_some() {
+            return Err(Failure::Invalid);
+        }
+        let request = query.action.for_checkout()?;
+        let target = stored_target(&scope, &checkout)?;
+        let caller = Caller::User {
+            page,
+            scope: Some(Box::new(scope)),
+        };
+        let (ticket, _held) = service.approve(caller, target, request, deadline)?;
+        let mut out = Err(Failure::Unavailable);
+        service.execute_stored(ticket, checkout, None, |reply| out = reply)?;
+        return Answer::for_checkout(out?);
+    };
     let file = ReviewFile::open(
         scope.checkout().ok_or(Failure::Denied)?,
-        query.selection.clone(),
+        selection.clone(),
         &AtomicBool::new(false),
     )
     .map_err(|why| match why {
@@ -132,7 +158,7 @@ pub(super) fn run(
     };
     let (ticket, _held) = service.approve(caller, target, request, deadline)?;
     let mut out = Err(Failure::Unavailable);
-    service.execute_git(ticket, checkout, query.selection, |reply| out = reply)?;
+    service.execute_git(ticket, checkout, selection, |reply| out = reply)?;
     // Locate quotations outside the Store transaction and lifecycle guard.
     file.answer(out?, &Author::User)
 }

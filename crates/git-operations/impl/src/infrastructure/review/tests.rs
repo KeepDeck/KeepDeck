@@ -3,6 +3,56 @@ use crate::infrastructure::tests::git;
 use std::{fs, path::Path};
 
 #[test]
+fn the_checkout_wire_allows_rounds_and_revocation_without_a_snapshot() {
+    use keepdeck_discussions_api::Assignment;
+    use serde_json::json;
+    let read = |action| {
+        serde_json::from_value::<Action>(action)
+            .unwrap()
+            .for_checkout()
+    };
+    let review = |page| json!({"kind":"review","reviewUid":"r","page":page});
+    let change = |who: Option<&str>, epoch: Option<&str>| {
+        json!({
+            "kind":"assign","current":{"reviewUid":"r","number":1},
+            "expectedEpoch":epoch,"assignmentUuid":who
+        })
+    };
+    assert!(matches!(
+        read(json!({"kind":"reviews"})),
+        Ok(Request::Reviews { .. })
+    ));
+    assert!(matches!(
+        read(review(json!({"kind":"rounds","after":0}))),
+        Ok(Request::Review { .. })
+    ));
+    assert!(matches!(
+        read(change(None, Some("e"))),
+        Ok(Request::Assign { .. })
+    ));
+    for action in [
+        json!({"kind":"list"}),
+        review(json!({"kind":"threads","after":0})),
+        review(json!({"kind":"rounds","after":1})),
+        change(Some("agent"), Some("e")),
+        change(None, None),
+    ] {
+        assert_eq!(read(action), Err(Failure::Denied));
+    }
+    let revoked = Answer::for_checkout(Reply::Assignment(Assignment {
+        assignment_uuid: None,
+        epoch: "next".into(),
+    }))
+    .unwrap();
+    assert_eq!(
+        serde_json::to_value(revoked).unwrap(),
+        json!({
+            "result":{"kind":"assignment","assignment":{"assignmentUuid":null,"epoch":"next"}}
+        })
+    );
+}
+
+#[test]
 fn only_the_author_gets_a_delivery_handle_from_thread_or_reply_history() {
     use keepdeck_discussions_api::{
         Draft, Message, PublishedMessage, Review, ReviewItems, ReviewRound, Thread, ThreadStatus,
@@ -59,7 +109,7 @@ fn only_the_author_gets_a_delivery_handle_from_thread_or_reply_history() {
             };
             for reader in [&Author::User, &first, &other] {
                 let view = Answer::project(
-                    "s".into(),
+                    Some("s".into()),
                     Reply::Review(history.clone()),
                     reader,
                     |_, _| unreachable!(),
@@ -108,14 +158,14 @@ fn the_client_chooses_lines_but_cannot_supply_the_author_anchor_or_snapshot() {
     let next = || Action::List { before: Some(7) }.prepare();
     assert_eq!(file.request(None, next()), Err(Failure::Conflict));
     assert_eq!(
-        file.request(Some(&initial.snapshot), next()),
+        file.request(initial.snapshot.as_deref(), next()),
         Ok(Request::List { before: Some(7) })
     );
     for id in [None, Some("other")] {
         assert_eq!(file.request(id, action()), Err(Failure::Conflict));
     }
     let Request::Create { anchor, body, .. } =
-        file.request(Some(&initial.snapshot), action()).unwrap()
+        file.request(initial.snapshot.as_deref(), action()).unwrap()
     else {
         panic!()
     };
@@ -142,7 +192,7 @@ fn the_client_chooses_lines_but_cannot_supply_the_author_anchor_or_snapshot() {
     fs::write(dir.join("a"), "line\n").unwrap();
     let next = local(dir, 0, GitLocalView::Working);
     assert_eq!(
-        next.request(Some(&initial.snapshot), action()),
+        next.request(initial.snapshot.as_deref(), action()),
         Err(Failure::Conflict)
     );
     let reply = to_value(next.answer(Reply::Draft(message), &Author::User).unwrap()).unwrap();

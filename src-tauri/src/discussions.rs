@@ -638,9 +638,9 @@ impl Discussions {
         result
     }
 
-    /// The work owner authorizes inbox, delivery or link access separately.
-    /// No current file is required. Only stored published text can be opened.
-    pub fn execute_notices(
+    /// Revalidate the checkout for stored public history, notifications and
+    /// revocation even when the file that prompted the review no longer exists.
+    pub fn execute_stored(
         &self,
         ticket: Ticket,
         checkout: impl Into<Arc<Checkout>>,
@@ -650,16 +650,7 @@ impl Discussions {
         let checkout = checkout.into();
         let verify = move |target: &Target, request: &Request, _: &AtomicBool| {
             if target.presentation != Presentation::Unavailable
-                || !matches!(
-                    request,
-                    Request::Inbox
-                        | Request::Deliveries { .. }
-                        | Request::Deliver { .. }
-                        | Request::Open { .. }
-                        | Request::NoticeThread { .. }
-                        | Request::LinkTask { .. }
-                        | Request::Review { .. }
-                )
+                || !keepdeck_discussions::supports_stored_review(request)
             {
                 return None;
             }

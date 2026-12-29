@@ -3,7 +3,7 @@
 use super::*;
 use crate::tasks::TasksState;
 use keepdeck_discussions_api::{
-    anchor::Side, DeliveryStatus, Notice, PublishedMessage, Resource, ReviewLink,
+    anchor::Side, DeliveryStatus, Notice, PublishedMessage, ReviewLink,
 };
 use keepdeck_git_operations::domain::wire::GitName;
 use keepdeck_git_operations::infrastructure::GitOperations;
@@ -206,14 +206,7 @@ fn collect(
     deadline: Instant,
 ) -> Result<Answer, ()> {
     let checkout = scope.checkout().ok_or(())?;
-    let target = Target {
-        resource: Resource {
-            workspace: scope.target().workspace.0.clone(),
-            instance: scope.target().instance.clone(),
-            source: identify(&checkout).map_err(|_| ())?,
-        },
-        presentation: Presentation::Unavailable,
-    };
+    let target = review::stored_target(&scope, &checkout).map_err(|_| ())?;
     let mut receiver: Option<Receiver> = None;
     let legacy_open = matches!(&action, Action::Open { .. });
     let request = match action {
@@ -294,7 +287,7 @@ fn collect(
         .map_err(|_| ())?;
     let mut result = Err(());
     service
-        .execute_notices(ticket, checkout, receiver, |reply| {
+        .execute_stored(ticket, checkout, receiver, |reply| {
             result = reply
                 .map_err(|_| ())
                 .and_then(if legacy_open { answer } else { page_answer });

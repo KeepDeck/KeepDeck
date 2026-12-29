@@ -345,7 +345,7 @@ impl ReviewFile {
 
     /// The caller supplies its admitted subject outside the action payload.
     pub fn answer(&self, reply: Reply, reader: &Author) -> Result<Answer, Failure> {
-        Answer::project(hex(self.snapshot), reply, reader, |anchor, side| {
+        Answer::project(Some(hex(self.snapshot)), reply, reader, |anchor, side| {
             self.locate(self.source(), anchor, side)
         })
     }

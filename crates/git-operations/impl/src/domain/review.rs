@@ -129,6 +129,24 @@ impl ReviewRequest {
 }
 
 impl Action {
+    /// Public checkout management exposes the catalog and round metadata.
+    /// Without a verified file the user may revoke, never grant or publish.
+    pub fn for_checkout(self) -> Result<Request, Failure> {
+        match self.prepare().request {
+            request @ (Request::Reviews { .. }
+            | Request::Review {
+                page: ReviewPage::Rounds { after: 0 },
+                ..
+            }
+            | Request::Assign {
+                expected_epoch: Some(_),
+                assignment_uuid: None,
+                ..
+            }) => Ok(request),
+            _ => Err(Failure::Denied),
+        }
+    }
+
     pub fn prepare(self) -> ReviewRequest {
         let mut span = None;
         let request = match self {
@@ -227,7 +245,8 @@ impl Action {
 
 #[derive(Serialize)]
 pub struct Answer {
-    pub snapshot: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub snapshot: Option<String>,
     result: Output,
 }
 
@@ -337,8 +356,26 @@ fn git(p: Presentation) -> Result<String, Failure> {
 }
 
 impl Answer {
+    pub fn for_checkout(reply: Reply) -> Result<Self, Failure> {
+        if !matches!(
+            &reply,
+            Reply::Reviews { .. }
+                | Reply::Review(Review {
+                    items: ReviewItems::Rounds(_),
+                    ..
+                })
+                | Reply::Assignment(Assignment {
+                    assignment_uuid: None,
+                    ..
+                })
+        ) {
+            return Err(Failure::Invalid);
+        }
+        Self::project(None, reply, &Author::User, |_, _| Position::Unavailable)
+    }
+
     pub(crate) fn project(
-        snapshot: String,
+        snapshot: Option<String>,
         reply: Reply,
         reader: &Author,
         locate: impl Fn(&Anchor, Side) -> Position,

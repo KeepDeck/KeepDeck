@@ -321,6 +321,28 @@ fn valid_round(review: &ReviewRound) -> bool {
     !review.review_uid.is_empty() && review.number > 0
 }
 
+/// Operations that need the original checkout but no reproducible file.
+/// A grant still requires a live comparison. Revocation can only consume
+/// the exact epoch already assigned on a public review.
+pub fn supports_stored_review(request: &Request) -> bool {
+    matches!(
+        request,
+        Request::Deliveries { .. }
+            | Request::Inbox
+            | Request::Deliver { .. }
+            | Request::Open { .. }
+            | Request::NoticeThread { .. }
+            | Request::LinkTask { .. }
+            | Request::Reviews { .. }
+            | Request::Review { .. }
+            | Request::Assign {
+                expected_epoch: Some(_),
+                assignment_uuid: None,
+                ..
+            }
+    )
+}
+
 fn valid(operation: &Operation) -> bool {
     let (target, request) = match operation {
         Operation::Storage(request) => return storage::valid(request),
@@ -338,20 +360,7 @@ fn valid(operation: &Operation) -> bool {
                 worktree,
             },
             Presentation::Unavailable,
-        ) => {
-            !repository.is_empty()
-                && !worktree.is_empty()
-                && matches!(
-                    request,
-                    Request::Deliveries { .. }
-                        | Request::Inbox
-                        | Request::Deliver { .. }
-                        | Request::Open { .. }
-                        | Request::NoticeThread { .. }
-                        | Request::LinkTask { .. }
-                        | Request::Review { .. }
-                )
-        }
+        ) => !repository.is_empty() && !worktree.is_empty() && supports_stored_review(request),
         (
             Source::Git {
                 repository,
@@ -384,7 +393,10 @@ fn valid(operation: &Operation) -> bool {
                 assignment_uuid,
             } => {
                 valid_round(current)
-                    && matches!(target.presentation, Presentation::Git { .. })
+                    && matches!(
+                        target.presentation,
+                        Presentation::Git { .. } | Presentation::Unavailable
+                    )
                     && (expected_epoch.is_some() || assignment_uuid.is_some())
             }
             Request::Present { current, key, .. } => valid_round(current) && !key.is_empty(),

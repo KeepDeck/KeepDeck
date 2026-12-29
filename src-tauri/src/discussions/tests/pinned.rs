@@ -33,6 +33,109 @@ pub(super) async fn select(host: &Host, dir: &Path) -> (GitOperations, String, S
 }
 
 #[tokio::test]
+async fn a_clean_checkout_can_revoke_but_cannot_grant_review_access() {
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let repo = working_repo(dir.path());
+    let host = Host::with_root(
+        dir.path(),
+        FIRST,
+        Forget::default().gate(),
+        7,
+        repo.to_str().unwrap(),
+    );
+    let (git, owner, key) = select(&host, dir.path()).await;
+    let scope = || git.review_access(owner.clone(), key.clone());
+    let file = opened(&repo);
+    let mut work = target();
+    work.resource.source = file.source().clone();
+    work.presentation = file.presentation();
+    let seed = |scope, request| {
+        let caller = Caller::User {
+            page: host.page(),
+            scope: Some(Box::new(scope)),
+        };
+        let approved = host
+            .db
+            .approve(caller, work.clone(), request, deadline())
+            .unwrap();
+        host.run(approved).unwrap()
+    };
+    let Reply::Draft(note) = seed(scope().await.unwrap(), create()) else {
+        panic!()
+    };
+    let current = ReviewRound {
+        review_uid: note.message.review_uid.clone(),
+        number: 1,
+    };
+    seed(
+        scope().await.unwrap(),
+        Request::Publish {
+            review_uid: current.review_uid.clone(),
+            round: 1,
+            key: "public".into(),
+            selected: vec![Selected {
+                message_id: note.message.message_id,
+                version: note.version,
+            }],
+            recipients: vec![],
+        },
+    );
+    let Reply::Assignment(assigned) = seed(
+        scope().await.unwrap(),
+        Request::Assign {
+            current: current.clone(),
+            expected_epoch: None,
+            assignment_uuid: Some(FIRST.into()),
+        },
+    ) else {
+        panic!()
+    };
+
+    fs::write(repo.join("a"), "before\n").unwrap();
+    let ask = |scope, action: serde_json::Value| {
+        let query =
+            serde_json::from_value(json!({"selection": null, "snapshot": null, "action": action}))
+                .unwrap();
+        review::run(&host.db, scope, host.page(), query, deadline())
+            .map(|answer| serde_json::to_value(answer).unwrap())
+    };
+    let catalog = ask(scope().await.unwrap(), json!({"kind":"reviews"})).unwrap();
+    assert!(catalog.get("snapshot").is_none());
+    assert_eq!(catalog["result"]["items"][0]["current"], json!(current));
+    let detail = ask(
+        scope().await.unwrap(),
+        json!({
+            "kind":"review","reviewUid": current.review_uid,"page":{"kind":"rounds","after":0}
+        }),
+    )
+    .unwrap();
+    assert_eq!(detail["result"]["assignment"], json!(assigned));
+    let change = |uuid: Option<&str>| {
+        json!({"kind":"assign","current":current,
+        "expectedEpoch":assigned.epoch, "assignmentUuid":uuid})
+    };
+    assert_eq!(
+        ask(scope().await.unwrap(), change(Some(FIRST))),
+        Err(Failure::Denied)
+    );
+    assert_eq!(
+        ask(scope().await.unwrap(), json!({"kind":"list"})),
+        Err(Failure::Denied)
+    );
+    let result = ask(scope().await.unwrap(), change(None)).unwrap();
+    assert_eq!(result["result"]["kind"], "assignment");
+    assert!(result["result"]["assignment"]["assignmentUuid"].is_null());
+    assert_eq!(
+        ask(scope().await.unwrap(), change(None)),
+        Err(Failure::Conflict)
+    );
+    let stale = scope().await.unwrap();
+    git.revoke(owner.clone());
+    assert_eq!(ask(stale, change(None)), Err(Failure::Denied));
+}
+
+#[tokio::test]
 async fn the_last_notice_projection_needs_the_page_and_checkout_that_started_the_read() {
     let dir = tempfile::tempdir().unwrap();
     let repo = working_repo(dir.path());
