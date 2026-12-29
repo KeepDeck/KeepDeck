@@ -150,6 +150,8 @@ The Git panel shows progress and the last result in Activity. The view keeps at 
 
 ### Comparing local changes
 
+Call `commitRequirements(scope)` on a full checkout to inspect commit hooks and signing while drafting a staged commit. The result contains only `hooks` and `signing`. If Git cannot establish the requirements, the draft stays editable and the user can retry. A check never runs a hook, contacts a signing service or requests credentials. Its result describes that checkout at the time of the check. It cannot authorize publication. A writer must verify the requirements again before acting.
+
 Call `compareLocal(scope, snapshot.version, index, view)` with the original zero-based index in `snapshot.changes`, including for folder selections. Retain the index when filtering or sorting. A deletion from the index and an untracked file can share a path.
 
 - `{ kind: "staged" }` compares HEAD with the index.

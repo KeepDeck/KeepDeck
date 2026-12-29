@@ -73,6 +73,10 @@
   color: var(--kd-text-2);
 }
 
+.kdg-draft label { display: grid; gap: 6px; min-width: 0; }
+.kdg-requirements { display: flex; align-items: center; gap: 6px; }
+.kdg-requirements:empty { display: none; }
+
 .kdg-draft textarea {
   min-width: 0;
   padding: 7px 9px;

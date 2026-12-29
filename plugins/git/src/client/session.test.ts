@@ -27,6 +27,7 @@ function fixture() {
   return {
     discover: vi.fn<GitOperations["discover"]>().mockResolvedValue(ok(scope("root"))),
     snapshot: vi.fn<GitOperations["snapshot"]>().mockImplementation(async (id) => ok(snapshot(id, "v1"))),
+    commitRequirements: vi.fn<GitOperations["commitRequirements"]>(),
     waitForChange: vi.fn<GitOperations["waitForChange"]>().mockImplementation(() => new Promise(() => {})),
     close: vi.fn<GitOperations["close"]>(),
     graph: vi.fn(), search: vi.fn(), tree: vi.fn(), changes: vi.fn(), file: vi.fn(), compareCommit: vi.fn(), compareLocal: vi.fn(),
@@ -276,6 +277,36 @@ it("preserves input across window moves and coalesces changes while a manual rea
   expect(git.snapshot).toHaveBeenCalledTimes(3);
   expect(git.waitForChange).toHaveBeenCalledTimes(2);
   expect(session.getSnapshot()).toMatchObject({ draft: "message", loading: false });
+  session.dispose();
+});
+
+it("drops a pending hook check on hide and checks the restored draft on the new scope", async () => {
+  const git = fixture();
+  const file = { mode: 0o100644, oid: "c".repeat(40) };
+  git.snapshot.mockImplementation(async id => ok<GitSnapshot>({
+    ...snapshot(id, "version"),
+    changes: [{ path: "notes", staged: "M", unstaged: ".", detail: {
+      kind: "tracked", sub: "N...", head: file, index: file, worktreeMode: file.mode, movement: null,
+    } }],
+    repository: { graphVersion: "g", ahead: null, behind: null, refs: [], upstream: null, operation: { kind: "none" } },
+  }));
+  const old = deferred<GitResult<{ hooks: boolean; signing: boolean }>>();
+  const fresh = { hooks: false, signing: true };
+  git.commitRequirements.mockReturnValueOnce(old.promise).mockResolvedValueOnce(ok(fresh));
+  const session = createSession(git, panel);
+  await until(session, s => !!s.snapshot);
+  session.setDraft("Prepare notes");
+  expect(session.getSnapshot().requirements).toBe("checking");
+  session.update({ place: "hidden" });
+  expect(session.getSnapshot().requirements).toBeUndefined();
+  git.discover.mockResolvedValueOnce(ok(scope("another")));
+  session.update(panel);
+  await until(session, s => s.requirements === fresh);
+  old.resolve(ok({ hooks: true, signing: false }));
+  await old.promise;
+  await Promise.resolve();
+  expect(git.commitRequirements.mock.calls).toEqual([["root"], ["another"]]);
+  expect(session.getSnapshot()).toMatchObject({ draft: "Prepare notes", requirements: fresh });
   session.dispose();
 });
 

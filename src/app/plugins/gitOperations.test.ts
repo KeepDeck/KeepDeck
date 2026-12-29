@@ -2,10 +2,11 @@
 import { invoke } from "@tauri-apps/api/core";
 import { describe, expect, expectTypeOf, it, vi } from "vitest";
 import type {
-  GitCommitPage, GitCommitRange, GitComparison, GitFailure, GitFile, GitGraphPage, GitLineRange, GitLocalView, GitTreePage,
+  GitCommitPage, GitCommitRange, GitCommitRequirements, GitComparison, GitFailure, GitFile, GitGraphPage, GitLineRange, GitLocalView, GitTreePage,
   GitTreeDirectory, GitNotice, GitScope, GitSearch, GitSnapshot,
 } from "@keepdeck/plugin-api";
 import type { GitCommitPage as WireCommitPage } from "../../ipc/generated/gitOperations/GitCommitPage";
+import type { GitCommitRequirements as WireRequirements } from "../../ipc/generated/gitOperations/GitCommitRequirements";
 import type { GitCommitRange as WireCommitRange } from "../../ipc/generated/gitOperations/GitCommitRange";
 import type { GitComparison as WireComparison } from "../../ipc/generated/gitOperations/GitComparison";
 import type { GitFile as WireFile } from "../../ipc/generated/gitOperations/GitFile";
@@ -86,6 +87,7 @@ function fixture() {
     changes: vi.fn<typeof gitOperations.changes>(),
     compareCommit: vi.fn<typeof gitOperations.compareCommit>(),
     file: vi.fn<typeof gitOperations.file>(),
+    commitRequirements: vi.fn<typeof gitOperations.commitRequirements>(),
     prepareIndex: vi.fn(), decideIndex: vi.fn(),
     compareLocal: vi.fn<typeof gitOperations.compareLocal>(),
   };
@@ -95,6 +97,26 @@ function fixture() {
 }
 
 describe("Git activation and scope", () => {
+  it("isolates a failed commit check and discards its reply after reassignment", async () => {
+    const { ipc, root, service } = fixture();
+    ipc.discover.mockResolvedValueOnce({ ...result("folder"), extent: "folder" });
+    await service.discover(workspace);
+    expect(await service.commitRequirements("folder")).toEqual({ ok: false, error: "notCheckout" });
+    expect(ipc.commitRequirements).not.toHaveBeenCalled();
+
+    await service.discover(workspace);
+    ipc.commitRequirements.mockRejectedValueOnce(new Error("/private/key"));
+    expect(await service.commitRequirements("first")).toEqual({ ok: false, error: "unavailable" });
+    const slow = deferred<GitCommitRequirements>();
+    ipc.commitRequirements.mockReturnValueOnce(slow.promise);
+    const pending = service.commitRequirements("first");
+    expect(await service.commitRequirements("first")).toEqual({ ok: false, error: "busy" });
+    expect(ipc.commitRequirements).toHaveBeenCalledTimes(2);
+    root.assignedAt++;
+    slow.resolve({ hooks: true, signing: false });
+    expect(await pending).toEqual(revoked);
+  });
+
   it("rejects synthetic Git writes even for an active checkout and a current snapshot", async () => {
     const { ipc, service } = fixture();
     ipc.snapshot.mockResolvedValue(checkout("first"));
@@ -184,6 +206,7 @@ describe("Git activation and scope", () => {
 
   it("passes only the host's stamps, activation key and ordered selections across IPC", async () => {
     expectTypeOf<GitNotice>().toEqualTypeOf<WireNotice>();
+    expectTypeOf<GitCommitRequirements>().toEqualTypeOf<WireRequirements>();
     expectTypeOf<GitSnapshot>().toEqualTypeOf<WireSnapshot>();
     expectTypeOf<GitGraphPage>().toEqualTypeOf<WirePage>();
     expectTypeOf<GitSearch>().toEqualTypeOf<WireSearch>();
@@ -201,6 +224,7 @@ describe("Git activation and scope", () => {
     const bridge = vi.mocked(invoke);
     bridge.mockResolvedValueOnce("owner").mockResolvedValueOnce(result("a")).mockResolvedValueOnce(result("b"))
       .mockResolvedValueOnce(checkout("b")).mockResolvedValueOnce("changed")
+      .mockResolvedValueOnce({ hooks: true, signing: false })
       .mockResolvedValueOnce({ scope: "b", version: "refs", rows: [], next: null })
       .mockResolvedValueOnce({ scope: "b", version: "refs", rows: [], next: null })
       .mockResolvedValueOnce(comparison("b"))
@@ -213,6 +237,7 @@ describe("Git activation and scope", () => {
     expect(await service.discover(supplied)).toEqual({ ok: true, value: result("b") });
     expect(await service.snapshot("b")).toEqual({ ok: true, value: checkout("b") });
     expect(await service.waitForChange("b")).toEqual({ ok: true, value: "changed" });
+    expect(await service.commitRequirements("b")).toEqual({ ok: true, value: { hooks: true, signing: false } });
     expect((await service.graph("b", "refs")).ok).toBe(true);
     const query: GitSearch = { kind: "path", path: side.path };
     expect((await service.search("b", "refs", query)).ok).toBe(true);
@@ -227,6 +252,7 @@ describe("Git activation and scope", () => {
       ["git_operations_discover", { owner: "owner", selection: 2, target: { ...target, team: null } }],
       ["git_operations_snapshot", { owner: "owner", scope: "b" }],
       ["git_operations_wait", { owner: "owner", scope: "b" }],
+      ["git_operations_commit_requirements", { owner: "owner", scope: "b" }],
       ["git_operations_graph", { owner: "owner", scope: "b", request: { version: "refs", attempt: 1, next: null } }],
       ["git_operations_search", { owner: "owner", scope: "b", request: { version: "refs", attempt: 1, next: null }, query }],
       ["git_operations_compare_local", {

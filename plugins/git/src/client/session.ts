@@ -1,8 +1,9 @@
 import type {
-  GitFailure, GitHead, GitIndexAction, GitIndexResult, GitIndexSelection, GitOperations, GitResult, GitScope, GitSnapshot,
+  GitCommitRequirements, GitFailure, GitHead, GitIndexAction, GitIndexResult, GitIndexSelection, GitOperations, GitResult, GitScope, GitSnapshot,
   ViewFacts, VisibleView,
 } from "@keepdeck/plugin-api";
 import { createActivity, type Entry } from "./activity";
+import { hasStaged } from "./workingRows";
 import type { Group } from "./navigationModel";
 
 export interface SessionState {
@@ -13,6 +14,7 @@ export interface SessionState {
   scope?: GitScope;
   snapshot?: GitSnapshot;
   draft: string;
+  requirements?: GitCommitRequirements | "checking" | "unavailable";
   loading: boolean;
   failure?: GitFailure;
   index?: { kind: "preparing" | "publishing" | "cancelling"; action: GitIndexAction };
@@ -28,6 +30,7 @@ interface Selection {
   write?: AbortController;
   retryChange: boolean;
   reading: boolean;
+  checking?: boolean;
   queued: boolean;
   waiting: boolean;
 }
@@ -76,7 +79,7 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     const selection = target ? { target, retryChange, reading: false, queued: false, waiting: false } : undefined;
     active = selection;
     publish({
-      facts, teamId, scope: undefined, snapshot: undefined, index: undefined, draft: "", loading: !!selection,
+      facts, teamId, scope: undefined, snapshot: undefined, index: undefined, draft: "", requirements: undefined, loading: !!selection,
       recent: target ? activity.forTarget(target) : undefined,
       failure: !selection && facts.place !== "hidden" ? "revoked" : undefined, watchLost: false,
     });
@@ -94,7 +97,7 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     }
     release();
     publish({
-      scope: undefined, snapshot: undefined, index: undefined, draft: "", loading: false, failure,
+      scope: undefined, snapshot: undefined, index: undefined, draft: "", requirements: undefined, loading: false, failure,
       watchLost: false, recent: activity.forTarget(selection.target),
     });
   }
@@ -113,6 +116,31 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     activity.restore(selection.target, scope.recovery);
     publish({ scope, recent: activity.forTarget(selection.target, scope.recovery), draft: drafts.get(draftKey(selection.target, scope.head)) ?? "" });
     void read(selection, scope);
+  }
+
+  // Check only while preparing a staged commit. A refresh or branch change
+  // can invalidate a pending check. Let it finish before asking again.
+  async function checkDraft(selection: Selection, retry = false) {
+    if (selection !== active || selection.checking || state.loading) return;
+    if (retry ? state.requirements !== "unavailable" : !!state.requirements) return;
+    const { snapshot, facts } = state;
+    if (!snapshot?.repository || facts.place === "hidden" || !facts.interactive ||
+        !state.draft.trim() || !hasStaged(snapshot.changes)) return;
+    selection.checking = true;
+    publish({ requirements: "checking" });
+    if (selection !== active) return;
+    const result = await git.commitRequirements(snapshot.scope).catch(unavailable);
+    if (selection !== active) return;
+    selection.checking = false;
+    if (!result.ok && (result.error === "revoked" || result.error === "changed")) {
+      fail(selection, result.error);
+      return;
+    }
+    if (!state.requirements) {
+      void checkDraft(selection);
+      return;
+    }
+    publish({ requirements: result.ok ? result.value : "unavailable" });
   }
 
   async function read(selection: Selection, scope: GitScope) {
@@ -134,12 +162,18 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     selection.reading = false;
     const again = selection.queued;
     selection.queued = false;
+    const key = draftKey(selection.target, snapshot.head);
+    const keepCheck = state.requirements && state.snapshot && key === draftKey(selection.target, state.snapshot.head)
+      && hasStaged(snapshot.changes);
     publish({
-      snapshot, loading: again,
-      draft: drafts.get(draftKey(selection.target, snapshot.head)) ?? "",
+      snapshot, loading: again, draft: drafts.get(key) ?? "",
+      requirements: keepCheck ? state.requirements : undefined,
     });
     if (again) void read(selection, scope);
-    else if (active === selection && !selection.waiting && !state.watchLost) void wait(selection, scope);
+    else if (active === selection) {
+      if (!selection.waiting && !state.watchLost) void wait(selection, scope);
+      void checkDraft(selection);
+    }
   }
 
   async function wait(selection: Selection, scope: GitScope) {
@@ -227,6 +261,7 @@ export function createSession(git: GitOperations, initial: VisibleView) {
       } else {
         if (!facts.interactive) cancelIndex();
         publish({ facts });
+        if (active && facts.interactive) void checkDraft(active);
       }
     },
     select(teamId?: string) {
@@ -243,7 +278,8 @@ export function createSession(git: GitOperations, initial: VisibleView) {
       if (!active || state.watchLost || state.scope?.recovery?.kind === "unavailable") start(state.facts, state.teamId);
       else if (state.scope) {
         active.retryChange = true;
-        void read(active, state.scope);
+        if (state.requirements) publish({ requirements: undefined });
+        if (active && state.scope) void read(active, state.scope);
       }
     },
     toggleSidebar() {
@@ -252,12 +288,18 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     fold(folded: ReadonlySet<Group>) {
       if (!disposed) publish({ folded });
     },
+    retryRequirements() {
+      if (active && !active.write) void checkDraft(active, true);
+    },
     setDraft(text: string) {
       if (!active || !state.scope || text === state.draft) return;
       const key = draftKey(active.target, state.snapshot?.head ?? state.scope.head);
       if (text) drafts.set(key, text);
       else drafts.delete(key);
-      publish({ draft: text });
+      const writing = !!text.trim();
+      const starting = writing && !state.draft.trim();
+      publish({ draft: text, requirements: writing ? state.requirements : undefined });
+      if (active && starting) void checkDraft(active);
     },
     dispose() {
       if (disposed) return;

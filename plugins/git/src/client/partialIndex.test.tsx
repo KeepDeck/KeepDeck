@@ -32,10 +32,11 @@ async function mount() {
   let first = "one";
   const pairs: GitComparison[] = [];
   const changeIndex = vi.fn<GitOperations["changeIndex"]>().mockResolvedValue({ ok: true, value: "applied" });
+  const commitRequirements = vi.fn<GitOperations["commitRequirements"]>();
   const git: GitOperations = {
     discover: async () => ({ ok: true, value: { scope: "scope", head, linked: false, extent: "checkout" } }),
     snapshot: async () => ({ ok: true, value: snapshot }),
-    waitForChange: () => new Promise(() => {}),
+    commitRequirements, waitForChange: () => new Promise(() => {}),
     graph: async () => ({ ok: true, value: { scope: "scope", version: "v", rows: [], next: null } }),
     compareLocal: async (scope, version, _index, view) => {
       const pair: GitComparison = {
@@ -79,8 +80,33 @@ async function mount() {
     first = start;
   }
   const refresh = () => act(async () => { window.dispatchEvent(new Event("focus")); });
-  return { host, button, click, render, changeIndex, pairs, update, refresh };
+  return { host, button, click, render, changeIndex, commitRequirements, pairs, update, refresh };
 }
+
+it("keeps the staged draft across a failed check and a retry without probing on every edit", async () => {
+  const { host, commitRequirements, click, update, refresh } = await mount();
+  const field = present(host.querySelector("textarea"), "draft");
+  const set = present(Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set, "value setter");
+  const type = (text: string) => act(async () => {
+    set.call(field, text);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  commitRequirements.mockResolvedValueOnce({ ok: false, error: "unavailable" })
+    .mockResolvedValueOnce({ ok: true, value: { hooks: true, signing: true } });
+  await type("   ");
+  expect(commitRequirements).not.toHaveBeenCalled();
+  await type("Update");
+  await type("Update notes");
+  expect(commitRequirements).toHaveBeenCalledExactlyOnceWith("scope");
+  await click("Retry");
+  expect(field.value).toBe("Update notes");
+  expect(host.querySelector(".kdg-draft [role=status]")?.textContent).toMatch(/hooks.*sign/i);
+  update("empty", [{ ...row, staged: "." }]);
+  await refresh();
+  expect(commitRequirements).toHaveBeenCalledTimes(2);
+  expect(host.querySelector(".kdg-draft [role=status]")).toBeNull();
+  expect(field.value).toBe("Update notes");
+});
 
 it("stages the exact split sides and a Shift range, then clears the selection across a refresh", async () => {
   const { host, click, button, update, changeIndex, pairs } = await mount();

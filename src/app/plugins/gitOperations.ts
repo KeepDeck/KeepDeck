@@ -29,6 +29,7 @@ type Selection = {
   stopWaiting?: () => void;
   scope?: string;
   reading?: boolean;
+  checkingCommit?: boolean;
   writing?: boolean;
   waiting?: boolean;
   failure?: GitFailure;
@@ -338,6 +339,27 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
         }
       },
       snapshot: (scope) => read(scope, "reading", ipc.snapshot),
+      async commitRequirements(scope) {
+        const selection = selected;
+        if (!owner || !selection || !current(selection) || typeof scope !== "string" || selection.scope !== scope) {
+          return failure("revoked");
+        }
+        if (selection.graphVersion === null) return failure("notCheckout");
+        if (selection.checkingCommit) return failure("busy");
+        selection.checkingCommit = true;
+        try {
+          const value = await ipc.commitRequirements(owner, scope);
+          if (!current(selection)) return failure("revoked");
+          return { ok: true, value };
+        } catch (error) {
+          if (!current(selection)) return failure("revoked");
+          const result = failure(error);
+          if (result.error === "revoked" || result.error === "changed") invalidate(selection, result.error);
+          return result;
+        } finally {
+          selection.checkingCommit = false;
+        }
+      },
       graph: (scope, version, next) => page("history", scope, version, next, ipc.graph),
       search: (scope, version, query, next) => page("search", scope, version, next,
         (key, selectedScope, request) => ipc.search(key, selectedScope, request, query)),

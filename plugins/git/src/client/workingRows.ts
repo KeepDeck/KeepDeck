@@ -10,6 +10,13 @@ export type Row = { key: string; group: Group } & (
 // Rendering and following the open file use the exact same row identity.
 const grouped = new WeakMap<readonly GitChange[], Row[]>();
 
+// Staged is the last group. Reuse the list's classification, including
+// the distinction between unmerged rows and regular index changes.
+export function hasStaged(changes: readonly GitChange[]) {
+  const rows = workingRows(changes);
+  return rows[rows.length - 1]?.group === "staged";
+}
+
 export function workingRows(changes: readonly GitChange[]): Row[] {
   const existing = grouped.get(changes);
   if (existing) return existing;

@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import type { GitFailure, GitHead, GitOperations, PluginClipboard, ViewContribution } from "@keepdeck/plugin-api";
+import type { GitCommitRequirements, GitFailure, GitHead, GitOperations, PluginClipboard, ViewContribution } from "@keepdeck/plugin-api";
 import { Button, ContextMenu, GitBranchIcon, noAutoCorrect, RefreshIcon } from "@keepdeck/ui-kit";
 import type { StepChange } from "@keepdeck/ui-kit/DiffView";
 import { isEventNode } from "@keepdeck/ui-kit/useAwayClose";
@@ -43,6 +43,15 @@ function fileLabel(source: FileSource) {
   if (source.view.kind === "staged") return "Staged";
   if (source.view.kind === "working") return "Unstaged";
   return "Ours → Theirs";
+}
+
+function commitNotice(requirements: GitCommitRequirements | "checking" | "unavailable") {
+  if (requirements === "checking") return "Checking commit requirements…";
+  if (requirements === "unavailable") return "Couldn’t check commit hooks or signing.";
+  if (requirements.hooks && requirements.signing) return "Commit hooks detected. This checkout also requires signed commits.";
+  if (requirements.hooks) return "Commit hooks detected. KeepDeck won’t run them automatically.";
+  if (requirements.signing) return "This checkout requires signed commits.";
+  return null;
 }
 
 type Clipboard = Pick<PluginClipboard, "writeText">;
@@ -252,11 +261,21 @@ function Panel({ session, graph, git, preview, clipboard }: {
                     changeIndex={session.changeIndex} indexDisabled={!interactive || loading || !!state.index}
                     navigation={navigation} />
                   {repo && (
-                    <label className="kdg-draft">
-                      Commit message
-                      <textarea rows={2} {...noAutoCorrect} disabled={!interactive} value={state.draft}
-                        placeholder="Describe the staged changes" onChange={event => session.setDraft(event.currentTarget.value)} />
-                    </label>
+                    <div className="kdg-draft">
+                      {state.requirements && (
+                        <div role="status" className="kdg-requirements">
+                          {commitNotice(state.requirements)}
+                          {state.requirements === "unavailable" && (
+                            <Button size="sm" onClick={session.retryRequirements} disabled={loading || !interactive || !!state.index}>Retry</Button>
+                          )}
+                        </div>
+                      )}
+                      <label>
+                        Commit message
+                        <textarea rows={2} {...noAutoCorrect} disabled={!interactive} value={state.draft}
+                          placeholder="Describe the staged changes" onChange={event => session.setDraft(event.currentTarget.value)} />
+                      </label>
+                    </div>
                   )}
                 </>
               )}

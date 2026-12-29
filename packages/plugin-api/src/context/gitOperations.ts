@@ -45,6 +45,12 @@ export interface GitSnapshot {
   repository: GitRepository | null;
 }
 
+/** Facts about a checkout, never permission to run hooks, sign or commit. */
+export interface GitCommitRequirements {
+  hooks: boolean;
+  signing: boolean;
+}
+
 export interface GitRepository {
   /** HEAD, refs and shallow boundary. Editing or staging a file preserves it. */
   graphVersion: string;
@@ -252,6 +258,9 @@ export interface GitOperations {
    * After success, release the scope with close(scope). */
   discover(workspace: WorkspaceRef, teamId?: string, signal?: AbortSignal): Promise<GitResult<GitScope>>;
   snapshot(scope: string): Promise<GitResult<GitSnapshot>>;
+  /** Check the selected checkout without invoking hooks or a signing program.
+   * Recheck at write time. An unsuccessful read leaves the requirements unknown. */
+  commitRequirements(scope: string): Promise<GitResult<GitCommitRequirements>>;
   /** Start at the latest snapshot's repository.graphVersion. Omit next to
    * restart. On stale, refresh the snapshot and start a new walk. */
   graph(scope: string, version: string, next?: string): Promise<GitResult<GitGraphPage>>;
