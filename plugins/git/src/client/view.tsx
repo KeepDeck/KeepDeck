@@ -203,10 +203,16 @@ export function gitView(git: GitOperations): ViewContribution {
       const session = createSession(git, initial);
       const graph = createGraphModel(git, session, pages);
       const preview = createFilePreview(git, session, graph.history);
+      const isVisible = () => session.getSnapshot().facts.place !== "hidden";
       return {
         update: session.update,
         dispose() { preview.dispose(); graph.dispose(); session.dispose(); },
-        Component: () => <Panel session={session} graph={graph} git={git} preview={preview} />,
+        Component: function GitView() {
+          // Unmount the hooks holding previous history pages while the dock
+          // is hidden. Moving between panel and window keeps the view visible.
+          const visible = useSyncExternalStore(session.subscribe, isVisible);
+          return visible ? <Panel session={session} graph={graph} git={git} preview={preview} /> : null;
+        },
       };
     },
   };
