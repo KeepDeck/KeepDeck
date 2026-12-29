@@ -22,6 +22,7 @@ function PageNumber({ page, pages, jump }: {
 export function PdfView({ document }: { document: FsPreview }) {
   const box = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<View>({ page: 1 });
+  const [attempt, retry] = useState(0);
   const [zoom, setZoom] = useState(100);
   const [width, setWidth] = useState(0);
   const { page, pages, image, error } = view;
@@ -52,17 +53,18 @@ export function PdfView({ document }: { document: FsPreview }) {
     // should only send the last requested size to the native renderer.
     const controller = new AbortController();
     const { signal } = controller;
+    const failed = (reason: unknown) => {
+      if (!signal.aborted) setView(current => ({ page, pages: current.pages, error: previewError(reason) }));
+    };
     const render = () => {
       void document.render({ pdf: { page, width: pixels } }, signal).then(result => {
         if (signal.aborted) return;
         if (result.kind !== "pdf" || result.page !== page || result.pages < page) {
-          setView({ page, error: previewError("invalid") });
+          failed("invalid");
           return;
         }
         setView({ page, pages: result.pages, image: result });
-      }, reason => {
-        if (!signal.aborted) setView({ page, error: previewError(reason) });
-      });
+      }, failed);
     };
     const timer = box.current?.querySelector("img") ? window.setTimeout(render, 150) : undefined;
     if (timer === undefined) render();
@@ -70,7 +72,7 @@ export function PdfView({ document }: { document: FsPreview }) {
       if (timer !== undefined) window.clearTimeout(timer);
       controller.abort();
     };
-  }, [document, page, pixels]);
+  }, [document, page, pixels, attempt]);
 
   function jump(next: number) {
     if (pages && next >= 1 && next <= pages && page !== next) setView({ page: next, pages });
@@ -78,7 +80,10 @@ export function PdfView({ document }: { document: FsPreview }) {
   return <section className="files__image" aria-label="PDF preview">
     {pages && <div className="files__zoom">
       <button type="button" aria-label="Previous page" disabled={page <= 1} onClick={() => jump(page - 1)}>‹</button>
-      <PageNumber page={page} pages={pages} jump={jump} />
+      <PageNumber page={page} pages={pages} jump={next => {
+        box.current?.focus({ preventScroll: true });
+        jump(next);
+      }} />
       <button type="button" aria-label="Next page" disabled={page >= pages} onClick={() => jump(page + 1)}>›</button>
       <button type="button" aria-pressed={zoom === 100} onClick={() => setZoom(100)}>Fit width</button>
       <button type="button" aria-label="Zoom out" disabled={zoom <= 25} onClick={() => setZoom(zoom - 25)}>−</button>
@@ -95,8 +100,15 @@ export function PdfView({ document }: { document: FsPreview }) {
       }}>
       {image ? <img src={image.src} alt={`Page ${page} of ${pages}`}
         style={{ width: zoom + "%" }} draggable={false}
-        onError={() => setView({ page, error: previewError("invalid") })} /> :
-        <p className="peek__note" role={error ? "alert" : "status"}>{error ?? `Loading page ${page}…`}</p>}
+        onError={() => setView({ page, pages, error: previewError("invalid") })} /> :
+        <p className="peek__note" role={error ? "alert" : "status"}>
+          {error ?? `Loading page ${page}…`}
+          {" "}{error && <button type="button" className="kd-btn kd-btn--secondary kd-btn--sm" onClick={() => {
+            box.current?.focus({ preventScroll: true });
+            setView({ page, pages });
+            retry(n => n + 1);
+          }}>Retry</button>}
+        </p>}
     </div>
   </section>;
 }

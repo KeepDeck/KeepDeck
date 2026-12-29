@@ -269,6 +269,36 @@ describe("FileViewer", () => {
     expect(render.mock.calls[3][1]?.aborted).toBe(true);
   });
 
+  it.each(["busy", "tooLarge", "invalid"])("keeps PDF navigation and retries a %s page", async reason => {
+    const path = "/repo/book.pdf";
+    const file = { ...fsFile(path, ""), isBinary: true, text: null };
+    const first = { kind: "pdf" as const, src: "data:image/png;base64,AAAA", width: 400, height: 600, page: 1, pages: 2 };
+    const render = vi.fn<FsPreview["render"]>()
+      .mockResolvedValueOnce(first)
+      .mockRejectedValueOnce(reason)
+      .mockResolvedValueOnce({ ...first, page: 2 })
+      .mockResolvedValueOnce(first);
+    const { onClose } = await show(path, async () => ({ file, kind: "pdf", render }));
+    const input = present(host.querySelector("input"), "jump to page");
+    input.focus();
+    input.value = "2";
+    await act(async () => input.form?.requestSubmit());
+    const body = present(host.querySelector<HTMLElement>('[aria-label="PDF page"]'), "page");
+    expect(document.activeElement).toBe(body);
+    expect(host.querySelector('[role="alert"]')).not.toBeNull();
+    expect(host.textContent).toContain("Fit width");
+    expect(host.textContent).toContain("of 2");
+    await press("Retry");
+    expect(host.querySelector("img")?.alt).toBe("Page 2 of 2");
+    expect(document.activeElement).toBe(body);
+    await act(async () => {
+      body.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
+    });
+    expect(host.querySelector("img")?.alt).toBe("Page 1 of 2");
+    body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
   it.each(["locked", "invalid"])("keeps a %s PDF outside the page renderer on failure", async failure => {
     const path = "/repo/book.pdf";
     const file = { ...fsFile(path, ""), isBinary: true, text: null };
