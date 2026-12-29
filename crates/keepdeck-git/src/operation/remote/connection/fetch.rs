@@ -11,6 +11,7 @@ mod pack;
 mod publish;
 mod receive;
 mod state;
+pub(in crate::operation::remote) use publish::{check_removal, write_refs};
 pub use state::{observe, Receipt};
 #[cfg(test)]
 mod tests;
@@ -25,7 +26,7 @@ type Tips = BTreeMap<String, String>;
 pub struct Change {
     pub reference: String,
     pub old: Option<String>,
-    /// None is a proposed deletion, only produced on explicit prune.
+    /// Fetch only proposes deletions on explicit prune.
     pub new: Option<String>,
 }
 

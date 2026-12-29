@@ -3,7 +3,7 @@ use keepdeck_git::operation::{
     branch,
     remote::{
         connection::{Access, Contact, Direction},
-        upstream::{preview, read, run, Action, Plan},
+        upstream::{forget, preview, read, run, Action, Plan},
     },
 };
 use std::fs;
@@ -17,6 +17,75 @@ fn set(branch: &str) -> Action {
         remote: NAME.into(),
         merge: "refs/heads/fix/ui".into(),
     }
+}
+
+#[test]
+fn forget_drops_only_the_selected_packed_ref_and_leaves_the_upstream_gone() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let c = init(dir);
+    git(dir, &["remote", "add", NAME, FETCH], b"");
+    git(dir, &["update-ref", TOPIC, "HEAD"], b"");
+    let sibling = "refs/remotes/team/fork/fix/other";
+    git(dir, &["update-ref", sibling, "HEAD"], b"");
+    git(dir, &["branch", "second"], b"");
+    apply(&c, set("main"));
+    apply(&c, set("second"));
+    git(dir, &["pack-refs", "--all", "--prune"], b"");
+    let config = fs::read(dir.join(".git/config")).unwrap();
+    let head = git(dir, &["rev-parse", "HEAD"], b"");
+    let v = version(&c);
+    let merge = "refs/heads/fix/ui";
+    let plan = forget::preview(&c, &v, NAME, merge).unwrap();
+    assert_eq!(plan.branches, ["main", "second"]);
+    assert_eq!(plan.target.reference, TOPIC);
+    assert_eq!(
+        forget::run(&c, &v, NAME, merge, &plan.evidence()),
+        Ok(Outcome::Completed)
+    );
+    assert_eq!(git(dir, &["for-each-ref", TOPIC], b""), "");
+    assert_eq!(git(dir, &["rev-parse", sibling], b""), head);
+    assert_eq!(git(dir, &["rev-parse", "HEAD"], b""), head);
+    assert_eq!(fs::read(dir.join(".git/config")).unwrap(), config);
+    let v = version(&c);
+    let current = read(&c, &v).unwrap().unwrap();
+    assert_eq!(current.target.oid, None);
+    assert_eq!(current.target.reference, TOPIC);
+    assert_eq!(forget::preview(&c, &v, NAME, merge), Err(Error::Changed));
+}
+
+#[test]
+fn forget_rejects_moved_or_redirected_refs_and_symbolic_users() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let c = init(dir);
+    track(dir);
+    let merge = "refs/heads/main";
+    let main = "refs/remotes/origin/main";
+    let preview = || forget::preview(&c, &version(&c), "origin", merge);
+    assert_eq!(preview(), Err(Error::Unsupported));
+    git(
+        dir,
+        &["symbolic-ref", "-d", "refs/remotes/origin/HEAD"],
+        b"",
+    );
+    let tree = git(dir, &["rev-parse", "HEAD^{tree}"], b"");
+    let new = git(dir, &["commit-tree", &tree, "-m", "other"], b"");
+    let v = version(&c);
+    let expected = preview().unwrap().evidence();
+    let run = || forget::run(&c, &v, "origin", merge, &expected);
+    git(dir, &["update-ref", main, &new], b"");
+    assert_eq!(run(), Err(Error::Changed));
+    assert_eq!(git(dir, &["rev-parse", main], b""), new);
+    git(dir, &["update-ref", main, "HEAD"], b"");
+    git(dir, &["symbolic-ref", "refs/notes/alias", main], b"");
+    assert_eq!(run(), Err(Error::Unsupported));
+    git(dir, &["symbolic-ref", "-d", "refs/notes/alias"], b"");
+    git(dir, &["symbolic-ref", main, merge], b"");
+    assert!(run().is_err());
+    assert_eq!(preview(), Err(Error::Unsupported));
+    assert_eq!(git(dir, &["symbolic-ref", main], b""), merge);
+    assert_eq!(git(dir, &["symbolic-ref", "HEAD"], b""), merge);
 }
 
 fn apply(checkout: &Checkout, action: Action) -> Plan {

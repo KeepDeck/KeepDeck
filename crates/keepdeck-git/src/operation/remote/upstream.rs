@@ -1,5 +1,7 @@
 //! Exact local tracking settings. The caller owns the repository and checkout
 //! permits. No inference from a short ref name and no network access.
+pub mod forget;
+
 use super::{
     branch, config,
     connection::{Contact, Direction},
@@ -73,6 +75,10 @@ impl<'a> State<'a> {
             refs,
             bytes,
         })
+    }
+
+    fn evidence(&self, version: &str, action: impl std::hash::Hash) -> u64 {
+        fingerprint((version, action, &self.checkout.layout().common, &self.bytes))
     }
 
     fn verify(&self) -> Result<(), Error> {
@@ -205,7 +211,7 @@ fn inspect(checkout: &Checkout, version: &str, action: &Action) -> Result<(Plan,
         return Err(Changed);
     }
     state.verify()?;
-    let evidence = fingerprint((version, action, &checkout.layout().common, &state.bytes));
+    let evidence = state.evidence(version, action);
     Ok((
         Plan {
             before,
