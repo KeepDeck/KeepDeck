@@ -77,7 +77,7 @@ fn allowed(checkout: &Checkout, amend: bool, signing: bool) -> Result<bool, Erro
     Ok(policy.signing)
 }
 
-fn input(bytes: &[u8]) -> Result<Stdio, Error> {
+pub(crate) fn input(bytes: &[u8]) -> Result<Stdio, Error> {
     let mut file = tempfile::tempfile()?;
     file.write_all(bytes)?;
     file.rewind()?;
@@ -85,16 +85,16 @@ fn input(bytes: &[u8]) -> Result<Stdio, Error> {
 }
 
 #[derive(Eq, PartialEq)]
-struct Person {
-    name: Vec<u8>,
-    email: Vec<u8>,
-    date: String,
+pub(crate) struct Person {
+    pub(crate) name: Vec<u8>,
+    pub(crate) email: Vec<u8>,
+    pub(crate) date: String,
 }
 
 impl Person {
     // Ask Git for the actual identity, including role-specific overrides.
     // The preview fixes the date. Later checks compare only the identity.
-    fn read(root: &Path, role: &str) -> Result<Self, Error> {
+    pub(crate) fn read(root: &Path, role: &str) -> Result<Self, Error> {
         let out = guard::read(root, &["var", role], 16 * 1024).map_err(|error| match error {
             GitError::Command { .. } => Error::Identity,
             _ => Unavailable,

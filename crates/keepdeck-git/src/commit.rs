@@ -2,6 +2,7 @@
 //! or grant permission to execute a later commit.
 
 mod publish;
+pub(crate) use publish::{input, Person};
 pub use publish::{
     prepare, prepare_amend, prepare_signed, Amend, Approval, Candidate, Error, Prepared,
     SigningKey, MAX_MESSAGE_BYTES,
@@ -74,8 +75,8 @@ fn requirements_for(
             Some(b"false\n") => false,
             _ => return Err(unavailable()),
         };
-        let files = file_hooks(root, cancelled, amend)?;
-        let named = configured_hooks(root, cancelled, amend)?;
+        let files = file_hooks(root, cancelled, events(amend))?;
+        let named = configured_hooks(root, cancelled, events(amend))?;
         checkout.verify_with_cancel(Some(cancelled))?;
         Ok(Requirements {
             hooks: files || named,
@@ -118,7 +119,17 @@ fn probe(root: &Path, args: &[&str], cancelled: &AtomicBool) -> Result<Option<Ve
     }
 }
 
-fn file_hooks(root: &Path, cancelled: &AtomicBool, amend: bool) -> Result<bool, GitError> {
+pub(crate) fn reference_hook(root: &Path) -> Result<bool, GitError> {
+    let cancelled = AtomicBool::new(false);
+    let events = ["reference-transaction"];
+    Ok(file_hooks(root, &cancelled, events)? || configured_hooks(root, &cancelled, events)?)
+}
+
+fn file_hooks(
+    root: &Path,
+    cancelled: &AtomicBool,
+    events: impl IntoIterator<Item = &'static str>,
+) -> Result<bool, GitError> {
     let output = probe(
         root,
         &["rev-parse", "--path-format=absolute", "--git-path", "hooks"],
@@ -134,7 +145,7 @@ fn file_hooks(root: &Path, cancelled: &AtomicBool, amend: bool) -> Result<bool, 
         return Ok(false);
     }
     let mut found = false;
-    for event in events(amend) {
+    for event in events {
         let path = dir.join(event);
         let entry = match path.symlink_metadata() {
             Err(error) if error.kind() == ErrorKind::NotFound => continue,
@@ -157,7 +168,11 @@ fn file_hooks(root: &Path, cancelled: &AtomicBool, amend: bool) -> Result<bool, 
     Ok(found)
 }
 
-fn configured_hooks(root: &Path, cancelled: &AtomicBool, amend: bool) -> Result<bool, GitError> {
+fn configured_hooks(
+    root: &Path,
+    cancelled: &AtomicBool,
+    events: impl IntoIterator<Item = &'static str>,
+) -> Result<bool, GitError> {
     let Some(keys) = probe(
         root,
         &[
@@ -181,7 +196,7 @@ fn configured_hooks(root: &Path, cancelled: &AtomicBool, amend: bool) -> Result<
     if !builtins.split(|b| *b == b'\n').any(|name| name == b"hook") {
         return Err(unavailable());
     }
-    for event in events(amend) {
+    for event in events {
         if let Some(list) = probe(root, &["hook", "list", "-z", event], cancelled)? {
             // Hook names are arbitrary bytes. A prefix like "disabled\t"
             // could be part of a name, so it cannot establish absence.
