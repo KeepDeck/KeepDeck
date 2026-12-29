@@ -335,7 +335,10 @@ fn parse(
     for line in lines.split(|b| *b == b'\n') {
         let tab = line.iter().position(|b| *b == b'\t').ok_or(Error::Failed)?;
         let (oid, reference) = (&line[..tab], &line[tab + 1..]);
-        if aliases.as_ref().is_some_and(|names| names.iter().any(|name| reference == name.as_bytes())) {
+        if aliases
+            .as_ref()
+            .is_some_and(|names| names.iter().any(|name| reference == name.as_bytes()))
+        {
             return Err(Error::Unsupported);
         }
         if let Some(full) = destination.map(str::as_bytes) {
@@ -343,7 +346,7 @@ fn parse(
                 return Err(Error::Unsupported);
             }
             if let Some(target) = oid.strip_prefix(b"ref: ") {
-                if reference == full || target.eq_ignore_ascii_case(full) {
+                if reference == full || operation::branch::conflicts(target, full) {
                     return Err(Error::Unsupported);
                 }
                 continue;
@@ -441,6 +444,25 @@ pub(super) mod tests {
         assert_eq!(contact.verify(&checkout, &cancelled), Err(Error::Unsupported));
         cancelled.store(true, Ordering::Release);
         assert_eq!(contact.verify(&checkout, &cancelled), Err(Error::Cancelled));
+    }
+
+    #[test]
+    fn push_rejects_ambiguous_directory_spelling_and_symbolic_users() {
+        let oid = "a".repeat(40);
+        for namespace in ["refs/heads", "refs/tags"] {
+            let name = format!("{namespace}/café/new");
+            for row in [
+                format!("{oid}\t{namespace}/CAFÉ/other"),
+                format!("{oid}\t{namespace}/cafe\u{301}/other"),
+                format!("{oid}\t{namespace}/cafe\u{301}/new"),
+                format!("ref: {namespace}/cafe\u{301}/new\trefs/notes/alias"),
+            ] {
+                let bytes = format!("{row}\n");
+                assert_eq!(parse(bytes.as_bytes(), 40, Some(&name)), Err(Error::Unsupported));
+            }
+            let sibling = format!("{oid}\t{namespace}/café/other\n");
+            assert!(parse(sibling.as_bytes(), 40, Some(&name)).is_ok());
+        }
     }
 
     #[test]

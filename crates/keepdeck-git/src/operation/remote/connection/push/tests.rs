@@ -185,6 +185,28 @@ fn push_only_the_approved_tag_closure_and_delete_only_the_exact_tag() {
 }
 
 #[test]
+fn tag_review_refuses_symbolic_targets_and_case_folded_directories() {
+    let local = tempfile::tempdir().unwrap();
+    let server = tempfile::tempdir().unwrap();
+    let (dir, remote) = (local.path(), server.path());
+    let (c, oid) = init(dir, remote, "--object-format=sha1");
+    let url = format!("file://{}", remote.display());
+    git(dir, &["push", "-q", &url, &format!("{FULL}:refs/tags/Release/other")], b"");
+    let reject = |action| {
+        assert_eq!(prepare(&c, remote, &oid, action).err(), Some(Error::Contact(Unsupported)));
+    };
+    reject(TagAction::Publish);
+    git(remote, &["update-ref", "-d", "refs/tags/Release/other"], b"");
+    let original = "refs/tags/original";
+    git(remote, &["update-ref", original, &oid], b"");
+    git(remote, &["symbolic-ref", FULL, original], b"");
+    reject(TagAction::Delete);
+    reject(TagAction::Publish);
+    assert_eq!(git(remote, &["symbolic-ref", FULL], b""), original);
+    assert_eq!(git(remote, &["rev-parse", original], b""), oid);
+}
+
+#[test]
 fn a_second_clone_cannot_be_overwritten_even_by_a_previously_approved_delete() {
     let local = tempfile::tempdir().unwrap();
     let server = tempfile::tempdir().unwrap();
@@ -272,6 +294,8 @@ fn a_lost_acknowledgement_is_unknown_even_if_the_server_updated_the_ref() {
         .unwrap();
     assert_eq!(observed.get(&receipt.reference), receipt.after.as_ref());
     let source = "refs/kd/out/release/one";
+    let renamed = format!("To peer\n*\t{source}:refs/tags/Release/one\t[new tag]\nDone\n");
+    assert_eq!(outcome(&receipt, true, renamed.as_bytes()), Outcome::Unknown);
     let reply = format!("To peer\n=\t{source}:{FULL}\t[up to date]\nDone\n");
     assert_eq!(outcome(&receipt, true, reply.as_bytes()), Outcome::Unknown);
     let incomplete = format!("To peer\n!\t{source}:{FULL}\t[remote failure] (missing status)\nDone\n");
