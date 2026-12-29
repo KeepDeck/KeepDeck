@@ -205,6 +205,39 @@ async fn merge_pick_protects_ignored_files_and_directories_against_each_mainline
 }
 
 #[tokio::test]
+async fn merge_revert_protects_ignored_content_at_a_deleted_path_for_the_selected_parent() {
+    let home = tempfile::tempdir().unwrap();
+    let root = &home.path().join("repo");
+    init(root);
+    commit(root, "settings.local", "tracked");
+    git(root, &["checkout", "-qb", "side"]);
+    git(root, &["rm", "-q", "settings.local"]);
+    git(root, &["commit", "-qm", "remove settings"]);
+    let second = read(root, &["rev-parse", "HEAD"]);
+    git(root, &["checkout", "-q", "main"]);
+    let first = commit(root, "one", "from left");
+    git(root, &["merge", "-q", "--no-edit", "side"]);
+    let merge = read(root, &["rev-parse", "HEAD"]);
+    fs::create_dir_all(root.join(".git/info")).unwrap();
+    fs::write(root.join(".git/info/exclude"), "settings.local\n").unwrap();
+    let session = Session::open(root).await;
+    let plan = session.preview(Kind::Revert, &merge, Some(&first), 1).await.unwrap();
+    let settings = root.join("settings.local");
+    fs::write(&settings, "local").unwrap();
+    assert_eq!(session.start(&plan).await, Err(GitFailure::OperationDirty));
+    assert_eq!(read(root, &["rev-parse", "HEAD"]), merge);
+    assert_eq!(fs::read(&settings).unwrap(), b"local");
+    assert_eq!(
+        session.preview(Kind::Revert, &merge, Some(&first), 2).await,
+        Err(GitFailure::OperationDirty)
+    );
+    let plan = session.preview(Kind::Revert, &merge, Some(&second), 3).await.unwrap();
+    assert_eq!(session.start(&plan).await, Ok(Outcome::Completed));
+    assert_eq!(fs::read(&settings).unwrap(), b"local");
+    assert!(!root.join("one").exists());
+}
+
+#[tokio::test]
 async fn merge_requires_an_exact_mainline_and_rechecks_the_destination() {
     let home = tempfile::tempdir().unwrap();
     let root = &home.path().join("repo");

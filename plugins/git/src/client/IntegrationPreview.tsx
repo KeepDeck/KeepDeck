@@ -90,8 +90,7 @@ export function IntegrationPreview({ preview, busy, close, start, replan, edit, 
     : target.rewrite?.kind === "acknowledge" ? "Clear interrupted rebase"
     : target.rewrite?.kind === "resume" ? target.rewrite.abort ? "Abort rebase" : "Continue rebase"
     : target.rewrite ? "Start interactive rebase" : target.ffOnly ? "Fast-forward" : target.kind === "merge" ? "Merge" : "Rebase";
-  const unsafePick = target.kind === "cherryPick" && !!target.mainline;
-  const refused = unsafePick || target.ffOnly && plan?.relation !== "fastForward";
+  const refused = target.ffOnly && plan?.relation !== "fastForward";
   const ref = target.reference?.replace(/^refs\/(heads|remotes)\//, "");
   const source = <bdi title={target.oid}>{ref && gitName(ref) + " "}{target.oid.slice(0, 10)}</bdi>;
   const branch = plan && <bdi title={plan.head}>{gitName(plan.branch)} {plan.head.slice(0, 10)}</bdi>;
@@ -119,14 +118,16 @@ export function IntegrationPreview({ preview, busy, close, start, replan, edit, 
           </select>
         </label>
       )}
-      {single && result && !result.ok && result.error === "operationDirty" && copy && (
+      {single && plan?.mainline &&
+        <span>Selected base <bdi title={plan.mainline}>{plan.mainline}</bdi></span>}
+      {single && !(target.kind === "cherryPick" && target.mainline) &&
+        result && !result.ok && result.error === "operationDirty" && copy && (
         <div>
           <p>Keep your local edits here. Create a separate worktree from the current HEAD on a new branch,
             open it and choose {name} there.</p>
           <Button size="sm" disabled={busy} onClick={copy}>Create separate worktree…</Button>
         </div>
       )}
-      {unsafePick && <strong role="alert">Preview only. Cherry-picking a merge commit could overwrite ignored files.</strong>}
       {plan?.rewrite?.needsMessage && <span role="alert">
         {plan.rewrite.resume
           ? "Enter a non-empty message for this group, then review the plan again."

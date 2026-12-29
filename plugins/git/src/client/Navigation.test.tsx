@@ -1529,13 +1529,21 @@ it.each(["Cherry-pick", "Revert"])("selects the exact merge parent before previe
   const kind = label === "Revert" ? "revert" : "cherryPick";
   expect(plan).toHaveBeenCalledExactlyOnceWith("scope", "status", kind, "d".repeat(40), null, undefined, parent);
   expect(host.querySelector(".kdg-integration")?.textContent).toContain("topic cccccccccc");
-  if (kind === "revert") {
-    await act(async () => present(confirm(), "confirmation").click());
-    expect(startPlan).toHaveBeenCalledExactlyOnceWith("scope", "approved-revert", expect.any(MouseEvent));
-  } else {
-    expect(confirm()).toBeNull();
-    expect(host.textContent).toContain("overwrite ignored files");
-  }
+  expect(host.querySelector(".kdg-integration")?.textContent).toContain("Selected base " + parent);
+  await act(async () => present(confirm(), "confirmation").click());
+  expect(startPlan).toHaveBeenCalledExactlyOnceWith("scope", "approved-" + kind, expect.any(MouseEvent));
+});
+
+it("does not offer a separate worktree for a refused merge cherry-pick", async () => {
+  const parent = "b".repeat(40);
+  const { openCommit, confirm, plan, startPlan } = await commitAction("Cherry-pick", ["a".repeat(40), parent]);
+  plan.mockResolvedValueOnce({ ok: false, error: "operationDirty" });
+  await openCommit();
+  const select = present(host.querySelector<HTMLSelectElement>('[aria-label="Mainline parent"]'), "mainline");
+  await act(async () => { select.value = parent; select.dispatchEvent(new Event("change", { bubbles: true })); });
+  expect(confirm()).toBeNull();
+  expect(host.textContent).not.toContain("Create separate worktree");
+  expect(startPlan).not.toHaveBeenCalled();
 });
 
 it("offers a new worktree from the current HEAD on dirty cherry-pick without starting the pick", async () => {

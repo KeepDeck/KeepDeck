@@ -563,7 +563,7 @@ describe("Git activation and scope", () => {
     expect(ipc.startPlan).not.toHaveBeenCalled();
   });
 
-  it("forwards the exact mainline but refuses to start a merge cherry-pick through v2", async () => {
+  it("confirms a merge cherry-pick and revert once for the exact mainline through v2", async () => {
     const { ipc, service } = fixture();
     ipc.snapshot.mockResolvedValue(checkout("first"));
     await service.discover(workspace);
@@ -576,14 +576,19 @@ describe("Git activation and scope", () => {
       .mockResolvedValueOnce({ ...common, kind: "revert", token: "revert" });
     const confirm = (token: string) => activate("gitPlan", token, click => service.startPlan("first", token, click));
     await service.planIntegration("first", "v", "cherryPick", target, null, undefined, parent);
+    expect(ipc.planIntegration).toHaveBeenLastCalledWith("owner", "first",
+      { version: "v", kind: "cherryPick", target, reference: null, attempt: 1, mainline: parent });
+    ipc.startPlan.mockResolvedValue("completed");
+    expect(await confirm("pick")).toMatchObject({ ok: true, value: "completed" });
     expect(await confirm("pick")).toEqual(stale);
-    expect(ipc.startPlan).not.toHaveBeenCalled();
+    expect(ipc.startPlan).toHaveBeenCalledExactlyOnceWith("owner", "first", { id: expect.any(String), token: "pick" });
     await service.planIntegration("first", "v", "revert", target, null, undefined, parent);
     expect(ipc.planIntegration).toHaveBeenLastCalledWith("owner", "first",
       { version: "v", kind: "revert", target, reference: null, attempt: 2, mainline: parent });
     ipc.startPlan.mockResolvedValue("empty");
     expect(await confirm("revert")).toMatchObject({ ok: true, value: "empty" });
-    expect(ipc.startPlan).toHaveBeenCalledExactlyOnceWith("owner", "first", { id: expect.any(String), token: "revert" });
+    expect(ipc.startPlan).toHaveBeenCalledTimes(2);
+    expect(ipc.startPlan).toHaveBeenLastCalledWith("owner", "first", { id: expect.any(String), token: "revert" });
   });
 
   it("shares one confirmation between branch and integration plans and checks the button token", async () => {

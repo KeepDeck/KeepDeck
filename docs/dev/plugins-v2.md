@@ -204,6 +204,8 @@ Call `saveResolution(scope, version, index, token, text, click)` from the Save b
 
 For a clean, attached checkout, call `planIntegration(scope, version, kind, target, reference)` with merge or rebase, a full commit ID from the graph and an optional full branch ref. The plan names both tips and lists incoming commits for a merge or fast-forward and commits to replay for a divergent rebase. The published flag reflects local remote-tracking refs. Plans over 256 commits or 512 KiB of log output, shallow history and nonlinear replays are unsupported.
 
+For a cherry-pick or revert of a merge, choose a parent explicitly. Pass its full commit ID as the seventh argument to `planIntegration`. Show the selected base before confirmation and request a new plan if it changes. KeepDeck checks the changed paths against ignored local files for that parent. Automatic directory rename detection is disabled for these single-commit operations.
+
 Revision 104 preserves empty results in integration and conflict recovery receipts. When `empty` is true, the operation finished without creating a commit. Earlier receipts omit the field.
 
 Revision 104 adds two worktree failure codes. On `worktreePathUnresolved`, check workspace and team paths for broken links, including archived workspaces. On `worktreeArchived`, restore the archived workspace before opening that folder.

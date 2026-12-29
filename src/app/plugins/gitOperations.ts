@@ -440,8 +440,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
           // An ancestor is actionable only for an approved interactive
           // replay. Editable drafts have no matching grant in Rust.
           const actionable = !("relation" in value) ||
-            (!(value.kind === "cherryPick" && value.mainline !== undefined) &&
-              (value.rewrite ? !value.rewrite.needsMessage : value.relation !== "current"));
+            (value.rewrite ? !value.rewrite.needsMessage : value.relation !== "current");
           const unchanged = "kind" in value && value.kind === "reset" && !value.changes;
           if (!unchanged && actionable && (!("conflicts" in value) || !value.conflicts.length)) pending.planToken = value.token;
         }
