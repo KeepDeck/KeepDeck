@@ -177,7 +177,9 @@ fn absorbed_update_pins_attached_and_detached_heads_and_keeps_matching_branches(
     init(root);
     let lib = root.join("lib");
     let original = init(&lib);
-    git(&lib, &["commit", "--allow-empty", "-qm", "next"], b"");
+    git(&lib, &["branch", "base"], b"");
+    fs::write(lib.join("tracked"), "new content").unwrap();
+    git(&lib, &["commit", "-qam", "next"], b"");
     let tip = git(&lib, &["rev-parse", "HEAD"], b"");
     link(root, "lib", &tip);
     fs::write(
@@ -203,10 +205,17 @@ fn absorbed_update_pins_attached_and_detached_heads_and_keeps_matching_branches(
     };
     assert!(matches!(plan(&tip, &tip), Err(Error::Unsupported)));
     assert_eq!(git(&lib, &["symbolic-ref", "HEAD"], b""), "refs/heads/main");
-    for (from, to) in [(&tip, &original), (&original, &tip)] {
+    for (from, to, before, after) in [
+        (&tip, &original, "new content", "base"),
+        (&original, &tip, "base", "new content"),
+    ] {
         link(root, "lib", to);
         let index = fs::read(root.join(".git/index")).unwrap();
-        assert_eq!(plan(from, to).unwrap().publish(&c), Ok(Outcome::Completed));
+        let approved = plan(from, to).unwrap();
+        assert_eq!(fs::read_to_string(lib.join("tracked")).unwrap(), before);
+        assert_eq!(approved.publish(&c), Ok(Outcome::Completed));
+        assert_eq!(fs::read_to_string(lib.join("tracked")).unwrap(), after);
+        assert_eq!(git(&lib, &["rev-parse", "base"], b""), original);
         assert_eq!(git(&lib, &["rev-parse", "HEAD"], b""), *to);
         assert_eq!(git(&lib, &["branch", "--show-current"], b""), "");
         assert_eq!(git(&lib, &["rev-parse", "main"], b""), tip);
