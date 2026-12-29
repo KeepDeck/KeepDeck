@@ -51,6 +51,8 @@ export interface ButtonProps {
    *  when the two must differ: an icon-only toggle's tooltip says what
    *  pressing it will DO, while its name has to keep saying what it IS. */
   label?: string;
+  /** Keyboard shortcuts handled by the containing view, in ARIA notation. */
+  keyShortcuts?: string;
   disabled?: boolean;
   onClick(): void;
   /** One extra class for a caller that owns a genuine one-off — a positioned
@@ -86,6 +88,7 @@ export function Button({
   size = "md",
   title,
   label,
+  keyShortcuts,
   disabled,
   onClick,
   className,
@@ -108,6 +111,7 @@ export function Button({
       disabled={disabled}
       title={title}
       aria-label={label ?? title}
+      aria-keyshortcuts={keyShortcuts}
       aria-haspopup={hasPopup}
       aria-pressed={pressed}
       aria-expanded={
