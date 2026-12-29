@@ -1,5 +1,6 @@
+// @vitest-environment happy-dom
 import { expect, it, vi } from "vitest";
-import type { GitHead, GitOperations, GitResult, GitScope, GitSnapshot, VisibleView } from "@keepdeck/plugin-api";
+import type { GitHead, GitIndexResult, GitOperations, GitResult, GitScope, GitSnapshot, VisibleView } from "@keepdeck/plugin-api";
 import { createSession, type Session, type SessionState } from "./session";
 
 const panel: VisibleView = {
@@ -28,7 +29,8 @@ function fixture() {
     snapshot: vi.fn<GitOperations["snapshot"]>().mockImplementation(async (id) => ok(snapshot(id, "v1"))),
     waitForChange: vi.fn<GitOperations["waitForChange"]>().mockImplementation(() => new Promise(() => {})),
     close: vi.fn<GitOperations["close"]>(),
-    graph: vi.fn(), search: vi.fn(), tree: vi.fn(), changes: vi.fn(), file: vi.fn(), compareCommit: vi.fn(), compareLocal: vi.fn(), changeIndex: vi.fn(),
+    graph: vi.fn(), search: vi.fn(), tree: vi.fn(), changes: vi.fn(), file: vi.fn(), compareCommit: vi.fn(), compareLocal: vi.fn(),
+    changeIndex: vi.fn<GitOperations["changeIndex"]>(),
   } satisfies GitOperations;
 }
 
@@ -42,6 +44,96 @@ async function until(session: Session, ready: (state: SessionState) => boolean) 
     });
   });
 }
+
+async function writing() {
+  const git = fixture();
+  const initial: GitSnapshot = {
+    ...snapshot("root", "first"),
+    changes: [{ path: "new", staged: "?", unstaged: "?", detail: { kind: "untracked" } }],
+    repository: { graphVersion: "v", ahead: null, behind: null, refs: [], upstream: null, operation: { kind: "none" } },
+  };
+  git.snapshot.mockResolvedValueOnce(ok(initial));
+  const result = deferred<GitResult<GitIndexResult>>();
+  git.changeIndex.mockReturnValueOnce(result.promise);
+  const session = createSession(git, panel);
+  await until(session, s => s.snapshot === initial);
+  const click = new MouseEvent("click");
+  const done = session.changeIndex(initial, "stage", [0], click);
+  const [scope, version, action, indices, native, signal, publishing] = git.changeIndex.mock.calls[0];
+  expect([scope, version, action, indices]).toEqual(["root", "first", "stage", [0]]);
+  expect(native).toBe(click);
+  return { git, session, initial, signal, publishing, result, done };
+}
+
+it.each(["cancel", "inactive", "hide", "retarget", "dispose"])("aborts preparation on %s and isolates late replies", async how => {
+  const { session, git, initial, signal, result, done } = await writing();
+  expect(session.getSnapshot().index?.kind).toBe("preparing");
+  await session.changeIndex(initial, "stage", [0], new MouseEvent("click"));
+  expect(git.changeIndex).toHaveBeenCalledOnce();
+  if (how === "cancel") session.cancelIndex();
+  if (how === "inactive") session.update({ ...panel, interactive: false });
+  if (how === "hide") session.update({ place: "hidden" });
+  if (how === "retarget") session.select("review");
+  if (how === "dispose") session.dispose();
+  expect(signal.aborted).toBe(true);
+  result.resolve(ok("cancelled"));
+  await done;
+  expect(session.getSnapshot().index).toBeUndefined();
+  if (how === "inactive" || how === "cancel") {
+    expect(session.getSnapshot().recent?.[0].outcome).toBe("cancelled");
+  } else {
+    expect(session.getSnapshot().recent?.length ?? 0).toBe(0);
+  }
+  session.dispose();
+});
+
+it("refreshes on an error and refuses the old row even when the scope is unchanged", async () => {
+  const { session, git, initial, result, done } = await writing();
+  git.snapshot.mockResolvedValueOnce(ok({ ...initial, version: "second" }));
+  result.resolve({ ok: false, error: "stale" });
+  await done;
+  await until(session, s => s.snapshot?.version === "second");
+  expect(session.getSnapshot().recent?.[0]).toMatchObject({ action: "stage", count: 1, outcome: "stale" });
+  await session.changeIndex(initial, "stage", [0], new MouseEvent("click"));
+  expect(git.changeIndex).toHaveBeenCalledOnce();
+  session.dispose();
+});
+
+it("keeps an unknown publication with its checkout and never retries it", async () => {
+  const { session, git, signal, publishing, result, done } = await writing();
+  publishing();
+  session.cancelIndex();
+  session.update({ ...panel, interactive: false });
+  expect(session.getSnapshot().index?.kind).toBe("publishing");
+  git.discover.mockResolvedValueOnce(ok(scope("other")));
+  session.select("review");
+  await until(session, s => s.snapshot?.scope === "other");
+  expect(signal.aborted).toBe(false);
+  result.resolve(ok("unknown"));
+  await done;
+  expect(session.getSnapshot().recent).toEqual([]);
+  expect(git.snapshot.mock.calls).toEqual([["root"], ["other"]]);
+  session.select();
+  await until(session, s => s.snapshot?.scope === "root");
+  expect(session.getSnapshot().recent?.[0].outcome).toBe("unknown");
+  expect(git.changeIndex).toHaveBeenCalledOnce();
+  session.dispose();
+});
+
+it("rereads the reopened checkout when an earlier publication finishes", async () => {
+  const { session, git, publishing, signal, result, done } = await writing();
+  publishing();
+  session.update({ place: "hidden" });
+  git.discover.mockResolvedValueOnce(ok(scope("reopened")));
+  session.update(panel);
+  await until(session, s => s.snapshot?.scope === "reopened");
+  expect(signal.aborted).toBe(false);
+  result.resolve(ok("applied"));
+  await done;
+  expect(session.getSnapshot().recent?.[0].outcome).toBe("applied");
+  expect(git.snapshot.mock.calls).toEqual([["root"], ["reopened"], ["reopened"]]);
+  session.dispose();
+});
 
 it("releases a late discovery without starting work or displacing the new workspace", async () => {
   const git = fixture();

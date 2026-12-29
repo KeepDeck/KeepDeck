@@ -1,6 +1,7 @@
 import type {
-  GitFailure, GitHead, GitOperations, GitScope, GitSnapshot, ViewFacts, VisibleView,
+  GitFailure, GitHead, GitIndexAction, GitIndexResult, GitOperations, GitResult, GitScope, GitSnapshot, ViewFacts, VisibleView,
 } from "@keepdeck/plugin-api";
+import { createActivity, type Entry } from "./activity";
 import type { Group } from "./navigationModel";
 
 export interface SessionState {
@@ -13,6 +14,8 @@ export interface SessionState {
   draft: string;
   loading: boolean;
   failure?: GitFailure;
+  index?: { kind: "preparing" | "publishing" | "cancelling"; action: GitIndexAction };
+  recent?: readonly Entry[];
   watchLost: boolean;
 }
 
@@ -21,6 +24,7 @@ export type Session = ReturnType<typeof createSession>;
 interface Selection {
   target: string;
   discovery?: AbortController;
+  write?: AbortController;
   retryChange: boolean;
   reading: boolean;
   queued: boolean;
@@ -46,6 +50,7 @@ function unavailable() {
 export function createSession(git: GitOperations, initial: VisibleView) {
   const listeners = new Set<() => void>();
   const drafts = new Map<string, string>();
+  const activity = createActivity();
   let state: SessionState = { facts: initial, loading: false, watchLost: false, draft: "" };
   let instance = initial.workspace.instance;
   let active: Selection | undefined;
@@ -60,6 +65,7 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     const previous = active;
     active = undefined;
     previous?.discovery?.abort();
+    if (state.index?.kind === "preparing") previous?.write?.abort();
     if (state.scope) git.close(state.scope.scope);
   }
 
@@ -69,7 +75,8 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     const selection = target ? { target, retryChange, reading: false, queued: false, waiting: false } : undefined;
     active = selection;
     publish({
-      facts, teamId, scope: undefined, snapshot: undefined, draft: "", loading: !!selection,
+      facts, teamId, scope: undefined, snapshot: undefined, index: undefined, draft: "", loading: !!selection,
+      recent: target ? activity.forTarget(target) : undefined,
       failure: !selection && facts.place !== "hidden" ? "revoked" : undefined, watchLost: false,
     });
     if (selection && active === selection && facts.place !== "hidden") {
@@ -85,7 +92,7 @@ export function createSession(git: GitOperations, initial: VisibleView) {
       return;
     }
     release();
-    publish({ scope: undefined, snapshot: undefined, draft: "", loading: false, failure, watchLost: false });
+    publish({ scope: undefined, snapshot: undefined, index: undefined, draft: "", loading: false, failure, watchLost: false });
   }
 
   async function discover(selection: Selection, { workspace }: VisibleView, teamId?: string) {
@@ -105,6 +112,9 @@ export function createSession(git: GitOperations, initial: VisibleView) {
 
   async function read(selection: Selection, scope: GitScope) {
     if (active !== selection) return;
+    // Completion always reads once, including any notifications from Git's
+    // temporary index. Avoid racing that read against publication.
+    if (selection.write) return;
     if (selection.reading) {
       selection.queued = true;
       return;
@@ -137,8 +147,54 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     else void read(selection, scope);
   }
 
+  function cancelIndex() {
+    if (!active?.write || state.index?.kind !== "preparing") return;
+    active.write.abort();
+    publish({ index: { ...state.index, kind: "cancelling" } });
+  }
+
+  async function changeIndex(snapshot: GitSnapshot, action: GitIndexAction, indices: readonly number[], click: MouseEvent) {
+    const selection = active;
+    const { scope, facts } = state;
+    if (!selection || selection.write || state.loading || facts.place === "hidden" || !facts.interactive ||
+        scope?.extent !== "checkout" || !snapshot.repository || snapshot !== state.snapshot || !indices.length) return;
+    const controller = new AbortController();
+    selection.write = controller;
+    let publishing = false;
+    let result: GitResult<GitIndexResult>;
+    try {
+      // The host consumes the click during dispatch, before a render can
+      // disable the button. Only preparation is cancellable.
+      const pending = git.changeIndex(scope.scope, snapshot.version, action, indices, click, controller.signal, () => {
+        if (selection !== active || controller.signal.aborted) return;
+        publishing = true;
+        publish({ index: { kind: "publishing", action } });
+      });
+      if (!publishing && selection === active) publish({ index: { kind: "preparing", action } });
+      result = await pending;
+    } catch {
+      result = publishing ? { ok: true, value: "unknown" } : unavailable();
+    }
+    if (disposed) return;
+    activity.add(selection.target, action, indices.length, result.ok ? result.value : result.error);
+    if (active?.target !== selection.target) return;
+    const recent = activity.forTarget(selection.target);
+    if (active !== selection) {
+      // Reopening the same directory gets its receipt, never the old
+      // operation's progress or scope. A newer write owns its own refresh.
+      publish({ recent });
+      if (publishing && active?.target === selection.target && state.scope) void read(active, state.scope);
+      return;
+    }
+    selection.write = undefined;
+    publish({ index: undefined, recent, loading: true });
+    void read(selection, scope);
+  }
+
   start(initial);
   return {
+    changeIndex,
+    cancelIndex,
     getSnapshot: () => state,
     subscribe(listener: () => void) {
       if (!disposed) listeners.add(listener);
@@ -156,6 +212,7 @@ export function createSession(git: GitOperations, initial: VisibleView) {
         || targetOf(state.facts, teamId) !== targetOf(facts, teamId)) {
         start(facts, teamId);
       } else {
+        if (!facts.interactive) cancelIndex();
         publish({ facts });
       }
     },
@@ -169,7 +226,7 @@ export function createSession(git: GitOperations, initial: VisibleView) {
       if (active && state.scope?.scope === scope) fail(active, cause);
     },
     refresh() {
-      if (disposed || state.facts.place === "hidden") return;
+      if (disposed || state.facts.place === "hidden" || active?.write) return;
       if (!active || state.watchLost) start(state.facts, state.teamId);
       else if (state.scope) {
         active.retryChange = true;
@@ -194,6 +251,7 @@ export function createSession(git: GitOperations, initial: VisibleView) {
       disposed = true;
       release();
       drafts.clear();
+      activity.clear();
       listeners.clear();
       state = { facts: { place: "hidden" }, draft: "", loading: false, watchLost: false };
     },

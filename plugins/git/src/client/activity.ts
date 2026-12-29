@@ -1,0 +1,28 @@
+import type { GitFailure, GitIndexAction, GitIndexResult } from "@keepdeck/plugin-api";
+
+export interface Entry {
+  id: number;
+  at: number;
+  action: GitIndexAction;
+  count: number;
+  outcome: GitIndexResult | GitFailure;
+}
+
+// One budget across every checkout visited by the view. Never retain a
+// snapshot, command line, error text or list of paths in a receipt.
+export function createActivity() {
+  let serial = 0;
+  const recent: { target: string; entry: Entry }[] = [];
+  return {
+    add(target: string, action: GitIndexAction, count: number, outcome: Entry["outcome"]) {
+      recent.unshift({ target, entry: { id: ++serial, at: Date.now(), action, count, outcome } });
+      if (recent.length > 50) recent.pop();
+    },
+    forTarget(target: string) {
+      return recent.filter(item => item.target === target).map(item => item.entry);
+    },
+    clear() {
+      recent.length = 0;
+    },
+  };
+}
