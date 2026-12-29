@@ -1,6 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { describe, expect, expectTypeOf, it, vi } from "vitest";
-import type { GitFailure, GitGraphPage, GitNotice, GitScope, GitSnapshot } from "@keepdeck/plugin-api";
+import type { GitFailure, GitGraphPage, GitTreePage, GitTreeDirectory, GitNotice, GitScope, GitSnapshot } from "@keepdeck/plugin-api";
+import type { GitTreePage as WireTree } from "../../ipc/generated/gitOperations/GitTreePage";
+import type { GitTreeDirectory as WireDirectory } from "../../ipc/generated/gitOperations/GitTreeDirectory";
 import type { GitGraphPage as WirePage } from "../../ipc/generated/gitOperations/GitGraphPage";
 import type { GitFailure as WireFailure } from "../../ipc/generated/gitOperations/GitFailure";
 import type { GitNotice as WireNotice } from "../../ipc/generated/gitOperations/GitNotice";
@@ -49,6 +51,7 @@ function fixture() {
     wait: vi.fn<typeof gitOperations.wait>().mockResolvedValue("changed"),
     snapshot: vi.fn<typeof gitOperations.snapshot>().mockResolvedValue(snapshot("first")),
     graph: vi.fn<typeof gitOperations.graph>(),
+    tree: vi.fn<typeof gitOperations.tree>(),
   };
   const open = createGitOperations(() => roots, ipc);
   const first = open(() => true);
@@ -60,6 +63,8 @@ describe("Git activation and scope", () => {
     expectTypeOf<GitNotice>().toEqualTypeOf<WireNotice>();
     expectTypeOf<GitSnapshot>().toEqualTypeOf<WireSnapshot>();
     expectTypeOf<GitGraphPage>().toEqualTypeOf<WirePage>();
+    expectTypeOf<GitTreePage>().toEqualTypeOf<WireTree>();
+    expectTypeOf<GitTreeDirectory>().toEqualTypeOf<WireDirectory>();
     expectTypeOf<GitScope>().toEqualTypeOf<WireScope>();
     expectTypeOf<GitFailure>().toEqualTypeOf<WireFailure>();
     const { roots } = fixture();
@@ -270,6 +275,29 @@ describe("Git graph delivery", () => {
     await service.snapshot("first");
     expect(await service.graph("first", "refs")).toEqual({ ok: false, error: "notCheckout" });
     expect(ipc.graph).not.toHaveBeenCalled();
+  });
+
+  it("keeps history when a byte-named directory replaces a pending tree, but retires both on new tips", async () => {
+    const { ipc, service } = fixture();
+    await service.discover(workspace);
+    ipc.snapshot.mockResolvedValue(checkout("first"));
+    await service.snapshot("first");
+    const directory = { commit: root.oid, path: { bytes: [255] } };
+    const pending = deferred<GitTreePage>();
+    const tree = { scope: "first", version: "refs", commit: root.oid, tree: "tree", entries: [], next: "more" };
+    ipc.tree.mockReturnValueOnce(pending.promise).mockResolvedValueOnce(tree);
+    ipc.graph.mockResolvedValueOnce(firstPage("graph")).mockResolvedValueOnce(firstPage("remaining"));
+    await service.graph("first", "refs");
+    const old = service.tree("first", "refs", { commit: root.oid, path: "" });
+    expect(await service.tree("first", "refs", directory)).toEqual({ ok: true, value: tree });
+    pending.reject("changed");
+    expect(await old).toEqual(stale);
+    expect((await service.graph("first", "refs", "graph")).ok).toBe(true);
+    ipc.snapshot.mockResolvedValueOnce(checkout("first", "new"));
+    await service.snapshot("first");
+    expect(await service.tree("first", "new", directory, "more")).toEqual(stale);
+    expect(await service.graph("first", "new", "remaining")).toEqual(stale);
+    expect(ipc.tree).toHaveBeenCalledTimes(2);
   });
 
   it.each(["reply", "failure"])("drops a late %s after restarting at the same tips", async (order) => {

@@ -5,6 +5,7 @@ use crate::window_frame::MAIN;
 use keepdeck_fsm_runtime::At;
 use keepdeck_git_operations::domain::wire::{
     GitFailure, GitGraphPage, GitGraphRequest, GitNotice, GitScope, GitSnapshot, GitTarget,
+    GitTreeDirectory, GitTreePage,
 };
 use keepdeck_git_operations::domain::Roots;
 use keepdeck_git_operations::infrastructure::GitOperations;
@@ -140,6 +141,19 @@ pub async fn git_operations_graph<R: Runtime>(
 }
 
 #[tauri::command]
+pub async fn git_operations_tree<R: Runtime>(
+    webview: Webview<R>,
+    git: tauri::State<'_, GitOperations>,
+    owner: String,
+    scope: String,
+    request: GitGraphRequest,
+    directory: GitTreeDirectory,
+) -> Result<GitTreePage, GitFailure> {
+    main_page(&webview)?;
+    git.tree(owner, scope, request, directory).await
+}
+
+#[tauri::command]
 pub async fn git_operations_wait<R: Runtime>(
     webview: Webview<R>,
     git: tauri::State<'_, GitOperations>,
@@ -272,6 +286,11 @@ mod tests {
                     .unwrap()
                     .success());
                 assert!(git()
+                    .args(["add", "--", "test.txt"])
+                    .status()
+                    .unwrap()
+                    .success());
+                assert!(git()
                     .args([
                         "-c",
                         "user.name=Alice",
@@ -300,8 +319,23 @@ mod tests {
                 assert_eq!(row["authorTruncated"], false);
                 assert_eq!(row["subjectTruncated"], false);
                 assert!(row["timestamp"].is_i64());
+                let directory = json!({
+                    "owner":owner, "scope":opened["scope"],
+                    "request":{"version":page["version"],"attempt":1,"next":null},
+                    "directory":{"commit":row["oid"],"path":""}
+                });
+                let tree = call("git_operations_tree", directory.clone()).unwrap();
+                assert_eq!(tree["commit"], row["oid"]);
+                assert_eq!(tree["entries"][0]["kind"], "blob");
+                assert_eq!(tree["entries"][0]["path"], "test.txt");
+                assert_eq!(tree["entries"][0]["size"], 5);
+                assert_eq!(tree.get("next"), Some(&Value::Null));
                 call("git_operations_revoke", json!({"owner":owner})).unwrap();
                 assert_eq!(graph(&fresh, 3), Err(json!("revoked")));
+                assert_eq!(
+                    call("git_operations_tree", directory),
+                    Err(json!("revoked"))
+                );
                 assert_eq!(
                     call("git_operations_wait", check.clone()),
                     Err(json!("revoked"))

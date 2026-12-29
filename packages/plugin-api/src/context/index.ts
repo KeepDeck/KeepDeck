@@ -222,7 +222,7 @@ export type {
 export type {
   GitChange, GitDetail, GitExtent, GitFailure, GitGraphPage, GitGraphRow, GitHead, GitMovement, GitName, GitNotice,
   GitOperation, GitOperations, GitRebaseBackend, GitReference, GitRepository,
-  GitResult, GitScope, GitSnapshot, GitStage,
+  GitResult, GitScope, GitSnapshot, GitStage, GitTreeDirectory, GitTreeEntry, GitTreeKind, GitTreePage,
 } from "./gitOperations.ts";
 export {
   chained,

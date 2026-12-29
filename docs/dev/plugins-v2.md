@@ -122,6 +122,12 @@ Pass the returned `next` once as the third argument to continue. Only `next === 
 
 On `stale`, discard the obsolete response. If the view still needs that history, refresh the snapshot and restart from the current version. A failed history read with `unavailable` also permits a fresh walk. Both leave the working tree and subscription usable. On `changed` or `revoked`, rediscover the selection. Folder selections cannot read checkout history.
 
+### Browsing a commit
+
+Call `tree(scope, repository.graphVersion, { commit, path })` on a checkout. Use a full commit ID or the full ID of a tag that resolves to a commit. An empty path selects the root. To descend, pass the directory entry's original `GitName`. Each page identifies the resolved commit and tree. Entries carry checkout-relative paths, modes, object IDs, kinds and blob sizes. A gitlink has kind `commit` and belongs to a different repository.
+
+Continue the same directory with its `next` token as the fourth argument. A new directory replaces only the previous directory walk. History keeps its own continuation. Both walks expire independently after 60 seconds of inactivity and restart on a new graph version. Each directory page holds at most 128 entries. A level exceeding 16 MiB of raw listing returns `unavailable` so a partial listing cannot appear complete.
+
 ### Refreshing a selection
 
 The reader compares two observations. The version covers visible index entries, worktree metadata and the returned repository state. Use it for display invalidation only. It is not a content digest, a lock or authority to write. A busy response means another read is pending. On other failures rediscover before retrying.

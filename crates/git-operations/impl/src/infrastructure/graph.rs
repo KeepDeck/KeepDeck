@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 
 pub(super) struct Tips {
-    version: String,
+    pub(super) version: String,
     starts: Vec<String>,
     boundary: Shallow,
 }

@@ -3,12 +3,13 @@
 
 mod graph;
 mod snapshot;
+mod tree;
 
 use crate::domain::wire::{
-    GitExtent, GitFailure, GitGraphPage, GitGraphRequest, GitHead, GitNotice, GitScope,
-    GitSnapshot, GitTarget,
+    GitExtent, GitFailure, GitGraphPage, GitGraphRequest, GitHead, GitName, GitNotice, GitScope,
+    GitSnapshot, GitTarget, GitTreeDirectory, GitTreePage,
 };
-use crate::domain::{update, work, Effect, Event, Observed, Read, Reply, Roots, State};
+use crate::domain::{update, work, Effect, Event, Observed, Read, Reply, Roots, State, Stream};
 use keepdeck_fsm_runtime::request::{PendingReplies, Requester, Response};
 use keepdeck_fsm_runtime::{supervised, Effects, Events, Runtime};
 use keepdeck_git::{checkout::Checkout, repo};
@@ -69,6 +70,7 @@ impl GitOperations {
             pin: None,
             tips: None,
             walk: None,
+            tree: None,
             watch: Arc::new(watch),
         };
         let machine = Runtime::start(State::new(latest()), update, work, handler);
@@ -141,19 +143,41 @@ impl GitOperations {
         key: String,
         request: GitGraphRequest,
     ) -> Result<GitGraphPage, GitFailure> {
-        match self
-            .request(|ask| Event::Graph {
-                ask,
-                owner,
-                key,
-                request,
-                roots: (self.latest)(),
-            })
-            .await?
-        {
+        match self.page(owner, key, request, None).await? {
             Observed::Page(page) => Ok(page),
             _ => Err(GitFailure::Unavailable),
         }
+    }
+
+    pub async fn tree(
+        &self,
+        owner: String,
+        key: String,
+        request: GitGraphRequest,
+        directory: GitTreeDirectory,
+    ) -> Result<GitTreePage, GitFailure> {
+        match self.page(owner, key, request, Some(directory)).await? {
+            Observed::Tree(page) => Ok(page),
+            _ => Err(GitFailure::Unavailable),
+        }
+    }
+
+    async fn page(
+        &self,
+        owner: String,
+        key: String,
+        request: GitGraphRequest,
+        directory: Option<GitTreeDirectory>,
+    ) -> Reply {
+        self.request(|ask| Event::Graph {
+            ask,
+            owner,
+            key,
+            request,
+            directory,
+            roots: (self.latest)(),
+        })
+        .await
     }
 
     pub async fn wait(&self, owner: String, key: String) -> Result<GitNotice, GitFailure> {
@@ -179,6 +203,35 @@ impl GitOperations {
     }
 }
 
+enum Reader {
+    History(Arc<Mutex<graph::Slot>>),
+    Tree(tree::Reader, GitTreeDirectory),
+}
+
+impl Reader {
+    fn read(self, pin: &Pin, tips: &graph::Tips, scope: String) -> Reply {
+        match self {
+            Self::History(slot) => graph::read(pin, tips, &slot, scope).map(Observed::Page),
+            Self::Tree(reader, directory) => {
+                let checkout = pin.checkout.get().ok_or(GitFailure::Revoked)?;
+                let path = match &directory.path {
+                    GitName::Text(path) => path.as_bytes(),
+                    GitName::Raw { bytes } => bytes,
+                };
+                let page = reader.read(checkout, &directory.commit, path)?;
+                Ok(Observed::Tree(GitTreePage {
+                    scope,
+                    version: tips.version.clone(),
+                    commit: page.commit,
+                    tree: page.tree,
+                    entries: page.entries,
+                    next: page.has_more.then(|| Uuid::new_v4().to_string()),
+                }))
+            }
+        }
+    }
+}
+
 struct Handler {
     latest: Source,
     pending: PendingReplies<u64, Reply>,
@@ -186,6 +239,7 @@ struct Handler {
     pin: Option<(String, Arc<Pin>)>,
     tips: Option<Arc<graph::Tips>>,
     walk: Option<graph::Walk>,
+    tree: Option<tree::Walk>,
 }
 
 impl Effects<Effect, Event> for Handler {
@@ -198,30 +252,47 @@ impl Effects<Effect, Event> for Handler {
                     .filter(|(active, _)| *active == key)
                     .and_then(|(_, pin)| pin.prepared.lock().unwrap().clone());
             }
-            Effect::StopGraph => self.walk = None,
+            Effect::StopWalk(Stream::History) => self.walk = None,
+            Effect::StopWalk(Stream::Tree) => self.tree = None,
             Effect::ReadPage {
                 ask,
                 key,
                 attempt,
                 open,
+                directory,
             } => {
-                if open {
-                    self.walk = Some(graph::Walk::default());
-                }
+                let (stream, reader) = match directory {
+                    None => {
+                        if open {
+                            self.walk = Some(graph::Walk::default());
+                        }
+                        let slot = self.walk.as_ref().map(|walk| walk.slot.clone());
+                        (Stream::History, slot.map(Reader::History))
+                    }
+                    Some(directory) => {
+                        if open {
+                            self.tree = Some(tree::Walk::default());
+                        }
+                        let page = self
+                            .tree
+                            .as_ref()
+                            .map(|walk| Reader::Tree(walk.reader(), directory));
+                        (Stream::Tree, page)
+                    }
+                };
                 let pin = self
                     .pin
                     .as_ref()
                     .filter(|(active, _)| *active == key)
                     .map(|(_, pin)| Arc::downgrade(pin));
                 let tips = self.tips.clone();
-                let slot = self.walk.as_ref().map(|walk| walk.slot.clone());
                 let latest = self.latest.clone();
                 events.spawn(async move {
                     let scope = key.clone();
                     let result = supervised(move || {
-                        Ok(match (pin.and_then(|p| p.upgrade()), tips, slot) {
-                            (Some(pin), Some(tips), Some(slot)) => {
-                                graph::read(&pin, &tips, &slot, scope)
+                        Ok(match (pin.and_then(|p| p.upgrade()), tips, reader) {
+                            (Some(pin), Some(tips), Some(reader)) => {
+                                reader.read(&pin, &tips, scope)
                             }
                             _ => Err(GitFailure::Stale),
                         })
@@ -232,6 +303,7 @@ impl Effects<Effect, Event> for Handler {
                         ask,
                         key,
                         attempt,
+                        stream,
                         roots: latest(),
                         result,
                     })
@@ -255,6 +327,7 @@ impl Effects<Effect, Event> for Handler {
             Effect::Release(key) => {
                 if self.pin.as_ref().is_some_and(|(active, _)| *active == key) {
                     self.walk = None;
+                    self.tree = None;
                     self.tips = None;
                     // A native watcher can join a thread on drop.
                     let old = self.pin.take();

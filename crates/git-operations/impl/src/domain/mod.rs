@@ -2,6 +2,7 @@
 //! snapshots, including at the two ends of every disk request.
 
 mod graph;
+pub(crate) use graph::Stream;
 pub mod wire;
 
 pub(crate) const GRAPH_PAGE_SIZE: usize = 128;
@@ -10,7 +11,7 @@ use keepdeck_fsm::{stay, to, Next, Owed};
 use keepdeck_lifecycle_api::{LiveDirectory, LiveRoots};
 use wire::{
     GitExtent, GitFailure, GitGraphPage, GitGraphRequest, GitNotice, GitScope, GitSnapshot,
-    GitTarget,
+    GitTarget, GitTreeDirectory, GitTreePage,
 };
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -98,6 +99,7 @@ pub(crate) enum Observed {
     Notice(GitNotice),
     Snapshot(Box<GitSnapshot>),
     Page(GitGraphPage),
+    Tree(GitTreePage),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -130,16 +132,19 @@ pub(crate) enum Event {
         owner: String,
         key: String,
         request: GitGraphRequest,
+        directory: Option<GitTreeDirectory>,
         roots: Roots,
     },
     Page {
         ask: u64,
         key: String,
         attempt: u64,
-        result: Result<GitGraphPage, GitFailure>,
+        stream: Stream,
+        result: Reply,
         roots: Roots,
     },
     Expire {
+        stream: Stream,
         key: String,
         attempt: u64,
         next: String,
@@ -178,8 +183,9 @@ pub(crate) enum Effect {
         key: String,
         attempt: u64,
         open: bool,
+        directory: Option<GitTreeDirectory>,
     },
-    StopGraph,
+    StopWalk(Stream),
     Probe {
         ask: u64,
         key: String,
@@ -345,6 +351,7 @@ impl State {
                 owner,
                 key,
                 request,
+                directory,
                 roots,
             } => {
                 self.observe(roots, effects);
@@ -360,32 +367,37 @@ impl State {
                     effects.push(Effect::Answer(ask, Err(GitFailure::NotCheckout)));
                     return;
                 }
-                current.graph.request(key, ask, request, effects);
+                current.graph.request(key, ask, request, directory, effects);
             }
             Event::Page {
                 ask,
                 key,
                 attempt,
+                stream,
                 roots,
                 result,
             } => {
                 self.observe(roots, effects);
-                let Some(current) = self
-                    .selected
-                    .as_mut()
-                    .filter(|s| s.key == key && s.graph.reading(attempt, ask))
-                else {
+                let Some(current) = self.selected.as_mut().filter(|s| s.key == key) else {
                     return;
                 };
+                if !current.graph.reading(stream, attempt, ask) {
+                    return;
+                }
                 if let Err(cause @ (GitFailure::Changed | GitFailure::Revoked)) = result {
                     self.clear(cause, effects);
                 } else {
-                    current.graph.finish(ask, result, effects);
+                    current.graph.finish(stream, ask, result, effects);
                 }
             }
-            Event::Expire { key, attempt, next } => {
+            Event::Expire {
+                key,
+                attempt,
+                next,
+                stream,
+            } => {
                 if let Some(current) = self.selected.as_mut().filter(|s| s.key == key) {
-                    current.graph.expire(attempt, next, effects);
+                    current.graph.expire(stream, attempt, next, effects);
                 }
             }
             Event::Snapshot {

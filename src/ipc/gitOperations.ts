@@ -4,6 +4,8 @@ import type { GitGraphRequest } from "./generated/gitOperations/GitGraphRequest"
 import type { GitNotice } from "./generated/gitOperations/GitNotice";
 import type { GitScope } from "./generated/gitOperations/GitScope";
 import type { GitSnapshot } from "./generated/gitOperations/GitSnapshot";
+import type { GitTreeDirectory } from "./generated/gitOperations/GitTreeDirectory";
+import type { GitTreePage } from "./generated/gitOperations/GitTreePage";
 import type { GitTarget } from "./generated/gitOperations/GitTarget";
 
 /** Only the host holds the activation key. */
@@ -18,4 +20,6 @@ export const gitOperations = {
     invoke<GitSnapshot>("git_operations_snapshot", { owner, scope }),
   graph: (owner: string, scope: string, request: GitGraphRequest) =>
     invoke<GitGraphPage>("git_operations_graph", { owner, scope, request }),
+  tree: (owner: string, scope: string, request: GitGraphRequest, directory: GitTreeDirectory) =>
+    invoke<GitTreePage>("git_operations_tree", { owner, scope, request, directory }),
 };

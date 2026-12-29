@@ -65,6 +65,34 @@ export interface GitGraphRow {
   subjectTruncated: boolean;
 }
 
+export interface GitTreeDirectory {
+  /** Full commit ID or annotated tag ID resolving to a commit. */
+  commit: string;
+  /** Literal path from the checkout root. Use "" for the root itself. */
+  path: GitName;
+}
+
+export type GitTreeKind = "blob" | "tree" | "commit";
+
+export interface GitTreeEntry {
+  /** Full path, preserving bytes even if the display labels coincide. */
+  path: GitName;
+  mode: number;
+  kind: GitTreeKind;
+  oid: string;
+  size: number | null;
+}
+
+export interface GitTreePage {
+  scope: string;
+  version: string;
+  /** Resolved commit and directory object IDs. */
+  commit: string;
+  tree: string;
+  entries: GitTreeEntry[];
+  next: string | null;
+}
+
 export interface GitChange {
   path: GitName;
   /** Porcelain v2 X and Y codes. Untracked paths have a separate kind. */
@@ -105,6 +133,9 @@ export interface GitOperations {
   /** Start at the latest snapshot's repository.graphVersion. Omit next to
    * restart. On stale, refresh the snapshot and start a new walk. */
   graph(scope: string, version: string, next?: string): Promise<GitResult<GitGraphPage>>;
+  /** One directory at repository.graphVersion. Pass the same directory
+   * with its single-use continuation. A new directory leaves graph intact. */
+  tree(scope: string, version: string, directory: GitTreeDirectory, next?: string): Promise<GitResult<GitTreePage>>;
   /** A single pending wait per selection. On "lost", rediscover or refresh manually. */
   waitForChange(scope: string): Promise<GitResult<GitNotice>>;
   /** End observation and discard pending replies for this selection. */

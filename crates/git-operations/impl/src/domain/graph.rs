@@ -1,11 +1,23 @@
-//! Only the ordering and lifetime of a walk belong to the selection.
-//! The checkout, tips and live child stay in the handler.
-use super::{Effect, Event, GitFailure, GitGraphPage, GitGraphRequest, Observed, Owed};
+//! History and directory navigation share a graph version, but each has
+//! its own ordering, continuation and lifetime. IO stays in the handler.
+use super::{Effect, Event, GitFailure, GitGraphRequest, GitTreeDirectory, Observed, Owed, Reply};
 use std::time::Duration;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Stream {
+    History,
+    Tree,
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Graph {
     version: Option<String>,
+    history: Walk,
+    tree: Walk,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Walk {
     // Retain the high-water mark across EOF, expiry and V -> W -> V.
     attempt: u64,
     page: Option<Page>,
@@ -18,13 +30,16 @@ enum Page {
 }
 
 impl Graph {
-    pub(super) fn stop(&mut self, reason: GitFailure, effects: &mut Vec<Effect>) {
-        if let Some(page) = self.page.take() {
-            effects.push(Effect::StopGraph);
-            if let Page::Reading(ask) = page {
-                effects.push(Effect::Answer(ask, Err(reason)));
-            }
+    fn walk(&mut self, stream: Stream) -> &mut Walk {
+        match stream {
+            Stream::History => &mut self.history,
+            Stream::Tree => &mut self.tree,
         }
+    }
+
+    pub(super) fn stop(&mut self, reason: GitFailure, effects: &mut Vec<Effect>) {
+        self.history.stop(Stream::History, reason, effects);
+        self.tree.stop(Stream::Tree, reason, effects);
     }
 
     pub(super) fn accept(&mut self, key: &str, version: &str, effects: &mut Vec<Effect>) {
@@ -35,78 +50,111 @@ impl Graph {
         }
     }
 
-    fn expects(&self, attempt: u64, next: &str) -> bool {
-        self.attempt == attempt && matches!(&self.page, Some(Page::Waiting(token)) if token == next)
-    }
-
     pub(super) fn request(
         &mut self,
         key: String,
         ask: u64,
         request: GitGraphRequest,
+        directory: Option<GitTreeDirectory>,
         effects: &mut Vec<Effect>,
     ) {
-        let valid = match &request.next {
-            None => request.attempt > self.attempt,
-            Some(token) => self.expects(request.attempt, token),
+        let stream = if directory.is_some() {
+            Stream::Tree
+        } else {
+            Stream::History
         };
-        if !valid || self.version.as_ref() != Some(&request.version) {
+        let current = self.version.as_ref() == Some(&request.version);
+        let walk = self.walk(stream);
+        let valid = match &request.next {
+            None => request.attempt > walk.attempt,
+            Some(token) => walk.expects(request.attempt, token),
+        };
+        if !valid || !current {
             effects.push(Effect::Answer(ask, Err(GitFailure::Stale)));
             return;
         }
         let open = request.next.is_none();
         if open {
-            self.stop(GitFailure::Stale, effects);
-            self.attempt = request.attempt;
+            walk.stop(stream, GitFailure::Stale, effects);
+            walk.attempt = request.attempt;
         }
-        // Consume a continuation at admission, even while the read is pending.
-        self.page = Some(Page::Reading(ask));
+        walk.page = Some(Page::Reading(ask));
         effects.push(Effect::ReadPage {
             ask,
             key,
-            attempt: self.attempt,
+            attempt: walk.attempt,
             open,
+            directory,
         });
     }
 
-    pub(super) fn reading(&self, attempt: u64, ask: u64) -> bool {
-        self.attempt == attempt && self.page == Some(Page::Reading(ask))
+    pub(super) fn reading(&mut self, stream: Stream, attempt: u64, ask: u64) -> bool {
+        let walk = self.walk(stream);
+        walk.attempt == attempt && walk.page == Some(Page::Reading(ask))
     }
 
     pub(super) fn finish(
         &mut self,
+        stream: Stream,
         ask: u64,
-        result: Result<GitGraphPage, GitFailure>,
+        result: Reply,
         effects: &mut Vec<Effect>,
     ) {
-        self.page = result
-            .as_ref()
-            .ok()
-            .and_then(|p| p.next.clone())
-            .map(Page::Waiting);
-        if self.page.is_none() {
-            effects.push(Effect::StopGraph);
+        let walk = self.walk(stream);
+        walk.page = match &result {
+            Ok(Observed::Page(page)) => page.next.clone(),
+            Ok(Observed::Tree(page)) => page.next.clone(),
+            _ => None,
         }
-        effects.push(Effect::Answer(ask, result.map(Observed::Page)));
+        .map(Page::Waiting);
+        if walk.page.is_none() {
+            effects.push(Effect::StopWalk(stream));
+        }
+        effects.push(Effect::Answer(ask, result));
     }
 
-    pub(super) fn expire(&mut self, attempt: u64, next: String, effects: &mut Vec<Effect>) {
-        if self.expects(attempt, &next) {
-            self.stop(GitFailure::Stale, effects);
+    pub(super) fn expire(
+        &mut self,
+        stream: Stream,
+        attempt: u64,
+        next: String,
+        effects: &mut Vec<Effect>,
+    ) {
+        let walk = self.walk(stream);
+        if walk.expects(attempt, &next) {
+            walk.stop(stream, GitFailure::Stale, effects);
         }
     }
 
-    pub(super) fn work(&self, key: &str, owed: Owed<Effect, Event>) -> Owed<Effect, Event> {
-        match &self.page {
-            Some(Page::Waiting(next)) => owed.after(
-                Duration::from_secs(60),
-                Event::Expire {
-                    key: key.to_owned(),
-                    attempt: self.attempt,
-                    next: next.clone(),
-                },
-            ),
-            _ => owed,
+    pub(super) fn work(&self, key: &str, mut owed: Owed<Effect, Event>) -> Owed<Effect, Event> {
+        for (stream, walk) in [(Stream::History, &self.history), (Stream::Tree, &self.tree)] {
+            if let Some(Page::Waiting(next)) = &walk.page {
+                owed = owed.after(
+                    Duration::from_secs(60),
+                    Event::Expire {
+                        key: key.to_owned(),
+                        stream,
+                        attempt: walk.attempt,
+                        next: next.clone(),
+                    },
+                );
+            }
         }
+        owed
+    }
+}
+
+impl Walk {
+    fn stop(&mut self, stream: Stream, reason: GitFailure, effects: &mut Vec<Effect>) {
+        if let Some(page) = self.page.take() {
+            effects.push(Effect::StopWalk(stream));
+            if let Page::Reading(ask) = page {
+                effects.push(Effect::Answer(ask, Err(reason)));
+            }
+        }
+    }
+
+    fn expects(&self, attempt: u64, next: &str) -> bool {
+        self.attempt == attempt && matches!(&self.page, Some(Page::Waiting(token)) if token == next)
     }
 }

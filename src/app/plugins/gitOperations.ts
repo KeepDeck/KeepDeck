@@ -1,10 +1,12 @@
-import type { GitNotice, GitOperations, GitResult, GitScope, GitSnapshot, WorkspaceRef } from "@keepdeck/plugin-api";
+import type { GitGraphPage, GitTreePage, GitNotice, GitOperations, GitResult, GitScope, GitSnapshot, WorkspaceRef } from "@keepdeck/plugin-api";
 import type { GitFailure } from "../../ipc/generated/gitOperations/GitFailure";
+import type { GitGraphRequest } from "../../ipc/generated/gitOperations/GitGraphRequest";
 import type { GitTarget } from "../../ipc/generated/gitOperations/GitTarget";
 import { gitOperations } from "../../ipc/gitOperations";
 import type { DeckStore } from "../deckStore";
 
 type Roots = DeckStore["workspaceRoots"];
+type Walk = { attempt: number; next?: string };
 type Selection = {
   target: GitTarget;
   scope?: string;
@@ -12,7 +14,8 @@ type Selection = {
   waiting?: boolean;
   failure?: GitFailure;
   graphVersion?: string | null;
-  walk?: { attempt: number; next?: string };
+  history?: Walk;
+  tree?: Walk;
 };
 
 function failure(error: unknown): { ok: false; error: GitFailure } {
@@ -66,7 +69,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations) {
     let selected: Selection | undefined;
     // Rust can receive concurrent invocations out of order.
     let sequence = 0;
-    let graphSequence = 0;
+    const attempts = { history: 0, tree: 0 };
     let revoked = false;
 
     function current(selection: Selection) {
@@ -112,7 +115,10 @@ export function createGitOperations(roots: Roots, ipc = gitOperations) {
           selection.scope = value.scope;
           if ("repository" in value) {
             const version = value.repository?.graphVersion ?? null;
-            if (version !== selection.graphVersion) selection.walk = undefined;
+            if (version !== selection.graphVersion) {
+              selection.history = undefined;
+              selection.tree = undefined;
+            }
             selection.graphVersion = version;
           } else if (value.extent === "folder") selection.graphVersion = null;
         }
@@ -147,6 +153,43 @@ export function createGitOperations(roots: Roots, ipc = gitOperations) {
       }
     }
 
+    async function page<T extends GitGraphPage | GitTreePage>(
+      stream: "history" | "tree",
+      scope: string,
+      version: string,
+      next: string | undefined,
+      execute: (key: string, scope: string, request: GitGraphRequest) => Promise<T>,
+    ): Promise<GitResult<T>> {
+      const selection = selected;
+      if (!owner || !selection || !current(selection) || typeof scope !== "string" || selection.scope !== scope) {
+        return failure("revoked");
+      }
+      if (selection.graphVersion === null) return failure("notCheckout");
+      if (typeof version !== "string" || selection.graphVersion !== version) return failure("stale");
+      // A restart can overtake a page in either direction across IPC, even
+      // with the same HEAD and refs. Consume the continuation before sending.
+      const walk: Walk | undefined = next === undefined ? { attempt: ++attempts[stream] } : selection[stream];
+      if (!walk || walk.next !== next) return failure("stale");
+      walk.next = undefined;
+      selection[stream] = walk;
+      try {
+        const value = await execute(owner, scope, { attempt: walk.attempt, version, next: next ?? null });
+        if (!current(selection)) return failure("revoked");
+        if (selection[stream] !== walk || value.scope !== scope || value.version !== version) return failure("stale");
+        walk.next = value.next ?? undefined;
+        return { ok: true, value };
+      } catch (error) {
+        // A page-only "unavailable" permits retrying on the same scope.
+        // A failed snapshot has already retired that scope.
+        if (!current(selection)) return failure(selection.failure === "changed" ? "changed" : "revoked");
+        if (selection[stream] !== walk) return failure("stale");
+        selection[stream] = undefined;
+        const result = failure(error);
+        if (result.error === "revoked" || result.error === "changed") invalidate(selection, result.error);
+        return result;
+      }
+    }
+
     const service: GitOperations = {
       async discover(workspace, teamId) {
         if (revoked || !active()) return failure("revoked");
@@ -160,36 +203,9 @@ export function createGitOperations(roots: Roots, ipc = gitOperations) {
         return query(selected, (key) => ipc.discover(key, target, ++sequence));
       },
       snapshot: (scope) => read(scope, "reading", ipc.snapshot),
-      async graph(scope, version, next) {
-        const selection = selected;
-        if (!owner || !selection || !current(selection) || typeof scope !== "string" || selection.scope !== scope) {
-          return failure("revoked");
-        }
-        if (selection.graphVersion === null) return failure("notCheckout");
-        if (typeof version !== "string" || selection.graphVersion !== version) return failure("stale");
-        // A restart can overtake a page in either direction across IPC, even
-        // with the same HEAD and refs. Consume the continuation before sending.
-        const walk: Selection["walk"] = next === undefined ? { attempt: ++graphSequence } : selection.walk;
-        if (!walk || walk.next !== next) return failure("stale");
-        walk.next = undefined;
-        selection.walk = walk;
-        try {
-          const value = await ipc.graph(owner, scope, { attempt: walk.attempt, version, next: next ?? null });
-          if (!current(selection)) return failure("revoked");
-          if (selection.walk !== walk || value.scope !== scope || value.version !== version) return failure("stale");
-          walk.next = value.next ?? undefined;
-          return { ok: true, value };
-        } catch (error) {
-          // A graph-only "unavailable" permits retrying on the same scope.
-          // A failed snapshot has already retired that scope.
-          if (!current(selection)) return failure(selection.failure === "changed" ? "changed" : "revoked");
-          if (selection.walk !== walk) return failure("stale");
-          selection.walk = undefined;
-          const result = failure(error);
-          if (result.error === "revoked" || result.error === "changed") invalidate(selection, result.error);
-          return result;
-        }
-      },
+      graph: (scope, version, next) => page("history", scope, version, next, ipc.graph),
+      tree: (scope, version, directory, next) => page("tree", scope, version, next,
+        (key, selectedScope, request) => ipc.tree(key, selectedScope, request, directory)),
       waitForChange: (scope) => read(scope, "waiting", ipc.wait),
       close(scope) {
         if (!selected || typeof scope !== "string" || selected.scope !== scope) return;

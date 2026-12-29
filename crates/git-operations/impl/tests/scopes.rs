@@ -1,5 +1,5 @@
 use keepdeck_git_operations::domain::wire::{
-    GitExtent, GitFailure, GitGraphRequest, GitHead, GitName, GitTarget, GitTeam,
+    GitExtent, GitFailure, GitGraphRequest, GitHead, GitName, GitTarget, GitTeam, GitTreeDirectory,
 };
 use keepdeck_git_operations::domain::Roots;
 use keepdeck_git_operations::infrastructure::GitOperations;
@@ -150,6 +150,23 @@ async fn a_team_has_its_own_detached_checkout_and_never_uses_a_workspace_fallbac
                 owner.clone(),
                 scope.scope.clone(),
                 request("unknown", 1, None)
+            )
+            .await,
+        Err(GitFailure::NotCheckout)
+    );
+    let GitHead::Detached { oid } = scope.head else {
+        panic!()
+    };
+    assert_eq!(
+        service
+            .tree(
+                owner.clone(),
+                scope.scope.clone(),
+                request("unknown", 1, None),
+                GitTreeDirectory {
+                    commit: oid,
+                    path: GitName::Text(String::new())
+                }
             )
             .await,
         Err(GitFailure::NotCheckout)

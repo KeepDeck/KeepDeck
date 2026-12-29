@@ -23,6 +23,7 @@ fn opened() -> State {
 
 fn read(ask: u64, attempt: u64, next: Option<&str>) -> Event {
     Event::Graph {
+        directory: None,
         ask,
         key: "1".into(),
         owner: "owner".into(),
@@ -37,16 +38,17 @@ fn read(ask: u64, attempt: u64, next: Option<&str>) -> Event {
 
 fn page(ask: u64, attempt: u64, token: &str) -> Event {
     Event::Page {
+        stream: Stream::History,
         ask,
         key: "1".into(),
         attempt,
         roots: roots(1),
-        result: Ok(GitGraphPage {
+        result: Ok(Observed::Page(GitGraphPage {
             scope: "1".into(),
             version: "v".into(),
             rows: vec![],
             next: Some(token.into()),
-        }),
+        })),
     }
 }
 
@@ -72,7 +74,7 @@ fn reordered_starts_late_results_and_old_timers_cannot_replace_the_live_walk() {
     assert!(matches!(
         moved.as_slice(),
         [
-            Effect::StopGraph,
+            Effect::StopWalk(Stream::History),
             Effect::Answer(3, Err(GitFailure::Stale)),
             Effect::ReadPage {
                 ask: 5,
@@ -100,6 +102,7 @@ fn reordered_starts_late_results_and_old_timers_cannot_replace_the_live_walk() {
     let timers: Vec<_> = work(&state).into_iter().collect();
     assert_eq!(timers.len(), 2);
     let expiry = Event::Expire {
+        stream: Stream::History,
         key: "1".into(),
         attempt: 3,
         next: "second".into(),
@@ -109,7 +112,10 @@ fn reordered_starts_late_results_and_old_timers_cannot_replace_the_live_walk() {
         Duration::from_millis(100),
         Event::Flush("1".into())
     )));
-    assert_eq!(step(&mut state, expiry), [Effect::StopGraph]);
+    assert_eq!(
+        step(&mut state, expiry),
+        [Effect::StopWalk(Stream::History)]
+    );
     assert_eq!(step(&mut state, read(9, 3, Some("second"))), [stale(9)]);
 }
 
@@ -134,7 +140,7 @@ fn log_failure_leaves_snapshot_and_wait_pending_but_loss_of_access_revokes_all_t
     assert_eq!(
         step(&mut state, failed),
         [
-            Effect::StopGraph,
+            Effect::StopWalk(Stream::History),
             Effect::Answer(4, Err(GitFailure::Unavailable))
         ]
     );
@@ -150,7 +156,7 @@ fn log_failure_leaves_snapshot_and_wait_pending_but_loss_of_access_revokes_all_t
         Event::Bound("new".into()),
     ] {
         let effects = step(&mut state.clone(), event);
-        assert!(effects.contains(&Effect::StopGraph));
+        assert!(effects.contains(&Effect::StopWalk(Stream::History)));
         for ask in [2, 3, 5] {
             assert!(effects.contains(&Effect::Answer(ask, Err(GitFailure::Revoked))));
         }
@@ -170,6 +176,7 @@ fn log_failure_leaves_snapshot_and_wait_pending_but_loss_of_access_revokes_all_t
     assert!(failed.contains(&Effect::Answer(5, Err(GitFailure::Revoked))));
     for event in [
         Event::Page {
+            stream: Stream::History,
             ask: 5,
             attempt: 2,
             key: "1".into(),
@@ -184,7 +191,7 @@ fn log_failure_leaves_snapshot_and_wait_pending_but_loss_of_access_revokes_all_t
         },
     ] {
         let effects = step(&mut state.clone(), event);
-        assert!(effects.contains(&Effect::StopGraph));
+        assert!(effects.contains(&Effect::StopWalk(Stream::History)));
         for ask in [2, 3, 5] {
             assert!(
                 effects.contains(&Effect::Answer(ask, Err(GitFailure::Changed))),
@@ -201,8 +208,64 @@ fn version_round_trip_does_not_resurrect_a_retired_attempt() {
     let mut effects = vec![];
     let graph = &mut state.selected.as_mut().unwrap().graph;
     graph.accept("1", "w", &mut effects);
-    assert!(effects.contains(&stale(2)) && effects.contains(&Effect::StopGraph));
+    assert!(effects.contains(&stale(2)) && effects.contains(&Effect::StopWalk(Stream::History)));
     graph.accept("1", "v", &mut effects);
     assert_eq!(step(&mut state, read(3, 5, None)), [stale(3)]);
     assert!(step(&mut state, page(2, 5, "old")).is_empty());
+}
+
+#[test]
+fn changing_directory_preserves_history_but_new_tips_retire_both() {
+    let mut state = opened();
+    let tree = |ask, attempt| {
+        let mut event = read(ask, attempt, None);
+        if let Event::Graph { directory, .. } = &mut event {
+            *directory = Some(GitTreeDirectory {
+                commit: "a".repeat(40),
+                path: wire::GitName::Text(format!("folder-{attempt}")),
+            });
+        }
+        event
+    };
+    step(&mut state, read(2, 1, None));
+    step(&mut state, page(2, 1, "history"));
+    assert!(matches!(
+        step(&mut state, tree(3, 1)).as_slice(),
+        [Effect::ReadPage {
+            directory: Some(_),
+            ..
+        }]
+    ));
+    let moved = step(&mut state, tree(4, 2));
+    assert!(moved.contains(&stale(3)));
+    assert!(moved.contains(&Effect::StopWalk(Stream::Tree)));
+    assert!(!moved.contains(&Effect::StopWalk(Stream::History)));
+    assert!(matches!(
+        step(&mut state, read(5, 1, Some("history"))).as_slice(),
+        [Effect::ReadPage {
+            open: false,
+            directory: None,
+            ..
+        }]
+    ));
+    let mut effects = vec![];
+    state
+        .selected
+        .as_mut()
+        .unwrap()
+        .graph
+        .accept("1", "new", &mut effects);
+    assert!(effects.contains(&stale(4)) && effects.contains(&stale(5)));
+    assert!(step(
+        &mut state,
+        Event::Page {
+            key: "1".into(),
+            ask: 4,
+            attempt: 2,
+            stream: Stream::Tree,
+            roots: roots(1),
+            result: Err(GitFailure::Changed)
+        }
+    )
+    .is_empty());
 }
