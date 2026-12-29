@@ -35,6 +35,34 @@ compaction requests do not start a second clock. `Stop` ends the turn unless
 the delivered reply continues it. Hooks alone can report completion between
 automatic turns because `Stop` carries no goal verdict.
 
+## Approvals and `/side`
+
+The root OSC 7501 record is the only source of approval waits. Codex
+[runs `PermissionRequest`](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/core/src/tools/approvals.rs#L624-L651)
+before it [chooses who decides](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/core/src/tools/approvals.rs#L711-L729).
+The automatic reviewer can approve or deny the action while the terminal
+stays `working`. A prompt for the user gives `blocked`, and the terminal
+reports `working` again when the last prompt closes. A parallel tool's
+`PostToolUse` leaves that prompt open.
+
+The record follows the focused chat. While `/side` has focus, a request in
+the main chat can appear in the Codex interface without a `blocked` record.
+On return, the first report can be `blocked` immediately after the side
+chat's `done` or `idle`. The plugin opens the turn and reports the wait
+together so the tracker can distinguish it from a late hook for a finished
+turn. KeepDeck shows the request when the main chat regains focus.
+
+Checked on [Codex 0.180.0](https://github.com/openai/codex/releases/tag/rust-v0.180.0)
+in isolated PTYs with a local Responses fixture, both directly and through
+`--remote` on a private app-server socket. A second connection saw
+`thread/status/changed` with `waitingOnApproval` for the hidden main chat.
+KeepDeck does not use this server-wide feed for pane status.
+
+Without OSC 7501 the prompt is still visible inside Codex, but KeepDeck
+cannot announce the approval. Codex [skips these reports](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/tui/src/terminal_capabilities.rs#L590-L601)
+when stdout is not a terminal or the terminal reports VTE older than 0.54.
+The latter was reproduced with `VTE_VERSION=5204`.
+
 ## Questions the turn runs on beside
 
 `request_user_input_async` returns `{"accepted":true}` at once and the turn
@@ -151,9 +179,8 @@ See [shared services](shared-services.md) for the TUI's `/new` handshake.
 | `SessionStart` | session identity (handler 0); the brief again after a compaction (handler 1) | handler 1 |
 | `UserPromptSubmit` | turn start, and the answer to such a question | yes |
 | `PreModelRequest` | detect automatic sampling when no start was reported | no |
-| `PostToolUse` | mid-turn mail, the backstop for a resolved approval, and a question the turn runs on beside | yes |
+| `PostToolUse` | mid-turn mail and a question the turn runs on beside | yes |
 | `Stop` | check mail on each turn and settle hook-only turns | yes |
-| `PermissionRequest` | approval wait | no |
 | `Interrupt` | the user's Esc, at once | no |
 | `PostCompact` | the context was rebuilt, which clears a recorded failure | no |
 
