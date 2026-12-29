@@ -120,9 +120,13 @@ Only the required built-in Git view has access to `changeIndex`. Call it synchro
 
 Use `snapshot.version` and the original indices in `snapshot.changes` for exactly the requested group. Stage takes the working side, Unstage takes the index side. A rename affects both names on that side. A copy affects only the destination. A partial selection never expands to the rest of the checkout. The operation leaves working files alone.
 
+A group is accepted or rejected as a whole. An `indexTooLarge` result means the request exceeded a limit, such as 4,096 paths, 16 MiB of working files for Stage or a 64 MiB index. A rename can contribute two paths. Let the user choose a smaller group when possible. An `indexUnsupported` result covers cases such as a selected gitlink or a file with a filter attribute. Refreshing alone cannot remove either restriction.
+
 Rust resolves the byte paths from its own snapshot and builds a temporary index. The latest candidate is valid for up to one minute in this selection. Closing the scope discards any unconfirmed plan. Before publishing, the service obtains a lifecycle hold and checks the checkout, HEAD, index and inputs under Git locks. A second request with the same plan ID can report progress or the previous result. It cannot apply the plan twice.
 
 Abort during preparation to prevent publication. After publication starts the operation owns cleanup even if the view closes. Refresh the snapshot on completion. If the result is `unknown`, inspect the refreshed index before deciding whether another action is needed. The service keeps no durable receipt across an app restart.
+
+The Git panel shows progress and the last result in Activity. The view keeps at most 50 results in memory across its working directories. It shows only the current directory’s entries and clears them on disposal. A receipt contains a timestamp, action, file count and outcome. Keep filenames, command output and credentials out of receipts.
 
 ### Comparing local changes
 
