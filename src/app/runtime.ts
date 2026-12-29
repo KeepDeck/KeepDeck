@@ -911,6 +911,7 @@ export function createAppRuntime(
           subscribe: subscribeSessions,
           paneOf: paneOfSession,
           onSessionBegan,
+          onBound,
           state: paneSessionState,
           canReport: paneReports,
         },

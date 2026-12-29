@@ -14,6 +14,7 @@ import { createVerifiedPaneReports } from "./verifiedPaneReports";
 import type { HookReplies } from "./mail/hookReply";
 import type { Entry } from "../ipc/generated/terminal/Entry";
 import type { SessionId } from "../ipc/generated/lifecycle/SessionId";
+import type { SessionBinding } from "./sessionBinding";
 import type { TerminalWindow } from "./terminalWindow";
 
 /** Only the terminal channel constructs this. A JSON bridge envelope cannot
@@ -53,6 +54,8 @@ export interface StatusDeclarationsPort {
 export interface SessionLivenessPort {
   paneOf(session: SessionId): string | null;
   subscribe(listener: (paneId: string) => void): () => void;
+  /** After the new binding has reached the deck. */
+  onBound?: SessionBinding["subscribe"];
   /** After replacing a conversation inside the same terminal. */
   onSessionBegan?(listener: (paneId: string) => void): () => void;
   state(paneId: string): { kind: PaneSessionState["kind"]; session?: SessionId | null };
@@ -179,6 +182,27 @@ export function createAgentStatusChannel(
 
   const paneOf = (paneId: string) => paneAddress(deck.getSnapshot().workspaces, paneId)?.pane;
 
+  // A service may announce the new conversation before the agent's
+  // binding hook runs. Hold only the latest observation per pane until
+  // both the terminal and the conversation are known. It never asks for mail.
+  const early = new Map<string, {
+    terminal: SessionId; conversation: string; payload: unknown; stillUp: () => boolean;
+  }>();
+  function deliverService(id: string) {
+    const report = early.get(id);
+    if (!report) return;
+    const process = sessions.state(id);
+    if (process.kind === "starting") return;
+    if (process.kind !== "live" || process.session !== report.terminal || !report.stillUp()) {
+      early.delete(id);
+      return;
+    }
+    if (paneOf(id)?.session?.id !== report.conversation) return;
+    early.delete(id);
+    tracker.prepare(id, report.payload, undefined, report.conversation).finish();
+  }
+  const unsubscribeBound = sessions.onBound?.(({ paneId }) => deliverService(paneId));
+
   const reports = createVerifiedPaneReports(attribution, {
     label: "status report",
     subscribe: onAgentStatus,
@@ -189,6 +213,14 @@ export function createAgentStatusChannel(
       const process = sessions.state(paneId);
       const bound = paneOf(paneId)?.session?.id;
       const store = storeSession(payload);
+      if (isJsonRecord(payload) && payload.kind === "service.status") {
+        if (terminalId === undefined || !store || !(
+          payload.active === true || payload.active === false || payload.active === null
+        )) return;
+        early.set(paneId, { terminal: terminalId, conversation: store, payload, stillUp });
+        deliverService(paneId);
+        return;
+      }
       if ((store && bound && store !== bound) ||
           (process.kind === "live" && terminalId !== undefined && terminalId !== process.session)) {
         log.info("web:status", `${paneId}: report from a retired terminal or conversation`);
@@ -275,6 +307,7 @@ export function createAgentStatusChannel(
     const released = previous !== undefined && previous !== current;
     if (released) attribution.releaseTerminal(id, previous);
     if (kind === "exited" || kind === "failed" || released) tracker.clear(id);
+    if (!rebound) deliverService(id);
     if (kind !== "live" || !agentType || !declaring.has(agentType)) return;
     if (sessions.canReport(id)) tracker.started(id);
     const root = session == null ? undefined : roots.get(session);
@@ -344,6 +377,8 @@ export function createAgentStatusChannel(
       unsubscribeAgents();
       unsubscribeSessions();
       unsubscribeBegun?.();
+      unsubscribeBound?.();
+      early.clear();
       unsubscribePrograms?.();
       roots.clear();
       unsubscribeKeys();

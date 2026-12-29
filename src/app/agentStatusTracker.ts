@@ -76,6 +76,13 @@ function samePanes<T>(next: ReadonlyMap<string, T>, published: ReadonlyMap<strin
  */
 
 export interface StatusSnapshot {
+  /** A bound conversation may need approval while another is on screen.
+   * This is for notifications only. Keys and displayed activity are local
+   * to the foreground conversation. */
+  readonly serviceApprovals?: ReadonlySet<string>;
+  /** Foreground terminal prompts, as distinct from questions reported
+   * by hooks while the program continues to work. */
+  readonly programPrompts?: ReadonlySet<string>;
   panes: ReadonlyMap<string, PaneActivity>;
   /** The mode each pane's agent last said it runs in — absent until it says. */
   modes: ReadonlyMap<string, AgentPermissionMode>;
@@ -148,6 +155,16 @@ export function createAgentStatusTracker(): AgentStatusTracker {
   // The mode each pane's agent last said, with when — the time stays here,
   // only the mode reaches the snapshot.
   const modes = new Map<string, PaneMode>();
+  const programWaits = new WeakSet<PaneActivity>();
+  let serviceApprovals: ReadonlySet<string> | undefined;
+  function setApproval(paneId: string, waiting: boolean): boolean {
+    if ((serviceApprovals?.has(paneId) ?? false) === waiting) return false;
+    const next = new Set(serviceApprovals);
+    if (waiting) next.add(paneId);
+    else next.delete(paneId);
+    serviceApprovals = next.size ? next : undefined;
+    return true;
+  }
   let snapshot: StatusSnapshot = { panes: new Map(), modes: new Map() };
   const listeners = new Set<() => void>();
   const rebuilt = new Set<(paneId: string) => void>();
@@ -196,8 +213,17 @@ export function createAgentStatusTracker(): AgentStatusTracker {
     for (const [id, status] of statuses) panes.set(id, status.activity);
     const said = new Map<string, AgentPermissionMode>();
     for (const [id, { mode }] of modes) said.set(id, mode);
-    if (samePanes(panes, snapshot.panes) && samePanes(said, snapshot.modes)) return;
-    snapshot = { panes, modes: said };
+    if (serviceApprovals === snapshot.serviceApprovals &&
+      samePanes(panes, snapshot.panes) && samePanes(said, snapshot.modes)) return;
+    const programPrompts = new Set<string>();
+    for (const [id, activity] of panes) {
+      if (programWaits.has(activity)) programPrompts.add(id);
+    }
+    snapshot = {
+      panes, modes: said,
+      ...(serviceApprovals && { serviceApprovals }),
+      ...(programPrompts.size && { programPrompts }),
+    };
     for (const listener of [...listeners]) listener();
   }
 
@@ -209,7 +235,7 @@ export function createAgentStatusTracker(): AgentStatusTracker {
    * reducer as its single answer. An edge the fold absorbs comes back as the
    * SAME object and stops here, without a store write.
    */
-  function apply(paneId: string, edges: readonly AgentStatusEvent[], cause: string): void {
+  function apply(paneId: string, edges: readonly AgentStatusEvent[], cause: string, prompt = false): void {
     const previous = statuses.get(paneId) ?? null;
     const modeBefore = modes.get(paneId) ?? null;
     let next = previous;
@@ -223,6 +249,9 @@ export function createAgentStatusTracker(): AgentStatusTracker {
       const before = next;
       next = reduceStatus(before, edge);
       explain(paneId, before, edge, next, cause);
+    }
+    if (prompt && next?.activity.state === "waiting" && next.activity !== previous?.activity) {
+      programWaits.add(next.activity);
     }
     if (next === previous && mode === modeBefore) return;
     // Only the private watermark moves on a repeat. Keep it so an
@@ -346,7 +375,9 @@ export function createAgentStatusTracker(): AgentStatusTracker {
       });
     }
     const edges = initial.events;
-    if (edges.length === 0 && initial.state === stateNow()) return ignored;
+    const approval = payload.kind === "service.status" && conversation && payload.session === conversation
+      ? payload.attention === "permission" && payload.active === true : undefined;
+    if (approval === undefined && edges.length === 0 && initial.state === stateNow()) return ignored;
     // Announced NOW, not at finish: the hook reporting a compaction may be a
     // mail ask, answered between the two, and what a rebuild re-states has
     // to be queued before that answer is taken.
@@ -402,7 +433,10 @@ export function createAgentStatusTracker(): AgentStatusTracker {
         const guarded = settled.events.map((edge): AgentStatusEvent =>
           current !== previous && edge.kind === "turn-start"
             ? { kind: "turn-observed", at: edge.at } : edge);
-        apply(paneId, guarded, label());
+        if (approval !== undefined) setApproval(paneId, approval);
+        const prompt = payload.kind === "program.status" && isJsonRecord(payload.record) && payload.record.state === "blocked";
+        apply(paneId, guarded, label(), prompt);
+        if (serviceApprovals !== snapshot.serviceApprovals) commit(statuses);
       },
     };
   }
@@ -440,7 +474,7 @@ export function createAgentStatusTracker(): AgentStatusTracker {
       decoderStates.delete(paneId);
       // The mode goes with the activity: what the old process said of itself
       // is no fact about the next one, which starts from its own launch.
-      if (!statuses.has(paneId) && !modes.has(paneId)) return;
+      if (!setApproval(paneId, false) && !statuses.has(paneId) && !modes.has(paneId)) return;
       const next = new Map(statuses);
       next.delete(paneId);
       modes.delete(paneId);
@@ -463,7 +497,7 @@ export function createAgentStatusTracker(): AgentStatusTracker {
       decoderStates.delete(paneId);
       const previous = statuses.get(paneId) ?? null;
       const next = acrossSessionChange(previous, at);
-      if (next === previous && !modes.has(paneId)) return;
+      if (!setApproval(paneId, false) && next === previous && !modes.has(paneId)) return;
       if (next?.activity !== previous?.activity) {
         log.info("web:status", `${paneId}: ${activityWord(previous?.activity)} → ${activityWord(next?.activity)} — a new conversation`);
       }

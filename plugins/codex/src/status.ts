@@ -177,7 +177,7 @@ function decodeServiceStatus(payload: unknown): { session: string; active: boole
   if (!isJsonRecord(payload) || payload.kind !== "service.status" || payload.event !== undefined) return null;
   const session = asNonEmptyString(payload.session);
   const { active } = payload;
-  return session && (active === null || typeof active === "boolean") 
+  return session && (active === null || typeof active === "boolean")
     ? { session, active: active === false ? payload.goalActive === true : active } : null;
 }
 
@@ -251,9 +251,9 @@ function continuesFromReply(reply?: string): boolean {
  * runs BEFORE codex chooses who answers — a hook, its automatic reviewer or
  * the user — and its payload is the same for all of them (read in 0.180.0).
  * PostToolUse does not end a wait either: the tool may have run beside the
- * one still asked about, and a refused one reports nothing. The terminal's
- * own status has both edges (normalizeCodexProgram below), so approvals are
- * read from there alone.
+ * one still asked about, and a refused one reports nothing. The terminal
+ * reports the displayed chat's prompt. A shared service can separately
+ * announce an approval for the bound conversation.
  */
 const readCodexStatus = (
   payload: unknown,

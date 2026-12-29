@@ -28,6 +28,7 @@ export function statusPayloadLabel(payload: unknown, eventName: string | null): 
     : payload.contextOnly === true ? "context"
     : payload.catchUp === true ? "catch-up"
     : null;
+  if (payload.kind === "service.status") return "service.status";
   if (payload.kind === "program.status") return "OSC 7501";
   if (payload.kind === CARRIED_RECORD) return mark ? `${CARRIED_RECORD}(${mark})` : CARRIED_RECORD;
   if (payload.kind === "store.batch") {
