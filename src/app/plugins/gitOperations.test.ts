@@ -121,6 +121,9 @@ function fixture(doors?: Parameters<typeof createGitOperations>[3]) {
     submodules: vi.fn<typeof gitOperations.submodules>(),
     planSubmodule: vi.fn<typeof gitOperations.planSubmodule>(),
     stashes: vi.fn<typeof gitOperations.stashes>(),
+    discardPoints: vi.fn<typeof gitOperations.discardPoints>(),
+    planDiscard: vi.fn<typeof gitOperations.planDiscard>(),
+    exportRecovery: vi.fn<typeof gitOperations.exportRecovery>(),
     resetPoints: vi.fn<typeof gitOperations.resetPoints>(),
     planReset: vi.fn<typeof gitOperations.planReset>(),
     planStash: vi.fn<typeof gitOperations.planStash>(),
@@ -155,6 +158,23 @@ function fixture(doors?: Parameters<typeof createGitOperations>[3]) {
 }
 
 describe("Git activation and scope", () => {
+  it("binds a one-use export click to an observed point and sends no destination", async () => {
+    const { ipc, service } = fixture();
+    ipc.snapshot.mockResolvedValue(checkout("first"));
+    await service.discover(workspace);
+    await service.snapshot("first");
+    ipc.discardPoints.mockResolvedValue([{ id: "p", timestamp: 1, count: 1 }]);
+    ipc.exportRecovery.mockResolvedValue("KeepDeck-test");
+    const save = (e: MouseEvent) => service.exportRecovery("first", "v", "discard", "p", e);
+    expect(await activate("gitRecovery", "discard/p", save)).toEqual(stale);
+    await service.discardPoints("first", "v");
+    expect(await activate("gitRecovery", "reset/p", save)).toEqual(revoked);
+    const both = await activate("gitRecovery", "discard/p", e => Promise.all([save(e), save(e)]));
+    expect(both).toEqual([{ ok: true, value: "KeepDeck-test" }, revoked]);
+    expect(ipc.exportRecovery).toHaveBeenCalledExactlyOnceWith(expect.any(String), "first",
+      { version: "v", kind: "discard", id: "p" });
+  });
+
   it("invalidates an earlier reset approval even when the new mode leaves everything unchanged", async () => {
     const { ipc, service } = fixture();
     ipc.snapshot.mockResolvedValue(checkout("first"));

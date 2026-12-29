@@ -6,6 +6,7 @@ use keepdeck_fsm_runtime::At;
 use keepdeck_git_operations::domain::wire::{
     GitSubmodule, GitSubmodulePreview, GitSubmoduleRequest,
     GitResetPlan, GitResetPoint, GitResetRequest,
+    GitDiscardPlan, GitDiscardPoint, GitDiscardRequest, GitRecoveryExport,
     GitStashEntry, GitStashPlan, GitStashRequest,
     GitTag, GitTagPlan, GitTagRequest,
     GitBranchPlan, GitBranchRequest, GitRemote, GitRemotePlan, GitRemoteRequest,
@@ -363,6 +364,53 @@ pub async fn git_operations_plan_submodule<R: Runtime>(
 ) -> Result<GitSubmodulePreview, GitFailure> {
     main_page(&webview)?;
     git.plan_submodule(owner, scope, request).await
+}
+
+#[tauri::command]
+pub async fn git_operations_discard_points<R: Runtime>(
+    webview: Webview<R>,
+    git: tauri::State<'_, GitOperations>,
+    owner: String,
+    scope: String,
+    version: String,
+) -> Result<Vec<GitDiscardPoint>, GitFailure> {
+    main_page(&webview)?;
+    git.discard_points(owner, scope, version).await
+}
+
+#[tauri::command]
+pub async fn git_operations_plan_discard<R: Runtime>(
+    webview: Webview<R>,
+    git: tauri::State<'_, GitOperations>,
+    owner: String,
+    scope: String,
+    request: GitDiscardRequest,
+) -> Result<std::sync::Arc<GitDiscardPlan>, GitFailure> {
+    main_page(&webview)?;
+    git.plan_discard(owner, scope, request).await
+}
+
+#[tauri::command]
+pub async fn git_operations_export_recovery<R: Runtime>(
+    webview: Webview<R>,
+    git: tauri::State<'_, GitOperations>,
+    owner: String,
+    scope: String,
+    request: GitRecoveryExport,
+) -> Result<Option<String>, GitFailure> {
+    use tauri_plugin_dialog::DialogExt;
+    main_page(&webview)?;
+    git.review_access(owner.clone(), scope.clone()).await?;
+    let (send, receive) = tokio::sync::oneshot::channel();
+    webview.dialog().file()
+        .set_title("Choose a folder for a new private copy outside Git")
+        .pick_folder(move |path| { let _ = send.send(path); });
+    let Some(folder) = receive.await.map_err(|_| GitFailure::Unavailable)? else {
+        return Ok(None);
+    };
+    main_page(&webview)?;
+    let parent = folder.into_path().map_err(|_| GitFailure::RecoveryDestination)?;
+    git.export_recovery(owner, scope, request, parent).await.map(Some)
 }
 
 #[tauri::command]

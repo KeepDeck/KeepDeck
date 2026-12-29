@@ -44,6 +44,7 @@ function describe(entry: Entry) {
       "worktree.lock": worktreeLabels.lock, "worktree.unlock": worktreeLabels.unlock,
       resolve: "Resolve file", continue: "Continue", skip: "Skip", abort: "Abort",
       initSubmodule: "Initialize submodule", updateSubmodule: "Update submodule",
+      discard: "Discard changes", restoreDiscard: "Restore discarded changes",
       reset: "Reset", restoreReset: "Restore reset point",
       createTag: "Create tag", deleteTag: "Delete local tag",
       publishBranch: "Push branch", forceBranch: "Force push with lease", publishTag: "Publish tag", deleteRemoteTag: "Delete remote tag", deleteRemoteBranch: "Delete remote branch",
@@ -62,6 +63,9 @@ function describe(entry: Entry) {
     }
     if ((entry.command === "initSubmodule" || entry.command === "updateSubmodule") && entry.outcome === "unknown") {
       return name + " · Check the submodule checkout and registration before trying again.";
+    }
+    if ((entry.command === "discard" || entry.command === "restoreDiscard") && entry.outcome === "unknown") {
+      return name + " · Unconfirmed. Check working files and saved copies before trying again.";
     }
     if (entry.command in stashLabels && entry.outcome === "unknown") {
       return name + " · Update unconfirmed. Check the stash list, index and working tree before trying again.";

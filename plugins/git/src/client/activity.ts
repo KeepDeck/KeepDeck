@@ -6,6 +6,8 @@ export const rangeProblems = {
   rangeMultipleBases: "There are several common bases. Choose a starting commit.",
   rangeTooLarge: "This comparison exceeds the file or byte limit.",
   rangeUnsupported: "Can’t compare this checkout. Check for conflicts, submodules or unsupported filters.",
+  recoveryDestination: "Choose a writable folder outside any Git repository.",
+  recoveryIncomplete: "Export incomplete. Some files may remain in the new KeepDeck folder. The original recovery point is intact.",
   patchDestination: "Couldn’t create the patch. Choose a new file in a writable folder.",
 };
 
@@ -90,7 +92,7 @@ export const resolutionRefusals = {
 };
 
 export const indexRefusals = {
-  resetStorageFull: "Reset storage is full. Existing reset points are still available.",
+  resetStorageFull: "Recovery storage is full. Existing points are still available.",
   indexJournal: "Couldn’t save the recovery record. The index was left unchanged.",
   indexTooLarge: "Selection or index too large. Try fewer files or use Git in a terminal.",
   indexUnsupported: "Unsupported selection. Check the files and Git attributes.",
@@ -122,7 +124,7 @@ export const stashLabels = {
   saveStash: "Save stash", applyStash: "Apply stash", popStash: "Pop stash", dropStash: "Drop stash",
 } satisfies Record<GitStashKind, string>;
 
-export type Operation = "clearRewrite" | "reset" | "restoreReset" | "initSubmodule" | "updateSubmodule" | GitStashKind | "createTag" | "deleteTag" | "publishBranch" | "forceBranch" | "publishTag" | "deleteRemoteTag" | "deleteRemoteBranch" | "fetch" | GitConflictAction["kind"] | GitIntegrationKind | GitBranchAction["kind"]
+export type Operation = "clearRewrite" | "discard" | "restoreDiscard" | "reset" | "restoreReset" | "initSubmodule" | "updateSubmodule" | GitStashKind | "createTag" | "deleteTag" | "publishBranch" | "forceBranch" | "publishTag" | "deleteRemoteTag" | "deleteRemoteBranch" | "fetch" | GitConflictAction["kind"] | GitIntegrationKind | GitBranchAction["kind"]
   | ReturnType<typeof remoteOperation | typeof worktreeOperation>;
 
 interface OperationEntry {
@@ -195,7 +197,7 @@ export function createActivity() {
           outcome: recovery.kind === "integration" && recovery.empty ? "empty"
             : recovery.kind === "integration" && recovery.stopped
               ? recovery.rewrite ? "paused" : "conflict" : outcome === "applied" ? "completed" : outcome });
-      } else if (recovery.kind === "push" || recovery.kind === "stash" || recovery.kind === "reset") {
+      } else if (recovery.kind === "push" || recovery.kind === "discard" || recovery.kind === "stash" || recovery.kind === "reset") {
         record(target, { ...receipt, action: "operation", command: recovery.operation,
           outcome: outcome === "applied" ? "completed" : outcome });
       } else if (recovery.kind === "submodule") {

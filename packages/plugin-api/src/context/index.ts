@@ -229,6 +229,7 @@ export type {
   GitReflog, GitReflogReason, GitReflogEntry,
   GitAccess, GitDirection, GitContact, GitContactPurpose, GitAdvertisement, GitFetchPlan, GitPushPlan, GitPushCheck, GitPendingPush, GitTrackingChange,
   GitSubmodule, GitSubmodulePlan, GitSubmoduleSelection, GitSubmoduleState,
+  GitDiscardAction, GitDiscardFile, GitDiscardImage, GitDiscardPlan, GitDiscardPoint, GitRecoveryKind,
   GitResetAction, GitResetFile, GitResetMode, GitResetPlan, GitResetPoint,
   GitStashAction, GitStashEntry, GitStashFile, GitStashKey, GitStashKind, GitStashPlan,
   GitTag, GitTagAction, GitTagPlan, GitAmend, GitCommitPlan, GitRemote, GitRemoteAction, GitRemotePlan, GitWorktree, GitWorktreeAction, GitWorktreePlan,

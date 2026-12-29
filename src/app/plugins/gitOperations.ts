@@ -1,7 +1,7 @@
 import type {
   GitLocalView, GitTracePage, GitWorktreePlan, GitContact, GitCommitPlan, GitCommitResult,
   GitIndexAction, GitCommitPage, GitComparison, GitFile, GitGraphPage, GitTreePage, GitNotice, GitOperations, GitSetupAccess, GitResult,
-  GitSubmodulePlan, GitResetPlan, GitStashPlan, GitTagPlan, GitRemotePlan, GitBranchPlan, GitIntegrationPlan, GitConflictOutcome, GitConflictAction, GitConflictFile, GitScope, GitSnapshot, WorkspaceRef,
+  GitSubmodulePlan, GitDiscardPlan, GitRecoveryKind, GitResetPlan, GitStashPlan, GitTagPlan, GitRemotePlan, GitBranchPlan, GitIntegrationPlan, GitConflictOutcome, GitConflictAction, GitConflictFile, GitScope, GitSnapshot, WorkspaceRef,
 } from "@keepdeck/plugin-api";
 import type { GitFailure } from "../../ipc/generated/gitOperations/GitFailure";
 import type { GitIndexSelection as WireSelection } from "../../ipc/generated/gitOperations/GitIndexSelection";
@@ -46,6 +46,9 @@ type Selection = {
   checkingRemotes?: symbol;
   checkingSubmodules?: symbol;
   checkingResetPoints?: symbol;
+  checkingDiscardPoints?: symbol;
+  recoveryPoints?: Partial<Record<GitRecoveryKind, Set<string>>>;
+  exportingRecovery?: boolean;
   checkingStashes?: symbol;
   checkingTag?: symbol;
   checkingReflog?: symbol;
@@ -77,7 +80,7 @@ const maxResolutionBytes = 1_048_576;
 // A real mouse or keyboard activation of a mounted button. The event path
 // disappears after dispatch. Use the DOM method across adopted windows.
 const consumed = new WeakSet<Event>();
-function takeClick(click: MouseEvent, action: GitIndexAction | "commit" | "resolution" | GitConflictAction | { token: string } | { open: string } | { patch: string } | { reminder: string } | { setup: string } | "worktreeParent") {
+function takeClick(click: MouseEvent, action: GitIndexAction | "commit" | "resolution" | GitConflictAction | { token: string } | { open: string } | { recovery: string } | { patch: string } | { reminder: string } | { setup: string } | "worktreeParent") {
   if (!click?.isTrusted || click.type !== "click" || click.defaultPrevented || consumed.has(click)) return false;
   try {
     const path = Event.prototype.composedPath.call(click);
@@ -92,6 +95,8 @@ function takeClick(click: MouseEvent, action: GitIndexAction | "commit" | "resol
       if (!action.open || button.dataset.gitOpen !== action.open) return false;
     } else if (typeof action === "object" && "reminder" in action) {
       if (!action.reminder || button.dataset.gitReminder !== action.reminder) return false;
+    } else if (typeof action === "object" && "recovery" in action) {
+      if (button.dataset.gitRecovery !== action.recovery) return false;
     } else if (typeof action === "object" && "patch" in action) {
       if (!action.patch || button.dataset.gitExport !== action.patch) return false;
     } else if (typeof action === "object") {
@@ -136,6 +141,8 @@ function failure(error: unknown): { ok: false; error: GitFailure } {
     case "rangeMultipleBases":
     case "rangeUnsupported":
     case "rangeTooLarge":
+    case "recoveryDestination":
+    case "recoveryIncomplete":
     case "patchDestination":
     case "worktreeMain":
     case "worktreeLocked":
@@ -318,6 +325,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
           selection.scope = value.scope;
           if ("repository" in value) {
             if (value.version !== selection.snapshot?.version) {
+              selection.recoveryPoints = undefined;
               selection.local = undefined;
               selection.conflict = undefined;
               selection.plan = undefined;
@@ -376,7 +384,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
       }
     }
 
-    async function versioned<T extends Page | GitComparison | GitFile | GitTracePage | GitConflictFile | GitIntegrationPlan | GitBranchPlan | GitSubmodulePlan | GitResetPlan | GitStashPlan | GitTagPlan | GitRemotePlan | GitWorktreePlan | GitCommitPlan | GitContact>(
+    async function versioned<T extends Page | GitComparison | GitFile | GitTracePage | GitConflictFile | GitIntegrationPlan | GitBranchPlan | GitSubmodulePlan | GitDiscardPlan | GitResetPlan | GitStashPlan | GitTagPlan | GitRemotePlan | GitWorktreePlan | GitCommitPlan | GitContact>(
       source: Source,
       scope: string,
       version: string,
@@ -514,7 +522,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
       }
     }
 
-    async function inspect<T>(scope: string, field: "checkingCommit" | "checkingSubmodules" | "checkingResetPoints" | "checkingStashes" | "checkingTag" | "checkingReflog" | "checkingRemotes" | "checkingWorktrees",
+    async function inspect<T>(scope: string, field: "checkingCommit" | "checkingSubmodules" | "checkingResetPoints" | "checkingDiscardPoints" | "checkingStashes" | "checkingTag" | "checkingReflog" | "checkingRemotes" | "checkingWorktrees",
       read: (owner: string, scope: string) => Promise<T>): Promise<GitResult<T>> {
       const selection = selected;
       if (!owner || !selection || !current(selection) || typeof scope !== "string" || selection.scope !== scope) {
@@ -540,6 +548,21 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
       } finally {
         if (selection[field] === request) selection[field] = undefined;
       }
+    }
+
+    async function points<T extends { id: string }>(scope: string, version: string, kind: GitRecoveryKind,
+      read: (owner: string, scope: string, version: string) => Promise<T[]>): Promise<GitResult<T[]>> {
+      const selection = selected;
+      if (!selection || !current(selection) || selection.scope !== scope) return failure("revoked");
+      if (selection.snapshot?.version !== version) return failure("stale");
+      const catalog: Partial<Record<GitRecoveryKind, Set<string>>> = selection.recoveryPoints ??= {};
+      const result = await inspect(scope, kind === "reset" ? "checkingResetPoints" : "checkingDiscardPoints",
+        (key, id) => read(key, id, version));
+      if (result.ok) {
+        if (selection.recoveryPoints !== catalog || !current(selection)) return failure("stale");
+        catalog[kind] = new Set(result.value.map(point => point.id));
+      }
+      return result;
     }
 
     function setupAccess(selection: Selection, key: string, id: number, cwd: string): GitSetupAccess {
@@ -803,8 +826,30 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
       planSubmodule: (scope, version, { path, index, current, access }) =>
         versioned({ stream: "plan" }, scope, version,
           (key, attempt) => ipc.planSubmodule(key, scope, { version, path, index, current, access, attempt })),
-      resetPoints: (scope, version) =>
-        inspect(scope, "checkingResetPoints", (key, id) => ipc.resetPoints(key, id, version)),
+      discardPoints: (scope, version) => points(scope, version, "discard", ipc.discardPoints),
+      planDiscard: (scope, version, action) =>
+        versioned({ stream: "plan" }, scope, version,
+          (key, attempt) => ipc.planDiscard(key, scope, { version, action, attempt })),
+      async exportRecovery(scope, version, kind, id, click) {
+        const selection = selected;
+        if (!owner || !selection || !current(selection) || selection.scope !== scope ||
+            !takeClick(click, { recovery: kind + "/" + id })) return failure("revoked");
+        if ((kind !== "reset" && kind !== "discard") || selection.snapshot?.version !== version ||
+            !selection.recoveryPoints?.[kind]?.has(id)) return failure("stale");
+        if (selection.exportingRecovery || selection.writing) return failure("busy");
+        selection.exportingRecovery = true;
+        try {
+          const value = await ipc.exportRecovery(owner, scope, { kind, id, version });
+          return { ok: true, value };
+        } catch (error) {
+          const result = failure(error);
+          if (current(selection) && (result.error === "changed" || result.error === "revoked")) invalidate(selection, result.error);
+          return result;
+        } finally {
+          selection.exportingRecovery = false;
+        }
+      },
+      resetPoints: (scope, version) => points(scope, version, "reset", ipc.resetPoints),
       planReset: (scope, version, action) =>
         versioned({ stream: "plan" }, scope, version,
           (key, attempt) => ipc.planReset(key, scope, { version, action, attempt })),

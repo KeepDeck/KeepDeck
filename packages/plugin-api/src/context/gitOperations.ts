@@ -186,6 +186,32 @@ export interface GitSubmodulePlan {
   address: string | null;
 }
 
+export type GitRecoveryKind = "discard" | "reset";
+export type GitDiscardAction = { kind: "discard"; paths: GitName[] } | { kind: "restore"; id: string };
+export interface GitDiscardPoint {
+  id: string;
+  timestamp: number;
+  count: number;
+}
+export interface GitDiscardImage {
+  mode: number;
+  bytes: number;
+  digest: string;
+}
+export interface GitDiscardFile {
+  path: GitName;
+  before: GitDiscardImage | null;
+  after: GitDiscardImage | null;
+}
+export interface GitDiscardPlan {
+  kind: "discard";
+  scope: string;
+  token: string;
+  version: string;
+  operation: "discard" | "restoreDiscard";
+  files: GitDiscardFile[];
+}
+
 export type GitResetMode = "soft" | "mixed" | "hard";
 export type GitResetAction =
   | { kind: "reset"; oid: string; mode: GitResetMode }
@@ -314,6 +340,7 @@ export interface GitRemotePlan {
 
 export type GitIndexRecovery =
   | { kind: "submodule"; id: string; at: number; init: boolean; oid: string; status: PublicationStatus }
+  | { kind: "discard"; id: string; at: number; operation: GitDiscardPlan["operation"]; point: string; status: PublicationStatus }
   | { kind: "reset"; id: string; at: number; operation: GitResetPlan["operation"]; mode: GitResetMode;
     before: string; after: string; point: string; status: PublicationStatus }
   | { kind: "stash"; id: string; at: number; operation: GitStashKind; oid: string; status: PublicationStatus }
@@ -710,7 +737,7 @@ export type GitFailure = "unavailable" | "revoked" | "changed" | "notCheckout" |
   | "remoteCredentials" | "remoteCancelled" | "remoteTooLarge" | "remoteTimeout" | "remoteFailed"
   | "tagInvalid" | "tagMessage" | "tagExists" | "tagUnsupported" | "tagIdentity" | "tagSigning"
   | "branchInvalid" | "branchExists" | "branchActive" | "branchUnmerged" | "branchOccupied" | "branchReserved"
-  | "rangeNoBase" | "rangeMultipleBases" | "rangeUnsupported" | "rangeTooLarge" | "patchDestination"
+  | "rangeNoBase" | "rangeMultipleBases" | "rangeUnsupported" | "rangeTooLarge" | "patchDestination" | "recoveryDestination" | "recoveryIncomplete"
   | "busy" | "stale" | "indexTooLarge" | "indexUnsupported" | "indexJournal" | "resetStorageFull"
   | "commitMessage" | "commitUnsupported" | "commitIdentity" | "commitSigning" | "commitCancelled"
   | "resolutionUnsupported" | "resolutionTooLarge" | "operationDirty" | "operationUnresolved" | "operationUnsupported";
@@ -796,6 +823,10 @@ export interface GitOperations {
   tag(scope: string, version: string, name: string): Promise<GitResult<GitTag>>;
   planTag(scope: string, version: string, action: GitTagAction): Promise<GitResult<GitTagPlan>>;
   /** A point identifies saved data. Only a fresh preview can authorize its restoration. */
+  discardPoints(scope: string, version: string): Promise<GitResult<GitDiscardPoint[]>>;
+  planDiscard(scope: string, version: string, action: GitDiscardAction): Promise<GitResult<GitDiscardPlan>>;
+  /** Only the native picker chooses a destination. Returns the new folder name, or null on cancellation. */
+  exportRecovery(scope: string, version: string, kind: GitRecoveryKind, id: string, click: MouseEvent): Promise<GitResult<string | null>>;
   resetPoints(scope: string, version: string): Promise<GitResult<GitResetPoint[]>>;
   planReset(scope: string, version: string, action: GitResetAction): Promise<GitResult<GitResetPlan>>;
   submodules(scope: string, version: string): Promise<GitResult<GitSubmodule[]>>;

@@ -18,6 +18,10 @@ import type { GitTag } from "./generated/gitOperations/GitTag";
 import type { GitSubmodule } from "./generated/gitOperations/GitSubmodule";
 import type { GitSubmoduleRequest } from "./generated/gitOperations/GitSubmoduleRequest";
 import type { GitSubmodulePreview } from "./generated/gitOperations/GitSubmodulePreview";
+import type { GitDiscardPoint } from "./generated/gitOperations/GitDiscardPoint";
+import type { GitDiscardRequest } from "./generated/gitOperations/GitDiscardRequest";
+import type { discard as GitDiscardPlan } from "./generated/gitOperations/discard";
+import type { GitRecoveryExport } from "./generated/gitOperations/GitRecoveryExport";
 import type { GitResetPoint } from "./generated/gitOperations/GitResetPoint";
 import type { GitResetRequest } from "./generated/gitOperations/GitResetRequest";
 import type { reset as GitResetPlan } from "./generated/gitOperations/reset";
@@ -83,6 +87,12 @@ export const gitOperations = {
     invoke<GitSubmodule[]>("git_operations_submodules", { owner, scope, version }),
   planSubmodule: (owner: string, scope: string, request: GitSubmoduleRequest) =>
     invoke<GitSubmodulePreview>("git_operations_plan_submodule", { owner, scope, request }),
+  discardPoints: (owner: string, scope: string, version: string) =>
+    invoke<GitDiscardPoint[]>("git_operations_discard_points", { owner, scope, version }),
+  planDiscard: (owner: string, scope: string, request: GitDiscardRequest) =>
+    invoke<GitDiscardPlan>("git_operations_plan_discard", { owner, scope, request }),
+  exportRecovery: (owner: string, scope: string, request: GitRecoveryExport) =>
+    invoke<string | null>("git_operations_export_recovery", { owner, scope, request }),
   resetPoints: (owner: string, scope: string, version: string) =>
     invoke<GitResetPoint[]>("git_operations_reset_points", { owner, scope, version }),
   planReset: (owner: string, scope: string, request: GitResetRequest) =>
