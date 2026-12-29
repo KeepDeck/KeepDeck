@@ -37,7 +37,9 @@ describe("Files preview service", () => {
       if (raster.kind !== "image") throw new Error("Missing image");
       const page = await doc.render("html");
       if (page.kind !== "html") throw new Error("Missing HTML");
-      expect(page.html).toContain(raster.src);
+      expect(raster.src).toMatch(/^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/);
+      const html = new DOMParser().parseFromString(page.html, "text/html");
+      expect(html.querySelector("img")?.getAttribute("src")).toBe(raster.src);
       expect(page.html).not.toContain("untrusted()");
       writeFileSync(path, "<p>Other content</p>");
       await expect(doc.render("html")).rejects.toBe("changed");
