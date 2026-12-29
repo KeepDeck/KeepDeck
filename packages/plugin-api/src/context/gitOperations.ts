@@ -20,8 +20,19 @@ export interface GitScope {
   recovery?: GitIndexRecovery;
 }
 
+/** Only applied and failed are confirmed. Other values describe the checkout at open. */
+type PublicationStatus = "applied" | "failed" | "before" | "after" | "diverged" | "unknown";
+
 export type GitIndexRecovery =
   | { kind: "unavailable" }
+  | {
+    kind: "commit";
+    id: string;
+    at: number;
+    oid: string;
+    status: PublicationStatus;
+    index: "same" | "changed" | "unknown";
+  }
   | {
     kind: "receipt";
     id: string;
@@ -29,8 +40,7 @@ export type GitIndexRecovery =
     action: GitIndexAction;
     count: number;
     lines: boolean;
-    /** Only applied and failed are confirmed. The others describe the index at open. */
-    status: "applied" | "failed" | "before" | "after" | "diverged" | "unknown";
+    status: PublicationStatus;
   };
 
 /** Refresh token for the visible state. It cannot authorize a write. */
@@ -265,8 +275,10 @@ export interface GitOperations {
    * Recheck at write time. An unsuccessful read leaves the requirements unknown. */
   commitRequirements(scope: string): Promise<GitResult<GitCommitRequirements>>;
   /** Publish the staged tree of the current checkout from a native Commit click.
-   * A lost reply is unknown. Refresh and inspect history, never retry automatically. */
-  commit(scope: string, version: string, message: string, click: MouseEvent): Promise<GitResult<GitCommitResult>>;
+   * The host supplies a receipt ID on dispatch, even if the reply is lost.
+   * Refresh and inspect history on an unknown result. Never retry automatically. */
+  commit(scope: string, version: string, message: string, click: MouseEvent):
+    Promise<GitResult<GitCommitResult> & { receiptId?: string }>;
   /** Start at the latest snapshot's repository.graphVersion. Omit next to
    * restart. On stale, refresh the snapshot and start a new walk. */
   graph(scope: string, version: string, next?: string): Promise<GitResult<GitGraphPage>>;

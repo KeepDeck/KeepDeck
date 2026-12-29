@@ -30,10 +30,11 @@ export type Entry = IndexEntry | {
   id: number;
   at: number;
   action: "commit";
-  outcome: "applied" | "unknown" | GitFailure;
+  outcome: "applied" | "unknown" | "failed" | GitFailure;
   oid?: string;
-  recovered?: never;
-  receiptId?: never;
+  recovered?: Receipt["status"];
+  index?: Extract<GitIndexRecovery, { kind: "commit" }>["index"];
+  receiptId?: string;
 };
 
 // One budget across every checkout visited by the view. Never retain a
@@ -56,25 +57,28 @@ export function createActivity() {
     if (recent.length > 50) recent.pop();
   }
   return {
-    commit(target: string, outcome: "applied" | "unknown" | GitFailure, oid?: string) {
-      record(target, { id: ++serial, at: Date.now(), action: "commit", outcome, oid });
+    commit(target: string, outcome: "applied" | "unknown" | GitFailure, oid?: string, receiptId?: string) {
+      record(target, { id: ++serial, at: Date.now(), action: "commit", outcome, oid, receiptId });
     },
     add(target: string, action: GitIndexAction, count: number, outcome: Outcome, unit: IndexEntry["unit"] = "files", receiptId?: string) {
       record(target, { id: ++serial, at: Date.now(), action, count, outcome, unit, receiptId });
     },
     restore(target: string, recovery?: GitIndexRecovery) {
-      const receipt = recovery?.kind === "receipt" ? recovery : undefined;
-      if (!receipt) return;
-      const { id, at, action, count, lines, status } = receipt;
-      record(target, {
-        id: ++serial, receiptId: id, at, action, count, unit: lines ? "lines" : "files", recovered: status,
-        outcome: status === "applied" || status === "failed" ? status : "unknown",
-      });
+      if (!recovery || recovery.kind === "unavailable") return;
+      const { id, at, status } = recovery;
+      const outcome = status === "applied" || status === "failed" ? status : "unknown";
+      const receipt = { id: ++serial, receiptId: id, at, recovered: status };
+      if (recovery.kind === "commit") {
+        record(target, { ...receipt, action: "commit", outcome, oid: recovery.oid, index: recovery.index });
+      } else {
+        const { action, count, lines } = recovery;
+        record(target, { ...receipt, action, count, unit: lines ? "lines" : "files", outcome });
+      }
     },
     forTarget(target: string, recovery?: GitIndexRecovery) {
       // Retain the binding in the bounded history so a late reply cannot
       // recreate a recovered entry under another checkout at the same path.
-      const verified = recovery?.kind === "receipt" ? recovery.id : undefined;
+      const verified = recovery?.kind === "unavailable" ? undefined : recovery?.id;
       return recent.filter(item => item.target === target && (!item.bound || item.entry.receiptId === verified))
         .map(item => item.entry);
     },

@@ -27,8 +27,20 @@ const recoveryText = {
 
 function describe(entry: Entry) {
   if (entry.action === "commit") {
-    if (entry.outcome === "applied") return "Committed " + entry.oid?.slice(0, 10);
-    if (entry.outcome === "unknown") return "Commit result unknown. Check history before trying again.";
+    const oid = entry.oid?.slice(0, 10);
+    if (entry.outcome === "applied") return (entry.recovered ? "Previous commit " : "Committed ") + oid;
+    if (entry.outcome === "failed") return "Previous commit failed. Check the staged changes.";
+    if (entry.outcome === "unknown") {
+      if (!entry.recovered) return "Commit result unknown. Check history before trying again.";
+      const head = entry.recovered === "after" ? "HEAD matched " + oid
+        : entry.recovered === "before" ? "HEAD matched its previous state"
+        : entry.recovered === "diverged" ? "checkout differed from both states"
+        : "HEAD unverified";
+      const index = entry.index === "same" ? "index unchanged"
+        : entry.index === "changed" ? "index changed" : "index unverified";
+      return "Commit unconfirmed. On open, " + head + ", " + index + ". Check history before retrying.";
+    }
+    if (entry.outcome === "indexJournal") return "Couldn’t save the recovery record. No commit was published.";
     if (entry.outcome === "unavailable") return "Couldn’t create the commit. Check your Git settings.";
     return "Commit · " + reasons[entry.outcome];
   }
@@ -51,9 +63,10 @@ function describe(entry: Entry) {
 
 const time = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 
-export function GitActivity({ index, recent = [], cancel, refresh, loading }: Pick<SessionState, "index" | "recent" | "loading"> & {
+export function GitActivity({ index, recent = [], cancel, refresh, loading, showCommit }: Pick<SessionState, "index" | "recent" | "loading"> & {
   cancel(): void;
   refresh(): void;
+  showCommit?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const id = useId();
@@ -89,6 +102,7 @@ export function GitActivity({ index, recent = [], cancel, refresh, loading }: Pi
         </Button>
         <span role="status" title={text} data-result={index ? undefined : last.outcome}>{text}</span>
         {index?.kind === "preparing" && <Button size="sm" onClick={cancel}>Cancel</Button>}
+        {!index && showCommit && <Button size="sm" onClick={showCommit}>Show commit</Button>}
         {!index && last.outcome in reasons && !(last.outcome in indexRefusals) && (
           <Button size="sm" disabled={loading} onClick={refresh}>Refresh</Button>
         )}

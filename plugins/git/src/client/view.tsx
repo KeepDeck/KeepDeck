@@ -158,6 +158,10 @@ function Panel({ session, graph, git, preview, clipboard }: {
   const head = snapshot?.head ?? scope?.head;
   const name = head && branchLabel(head);
   const directory = teamId === undefined ? workspace : workspace.teams.find(team => team.id === teamId);
+  const last = state.recent?.[0];
+  const tip = last?.action === "commit" && last.oid;
+  const showCommit = tip && graph.labels(tip) && selected?.oid !== tip && !reviewing
+    ? () => { preview.close(); graph.openTip(tip); } : undefined;
   const commitButton = snapshot && (
     <button type="button" className="kd-btn kd-btn--sm kd-btn--primary" data-git-commit=""
       disabled={!canCommit(state) || (reviewing && (!file.comparison || !!file.failure))}
@@ -208,7 +212,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
       {failure ? <p className="kdg-note" role="status">{problems[failure]}</p>
         : watchLost && <p className="kdg-note" role="status">Automatic updates stopped. Refresh to reconnect.</p>}
       {scope?.recovery?.kind === "unavailable" && (
-        <p className="kdg-note" role="status">Can’t read the recovery journal. Refresh before staging or unstaging.</p>
+        <p className="kdg-note" role="status">Can’t read the recovery journal. Refresh before staging, unstaging or committing.</p>
       )}
       {copyFailed && <div className="kdg-note" role="alert">Couldn’t copy to the clipboard.{" "}
         <Button size="sm" onClick={() => setCopyFailed(false)}>Dismiss</Button>
@@ -316,7 +320,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
       </div>
       {/* The result still matters if reading the new index fails. */}
       <GitActivity key={targetOf(facts, teamId)} index={state.index} recent={state.recent} loading={loading}
-        cancel={session.cancelIndex} refresh={session.refresh} />
+        cancel={session.cancelIndex} refresh={session.refresh} showCommit={showCommit} />
       {interactive && menu && <ContextMenu owner={menu.owner} at={menu.point} ariaLabel="Git actions"
         actions={actionsFor(menu.item, workspace, graph, activate, copy)} onClose={() => setMenu(undefined)} />}
     </section>

@@ -182,6 +182,21 @@ it("retains a confirmed receipt if publication loses its reply after reopening",
   session.dispose();
 });
 
+it.each(["snapshot", "waitForChange"] as const)("keeps verified commit evidence on %s failure but not on revocation", async read => {
+  const git = fixture();
+  const recovery = { kind: "commit", id: "request", at: 123, oid: "c".repeat(40), status: "after", index: "changed" } as const;
+  git.discover.mockResolvedValue(ok({ ...scope("root"), recovery }));
+  git[read].mockResolvedValueOnce({ ok: false, error: "unavailable" });
+  const session = createSession(git, panel);
+  await until(session, s => s.failure === "unavailable");
+  expect(session.getSnapshot().recent).toMatchObject([{ recovered: "after", index: "changed" }]);
+  git.snapshot.mockResolvedValueOnce({ ok: false, error: "revoked" });
+  session.refresh();
+  await until(session, s => s.failure === "revoked");
+  expect(session.getSnapshot().recent).toEqual([]);
+  session.dispose();
+});
+
 it.each(["revoked", "replacement", "reply last"] as const)("hides a recovered edit across checkout changes (%s)", async next => {
   const { session, git, publishing, result, done } = await writing();
   publishing("plan");
@@ -316,6 +331,36 @@ it("keeps an uncertain commit visible even if the watch fails before the reply",
   session.refresh();
   await until(session, s => !!s.snapshot);
   expect(session.getSnapshot().draft).toBe("Keep my draft");
+  expect(git.commit).toHaveBeenCalledOnce();
+  session.dispose();
+});
+
+it("reconciles an unconfirmed commit by receipt without trusting an index match or reissuing the write", async () => {
+  const git = staged();
+  const allowed = { hooks: false, signing: false };
+  git.commitRequirements.mockResolvedValue(ok(allowed));
+  git.commit.mockResolvedValueOnce({ ...ok({ kind: "unknown" } as const), receiptId: "attempt" });
+  const session = createSession(git, panel);
+  await until(session, s => !!s.snapshot);
+  session.setDraft("Do not replay");
+  await until(session, s => s.requirements === allowed);
+  const initial = session.getSnapshot().snapshot;
+  if (!initial) throw new Error("Missing snapshot");
+  await session.commit(initial, new MouseEvent("click"));
+  const receipt = { kind: "commit", id: "attempt", at: 123, oid: "c".repeat(40) } as const;
+  git.discover.mockResolvedValueOnce(ok({ ...scope("again"), recovery: {
+    ...receipt, status: "after", index: "changed",
+  } }));
+  session.refresh();
+  await until(session, s => s.snapshot?.scope === "again");
+  expect(session.getSnapshot().recent).toMatchObject([{
+    action: "commit", at: 123, oid: receipt.oid, recovered: "after", index: "changed", outcome: "unknown",
+  }]);
+  expect(session.getSnapshot().draft).toBe("Do not replay");
+  git.discover.mockResolvedValueOnce(ok(scope("different")));
+  session.invalidate("again", "changed");
+  await until(session, s => s.snapshot?.scope === "different");
+  expect(session.getSnapshot().recent).toEqual([]);
   expect(git.commit).toHaveBeenCalledOnce();
   session.dispose();
 });

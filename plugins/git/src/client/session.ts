@@ -1,5 +1,5 @@
 import type {
-  GitCommitRequirements, GitCommitResult, GitFailure, GitHead, GitIndexAction, GitIndexResult, GitIndexSelection, GitOperations, GitResult, GitScope, GitSnapshot,
+  GitCommitRequirements, GitFailure, GitHead, GitIndexAction, GitIndexResult, GitIndexSelection, GitOperations, GitResult, GitScope, GitSnapshot,
   ViewFacts, VisibleView,
 } from "@keepdeck/plugin-api";
 import { createActivity, type Entry } from "./activity";
@@ -54,7 +54,7 @@ function unavailable() {
 
 export function canCommit(state: SessionState) {
   const { facts, snapshot, scope, requirements } = state;
-  return !!snapshot && scope?.extent === "checkout" && snapshot.repository?.operation.kind === "none"
+  return !!snapshot && scope?.extent === "checkout" && scope.recovery?.kind !== "unavailable" && snapshot.repository?.operation.kind === "none"
     && facts.place !== "hidden" && facts.interactive && !state.loading && !state.index && !state.committing
     && !!state.draft.trim() && typeof requirements === "object" && !requirements.hooks && !requirements.signing
     && hasStaged(snapshot.changes) && workingRows(snapshot.changes)[0]?.group !== "conflict";
@@ -109,7 +109,8 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     release();
     publish({
       scope: undefined, snapshot: undefined, index: undefined, draft: "", requirements: undefined, loading: false, failure,
-      watchLost: false, recent: activity.forTarget(selection.target),
+      watchLost: false,
+      recent: failure === "changed" || failure === "revoked" ? activity.forTarget(selection.target) : state.recent,
     });
   }
 
@@ -203,7 +204,7 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     const message = state.draft;
     const key = draftKey(selection.target, snapshot.head);
     pendingCommits.add(selection.target);
-    let result: GitResult<GitCommitResult>;
+    let result: Awaited<ReturnType<GitOperations["commit"]>>;
     try {
       // Consume the user gesture before rendering the disabled button.
       const pending = git.commit(snapshot.scope, snapshot.version, message, click);
@@ -215,7 +216,7 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     if (disposed) return;
     pendingCommits.delete(selection.target);
     const oid = result.ok && result.value.kind === "committed" ? result.value.oid : undefined;
-    activity.commit(selection.target, result.ok ? oid ? "applied" : "unknown" : result.error, oid);
+    activity.commit(selection.target, result.ok ? oid ? "applied" : "unknown" : result.error, oid, result.receiptId);
     if (oid && drafts.get(key) === message) drafts.delete(key);
     // A dock move may have replaced the selection during publication.
     const current = active;
@@ -324,7 +325,9 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     },
     refresh() {
       if (disposed || state.facts.place === "hidden" || active?.write) return;
-      if (!active || state.watchLost || state.scope?.recovery?.kind === "unavailable") start(state.facts, state.teamId);
+      const last = state.recent?.[0];
+      if (!active || state.watchLost || state.scope?.recovery?.kind === "unavailable" ||
+          (last?.action === "commit" && last.outcome === "unknown" && !state.committing)) start(state.facts, state.teamId);
       else if (state.scope) {
         active.retryChange = true;
         if (state.requirements) publish({ requirements: undefined });

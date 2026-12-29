@@ -21,6 +21,15 @@ it("bounds receipts across checkouts and only exposes the requested checkout", (
   expect(activity.forTarget("two")).toEqual([]);
 });
 
+it("keeps a recovered commit confirmation when a late reply has been lost", () => {
+  const activity = createActivity();
+  const receipt = { kind: "commit", id: "same", oid: "f".repeat(40), status: "applied", index: "unknown", at: 1 } as const;
+  activity.restore("checkout", receipt);
+  activity.commit("checkout", "unknown", undefined, receipt.id);
+  expect(activity.forTarget("checkout", receipt)).toMatchObject([{ outcome: "applied", oid: receipt.oid }]);
+  expect(activity.forTarget("checkout")).toEqual([]);
+});
+
 it("offers cancellation before publication and refresh after uncertainty without repeating a write", () => {
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);

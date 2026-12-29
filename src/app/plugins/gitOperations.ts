@@ -388,16 +388,19 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
         if (!selection.snapshot || selection.snapshot.version !== version) return failure("stale");
         if (typeof message !== "string" || !message.trim() || message.includes("\0") ||
             new TextEncoder().encode(message).length > 65536) return failure("commitMessage");
+        const receiptId = crypto.randomUUID();
         selection.writing = true;
         const attempt = selection.commitAttempt = (selection.commitAttempt ?? 0) + 1;
         try {
-          const value = await ipc.commit(key, scope, { version, message, attempt });
-          return { ok: true, value };
+          const value = await ipc.commit(key, scope, { id: receiptId, version, message, attempt });
+          return { ok: true, value, receiptId };
         } catch (error) {
           // A transport failure can follow an already published ref.
           const result = failure(error);
-          if (result.error === "unavailable" && error !== "unavailable") return { ok: true, value: { kind: "unknown" } };
-          return result;
+          if (result.error === "unavailable" && error !== "unavailable") {
+            return { ok: true, value: { kind: "unknown" }, receiptId };
+          }
+          return { ...result, receiptId };
         } finally {
           selection.writing = false;
         }
