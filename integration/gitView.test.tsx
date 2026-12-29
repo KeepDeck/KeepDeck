@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
-import type { GitHead, GitSnapshot, ViewContribution, VisibleView } from "@keepdeck/plugin-api";
+import type { GitCommitRange, GitHead, GitSearch, GitSnapshot, ViewContribution, VisibleView } from "@keepdeck/plugin-api";
 import { present } from "@keepdeck/plugin-api/testing";
 import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtualGeometry.test-support";
 import { gitView } from "../plugins/git/src/client/view";
@@ -13,6 +13,7 @@ import { createContributionRegistry } from "../src/plugins/registries/contributi
 it("keeps the Git draft through a document move but drops it when the workspace is removed", async () => {
   installResizeObserver();
   const restore = pinListViewport("kdg-working", 300, 360, 28);
+  const restoreGraph = pinListViewport("kdg-commits", 204, 640, 34);
   const frame = document.createElement("iframe");
   document.body.append(frame);
   const detached = present(frame.contentDocument, "detached document");
@@ -31,17 +32,34 @@ it("keeps the Git draft through a document move but drops it when the workspace 
   const roots = new Map([["ws", { instance: "one", cwd: "/repo", assignedAt: 1, teams: {} }]]);
   let number = 0;
   let path = "first.txt";
+  const commits = Array.from({ length: 128 }, (_, i) => ({
+    oid: i ? i.toString(16).padStart(40, "0") : head.oid,
+    subject: "Commit number " + i, timestamp: 1700000000 - i, author: "Alice", authorTruncated: false,
+    subjectTruncated: false, parents: [(i + 1).toString(16).padStart(40, "0")],
+  }));
+  const match = { ...commits[0], oid: "c".repeat(40), subject: "Missing from the first page" };
   const ipc = {
     bind: vi.fn(async () => "owner-" + ++number),
     revoke: vi.fn(async () => {}),
     discover: vi.fn(async () => ({ scope: "scope-" + number, extent: "checkout" as const, head, linked: false })),
     snapshot: vi.fn(async (_owner: string, scope: string): Promise<GitSnapshot> => ({
       scope, version: scope, head,
-      repository: { graphVersion: "v", refs: [], upstream: "origin/topic", ahead: 1, behind: 0, operation: { kind: "none" } },
+      repository: { graphVersion: "v", refs: ["refs/heads/topic", "refs/remotes/origin/topic"].map(name =>
+        ({ name, oid: head.oid, symbolic: null, upstream: null })), upstream: "origin/topic", ahead: 1, behind: 0, operation: { kind: "none" } },
       changes: [{ path, staged: "?", unstaged: "?", detail: { kind: "untracked" } }],
     })),
     wait: vi.fn(() => new Promise<never>(() => {})),
-    graph: vi.fn(), tree: vi.fn(), changes: vi.fn(), compareCommit: vi.fn(), file: vi.fn(), compareLocal: vi.fn(),
+    graph: vi.fn(async (_key: string, scope: string) => ({ scope, version: "v", rows: commits, next: null })),
+    search: vi.fn(async (_key: string, scope: string, _request: unknown, query: GitSearch) => ({
+      scope, version: "v", rows: query.kind === "clear" ? [] : [match], next: null,
+    })),
+    changes: vi.fn(async (_key: string, scope: string, _request: unknown, range: GitCommitRange) => ({
+      scope, version: "v", range, selection: "selection", next: null, changes: [{
+        index: 0, kind: "added" as const, score: null, before: null,
+        after: { path: "committed.txt", mode: 33188, oid: "b".repeat(40) },
+      }],
+    })),
+    tree: vi.fn(), compareCommit: vi.fn(), file: vi.fn(), compareLocal: vi.fn(),
   };
   const activation = createGitOperations(() => roots, ipc)(() => true);
   const registry = createContributionRegistry<ViewContribution>();
@@ -72,6 +90,42 @@ it("keeps the Git draft through a document move but drops it when the workspace 
       set.call(field(), "A draft");
       field().dispatchEvent(new Event("input", { bubbles: true }));
     });
+    const first = () => present(host.querySelector<HTMLButtonElement>(".kdg-commit"), "commit");
+    expect(first().textContent).toContain("HEAD · topic · ↑ origin/topic");
+    expect(first().querySelector("svg")).not.toBeNull();
+    expect(host.querySelectorAll(".kdg-commit").length).toBeLessThan(30);
+    await act(async () => first().click());
+    expect(host.querySelector("textarea")).toBeNull();
+    expect(host.querySelector(".kdg-meta")?.textContent).toContain(head.oid);
+    expect(host.querySelector(".kdg-detail .kdg-path")?.textContent).toBe("committed.txt");
+    expect(ipc.changes).toHaveBeenCalledWith("owner-1", "scope-1", expect.anything(),
+      { commit: head.oid, parent: commits[0].parents[0] });
+    await act(async () => first().click());
+    expect(field().value).toBe("A draft");
+    const list = present(host.querySelector<HTMLElement>(".kdg-commits"), "graph");
+    await act(async () => {
+      list.scrollTop = 34 * 40;
+      list.dispatchEvent(new Event("scroll"));
+    });
+    const input = present(host.querySelector<HTMLInputElement>(".kdg-find input"), "find");
+    await act(async () => {
+      const set = present(Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set, "input setter");
+      set.call(input, "Missing");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+    expect(ipc.search).toHaveBeenCalledWith("owner-1", "scope-1", expect.anything(), { kind: "message", text: "Missing" });
+    expect(first().textContent).toContain(match.subject);
+    expect(first().querySelector("svg")).toBeNull();
+    await act(async () => first().click());
+    expect(host.querySelector(".kdg-meta")?.textContent).toContain(match.oid);
+    expect(ipc.changes).toHaveBeenLastCalledWith("owner-1", "scope-1", expect.anything(),
+      { commit: match.oid, parent: match.parents[0] });
+    await act(async () => { first().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+    expect(field().value).toBe("A draft");
+    await act(async () => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+    expect(host.querySelector(".kdg-commits")?.scrollTop).toBe(34 * 40);
+    expect(ipc.graph).toHaveBeenCalledTimes(1);
     await move(detached);
     await show("window", false);
     expect(field().value).toBe("A draft");
@@ -109,6 +163,7 @@ it("keeps the Git draft through a document move but drops it when the workspace 
     });
     host.remove();
     frame.remove();
+    restoreGraph();
     restore();
   }
 });

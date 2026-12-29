@@ -1,6 +1,9 @@
 import { memo, useEffect, useRef, useSyncExternalStore } from "react";
 import type { GitFailure, GitHead, GitOperations, ViewContribution, WorkspaceSnapshot } from "@keepdeck/plugin-api";
 import { Button, Dropdown, GitBranchIcon, noAutoCorrect, RefreshIcon } from "@keepdeck/ui-kit";
+import { CommitFiles } from "./CommitFiles";
+import { commitDate, Graph } from "./Graph";
+import { createGraphModel, type GraphModel } from "./graphModel";
 import { gitName } from "./names";
 import { createSession, type Session } from "./session";
 import { WorkingTree } from "./WorkingTree";
@@ -35,7 +38,8 @@ function targets(workspace: WorkspaceSnapshot, selected?: string) {
   return options;
 }
 
-function Panel({ session }: { session: Session }) {
+function Panel({ session, graph, git }: { session: Session; graph: GraphModel; git: GitOperations }) {
+  const { selected } = useSyncExternalStore(graph.history.subscribe, graph.history.getSnapshot);
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const { facts, snapshot, scope, failure, loading, watchLost, teamId } = state;
   // A rename above the watched root can escape the native watcher. Listen
@@ -54,7 +58,13 @@ function Panel({ session }: { session: Session }) {
   const name = head && branchLabel(head);
   const options = targets(workspace, teamId);
   return (
-    <section ref={panel} className="kdg-panel" aria-label="Git" inert={!interactive}>
+    <section ref={panel} className="kdg-panel" aria-label="Git" inert={!interactive}
+      onKeyDown={event => {
+        if (event.key === "Escape" && selected && !event.defaultPrevented && !event.nativeEvent.isComposing) {
+          event.stopPropagation();
+          graph.history.select(null);
+        }
+      }}>
       <header className="kdg-toolbar">
         {options.length > 1
           ? <Dropdown options={options} value={teamId ?? ""} onChange={id => session.select(id || undefined)}
@@ -77,16 +87,33 @@ function Panel({ session }: { session: Session }) {
       {failure ? <p className="kdg-note" role="status">{problems[failure]}</p>
         : watchLost && <p className="kdg-note" role="status">Automatic updates stopped. Refresh to reconnect.</p>}
       {snapshot ? (
-        <>
-          <Changes snapshot={snapshot} />
-          {repo && (
-            <label className="kdg-draft">
-              Commit message
-              <textarea rows={2} {...noAutoCorrect} disabled={!interactive} value={state.draft}
-                placeholder="Describe the staged changes" onChange={event => session.setDraft(event.currentTarget.value)} />
-            </label>
-          )}
-        </>
+        <div className="kdg-body">
+          {repo && <Graph key={snapshot.scope} graph={graph} snapshot={snapshot} />}
+          <div className="kdg-inspector">
+            {repo && selected ? (
+              <section className="kdg-detail" aria-label="Commit details">
+                <header className="kdg-meta">
+                  <strong>{selected.subject || "(no subject)"}{selected.subjectTruncated && "…"}</strong>
+                  <span>{selected.author}{selected.authorTruncated && "…"} · {commitDate(selected.timestamp)}</span>
+                  <code>{selected.oid}</code>
+                </header>
+                <CommitFiles key={[snapshot.scope, repo.graphVersion, selected.oid].join(":")}
+                  git={git} scope={snapshot.scope} version={repo.graphVersion} row={selected} invalidate={session.invalidate} />
+              </section>
+            ) : (
+              <>
+                <Changes snapshot={snapshot} />
+                {repo && (
+                  <label className="kdg-draft">
+                    Commit message
+                    <textarea rows={2} {...noAutoCorrect} disabled={!interactive} value={state.draft}
+                      placeholder="Describe the staged changes" onChange={event => session.setDraft(event.currentTarget.value)} />
+                  </label>
+                )}
+              </>
+            )}
+          </div>
+        </div>
       ) : loading && <p className="kdg-clean" role="status">Reading working tree…</p>}
     </section>
   );
@@ -99,10 +126,11 @@ export function gitView(git: GitOperations): ViewContribution {
     detachable: true,
     create(initial) {
       const session = createSession(git, initial);
+      const graph = createGraphModel(git, session);
       return {
         update: session.update,
-        dispose: session.dispose,
-        Component: () => <Panel session={session} />,
+        dispose() { graph.dispose(); session.dispose(); },
+        Component: () => <Panel session={session} graph={graph} git={git} />,
       };
     },
   };
