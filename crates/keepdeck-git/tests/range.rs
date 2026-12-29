@@ -221,6 +221,46 @@ fn working_export_is_private_and_requires_the_previewed_state() {
 }
 
 #[test]
+fn working_rename_with_intent_to_add_moves_both_paths_in_the_private_index() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let run = |args: &[&str]| git(root, args, b"");
+    run(&["init", "-qb", "main"]);
+    fs::create_dir(root.join("dir")).unwrap();
+    fs::write(root.join("dir/file"), "moved\n").unwrap();
+    run(&["add", "dir/file"]);
+    run(&["commit", "-qm", "root"]);
+    let head = run(&["rev-parse", "HEAD"]);
+    fs::rename(root.join("dir/file"), root.join("next")).unwrap();
+    run(&["add", "-N", "next"]);
+    let index = fs::read(root.join(".git/index")).unwrap();
+    let checkout = Checkout::open(root).unwrap();
+    let snap = snapshot::read_for_index(&checkout).unwrap();
+    assert!(snap.status.entries.iter().any(|entry| entry.unstaged == 'R'));
+    let stop = AtomicBool::new(false);
+    let range = prepare(
+        &checkout,
+        snap.graph_version.as_deref().unwrap(),
+        Choice::Working {
+            left: &head,
+            version: &snap.version,
+            untracked: false,
+        },
+        &stop,
+    )
+    .unwrap();
+    let [change] = range.entries() else {
+        panic!("expected a single rename");
+    };
+    assert_eq!(change.kind, keepdeck_git::compare::Kind::Renamed);
+    assert_eq!(change.before.as_ref().unwrap().path, b"dir/file");
+    assert_eq!(change.after.as_ref().unwrap().path, b"next");
+    let patch = range.patch(&checkout, &stop).unwrap();
+    assert!(String::from_utf8(patch).unwrap().contains("rename to next"));
+    assert_eq!(fs::read(root.join(".git/index")).unwrap(), index);
+}
+
+#[test]
 fn patch_export_creates_only_a_complete_new_file() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("changes.patch");

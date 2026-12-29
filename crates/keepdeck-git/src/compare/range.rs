@@ -166,6 +166,11 @@ impl Working {
                 StatusKind::Untracked if !self.untracked => continue,
                 StatusKind::Untracked => (),
                 _ if entry.unstaged == '.' => continue,
+                StatusKind::RenameOrCopy { code: 'R', .. } if entry.unstaged == 'R' => {
+                    // The destination is an intent-to-add. Stage the missing
+                    // source as well, or the scratch tree would keep a copy.
+                    paths.push(entry.orig_path.as_deref().ok_or(Error::Unsupported)?.to_vec());
+                }
                 _ if matches!(entry.unstaged, 'M' | 'D' | 'T' | 'A') => (),
                 _ => return Err(Error::Unsupported),
             }
