@@ -137,17 +137,22 @@ export function WorktreeForm({ git, snapshot, target, busy, leaving, close, star
   return (
     <section ref={form} className="kdg-plan-form kdg-worktree-form" aria-label={label}
       onChange={reset} onKeyDown={event => {
+        if (event.key === "Escape" && kind === "open" && request.current) {
+          event.preventDefault();
+          event.stopPropagation();
+        }
         if (event.key === "Enter" && !event.nativeEvent.isComposing &&
             event.currentTarget.ownerDocument.activeElement?.tagName === "INPUT") check();
       }}>
-      <header><strong>{label}</strong><Button size="sm" onClick={close}>Cancel</Button></header>
+      <header><strong>{label}</strong><Button size="sm" disabled={kind === "open" && waiting} onClick={close}>Cancel</Button></header>
       <div className="kdg-plan-source kd-selectable">
         {tree && <><span>Current directory</span><bdi>{gitName(tree.path)}</bdi></>}
         {sourceBranch && <><span>Source branch</span><bdi>{gitName(sourceBranch)}</bdi></>}
         <code>{kind === "create" ? target.commit : target.tree.head}</code>
       </div>
       {kind === "open" && <>
-        <p>Open this directory in its workspace or create a workspace for it.</p>
+        {waiting ? <p role="status">Opening workspace…</p>
+          : <p>Open this directory in its workspace or create a workspace for it.</p>}
         <button type="button" className="kd-btn kd-btn--sm kd-btn--primary" data-git-open={target.tree.id}
           disabled={disabled} onClick={event => void choose(event.nativeEvent)}>{label}</button>
       </>}

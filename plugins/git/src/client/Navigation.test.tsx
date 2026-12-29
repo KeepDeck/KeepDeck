@@ -1192,6 +1192,22 @@ it("joins directories by exact path and opens a separate worktree only through i
   expect(discover.mock.calls[1][1]).toBe("one");
 });
 
+it("keeps the result visible while opening a workspace cannot be cancelled", async () => {
+  const { openWorktree } = await client([], [], [linked]);
+  let finish!: (value: GitResult<void>) => void;
+  openWorktree.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  key(item("team"), "Enter");
+  act(() => worktreeButton("Open as workspace").click());
+  expect(worktreeButton("Cancel").disabled).toBe(true);
+  act(() => worktreeButton("Cancel").click());
+  key(worktreeButton("Open as workspace"), "Escape");
+  expect(host.querySelector(".kdg-worktree-form [role=status]")?.textContent).toBe("Opening workspace…");
+  await act(async () => finish({ ok: false, error: "stale" }));
+  expect(worktreeButton("Cancel").disabled).toBe(false);
+  expect(host.querySelector(".kdg-worktree-form [role=alert]")).not.toBeNull();
+  expect(openWorktree).toHaveBeenCalledOnce();
+});
+
 it("keeps unavailable worktrees distinct without opening or selecting a fallback workspace", async () => {
   const { openWorktree, discover } = await client([], [], [{ ...linked, prunable: true }]);
   key(item("team"), "Enter");
