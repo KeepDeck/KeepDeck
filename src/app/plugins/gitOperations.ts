@@ -9,6 +9,12 @@ import { gitOperations } from "../../ipc/gitOperations";
 import type { DeckStore } from "../deckStore";
 
 type Roots = DeckStore["workspaceRoots"];
+export interface GitRootPublication {
+  requested(): number;
+  taken(): number | null;
+  failed(): boolean;
+  subscribe(listener: () => void): () => void;
+}
 type Page = GitGraphPage | GitTreePage | GitCommitPage;
 type PageStream = "history" | "search" | "tree" | "changes";
 type Attempt = { attempt: number; next?: string; rows?: { selection: string; count: number } };
@@ -19,6 +25,7 @@ type Source =
   | { stream: "file" };
 type Selection = {
   target: GitTarget;
+  stopWaiting?: () => void;
   scope?: string;
   reading?: boolean;
   waiting?: boolean;
@@ -67,7 +74,7 @@ function targetOf(roots: Roots, ref: WorkspaceRef, teamId?: string): GitTarget |
 
 /** One queue per host. Only ownership changes are serialized. A slow
  * discovery must never hold up revocation or the next selection. */
-export function createGitOperations(roots: Roots, ipc = gitOperations) {
+export function createGitOperations(roots: Roots, ipc = gitOperations, publication?: GitRootPublication) {
   let tail = Promise.resolve();
   let retiring: string | undefined;
   function enqueue<T>(job: () => Promise<T>): Promise<T> {
@@ -111,8 +118,33 @@ export function createGitOperations(roots: Roots, ipc = gitOperations) {
 
     function invalidate(selection: Selection, cause: GitFailure) {
       selection.failure = cause;
+      selection.stopWaiting?.();
       selected = undefined;
       retireOwner();
+    }
+
+    // The deck can restore an open view before the lifecycle has accepted
+    // this page's roots. Sample once after connection (including a reload
+    // that resumed numbering), so unrelated later updates cannot starve Git.
+    function published(selection: Selection, source: GitRootPublication): Promise<boolean> {
+      return new Promise(resolve => {
+        let wanted: number | undefined;
+        const unsubscribe = source.subscribe(check);
+        function finish(ready: boolean) {
+          unsubscribe();
+          selection.stopWaiting = undefined;
+          resolve(ready);
+        }
+        function check() {
+          if (source.failed() || !current(selection)) return finish(false);
+          const taken = source.taken();
+          if (taken === null) return;
+          wanted ??= source.requested();
+          if (taken >= wanted) finish(true);
+        }
+        selection.stopWaiting = () => finish(false);
+        check();
+      });
     }
 
     async function query<T extends GitNotice | GitScope | GitSnapshot>(
@@ -246,6 +278,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations) {
     const service: GitOperations = {
       async discover(workspace, teamId, signal) {
         if (revoked || !active() || signal?.aborted) return failure("revoked");
+        selected?.stopWaiting?.();
         selected = undefined;
         const target = targetOf(roots, workspace, teamId);
         if (!target) {
@@ -261,6 +294,11 @@ export function createGitOperations(roots: Roots, ipc = gitOperations) {
         };
         signal?.addEventListener("abort", cancel, { once: true });
         try {
+          if (publication && !await published(selection, publication)) {
+            const reason = current(selection) ? "unavailable" : "revoked";
+            cancel();
+            return failure(reason);
+          }
           const result = await query(selection, (key) => ipc.discover(key, target, ++sequence));
           if (signal?.aborted || (result.ok ? !current(selection) : result.error === "revoked")) {
             cancel();
@@ -298,6 +336,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations) {
       revoke() {
         if (revoked) return;
         revoked = true;
+        selected?.stopWaiting?.();
         selected = undefined;
         retireOwner();
       },

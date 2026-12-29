@@ -17,7 +17,8 @@
  * the last is on its way, the latest one held until the machine's snapshot
  * says it took it, sent again after a wait — from its landing — that grows
  * while it does not. It sends nothing while the machine holds no facts of
- * the page — the handshake brings the first set.
+ * the page — the handshake brings the first set. A replacement page
+ * continues numbering after the set the same machine already holds.
  */
 import { membersOf, paneBranch, paneExecutionCwd, paneResumeSessionId, remoteEndpointOf, type DeckState, type Pane, type PaneIdle, type Workspace } from "../../domain/deck";
 import type { CommandId } from "../../ipc/generated/lifecycle/CommandId";
@@ -129,6 +130,9 @@ export interface StartFactsSources {
 }
 
 export interface StartFactsOwner extends StartFactsPort {
+  /** A replacement page must publish its own roots even if its local
+   * counter has not reached the previous page's last set. */
+  resumeAfter(taken: number): void;
   /** The newest set: made anew when anything it is made of moved. */
   current(): StartFacts;
   pane(id: string): StartPane | undefined;
@@ -322,6 +326,15 @@ export function createStartFacts(sources: StartFactsSources): StartFactsOwner {
   }
 
   return {
+    resumeAfter(taken) {
+      refresh();
+      if (seq > taken) return;
+      // StartFacts.seq is a u32 on the wire.
+      if (taken >= 0xffff_ffff) throw new RangeError("Lifecycle start facts sequence exhausted");
+      seq = taken + 1;
+      made = undefined;
+      changed();
+    },
     current() {
       refresh();
       if (!header) throw new Error("Missing start facts");

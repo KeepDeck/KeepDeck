@@ -73,6 +73,7 @@ import {
   subscribeLifecycle,
 } from "../ipc/lifecycle";
 import { createStartFactsSender } from "./lifecycle/startFacts";
+import { createGitOperations } from "./plugins/gitOperations";
 import { createSizeMoves } from "./sizeMoves";
 import { createPlanInputs } from "./planInputs";
 import { claimingTeams, type DeckLoad } from "../domain/lifecycle";
@@ -231,7 +232,12 @@ export function createAppRuntime(
     },
     registry,
     builtins,
-    () => deckStore.workspaceRoots(),
+    createGitOperations(() => deckStore.workspaceRoots(), undefined, {
+      requested: (): number => orchestrator.startFacts.seq(),
+      taken: (): number | null => lifecycleConnection.taken(),
+      failed: (): boolean => lifecycleConnection.failed(),
+      subscribe: listener => lifecycleConnection.subscribe(listener),
+    }),
   );
   /** How a pane reads, for anything that has to name one. Read per call — a
    * plugin can be installed or removed while the deck is up. */
@@ -735,6 +741,7 @@ export function createAppRuntime(
     },
     subscribeLoaded: deckPersistence.subscribe,
     starts: () => orchestrator.startFacts.current(),
+    resumeStarts: taken => orchestrator.startFacts.resumeAfter(taken),
     booted: () => savedDeck.again(),
     stopped: () => standing.stopped(),
     warn: (message) => log.warn("web:lifecycle", message),
@@ -744,9 +751,9 @@ export function createAppRuntime(
   const startFactsSender = createStartFactsSender({
     facts: orchestrator.startFacts,
     send: sendStartFacts,
-    taken: () => lifecycleSnapshot.current()?.starts?.seq ?? null,
+    taken: () => lifecycleConnection.taken(),
     subscribe(listener) {
-      const stops = [orchestrator.startFacts.subscribe(listener), lifecycleSnapshot.subscribe(listener)];
+      const stops = [orchestrator.startFacts.subscribe(listener), lifecycleConnection.subscribe(listener)];
       return () => {
         for (const stop of stops) stop();
       };

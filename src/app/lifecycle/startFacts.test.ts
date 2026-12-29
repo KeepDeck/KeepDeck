@@ -107,6 +107,24 @@ function rig() {
 }
 
 describe("the page's start facts", () => {
+  it("renumbers the current page's own roots once above the previous page without changing old sets", () => {
+    const { facts, change, store } = rig();
+    const first = facts.current();
+    const listener = vi.fn();
+    facts.subscribe(listener);
+    facts.resumeAfter(80);
+    const resumed = facts.current();
+    expect(first.seq).toBeLessThan(80);
+    expect(resumed).toEqual({ ...first, seq: 81 });
+    expect(resumed.workspaces).toEqual(Object.fromEntries(store.workspaceRoots()));
+    facts.resumeAfter(60);
+    expect(facts.current()).toBe(resumed);
+    expect(listener).toHaveBeenCalledOnce();
+    change(p => ({ ...p, agentType: "codex" }));
+    expect(facts.seq()).toBe(82);
+    facts.dispose();
+  });
+
   it("drops the last team when its workspace also changes position", () => {
     const { actions, store, facts } = rig();
     const ws = store.getSnapshot().workspaces[0];

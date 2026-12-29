@@ -4,7 +4,8 @@
  * loaded, and the page's first facts about its panes, which turn the
  * machine's starts on. The barrier comes down on the handshake; until then
  * the snapshot says it is up, and whatever waits on it waits silently. The
- * app runs one machine for its whole life, so the page connects once.
+ * app runs one machine for its whole life. A replacement page joins that
+ * machine and continues the sequence of facts it has already taken.
  *
  * The order is the rule this owner exists for: a snapshot the machine
  * sends in answer to the handshake must find the subscription already
@@ -24,7 +25,7 @@ export interface LifecycleConnectionPorts {
 
 export interface LifecycleConnectionDeps {
   ports: LifecycleConnectionPorts;
-  snapshot: Pick<LifecycleSnapshot, "receive">;
+  snapshot: Pick<LifecycleSnapshot, "receive" | "current">;
   /** The deck as it loaded, and how — null while it is still loading. */
   loaded(): { workspaces: readonly Workspace[]; load: DeckLoad } | null;
   /** Be told when the load settles. */
@@ -32,7 +33,9 @@ export interface LifecycleConnectionDeps {
   /** The page's facts about its panes as they stand: read beside the deck
    * as it loaded. */
   starts(): StartFacts;
-  /** The machine took the handshake: it is up, and has heard the deck. */
+  /** Number this page's facts above the last set from a previous page. */
+  resumeStarts(taken: number): void;
+  /** The machine is up and this page can publish facts. */
   booted(): void;
   /** The machine the page listens to stopped: nothing starts or closes
    * until KeepDeck restarts. */
@@ -41,12 +44,50 @@ export interface LifecycleConnectionDeps {
 }
 
 export interface LifecycleConnection {
+  /** The latest acknowledgement, withheld until this page is connected. */
+  taken(): number | null;
+  failed(): boolean;
+  subscribe(listener: () => void): () => void;
   dispose(): void;
 }
 
 export function connectLifecycle(deps: LifecycleConnectionDeps): LifecycleConnection {
+  let ready = false;
+  let ended = false;
   let disposed = false;
+  let taken: number | null = null;
+  let confirmBoot: (() => void) | undefined;
   const stops: (() => void)[] = [];
+  const listeners = new Set<() => void>();
+
+  function hasBoot() {
+    const snapshot = deps.snapshot.current();
+    return !!(snapshot?.open || snapshot?.starts);
+  }
+
+  function acknowledge() {
+    if (!ready || ended) return;
+    const seq = deps.snapshot.current()?.starts?.seq ?? null;
+    if (taken === seq) return;
+    taken = seq;
+    for (const listener of listeners) listener();
+  }
+
+  function end() {
+    if (ended) return;
+    ended = true;
+    taken = null;
+    confirmBoot?.();
+    for (const stop of stops.splice(0)) stop();
+    for (const listener of listeners) listener();
+    listeners.clear();
+  }
+
+  function fail(message: string) {
+    if (ended) return;
+    end();
+    deps.warn(message);
+  }
 
   /** The deck as it loaded, once it has. */
   function whenLoaded(): Promise<{ workspaces: readonly Workspace[]; load: DeckLoad }> {
@@ -65,28 +106,63 @@ export function connectLifecycle(deps: LifecycleConnectionDeps): LifecycleConnec
 
   async function connect(): Promise<void> {
     await deps.ports.subscribe((heard) => {
+      // Even if the handshake reply was lost, the channel still carries
+      // commands and the machine's final stop notification.
       if (disposed) return;
-      if (heard.kind === "snapshot") deps.snapshot.receive(heard.versioned);
-      else deps.stopped();
+      if (heard.kind === "stopped") {
+        disposed = true;
+        end();
+        deps.stopped();
+        return;
+      }
+      deps.snapshot.receive(heard.versioned);
+      if (confirmBoot && hasBoot()) confirmBoot();
+      acknowledge();
     });
+    if (ended) return;
     const { workspaces, load } = await whenLoaded();
-    if (disposed) return;
-    const reply = await deps.ports.handshake(deckFactsOf(workspaces), load, deps.starts());
-    if (reply.kind !== "answered") {
-      deps.warn(`lifecycle: the boot handshake got no answer (${reply.kind})`);
-    } else if (reply.answer.kind === "refused") {
-      deps.warn(`lifecycle: the boot handshake was refused (${reply.answer.refusal.kind})`);
-    } else if (!disposed) {
-      deps.booted();
+    if (ended) return;
+    let reconnect = hasBoot();
+    if (!reconnect) {
+      const reply = await deps.ports.handshake(deckFactsOf(workspaces), load, deps.starts());
+      if (ended) return;
+      if (reply.kind !== "answered") return fail(`lifecycle: the boot handshake got no answer (${reply.kind})`);
+      if (reply.answer.kind === "refused") {
+        const reason = reply.answer.refusal.kind;
+        if (reason !== "busy") return fail(`lifecycle: the boot handshake was refused (${reason})`);
+        reconnect = true;
+      }
     }
+    if (reconnect) {
+      // Busy can beat the subscription's first snapshot. An earlier
+      // closed barrier is not evidence that the machine took any facts.
+      if (load !== "loaded") return fail(`lifecycle: cannot resume with deck load ${load}`);
+      if (!hasBoot()) {
+        await new Promise<void>(resolve => { confirmBoot = resolve; });
+        confirmBoot = undefined;
+      }
+      if (ended) return;
+      const snapshot = deps.snapshot.current();
+      if (!snapshot?.open || !snapshot.starts) return fail("lifecycle: no active start facts to resume");
+      deps.resumeStarts(snapshot.starts.seq);
+    }
+    ready = true;
+    deps.booted();
+    acknowledge();
   }
 
-  void connect().catch((error: unknown) => deps.warn(`lifecycle: connecting failed — ${String(error)}`));
+  void connect().catch((error: unknown) => fail(`lifecycle: connecting failed — ${String(error)}`));
 
   return {
+    taken: () => taken,
+    failed: () => ended,
+    subscribe(listener) {
+      if (!ended) listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
     dispose() {
       disposed = true;
-      for (const stop of stops.splice(0)) stop();
+      end();
     },
   };
 }

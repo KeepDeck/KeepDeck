@@ -5,10 +5,12 @@ import { createWorkspaceInstance } from "../../domain/workspaceInstance";
 import { versioned } from "../../ipc/generated/lifecycle/examples";
 import type { Reply } from "../../ipc/generated/lifecycle/Reply";
 import type { StartFacts } from "../../ipc/generated/lifecycle/StartFacts";
+import type { Versioned } from "../../ipc/generated/lifecycle/Versioned";
 import { connectLifecycle, type LifecycleConnectionPorts } from "./connection";
 
 const settled = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 const BOOTED: Reply = { kind: "answered", answer: { kind: "booted", finishing: [] } };
+const BUSY: Reply = { kind: "answered", answer: { kind: "refused", refusal: { kind: "busy" } } };
 
 const ws: Workspace = { id: "ws-a", instance: createWorkspaceInstance(), name: "web", cwd: "/repo", worktreeBaseDir: null, panes: [] };
 const STARTS: StartFacts = { seq: 3, deckRev: 1, active: "ws-a", catalogReady: false, contextReady: true, workspaces: {}, panes: {} };
@@ -26,7 +28,14 @@ function rig() {
       return BOOTED;
     }),
   };
-  const snapshot = { receive: vi.fn() };
+  let latest: Versioned | undefined;
+  const snapshot = {
+    receive: vi.fn((next: Versioned) => {
+      if (!latest || next.version > latest.version) latest = next;
+    }),
+    current: () => latest?.snapshot ?? null,
+  };
+  const resumeStarts = vi.fn();
   const warn = vi.fn();
   const booted = vi.fn();
   const stopped = vi.fn();
@@ -39,6 +48,7 @@ function rig() {
       return () => loadListeners.delete(listener);
     },
     starts: () => STARTS,
+    resumeStarts,
     booted,
     stopped,
     warn,
@@ -47,6 +57,13 @@ function rig() {
     order,
     ports,
     snapshot,
+    resumeStarts,
+    hear(version: number, seq: number | null, open = true) {
+      const starts = seq === null ? null : { seq, panes: {}, teams: {}, runningTeams: {} };
+      ports.subscribe.mock.calls[0][0]({ kind: "snapshot", versioned: {
+        version, snapshot: { ...versioned.snapshot, open, starts },
+      } });
+    },
     warn,
     booted,
     stopped,
@@ -101,6 +118,97 @@ describe("connectLifecycle", () => {
     await settled();
     expect(r.order).toEqual(["subscribe", "handshake"]);
     expect(r.booted).toHaveBeenCalledTimes(1);
+    r.hear(2, STARTS.seq);
+    expect(r.connection.taken()).toBe(STARTS.seq);
+    expect(r.resumeStarts).not.toHaveBeenCalled();
+  });
+
+  it("joins an open machine after loading, ahead of the latest accepted snapshot, without booting again", async () => {
+    const r = rig();
+    const observed: number[] = [];
+    r.connection.subscribe(() => {
+      expect(r.resumeStarts).toHaveBeenCalledWith(48);
+      observed.push(r.connection.taken() ?? -1);
+    });
+    r.hear(4, 48);
+    r.hear(3, 10);
+    expect(r.connection.taken()).toBeNull();
+    expect(r.resumeStarts).not.toHaveBeenCalled();
+    r.load("loaded");
+    await settled();
+    expect(r.ports.handshake).not.toHaveBeenCalled();
+    r.hear(5, 49);
+    r.hear(4, 48);
+    expect(observed).toEqual([48, 49]);
+    expect(r.resumeStarts).toHaveBeenCalledOnce();
+    expect(r.booted).toHaveBeenCalledOnce();
+  });
+
+  it("waits for the open machine after Busy, then wakes publishers and stops them on channel loss", async () => {
+    const r = rig();
+    const changed = vi.fn();
+    r.connection.subscribe(changed);
+    r.ports.handshake.mockResolvedValueOnce(BUSY);
+    r.load("loaded");
+    await settled();
+    r.hear(1, null, false);
+    expect(r.booted).not.toHaveBeenCalled();
+    expect(r.connection.taken()).toBeNull();
+    expect(changed).not.toHaveBeenCalled();
+    r.hear(2, 70);
+    await settled();
+    expect(r.ports.handshake).toHaveBeenCalledOnce();
+    expect(r.resumeStarts).toHaveBeenCalledWith(70);
+    expect(r.connection.taken()).toBe(70);
+    expect(r.connection.failed()).toBe(false);
+    r.ports.subscribe.mock.calls[0][0]({ kind: "stopped" });
+    expect(changed).toHaveBeenCalledTimes(2);
+    expect(r.connection.failed()).toBe(true);
+    expect(r.connection.taken()).toBeNull();
+    expect(r.warn).not.toHaveBeenCalled();
+  });
+
+  it("will not replace the machine's roots with an unreadable deck or resume a legacy launch", async () => {
+    for (const load of ["readFailed", "loaded"] as const) {
+      const r = rig();
+      r.hear(2, load === "loaded" ? null : 42);
+      r.load(load);
+      await settled();
+      expect(r.connection.failed()).toBe(true);
+      expect(r.connection.taken()).toBeNull();
+      expect(r.ports.handshake).not.toHaveBeenCalled();
+      expect(r.resumeStarts).not.toHaveBeenCalled();
+      expect(r.booted).not.toHaveBeenCalled();
+    }
+  });
+
+  it("does not rebase a cold handshake on its own early acknowledgement", async () => {
+    const r = rig();
+    r.ports.handshake.mockImplementationOnce(async () => {
+      r.hear(1, STARTS.seq);
+      expect(r.connection.taken()).toBeNull();
+      return BOOTED;
+    });
+    r.load("loaded");
+    await settled();
+    expect(r.connection.taken()).toBe(STARTS.seq);
+    expect(r.resumeStarts).not.toHaveBeenCalled();
+  });
+
+  it("disposes while waiting for Busy confirmation without publishing even if the snapshot arrives later", async () => {
+    const r = rig();
+    const changed = vi.fn();
+    r.connection.subscribe(changed);
+    r.ports.handshake.mockResolvedValueOnce(BUSY);
+    r.load("loaded");
+    await settled();
+    r.connection.dispose();
+    r.hear(3, 10);
+    await settled();
+    expect(changed).toHaveBeenCalledOnce();
+    expect(r.connection.failed()).toBe(true);
+    expect(r.resumeStarts).not.toHaveBeenCalled();
+    expect(r.booted).not.toHaveBeenCalled();
   });
 
   it("says a handshake that got no answer, or a refusal — nothing else stands in for it", async () => {
@@ -110,5 +218,6 @@ describe("connectLifecycle", () => {
     await settled();
     expect(r.warn).toHaveBeenCalledWith(expect.stringContaining("no answer"));
     expect(r.booted).not.toHaveBeenCalled();
+    expect(r.connection.failed()).toBe(true);
   });
 });

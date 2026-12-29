@@ -92,6 +92,69 @@ function fixture() {
 }
 
 describe("Git activation and scope", () => {
+  function restoring() {
+    const { roots, root, ipc } = fixture();
+    const listeners = new Set<() => void>();
+    const state = { requested: 2, taken: null as number | null, failed: false };
+    const activation = createGitOperations(() => roots, ipc, {
+      requested: () => state.requested,
+      taken: () => state.taken,
+      failed: () => state.failed,
+      subscribe(listener) {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+    })(() => true);
+    return { ...activation, state, root, ipc, listeners, notify: () => listeners.forEach(fn => fn()) };
+  }
+
+  it("waits for the restored page's workspace assignments without chasing later facts", async () => {
+    const { state, ipc, service, notify, listeners } = restoring();
+    const pending = service.discover(workspace);
+    await Promise.resolve();
+    expect(ipc.bind).not.toHaveBeenCalled();
+    // The Rust machine already accepted 80 sets from the previous page.
+    state.requested = 81;
+    state.taken = 80;
+    notify();
+    expect(listeners.size).toBe(1);
+    state.requested = 82;
+    state.taken = 81;
+    notify();
+    expect(await pending).toEqual({ ok: true, value: result("first") });
+    expect(ipc.discover).toHaveBeenCalledTimes(1);
+    expect(listeners.size).toBe(0);
+  });
+
+  it("cancels a hidden or replaced view without waiting for the boot handshake", async () => {
+    const { ipc, service, revoke, listeners } = restoring();
+    const controller = new AbortController();
+    const first = service.discover(workspace, undefined, controller.signal);
+    controller.abort();
+    expect(await first).toEqual(revoked);
+    const second = service.discover(workspace);
+    const third = service.discover(workspace, "review");
+    expect(await second).toEqual(revoked);
+    expect(listeners.size).toBe(1);
+    revoke();
+    expect(await third).toEqual(revoked);
+    expect(listeners.size).toBe(0);
+    expect(ipc.bind).not.toHaveBeenCalled();
+  });
+
+  it("distinguishes a failed boot from a workspace reassigned before acknowledgement", async () => {
+    const { state, root, service, ipc, notify, listeners } = restoring();
+    const pending = service.discover(workspace);
+    root.assignedAt++;
+    state.taken = state.requested;
+    notify();
+    expect(await pending).toEqual(revoked);
+    state.failed = true;
+    expect(await service.discover(workspace)).toEqual({ ok: false, error: "unavailable" });
+    expect(listeners.size).toBe(0);
+    expect(ipc.bind).not.toHaveBeenCalled();
+  });
+
   it("passes only the host's stamps, activation key and ordered selections across IPC", async () => {
     expectTypeOf<GitNotice>().toEqualTypeOf<WireNotice>();
     expectTypeOf<GitSnapshot>().toEqualTypeOf<WireSnapshot>();
