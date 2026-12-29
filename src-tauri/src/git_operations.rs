@@ -6,7 +6,7 @@ use keepdeck_fsm_runtime::At;
 use keepdeck_git_operations::domain::wire::{
     GitBranchPlan, GitBranchRequest, GitRemote, GitRemotePlan, GitRemoteRequest,
     GitCommitPlan, GitCommitPlanRequest,
-    GitContact, GitContactRequest, GitAdvertisement,
+    GitContact, GitContactRequest, GitInspection,
     GitCommitPage, GitCommitRange, GitCommitRequest, GitCommitRequirements, GitCommitResult,
     GitConflictActionRequest, GitConflictOutcome, GitIntegrationPlan, GitPlanRequest, GitStartRequest,
     GitComparison, GitConflictFile, GitConflictRequest, GitFailure, GitFile, GitFileRequest,
@@ -186,7 +186,7 @@ pub async fn git_operations_inspect_contact<R: Runtime>(
     owner: String,
     scope: String,
     token: String,
-) -> Result<GitAdvertisement, GitFailure> {
+) -> Result<GitInspection, GitFailure> {
     main_page(&webview)?;
     git.inspect_contact(owner, scope, token).await
 }

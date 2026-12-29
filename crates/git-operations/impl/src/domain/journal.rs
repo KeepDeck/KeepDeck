@@ -34,6 +34,11 @@ pub(crate) enum Operation {
         count: u32,
         lines: bool,
     },
+    Fetch {
+        fetch: String,
+        destination: String,
+        after: Digest,
+    },
     Remote {
         remote: super::wire::GitRemoteKind,
     },
@@ -60,7 +65,13 @@ pub(crate) enum Operation {
 impl Operation {
     fn supersedes(&self, earlier: &Self) -> bool {
         match (self, earlier) {
-            (Self::Remote { .. } | Self::Integration { .. } | Self::Branch { .. }, _) => false,
+            (
+                Self::Fetch { .. }
+                | Self::Remote { .. }
+                | Self::Integration { .. }
+                | Self::Branch { .. },
+                _,
+            ) => false,
             // A second resolution can refer to an entirely different file,
             // even when the old status index has been reused.
             (
@@ -85,6 +96,11 @@ impl Operation {
                         oid.len() == target.len() && oid.bytes().all(|b| b.is_ascii_hexdigit())
                     })
             }
+            Self::Fetch {
+                fetch, destination, ..
+            } => [fetch, destination]
+                .iter()
+                .all(|hash| hash.len() == 64 && hash.bytes().all(|c| c.is_ascii_hexdigit())),
             Self::Remote { .. } | Self::Conflict { .. } => true,
             Self::Index { count, .. } => *count > 0,
             Self::Commit { oid, tree, .. }
@@ -127,7 +143,7 @@ impl Record {
     }
 
     pub(crate) fn compare(&self, context: Digest, index: Option<Digest>) -> Comparison {
-        if let Operation::Commit { after, .. } = &self.operation {
+        if let Operation::Commit { after, .. } | Operation::Fetch { after, .. } = &self.operation {
             return if self.context == context {
                 Comparison::Before
             } else if *after == context {
@@ -170,6 +186,11 @@ impl Record {
             },
         };
         match self.operation {
+            Operation::Fetch { .. } => GitIndexRecovery::Fetch {
+                id: self.id,
+                at: self.at,
+                status,
+            },
             Operation::Remote { remote } => GitIndexRecovery::Remote {
                 id: self.id,
                 at: self.at,
@@ -449,6 +470,31 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn an_interrupted_fetch_compares_tracking_state_without_using_index_or_retrying() {
+        let mut event = begin(1, 1);
+        if let Event::Begin { operation, .. } = &mut event {
+            *operation = Operation::Fetch {
+                fetch: "a".repeat(64),
+                destination: "b".repeat(64),
+                after: [9; 32],
+            };
+        }
+        let ledger = step(&Ledger::default(), event);
+        let persisted = serde_json::to_vec(&ledger).unwrap();
+        let reopened: Ledger = serde_json::from_slice(&persisted).unwrap();
+        let record = reopened.latest([1; 32]).unwrap();
+        for (now, expected) in [
+            (Some(3), GitIndexStatus::Before),
+            (Some(9), GitIndexStatus::After),
+            (Some(4), GitIndexStatus::Diverged),
+            (None, GitIndexStatus::Unknown),
+        ] {
+            let item = record.clone().recovery(now.map(|byte| ([byte; 32], None)));
+            assert!(matches!(item,GitIndexRecovery::Fetch {status,..} if status == expected));
+        }
     }
 
     #[test]

@@ -1,13 +1,16 @@
 //! Only the native checkout pin retains the approved transport and agent identity.
 use super::{content, GitOperations, Pin, Reply};
 use crate::domain::{
-    wire::{GitAccess, GitAdvertisement, GitContact, GitContactRequest, GitDirection, GitFailure},
-    Event, Observed, Preview,
+    wire::{
+        GitAccess, GitAdvertisement, GitContact, GitContactPurpose, GitContactRequest,
+        GitDirection, GitFailure, GitFetchPlan, GitInspection, GitTrackingChange,
+    },
+    Approval, Event, Observed, Preview,
 };
-use keepdeck_git::operation::remote::connection::{Access, Contact, Direction, Error};
+use keepdeck_git::operation::remote::connection::{fetch, Access, Contact, Direction, Error};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
-    Arc,
+    Arc, Mutex,
 };
 
 impl GitOperations {
@@ -37,7 +40,7 @@ impl GitOperations {
         owner: String,
         key: String,
         token: String,
-    ) -> Result<GitAdvertisement, GitFailure> {
+    ) -> Result<GitInspection, GitFailure> {
         match self
             .request(|ask| Event::InspectContact {
                 ask,
@@ -48,7 +51,8 @@ impl GitOperations {
             })
             .await?
         {
-            Observed::Advertisement(result) => Ok(result),
+            Observed::Advertisement(result) => Ok(GitInspection::Advertisement(result)),
+            Observed::Approved(Approval::Fetch(plan)) => Ok(GitInspection::Fetch(plan)),
             _ => Err(GitFailure::Unavailable),
         }
     }
@@ -59,10 +63,11 @@ impl GitOperations {
     }
 }
 
-fn failure(error: Error) -> GitFailure {
+pub(super) fn failure(error: Error) -> GitFailure {
     match error {
         Error::Changed => GitFailure::Stale,
         Error::Unsupported => GitFailure::RemoteUnsupported,
+        Error::PruneHead => GitFailure::RemotePruneHead,
         Error::Credentials => GitFailure::RemoteCredentials,
         Error::Cancelled => GitFailure::RemoteCancelled,
         Error::Limit => GitFailure::RemoteTooLarge,
@@ -84,6 +89,9 @@ pub(super) fn preview(
     cancelled: &AtomicBool,
 ) -> Reply {
     let checkout = pin.checkout.get().ok_or(GitFailure::Revoked)?;
+    if request.direction == GitDirection::Push && request.purpose != GitContactPurpose::Check {
+        return Err(GitFailure::RemoteUnsupported);
+    }
     let direction = match request.direction {
         GitDirection::Fetch => Direction::Fetch,
         GitDirection::Push => Direction::Push,
@@ -98,6 +106,7 @@ pub(super) fn preview(
     })?;
     let token = uuid::Uuid::new_v4().to_string();
     let plan = GitContact {
+        purpose: request.purpose,
         scope,
         token: token.clone(),
         version: request.version,
@@ -114,7 +123,16 @@ pub(super) fn preview(
     Ok(Observed::Contact(Arc::new(plan)))
 }
 
-pub(super) fn inspect(pin: &Pin, plan: &GitContact, cancelled: &AtomicBool) -> Reply {
+// Each download gets its own slot. A late worker can never replace the
+// objects for a newer plan, even when both refer to the same destination.
+pub(super) type Download = Arc<Mutex<Option<(String, fetch::Prepared)>>>;
+
+pub(super) fn inspect(
+    pin: &Pin,
+    plan: &GitContact,
+    cancelled: &AtomicBool,
+    slot: Download,
+) -> Reply {
     let checkout = pin.checkout.get().ok_or(GitFailure::Revoked)?;
     let prepared = pin
         .contact
@@ -124,6 +142,37 @@ pub(super) fn inspect(pin: &Pin, plan: &GitContact, cancelled: &AtomicBool) -> R
         .ok_or(GitFailure::Stale)?;
     // No index or tree content is sent. Contact revalidates the effective
     // destination and credentials on both sides of the read.
+    if plan.purpose != GitContactPurpose::Check {
+        let prune = plan.purpose == GitContactPurpose::Prune;
+        let download = content::checked(checkout, cancelled, || {
+            prepared
+                .contact
+                .fetch(checkout, prune, cancelled)
+                .map_err(failure)
+        })?;
+        let plan = GitFetchPlan {
+            scope: plan.scope.clone(),
+            version: plan.version.clone(),
+            token: uuid::Uuid::new_v4().to_string(),
+            name: plan.name.clone(),
+            heads: download.heads() as u32,
+            prune,
+            changes: download
+                .changes()
+                .iter()
+                .map(|change| GitTrackingChange {
+                    reference: change.reference.clone(),
+                    old: change.old.clone(),
+                    new: change.new.clone(),
+                })
+                .collect(),
+            contact: plan.token.clone(),
+        };
+        if !plan.changes.is_empty() {
+            *slot.lock().unwrap() = Some((plan.token.clone(), download));
+        }
+        return Ok(Observed::Approved(Approval::Fetch(Arc::new(plan))));
+    }
     let tips = content::checked(checkout, cancelled, || {
         prepared
             .contact

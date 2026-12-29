@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { GitReflog } from "./generated/gitOperations/GitReflog";
 import type { GitContact } from "./generated/gitOperations/GitContact";
 import type { GitContactRequest } from "./generated/gitOperations/GitContactRequest";
-import type { GitAdvertisement } from "./generated/gitOperations/GitAdvertisement";
+import type { GitInspection } from "./generated/gitOperations/GitInspection";
 import type { GitCommitPlan } from "./generated/gitOperations/GitCommitPlan";
 import type { GitCommitPlanRequest } from "./generated/gitOperations/GitCommitPlanRequest";
 import type { GitCommitResult } from "./generated/gitOperations/GitCommitResult";
@@ -65,7 +65,7 @@ export const gitOperations = {
   planContact: (owner: string, scope: string, request: GitContactRequest) =>
     invoke<GitContact>("git_operations_plan_contact", { owner, scope, request }),
   inspectContact: (owner: string, scope: string, token: string) =>
-    invoke<GitAdvertisement>("git_operations_inspect_contact", { owner, scope, token }),
+    invoke<GitInspection>("git_operations_inspect_contact", { owner, scope, token }),
   cancelContact: (owner: string, scope: string, token: string) =>
     invoke<void>("git_operations_cancel_contact", { owner, scope, token }),
   planCommit: (owner: string, scope: string, request: GitCommitPlanRequest) =>

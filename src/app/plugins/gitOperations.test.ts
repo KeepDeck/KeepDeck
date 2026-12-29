@@ -171,12 +171,12 @@ describe("Git activation and scope", () => {
     await service.discover(workspace);
     await service.snapshot("first");
     const plan = { scope: "first", token: "check", version: "v", name: "origin",
-      direction: "fetch", access: "anonymous", address: "https://example.invalid/repo" } as const;
+      purpose: "check", direction: "fetch", access: "anonymous", address: "https://example.invalid/repo" } as const;
     ipc.planContact.mockResolvedValue(plan);
-    const preview = () => service.planContact("first", "v", "origin", "fetch", "anonymous");
+    const preview = () => service.planContact("first", "v", "origin", "fetch", "anonymous", "check");
     expect(await preview()).toEqual({ ok: true, value: plan });
     expect(ipc.planContact).toHaveBeenCalledWith("owner", "first",
-      { attempt: 1, version: "v", name: "origin", direction: "fetch", access: "anonymous" });
+      { attempt: 1, version: "v", name: "origin", purpose: "check", direction: "fetch", access: "anonymous" });
     const check = (click: MouseEvent) => service.inspectContact("first", "check", click);
     expect(await check(new MouseEvent("click"))).toEqual(revoked);
     expect(await activate("gitPlan", "other", check)).toEqual(revoked);
@@ -198,6 +198,34 @@ describe("Git activation and scope", () => {
     expect(await pending).toEqual(stale);
     expect(await activate("gitPlan", "retry", e => service.inspectContact("first", "retry", e)))
       .toEqual({ ok: true, value: empty });
+  });
+
+  it("requires a second distinct approval for the local tracking transaction and releases it on cancel", async () => {
+    const { ipc, service } = fixture();
+    ipc.snapshot.mockResolvedValue(checkout("first"));
+    await service.discover(workspace);
+    await service.snapshot("first");
+    const plan = { scope: "first", token: "read", version: "v", name: "origin", purpose: "fetch",
+      direction: "fetch", access: "anonymous", address: "https://example.invalid/repo" } as const;
+    ipc.planContact.mockResolvedValue(plan);
+    const change = { reference: "refs/remotes/origin/main", old: null, new: "b".repeat(40) };
+    ipc.inspectContact.mockResolvedValue({ scope: "first", version: "v", token: "publish", name: "origin",
+      heads: 1, prune: false, changes: [change] });
+    ipc.startPlan.mockResolvedValue("completed");
+    const start = (token: string) => activate("gitPlan", token, e => service.startPlan("first", token, e));
+    const receive = async () => {
+      await service.planContact("first", "v", "origin", "fetch", "anonymous", "fetch");
+      await activate("gitPlan", "read", e => service.inspectContact("first", "read", e));
+    };
+    await receive();
+    expect(await start("read")).toEqual(stale);
+    await service.cancelContact("first", "read");
+    expect(await start("publish")).toEqual(stale);
+    expect(ipc.startPlan).not.toHaveBeenCalled();
+    await receive();
+    expect(await start("publish")).toMatchObject({ ok: true, value: "completed" });
+    expect(await start("publish")).toEqual(stale);
+    expect(ipc.startPlan).toHaveBeenCalledOnce();
   });
 
   it("binds an amend to its own single click and cancels only the active publication", async () => {

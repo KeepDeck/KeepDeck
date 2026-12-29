@@ -111,9 +111,25 @@ fn recorded(
     journal: &Journal,
     checkout: &Checkout,
     request: OperationWrite,
+    slot: Option<super::contact::Download>,
 ) -> Result<Outcome, Failure> {
+    let mut download = None;
     let pending = match &request {
         OperationWrite::Start { id, plan } => match plan {
+            Approval::Fetch(plan) => {
+                let (_, prepared) = slot
+                    .and_then(|slot| slot.lock().unwrap().take())
+                    .filter(|(token, _)| token == &plan.token)
+                    .ok_or(Failure::Stale)?;
+                let now =
+                    keepdeck_git::snapshot::read_for_index(checkout).map_err(|_| Failure::Stale)?;
+                if now.version != plan.version {
+                    return Err(Failure::Stale);
+                }
+                let receipt = prepared.receipt();
+                download = Some(prepared);
+                journal.begin_fetch(checkout, id.clone(), receipt)
+            }
             Approval::Integration(plan) => journal.begin_integration(checkout, id.clone(), plan),
             Approval::Worktree(_) => return Err(Failure::WorktreeUnsupported),
             Approval::Remote(plan) => {
@@ -132,6 +148,14 @@ fn recorded(
             ..
         } => Err(Failure::WorktreeUnsupported),
         OperationWrite::Conflict(request) => perform(checkout, &request),
+        OperationWrite::Start {
+            plan: Approval::Fetch(_),
+            ..
+        } => download
+            .ok_or(Failure::Stale)?
+            .publish(checkout)
+            .map(to_outcome)
+            .map_err(super::contact::failure),
         OperationWrite::Start {
             plan: Approval::Remote(plan),
             ..
@@ -180,7 +204,7 @@ fn recorded(
 
 impl Handler {
     pub(super) fn run_operation(
-        &self,
+        &mut self,
         events: &Events<Event>,
         key: String,
         ask: u64,
@@ -188,6 +212,18 @@ impl Handler {
         generation: u64,
         request: OperationWrite,
     ) {
+        let slot = if matches!(
+            &request,
+            OperationWrite::Start {
+                plan: Approval::Fetch(_),
+                ..
+            }
+        ) {
+            self.plan = None;
+            self.download.take()
+        } else {
+            None
+        };
         let pin = self.checkout_pin(&key);
         let with_write = self.with_write.clone();
         let manage_worktree = self.manage_worktree.clone();
@@ -219,7 +255,7 @@ impl Handler {
                     _ => Write::Shared(checkout.layout(), Default::default()),
                 };
                 Ok(guarded(&with_write, &target, generation, write, || {
-                    recorded(&journal, checkout, request)
+                    recorded(&journal, checkout, request, slot)
                 }))
             })
             .await

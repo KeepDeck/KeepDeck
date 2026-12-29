@@ -152,6 +152,7 @@ impl GitOperations {
             comparison: None,
             conflict: None,
             plan: None,
+            download: None,
             publishing: None,
             requirements: None,
             catalogs: BTreeMap::new(),
@@ -516,6 +517,7 @@ struct Handler {
     comparison: Option<comparison::Pending>,
     conflict: Option<comparison::Pending>,
     plan: Option<comparison::Pending>,
+    download: Option<contact::Download>,
     publishing: Option<(String, comparison::Pending)>,
     requirements: Option<comparison::Pending>,
     catalogs: BTreeMap<crate::domain::CatalogSlot, comparison::Pending>,
@@ -590,13 +592,28 @@ impl Effects<Effect, Event> for Handler {
                     );
             }
             Effect::InspectContact { ask, key, plan } => {
+                let slot = contact::Download::default();
+                self.download = Some(slot.clone());
                 self.plan = Some(
                     self.read_selected(events, ask, key, move |pin, _, cancelled| {
-                        contact::inspect(pin, &plan, cancelled)
+                        contact::inspect(pin, &plan, cancelled, slot)
                     }),
                 );
             }
-            Effect::StopPlan => self.plan = None,
+            Effect::StopPlan => {
+                self.plan = None;
+                if let Some(slot) = self.download.take() {
+                    // Scratch cleanup can involve many files. Never block the actor.
+                    events.spawn(async move {
+                        let _ = supervised(move || {
+                            drop(slot);
+                            Ok(())
+                        })
+                        .await;
+                        None
+                    });
+                }
+            }
             Effect::RunOperation {
                 ask,
                 key,

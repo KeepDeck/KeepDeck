@@ -916,7 +916,9 @@ impl State {
                     current.requirements = None;
                     effects.push(Effect::StopRequirements);
                 } else if current.planner.finish(ask, &result) {
-                    effects.push(Effect::StopPlan);
+                    if current.planner.fetch().is_none() {
+                        effects.push(Effect::StopPlan);
+                    }
                 } else if current.conflict.finish(ask, &result) {
                     effects.push(Effect::StopConflict);
                 } else if current.comparison.finish(ask, &result) {
@@ -1074,6 +1076,19 @@ pub(crate) fn work(state: &State) -> Owed<Effect, Event> {
         owed.after(
             std::time::Duration::from_millis(100),
             Event::Flush(s.key.clone()),
+        )
+    } else {
+        owed
+    };
+    // A prepared download owns a temporary repository until approval.
+    let owed = if let (Some(plan), Some(owner)) = (s.planner.fetch(), &state.owner) {
+        owed.after(
+            std::time::Duration::from_secs(300),
+            Event::CancelContact {
+                owner: owner.clone(),
+                key: s.key.clone(),
+                token: plan.token.clone(),
+            },
         )
     } else {
         owed
@@ -1288,6 +1303,7 @@ mod tests {
         let selection = state.selected.as_mut().unwrap();
         selection.comparison.accept("1", "v", &mut vec![]);
         let request = wire::GitContactRequest {
+            purpose: wire::GitContactPurpose::Check,
             version: "v".into(),
             attempt: 1,
             name: "origin".into(),
@@ -1296,6 +1312,7 @@ mod tests {
         };
         selection.plan(2, Preview::Contact(request.clone()), &mut vec![]);
         let plan = Arc::new(wire::GitContact {
+            purpose: request.purpose,
             scope: "1".into(),
             version: request.version,
             name: request.name,
@@ -1354,6 +1371,88 @@ mod tests {
             })),
         };
         assert!(update(&stopped.state.unwrap(), late).effects.is_empty());
+    }
+
+    #[test]
+    fn only_a_nonempty_download_can_be_published_once_before_expiration() {
+        let mut state = update(&reading(1), finish(1, 1)).state.unwrap();
+        let selection = state.selected.as_mut().unwrap();
+        selection.comparison.accept("1", "v", &mut vec![]);
+        selection.plan(
+            2,
+            Preview::Contact(wire::GitContactRequest {
+                purpose: wire::GitContactPurpose::Fetch,
+                version: "v".into(),
+                attempt: 1,
+                name: "origin".into(),
+                direction: wire::GitDirection::Fetch,
+                access: wire::GitAccess::Anonymous,
+            }),
+            &mut vec![],
+        );
+        let finish = |changes| Event::ReadFinished {
+            ask: 2,
+            key: "1".into(),
+            roots: roots(1),
+            result: Ok(Observed::Approved(Approval::Fetch(Arc::new(
+                wire::GitFetchPlan {
+                    token: "publish".into(),
+                    contact: "receive".into(),
+                    name: "origin".into(),
+                    scope: "1".into(),
+                    version: "v".into(),
+                    heads: 1,
+                    prune: false,
+                    changes,
+                },
+            )))),
+        };
+        let start = |token: &str| Event::StartPlan {
+            ask: 3,
+            owner: "owner".into(),
+            key: "1".into(),
+            roots: roots(1),
+            request: wire::GitStartRequest {
+                id: "1".into(),
+                token: token.into(),
+            },
+        };
+        let empty = update(&state, finish(vec![])).state.unwrap();
+        let stale = [Effect::Answer(3, Err(GitFailure::Stale))];
+        assert_eq!(update(&empty, start("publish")).effects, stale);
+        let ready = update(
+            &state,
+            finish(vec![wire::GitTrackingChange {
+                reference: "refs/remotes/origin/main".into(),
+                old: None,
+                new: Some("a".repeat(40)),
+            }]),
+        )
+        .state
+        .unwrap();
+        assert_eq!(update(&ready, start("receive")).effects, stale);
+        let expiry = work(&ready)
+            .into_iter()
+            .find_map(|work| match work {
+                keepdeck_fsm::Work::After(_, event @ Event::CancelContact { .. }) => Some(event),
+                _ => None,
+            })
+            .unwrap();
+        let expired = update(&ready, expiry);
+        assert_eq!(expired.effects, [Effect::StopPlan]);
+        assert_eq!(
+            update(&expired.state.unwrap(), start("publish")).effects,
+            stale
+        );
+        let writing = update(&ready, start("publish"));
+        assert!(matches!(
+            writing.effects.as_slice(),
+            [Effect::RunOperation { .. }]
+        ));
+        assert!(!update(&writing.state.unwrap(), start("publish"))
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::RunOperation { .. })));
     }
 
     fn wait(ask: u64) -> Event {

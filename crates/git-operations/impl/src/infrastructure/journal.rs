@@ -9,6 +9,7 @@ use keepdeck_git::{
     checkout::Checkout,
     commit::Prepared,
     index::{self, Evidence},
+    operation::remote::connection::fetch,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
@@ -211,6 +212,27 @@ impl Journal {
         )
     }
 
+    pub(super) fn begin_fetch(
+        &self,
+        checkout: &Checkout,
+        id: String,
+        receipt: fetch::Receipt,
+    ) -> io::Result<Pending<'_>> {
+        self.start(
+            checkout,
+            Evidence {
+                context: receipt.before,
+                index: None,
+            },
+            id,
+            Operation::Fetch {
+                fetch: receipt.remote,
+                destination: receipt.destination,
+                after: receipt.after,
+            },
+        )
+    }
+
     pub(super) fn begin_remote(
         &self,
         checkout: &Checkout,
@@ -334,9 +356,20 @@ pub(super) fn recover(checkout: &Checkout, journal: &Journal) -> Option<GitIndex
         Err(_) => return Some(GitIndexRecovery::Unavailable),
     };
     let observed = if record.outcome().is_none() {
-        index::evidence(checkout)
-            .ok()
-            .map(|now| (now.context, now.index))
+        if let Operation::Fetch {
+            fetch: remote,
+            destination,
+            ..
+        } = &record.operation
+        {
+            fetch::observe(checkout, remote, destination)
+                .ok()
+                .map(|now| (now, None))
+        } else {
+            index::evidence(checkout)
+                .ok()
+                .map(|now| (now.context, now.index))
+        }
     } else {
         None
     };
@@ -430,6 +463,71 @@ mod tests {
             records,
         };
         assert!(serde_json::to_vec(&disk).unwrap().len() as u64 <= MAX_BYTES);
+    }
+
+    #[test]
+    fn reopening_an_interrupted_fetch_observes_refs_without_credentials_or_replaying() {
+        use keepdeck_git::operation::remote::connection::{Access, Contact, Direction};
+        let (_home, checkout, path) = fixture();
+        let dir = checkout.selected();
+        let name = "private-server";
+        let url = "https://example.invalid/secret-project";
+        git(dir, &["remote", "add", name, url], b"");
+        git(dir, &["commit", "-qm", "root", "--allow-empty"], b"");
+        let reference = "refs/remotes/private-server/main";
+        let remote = format!("{:x}", Sha256::digest(name.as_bytes()));
+        let destination = Contact::plan(&checkout, name, Direction::Fetch, Access::Anonymous)
+            .unwrap()
+            .evidence();
+        let before = fetch::observe(&checkout, &remote, &destination).unwrap();
+        git(dir, &["update-ref", reference, "HEAD"], b"");
+        let after = fetch::observe(&checkout, &remote, &destination).unwrap();
+        git(dir, &["update-ref", "-d", reference], b"");
+        let journal = Journal::new(path.clone());
+        drop(
+            journal
+                .begin_fetch(
+                    &checkout,
+                    Uuid::new_v4().to_string(),
+                    fetch::Receipt {
+                        remote,
+                        destination,
+                        before,
+                        after,
+                    },
+                )
+                .unwrap(),
+        );
+        drop(journal);
+        let receipt = fs::read_to_string(&path).unwrap();
+        assert!(!receipt.contains(name) && !receipt.contains(url));
+        let status = || match recover(&Checkout::open(dir).unwrap(), &Journal::new(path.clone())) {
+            Some(GitIndexRecovery::Fetch { status, .. }) => status,
+            other => panic!("expected a tracking receipt, got {other:?}"),
+        };
+        assert_eq!(status(), GitIndexStatus::Before);
+        git(dir, &["update-ref", reference, "HEAD"], b"");
+        fs::write(dir.join("file"), b"dirty").unwrap();
+        git(dir, &["add", "file"], b"");
+        assert_eq!(status(), GitIndexStatus::After);
+        git(
+            dir,
+            &["update-ref", "refs/remotes/private-server/other", "HEAD"],
+            b"",
+        );
+        assert_eq!(status(), GitIndexStatus::Diverged);
+        git(
+            dir,
+            &[
+                "remote",
+                "set-url",
+                name,
+                "https://example.invalid/replaced",
+            ],
+            b"",
+        );
+        assert_eq!(status(), GitIndexStatus::Unknown);
+        assert_eq!(fs::read_to_string(path).unwrap(), receipt);
     }
 
     #[test]

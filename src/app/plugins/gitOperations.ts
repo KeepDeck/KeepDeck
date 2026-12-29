@@ -133,6 +133,7 @@ function failure(error: unknown): { ok: false; error: GitFailure } {
     case "remoteUrl":
     case "remoteExists":
     case "remoteUnsupported":
+    case "remotePruneHead":
     case "remoteCredentials":
     case "remoteCancelled":
     case "remoteTooLarge":
@@ -607,9 +608,9 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
       planIntegration: (scope, version, kind, target, reference) =>
         versioned({ stream: "plan" }, scope, version,
           (key, attempt) => ipc.planIntegration(key, scope, { version, kind, target, reference, attempt })),
-      planContact: (scope, version, name, direction, access) =>
+      planContact: (scope, version, name, direction, access, purpose) =>
         versioned({ stream: "plan" }, scope, version,
-          (key, attempt) => ipc.planContact(key, scope, { version, name, direction, access, attempt })),
+          (key, attempt) => ipc.planContact(key, scope, { version, name, direction, access, purpose, attempt })),
       async inspectContact(scope, token, click) {
         const selection = selected;
         const key = owner;
@@ -626,6 +627,11 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
           if (selection.plan !== plan || value.scope !== scope || value.version !== selection.snapshot?.version) {
             return failure("stale");
           }
+          if ("changes" in value && value.changes.length) {
+            if (!value.token || value.token === token) return failure("stale");
+            plan.planToken = value.token;
+            plan.planKind = "operation";
+          }
           return { ok: true, value };
         } catch (error) {
           if (!current(selection)) return failure("revoked");
@@ -634,13 +640,14 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
           if (result.error === "revoked" || result.error === "changed") invalidate(selection, result.error);
           return result;
         } finally {
-          if (selection.plan === plan) selection.plan = undefined;
+          if (selection.plan === plan && !plan.planToken) selection.plan = undefined;
         }
       },
       async cancelContact(scope, token) {
         const selection = selected;
         const plan = selection?.plan;
-        if (token && owner && selection && selection.scope === scope && plan?.planKind === "contact" &&
+        if (token && owner && selection && selection.scope === scope && plan &&
+            (plan.planKind === "contact" || plan.inspecting !== undefined) &&
             (plan.planToken === token || plan.inspecting === token)) {
           selection.plan = undefined;
           await ipc.cancelContact(owner, scope, token);

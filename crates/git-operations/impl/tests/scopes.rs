@@ -1452,6 +1452,7 @@ async fn remote_inspection_requires_the_live_grant_and_unchanged_destination() {
             owner.clone(),
             scope.clone(),
             GitContactRequest {
+                purpose: Default::default(),
                 attempt,
                 version: version.clone(),
                 name: "origin".into(),

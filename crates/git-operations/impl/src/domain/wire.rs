@@ -173,6 +173,7 @@ pub enum GitFailure {
     RemoteUrl,
     RemoteExists,
     RemoteUnsupported,
+    RemotePruneHead,
     RemoteCredentials,
     RemoteCancelled,
     RemoteTooLarge,

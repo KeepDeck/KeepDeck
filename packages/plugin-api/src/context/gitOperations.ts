@@ -141,6 +141,7 @@ export interface GitRemotePlan {
 }
 
 export type GitIndexRecovery =
+  | { kind: "fetch"; id: string; at: number; status: PublicationStatus }
   | { kind: "remote"; id: string; at: number; operation: GitRemoteAction["kind"]; status: PublicationStatus }
   | { kind: "branch"; id: string; at: number; operation: GitBranchAction["kind"]; head: string | null;
     target: string; status: PublicationStatus }
@@ -423,7 +424,26 @@ export interface GitAmend {
 export type GitDirection = "fetch" | "push";
 export type GitAccess = "anonymous" | "systemCredentials" | "sshAgent";
 
+export type GitContactPurpose = "check" | "fetch" | "prune";
+
+export interface GitTrackingChange {
+  reference: string;
+  old: string | null;
+  new: string | null;
+}
+
+export interface GitFetchPlan {
+  scope: string;
+  version: string;
+  token: string;
+  name: string;
+  heads: number;
+  prune: boolean;
+  changes: GitTrackingChange[];
+}
+
 export interface GitContact {
+  purpose: GitContactPurpose;
   scope: string;
   version: string;
   token: string;
@@ -454,7 +474,7 @@ export type GitCommitResult = { kind: "committed"; oid: string } | { kind: "unkn
 export type GitNotice = "changed" | "lost";
 export type GitFailure = "unavailable" | "revoked" | "changed" | "notCheckout" | "headUnavailable"
   | "worktreeMain" | "worktreeLocked" | "worktreeDestination" | "worktreeExists" | "worktreeUnsupported"
-  | "remoteInvalid" | "remoteUrl" | "remoteExists" | "remoteUnsupported"
+  | "remoteInvalid" | "remoteUrl" | "remoteExists" | "remoteUnsupported" | "remotePruneHead"
   | "remoteCredentials" | "remoteCancelled" | "remoteTooLarge" | "remoteTimeout" | "remoteFailed"
   | "branchInvalid" | "branchExists" | "branchActive" | "branchUnmerged" | "branchOccupied" | "branchReserved"
   | "rangeNoBase" | "rangeMultipleBases" | "rangeUnsupported" | "rangeTooLarge" | "patchDestination"
@@ -481,10 +501,10 @@ export interface GitOperations {
   commit(scope: string, version: string, message: string, click: MouseEvent):
     Promise<GitResult<GitCommitResult> & { receiptId?: string }>;
   /** Resolve the destination locally. Only a separate confirmation may contact it. */
-  planContact(scope: string, version: string, name: string, direction: GitDirection, access: GitAccess):
+  planContact(scope: string, version: string, name: string, direction: GitDirection, access: GitAccess, purpose: GitContactPurpose):
     Promise<GitResult<GitContact>>;
-  /** Read advertised refs once. Even at the push address this does not establish write access. */
-  inspectContact(scope: string, token: string, click: MouseEvent): Promise<GitResult<GitAdvertisement>>;
+  /** Contact once. A download stays isolated until startPlan confirms its separate token. */
+  inspectContact(scope: string, token: string, click: MouseEvent): Promise<GitResult<GitAdvertisement | GitFetchPlan>>;
   cancelContact(scope: string, token: string): Promise<void>;
   /** Prepare an amend or SSH-signed commit. The agent is contacted only on confirmation. */
   planCommit(scope: string, version: string, message: string, amend: boolean, publicKey: string | null):
