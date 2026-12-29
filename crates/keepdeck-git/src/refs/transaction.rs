@@ -8,7 +8,9 @@ use crate::{
 use std::io::{self, Read, Write};
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+const STOP_GRACE: Duration = Duration::from_millis(500);
 
 pub(crate) struct Transaction {
     child: keepdeck_proc::Helper,
@@ -71,6 +73,9 @@ impl Transaction {
     /// (one per line). Keep its configuration alive until the process exits.
     pub(crate) fn prepare(git: Command, edits: String, deadline: Instant) -> Result<Self, Error> {
         use Error::*;
+        if Instant::now() >= deadline {
+            return Err(Timeout);
+        }
         let (mut child, _stderr) = cmd::spawn(git, Stdio::piped()).map_err(|_| Unavailable)?;
         let mut stdin = child.stdin.take().ok_or(Unavailable)?;
         let mut stdout = child.stdout.take().ok_or(Unavailable)?;
@@ -108,6 +113,9 @@ impl Transaction {
                 mpsc::RecvTimeoutError::Disconnected => Unavailable,
             })??;
         transaction.child.stdin = Some(input);
+        if Instant::now() >= deadline {
+            return Err(Timeout);
+        }
         Ok(transaction)
     }
 
@@ -118,6 +126,11 @@ impl Transaction {
     /// False means the caller must observe the refs before drawing any
     /// conclusion. Never retry a write on the strength of a lost reply.
     pub(crate) fn commit(mut self, deadline: Instant) -> bool {
+        // Keep stdin here for Drop to abort if verification used up the
+        // remaining time. Once sent, the commit outcome can be uncertain.
+        if Instant::now() >= deadline {
+            return false;
+        }
         let Some(mut input) = self.child.stdin.take() else {
             return false;
         };
@@ -136,15 +149,18 @@ impl Drop for Transaction {
         if let Some(mut stdin) = self.child.stdin.take() {
             let _ = writeln!(stdin, "abort");
             drop(stdin);
-            if self
-                .child
-                .wait_until(Instant::now() + cmd::GIT_TIMEOUT)
-                .is_some()
-            {
+            if self.child.wait_until(Instant::now() + STOP_GRACE).is_some() {
                 return;
             }
         }
-        if !matches!(self.child.try_wait(), Ok(Some(_))) {
+        if matches!(self.child.try_wait(), Ok(Some(_))) {
+            return;
+        }
+        // During prepare the worker still owns stdin. Git may already
+        // hold some locks while waiting for another. Let Git's signal
+        // handler remove only its own locks before escalating.
+        self.child.terminate_tree();
+        if self.child.wait_until(Instant::now() + STOP_GRACE).is_none() {
             self.child.kill_tree();
             let _ = self.child.wait();
         }
@@ -154,7 +170,46 @@ impl Drop for Transaction {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
+
+    #[test]
+    fn lost_prepare_reply_and_expired_commit_release_only_owned_locks() {
+        use crate::support::git;
+        use std::fs;
+
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path();
+        git(repo, &["init", "-qb", "main"], b"");
+        git(repo, &["commit", "--allow-empty", "-qm", "root"], b"");
+        let oid = git(repo, &["rev-parse", "HEAD"], b"");
+        let tags = repo.join(".git/refs/tags");
+        fs::create_dir_all(&tags).unwrap();
+        let foreign = tags.join("foreign.lock");
+        fs::write(&foreign, b"another writer").unwrap();
+        let prepare = || {
+            let (command, _) = guard::command(repo, &["update-ref", "--stdin"]);
+            let edits = format!("create refs/tags/a {oid}\ncreate refs/tags/b {oid}\n");
+            let tx = Transaction::prepare(command, edits, Instant::now() + cmd::GIT_TIMEOUT).unwrap();
+            assert!(tags.join("a.lock").exists() && tags.join("b.lock").exists());
+            tx
+        };
+        let unchanged = || {
+            for name in ["a", "b", "a.lock", "b.lock"] {
+                assert!(!tags.join(name).exists(), "{name}");
+            }
+            assert_eq!(fs::read(&foreign).unwrap(), b"another writer");
+        };
+
+        // Hold the writer open as the worker does until delivery of the
+        // prepare reply. No abort or EOF is available on this path.
+        let mut tx = prepare();
+        let writer = tx.child.stdin.take().unwrap();
+        drop(tx);
+        unchanged();
+        drop(writer);
+
+        assert!(!prepare().commit(Instant::now()));
+        unchanged();
+    }
 
     #[test]
     fn stalled_reader_cannot_hold_a_large_batch_past_prepare_timeout() {
