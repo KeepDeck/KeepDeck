@@ -33,6 +33,7 @@ use std::{
     time::Duration,
 };
 
+mod mcp;
 mod notices;
 mod pinned;
 

@@ -11,6 +11,7 @@
 
 pub(crate) mod bridge;
 pub(crate) mod connections;
+pub(crate) mod git;
 pub mod library;
 pub(crate) mod server;
 pub(crate) mod shim;
@@ -57,6 +58,36 @@ pub fn mcp_enable<R: tauri::Runtime>(app: tauri::AppHandle<R>, server: State<Mcp
 pub fn mcp_disable(server: State<McpServer>) {
     server.disable();
     log::info!("mcp: socket down");
+}
+
+#[tauri::command]
+pub(crate) fn mcp_admit<R: tauri::Runtime>(
+    webview: tauri::Webview<R>,
+    bridge: State<McpBridge>,
+    id: u64,
+    challenge: String,
+    name: Option<String>,
+    epoch: Option<String>,
+) {
+    if webview.label() == crate::window_frame::MAIN {
+        bridge.native.decide(id, &challenge, name, epoch);
+    }
+}
+
+#[tauri::command]
+pub(crate) fn mcp_review_seats<R: tauri::Runtime>(
+    webview: tauri::Webview<R>,
+    bridge: State<McpBridge>,
+    page: u64,
+    sequence: u64,
+    seats: Vec<crate::discussions::mcp::Seat>,
+) {
+    if webview.label() == crate::window_frame::MAIN {
+        let owner = bridge.native.owner.clone();
+        if owner.replace(page, sequence, seats) {
+            tauri::async_runtime::spawn_blocking(move || owner.refresh());
+        }
+    }
 }
 
 #[tauri::command]

@@ -1,0 +1,225 @@
+use super::*;
+use crate::{
+    discussions::mcp::Seat,
+    mcp::{bridge::McpBridge, git::Intent},
+};
+use serde_json::{json, Value};
+
+fn seat(assignment: &str, epoch: &str) -> Seat {
+    serde_json::from_value(json!({"pane":"pane-1","session":7,"assignment":assignment,
+        "workspace":ws().0,"instance":"ws-a#1","team":"team-r","role":"impl",
+        "roleId":null,"shared":true,"epoch":epoch}))
+    .unwrap()
+}
+
+fn setup(dir: &Path, repo: &Path, assignment: &str) -> (Host, McpBridge) {
+    let host = Host::with_root(
+        dir,
+        assignment,
+        Forget::default().gate(),
+        7,
+        repo.to_str().unwrap(),
+    );
+    let bridge = McpBridge::default();
+    let owner = &bridge.native.owner;
+    owner.connect(host.db.clone());
+    assert!(owner.replace(host.page(), 1, vec![seat(assignment, "live")]));
+    owner.refresh();
+    (host, bridge)
+}
+
+fn line(tool: &str, args: Value) -> Value {
+    json!({"jsonrpc":"2.0","id":"original","method":"tools/call",
+        "params":{"name":format!("keepdeck_git_{tool}"),"arguments":args}})
+}
+
+fn call(bridge: &McpBridge, tool: &str, args: Value) -> Value {
+    let rpc = bridge.review_test_line(line(tool, args).to_string(), || "live".into());
+    assert_eq!(rpc["id"], "original");
+    assert!(rpc.get("result").is_some(), "{rpc}");
+    serde_json::from_str(rpc["result"]["content"][0]["text"].as_str().unwrap()).unwrap()
+}
+
+fn diff(bridge: &McpBridge) -> Value {
+    let changes = call(bridge, "changes", json!({}));
+    assert_eq!(changes.as_object().unwrap().len(), 2);
+    assert_eq!(
+        changes["changes"][0],
+        json!({"index":0,"path":"a","staged":".","unstaged":"M"})
+    );
+    call(
+        bridge,
+        "diff",
+        json!({"version":changes["version"],"index":0,"view":"working"}),
+    )
+}
+
+#[test]
+fn closed_dock_uses_the_live_assignment_for_private_drafts_and_public_authors() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let repo = working_repo(dir);
+    let (host, bridge) = setup(dir, &repo, FIRST);
+    let file = diff(&bridge);
+    assert_eq!(file["after"]["content"]["text"], "after\n");
+    let mut create = json!({"file":file["file"],"snapshot":file["snapshot"],"side":"after","first":0,
+        "end":1,"body":"private","key":"create"});
+    let draft = call(&bridge, "create", create.clone())["result"]["draft"].clone();
+    assert_eq!(draft["body"], "private");
+    assert_eq!(draft["anchor"]["lines"], json!({"start":0,"end":1}));
+    assert_eq!(
+        call(&bridge, "create", create.clone())["result"]["draft"],
+        draft
+    );
+    let uid = &draft["message"]["reviewUid"];
+    let message = &draft["message"]["messageId"];
+    drop((bridge, host));
+
+    let (host, bridge) = setup(dir, &repo, OTHER);
+    let other = diff(&bridge);
+    assert_eq!(
+        call(&bridge, "drafts", json!({"file":other["file"]}))["result"]["items"],
+        json!([])
+    );
+    let edit = call(
+        &bridge,
+        "edit",
+        json!({"file":other["file"],"snapshot":other["snapshot"],
+        "review":uid,"message":message,"version":draft["version"],"body":"forged","key":"edit"}),
+    );
+    assert_eq!(edit["code"], "missing");
+    assert_eq!(
+        call(&bridge, "drafts", json!({"file":file["file"]}))["code"],
+        "denied"
+    );
+    drop((host, bridge));
+
+    let (_host, bridge) = setup(dir, &repo, FIRST);
+    let file = diff(&bridge);
+    create["file"] = file["file"].clone();
+    assert_eq!(call(&bridge, "create", create)["result"]["draft"], draft);
+    let published = call(
+        &bridge,
+        "publish",
+        json!({"file":file["file"],"snapshot":file["snapshot"],
+        "review":uid,"round":draft["round"],"selected":json!([{"messageId":message,"version":draft["version"]}]).to_string(),
+        "key":"publish"}),
+    );
+    assert_eq!(published["result"]["kind"], "publication", "{published}");
+    let review = call(
+        &bridge,
+        "review",
+        json!({"file":file["file"],"snapshot":file["snapshot"],"review":uid,"page":"threads"}),
+    );
+    assert_eq!(
+        review["result"]["items"]["rows"][0]["root"]["author"],
+        json!({"kind":"agent","assignmentUuid":FIRST}),
+        "{review}"
+    );
+}
+
+#[test]
+fn invalid_frames_revocation_timeout_and_replacement_do_not_release_results() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let repo = working_repo(dir);
+    let (host, bridge) = setup(dir, &repo, FIRST);
+    let owner = &bridge.native.owner;
+    let begin = |session, via| owner.begin("pane-1", session, via, Intent::Changes, deadline());
+    assert!(begin(None, true).is_none());
+    assert!(begin(Some(8), true).is_none());
+    assert!(begin(Some(7), false).is_none());
+    for id in [
+        Value::Null,
+        json!(false),
+        json!([]),
+        json!(1.5),
+        json!(9007199254740992u64),
+    ] {
+        let mut msg = line("changes", json!({}));
+        msg["id"] = id;
+        assert!(bridge
+            .review_test_line(msg.to_string(), || panic!())
+            .get("error")
+            .is_some());
+    }
+    let revoke = bridge.review_test_line(line("changes", json!({})).to_string(), || {
+        assert!(owner.replace(host.page(), 2, vec![]));
+        assert!(owner.replace(host.page(), 3, vec![seat(FIRST, "next")]));
+        assert!(!owner.replace(host.page(), 1, vec![seat(FIRST, "live")]));
+        "live".into()
+    });
+    assert!(revoke.get("error").is_some());
+    owner.refresh();
+    let cancel = crate::discussions::mcp::Cancellation::default();
+    cancel.cancel();
+    assert!(!begin(Some(7), true)
+        .unwrap()
+        .run("next", &cancel, |_| panic!(), |_| panic!()));
+    let call = begin(Some(7), true).unwrap();
+    fs::rename(&repo, dir.join("old")).unwrap();
+    working_repo(dir);
+    assert!(!call.run("next", &Default::default(), |_| panic!(), |_| panic!()));
+    assert!(owner.replace(host.page(), 4, vec![seat(OTHER, "wrong")]));
+    assert!(begin(Some(7), true).is_none());
+}
+
+#[test]
+fn losing_delivery_after_commit_allows_the_same_key_to_recover_only_one_draft() {
+    use keepdeck_git_operations::infrastructure::review::{Action, Pane};
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let repo = working_repo(dir);
+    let (host, bridge) = setup(dir, &repo, FIRST);
+    let file = diff(&bridge);
+    let owner = &bridge.native.owner;
+    let intent = Intent::Review {
+        file: file["file"].as_str().unwrap().into(),
+        snapshot: Some(file["snapshot"].as_str().unwrap().into()),
+        action: Action::Create {
+            review: None,
+            side: Pane::After,
+            first: 0,
+            end: 1,
+            body: "lost".into(),
+            key: "retry".into(),
+        },
+    };
+    let work = owner
+        .begin("pane-1", Some(7), true, intent, deadline())
+        .unwrap();
+    let mut committed = None;
+    assert!(!work.run(
+        "live",
+        &Default::default(),
+        |answer| {
+            committed = Some(answer.unwrap());
+            assert!(owner.replace(host.page(), 2, vec![]));
+            String::new()
+        },
+        |_| panic!()
+    ));
+    assert!(owner.replace(host.page(), 3, vec![seat(FIRST, "live")]));
+    owner.refresh();
+    let file = diff(&bridge);
+    let retry = call(
+        &bridge,
+        "create",
+        json!({"file":file["file"],"snapshot":file["snapshot"],"side":"after","first":0,
+        "end":1,"body":"lost","key":"retry"}),
+    );
+    assert_eq!(committed, Some(retry));
+    let drafts = call(&bridge, "drafts", json!({"file":file["file"]}));
+    assert_eq!(drafts["result"]["items"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn nested_assignment_never_borrows_a_parent_checkout() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let sub = working_repo(dir).join("nested");
+    fs::create_dir(&sub).unwrap();
+    let (_host, bridge) = setup(dir, &sub, FIRST);
+    let reply = bridge.review_test_line(line("changes", json!({})).to_string(), || "live".into());
+    assert!(reply.get("error").is_some());
+}

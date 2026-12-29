@@ -22,6 +22,7 @@ use tokio::sync::watch;
 
 pub(crate) mod bridge;
 pub mod mail;
+pub(crate) mod mcp;
 pub(crate) mod review;
 pub(crate) mod storage;
 #[cfg(test)]
@@ -145,16 +146,24 @@ fn live_session(
 
 impl Access {
     fn live<'a>(&'a self, caller: &'a Caller, target: &Target) -> Option<(Identity, Live<'a>)> {
-        let resource = &target.resource;
-        let mut source = Source::from(resource.workspace.as_str());
+        self.live_scope(caller, &target.resource.workspace, &target.resource.instance)
+    }
+
+    fn live_scope<'a>(
+        &'a self,
+        caller: &'a Caller,
+        workspace_id: &str,
+        instance: &str,
+    ) -> Option<(Identity, Live<'a>)> {
+        let mut source = Source::from(workspace_id);
         let mut grant = None;
         let mut pane = None;
         let mut team = None;
         if let Caller::Agent { original, current } = caller {
             let held = current.try_lock().ok()?;
             if held.as_ref()? != original
-                || original.workspace != resource.workspace
-                || original.instance != resource.instance
+                || original.workspace != workspace_id
+                || original.instance != instance
                 || original.resource.is_empty()
             {
                 return None;
@@ -174,7 +183,7 @@ impl Access {
         self.gate.admit(&source).ok()?;
         let state = self.lifecycle.borrow();
         self.lifecycle.has_changed().ok()?;
-        let workspace = WorkspaceId(resource.workspace.clone());
+        let workspace = WorkspaceId(workspace_id.to_owned());
         let machine = &state.value;
         if machine
             .forgotten
@@ -183,7 +192,7 @@ impl Access {
             return None;
         }
         let root = machine.live_roots().0.get(&workspace)?;
-        if root.instance != resource.instance {
+        if root.instance != instance {
             return None;
         }
         let mut sessions = None;
@@ -192,7 +201,7 @@ impl Access {
             Caller::User { page, scope } => {
                 if let Some(scope) = scope {
                     if scope.target().workspace != workspace
-                        || scope.target().instance != resource.instance
+                        || scope.target().instance != instance
                     {
                         return None;
                     }
@@ -210,7 +219,7 @@ impl Access {
                 let rows = self.sessions.borrow();
                 self.sessions.has_changed().ok()?;
                 if fact.workspace != workspace
-                    || fact.instance != resource.instance
+                    || fact.instance != instance
                     || fact.team != team
                     || live_session(machine, &rows.value, &workspace, pane)?
                         != SessionId(original.session)

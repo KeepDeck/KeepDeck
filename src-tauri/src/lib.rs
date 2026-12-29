@@ -424,6 +424,9 @@ fn compose<R: tauri::Runtime>(
                     use tauri::Emitter;
                     let _ = reviews.emit_to(window_frame::MAIN, "review-published", ());
                 }));
+            app.state::<mcp::bridge::McpBridge>().native.owner.connect(
+                app.state::<discussions::Discussions>().inner().clone(),
+            );
             let git_machine = lifecycle.requester();
             app.manage(tauri::async_runtime::block_on(async move { git_operations::start(git_machine, locks, git_journal) }));
             let tasks_gate = gate.clone();
@@ -618,6 +621,8 @@ fn compose<R: tauri::Runtime>(
             mcp::mcp_enable,
             mcp::mcp_disable,
             mcp::mcp_respond,
+            mcp::mcp_admit,
+            mcp::mcp_review_seats,
             mcp::mcp_restart,
             mcp::mcp_connection_command,
             mcp::library::mcp_login,

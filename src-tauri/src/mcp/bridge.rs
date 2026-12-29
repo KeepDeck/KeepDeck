@@ -1,7 +1,8 @@
 //! The socket→webview bridge: MCP requests cross into the webview, where the
 //! command registry lives, and the reply crosses back.
 //!
-//! Why the round-trip: the registry — the deck's single point of command
+//! Reserved native tools take a separate admission-only path in `native`.
+//! For ordinary tools the registry — the deck's single point of command
 //! execution — is TypeScript in the webview. Executing in Rust would mean a
 //! second command surface; forwarding keeps one executor, one validation,
 //! one journal. Each socket line becomes one `deck://mcp/request` event; the
@@ -9,6 +10,8 @@
 //! id until the webview answers via `mcp_respond`. A webview that cannot
 //! answer (closed, reloading, wedged) turns into a bounded JSON-RPC error
 //! instead of a hang.
+
+mod native;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -53,6 +56,8 @@ struct McpRequest {
     /// Taken from this line's admission, never resolved again by pane id.
     session: Option<SessionId>,
     via_service: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    challenge: Option<String>,
 }
 
 /// The JSON-RPC error code of a refused caller: one of the server's own
@@ -120,6 +125,7 @@ struct Pending {
 pub struct McpBridge {
     pub(crate) connections: super::connections::Connections,
     next: AtomicU64,
+    pub(crate) native: native::Native,
     protected: ProtectedTools,
     pending: Mutex<HashMap<u64, Pending>>,
 }
@@ -129,7 +135,7 @@ impl Default for McpBridge {
         Self {
             connections: super::connections::Connections::new(env!("CARGO_PKG_VERSION")),
             next: AtomicU64::default(),
-            // No built-in tool serves protected resources yet.
+            native: native::Native::default(),
             protected: ProtectedTools::default(),
             pending: Mutex::default(),
         }
@@ -347,14 +353,20 @@ pub(crate) fn webview_handler<R: Runtime>(app: AppHandle<R>) -> LineHandler {
             pane,
             session,
             via_service: service.is_some(),
+            challenge: None,
         };
+        let deadline = Instant::now() + REPLY_TIMEOUT;
+        if let Some(reply) = bridge.native_reply(&mut request, deadline, |r| {
+            app.emit_to(crate::window_frame::MAIN, MCP_REQUEST_EVENT, r).is_ok()
+        }) {
+            return reply;
+        }
         if is_notification(line) {
             if let Err(e) = app.emit(MCP_REQUEST_EVENT, &request) {
                 log::warn!("mcp: emitting notification failed: {e}");
             }
             return Reply::Nothing;
         }
-        let deadline = Instant::now() + REPLY_TIMEOUT;
         let denied = || Reply::Line(error_reply(line, CALLER_REFUSED, "resource access denied"));
         let Some((id, reply)) = bridge.begin(&request, deadline) else {
             return denied();
@@ -533,6 +545,7 @@ mod tests {
             pane: "caller".into(),
             session: Some(SessionId(4)),
             via_service: false,
+            challenge: None,
         }
     }
 
