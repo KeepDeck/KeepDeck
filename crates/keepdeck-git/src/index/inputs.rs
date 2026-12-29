@@ -31,6 +31,10 @@ fn inspect(dir: &File, path: &Path) -> Result<Option<Stat>, Error> {
 }
 
 impl Inputs {
+    pub fn empty_file(&self, index: usize) -> bool {
+        matches!(self.files.get(index), Some(Some(stat)) if stat.kind == Kind::File && stat.len == 0)
+    }
+
     pub fn capture(layout: &Layout, action: Action, paths: &[Vec<u8>]) -> Result<Self, Error> {
         let private = open_dir(&layout.private)?;
         let root = open_dir(&layout.root)?;

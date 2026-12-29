@@ -295,3 +295,57 @@ fn preview_never_runs_the_filter_of_an_unselected_racy_entry() {
         .unwrap();
     assert!(!marker.exists());
 }
+
+#[test]
+fn stage_empty_intent_only_when_it_becomes_a_real_entry() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--object-format=sha256"], b"");
+    for name in ["empty", "-next\n", "keep"] {
+        fs::write(root.join(name), b"").unwrap();
+    }
+    git(root, &["add", "-N", "--", "empty", "-next\n", "keep"], b"");
+    let checkout = Checkout::open(root).unwrap();
+    let initial = index(root);
+    let empty = [b"empty".to_vec()];
+    let first = prepare(&checkout, Stage, &empty).unwrap();
+    assert_eq!(index(root), initial);
+    let change = &first.changes()[0];
+    assert!(change.before.is_none());
+    assert_eq!(
+        change.after.as_ref().unwrap().oid.as_ref(),
+        git(root, &["hash-object", "--stdin"], b"")
+    );
+    first.apply(&checkout).unwrap();
+    assert_eq!(
+        git(root, &["diff", "--cached", "--name-only"], b""),
+        "empty"
+    );
+    assert_eq!(
+        prepare(&checkout, Stage, &empty).unwrap_err(),
+        Error::Invalid
+    );
+    fs::write(root.join("new"), b"new").unwrap();
+    let batch = [b"-next\n".to_vec(), b"new".to_vec()];
+    let plan = prepare(&checkout, Stage, &batch).unwrap();
+    assert!(plan
+        .changes()
+        .iter()
+        .all(|change| change.before.is_none() && change.after.is_some()));
+    plan.apply(&checkout).unwrap();
+    assert_eq!(
+        git(root, &["diff", "--cached", "--name-only", "-z"], b""),
+        "-next\n\0empty\0new\0"
+    );
+    assert_eq!(git(root, &["diff", "--name-only"], b""), "keep");
+
+    // A concurrent add clears intent without changing ls-files --stage.
+    let keep = [b"keep".to_vec()];
+    let pending = prepare(&checkout, Stage, &keep).unwrap();
+    let entries = git(root, &["ls-files", "-v", "--stage"], b"");
+    git(root, &["add", "keep"], b"");
+    assert_eq!(git(root, &["ls-files", "-v", "--stage"], b""), entries);
+    let current = index(root);
+    assert_eq!(pending.apply(&checkout), Err(Error::Changed));
+    assert_eq!(index(root), current);
+}

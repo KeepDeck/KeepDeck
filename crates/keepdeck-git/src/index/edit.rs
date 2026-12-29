@@ -139,6 +139,36 @@ impl<'a> Edit<'a> {
         Ok(())
     }
 
+    // ls-files reports the empty blob for both an intent and a staged
+    // empty file. Against the empty tree only real entries are additions,
+    // even on an unborn branch or when HEAD already contains this path.
+    fn staged(&self, tree: &str, positions: &HashMap<&[u8], usize>) -> Result<Vec<bool>, Error> {
+        let names = self.git(
+            &[
+                "diff-index",
+                "--cached",
+                "--ita-invisible-in-index",
+                "--no-renames",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--ignore-submodules=all",
+                "--name-only",
+                "-z",
+                tree,
+                "--",
+            ],
+            &[],
+            INDEX_BYTES,
+        )?;
+        let mut staged = vec![false; positions.len()];
+        for name in names.split(|b| *b == 0) {
+            if let Some(&i) = positions.get(name) {
+                staged[i] = true;
+            }
+        }
+        Ok(staged)
+    }
+
     pub fn build(&mut self, action: Action, paths: &[Vec<u8>]) -> Result<Vec<Change>, Error> {
         self.standalone()?;
         let list = ["ls-files", "--sparse", "-v", "--stage", "-z"];
@@ -148,10 +178,25 @@ impl<'a> Edit<'a> {
             .enumerate()
             .map(|(i, p)| (p.as_slice(), i))
             .collect();
-        let (old, rest) = entries(&before, &positions)?;
+        let (mut old, rest) = entries(&before, &positions)?;
+        let mut visibility = None;
         match (action, &self.base.oid) {
             (Action::Stage, _) => {
                 self.attributes(paths)?;
+                if old
+                    .iter()
+                    .enumerate()
+                    .any(|(i, entry)| entry.is_some() && self.inputs.empty_file(i))
+                {
+                    let output = self.git(&["hash-object", "-t", "tree", "--stdin"], &[], 65)?;
+                    let tree = std::str::from_utf8(&output)
+                        .map_err(|_| Unavailable)?
+                        .trim_end();
+                    if !is_commit_sha(tree) {
+                        return Err(Unavailable);
+                    }
+                    visibility = Some((tree.to_owned(), self.staged(tree, &positions)?));
+                }
                 self.git(
                     &["check-ignore", "-z", "--stdin"],
                     paths,
@@ -195,6 +240,15 @@ impl<'a> Edit<'a> {
         let (new, remaining) = entries(&after, &positions)?;
         if rest != remaining {
             return Err(Unsupported);
+        }
+        if let Some((tree, was_staged)) = visibility {
+            let staged = self.staged(&tree, &positions)?;
+            for (i, entry) in old.iter_mut().enumerate() {
+                if self.inputs.empty_file(i) && *entry == new[i] && !was_staged[i] && staged[i] {
+                    // Report the same absent index side as porcelain for .A.
+                    *entry = None;
+                }
+            }
         }
         paths
             .iter()
