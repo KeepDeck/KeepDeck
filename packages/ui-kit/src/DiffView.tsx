@@ -59,6 +59,15 @@ function WindowedDiff({ lines, sources, mode, scrollRef, wrap, lang, side, setSi
   }) {
   const colors = useHighlights([sources.before.text, sources.after.text], lang);
   const rows = useRowWindow({ rows: lines, keyOf: diffKey, estimate: LINE_HEIGHT, scrollRef });
+  const adjusting = useRef<{ lines: DiffRow[]; index: number; top: number; width: number; height: number } | null>(null);
+  // Check for a reader's scroll before useCodeLayout compensates for newly
+  // measured rows above the viewport. That compensation can also move it.
+  useLayoutEffect(() => {
+    const target = adjusting.current;
+    const panel = scrollRef.current;
+    if (target && (!wrap || target.lines !== lines || !panel || target.top !== panel.scrollTop ||
+      target.width !== panel.clientWidth || target.height !== panel.clientHeight)) adjusting.current = null;
+  });
   useCodeLayout(rows, scrollRef, wrap, mode);
   const waiting = useRef<{ side: Side; line: number } | null>(null);
   const previous = useRef<{ mode: DiffMode; edit?: DiffRow } | null>(null);
@@ -92,18 +101,28 @@ function WindowedDiff({ lines, sources, mode, scrollRef, wrap, lang, side, setSi
     const last = previous.current;
     const pending = waiting.current;
     waiting.current = null;
+    if (pending || selection || findBar) adjusting.current = null;
     if (pending) reveal(pending.side, pending.line);
     else if (last?.mode !== mode) {
       if (selection) reveal(selection.side, rowFor(selection.source, selection.focus));
       else if (mode !== "file") {
         const edit = last?.edit;
-        if (edit?.before !== undefined) reveal("before", edit.before);
-        else if (edit?.after !== undefined) reveal("after", edit.after);
-        else if (mode !== "hunks" && (!last || last.mode === "hunks")) {
-          const first = lines.findIndex(row => row.kind === "change");
-          if (first >= 0) revealCodeLine(rows, panel, first);
+        let index = -1;
+        if (edit?.before !== undefined) index = diffIndex(lines, "before", edit.before);
+        else if (edit?.after !== undefined) index = diffIndex(lines, "after", edit.after);
+        else if (mode !== "hunks" && (!last || last.mode === "hunks")) index = lines.findIndex(row => row.kind === "change");
+        if (index >= 0) {
+          revealCodeLine(rows, panel, index);
+          if (wrap && !findBar && !rows.items.some(item => item.index === index)) {
+            adjusting.current = { lines, index, top: panel.scrollTop, width: panel.clientWidth, height: panel.clientHeight };
+          }
         }
       }
+    } else if (adjusting.current && rows.items.some(item => item.index === adjusting.current?.index)) {
+      // One correction when the target window mounts. A long wrapped line
+      // above the edit can push it outside the estimated viewport.
+      revealCodeLine(rows, panel, adjusting.current.index);
+      adjusting.current = null;
     }
 
     // Only the visible slice counts. Overscan may include an earlier hunk.

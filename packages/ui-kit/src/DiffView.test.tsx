@@ -73,6 +73,40 @@ describe("DiffView", () => {
     expect(box.scrollTop).toBe(100);
   });
 
+  it.each(["inline", "split"] as const)("corrects the %s reveal after wrapped context is measured", async (mode) => {
+    const rect = Element.prototype.getBoundingClientRect;
+    Element.prototype.getBoundingClientRect = function () {
+      return this.matches(".kd-code--wrap .kd-code__row") && this.textContent?.includes("wide")
+        ? new DOMRect(0, 0, 800, 260) : rect.call(this);
+    };
+    const prefix = "same\n".repeat(89) + "wide" + " lorem".repeat(200) + "\n";
+    const edits = [{ before: 90, after: 90, removed: 1, added: 1 }];
+    const display = (view: DiffMode) => show(view, prefix + before, prefix + after, edits, true);
+    const scroll = () => act(() => { panel.dispatchEvent(new Event("scroll")); });
+    for (const view of [mode, "hunks", mode] as const) {
+      await display(view);
+      // The first scroll mounts the estimated window, the second the corrected one.
+      scroll();
+      scroll();
+      const row = panel.querySelector(".kd-diff__before")?.closest<HTMLElement>(".kd-code__row");
+      if (!row) throw new Error("Missing edit");
+      const top = Number.parseFloat(row.style.top);
+      expect(top).toBeGreaterThanOrEqual(panel.scrollTop);
+      expect(top + row.offsetHeight).toBeLessThanOrEqual(panel.scrollTop + panel.clientHeight);
+    }
+  });
+
+  it("leaves a manual scroll alone while a wrapped edit is still mounting", async () => {
+    const prefix = "same\n".repeat(90);
+    await show("inline", prefix + before, prefix + after, [{ before: 90, after: 90, removed: 1, added: 1 }], true);
+    act(() => {
+      // The target stays mounted in overscan just below the visible window.
+      panel.scrollTop = 1380;
+      panel.dispatchEvent(new Event("scroll"));
+    });
+    expect(panel.scrollTop).toBe(1380);
+  });
+
   it("keeps the visible edit when leaving collapsed hunks, even with another edit just above the viewport", async () => {
     const prefix = "same\n".repeat(80);
     const gap = "gap\n".repeat(100);
