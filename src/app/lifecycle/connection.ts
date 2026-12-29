@@ -25,7 +25,7 @@ export interface LifecycleConnectionPorts {
 
 export interface LifecycleConnectionDeps {
   ports: LifecycleConnectionPorts;
-  snapshot: Pick<LifecycleSnapshot, "receive" | "current">;
+  snapshot: Pick<LifecycleSnapshot, "receive" | "current" | "startDelivery" | "dispose">;
   /** The deck as it loaded, and how — null while it is still loading. */
   loaded(): { workspaces: readonly Workspace[]; load: DeckLoad } | null;
   /** Be told when the load settles. */
@@ -106,11 +106,12 @@ export function connectLifecycle(deps: LifecycleConnectionDeps): LifecycleConnec
 
   async function connect(): Promise<void> {
     await deps.ports.subscribe((heard) => {
-      // Even if the handshake reply was lost, the channel still carries
-      // commands and the machine's final stop notification.
+      // Keep hearing the machine's state and final stop even if boot fails.
+      // Taking a version does not yet let an owner write the loading deck.
       if (disposed) return;
       if (heard.kind === "stopped") {
         disposed = true;
+        deps.snapshot.dispose();
         end();
         deps.stopped();
         return;
@@ -131,6 +132,11 @@ export function connectLifecycle(deps: LifecycleConnectionDeps): LifecycleConnec
         const reason = reply.answer.refusal.kind;
         if (reason !== "busy") return fail(`lifecycle: the boot handshake was refused (${reason})`);
         reconnect = true;
+      } else if (reply.answer.kind !== "booted") {
+        return fail(`lifecycle: unexpected handshake answer ${reply.answer.kind}`);
+      } else if (load !== "loaded" && load !== "quarantined") {
+        // The machine records the failed load and answers Booted with its barrier still up.
+        return fail(`lifecycle: cannot boot with deck load ${load}`);
       }
     }
     if (reconnect) {
@@ -148,6 +154,7 @@ export function connectLifecycle(deps: LifecycleConnectionDeps): LifecycleConnec
     }
     ready = true;
     deps.booted();
+    deps.snapshot.startDelivery();
     acknowledge();
   }
 
@@ -162,6 +169,7 @@ export function connectLifecycle(deps: LifecycleConnectionDeps): LifecycleConnec
     },
     dispose() {
       disposed = true;
+      deps.snapshot.dispose();
       end();
     },
   };

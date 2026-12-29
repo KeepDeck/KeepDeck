@@ -2,12 +2,12 @@ import { expect, it, vi } from "vitest";
 import { createDeckStore } from "../src/app/deckStore";
 import { connectLifecycle, type LifecycleConnectionPorts } from "../src/app/lifecycle/connection";
 import { createStartFacts, createStartFactsSender } from "../src/app/lifecycle/startFacts";
+import { createLifecycleSnapshot } from "../src/app/lifecycleSnapshot";
 import { createGitOperations } from "../src/app/plugins/gitOperations";
 import { deckState, workspace } from "../src/domain/deck/reducer.testSupport";
 import { gitOperations } from "../src/ipc/gitOperations";
 import { starts, versioned } from "../src/ipc/generated/lifecycle/examples";
 import type { StartFacts } from "../src/ipc/generated/lifecycle/StartFacts";
-import type { Snapshot } from "../src/ipc/generated/lifecycle/Snapshot";
 
 it.each(["restart", "reload"])("opens Git only after lifecycle accepts this page's roots on %s", async mode => {
   const ws = workspace("ws", []);
@@ -21,15 +21,20 @@ it.each(["restart", "reload"])("opens Git only after lifecycle accepts this page
   const handshake = vi.fn<LifecycleConnectionPorts["handshake"]>().mockResolvedValue({
     kind: "answered", answer: { kind: "booted", finishing: [] },
   });
-  let current: Snapshot | null = null;
+  const owner = { carry: vi.fn() };
+  const snapshot = createLifecycleSnapshot({
+    owners: { deck: owner, mail: owner, runState: owner, notices: owner, forkStep: owner, plugins: owner },
+    answer: vi.fn(), hookEnded: vi.fn(), warn: vi.fn(),
+  });
   const connection = connectLifecycle({
     ports: { subscribe, handshake },
-    snapshot: { current: () => current, receive: next => { current = next.snapshot; } },
+    snapshot,
     loaded: () => ({ workspaces: [ws], load: "loaded" }), subscribeLoaded: () => () => {},
     starts: facts.current, resumeStarts: facts.resumeAfter, booted: vi.fn(), stopped: vi.fn(), warn: vi.fn(),
   });
+  let version = 0;
   const notify = (seq: number) => subscribe.mock.calls[0][0]({ kind: "snapshot", versioned: {
-    ...versioned, version: seq, snapshot: { ...versioned.snapshot, open: true, starts: { ...starts, seq } },
+    version: ++version, snapshot: { ...versioned.snapshot, commands: [], open: true, starts: { ...starts, seq } },
   } });
   const send = vi.fn<(set: StartFacts) => Promise<void>>().mockResolvedValue(undefined);
   const sender = createStartFactsSender({ facts, send, taken: connection.taken, subscribe: connection.subscribe, warn: vi.fn() });
