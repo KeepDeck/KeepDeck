@@ -270,7 +270,11 @@ function Panel({ session, graph, git, preview, clipboard }: {
   useEffect(() => {
     const owner = panel.current?.ownerDocument.defaultView;
     if (!owner) return;
-    const refresh = () => { if (!exporting.current) session.refresh(); };
+    const refresh = () => {
+      // Returning with a copied URL must not replace the setup form
+      // or dismiss an installation warning. Open still probes explicitly.
+      if (!exporting.current && !session.getSnapshot().setup) session.refresh();
+    };
     owner.addEventListener("focus", refresh);
     return () => owner.removeEventListener("focus", refresh);
   }, [facts.place, session, exporting]);

@@ -1665,6 +1665,28 @@ it("opens only an assigned root and never initializes the previous folder", asyn
   expect(setup.run).not.toHaveBeenCalled();
 });
 
+it.each(["partial", "unknown"] as const)("keeps the clone URL and %s warning across window focus", async value => {
+  const run = vi.fn<GitSetupAccess["run"]>().mockResolvedValue({ ok: true, value });
+  const { discover } = await client([], [], [], undefined, { cwd: "/root", run, close: vi.fn() });
+  act(() => setupButton("Clone").click());
+  const input = present(host.querySelector<HTMLInputElement>(".kdg-setup input"), "source");
+  const url = "https://example.invalid/team/project";
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, url);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const focus = () => act(async () => { window.dispatchEvent(new Event("focus")); });
+  await focus();
+  expect(host.querySelector<HTMLInputElement>(".kdg-setup input")?.value).toBe(url);
+  await act(async () => setupButton("Clone here").click());
+  await focus();
+  expect(host.querySelector(".kdg-setup [role=status]")?.textContent).toContain("Inspect the folder");
+  expect(discover).toHaveBeenCalledOnce();
+  await act(async () => setupButton("Open").click());
+  expect(discover).toHaveBeenCalledTimes(2);
+  expect(run).toHaveBeenCalledOnce();
+});
+
 it("waits for the clone result after cancel and does not repeat a partial install", async () => {
   let finish!: (value: Awaited<ReturnType<GitSetupAccess["run"]>>) => void;
   const run = vi.fn<GitSetupAccess["run"]>().mockImplementation(() => new Promise(resolve => { finish = resolve; }));
