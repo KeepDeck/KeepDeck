@@ -149,7 +149,7 @@ impl Teardown {
     /// the membership is the one the additive operations before it left.
     pub fn capture(&mut self, world: &World, workspace: &WorkspaceId) {
         if let Some(row) = world.workspaces.get(workspace) {
-            self.space = Some(row.branch_space().clone());
+            self.space = row.repo.clone();
         }
         match self.kind {
             model::Teardown::CloseWorkspace | model::Teardown::Archive => {

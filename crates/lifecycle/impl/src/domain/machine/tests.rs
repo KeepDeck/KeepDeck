@@ -9559,6 +9559,45 @@ fn root_write_reserves_branch_names_until_release_without_rebinding_a_team() {
 }
 
 #[test]
+fn a_delayed_branch_read_blocks_new_names_until_its_plan_holds_the_observed_names() {
+    for (origin, busy) in [(Some("/shared"), true), (Some("/different"), false), (None, true)] {
+        let mut sim = Sim::starting(root_facts());
+        sim.intent(Intent::Describe { workspace: ws(), name: "app".into(), cwd: Dir::new("/repo"), worktree_base: None, repo: origin.map(Dir::new) });
+        sim.intent(Intent::Describe { workspace: elsewhere(), name: "b".into(), cwd: Dir::new("/b"), worktree_base: None, repo: Some(Dir::new("/shared")) });
+        sim.close(disband("1", consent_for_team_1()));
+        for _ in 0..4 {
+            sim.write_journals();
+            sim.apply(|_| true);
+            sim.save();
+            for effect in sim.owed() {
+                if let Effect::Stop { session, .. } = effect {
+                    sim.send(Event::SessionEnded { session });
+                }
+            }
+        }
+        let (op, path) = sim.owed().into_iter().find_map(|e| match e {
+            Effect::ReadBranches { op, path, .. } => Some((op, path)),
+            _ => None,
+        }).expect("read before cleanup");
+        let begin = |sim: &mut Sim, name: &str| {
+            let ask = sim.next_ask();
+            let generation = sim.state.live_roots().0[&elsewhere()].directory.generation;
+            let claim = keepdeck_lifecycle_api::BranchClaim { names: vec![name.into()], changes_attachment: false };
+            sim.send(Event::BeginRootWrite { ask, workspace: elsewhere(), team: None, generation, claim });
+            sim.answer(ask).unwrap()
+        };
+        if !busy {
+            assert!(matches!(begin(&mut sim, "feature"), Answer::Leased { .. }));
+            continue;
+        }
+        assert_eq!(begin(&mut sim, "feature"), Answer::refused(Refusal::Busy));
+        sim.send(Event::BranchesRead { op, path, result: Ok(vec!["feature".into()]) });
+        assert_eq!(begin(&mut sim, "feature"), Answer::refused(Refusal::LocationHeld));
+        assert!(matches!(begin(&mut sim, "free"), Answer::Leased { .. }));
+    }
+}
+
+#[test]
 fn a_root_write_holds_the_original_repository_when_its_workspace_moves() {
     for origin in [Some(Dir::new("/repo/.git")), None] {
         let mut sim = Sim::starting(root_facts());

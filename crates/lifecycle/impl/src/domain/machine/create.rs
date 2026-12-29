@@ -406,58 +406,61 @@ pub(super) fn shares_branches(state: &State, asking: &WorkspaceId, owner: &Works
 pub(super) fn held(state: &State, workspace: &WorkspaceId) -> Held {
     let mine = space_of(state, workspace);
     let mut held = Held::default();
-    let mut hold = |path: &Dir, branches: &mut dyn Iterator<Item = String>, theirs: Option<&Dir>| {
+    let mut hold = |path: &Dir, branches: &mut dyn Iterator<Item = String>, shared: bool| {
         held.paths.insert(path.clone());
-        if counts(mine, theirs) {
+        if shared {
             held.branches.extend(branches);
         }
     };
     for team in state.world.teams.values() {
-        let theirs = space_of(state, &team.workspace);
+        let shared = counts(mine, space_of(state, &team.workspace));
         match &team.at {
-            TeamAt::Attached { cwd, branch } => hold(cwd, &mut branch.clone().into_iter(), theirs),
-            TeamAt::Creating { ticket, .. } | TeamAt::Failed { ticket } => hold(&ticket.path, &mut std::iter::once(ticket.branch.clone()), theirs),
+            TeamAt::Attached { cwd, branch } => hold(cwd, &mut branch.clone().into_iter(), shared),
+            TeamAt::Creating { ticket, .. } | TeamAt::Failed { ticket } => hold(&ticket.path, &mut std::iter::once(ticket.branch.clone()), shared),
             TeamAt::Unplaced => {}
         }
     }
     for op in state.ops.values() {
         if let Some(job) = super::managed::job(op) {
             let ticket = &job.request.ticket;
-            hold(&Dir::new(&ticket.path), &mut ticket.branch.clone().into_iter(), Some(&job.space));
+            hold(&Dir::new(&ticket.path), &mut ticket.branch.clone().into_iter(), counts(mine, Some(&job.space)));
             if let Some(path) = job.destination() {
-                hold(&path, &mut std::iter::empty(), Some(&job.space));
+                hold(&path, &mut std::iter::empty(), counts(mine, Some(&job.space)));
             }
         }
         if let Some(create) = create_of(op) {
-            let theirs = space_of(state, &op.workspace);
+            let shared = counts(mine, space_of(state, &op.workspace));
             if let Some(ticket) = &create.ticket {
-                hold(&ticket.path, &mut std::iter::once(ticket.branch.clone()), theirs);
+                hold(&ticket.path, &mut std::iter::once(ticket.branch.clone()), shared);
             }
             if let Some((path, branch)) = &create.probing {
-                hold(path, &mut std::iter::once(branch.clone()), theirs);
+                hold(path, &mut std::iter::once(branch.clone()), shared);
             }
         }
         if let Some(teardown) = op.teardown() {
-            let theirs = teardown.space.as_ref();
+            // Until the last answer arrives the worker may already have
+            // released the repository lock with another name in flight.
+            let shared = same_repository(state, workspace, teardown.space.as_ref());
+            held.reading |= !teardown.reading.is_empty() && shared;
             for removal in &teardown.removals {
-                hold(&removal.path, &mut removal.branches.iter().cloned(), theirs);
+                hold(&removal.path, &mut removal.branches.iter().cloned(), shared);
             }
             for folder in &teardown.consent.folders {
-                hold(&folder.path, &mut folder.branch.clone().into_iter(), theirs);
+                hold(&folder.path, &mut folder.branch.clone().into_iter(), shared);
             }
         }
     }
     for writer in state.writers.values() {
-        if writer_covers(state, workspace, writer.space.as_ref()) {
+        if same_repository(state, workspace, writer.space.as_ref()) {
             held.branches.extend(writer.branches.iter().cloned());
         }
     }
     held
 }
 
-/// A Git writer can outlive both its workspace row and the binding to
+/// A Git writer or cleanup can outlive both its workspace row and the binding to
 /// the original checkout. Only two known, distinct repositories exclude it.
-pub(super) fn writer_covers(state: &State, workspace: &WorkspaceId, origin: Option<&Dir>) -> bool {
+pub(super) fn same_repository(state: &State, workspace: &WorkspaceId, origin: Option<&Dir>) -> bool {
     let repo = state.world.workspaces.get(workspace).and_then(|row| row.repo.as_ref());
     repo.zip(origin).is_none_or(|(a, b)| a == b)
 }

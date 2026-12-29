@@ -155,6 +155,9 @@ pub(super) fn capture(state: &mut State, ask: AskId, request: Box<Request>, fx: 
     }
     let workspace = request.workspace.clone();
     let held = create::held(state, &workspace);
+    if held.reading && request.ticket.branch.is_some() {
+        return fx.answer(ask, Answer::refused(Refusal::Busy));
+    }
     if request
         .ticket
         .branch
@@ -166,7 +169,7 @@ pub(super) fn capture(state: &mut State, ask: AskId, request: Box<Request>, fx: 
     let space = state.world.workspaces[&workspace].branch_space().clone();
     let managed = Job::new(request, space, false);
     if writing(state, &workspace)
-        || state.writers.values().any(|w| create::writer_covers(state, &workspace, w.space.as_ref()))
+        || state.writers.values().any(|w| create::same_repository(state, &workspace, w.space.as_ref()))
         || protected(state, None)
             .iter()
             .any(|path| managed.covers(path))

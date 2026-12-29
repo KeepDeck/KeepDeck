@@ -352,6 +352,9 @@ pub(super) fn begin_root_write(state: &mut State, ask: AskId, workspace: Workspa
     }
     if !claim.names.is_empty() {
         let held = create::held(state, &workspace);
+        if held.reading {
+            return refused(fx, ask, Refusal::Busy);
+        }
         if claim.names.iter().any(|name| held.holds_branch(name)) {
             return refused(fx, ask, Refusal::LocationHeld);
         }

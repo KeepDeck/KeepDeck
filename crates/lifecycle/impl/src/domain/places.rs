@@ -64,6 +64,8 @@ pub fn path(base: &Dir, workspace: &str, n: u32) -> Dir {
 pub struct Held {
     pub paths: BTreeSet<Dir>,
     pub branches: BTreeSet<String>,
+    /// Cleanup has asked Git for names but has not received the list yet.
+    pub reading: bool,
 }
 
 fn contains_branch(parent: &str, name: &str) -> bool {
@@ -78,7 +80,7 @@ pub fn conflicts(a: &str, b: &str) -> bool {
 
 impl Held {
     pub fn holds_branch(&self, name: &str) -> bool {
-        self.branches.iter().any(|b| conflicts(b, name))
+        self.reading || self.branches.iter().any(|b| conflicts(b, name))
     }
 
     /// Whether this folder or this branch is held.
@@ -91,6 +93,9 @@ impl Held {
 /// on disk there is the next question: a place the disk turns out to hold is
 /// skipped by asking again from the number after it.
 pub fn first_free(held: &Held, base: &Dir, workspace: &str, from: u32) -> Option<u32> {
+    if held.reading {
+        return None;
+    }
     // A held ancestor blocks every number. Each descendant blocks at most
     // one, so index its first component once instead of rescanning all names.
     let prefix = format!("{PREFIX}/{}", sanitize_component(workspace));
