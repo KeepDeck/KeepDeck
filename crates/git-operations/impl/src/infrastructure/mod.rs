@@ -1011,6 +1011,9 @@ fn probe(
     let oid = repo::head_commit(dir);
     let full = dir == checkout.layout().root && oid.is_ok();
     let current = oid.as_ref().ok().and_then(|oid| oid.as_deref());
+    // Only a pinned root can carry presentation state across discoveries.
+    // The final verification below covers this observation as well.
+    let checkout_id = if full { review::worktree_id(checkout).ok() } else { None };
     let (recovery, earlier_recovery, pending_pushes) = if full {
         match journal::pending_pushes(checkout, journal) {
             Ok(pending) => {
@@ -1043,6 +1046,7 @@ fn probe(
     let layout = checkout.layout();
     Ok(Observed::Selected(GitScope {
         scope,
+        checkout_id,
         extent: if dir == layout.root {
             GitExtent::Checkout
         } else {

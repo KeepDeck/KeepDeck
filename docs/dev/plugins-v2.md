@@ -137,6 +137,7 @@ Discovery reads HEAD locally. It cannot fetch promised objects or prompt for cre
 | --- | --- |
 | `extent: "folder"` | Only the selected subtree is in scope. Keep file operations relative to it. Do not offer repository-wide history or writes from this selection. |
 | `extent: "checkout"` | The selection is the checkout root. Other worktrees still require their own selection. |
+| `checkoutId` | Opaque journal identity for the root and its private and shared Git directories. Restore drafts and Activity only after a fresh discovery matches the same workspace selection and identity. Without it, keep that state local to this opening. Always request new permissions. |
 | `linked: true` | The private Git directory and shared repository differ. HEAD and the index belong to the selected worktree. |
 | `head.kind` | An unborn branch has a name, a checked-out branch has a name and a commit, and a detached checkout has only a commit. |
 

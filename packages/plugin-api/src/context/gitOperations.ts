@@ -14,6 +14,8 @@ export type GitExtent = "folder" | "checkout";
 export interface GitScope {
   /** Opaque handle for this activation's current selection. */
   scope: string;
+  /** Opaque journal identity for matching local UI state. Grants no access. */
+  checkoutId?: string;
   extent: GitExtent;
   linked: boolean;
   head: GitHead;

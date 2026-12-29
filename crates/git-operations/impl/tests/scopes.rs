@@ -110,6 +110,38 @@ async fn review_access_expires_with_the_original_worktree_and_activation() {
 }
 
 #[tokio::test]
+async fn checkout_identity_survives_reopening_but_not_replacement_of_a_linked_worktree() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    git(dir, &["init", "-q", "-b", "main"]);
+    git(dir, &["commit", "-q", "--allow-empty", "-m", "root"]);
+    git(dir, &["worktree", "add", "-q", "--detach", "copy"]);
+    let copy = dir.join("copy");
+    let state = roots(&copy);
+    let ops = GitOperations::start(
+        |_, _, _| unreachable!(),
+        dir.join("git-index.json"),
+        |_, _, _, publish| publish(),
+        move || state.clone(),
+        |_, _| None,
+    );
+    let owner = ops.bind().unwrap();
+    let discover = |n| ops.discover(owner.clone(), target(), n);
+    let first = discover(1).await.unwrap();
+    let reopened = discover(2).await.unwrap();
+    assert!(first.linked && first.checkout_id.is_some());
+    assert_ne!(first.scope, reopened.scope);
+    assert_eq!(first.checkout_id, reopened.checkout_id);
+
+    git(dir, &["worktree", "move", "copy", "previous"]);
+    git(dir, &["worktree", "add", "-q", "--detach", "copy"]);
+    let replacement = discover(3).await.unwrap();
+    assert!(replacement.linked && replacement.checkout_id.is_some());
+    assert_eq!(replacement.head, first.head);
+    assert_ne!(replacement.checkout_id, first.checkout_id);
+}
+
+#[tokio::test]
 async fn an_existing_scope_observes_commits_but_never_follows_a_replacement_index() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
@@ -464,6 +496,7 @@ async fn a_team_has_its_own_detached_checkout_and_never_uses_a_workspace_fallbac
         .await
         .unwrap();
     assert_eq!(scope.extent, GitExtent::Folder);
+    assert!(scope.checkout_id.is_none());
     assert!(scope.linked && matches!(scope.head, GitHead::Detached { .. }));
     std::fs::write(folder.join("visible"), "a").unwrap();
     std::fs::write(dir.join("copy/outside"), "b").unwrap();

@@ -61,6 +61,9 @@ pub struct GitTeam {
 #[ts(export, export_to = "gitOperations/")]
 pub struct GitScope {
     pub scope: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub checkout_id: Option<String>,
     pub extent: GitExtent,
     pub linked: bool,
     pub head: GitHead,

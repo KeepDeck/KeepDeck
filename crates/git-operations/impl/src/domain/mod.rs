@@ -1319,6 +1319,7 @@ mod tests {
             roots: roots(version),
             result: Ok(Observed::Selected(GitScope {
                 scope: n.to_string(),
+                checkout_id: None,
                 extent: GitExtent::Checkout,
                 linked: false,
                 recovery: None,
