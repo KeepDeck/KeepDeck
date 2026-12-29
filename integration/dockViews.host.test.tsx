@@ -15,6 +15,7 @@ import git from "../plugins/git/src/index";
 import { toWorkspaceSnapshot } from "../src/app/pluginSnapshots";
 import { AppRuntimeProvider } from "../src/app/runtimeContext";
 import { DockRegion } from "../src/components/dock/DockRegion";
+import { gitOperations } from "../src/ipc/gitOperations";
 import { startDeck, type Deck } from "../src/testing/host/deck";
 import { answersTo, callsOf, repliedTo, settledCalls, useHost, type Host, type TapeLine } from "../src/testing/host/host";
 import { pointerEvent } from "../src/ui/dragManager.test-support";
@@ -133,6 +134,7 @@ describe("Files and Git on the host", () => {
       const read = old.snapshot(scope);
       try {
         await held.caught;
+        expect(answersTo(h, "git_operations_snapshot")).toHaveLength(1);
         await d.runtime.plugins.pluginHost.restart(gitManifest.id);
         await h.until("native Git owner released", () => answersTo(h, "git_operations_revoke").length === 1);
       } finally {
@@ -141,6 +143,10 @@ describe("Files and Git on the host", () => {
       const revoked = { ok: false, error: "revoked" };
       expect(await read).toEqual(revoked);
       expect(await old.discover(workspace)).toEqual(revoked);
+      // A replacement bind would itself retire the preceding owner.
+      const owners = answersTo(h, "git_operations_bind");
+      if (owners.length !== 1 || typeof owners[0] !== "string") throw new Error("Expected just the original binding");
+      await expect(gitOperations.snapshot(owners[0], scope)).rejects.toEqual("revoked");
       const fresh = present(activations[1], "replacement activation");
       expect(await fresh.snapshot(scope)).toEqual(revoked);
       writeFileSync(join(h.work, "new.txt"), "after restart\n");
@@ -150,7 +156,7 @@ describe("Files and Git on the host", () => {
         ok: true, value: { changes: expect.arrayContaining([expect.objectContaining({ path: "new.txt" })]) },
       });
       expect(callsOf(h, "git_operations_bind")).toHaveLength(2);
-      expect(callsOf(h, "git_operations_snapshot")).toHaveLength(2);
+      expect(callsOf(h, "git_operations_snapshot")).toHaveLength(3);
       expect(callsOf(h, "pty_open")).toHaveLength(0);
     } finally {
       d.dispose();
