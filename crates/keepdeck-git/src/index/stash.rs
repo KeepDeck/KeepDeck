@@ -1,11 +1,14 @@
 //! The stash is shared by all worktrees. A position alone can silently
 //! select another entry between the list, preview and execution.
+mod objects;
 mod stack;
+mod write;
 use super::{validate_paths, Changed, Checkout, Error, Invalid, Stage, TooLarge, Unsupported};
 use crate::{compare, guard, operation, snapshot};
 use std::collections::BTreeMap;
+pub use write::{preview, run, Action, Plan};
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub struct Key {
     pub position: u32,
     pub oid: String,
@@ -19,7 +22,7 @@ pub struct Entry {
     pub timestamp: i64,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub struct File {
     pub path: Vec<u8>,
     pub base: Option<Stage>,

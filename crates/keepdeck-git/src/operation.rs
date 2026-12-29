@@ -21,7 +21,7 @@ use std::str;
 
 // Process-local change detector for plans. Configuration values never
 // need to leave this adapter to compare two observations.
-fn fingerprint(value: impl std::hash::Hash) -> u64 {
+pub(crate) fn fingerprint(value: impl std::hash::Hash) -> u64 {
     use std::collections::hash_map::RandomState;
     use std::hash::BuildHasher;
     use std::sync::OnceLock;

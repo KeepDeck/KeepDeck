@@ -20,6 +20,7 @@ pub(crate) struct Edit<'a> {
     scratch: tempfile::TempDir,
     pub index: PathBuf,
     publish: bool,
+    durable: bool,
     config: Arc<Frozen>,
 }
 
@@ -29,6 +30,7 @@ enum Blob<'a> {
     CheckConversion(&'a [u8]),
     StoreWorking(&'a [u8]),
     StoreResult,
+    Commit,
 }
 
 impl<'a> Edit<'a> {
@@ -70,10 +72,11 @@ impl<'a> Edit<'a> {
             scratch,
             index,
             publish,
+            durable: false,
         })
     }
 
-    fn tree(&self) -> Result<String, Error> {
+    pub(super) fn tree(&self) -> Result<String, Error> {
         self.standalone()?;
         parse_oid(self.git(&["write-tree"], &[], 65)?)
     }
@@ -127,6 +130,11 @@ impl<'a> Edit<'a> {
         let (mut git, shown) = command(root, args);
         self.config.configure(&mut git, &self.base.layout);
         git.env("GIT_INDEX_FILE", &self.index);
+        if self.durable {
+            git.env("GIT_CONFIG_COUNT", "1")
+                .env("GIT_CONFIG_KEY_0", "core.fsync")
+                .env("GIT_CONFIG_VALUE_0", "all");
+        }
         // A conversion probe may write the entire working file. Keep its
         // objects private even while applying the selected result.
         if !self.publish || matches!(blob, Some(Blob::CheckConversion(_))) {
@@ -255,12 +263,71 @@ impl<'a> Edit<'a> {
         input.write_all(bytes)?;
         input.rewind()?;
         let args: &[&str] = match blob {
+            Blob::Commit => &["hash-object", "-t", "commit", "-w", "--stdin"],
             Blob::Raw => &["hash-object", "--stdin", "--no-filters"],
             // Git only enforces encoding and safecrlf errors when writing.
             Blob::CheckConversion(_) | Blob::StoreWorking(_) => &["hash-object", "--stdin", "-w"],
             Blob::StoreResult => &["hash-object", "--stdin", "--no-filters", "-w"],
         };
         parse_oid(self.run(args, input.into(), Some(blob), 65)?)
+    }
+
+    // Stash publication can remove the only working copy. Ask Git to
+    // sync new trees as well as blobs and commits before touching it.
+    pub(super) fn durable(mut self) -> Self {
+        self.durable = true;
+        self
+    }
+
+    pub(super) fn stash_object(&self, bytes: &[u8], commit: bool) -> Result<String, Error> {
+        self.hash(
+            bytes,
+            if commit {
+                Blob::Commit
+            } else {
+                Blob::StoreResult
+            },
+        )
+    }
+
+    pub(super) fn selected(&self, paths: &[Vec<u8>]) -> Result<Vec<Option<Stage>>, Error> {
+        let data = self.git(
+            &["ls-files", "--sparse", "-v", "--stage", "-z"],
+            &[],
+            INDEX_BYTES,
+        )?;
+        Ok(entries(&data, &positions(paths))?.0)
+    }
+
+    /// Replace exact stage-zero rows in a private index. Neither tree
+    /// building nor installation may displace an unselected path.
+    pub(super) fn overlay(
+        &self,
+        paths: &[Vec<u8>],
+        stages: &[Option<Stage>],
+        width: usize,
+    ) -> Result<(), Error> {
+        let keys = positions(paths);
+        let list = ["ls-files", "--sparse", "-v", "--stage", "-z"];
+        let before = self.git(&list, &[], INDEX_BYTES)?;
+        let (_, other) = entries(&before, &keys)?;
+        let mut records = Vec::new();
+        for (path, stage) in paths.iter().zip(stages) {
+            let mut row = match stage {
+                Some(s) => format!("{:o} {}\t", s.mode, s.oid),
+                None => format!("0 {}\t", "0".repeat(width)),
+            }
+            .into_bytes();
+            row.extend(path);
+            records.push(row);
+        }
+        self.git(&["update-index", "-z", "--index-info"], &records, 0)?;
+        let after = self.git(&list, &[], INDEX_BYTES)?;
+        let (actual, remaining) = entries(&after, &keys)?;
+        if other != remaining || actual != stages {
+            return Err(Unsupported);
+        }
+        Ok(())
     }
 
     // Hash only the bytes read through the resolution's pinned directory.
@@ -302,11 +369,7 @@ impl<'a> Edit<'a> {
     /// An intent-to-add placeholder must never supply an empty replacement.
     pub(super) fn working_base(&mut self, paths: &[Vec<u8>]) -> Result<Vec<Option<Stage>>, Error> {
         self.standalone()?;
-        let positions = paths
-            .iter()
-            .enumerate()
-            .map(|(i, p)| (p.as_slice(), i))
-            .collect();
+        let positions = positions(paths);
         let data = self.git(
             &["ls-files", "--sparse", "-v", "--stage", "-z"],
             &[],
@@ -348,11 +411,7 @@ impl<'a> Edit<'a> {
         self.standalone()?;
         let list = ["ls-files", "--sparse", "-v", "--stage", "-z"];
         let before = self.git(&list, &[], INDEX_BYTES)?;
-        let positions: HashMap<_, _> = paths
-            .iter()
-            .enumerate()
-            .map(|(i, p)| (p.as_slice(), i))
-            .collect();
+        let positions = positions(paths);
         let (mut old, rest) = entries(&before, &positions)?;
         let mut visibility = None;
         let mut expected = None;
@@ -493,6 +552,14 @@ pub(crate) fn parse_oid(bytes: Vec<u8>) -> Result<String, Error> {
 
 // Hold the untouched entries as slices. A large repository only allocates
 // decoded stages for the requested names.
+fn positions(paths: &[Vec<u8>]) -> HashMap<&[u8], usize> {
+    paths
+        .iter()
+        .enumerate()
+        .map(|(i, p)| (p.as_slice(), i))
+        .collect()
+}
+
 type Entries<'a> = (Vec<Option<Stage>>, Vec<&'a [u8]>);
 
 fn entries<'a>(data: &'a [u8], positions: &HashMap<&[u8], usize>) -> Result<Entries<'a>, Error> {

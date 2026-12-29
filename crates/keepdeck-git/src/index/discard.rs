@@ -1,6 +1,7 @@
 //! Exact worktree images for a selection of unstaged paths. Neither
 //! direction writes the index, including when a file is partially staged.
 mod apply;
+pub(super) use apply::install;
 mod archive;
 
 use super::{
@@ -17,7 +18,7 @@ use std::io::{self, Read};
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
-const MAX_FILES: usize = 64;
+pub(super) const MAX_FILES: usize = 64;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FileState {
@@ -46,10 +47,10 @@ pub struct Inspection {
     pub files: Vec<(Vec<u8>, State)>,
 }
 
-#[derive(Eq, PartialEq)]
-struct Image {
-    mode: u32,
-    data: Vec<u8>,
+#[derive(Eq, PartialEq, Hash)]
+pub(super) struct Image {
+    pub mode: u32,
+    pub data: Vec<u8>,
 }
 
 impl Image {
@@ -62,12 +63,12 @@ impl Image {
     }
 }
 
-#[derive(Eq, PartialEq)]
-struct Entry {
-    path: Vec<u8>,
-    parent: (u64, u64),
-    original: Option<Image>,
-    discarded: Option<Image>,
+#[derive(Eq, PartialEq, Hash)]
+pub(super) struct Entry {
+    pub path: Vec<u8>,
+    pub parent: (u64, u64),
+    pub original: Option<Image>,
+    pub discarded: Option<Image>,
 }
 
 impl Entry {
@@ -120,7 +121,7 @@ fn identity(checkout: &Checkout) -> Result<[u8; 32], Error> {
     Ok(hash.finalize().into())
 }
 
-fn directory<'a>(root: &File, raw: &'a [u8]) -> Result<(File, &'a OsStr), Error> {
+pub(super) fn directory<'a>(root: &File, raw: &'a [u8]) -> Result<(File, &'a OsStr), Error> {
     let path = Path::new(OsStr::from_bytes(raw));
     let name = path.file_name().ok_or(Invalid)?;
     let parent = match path.parent().filter(|p| !p.as_os_str().is_empty()) {
@@ -133,12 +134,16 @@ fn directory<'a>(root: &File, raw: &'a [u8]) -> Result<(File, &'a OsStr), Error>
     Ok((parent, name))
 }
 
-fn id(file: &File) -> Result<(u64, u64), Error> {
+pub(super) fn id(file: &File) -> Result<(u64, u64), Error> {
     let s = stat_of(file)?;
     Ok((s.dev, s.ino))
 }
 
-fn working(dir: &File, name: &OsStr, remaining: &mut usize) -> Result<Option<Image>, Error> {
+pub(super) fn working(
+    dir: &File,
+    name: &OsStr,
+    remaining: &mut usize,
+) -> Result<Option<Image>, Error> {
     let stamp = match stat_at(dir, name) {
         Ok(s) if s.kind == Kind::File => s,
         Ok(_) => return Err(Unsupported),
@@ -164,7 +169,7 @@ fn working(dir: &File, name: &OsStr, remaining: &mut usize) -> Result<Option<Ima
     Ok(Some(Image { mode, data }))
 }
 
-fn target(
+pub(super) fn target(
     edit: &Edit<'_>,
     stage: &Stage,
     old: Option<&Image>,

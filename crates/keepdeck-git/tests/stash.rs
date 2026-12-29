@@ -6,6 +6,7 @@ use keepdeck_git::{
     index::{stash, Error},
     snapshot,
 };
+use keepdeck_git::{index::stash::Action, operation::control::Outcome};
 use std::fs;
 use std::path::Path;
 use support::git;
@@ -16,6 +17,8 @@ fn version(c: &Checkout) -> String {
 
 fn setup(dir: &Path, format: &str) -> Checkout {
     git(dir, &["init", "-qb", "main", format], b"");
+    git(dir, &["config", "user.name", "Test"], b"");
+    git(dir, &["config", "user.email", "test@example.invalid"], b"");
     let blob = git(dir, &["hash-object", "-w", "--stdin"], b"A");
     let tree = support::tree(
         dir,
@@ -61,4 +64,143 @@ fn git_stashes_expose_both_axes_and_untracked_paths_and_reject_a_shifted_positio
         assert_eq!(entries[1].key.oid, key.oid);
         assert_eq!(stash::read(&c, &v, &entries[1].key).unwrap(), files);
     }
+}
+
+fn run(c: &Checkout, action: &Action) -> stash::Plan {
+    let v = version(c);
+    let plan = stash::preview(c, &v, action).unwrap();
+    assert!(plan.conflicts.is_empty());
+    assert_eq!(
+        stash::run(c, &v, action, &plan.evidence),
+        Ok(Outcome::Completed)
+    );
+    plan
+}
+
+#[test]
+fn only_selected_images_enter_the_stash_and_pop_restores_the_partial_index() {
+    for format in ["--object-format=sha1", "--object-format=sha256"] {
+        let home = tempfile::tempdir().unwrap();
+        let dir = home.path();
+        let c = setup(dir, format);
+        fs::write(dir.join("file"), b"B").unwrap();
+        fs::write(dir.join("other"), b"neighbour").unwrap();
+        git(dir, &["add", "file", "other"], b"");
+        fs::write(dir.join("file"), b"C\0\xff").unwrap();
+        fs::write(dir.join("other"), b"unsaved").unwrap();
+        fs::write(dir.join("new"), b"new file").unwrap();
+        fs::write(dir.join("private"), b"unselected").unwrap();
+        let action = Action::Save {
+            paths: vec![(b"new".to_vec(), true), (b"file".to_vec(), false)],
+            message: "Selected".into(),
+        };
+        let saved = run(&c, &action);
+        assert_eq!(git(dir, &["show", "stash^2:other"], b""), "A");
+        assert_eq!(git(dir, &["show", "stash:other"], b""), "A");
+        assert_eq!(
+            git(dir, &["ls-tree", "-r", "--name-only", "stash^3"], b""),
+            "new"
+        );
+        assert_eq!(git(dir, &["show", ":file"], b""), "A");
+        assert_eq!(fs::read(dir.join("file")).unwrap(), b"A");
+        assert!(!dir.join("new").exists());
+        let key = stash::list(&c, &version(&c)).unwrap().remove(0).key;
+        assert_eq!(key.oid, saved.oid);
+        assert_eq!(stash::read(&c, &version(&c), &key).unwrap(), saved.files);
+        run(
+            &c,
+            &Action::Apply {
+                key,
+                index: true,
+                pop: true,
+            },
+        );
+        assert_eq!(git(dir, &["show", ":file"], b""), "B");
+        assert_eq!(fs::read(dir.join("file")).unwrap(), b"C\0\xff");
+        assert_eq!(fs::read(dir.join("new")).unwrap(), b"new file");
+        assert_eq!(fs::read(dir.join("private")).unwrap(), b"unselected");
+        assert_eq!(fs::read(dir.join("other")).unwrap(), b"unsaved");
+        assert_eq!(git(dir, &["show", ":other"], b""), "neighbour");
+        assert_eq!(git(dir, &["stash", "list"], b""), "");
+    }
+}
+
+#[test]
+fn a_conflicting_pop_keeps_the_entry_and_working_only_apply_keeps_the_index() {
+    let home = tempfile::tempdir().unwrap();
+    let dir = home.path();
+    let c = setup(dir, "--object-format=sha1");
+    fs::write(dir.join("file"), b"B").unwrap();
+    git(dir, &["add", "file"], b"");
+    fs::write(dir.join("file"), b"C").unwrap();
+    git(dir, &["stash", "push", "-qm", "wip"], b"");
+    fs::write(dir.join("file"), b"editor").unwrap();
+    let v = version(&c);
+    let key = stash::list(&c, &v).unwrap().remove(0).key;
+    let action = Action::Apply {
+        key: key.clone(),
+        index: true,
+        pop: true,
+    };
+    let conflict = stash::preview(&c, &v, &action).unwrap();
+    assert_eq!(conflict.conflicts, [b"file"]);
+    assert_eq!(
+        stash::run(&c, &v, &action, &conflict.evidence),
+        Err(Error::Changed)
+    );
+    assert_eq!(fs::read(dir.join("file")).unwrap(), b"editor");
+    assert_eq!(git(dir, &["rev-parse", "stash"], b""), key.oid);
+    fs::write(dir.join("file"), b"A").unwrap();
+    let restored = run(
+        &c,
+        &Action::Apply {
+            key: key.clone(),
+            index: false,
+            pop: false,
+        },
+    );
+    assert!(restored.retains);
+    assert_eq!(git(dir, &["show", ":file"], b""), "A");
+    assert_eq!(fs::read(dir.join("file")).unwrap(), b"C");
+    assert_eq!(git(dir, &["rev-parse", "stash"], b""), key.oid);
+}
+
+#[test]
+fn dropping_an_older_entry_rewrites_only_that_position_and_rechecks_after_preview() {
+    let home = tempfile::tempdir().unwrap();
+    let dir = home.path();
+    let c = setup(dir, "--object-format=sha1");
+    let add = |value: &str| {
+        fs::write(dir.join("file"), value).unwrap();
+        git(dir, &["stash", "push", "-qm", value], b"");
+        git(dir, &["rev-parse", "stash"], b"")
+    };
+    let one = add("one");
+    add("two");
+    let v = version(&c);
+    let action = Action::Drop {
+        key: stash::list(&c, &v).unwrap().remove(0).key,
+    };
+    let plan = stash::preview(&c, &v, &action).unwrap();
+    let three = add("three");
+    assert_eq!(
+        stash::run(&c, &v, &action, &plan.evidence),
+        Err(Error::Changed)
+    );
+    let entries = stash::list(&c, &version(&c)).unwrap();
+    assert_eq!(entries.len(), 3);
+    run(
+        &c,
+        &Action::Drop {
+            key: entries[1].key.clone(),
+        },
+    );
+    assert_eq!(
+        git(dir, &["stash", "list", "--format=%H"], b""),
+        format!("{three}\n{one}")
+    );
+    let key = stash::list(&c, &version(&c)).unwrap().remove(0).key;
+    run(&c, &Action::Drop { key });
+    assert_eq!(git(dir, &["stash", "list", "--format=%H"], b""), one);
+    assert_eq!(git(dir, &["rev-parse", "refs/stash"], b""), one);
 }

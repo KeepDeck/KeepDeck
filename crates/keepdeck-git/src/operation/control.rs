@@ -440,7 +440,7 @@ fn outcome(checkout: &Checkout, plan: &Plan, action: Action, exit: bool) -> Outc
 
 // Refuse a non-local worktree HEAD and symbolic users outside the
 // namespaces in the snapshot, including another remote's HEAD.
-pub(super) fn check_symbolic_users(checkout: &Checkout, reference: &str) -> Result<(), Error> {
+pub(crate) fn check_symbolic_users(checkout: &Checkout, reference: &str) -> Result<(), Error> {
     super::branch::worktrees::check(checkout, &[]).map_err(|_| Unsupported)?;
     let links = guard::read(
         checkout.selected(),

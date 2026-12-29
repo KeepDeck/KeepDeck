@@ -131,7 +131,8 @@ impl Candidate {
         if base.evidence(inputs.index_digest()?) != self.archive.evidence {
             return Err(Changed);
         }
-        let stamp = index_stat(&inputs.private)?;
+        let private = inputs.private.try_clone()?;
+        let stamp = index_stat(&private)?;
         let restoring = self.restore.is_some();
         let fresh = match self.restore {
             Some(digest) => restore(checkout, &self.version, backup, digest)?,
@@ -160,34 +161,28 @@ impl Candidate {
         }
         snapshot(checkout, &self.version)?;
         let root = open_dir(checkout.selected())?;
-        let mut targets = Vec::new();
-        for entry in &self.archive.entries {
-            if self.changes.iter().any(|change| change.path == entry.path) {
-                targets.push(Target::open(&root, entry, restoring)?);
-            }
-        }
-        let staged = targets
+        let entries = self
+            .archive
+            .entries
             .iter()
-            .map(Target::stage)
-            .collect::<Result<Vec<_>, _>>()?;
-        base.verify(checkout)?;
-        inputs.verify(&base.layout, &[])?;
-        for target in &targets {
-            target.verify(&root)?;
-        }
-        for (i, (target, pending)) in targets.iter().zip(&staged).enumerate() {
-            let mut apply = || -> Result<(), Error> {
+            .filter(|entry| self.changes.iter().any(|change| change.path == entry.path));
+        install(
+            &root,
+            entries,
+            restoring,
+            || {
+                base.verify(checkout)?;
+                inputs.verify(&base.layout, &[])
+            },
+            || {
                 lock.owned()?;
                 head.verify()?;
-                if index_stat(&inputs.private)? != stamp {
+                if index_stat(&private)? != stamp {
                     return Err(Changed);
                 }
-                target.verify(&root)?;
-                target.install(pending)
-            };
-            apply().map_err(|e| if i == 0 { e } else { Uncertain })?;
-        }
-        drop(staged);
+                Ok(())
+            },
+        )?;
         head.verify().map_err(|_| Uncertain)?;
         lock.owned().map_err(|_| Uncertain)?;
         let actual = self.archive.inspect(checkout).map_err(|_| Uncertain)?;
@@ -204,4 +199,33 @@ impl Candidate {
         }
         Ok(())
     }
+}
+
+pub(in crate::index) fn install<'a>(
+    root: &File,
+    entries: impl Iterator<Item = &'a Entry>,
+    restoring: bool,
+    verify: impl FnOnce() -> Result<(), Error>,
+    mut guard: impl FnMut() -> Result<(), Error>,
+) -> Result<(), Error> {
+    let targets = entries
+        .map(|e| Target::open(root, e, restoring))
+        .collect::<Result<Vec<_>, _>>()?;
+    let staged = targets
+        .iter()
+        .map(Target::stage)
+        .collect::<Result<Vec<_>, _>>()?;
+    verify()?;
+    for target in &targets {
+        target.verify(root)?;
+    }
+    for (i, (target, pending)) in targets.iter().zip(&staged).enumerate() {
+        let mut apply = || -> Result<(), Error> {
+            guard()?;
+            target.verify(root)?;
+            target.install(pending)
+        };
+        apply().map_err(|e| if i == 0 { e } else { Uncertain })?;
+    }
+    Ok(())
 }
