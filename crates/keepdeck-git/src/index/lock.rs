@@ -3,14 +3,13 @@ use super::{
     cmd, command, evidence::stable_digest, Base, Changed, Error, Frozen, TooLarge, Unavailable,
     INDEX_BYTES,
 };
+use crate::refs::transaction::{self, Transaction};
 use keepdeck_fs::beneath::{stat_beneath, stat_of, Kind, Stat};
 use rustix::fs::{openat, renameat, unlinkat, AtFlags, Mode, OFlags};
 use std::fs::{File, Permissions};
-use std::io::{self, Read, Write};
+use std::io::{self, Read};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::process::Stdio;
-use std::sync::mpsc;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -109,6 +108,7 @@ impl FileLock {
 
 #[test]
 fn directory_sync_failure_after_rename_leaves_the_new_index_in_place() {
+    use std::io::Write;
     let temp = tempfile::tempdir().unwrap();
     let dir = File::open(temp.path()).unwrap();
     let path = temp.path().join("index");
@@ -134,11 +134,9 @@ impl Drop for FileLock {
 }
 
 pub(crate) struct Head {
+    // Drop the child before releasing its private Git configuration.
+    transaction: Transaction,
     pub(super) config: Arc<Frozen>,
-    child: keepdeck_proc::Helper,
-    replies: mpsc::Receiver<bool>,
-    // Keep draining through the abort handshake, even after prepare.
-    _stderr: cmd::StderrDrain,
 }
 
 impl Head {
@@ -159,65 +157,35 @@ impl Head {
         });
         let (mut git, _) = command(&base.layout.root, &["update-ref", "--stdin"]);
         config.configure(&mut git, &base.layout);
-        let (child, _stderr) = cmd::spawn(git, Stdio::piped())?;
-        let (tx, replies) = mpsc::channel();
-        let mut lock = Self {
-            config,
-            child,
-            replies,
-            _stderr,
-        };
-        let mut stdout = lock.child.stdout.take().ok_or(Unavailable)?;
-        let stdin = lock.child.stdin.as_mut().ok_or(Unavailable)?;
         // An omitted old value verifies nonexistence, including SHA-256
         // unborn branches. Git locks HEAD and its referent at prepare.
-        writeln!(stdin, "start")?;
-        match (new, &base.oid) {
-            (None, Some(oid)) => writeln!(stdin, "verify HEAD {oid}")?,
-            (None, None) => writeln!(stdin, "verify HEAD")?,
-            (Some(oid), Some(old)) => writeln!(stdin, "update HEAD {oid} {old}")?,
-            (Some(oid), None) => writeln!(stdin, "create HEAD {oid}")?,
-        }
-        writeln!(stdin, "prepare")?;
-        let updating = new.is_some();
-        std::thread::spawn(move || {
-            const OK: &[u8] = b"start: ok\nprepare: ok\n";
-            let mut answer = [0; OK.len()];
-            let prepared = stdout.read_exact(&mut answer).is_ok() && answer == OK;
-            let _ = tx.send(prepared);
-            if prepared && updating {
-                const COMMITTED: &[u8] = b"commit: ok\n";
-                let mut reply = [0; COMMITTED.len()];
-                let _ = tx.send(stdout.read_exact(&mut reply).is_ok() && reply == COMMITTED);
+        let edit = match (new, &base.oid) {
+            (None, Some(oid)) => format!("verify HEAD {oid}\n"),
+            (None, None) => "verify HEAD\n".to_owned(),
+            (Some(oid), Some(old)) => format!("update HEAD {oid} {old}\n"),
+            (Some(oid), None) => format!("create HEAD {oid}\n"),
+        };
+        let transaction = match Transaction::prepare(git, edit, Instant::now() + cmd::GIT_TIMEOUT) {
+            Ok(transaction) => transaction,
+            Err(transaction::Error::Refused) => {
+                if crate::repo::head_commit(&base.layout.root)? != base.oid {
+                    return Err(Changed);
+                }
+                return Err(Error::Busy);
             }
-            let _ = io::copy(&mut stdout, &mut io::sink());
-        });
-        if !lock
-            .replies
-            .recv_timeout(cmd::GIT_TIMEOUT)
-            .map_err(|_| Unavailable)?
-        {
-            if crate::repo::head_commit(&base.layout.root)? != base.oid {
-                return Err(Changed);
-            }
-            return Err(Error::Busy);
-        }
+            Err(_) => return Err(Unavailable),
+        };
+        let mut lock = Self {
+            transaction,
+            config,
+        };
         lock.verify()?;
         Ok(lock)
     }
 
     pub(crate) fn commit(mut self) -> Result<(), Error> {
         self.verify()?;
-        // After sending commit, loss of a reply is not proof of failure.
-        let mut input = self.child.stdin.take().ok_or(Unavailable)?;
-        input.write_all(b"commit\n").map_err(|_| Error::Uncertain)?;
-        drop(input);
-        if self.replies.recv_timeout(cmd::GIT_TIMEOUT) != Ok(true)
-            || !self
-                .child
-                .wait_until(Instant::now() + cmd::GIT_TIMEOUT)
-                .is_some_and(|status| status.success())
-        {
+        if !self.transaction.commit(Instant::now() + cmd::GIT_TIMEOUT) {
             return Err(Error::Uncertain);
         }
         Ok(())
@@ -225,25 +193,9 @@ impl Head {
 
     pub fn verify(&mut self) -> Result<(), Error> {
         self.config.verify().map_err(|_| Changed)?;
-        if self.child.try_wait()?.is_some() {
+        if !self.transaction.held()? {
             return Err(Changed);
         }
         Ok(())
-    }
-}
-
-impl Drop for Head {
-    fn drop(&mut self) {
-        if let Some(mut stdin) = self.child.stdin.take() {
-            let _ = writeln!(stdin, "abort");
-        }
-        if self
-            .child
-            .wait_until(Instant::now() + cmd::GIT_TIMEOUT)
-            .is_none()
-        {
-            self.child.kill_tree();
-            let _ = self.child.wait();
-        }
     }
 }

@@ -1,6 +1,9 @@
 //! Local snapshots of branches, tracking references and tags. Names remain
 //! bytes until a consumer chooses how to display or encode them.
 
+#[cfg(unix)]
+pub(crate) mod transaction;
+
 use crate::{cmd, guard, head::is_commit_sha, GitError};
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
