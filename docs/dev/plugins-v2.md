@@ -97,7 +97,7 @@ Run `node scripts/pack-plugin.mjs <plugin-dir> -o <out.kdplugin>` from the repos
 
 The host always loads the required built-in Git plugin. Once activation succeeds, only that instance can use [`services.gitOperations`](../../packages/plugin-api/src/context/gitOperations.ts). The external bridge exposes no such service. The main page is trusted to keep its activation key private.
 
-Call `discover(workspace, teamId?)` to select a directory. The host resolves the workspace instance and assignment revisions. Rust checks the [live directories](../../crates/lifecycle/impl/src/domain/machine/roots.rs) before and after the read. A team must have its own live attachment. Omitting the team selects the workspace folder. Each discovery replaces the preceding selection for the activation, including when a later request reaches Rust first.
+Call `discover(workspace, teamId?, signal?)` to select a directory. The host resolves the workspace instance and assignment revisions. Rust checks the [live directories](../../crates/lifecycle/impl/src/domain/machine/roots.rs) before and after the read. A team must have its own live attachment. Omitting the team selects the workspace folder. Each discovery replaces the preceding selection for the activation, including when a later request reaches Rust first.
 
 | Observation | What the client can infer |
 | --- | --- |
@@ -154,9 +154,9 @@ Git checks modified sources when detecting copies. A copy from an unchanged file
 
 The reader compares two observations. The version covers visible index entries, worktree metadata and the returned repository state. Use it for display invalidation only. It is not a content digest, a lock or authority to write. A busy response means another read is pending. On other failures rediscover before retrying.
 
-Observation starts when the checkout opens. While the view is visible, take a snapshot, await `waitForChange(scope)`, then read again on `"changed"`. There is one outstanding read and one outstanding wait at most. A burst is grouped over 100 ms. A change during a read stays pending for the next wait. Only the signal crosses IPC, without a path. On `"lost"`, stop waiting and rediscover or refresh manually. A manual refresh also covers changes outside the observed directories.
+Observation starts when the checkout opens. While the view is visible, take a snapshot, await `waitForChange(scope)`, then read again on `"changed"`. There is one outstanding read and one outstanding wait at most. A burst is grouped over 100 ms. A change during a read stays pending for the next wait. Only the signal crosses IPC, without a path. On `"lost"`, stop waiting and rediscover or refresh manually. Refresh when the window displaying the view regains focus. A rename above the watched directory can escape the watcher.
 
-Call `close(scope)` when the view lets go of its selection. It releases the subscription and revokes pending requests. Closing an earlier scope leaves the current one alone.
+While discovery is pending, abort its optional `AbortSignal` when the view hides or changes targets. The host can retire this request before a scope exists. Aborting an older request leaves a newer selection alone. Once discovery succeeds, call `close(scope)` when the view lets go of its selection. It releases the subscription and revokes pending requests. Closing an earlier scope leaves the current one alone.
 
 The handle can survive a new commit. A directory replacement, loss of a live attachment or plugin restart invalidates it. Discard invalid handles and discover the target again. These operations grant no write permission. Verification around a read cannot exclude a concurrent external write.
 
