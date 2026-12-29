@@ -184,6 +184,66 @@ it("retargets a delayed search replay, ignores cancelled replies, and drops acti
   expect(pages.size).toBe(0);
 });
 
+it("restores the requested row and pixel offset after expired graph and search cursors", async () => {
+  const { graph, history, session, git, ready } = await fixture();
+  graph.find("message", "commit");
+  await ready();
+  while (history.getSnapshot().more) {
+    history.more();
+    graph.more();
+    await ready();
+  }
+  history.select(present(history.getSnapshot().rows.at(4000), "selected"));
+  for (const search of [false, true]) graph.remember(search, 1500 * commitHeight);
+  await ready();
+  const expired = { ok: false, error: "stale" } as const;
+  const top = 4000 * commitHeight + 5;
+  git.graph.mockResolvedValueOnce(expired);
+  const reads = git.graph.mock.calls.length;
+  graph.remember(false, top);
+  await ready();
+  expect(git.graph.mock.calls.length - reads).toBe(1 + total / 128);
+  expect(graph.place(false)).toBe(top);
+  expect(history.getSnapshot().rows.at(4000)?.oid).toBe(oid(4000));
+  expect(history.getSnapshot().selected?.oid).toBe(oid(4000));
+  git.search.mockResolvedValueOnce(expired);
+  graph.remember(true, top);
+  await ready();
+  expect(graph.getSnapshot()?.failure).toBe("stale");
+  graph.retry();
+  await ready();
+  expect(graph.place(true)).toBe(top);
+  expect(graph.getSnapshot()?.rows.at(4000)?.oid).toBe(oid(4000));
+  graph.find("author", "A");
+  await ready();
+  expect(graph.place(true)).toBeUndefined();
+  expect(graph.getSnapshot()?.rows.length).toBe(128);
+  graph.dispose();
+  session.dispose();
+});
+
+it("stops a second expiry during replay and permits an explicit retry", async () => {
+  const { graph, history, session, git, ready } = await fixture();
+  while (history.getSnapshot().more) {
+    history.more();
+    await ready();
+  }
+  const top = 1500 * commitHeight + 3;
+  const expired = { ok: false, error: "stale" } as const;
+  git.graph.mockResolvedValueOnce(expired).mockResolvedValueOnce(ok(page())).mockResolvedValueOnce(expired);
+  const reads = git.graph.mock.calls.length;
+  graph.remember(false, top);
+  await vi.waitFor(() => expect(history.getSnapshot().failure).toBe("stale"));
+  expect(git.graph.mock.calls.length - reads).toBe(3);
+  history.retry();
+  await ready();
+  expect(graph.place(false)).toBe(top);
+  expect(history.getSnapshot().rows.at(1500)?.oid).toBe(oid(1500));
+  expect(history.getSnapshot().rows.end).toBe(13 * 128);
+  graph.dispose();
+  session.dispose();
+});
+
 it("bounds long subjects separately and refuses an unbounded live lane frontier", () => {
   const matches = createGraphWalk(false);
   for (let start = 0; start < 1024; start += 128) {

@@ -141,7 +141,7 @@ function Commits({ graph, matches, onMenu }: { graph: GraphModel; matches: boole
       {failure === "limit" ? <p className="kdg-note" role="status">This history is too wide to display.</p> : failure ? (
         <div className="kdg-note" role="status">
           {failure === "stale" ? "History expired." : "Couldn’t read commits."}{" "}
-          <Button size="sm" onClick={() => results ? graph.find(results.mode, results.text) : history.retry()}>Retry</Button>
+          <Button size="sm" onClick={() => results ? graph.retry() : history.retry()}>Retry</Button>
         </div>
       ) : loading ? <p className="kdg-loading" role="status">Reading commits…</p>
         : !rows.length && (results?.next || (!results && walk.more)

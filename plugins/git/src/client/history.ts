@@ -1,5 +1,5 @@
 import type { GitFailure, GitGraphRow, GitOperations } from "@keepdeck/plugin-api";
-import { createGraphWalk, noCommits, type GraphRows } from "./graphWalk";
+import { commitHeight, createGraphWalk, noCommits, type GraphPosition, type GraphRows } from "./graphWalk";
 import { targetOf, type Session } from "./session";
 
 export interface HistoryState {
@@ -42,6 +42,7 @@ interface Walk {
   pending?: symbol;
   pages: number;
   restartAfter: number;
+  replaying?: boolean;
 }
 
 const empty: HistoryState = { rows: noCommits, loading: false, more: false, selected: null };
@@ -53,6 +54,7 @@ export function createHistory(git: GitOperations, session: Session, pages: First
   let state = empty;
   let explicitSelection = false;
   let active: Walk | undefined;
+  let position: GraphPosition | undefined;
   let refreshing: (Pick<Walk, "target" | "pages"> & { starting: boolean }) | undefined;
   let disposed = false;
 
@@ -116,7 +118,7 @@ export function createHistory(git: GitOperations, session: Session, pages: First
     if (!result.ok) {
       pages.delete(key);
       if (result.error === "changed" || result.error === "revoked") return session.invalidate(scope, result.error);
-      if (result.error === "stale" && walk.pages > walk.restartAfter) {
+      if (result.error === "stale" && !walk.replaying && walk.pages > walk.restartAfter) {
         if (preview) publish({ ...withoutRows(), loading: true });
         if (active === walk) refresh(walk);
         return;
@@ -133,6 +135,7 @@ export function createHistory(git: GitOperations, session: Session, pages: First
     if (!walk.pages) remember(pages, key, walk, page.rows);
     walk.pages++;
     if (!rows) return read(walk);
+    walk.replaying = false;
     // Rebind a preview selection by oid, but keep independent search hits.
     const selected = state.selected && preview?.includes(state.selected)
       ? restored(page.rows, null) ?? (explicitSelection ? state.selected : null)
@@ -149,6 +152,7 @@ export function createHistory(git: GitOperations, session: Session, pages: First
       const reopening = !active && loading && !failure && target === first?.target && !snapshot && scope?.extent !== "folder";
       if (facts.place !== "hidden" && !reopening) pages.delete(key);
       active = undefined;
+      position = undefined;
       explicitSelection = false;
       if (state !== empty) publish(empty);
       return;
@@ -157,12 +161,18 @@ export function createHistory(git: GitOperations, session: Session, pages: First
     if (refreshing && (refreshing.starting || loading)) return;
     const sameGraph = active?.scope === scope.scope && active.version === version && active.target === target;
     if (!refreshing && sameGraph) return;
-    if (!sameGraph) explicitSelection = false;
+    if (!sameGraph) {
+      explicitSelection = false;
+      position = undefined;
+    }
     const preview = !active && first?.target === target && first.version === version ? first.rows : undefined;
     if (!preview) pages.delete(key);
     // Scrolling can immediately request the same pages after a restart.
     // Only recover automatically again once we get past the failed page.
-    active = { target, scope: scope.scope, version, cursor: createGraphWalk(true), pages: 0, restartAfter: refreshing?.pages ?? -1 };
+    active = {
+      target, scope: scope.scope, version, cursor: createGraphWalk(true, position),
+      pages: 0, restartAfter: refreshing?.pages ?? -1, replaying: !!position,
+    };
     refreshing = undefined;
     read(active, preview);
   }
@@ -191,14 +201,18 @@ export function createHistory(git: GitOperations, session: Session, pages: First
       if (state.failure === "stale") {
         refresh(active);
       } else {
-        active = { ...active, cursor: createGraphWalk(true), pages: 0, restartAfter: -1 };
+        active = { ...active, cursor: createGraphWalk(true, position), pages: 0, restartAfter: -1, replaying: !!position };
         read(active);
       }
     },
     select,
-    scrolled(index: number) {
+    place: () => position?.top,
+    scrolled(top: number) {
+      const index = Math.floor(top / commitHeight);
+      if (!active || !(index >= 0 && index < state.rows.length)) return;
+      position = { top, length: state.rows.length };
       if (state.revealIndex !== undefined) publish({ ...state, revealIndex: undefined });
-      if (active && !state.failure && !state.preview && !refreshing && active.cursor.seek(index, state.loading)) read(active);
+      if (!state.failure && !state.preview && !refreshing && active.cursor.seek(index, state.loading)) read(active);
     },
     restoreFromMatches(rows: readonly GitGraphRow[]) {
       const selected = restored(rows);

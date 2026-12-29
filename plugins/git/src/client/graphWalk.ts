@@ -55,17 +55,24 @@ function snapshot(chunks: Chunk[], length: number, end: number, width: number): 
 
 export const noCommits = snapshot([], 0, 0, 0);
 
-export function createGraphWalk(draw: boolean) {
+// Retain the scroll extent, never a row snapshot or a consumed cursor.
+export interface GraphPosition {
+  top: number;
+  length: number;
+}
+
+export function createGraphWalk(draw: boolean, position?: GraphPosition) {
   let chunks: Chunk[] = [];
   let lanes = draw ? createLanes() : undefined;
   let width = 0;
   let units = 0;
   let end = 0;
-  let length = 0;
+  let length = position?.length ?? 0;
   let goal = 0;
   let until = 0;
   let next: string | undefined;
   let more = false;
+  if (position) seek(Math.floor(position.top / commitHeight), true);
 
   // Continuations are single-use and forward-only. Replaying the same
   // graph version from its pinned tips reconstructs the exact lane frontier.
@@ -116,7 +123,8 @@ export function createGraphWalk(draw: boolean) {
       if (oldest) units -= oldest.units;
     }
     next = page.next ?? undefined;
-    if (!next && end < length) return "stale";
+    // A replay must make progress toward the previously observed extent.
+    if (end < length && (!next || !rows.length)) return "stale";
     if (end >= length) {
       length = end;
       more = !!next;

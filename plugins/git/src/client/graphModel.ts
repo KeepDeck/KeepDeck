@@ -1,7 +1,7 @@
 import type { GitFailure, GitGraphRow, GitOperations, GitSearch } from "@keepdeck/plugin-api";
 import { referenceIndex } from "./navigationModel";
 import { gitName } from "./names";
-import { commitHeight, createGraphWalk, noCommits, type GraphRows } from "./graphWalk";
+import { commitHeight, createGraphWalk, noCommits, type GraphPosition, type GraphRows } from "./graphWalk";
 import { createHistory, type FirstPages } from "./history";
 import type { Session } from "./session";
 
@@ -26,8 +26,7 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
   let request: symbol | undefined;
   let scope: string | undefined;
   let version: string | undefined;
-  let graphPlace: number | undefined;
-  let matchPlace: number | undefined;
+  let matchPlace: GraphPosition | undefined;
   let refs = referenceIndex();
   let upstream: string | undefined;
   let jump = 0;
@@ -35,19 +34,16 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
   const offSession = session.subscribe(sync);
   sync();
   const history = createHistory(git, session, pages);
-  const offHistory = history.subscribe(() => {
-    if (!history.getSnapshot().rows.length) graphPlace = undefined;
-  });
 
   function publish(value: Results | null) {
     results = value;
     for (const listener of listeners) listener();
   }
 
-  function search(mode: Results["mode"], text: string) {
+  function search(mode: Results["mode"], text: string, position?: GraphPosition) {
     if (!scope || !version) return;
-    matchPlace = undefined;
-    matches = createGraphWalk(false);
+    matchPlace = position;
+    matches = createGraphWalk(false, position);
     read({ mode, text, rows: noCommits, loading: true });
   }
 
@@ -99,7 +95,6 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
     const repeat = scope === snapshot?.scope && current && results;
     scope = snapshot?.scope;
     version = current;
-    graphPlace = undefined;
     matchPlace = undefined;
     request = undefined;
     if (repeat && repeat.mode !== "tip") search(repeat.mode, repeat.text);
@@ -131,16 +126,13 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
     width: () => history.getSnapshot().rows.width,
     labels: (oid: string) => refs.labels.get(oid),
     referenceGroups: () => refs.groups,
-    place: (matches: boolean) => matches ? matchPlace : graphPlace,
+    place: (matches: boolean) => matches ? matchPlace?.top : history.place(),
     remember(matching: boolean, place: number) {
+      if (!matching) return history.scrolled(place);
       const index = Math.floor(place / commitHeight);
-      if (matching) {
-        matchPlace = place;
-        if (results && !results.failure && matches.seek(index, results.loading)) read(results);
-      } else {
-        graphPlace = place;
-        history.scrolled(index);
-      }
+      if (!results || !(index >= 0 && index < results.rows.length)) return;
+      matchPlace = { top: place, length: results.rows.length };
+      if (!results.failure && matches.seek(index, results.loading)) read(results);
     },
     subscribe(listener: () => void) {
       listeners.add(listener);
@@ -149,6 +141,9 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
     getSnapshot: () => results,
     find(mode: Results["mode"], text: string) {
       if (text) search(mode, text);
+    },
+    retry() {
+      if (results?.failure) search(results.mode, results.text, matchPlace);
     },
     more() {
       if (results?.next && matches.advance()) read(results);
@@ -174,7 +169,6 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
     },
     dispose() {
       offSession();
-      offHistory();
       history.dispose();
       listeners.clear();
       results = null;
