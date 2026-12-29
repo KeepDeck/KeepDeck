@@ -6,26 +6,28 @@ use keepdeck_git::checkout::Checkout;
 use keepdeck_git::snapshot::{SnapshotError, WorktreeFile};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// Verify both sides of a read, even when Git fails. An interrupted probe
-/// belongs to an abandoned request and cannot invalidate the checkout.
+/// An interrupted probe belongs to an abandoned request and cannot
+/// invalidate the checkout.
+pub(super) fn verify(checkout: &Checkout, cancelled: &AtomicBool) -> Result<(), GitFailure> {
+    if cancelled.load(Ordering::Acquire) {
+        return Err(GitFailure::Stale);
+    }
+    let result = checkout.verify_with_cancel(Some(cancelled));
+    if cancelled.load(Ordering::Acquire) {
+        return Err(GitFailure::Stale);
+    }
+    result.map_err(|_| GitFailure::Changed)
+}
+
+/// Verify both sides of a read, even when Git fails.
 pub(super) fn checked<T>(
     checkout: &Checkout,
     cancelled: &AtomicBool,
     read: impl FnOnce() -> Result<T, GitFailure>,
 ) -> Result<T, GitFailure> {
-    let verify = || {
-        if cancelled.load(Ordering::Acquire) {
-            return Err(GitFailure::Stale);
-        }
-        let result = checkout.verify_with_cancel(Some(cancelled));
-        if cancelled.load(Ordering::Acquire) {
-            return Err(GitFailure::Stale);
-        }
-        result.map_err(|_| GitFailure::Changed)
-    };
-    verify()?;
+    verify(checkout, cancelled)?;
     let result = read();
-    verify()?;
+    verify(checkout, cancelled)?;
     result
 }
 

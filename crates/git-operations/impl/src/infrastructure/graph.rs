@@ -1,4 +1,4 @@
-use super::Pin;
+use super::{content, Pin};
 use crate::domain::wire::{
     GitFailure, GitGraphPage, GitGraphRow, GitHead, GitName, GitRepository, GitSearch,
 };
@@ -6,6 +6,7 @@ use crate::domain::GRAPH_PAGE_SIZE;
 use keepdeck_git::checkout::Checkout;
 use keepdeck_git::graph::{Cancel, Cursor, Error, Filter, Row};
 use keepdeck_git::snapshot::Shallow;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 
@@ -43,11 +44,17 @@ pub(super) fn prepare(pin: &Pin, repo: &GitRepository, head: &GitHead, boundary:
 // access to its own slot, never the slot of a subsequent walk.
 #[derive(Default)]
 pub(super) struct Walk {
-    pub(super) slot: Arc<Mutex<Slot>>,
+    pub(super) shared: Arc<Shared>,
 }
 
 #[derive(Default)]
-pub(super) enum Slot {
+pub(super) struct Shared {
+    cancelled: AtomicBool,
+    slot: Mutex<Slot>,
+}
+
+#[derive(Default)]
+enum Slot {
     #[default]
     Opening,
     Live {
@@ -59,7 +66,9 @@ pub(super) enum Slot {
 
 impl Drop for Walk {
     fn drop(&mut self) {
-        let old = std::mem::replace(&mut *self.slot.lock().unwrap(), Slot::Closed);
+        // Path probes can block before a cursor exists or after its last page.
+        self.shared.cancelled.store(true, Ordering::Release);
+        let old = std::mem::replace(&mut *self.shared.slot.lock().unwrap(), Slot::Closed);
         if let Slot::Live { cancel, .. } = old {
             cancel.cancel();
         }
@@ -88,8 +97,8 @@ impl Slot {
     }
 }
 
-fn verify(checkout: &Checkout, tips: &Tips) -> Result<(), GitFailure> {
-    checkout.verify().map_err(|_| GitFailure::Changed)?;
+fn verify(checkout: &Checkout, tips: &Tips, cancelled: &AtomicBool) -> Result<(), GitFailure> {
+    content::verify(checkout, cancelled)?;
     tips.boundary
         .verify(checkout)
         .map_err(|_| GitFailure::Stale)
@@ -149,20 +158,17 @@ fn consume(
 pub(super) fn read(
     pin: &Pin,
     tips: &Tips,
-    slot: &Mutex<Slot>,
+    shared: &Shared,
     scope: String,
     query: Option<GitSearch>,
 ) -> Result<GitGraphPage, GitFailure> {
-    if matches!(*slot.lock().unwrap(), Slot::Closed) {
+    if shared.cancelled.load(Ordering::Acquire) {
         return Err(GitFailure::Stale);
     }
     let checkout = pin.checkout.get().ok_or(GitFailure::Revoked)?;
-    verify(checkout, tips)?;
-    let result = consume(checkout, tips, slot, query);
-    if matches!(*slot.lock().unwrap(), Slot::Closed) {
-        return Err(GitFailure::Stale);
-    }
-    verify(checkout, tips)?;
+    verify(checkout, tips, &shared.cancelled)?;
+    let result = consume(checkout, tips, &shared.slot, query);
+    verify(checkout, tips, &shared.cancelled)?;
     let page = result?;
     Ok(GitGraphPage {
         scope,
@@ -197,14 +203,14 @@ mod tests {
         // signal is observable without scheduling a reader or sleeping.
         let open = || Cursor::open(Path::new("."), [], None).unwrap();
         let first = Walk::default();
-        let worker = first.slot.clone();
+        let worker = first.shared.clone();
         let mut late = open();
         drop(first);
         let fresh = Walk::default();
         let mut active = open();
-        fresh.slot.lock().unwrap().publish(&active).unwrap();
+        fresh.shared.slot.lock().unwrap().publish(&active).unwrap();
         assert_eq!(
-            worker.lock().unwrap().publish(&late),
+            worker.slot.lock().unwrap().publish(&late),
             Err(GitFailure::Stale)
         );
         assert!(matches!(late.next_page(1), Err(Error::Cancelled)));

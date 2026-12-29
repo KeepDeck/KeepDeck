@@ -320,7 +320,7 @@ impl GitOperations {
 }
 
 enum Reader {
-    History(Arc<Mutex<graph::Slot>>, Option<GitSearch>),
+    History(Arc<graph::Shared>, Option<GitSearch>),
     Tree(tree::Reader, GitTreeDirectory),
     Changes(Arc<revision::Table>, GitCommitRange, Arc<AtomicBool>),
 }
@@ -328,8 +328,8 @@ enum Reader {
 impl Reader {
     fn read(self, pin: &Pin, tips: &graph::Tips, scope: String) -> Reply {
         match self {
-            Self::History(slot, query) => {
-                graph::read(pin, tips, &slot, scope, query).map(Observed::Page)
+            Self::History(shared, query) => {
+                graph::read(pin, tips, &shared, scope, query).map(Observed::Page)
             }
             Self::Changes(table, range, cancelled) => table
                 .page(pin, scope, tips.version.clone(), range, &cancelled)
@@ -486,7 +486,7 @@ impl Effects<Effect, Event> for Handler {
                         }
                         let reader = walk
                             .as_ref()
-                            .map(|w| Reader::History(w.slot.clone(), query));
+                            .map(|w| Reader::History(w.shared.clone(), query));
                         (stream, reader)
                     }
                     Listing::Changes(range) => {
@@ -684,16 +684,4 @@ fn git_head(branch: Option<Box<[u8]>>, oid: Option<String>) -> Result<GitHead, G
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn a_stream_loss_overtakes_a_queued_change_only_once() {
-        let gate = Gate::default();
-        for lost in [false, true] {
-            assert_eq!((0..500).filter(|_| gate.accept(lost)).count(), 1);
-        }
-        gate.queued.store(false, Ordering::Release);
-        assert!(!gate.accept(false));
-        assert!(!gate.accept(true));
-    }
-}
+mod tests;
