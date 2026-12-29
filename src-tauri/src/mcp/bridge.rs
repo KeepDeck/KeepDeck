@@ -605,9 +605,10 @@ mod tests {
             assert_eq!(original, id);
             execute
         };
-        let (early, _) = begin().unwrap();
+        let (early, not_ready) = begin().unwrap();
         let unused = trigger(early);
         assert!(!bridge.resolve(early, "premature".into()));
+        assert!(matches!(not_ready.try_recv(), Err(std::sync::mpsc::TryRecvError::Disconnected)));
         assert!(!unused());
         let (cancelled, _) = begin().unwrap();
         let abandoned = trigger(cancelled);
