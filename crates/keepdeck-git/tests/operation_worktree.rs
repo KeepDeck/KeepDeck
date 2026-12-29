@@ -135,6 +135,38 @@ fn removal_rechecks_dirty_untracked_ignored_and_hidden_index_changes() {
 }
 
 #[test]
+fn detached_removal_requires_a_surviving_ref_even_at_dispatch() {
+    let repo = tempfile::tempdir().unwrap();
+    let (c, commit) = init(repo.path());
+    let parent = tempfile::tempdir().unwrap();
+    let path = parent.path().canonicalize().unwrap().join("detached");
+    apply(
+        &c,
+        Action::Detach {
+            path: path.clone(),
+            commit,
+        },
+    );
+    git(&path, &["commit", "--allow-empty", "-qm", "only here"], b"");
+    let head = git(&path, &["rev-parse", "HEAD"], b"");
+    let removal = Action::Remove { id: id(&c, &path) };
+    assert_eq!(preview(&c, &removal), Err(Error::Unsupported));
+
+    git(&path, &["branch", "keep"], b"");
+    let plan = preview(&c, &removal).unwrap();
+    git(c.selected(), &["branch", "-D", "keep"], b"");
+    assert_eq!(run(&c, &plan), Err(Error::Unsupported));
+    assert_eq!(git(&path, &["rev-parse", "HEAD"], b""), head);
+
+    git(&path, &["tag", "-a", "saved", "-m", "saved"], b"");
+    let removed = apply(&c, removal);
+    assert!(!path.exists());
+    assert_eq!(git(c.selected(), &["rev-parse", "saved^{}"], b""), head);
+    git(c.selected(), &["tag", "-d", "saved"], b"");
+    assert_eq!(reconcile(&c, &removed), ResultState::Unknown);
+}
+
+#[test]
 fn pinned_parent_and_registration_cannot_be_substituted() {
     let repo = tempfile::tempdir().unwrap();
     let (c, commit) = init(repo.path());

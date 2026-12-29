@@ -1,6 +1,7 @@
 //! Fixed local primitives for the lifecycle worktree door. A registration
 //! identifies a checkout, never permission to browse an arbitrary directory.
 mod apply;
+mod remove;
 
 use super::branch::{self, worktrees};
 use super::{control, exists, fingerprint, marker, Operation};
@@ -386,6 +387,9 @@ pub fn preview(checkout: &Checkout, action: &Action) -> Result<Plan, Error> {
             }
             plan.head = row.head.clone().ok_or(Unsupported)?;
             plan.branch = row.branch.clone();
+            if matches!(action, Action::Remove { .. }) {
+                remove::check_head(checkout, &plan)?;
+            }
             plan.path = row.path.clone();
             plan.source = Some(source);
             plan.admin = Some(admin);

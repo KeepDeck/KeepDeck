@@ -37,11 +37,7 @@ fn observed(checkout: &Checkout, plan: &Plan) -> Result<ResultState, Error> {
             if source.is_some() || !absent(&plan.path) {
                 return Ok(Unknown);
             }
-            if let Some(branch) = &plan.branch {
-                if repo::resolve_commit(&plan.repo, &format!("refs/heads/{branch}"))? != plan.head {
-                    return Ok(Unknown);
-                }
-            }
+            super::remove::check_head(checkout, plan)?;
             return Ok(Completed);
         }
         _ => &plan.path,
