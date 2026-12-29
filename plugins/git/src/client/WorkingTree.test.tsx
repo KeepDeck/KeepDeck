@@ -5,6 +5,7 @@ import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtual
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { FileSource, OpenFile } from "./filePreview";
 import { gitName } from "./names";
 import { WorkingTree } from "./WorkingTree";
 
@@ -31,7 +32,7 @@ afterEach(() => {
   restore();
 });
 
-function show(changes: GitChange[], folder = false) {
+function show(changes: GitChange[], folder = false, source?: FileSource) {
   const snapshot: GitSnapshot = {
     scope: "scope", version: "snapshot",
     head: { kind: "branch", branch: "main", oid: "b".repeat(40) },
@@ -40,8 +41,9 @@ function show(changes: GitChange[], folder = false) {
       graphVersion: "history", ahead: null, behind: null, upstream: null, refs: [], operation: { kind: "none" },
     },
   };
-  const open = vi.fn();
-  act(() => root.render(<WorkingTree snapshot={snapshot} open={open} />));
+  const open = vi.fn<OpenFile>();
+  const navigation = source && { source, close: vi.fn(), steps: { current: null } };
+  act(() => root.render(<WorkingTree snapshot={snapshot} open={open} navigation={navigation} />));
   return open;
 }
 
@@ -70,6 +72,31 @@ it("keeps the snapshot index on both sides of MM and shows an unmerged file only
   ]);
 });
 
+it("steps across the heading between the two sides of MM and returns focus to the last side", () => {
+  const changes: GitChange[] = [{ path: "both", staged: "M", unstaged: "M", detail: tracked }];
+  const button = (selector: string) => present(host.querySelector<HTMLButtonElement>(selector), selector);
+  const first = show(changes);
+  button('[data-group="unstaged"]').click();
+  const working = first.mock.calls[0][0];
+  const forward = show(changes, false, working);
+  expect(button('[title="Previous file"]').disabled).toBe(true);
+  expect(button('[aria-current="true"]').dataset.group).toBe("unstaged");
+  button('[title="Next file"]').click();
+  const staged = forward.mock.calls[0][0];
+  expect(staged).toMatchObject({ index: 0, view: { kind: "staged" } });
+  const back = show(changes, false, staged);
+  expect(button('[title="Next file"]').disabled).toBe(true);
+  expect(button('[aria-current="true"]').dataset.group).toBe("staged");
+  button('[title="Previous file"]').click();
+  expect(back).toHaveBeenCalledWith(working);
+  show(changes);
+  expect(document.activeElement).toBe(button('[data-group="staged"]'));
+  act(() => {
+    button('[data-group="staged"]').dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }));
+  });
+  expect(document.activeElement).toBe(button('[data-group="unstaged"]'));
+});
+
 it("shows the old byte path only on the renamed side of RM", () => {
   const from = { bytes: [97, 47, 254] };
   const path = { bytes: [97, 47, 255] };
@@ -85,10 +112,12 @@ it("shows the old byte path only on the renamed side of RM", () => {
 });
 
 it("keeps one keyboard entry in the visible window and discards old rows on a clean refresh", () => {
-  show(Array.from({ length: 500 }, (_, i) => ({
+  const changes: GitChange[] = Array.from({ length: 500 }, (_, i) => ({
     path: "file-" + i, staged: ".", unstaged: "M", detail: tracked,
-  })));
+  }));
+  const open = show(changes);
   const list = present(host.querySelector<HTMLElement>(".kdg-working"), "working tree");
+  present(list.querySelector<HTMLElement>('[data-change-index="0"]'), "first file").click();
   expect(list.querySelectorAll("li").length).toBeLessThan(500);
   expect(list.querySelector('[data-change-index="499"]')).toBeNull();
   act(() => {
@@ -99,6 +128,8 @@ it("keeps one keyboard entry in the visible window and discards old rows on a cl
   expect(last.closest("li")?.getAttribute("aria-posinset")).toBe("501");
   expect(last.closest("li")?.getAttribute("aria-setsize")).toBe("501");
   expect(list.querySelectorAll('[tabindex="0"]')).toHaveLength(1);
+  show(changes, false, open.mock.calls[0][0]);
+  expect(list.scrollTop).toBeLessThan(30);
   show([]);
   expect(host.querySelector("li")).toBeNull();
   expect(host.querySelector('[role="status"]')?.textContent).toBe("Working tree clean");
