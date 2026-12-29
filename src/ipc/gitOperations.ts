@@ -6,6 +6,9 @@ import type { GitCommitRange } from "./generated/gitOperations/GitCommitRange";
 import type { GitCommitRequest } from "./generated/gitOperations/GitCommitRequest";
 import type { GitComparison } from "./generated/gitOperations/GitComparison";
 import type { branch as GitBranchPlan } from "./generated/gitOperations/branch";
+import type { GitRemote } from "./generated/gitOperations/GitRemote";
+import type { remote as GitRemotePlan } from "./generated/gitOperations/remote";
+import type { GitRemoteRequest } from "./generated/gitOperations/GitRemoteRequest";
 import type { GitBranchRequest } from "./generated/gitOperations/GitBranchRequest";
 import type { GitIntegrationPlan } from "./generated/gitOperations/GitIntegrationPlan";
 import type { GitPlanRequest } from "./generated/gitOperations/GitPlanRequest";
@@ -70,6 +73,10 @@ export const gitOperations = {
     invoke<GitConflictFile>("git_operations_conflict", { owner, scope, request }),
   planIntegration: (owner: string, scope: string, request: GitPlanRequest) =>
     invoke<GitIntegrationPlan>("git_operations_plan_integration", { owner, scope, request }),
+  remotes: (owner: string, scope: string) =>
+    invoke<GitRemote[]>("git_operations_remotes", { owner, scope }),
+  planRemote: (owner: string, scope: string, request: GitRemoteRequest) =>
+    invoke<GitRemotePlan>("git_operations_plan_remote", { owner, scope, request }),
   planBranch: (owner: string, scope: string, request: GitBranchRequest) =>
     invoke<GitBranchPlan>("git_operations_plan_branch", { owner, scope, request }),
   startPlan: (owner: string, scope: string, request: GitStartRequest) =>

@@ -1,6 +1,6 @@
 import type {
   GitIndexAction, GitCommitPage, GitComparison, GitFile, GitGraphPage, GitTreePage, GitNotice, GitOperations, GitResult,
-  GitBranchPlan, GitIntegrationPlan, GitConflictOutcome, GitConflictAction, GitConflictFile, GitScope, GitSnapshot, WorkspaceRef,
+  GitRemotePlan, GitBranchPlan, GitIntegrationPlan, GitConflictOutcome, GitConflictAction, GitConflictFile, GitScope, GitSnapshot, WorkspaceRef,
 } from "@keepdeck/plugin-api";
 import type { GitFailure } from "../../ipc/generated/gitOperations/GitFailure";
 import type { GitIndexSelection as WireSelection } from "../../ipc/generated/gitOperations/GitIndexSelection";
@@ -36,6 +36,7 @@ type Selection = {
   scope?: string;
   reading?: boolean;
   checkingCommit?: boolean;
+  checkingRemotes?: boolean;
   commitAttempt?: number;
   conflictAttempt?: number;
   writing?: boolean;
@@ -101,6 +102,10 @@ function failure(error: unknown): { ok: false; error: GitFailure } {
     case "commitMessage":
     case "resolutionUnsupported":
     case "resolutionTooLarge":
+    case "remoteInvalid":
+    case "remoteUrl":
+    case "remoteExists":
+    case "remoteUnsupported":
     case "branchInvalid":
     case "branchExists":
     case "branchActive":
@@ -276,7 +281,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
       }
     }
 
-    async function versioned<T extends Page | GitComparison | GitFile | GitConflictFile | GitIntegrationPlan | GitBranchPlan>(
+    async function versioned<T extends Page | GitComparison | GitFile | GitConflictFile | GitIntegrationPlan | GitBranchPlan | GitRemotePlan>(
       source: Source,
       scope: string,
       version: string,
@@ -372,6 +377,29 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
       }
     }
 
+    async function inspect<T>(scope: string, field: "checkingCommit" | "checkingRemotes",
+      read: (owner: string, scope: string) => Promise<T>): Promise<GitResult<T>> {
+      const selection = selected;
+      if (!owner || !selection || !current(selection) || typeof scope !== "string" || selection.scope !== scope) {
+        return failure("revoked");
+      }
+      if (selection.graphVersion === null) return failure("notCheckout");
+      if (selection[field]) return failure("busy");
+      selection[field] = true;
+      try {
+        const value = await read(owner, scope);
+        if (!current(selection)) return failure("revoked");
+        return { ok: true, value };
+      } catch (error) {
+        if (!current(selection)) return failure("revoked");
+        const result = failure(error);
+        if (result.error === "revoked" || result.error === "changed") invalidate(selection, result.error);
+        return result;
+      } finally {
+        selection[field] = false;
+      }
+    }
+
     let writeAttempt = 0;
     const service: GitOperations = {
       async discover(workspace, teamId, signal) {
@@ -408,27 +436,8 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
         }
       },
       snapshot: (scope) => read(scope, "reading", ipc.snapshot),
-      async commitRequirements(scope) {
-        const selection = selected;
-        if (!owner || !selection || !current(selection) || typeof scope !== "string" || selection.scope !== scope) {
-          return failure("revoked");
-        }
-        if (selection.graphVersion === null) return failure("notCheckout");
-        if (selection.checkingCommit) return failure("busy");
-        selection.checkingCommit = true;
-        try {
-          const value = await ipc.commitRequirements(owner, scope);
-          if (!current(selection)) return failure("revoked");
-          return { ok: true, value };
-        } catch (error) {
-          if (!current(selection)) return failure("revoked");
-          const result = failure(error);
-          if (result.error === "revoked" || result.error === "changed") invalidate(selection, result.error);
-          return result;
-        } finally {
-          selection.checkingCommit = false;
-        }
-      },
+      commitRequirements: scope => inspect(scope, "checkingCommit", ipc.commitRequirements),
+      remotes: scope => inspect(scope, "checkingRemotes", ipc.remotes),
       graph: (scope, version, next) => page("history", scope, version, next, ipc.graph),
       search: (scope, version, query, next) => page("search", scope, version, next,
         (key, selectedScope, request) => ipc.search(key, selectedScope, request, query)),
@@ -447,6 +456,9 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
       planIntegration: (scope, version, kind, target, reference) =>
         versioned({ stream: "plan" }, scope, version,
           (key, attempt) => ipc.planIntegration(key, scope, { version, kind, target, reference, attempt })),
+      planRemote: (scope, version, action) =>
+        versioned({ stream: "plan" }, scope, version,
+          (key, attempt) => ipc.planRemote(key, scope, { version, action, attempt })),
       planBranch: (scope, version, action, target, reference) =>
         versioned({ stream: "plan" }, scope, version,
           (key, attempt) => ipc.planBranch(key, scope, { version, action, target, reference, attempt })),

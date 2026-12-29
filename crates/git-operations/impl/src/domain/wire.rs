@@ -7,6 +7,8 @@ mod conflict;
 pub use conflict::*;
 mod index;
 pub use index::*;
+mod remote;
+pub use remote::*;
 mod revision;
 pub use comparison::*;
 use keepdeck_lifecycle_api::{TeamId, WorkspaceId};
@@ -149,6 +151,10 @@ pub enum GitFailure {
     BranchUnmerged,
     BranchOccupied,
     BranchReserved,
+    RemoteInvalid,
+    RemoteUrl,
+    RemoteExists,
+    RemoteUnsupported,
     OperationUnresolved,
 }
 

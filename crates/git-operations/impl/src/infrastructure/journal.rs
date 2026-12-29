@@ -211,6 +211,16 @@ impl Journal {
         )
     }
 
+    pub(super) fn begin_remote(
+        &self,
+        checkout: &Checkout,
+        id: String,
+        remote: crate::domain::wire::GitRemoteKind,
+    ) -> io::Result<Pending<'_>> {
+        let evidence = index::evidence(checkout).map_err(|_| invalid())?;
+        self.start(checkout, evidence, id, Operation::Remote { remote })
+    }
+
     pub(super) fn begin_branch(
         &self,
         checkout: &Checkout,

@@ -115,6 +115,9 @@ fn recorded(
     let pending = match &request {
         OperationWrite::Start { id, plan } => match plan {
             Approval::Integration(plan) => journal.begin_integration(checkout, id.clone(), plan),
+            Approval::Remote(plan) => {
+                journal.begin_remote(checkout, id.clone(), plan.action.operation())
+            }
             Approval::Branch(plan) => journal.begin_branch(checkout, id.clone(), plan),
         },
         OperationWrite::Conflict(request) => {
@@ -124,6 +127,17 @@ fn recorded(
     .map_err(|_| Failure::IndexJournal)?;
     let result = match request {
         OperationWrite::Conflict(request) => perform(checkout, &request),
+        OperationWrite::Start {
+            plan: Approval::Remote(plan),
+            ..
+        } => keepdeck_git::operation::remote::run(
+            checkout,
+            &plan.version,
+            &(&plan.action).into(),
+            &plan.evidence,
+        )
+        .map(to_outcome)
+        .map_err(super::remote::failure),
         OperationWrite::Start {
             plan: Approval::Branch(plan),
             ..

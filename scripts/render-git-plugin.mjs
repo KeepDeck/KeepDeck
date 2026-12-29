@@ -62,7 +62,7 @@ function gitHost() {
   /** @type {((changed: boolean) => void) | undefined} */
   let pending;
   let clean = false;
-  /** @type {Pick<GitOperations, "discover" | "snapshot" | "graph" | "waitForChange" | "compareLocal" | "close">} */
+  /** @type {Pick<GitOperations, "discover" | "snapshot" | "graph" | "remotes" | "waitForChange" | "compareLocal" | "close">} */
   const service = {
     async discover(workspace) {
       assert.equal(workspace.id, "ws-build");
@@ -82,6 +82,10 @@ function gitHost() {
           detail: { kind: "tracked", head: stage, index: stage, sub: "N...", worktreeMode: stage.mode, movement: null },
         })),
       } };
+    },
+    async remotes(scope) {
+      assert.equal(scope, active);
+      return { ok: true, value: [] };
     },
     async graph(scope, version) {
       calls.graph++;

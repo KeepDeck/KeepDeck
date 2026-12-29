@@ -34,6 +34,9 @@ pub(crate) enum Operation {
         count: u32,
         lines: bool,
     },
+    Remote {
+        remote: super::wire::GitRemoteKind,
+    },
     Branch {
         branch: super::wire::GitBranchKind,
         head: Option<String>,
@@ -57,7 +60,7 @@ pub(crate) enum Operation {
 impl Operation {
     fn supersedes(&self, earlier: &Self) -> bool {
         match (self, earlier) {
-            (Self::Integration { .. } | Self::Branch { .. }, _) => false,
+            (Self::Remote { .. } | Self::Integration { .. } | Self::Branch { .. }, _) => false,
             // A second resolution can refer to an entirely different file,
             // even when the old status index has been reused.
             (
@@ -82,7 +85,7 @@ impl Operation {
                         oid.len() == target.len() && oid.bytes().all(|b| b.is_ascii_hexdigit())
                     })
             }
-            Self::Conflict { .. } => true,
+            Self::Remote { .. } | Self::Conflict { .. } => true,
             Self::Index { count, .. } => *count > 0,
             Self::Commit { oid, tree, .. }
             | Self::Integration {
@@ -151,7 +154,14 @@ impl Record {
             (Some(true), _) => Applied,
             (Some(false), _) => Failed,
             // An unchanged index and HEAD say nothing about another branch.
-            (None, _) if matches!(self.operation, Operation::Branch { .. }) => Unknown,
+            (None, _)
+                if matches!(
+                    self.operation,
+                    Operation::Branch { .. } | Operation::Remote { .. }
+                ) =>
+            {
+                Unknown
+            }
             (None, None) => Unknown,
             (None, Some((context, index))) => match self.compare(context, index) {
                 Comparison::Before => Before,
@@ -160,6 +170,12 @@ impl Record {
             },
         };
         match self.operation {
+            Operation::Remote { remote } => GitIndexRecovery::Remote {
+                id: self.id,
+                at: self.at,
+                operation: remote,
+                status,
+            },
             Operation::Branch {
                 branch,
                 head,

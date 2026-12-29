@@ -11,6 +11,7 @@ mod graph;
 mod index;
 mod integration;
 mod journal;
+mod remote;
 mod revision;
 mod snapshot;
 mod tree;
@@ -134,6 +135,7 @@ impl GitOperations {
             conflict: None,
             plan: None,
             requirements: None,
+            remotes: None,
             table: Default::default(),
             changes: None,
             revision: None,
@@ -444,6 +446,7 @@ struct Handler {
     conflict: Option<comparison::Pending>,
     plan: Option<comparison::Pending>,
     requirements: Option<comparison::Pending>,
+    remotes: Option<comparison::Pending>,
     table: Arc<revision::Table>,
     changes: Option<comparison::Pending>,
     revision: Option<comparison::Pending>,
@@ -558,6 +561,10 @@ impl Effects<Effect, Event> for Handler {
                     .and_then(|(_, pin)| pin.local.lock().unwrap().take());
             }
             Effect::StopComparison => self.comparison = None,
+            Effect::StopRemotes => self.remotes = None,
+            Effect::ReadRemotes { ask, key } => {
+                self.remotes = Some(self.read_selected(events, ask, key, remote::list));
+            }
             Effect::StopRequirements => self.requirements = None,
             Effect::ReadCommitRequirements { ask, key } => {
                 self.requirements =

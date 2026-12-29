@@ -4,7 +4,7 @@
 use crate::window_frame::MAIN;
 use keepdeck_fsm_runtime::At;
 use keepdeck_git_operations::domain::wire::{
-    GitBranchPlan, GitBranchRequest,
+    GitBranchPlan, GitBranchRequest, GitRemote, GitRemotePlan, GitRemoteRequest,
     GitCommitPage, GitCommitRange, GitCommitRequest, GitCommitRequirements, GitCommitResult,
     GitConflictActionRequest, GitConflictOutcome, GitIntegrationPlan, GitPlanRequest, GitStartRequest,
     GitComparison, GitConflictFile, GitConflictRequest, GitFailure, GitFile, GitFileRequest,
@@ -188,6 +188,29 @@ pub async fn git_operations_plan_integration<R: Runtime>(
 ) -> Result<std::sync::Arc<GitIntegrationPlan>, GitFailure> {
     main_page(&webview)?;
     git.plan_integration(owner, scope, request).await
+}
+
+#[tauri::command]
+pub async fn git_operations_remotes<R: Runtime>(
+    webview: Webview<R>,
+    git: tauri::State<'_, GitOperations>,
+    owner: String,
+    scope: String,
+) -> Result<Vec<GitRemote>, GitFailure> {
+    main_page(&webview)?;
+    git.remotes(owner, scope).await
+}
+
+#[tauri::command]
+pub async fn git_operations_plan_remote<R: Runtime>(
+    webview: Webview<R>,
+    git: tauri::State<'_, GitOperations>,
+    owner: String,
+    scope: String,
+    request: GitRemoteRequest,
+) -> Result<std::sync::Arc<GitRemotePlan>, GitFailure> {
+    main_page(&webview)?;
+    git.plan_remote(owner, scope, request).await
 }
 
 #[tauri::command]

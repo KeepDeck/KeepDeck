@@ -51,6 +51,7 @@ struct Selection {
     generation: u64,
     pending: Option<u64>,
     requirements: Option<u64>,
+    remotes: Option<u64>,
     extent: Option<GitExtent>,
     waiting: Option<u64>,
     notice: Notice,
@@ -121,6 +122,7 @@ pub(crate) enum Observed {
     Notice(GitNotice),
     Snapshot(Box<GitSnapshot>),
     CommitRequirements(wire::GitCommitRequirements),
+    Remotes(Vec<wire::GitRemote>),
     CommitResult(wire::GitCommitResult),
     Page(GitGraphPage),
     Tree(GitTreePage),
@@ -240,6 +242,12 @@ pub(crate) enum Event {
         roots: Roots,
     },
     Snapshot {
+        ask: u64,
+        owner: String,
+        key: String,
+        roots: Roots,
+    },
+    Remotes {
         ask: u64,
         owner: String,
         key: String,
@@ -370,6 +378,11 @@ pub(crate) enum Effect {
     AcceptGraph(String),
     AcceptLocal(String),
     StopComparison,
+    ReadRemotes {
+        ask: u64,
+        key: String,
+    },
+    StopRemotes,
     StopRequirements,
     ReadCommitRequirements {
         ask: u64,
@@ -455,6 +468,10 @@ impl State {
             old.comparison.stop(scope_cause, effects);
             old.conflict.stop(scope_cause, effects);
             old.planner.stop(scope_cause, effects);
+            if let Some(ask) = old.remotes {
+                effects.push(Effect::StopRemotes);
+                effects.push(Effect::Answer(ask, Err(scope_cause)));
+            }
             if let Some(ask) = old.requirements {
                 effects.push(Effect::StopRequirements);
                 effects.push(Effect::Answer(ask, Err(scope_cause)));
@@ -658,6 +675,7 @@ impl State {
                     generation: at.generation,
                     pending: Some(ask),
                     requirements: None,
+                    remotes: None,
                     extent: None,
                     waiting: None,
                     notice: Notice::Quiet,
@@ -735,6 +753,20 @@ impl State {
                 };
                 current.comparison.request(key, ask, request, effects);
             }
+            Event::Remotes {
+                ask,
+                owner,
+                key,
+                roots,
+            } => {
+                if let Some(current) = self.reader(roots, &owner, &key, ask, true, effects) {
+                    if let Some(old) = current.remotes.replace(ask) {
+                        effects.push(Effect::StopRemotes);
+                        effects.push(Effect::Answer(old, Err(GitFailure::Stale)));
+                    }
+                    effects.push(Effect::ReadRemotes { ask, key });
+                }
+            }
             Event::CommitRequirements {
                 ask,
                 owner,
@@ -761,7 +793,10 @@ impl State {
                 let Some(current) = self.selected.as_mut().filter(|s| s.key == key) else {
                     return;
                 };
-                if current.requirements == Some(ask) {
+                if current.remotes == Some(ask) {
+                    current.remotes = None;
+                    effects.push(Effect::StopRemotes);
+                } else if current.requirements == Some(ask) {
                     current.requirements = None;
                     effects.push(Effect::StopRequirements);
                 } else if current.planner.finish(ask, &result) {

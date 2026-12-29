@@ -66,7 +66,34 @@ export interface GitBranchPlan {
   target: string;
 }
 
+export interface GitRemote {
+  name: string;
+  /** Null if the configuration cannot be shown safely. */
+  url: string | null;
+  /** Null uses the fetch URL. */
+  push: string | null;
+}
+
+export type GitRemoteAction =
+  | { kind: "add"; name: string; url: string; push: string | null }
+  | { kind: "setUrl"; name: string; url: string; push: string | null }
+  | { kind: "rename"; name: string; newName: string }
+  | { kind: "remove"; name: string };
+
+export interface GitRemotePlan {
+  kind: "remote";
+  scope: string;
+  version: string;
+  token: string;
+  action: GitRemoteAction;
+  oldUrl: string | null;
+  oldPush: string | null;
+  branches: string[];
+  refs: string[];
+}
+
 export type GitIndexRecovery =
+  | { kind: "remote"; id: string; at: number; operation: GitRemoteAction["kind"]; status: PublicationStatus }
   | { kind: "branch"; id: string; at: number; operation: GitBranchAction["kind"]; head: string | null;
     target: string; status: PublicationStatus }
   | { kind: "integration"; id: string; at: number; operation: GitIntegrationKind; head: string;
@@ -325,6 +352,7 @@ export type GitCommitResult = { kind: "committed"; oid: string } | { kind: "unkn
 
 export type GitNotice = "changed" | "lost";
 export type GitFailure = "unavailable" | "revoked" | "changed" | "notCheckout" | "headUnavailable"
+  | "remoteInvalid" | "remoteUrl" | "remoteExists" | "remoteUnsupported"
   | "branchInvalid" | "branchExists" | "branchActive" | "branchUnmerged" | "branchOccupied" | "branchReserved"
   | "busy" | "stale" | "indexTooLarge" | "indexUnsupported" | "indexJournal"
   | "commitMessage" | "commitUnsupported" | "commitIdentity"
@@ -375,6 +403,10 @@ export interface GitOperations {
   /** Use a full commit ID and a full reference when acting on a named ref. */
   planBranch(scope: string, version: string, action: GitBranchAction, target: string, reference: string | null):
     Promise<GitResult<GitBranchPlan>>;
+  /** Read configured names even before the first fetch. Local only. */
+  remotes(scope: string): Promise<GitResult<GitRemote[]>>;
+  /** Check affected tracking refs and local branches. Never contacts a server. */
+  planRemote(scope: string, version: string, action: GitRemoteAction): Promise<GitResult<GitRemotePlan>>;
   /** Start the latest preview for this scope once. Never retry a lost response. */
   startPlan(scope: string, token: string, click: MouseEvent):
     Promise<GitResult<GitConflictOutcome> & { receiptId?: string }>;

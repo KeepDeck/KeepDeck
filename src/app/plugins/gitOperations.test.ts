@@ -99,6 +99,8 @@ function fixture() {
     compareLocal: vi.fn<typeof gitOperations.compareLocal>(),
     conflict: vi.fn<typeof gitOperations.conflict>(),
     planIntegration: vi.fn<typeof gitOperations.planIntegration>(),
+    remotes: vi.fn<typeof gitOperations.remotes>(),
+    planRemote: vi.fn<typeof gitOperations.planRemote>(),
     planBranch: vi.fn<typeof gitOperations.planBranch>(),
     startPlan: vi.fn<typeof gitOperations.startPlan>(),
     applyConflict: vi.fn<typeof gitOperations.applyConflict>(),
@@ -110,6 +112,27 @@ function fixture() {
 }
 
 describe("Git activation and scope", () => {
+  it("discards remote settings and plans when the checkout assignment changes", async () => {
+    const { ipc, service, root } = fixture();
+    ipc.snapshot.mockResolvedValue(checkout("first"));
+    await service.discover(workspace);
+    await service.snapshot("first");
+    const rows = deferred<Awaited<ReturnType<typeof ipc.remotes>>>();
+    const plan = deferred<Awaited<ReturnType<typeof ipc.planRemote>>>();
+    ipc.remotes.mockReturnValue(rows.promise);
+    ipc.planRemote.mockReturnValue(plan.promise);
+    const read = service.remotes("first");
+    const action = { kind: "remove", name: "origin" } as const;
+    const preview = service.planRemote("first", "v", action);
+    root.assignedAt++;
+    rows.resolve([{ name: "origin", url: "https://example.invalid/team/project", push: null }]);
+    plan.resolve({ scope: "first", version: "v", kind: "remote", action, oldUrl: null, oldPush: null,
+      branches: [], refs: [], token: "expired" });
+    expect(await read).toEqual(revoked);
+    expect(await preview).toEqual(revoked);
+    expect(ipc.startPlan).not.toHaveBeenCalled();
+  });
+
   it("shares one confirmation between branch and integration plans and checks the button token", async () => {
     const { ipc, service } = fixture();
     ipc.snapshot.mockResolvedValue(checkout("first"));

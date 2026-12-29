@@ -44,6 +44,7 @@ impl From<GitIntegrationKind> for plan::Kind {
 
 pub(super) fn preview(pin: &Pin, scope: String, request: Preview, cancelled: &AtomicBool) -> Reply {
     let request = match request {
+        Preview::Remote(r) => return super::remote::preview(pin, scope, r, cancelled),
         Preview::Branch(r) => return super::branch::preview(pin, scope, r, cancelled),
         Preview::Integration(r) => r,
     };

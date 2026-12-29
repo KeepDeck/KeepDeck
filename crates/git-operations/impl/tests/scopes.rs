@@ -1139,6 +1139,91 @@ async fn rebase_snapshot_keeps_resolved_paths_outside_status_and_inside_checkout
 }
 
 #[tokio::test]
+async fn local_remote_settings_do_not_require_refs_or_leave_addresses_in_the_journal() {
+    use keepdeck_git_operations::domain::wire::{
+        GitConflictOutcome, GitIndexRecovery, GitIndexStatus, GitRemoteAction, GitRemoteKind,
+        GitRemoteRequest, GitStartRequest,
+    };
+    use keepdeck_git_operations::infrastructure::Write;
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    git(dir, &["init", "-q", "-b", "main"]);
+    let state = roots(dir);
+    let home = tempfile::tempdir().unwrap();
+    let ledger = home.path().join("git-index.json");
+    let ops = GitOperations::start(
+        ledger.clone(),
+        move |_, _, write, publish| {
+            assert!(matches!(write, Write::Shared(_, _)));
+            publish()
+        },
+        move || state.clone(),
+        |_, _| None,
+    );
+    let owner = ops.bind().unwrap();
+    let scope = ops
+        .discover(owner.clone(), target(), 1)
+        .await
+        .unwrap()
+        .scope;
+    let version = ops
+        .snapshot(owner.clone(), scope.clone())
+        .await
+        .unwrap()
+        .version;
+    let list = || ops.remotes(owner.clone(), scope.clone());
+    assert!(list().await.unwrap().is_empty());
+    let url = "https://example.invalid/team/sample.git";
+    let action = GitRemoteAction::Add {
+        name: "origin".into(),
+        url: url.into(),
+        push: None,
+    };
+    let plan = ops
+        .plan_remote(
+            owner.clone(),
+            scope.clone(),
+            GitRemoteRequest {
+                version,
+                action,
+                attempt: 1,
+            },
+        )
+        .await
+        .unwrap();
+    assert!(plan.refs.is_empty() && plan.branches.is_empty());
+    assert!(!format!("{plan:?}").contains("example.invalid"));
+    assert_eq!(
+        ops.start_plan(
+            owner.clone(),
+            scope.clone(),
+            GitStartRequest {
+                id: uuid::Uuid::new_v4().to_string(),
+                token: plan.token.clone(),
+            }
+        )
+        .await,
+        Ok(GitConflictOutcome::Completed)
+    );
+    let remotes = list().await.unwrap();
+    assert_eq!(remotes.len(), 1);
+    assert_eq!(remotes[0].url.as_deref(), Some(url));
+    assert!(!format!("{remotes:?}").contains("example.invalid"));
+    assert!(!std::fs::read_to_string(ledger)
+        .unwrap()
+        .contains("example.invalid"));
+    let reopened = ops.discover(owner, target(), 2).await.unwrap();
+    assert!(matches!(
+        reopened.recovery,
+        Some(GitIndexRecovery::Remote {
+            operation: GitRemoteKind::Add,
+            status: GitIndexStatus::Applied,
+            ..
+        })
+    ));
+}
+
+#[tokio::test]
 async fn a_branch_claim_requires_the_latest_preview_and_reopens_as_a_receipt() {
     use keepdeck_git_operations::domain::wire::{
         GitBranchAction, GitBranchKind, GitBranchRequest, GitConflictOutcome, GitIndexRecovery,
