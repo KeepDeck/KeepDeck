@@ -42,6 +42,23 @@ impl<'a> Edit<'a> {
         })
     }
 
+    fn tree(&self) -> Result<String, Error> {
+        self.standalone()?;
+        parse_oid(self.git(&["write-tree"], &[], 65)?)
+    }
+
+    /// Export only the top-level tree needed by an isolated commit-tree.
+    pub(crate) fn tree_bytes(&self, expected: &str) -> Result<Vec<u8>, Error> {
+        if self.publish || self.tree()? != expected {
+            return Err(Changed);
+        }
+        self.git(
+            &["cat-file", "tree", expected],
+            &[],
+            crate::guard::TEXT_MAX_BYTES,
+        )
+    }
+
     pub(crate) fn git(
         &self,
         args: &[&str],
@@ -374,8 +391,7 @@ pub(crate) fn write_tree(
         return Err(Unsupported);
     }
     let edit = Edit::new(base, inputs, publish)?;
-    edit.standalone()?;
-    let tree = parse_oid(edit.git(&["write-tree"], &[], 65)?)?;
+    let tree = edit.tree()?;
     if !publish && !amend {
         let parent_tree = match base.oid.as_deref() {
             Some(parent) => parse_oid(edit.git(

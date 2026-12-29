@@ -3,7 +3,8 @@
 
 mod publish;
 pub use publish::{
-    prepare, prepare_amend, Amend, Approval, Candidate, Error, Prepared, MAX_MESSAGE_BYTES,
+    prepare, prepare_amend, prepare_signed, Amend, Approval, Candidate, Error, Prepared,
+    SigningKey, MAX_MESSAGE_BYTES,
 };
 
 use crate::{checkout::Checkout, cmd, guard, GitError};

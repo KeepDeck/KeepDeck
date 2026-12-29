@@ -1,4 +1,6 @@
 #![cfg(unix)]
+#[path = "commit/signing.rs"]
+mod signing;
 mod support;
 
 use keepdeck_git::checkout::Checkout;

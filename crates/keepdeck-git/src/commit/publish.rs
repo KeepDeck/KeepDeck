@@ -1,6 +1,7 @@
 //! Publish only the staged tree observed by the caller. The caller holds
 //! the checkout lifecycle permit and exclusive repository locks during apply.
 mod amend;
+mod signing;
 use super::requirements_for;
 use crate::{
     checkout::Checkout,
@@ -11,10 +12,13 @@ use crate::{
     GitError,
 };
 pub use amend::Amend;
+pub use signing::SigningKey;
+use signing::{Policy, Signed};
 use std::ffi::OsStr;
 use std::io::{self, Seek, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
+use std::process::{Command, Stdio};
 use std::sync::atomic::AtomicBool;
 
 pub const MAX_MESSAGE_BYTES: usize = 64 * 1024;
@@ -29,6 +33,7 @@ pub enum Error {
     Identity,
     Hooks,
     Signing,
+    Cancelled,
     /// The caller could not durably record the prepared update.
     Recording,
     /// Publication was requested but not confirmed. Never retry automatically.
@@ -61,15 +66,22 @@ impl From<GitError> for Error {
     }
 }
 
-fn allowed(checkout: &Checkout, amend: bool) -> Result<(), Error> {
+fn allowed(checkout: &Checkout, amend: bool, signing: bool) -> Result<bool, Error> {
     let policy = requirements_for(checkout, &AtomicBool::new(false), amend)?;
     if policy.hooks {
         return Err(Error::Hooks);
     }
-    if policy.signing {
+    if policy.signing && !signing {
         return Err(Error::Signing);
     }
-    Ok(())
+    Ok(policy.signing)
+}
+
+fn input(bytes: &[u8]) -> Result<Stdio, Error> {
+    let mut file = tempfile::tempfile()?;
+    file.write_all(bytes)?;
+    file.rewind()?;
+    Ok(file.into())
 }
 
 #[derive(Eq, PartialEq)]
@@ -157,6 +169,7 @@ pub struct Prepared {
 pub struct Candidate {
     inputs: index::Inputs,
     plan: Plan,
+    signed: Option<Signed>,
 }
 
 struct Plan {
@@ -164,6 +177,7 @@ struct Plan {
     version: String,
     tree: String,
     amend: Option<Amend>,
+    signing: Option<(SigningKey, Policy)>,
     author: Person,
     committer: Person,
     message: String,
@@ -191,6 +205,7 @@ impl Approval {
         let mut candidate = Candidate {
             plan: self.plan,
             inputs,
+            signed: None,
         };
         candidate.verify(checkout)?;
         Ok(candidate)
@@ -200,7 +215,7 @@ impl Approval {
 /// Bind the visible status to the exact index bytes before writing any objects
 /// to the repository. No locks or running helpers survive preparation.
 pub fn prepare(checkout: &Checkout, version: &str, message: &str) -> Result<Candidate, Error> {
-    prepare_plan(checkout, version, message, false)
+    prepare_plan(checkout, version, message, false, None)
 }
 
 pub fn prepare_amend(
@@ -208,7 +223,17 @@ pub fn prepare_amend(
     version: &str,
     message: &str,
 ) -> Result<Candidate, Error> {
-    prepare_plan(checkout, version, message, true)
+    prepare_plan(checkout, version, message, true, None)
+}
+
+pub fn prepare_signed(
+    checkout: &Checkout,
+    version: &str,
+    message: &str,
+    amend: bool,
+    key: SigningKey,
+) -> Result<Candidate, Error> {
+    prepare_plan(checkout, version, message, amend, Some(key))
 }
 
 fn prepare_plan(
@@ -216,6 +241,7 @@ fn prepare_plan(
     version: &str,
     message: &str,
     amend: bool,
+    key: Option<SigningKey>,
 ) -> Result<Candidate, Error> {
     if message.len() > MAX_MESSAGE_BYTES || message.contains('\0') || message.trim().is_empty() {
         return Err(Error::Invalid);
@@ -227,7 +253,14 @@ fn prepare_plan(
     if base.operation != Operation::None {
         return Err(Unsupported);
     }
-    allowed(checkout, amend)?;
+    let required = allowed(checkout, amend, key.is_some())?;
+    let signing = match key {
+        Some(key) => {
+            let policy = Policy::read(&base.layout.root, required, &key)?;
+            Some((key, policy))
+        }
+        None => None,
+    };
     let mut inputs = index::Inputs::index_only(&base.layout)?;
     let seen = snapshot::read_for_index(checkout).map_err(|error| match error {
         SnapshotError::Changed => Changed,
@@ -261,11 +294,16 @@ fn prepare_plan(
         version: version.into(),
         tree,
         amend,
+        signing,
         author,
         committer,
         message: message.to_owned(),
     };
-    Ok(Candidate { inputs, plan })
+    Ok(Candidate {
+        inputs,
+        plan,
+        signed: None,
+    })
 }
 
 impl Candidate {
@@ -278,6 +316,9 @@ impl Candidate {
     }
 
     pub fn into_approval(mut self) -> Result<Approval, Error> {
+        if self.signed.is_some() {
+            return Err(Error::Signing);
+        }
         Ok(Approval {
             plan: self.plan,
             digest: self.inputs.index_digest()?,
@@ -294,7 +335,12 @@ impl Candidate {
             plan.author.verify(root, "GIT_AUTHOR_IDENT")?;
         }
         plan.committer.verify(root, "GIT_COMMITTER_IDENT")?;
-        allowed(checkout, plan.amend.is_some())?;
+        let required = allowed(checkout, plan.amend.is_some(), plan.signing.is_some())?;
+        if let Some((key, expected)) = &plan.signing {
+            if Policy::read(root, required, key)? != *expected {
+                return Err(Changed);
+            }
+        }
         self.inputs.verify(&plan.base.layout, &[])?;
         Ok(())
     }
@@ -307,22 +353,18 @@ impl Plan {
             .map_or(self.base.oid.as_slice(), |amend| &amend.parents)
     }
 
-    fn create_object(&self) -> Result<String, Error> {
-        let mut input = tempfile::tempfile()?;
-        input.write_all(self.message.as_bytes())?;
-        input.rewind()?;
-        let mut args = vec![
+    fn commit_tree(&self, git: &mut Command, sign: bool) {
+        git.args([
             "-c",
             "i18n.commitEncoding=UTF-8",
             "commit-tree",
             &self.tree,
-            "--no-gpg-sign",
-        ];
+            if sign { "-S" } else { "--no-gpg-sign" },
+        ]);
         for parent in self.parents() {
-            args.extend(["-p", parent]);
+            git.args(["-p", parent]);
         }
-        args.extend(["-F", "-"]);
-        let (mut git, shown) = guard::command(&self.base.layout.root, &args);
+        git.args(["-F", "-"]);
         for (role, person) in [("AUTHOR", &self.author), ("COMMITTER", &self.committer)] {
             git.env(format!("GIT_{role}_NAME"), OsStr::from_bytes(&person.name))
                 .env(format!("GIT_{role}_DATE"), format!("@{}", person.date))
@@ -331,9 +373,14 @@ impl Plan {
                     OsStr::from_bytes(&person.email),
                 );
         }
+    }
+
+    fn create_object(&self) -> Result<String, Error> {
+        let (mut git, shown) = guard::command(&self.base.layout.root, &[]);
+        self.commit_tree(&mut git, false);
         let out = cmd::run_interruptible(
             git,
-            input.into(),
+            input(self.message.as_bytes())?,
             shown,
             Some(65),
             Some(cmd::GIT_TIMEOUT),
@@ -382,10 +429,23 @@ impl Candidate {
     /// The caller must persist the update before returning success from
     /// `prepared`. An error aborts the transaction with the old ref intact.
     pub fn apply(
-        mut self,
+        self,
         checkout: &Checkout,
         prepared: impl FnOnce(Prepared) -> io::Result<()>,
     ) -> Result<String, Error> {
+        self.apply_cancellable(checkout, &AtomicBool::new(false), prepared)
+    }
+
+    pub fn apply_cancellable(
+        mut self,
+        checkout: &Checkout,
+        cancelled: &AtomicBool,
+        prepared: impl FnOnce(Prepared) -> io::Result<()>,
+    ) -> Result<String, Error> {
+        signing::check(cancelled)?;
+        if self.plan.signing.is_some() != self.signed.is_some() {
+            return Err(Error::Signing);
+        }
         if checkout.selected() != self.plan.base.layout.root
             || checkout.layout() != &self.plan.base.layout
         {
@@ -403,13 +463,18 @@ impl Candidate {
         {
             return Err(Changed);
         }
-        let oid = self.plan.create_object()?;
+        signing::check(cancelled)?;
+        let oid = match &self.signed {
+            Some(signed) => signed.import(&self.plan, cancelled)?,
+            None => self.plan.create_object()?,
+        };
         let digest = self.inputs.index_digest()?;
         let head = index::Head::update(&self.plan.base, &oid)?;
         // update-ref prepared the expected old OID (or creation). Check the
         // symbolic target too: a sibling branch can point at the same commit.
         self.verify(checkout)?;
         index.owned()?;
+        signing::check(cancelled)?;
         prepared(Prepared {
             before: self.plan.base.evidence(digest),
             after: self.plan.base.committed(&oid, digest),
@@ -421,6 +486,7 @@ impl Candidate {
         // the checkout, policy or index may have been replaced meanwhile.
         self.verify(checkout)?;
         index.owned()?;
+        signing::check(cancelled)?;
         head.commit()?;
         Ok(oid)
     }
