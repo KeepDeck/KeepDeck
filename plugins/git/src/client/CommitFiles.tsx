@@ -19,7 +19,7 @@ interface Props {
   choice?: GitRangeChoice;
   invalidate: Session["invalidate"];
   open: OpenFile;
-  initialParent?: string | null;
+  browser?: { parent: string | null };
   browse?(parent: string | null, file?: RevisionFile): void;
   navigation?: FileNavigation;
 }
@@ -48,7 +48,7 @@ function pathOf({ kind, before, after }: GitCommitChange) {
 // The index is the host's immutable file ID within this comparison.
 const keyOf = (change: GitCommitChange) => String(change.index);
 
-function FileList({ git, scope, version, row: { oid }, choice, parent, invalidate, open, browse, navigation, retry }: Props & {
+function FileList({ git, scope, version, row: { oid }, choice, parent, invalidate, open, browse, browser, navigation, retry }: Props & {
   parent: string | null;
   retry(): void;
 }) {
@@ -143,7 +143,7 @@ function FileList({ git, scope, version, row: { oid }, choice, parent, invalidat
       )}
       {files.rows.length > 0 && (
         <FixedList key={files.selection} className="kdg-working" ariaLabel="Changed files" items={files.rows} itemKey={keyOf}
-          rowHeight={28} revealIndex={selected?.index} focusOnClear={!navigation}
+          rowHeight={28} revealIndex={selected?.index} focusOnClear={!navigation && !browser}
           onReachEnd={files.next === undefined ? undefined : more}
           render={(change, _index, tabIndex) => (
             <ChangeRow index={change.index} code={codes[change.kind]} path={pathOf(change)} tabIndex={tabIndex}
@@ -168,8 +168,14 @@ function FileList({ git, scope, version, row: { oid }, choice, parent, invalidat
 // refresh keeps the chosen parent, while a new range starts at the top.
 export function CommitFiles(props: Props) {
   const { parents } = props.row;
-  const [parent, setParent] = useState<string | null>(props.initialParent ?? parents[0] ?? null);
+  const [parent, setParent] = useState<string | null>(props.browser?.parent ?? parents[0] ?? null);
   const [attempt, setAttempt] = useState(0);
+  const browse = useRef<HTMLButtonElement>(null);
+  const browsing = useRef(false);
+  useLayoutEffect(() => {
+    if (browsing.current && !props.browser && !props.navigation) browse.current?.focus({ preventScroll: true });
+    browsing.current = !!props.browser;
+  }, [props.browser, props.navigation]);
   return (
     <>
       {!props.choice && <div className="kdg-toolbar">
@@ -182,7 +188,7 @@ export function CommitFiles(props: Props) {
               setParent(value);
             }} />
         ) : parent ? <span title={parent}>Parent · {parent.slice(0, 10)}</span> : <span>No visible parent</span>}
-        {props.browse && <Button size="sm" onClick={() => props.browse?.(parent)}>Browse files</Button>}
+        {props.browse && <Button ref={browse} size="sm" onClick={() => props.browse?.(parent)}>Browse files</Button>}
       </div>}
       <FileList {...props} key={parent + ":" + attempt} parent={parent} retry={() => {
         props.navigation?.close();

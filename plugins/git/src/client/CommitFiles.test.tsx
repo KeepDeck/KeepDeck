@@ -332,6 +332,7 @@ it("opens the deleted file at the chosen parent and includes the deletion in its
   await act(async () => present(document.querySelectorAll<HTMLButtonElement>('[role="option"]')[1], "second parent").click());
   await act(async () => present(host.querySelector<HTMLButtonElement>(".kdg-change"), "deletion").click());
   await click("Before deletion");
+  expect(document.activeElement?.getAttribute("aria-label")).toBe("Close revision browser");
   expect(git.file).toHaveBeenCalledWith("scope", "refs", parents[1], "gone");
   await click("History");
   expect(git.fileTrace).toHaveBeenCalledWith("scope", "refs", commit, "gone", "history", 0);
@@ -341,8 +342,13 @@ it("opens the deleted file at the chosen parent and includes the deletion in its
   expect(host.querySelector(".kdg-meta code")?.textContent).toBe(origin.oid);
   await click("Back to file");
   expect(host.querySelector('[aria-label="File history"]')).toBe(list);
-  await click("Blame");
-  expect(git.fileTrace).toHaveBeenLastCalledWith("scope", "refs", parents[1], "gone", "blame", 0);
+  expect(document.activeElement?.closest(".kdg-revision")).toBeTruthy();
   expect(git.changes).toHaveBeenLastCalledWith("scope", "refs", { commit, parent: parents[1] });
   expect(pickerNamed("Compare with", host)?.textContent).toContain("Parent 2");
+  await act(async () => {
+    document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  });
+  expect(host.querySelector(".kdg-revision")).toBeNull();
+  expect(host.querySelector(".kdg-meta code")?.textContent).toBe(commit);
+  expect(document.activeElement?.textContent).toBe("Browse files");
 });

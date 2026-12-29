@@ -623,7 +623,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
                   </header>}
                   <CommitFiles key={JSON.stringify([snapshot.scope, repo.graphVersion, selected.oid, choice && comparison?.attempt])} choice={choice}
                     git={git} scope={snapshot.scope} version={repo.graphVersion} row={selected} invalidate={session.invalidate}
-                    initialParent={browser && !browser.visiting ? browser.parent : undefined}
+                    browser={browser && !browser.visiting ? browser : undefined}
                     open={source => {
                       if (!browser?.visiting) setRevision(undefined);
                       preview.open(source);
