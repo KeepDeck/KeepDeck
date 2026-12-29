@@ -496,6 +496,36 @@ impl Journal {
             .map(|(id, marker)| (id.to_owned(), marker)))
     }
 
+    pub(super) fn interrupted(&self, checkout: &Checkout) -> io::Result<Option<String>> {
+        let key = identity(checkout)?;
+        let mut store = self.lock()?;
+        if store.active.contains(&key) {
+            return Ok(None);
+        }
+        store.refresh(&self.path)?;
+        Ok(store.records.interrupted(key).map(|(id, _)| id.to_owned()))
+    }
+
+    pub(super) fn acknowledge_rewrite(&self, checkout: &Checkout, id: &str) -> io::Result<()> {
+        let key = identity(checkout)?;
+        checkout.verify().map_err(|_| invalid())?;
+        let mut store = self.lock()?;
+        if store.active.contains(&key) {
+            return Err(ErrorKind::WouldBlock.into());
+        }
+        store.refresh(&self.path)?;
+        if store.records.interrupted(key).map(|(receipt, _)| receipt) != Some(id) {
+            return Err(invalid());
+        }
+        // A crash before the first checkpoint or after publication leaves
+        // no file. An interrupted attempt never trusts its contents.
+        match self.clear_rewrite(checkout) {
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            result => result?,
+        }
+        store.persist(&self.path, Event::AcknowledgeRewrite { id, checkout: key })
+    }
+
     fn rewrite_path(&self, checkout: &Checkout) -> io::Result<PathBuf> {
         let key = identity(checkout)?;
         let mut name = self.path.file_name().ok_or_else(invalid)?.to_owned();
@@ -910,16 +940,29 @@ mod tests {
                 .unwrap()
         };
         receipt(id.clone()).stopped(Some([1; 32])).unwrap();
-        drop(receipt(Uuid::new_v4().to_string()));
-        let reopened = Journal::new(path);
+        assert_eq!(journal.interrupted(&checkout).unwrap(), None);
+        assert!(journal.acknowledge_rewrite(&checkout, &id).is_err());
+        let next = Uuid::new_v4().to_string();
+        let pending = receipt(next.clone());
+        assert_eq!(journal.interrupted(&checkout).unwrap(), None);
+        assert!(journal.acknowledge_rewrite(&checkout, &next).is_err());
+        drop(pending);
+        let reopened = Journal::new(path.clone());
         assert_eq!(
             reopened.rewrite_marker(&checkout).unwrap(),
-            Some((id, None))
+            Some((id.clone(), None))
         );
         assert_eq!(
             crate::infrastructure::rewrite::status(&reopened, &checkout, ""),
             Some(GitRewriteStatus::Unknown)
         );
+        assert_eq!(reopened.interrupted(&checkout).unwrap(), Some(next.clone()));
+        assert!(reopened.acknowledge_rewrite(&checkout, &id).is_err());
+        reopened.acknowledge_rewrite(&checkout, &next).unwrap();
+        assert!(reopened.acknowledge_rewrite(&checkout, &next).is_err());
+        let cleared = Journal::new(path);
+        assert_eq!(cleared.rewrite_marker(&checkout).unwrap(), None);
+        assert!(cleared.latest(&checkout).unwrap().is_none());
         assert_eq!(git(root, &["rev-parse", "main"], b""), head);
     }
 

@@ -428,23 +428,39 @@ impl Ledger {
             })
     }
 
-    // A missing marker for an active rewrite means interrupted execution.
     // Only the most recent receipt can authorize a matching checkpoint.
+    fn last_rewrite(&self, checkout: Digest) -> Option<(&Record, &str)> {
+        self.0.iter().rev().find_map(|r| match &r.operation {
+            Operation::Integration {
+                rewrite: Some(id), ..
+            } if r.checkout == checkout => Some((r, id.as_str())),
+            _ => None,
+        })
+    }
+
     pub(crate) fn rewrite(&self, checkout: Digest) -> Option<(&str, Option<Digest>)> {
-        self.0
-            .iter()
-            .rev()
-            .find_map(|r| match &r.operation {
+        let (record, id) = self.last_rewrite(checkout)?;
+        match record.phase {
+            Phase::Finished(_) => None,
+            Phase::Stopped(marker) => Some((id, marker)),
+            _ => Some((id, None)),
+        }
+    }
+
+    // A resume has a new receipt but shares the logical replay ID. Only
+    // the exact interrupted attempt may be acknowledged, never a stop.
+    pub(crate) fn interrupted(&self, checkout: Digest) -> Option<(&str, &str)> {
+        let (record, replay) = self.last_rewrite(checkout)?;
+        match (&record.operation, &record.phase) {
+            (
                 Operation::Integration {
-                    rewrite: Some(id), ..
-                } if r.checkout == checkout => Some(match r.phase {
-                    Phase::Finished(_) => None,
-                    Phase::Stopped(marker) => Some((id.as_str(), marker)),
-                    _ => Some((id.as_str(), None)),
-                }),
-                _ => None,
-            })
-            .flatten()
+                    integration: super::wire::GitIntegrationKind::Rebase,
+                    ..
+                },
+                Phase::Started,
+            ) => Some((&record.id, replay)),
+            _ => None,
+        }
     }
 
     pub(crate) fn matching_stop(
@@ -498,6 +514,10 @@ pub(crate) enum Event<'a> {
     Prepared(&'a str, Digest),
     Finished(&'a str, bool),
     Stopped(&'a str, Option<Digest>),
+    AcknowledgeRewrite {
+        id: &'a str,
+        checkout: Digest,
+    },
     AcknowledgePush {
         id: &'a str,
         checkout: Digest,
@@ -568,6 +588,22 @@ pub(crate) fn update(ledger: &Ledger, event: Event<'_>) -> Next<Ledger, ()> {
                 return stay();
             }
             r.phase = Phase::Prepared(digest);
+        }
+        Event::AcknowledgeRewrite { id, checkout } => {
+            let Some((receipt, replay)) = ledger.interrupted(checkout) else {
+                return stay();
+            };
+            if receipt != id {
+                return stay();
+            }
+            // Older pauses of this replay must not reappear as successful
+            // integrations. Clearing the reminder makes no outcome claim.
+            records.retain(|r| {
+                r.checkout != checkout
+                    || !matches!(&r.operation, Operation::Integration {
+                        rewrite: Some(previous), ..
+                    } if previous == replay)
+            });
         }
         Event::AcknowledgePush { id, checkout } => {
             let Some(position) = records.iter().position(|r| {
