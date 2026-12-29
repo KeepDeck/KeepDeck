@@ -1,0 +1,115 @@
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { flushSync } from "react-dom";
+import { BY_KEY } from "./focusShown";
+import { scrolledTo, SPARE_ROWS, type ScrollRun } from "./spareRows";
+import { HANDOFF_BOX, useFocusHandoff } from "./useFocusHandoff";
+
+interface FixedListProps<T> {
+  items: { readonly length: number; at(index: number): T | undefined };
+  itemKey(item: T): string;
+  rowHeight: number;
+  ariaLabel: string;
+  className: string;
+  render(item: T, index: number, tabIndex: number): ReactNode;
+  onReachEnd?(): void;
+  initialTop?: number;
+  onScrollTop?(top: number): void;
+}
+
+// For append-only snapshots of equal-height rows. Remount on replacement.
+// Row offsets and keyboard destinations are arithmetic, so adding a page
+// never measures, scans or rekeys the already loaded prefix.
+export function FixedList<T>({
+  items, itemKey, rowHeight, ariaLabel, className, render, onReachEnd, initialTop = 0, onScrollTop,
+}: FixedListProps<T>) {
+  const box = useRef<HTMLDivElement>(null);
+  const start = useRef(initialTop);
+  const run = useRef<ScrollRun | null>(null);
+  const [{ first, last, from }, setRange] = useState({ first: 0, last: 0, from: 0 });
+  const pending = useRef<number | null>(null);
+  useFocusHandoff(box);
+
+  const measure = useCallback((top: number, height: number, spare: number) => {
+    const next = Math.max(0, Math.floor(top / rowHeight));
+    const end = height ? Math.ceil((top + height) / rowHeight) + spare : 0;
+    const begin = Math.max(0, next - spare);
+    setRange(before => next === before.first && end === before.last && begin === before.from
+      ? before : { first: next, last: end, from: begin });
+  }, [rowHeight]);
+
+  useLayoutEffect(() => {
+    const list = box.current;
+    if (!list) return;
+    list.scrollTop = start.current;
+    const resize = () => measure(list.scrollTop, list.clientHeight, SPARE_ROWS);
+    resize();
+    const observer = new ResizeObserver(resize);
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, [measure]);
+
+  useLayoutEffect(() => {
+    if (pending.current === null) return;
+    const target = box.current?.querySelector<HTMLElement>('[data-index="' + pending.current + '"] [tabindex]');
+    pending.current = null;
+    target?.focus({ ...BY_KEY, preventScroll: true });
+  });
+
+  const atEnd = last > 0 && last >= items.length;
+  useEffect(() => {
+    if (atEnd) onReachEnd?.();
+  }, [atEnd, items.length, onReachEnd]);
+
+  function move(event: KeyboardEvent, index: number) {
+    if (event.defaultPrevented || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
+    const list = box.current;
+    if (!list) return;
+    let next;
+    switch (event.key) {
+      case "ArrowUp": next = index - 1; break;
+      case "ArrowDown": next = index + 1; break;
+      case "Home": next = 0; break;
+      case "End": next = items.length - 1; break;
+      default: return;
+    }
+    event.preventDefault();
+    if (next < 0 || next >= items.length) return;
+    const top = next * rowHeight;
+    const bottom = top + rowHeight;
+    if (top < list.scrollTop) list.scrollTop = top;
+    else if (bottom > list.scrollTop + list.clientHeight) list.scrollTop = bottom - list.clientHeight;
+    const target = list.querySelector<HTMLElement>('[data-index="' + next + '"] [tabindex]');
+    if (target) target.focus({ ...BY_KEY, preventScroll: true });
+    else pending.current = next;
+    measure(list.scrollTop, list.clientHeight, SPARE_ROWS);
+    onScrollTop?.(list.scrollTop);
+  }
+
+  const children = [];
+  for (let index = from; index < Math.min(last, items.length); index++) {
+    const item = items.at(index);
+    if (item === undefined) continue;
+    children.push(
+      <li key={itemKey(item)} data-index={index} aria-posinset={index + 1} aria-setsize={items.length}
+        style={{ position: "absolute", top: index * rowHeight, height: rowHeight, width: "100%" }}
+        onKeyDown={event => move(event, index)}>
+        {render(item, index, first === index ? 0 : -1)}
+      </li>,
+    );
+  }
+  return (
+    <div {...HANDOFF_BOX} ref={box} className={className} style={{ overflowAnchor: "none" }}
+      onScroll={event => {
+        const { scrollTop, clientHeight } = event.currentTarget;
+        const top = Math.max(0, scrollTop);
+        const speed = scrolledTo(run.current, top, performance.now(), rowHeight);
+        run.current = speed;
+        flushSync(() => measure(top, clientHeight, speed.spare));
+        onScrollTop?.(top);
+      }}>
+      <ul aria-label={ariaLabel} style={{ position: "relative", height: items.length * rowHeight, listStyle: "none", margin: 0, padding: 0 }}>
+        {children}
+      </ul>
+    </div>
+  );
+}
