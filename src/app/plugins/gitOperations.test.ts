@@ -59,7 +59,7 @@ const changePage = (scope: string, selection: string, index = 0, next: string | 
 function checkout(scope: string, graphVersion = "refs"): GitSnapshot {
   return {
     ...snapshot(scope),
-    repository: { graphVersion, refs: [], upstream: null, ahead: null, behind: null, operation: { kind: "none" } },
+    repository: { graphVersion, refs: [], upstream: null, ahead: null, behind: null, resolved: [], operation: { kind: "none" } },
   };
 }
 

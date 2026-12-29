@@ -120,6 +120,10 @@ Status and index preparation disable the external clean and process filters foun
 
 Conflicts can persist without an operation marker. Staging a resolution can clear conflicts while an operation is still stopped. Never select a continuation from an ambiguous or incomplete operation.
 
+For a rebase, `operation.onto` is the new base and `operation.head` is the commit being replayed. Either can be unknown. Read both on each snapshot since HEAD may already include earlier steps.
+
+`repository.resolved` lists paths with matching resolution evidence in the index for this operation. This can include automatic resolutions. Keeping our version may leave no staged diff. Git can also discard resolution evidence, so the list can be incomplete. Count unresolved files using the unmerged rows in `changes`. Never infer completion from the list of resolutions.
+
 Within one scope, compare `repository.graphVersion` to detect changes to HEAD, visible refs or the shallow history boundary. Editing and staging files leave this token stable. Discard it when changing scopes.
 
 ### Updating the index

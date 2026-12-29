@@ -10,7 +10,7 @@ import type { Session } from "./session";
 import { workingRows, type Group, type Row } from "./workingRows";
 import "./workingTree.css";
 
-const titles = { conflict: "Conflicts", unstaged: "Unstaged", staged: "Staged" };
+const titles = { conflict: "Conflicts", resolved: "Resolved", unstaged: "Unstaged", staged: "Staged" };
 
 function displayPath({ path, detail }: GitChange, code: string): string {
   const name = gitName(path);
@@ -23,14 +23,14 @@ const estimate = (row: Row) => row.kind === "heading" ? 30 : 28;
 
 function localView(group: Group): GitLocalView {
   if (group === "conflict") return { kind: "conflict", before: "ours", after: "theirs" };
-  return { kind: group === "staged" ? "staged" : "working" };
+  return { kind: group === "staged" || group === "resolved" ? "staged" : "working" };
 }
 
-function adjacent(rows: Row[], index: number, step: 1 | -1) {
-  let next = index + step;
-  if (rows[next]?.kind === "heading") next += step;
-  const row = rows[next];
-  return row?.kind === "file" ? row : undefined;
+function adjacent(rows: Row[], index: number, step: 1 | -1, diffOnly = false) {
+  for (let next = index + step; rows[next]; next += step) {
+    const row = rows[next];
+    if (row.kind === "file" || (!diffOnly && row.kind === "unchanged")) return row;
+  }
 }
 
 type FileRow = Extract<Row, { kind: "file" }>;
@@ -57,22 +57,31 @@ interface Props {
 
 export function WorkingTree({ snapshot, open, navigation, tipJump, changeIndex, indexDisabled, stagedOnly }: Props) {
   const rows = useMemo(() => {
-    const all = workingRows(snapshot.changes);
+    const all = workingRows(snapshot.changes, snapshot.repository?.resolved);
     return stagedOnly ? all.filter(row => row.group === "staged") : all;
-  }, [snapshot.changes, stagedOnly]);
+  }, [snapshot.changes, snapshot.repository?.resolved, stagedOnly]);
   const previewKey = navigation?.source.kind === "local" ? navigation.source.key : undefined;
   const selected = useMemo(() => previewKey ? rows.findIndex(row => row.key === previewKey) : -1, [rows, previewKey]);
   function show(row: FileRow) {
     open(sourceFor(snapshot, row));
   }
-  function step(direction: 1 | -1) {
-    const file = adjacent(rows, selected, direction);
-    return file && (() => show(file));
+  const neighbors = useMemo(() => selected < 0 ? undefined : {
+    previous: adjacent(rows, selected, -1, true), next: adjacent(rows, selected, 1, true),
+  }, [rows, selected]);
+  function step(file?: Row) {
+    return file?.kind === "file" ? () => show(file) : undefined;
   }
   function renderRow(row: Row, current: boolean) {
     const tabIndex = row.key === top ? 0 : undefined;
     const group = titles[row.group];
-    const action = stagedOnly || !snapshot.repository || row.group === "conflict" ? undefined
+    if (row.kind === "unchanged") {
+      const path = gitName(row.path);
+      return <div className="kdg-resolved" data-item-focus="" tabIndex={tabIndex ?? -1} title={path + " · No staged diff"}>
+        <span aria-hidden="true">✓</span><bdi className="kdg-path" dir="ltr">{path}</bdi>
+        <span>No staged diff</span>
+      </div>;
+    }
+    const action = stagedOnly || !snapshot.repository || row.group === "conflict" || row.group === "resolved" ? undefined
       : row.group === "staged" ? "unstage" : "stage";
     const path = row.kind === "file" ? displayPath(row.change, row.code) : "all";
     const label = (action === "unstage" ? "Unstage " : "Stage ") + path;
@@ -130,7 +139,7 @@ export function WorkingTree({ snapshot, open, navigation, tipJump, changeIndex, 
     <>
       {snapshot.submodulesUnchecked && <p className="kdg-note" role="status">{submoduleNotice}</p>}
       {navigation && selected >= 0 && (
-        <FileSteps navigation={navigation} previous={step(-1)} next={step(1)} />
+        <FileSteps navigation={navigation} previous={step(neighbors?.previous)} next={step(neighbors?.next)} />
       )}
       <VirtualList
         className="kdg-working"

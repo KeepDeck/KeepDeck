@@ -17,7 +17,7 @@ async function fixture(lost = true) {
   const head = { kind: "detached", oid: "a".repeat(40) } as const;
   const snapshot = (graphVersion: string): GitSnapshot => ({
     scope: "repo", version: "status", head, changes: [], submodulesUnchecked: false,
-    repository: { graphVersion, refs: [], upstream: null, ahead: null, behind: null, operation: { kind: "none" } },
+    repository: { graphVersion, refs: [], upstream: null, ahead: null, behind: null, resolved: [], operation: { kind: "none" } },
   });
   const git = {
     discover: vi.fn<GitOperations["discover"]>().mockResolvedValue(ok({ head, scope: "repo", linked: false, extent: "checkout" })),

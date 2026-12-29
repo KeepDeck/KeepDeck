@@ -16,6 +16,8 @@ import type { FirstPages } from "./history";
 import { gitName, headUnavailable } from "./names";
 import { canCommit, createSession, targetOf, type Session } from "./session";
 import { commitRefusals, indexRefusals } from "./activity";
+import { OperationStatus } from "./OperationStatus";
+import { workingRows } from "./workingRows";
 import { GitActivity } from "./GitActivity";
 import { firstStaged, WorkingTree } from "./WorkingTree";
 import "./view.css";
@@ -158,6 +160,8 @@ function Panel({ session, graph, git, preview, clipboard }: {
   const head = snapshot?.head ?? scope?.head;
   const name = head && branchLabel(head);
   const directory = teamId === undefined ? workspace : workspace.teams.find(team => team.id === teamId);
+  const first = repo && snapshot && workingRows(snapshot.changes)[0];
+  const conflicts = first?.kind === "heading" && first.group === "conflict" ? first.count : 0;
   const last = state.recent?.[0];
   const tip = last?.action === "commit" && last.oid;
   const showCommit = tip && graph.labels(tip) && selected?.oid !== tip && !reviewing
@@ -217,6 +221,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
       {copyFailed && <div className="kdg-note" role="alert">Couldn’t copy to the clipboard.{" "}
         <Button size="sm" onClick={() => setCopyFailed(false)}>Dismiss</Button>
       </div>}
+      {repo && <OperationStatus operation={repo.operation} conflicts={conflicts} />}
       <div className="kdg-workspace">
         {visible && <Navigation workspace={workspace} teamId={teamId} referenceGroups={graph.referenceGroups()}
           initialFolded={state.folded} onFold={session.fold}
@@ -285,7 +290,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
                     stagedOnly={reviewing}
                     changeIndex={session.changeIndex} indexDisabled={!interactive || loading || !!state.index || !!state.committing}
                     navigation={navigation} />
-                  {reviewing ? <div className="kdg-summary kd-selectable">{state.draft}</div> : repo && (
+                  {reviewing ? <div className="kdg-summary kd-selectable">{state.draft}</div> : repo?.operation.kind === "none" && (
                     <div className="kdg-draft">
                       {state.requirements && (
                         <div role="status" className="kdg-requirements">

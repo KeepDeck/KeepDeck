@@ -36,7 +36,7 @@ afterEach(() => {
 });
 
 function show(changes: GitChange[], options: {
-  folder?: boolean; source?: FileSource; tipJump?: number; submodulesUnchecked?: boolean;
+  resolved?: string[]; folder?: boolean; source?: FileSource; tipJump?: number; submodulesUnchecked?: boolean;
 } = {}) {
   const { folder, source, tipJump = 0, submodulesUnchecked = false } = options;
   const snapshot: GitSnapshot = {
@@ -44,7 +44,8 @@ function show(changes: GitChange[], options: {
     head: { kind: "branch", branch: "main", oid: "b".repeat(40) },
     changes, submodulesUnchecked,
     repository: folder ? null : {
-      graphVersion: "history", ahead: null, behind: null, upstream: null, refs: [], operation: { kind: "none" },
+      graphVersion: "history", ahead: null, behind: null, upstream: null, refs: [], resolved: options.resolved ?? [],
+      operation: options.resolved ? { kind: "merge", heads: ["d".repeat(40)] } : { kind: "none" },
     },
   };
   const open = vi.fn<OpenFile>();
@@ -77,6 +78,55 @@ it("keeps the snapshot index on both sides of MM and shows an unmerged file only
     ["2", "Unstaged, Untracked, new"],
     ["0", "Staged, Modified, both"],
   ]);
+});
+
+it("separates resolutions from conflicts and unrelated changes without inventing a diff for ours", () => {
+  const changes: GitChange[] = [
+    { path: "unrelated", staged: "M", unstaged: ".", detail: tracked },
+    { path: "merged", staged: "M", unstaged: ".", detail: tracked },
+    { path: "pending", staged: "U", unstaged: "U",
+      detail: { kind: "unmerged", sub: "N...", base: stage, ours: stage, theirs: stage, worktreeMode: stage.mode } },
+  ];
+  const resolved = ["merged", "ours"];
+  const open = show(changes, { resolved });
+  const click = (selector: string) => present(host.querySelector<HTMLButtonElement>(selector), selector).click();
+  expect([...host.querySelectorAll("h3")].map(node => node.textContent)).toEqual(["Conflicts 1", "Resolved 2", "Staged 1"]);
+  expect(host.querySelector(".kdg-resolved")?.textContent).toContain("ours");
+  expect(host.querySelectorAll("[data-change-index]")).toHaveLength(3);
+  const staged = present(host.querySelector<HTMLElement>('[data-group="staged"]'), "unrelated");
+  const resolvedRow = present(host.querySelector<HTMLElement>('[data-group="resolved"]'), "merged");
+  const ours = present(host.querySelector<HTMLElement>(".kdg-resolved"), "ours");
+  function arrow(from: HTMLElement, key: string, to: HTMLElement) {
+    act(() => { from.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })); });
+    expect(document.activeElement).toBe(to);
+  }
+  resolvedRow.focus();
+  arrow(resolvedRow, "ArrowDown", ours);
+  arrow(ours, "ArrowDown", staged);
+  arrow(staged, "ArrowUp", ours);
+  arrow(ours, "ArrowUp", resolvedRow);
+  click('[data-group="resolved"]');
+  const source = open.mock.calls[0][0];
+  expect(source).toMatchObject({ index: 1, view: { kind: "staged" } });
+  const next = show(changes, { resolved, source });
+  click('[title="Next file"]');
+  expect(next.mock.calls[0][0]).toMatchObject({ index: 0, path: "unrelated" });
+  show([], { resolved: ["ours"] });
+  expect(host.querySelector(".kdg-resolved")?.textContent).toContain("ours");
+  expect(host.querySelector("[data-git-index]")).toBeNull();
+  show([]);
+  expect(host.querySelector(".kdg-resolved")).toBeNull();
+});
+
+it("links a resolved source to a staged rename but keeps the original path for a copy", () => {
+  for (const code of ["R", "C"]) {
+    show([{ path: "new", staged: code, unstaged: ".", detail: { ...tracked, movement: { code, from: "old", score: 100 } } }],
+      { resolved: ["old"] });
+    const row = present(host.querySelector<HTMLElement>("[data-change-index]"), "movement");
+    expect(row.dataset.group).toBe(code === "R" ? "resolved" : "staged");
+    expect(row.textContent).toContain("old → new");
+    expect(!!host.querySelector(".kdg-resolved")).toBe(code === "C");
+  }
 });
 
 it("submits only the clicked side of a file or group with its original native event", () => {

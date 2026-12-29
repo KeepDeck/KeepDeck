@@ -75,7 +75,7 @@ function gitHost() {
       return { ok: true, value: {
         scope, version: "status-" + ++calls.snapshot, head, submodulesUnchecked: false,
         repository: {
-          graphVersion, refs: [], upstream: null, ahead: null, behind: null, operation: { kind: "none" },
+          graphVersion, refs: [], upstream: null, ahead: null, behind: null, resolved: [], operation: { kind: "none" },
         },
         changes: clean ? [] : paths.map(path => ({
           path, staged: ".", unstaged: "M",

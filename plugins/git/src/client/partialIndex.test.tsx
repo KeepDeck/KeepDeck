@@ -27,7 +27,7 @@ async function mount() {
   const root = createRoot(host);
   let snapshot: GitSnapshot = {
     scope: "scope", version: "first", head, submodulesUnchecked: false, changes: [row],
-    repository: { graphVersion: "v", refs: [], upstream: null, ahead: null, behind: null, operation: { kind: "none" } },
+    repository: { graphVersion: "v", refs: [], upstream: null, ahead: null, behind: null, resolved: [], operation: { kind: "none" } },
   };
   let first = "one";
   const pairs: GitComparison[] = [];

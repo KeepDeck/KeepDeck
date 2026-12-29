@@ -62,7 +62,9 @@ it("keeps the Git draft through a document move but drops it when the workspace 
         ...["refs/heads/topic", "refs/remotes/origin/topic"].map(name =>
           ({ get name() { return refName(name); }, oid: head.oid, symbolic: null, upstream: null })),
         { name: "refs/tags/release", oid: match.oid, symbolic: null, upstream: null },
-      ], upstream: "origin/topic", ahead: 1, behind: 0, operation: { kind: "none" } },
+      ], upstream: "origin/topic", ahead: 1, behind: 0, resolved: [], operation: conflict
+        ? { kind: "rebase", backend: "merge", onto: "d".repeat(40), head: "e".repeat(40), step: 2, total: 3 }
+        : { kind: "none" } },
       changes: conflict ? [{ path, staged: "U", unstaged: "U",
         detail: { kind: "unmerged", sub: "N...", base: stage, ours: stage, theirs: stage, worktreeMode: 33188 } }]
         : (inserted ? [...Array.from({ length: 100 }, (_, i) => "a" + i + ".txt"), path] : [path, "other.txt"]).map(path =>
@@ -361,6 +363,11 @@ it("keeps the Git draft through a document move but drops it when the workspace 
     expect(field().value).toBe("A draft");
     conflict = true;
     await act(async () => { window.dispatchEvent(new Event("focus")); });
+    const operation = present(host.querySelector(".kdg-operation"), "stopped operation");
+    expect(operation.textContent).toContain("Rebase · 2 of 3");
+    expect(operation.textContent).toContain("1 unresolved");
+    expect([...operation.querySelectorAll("code")].map(node => node.title)).toEqual(["d".repeat(40), "e".repeat(40)]);
+    expect(host.querySelector("[data-git-commit]")).toBeNull();
     await act(async () => change().click());
     await key(closeDiff(), "ArrowLeft");
     expect(host.querySelector(".kdg-preview")?.textContent).toContain("Ours → Theirs");
@@ -380,6 +387,11 @@ it("keeps the Git draft through a document move but drops it when the workspace 
     await act(async () => { failWalk("unavailable"); });
     expect(host.querySelector(".kdg-preview")).toBeNull();
     expect(host.querySelector(".kdg-working")).not.toBeNull();
+    expect(host.querySelector(".kdg-operation")?.textContent).toContain("1 unresolved");
+    conflict = false;
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    expect(host.querySelector(".kdg-operation")).toBeNull();
+    expect(field().value).toBe("A draft");
     roots.set("ws", { instance: "two", cwd: "/repo", assignedAt: 2, teams: {} });
     await act(async () => views.removeStale());
     ipc.discover.mockClear().mockRejectedValueOnce("headUnavailable");

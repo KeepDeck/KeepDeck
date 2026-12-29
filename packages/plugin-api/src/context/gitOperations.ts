@@ -69,6 +69,8 @@ export interface GitRepository {
   behind: number | null;
   refs: GitReference[];
   operation: GitOperation;
+  /** Resolutions evidenced by the index for this operation. A path can match HEAD and have no status row. */
+  resolved: GitName[];
 }
 
 export interface GitReference {
@@ -232,7 +234,7 @@ export type GitRebaseBackend = "merge" | "apply";
 export type GitOperation =
   | { kind: "none" }
   | { kind: "merge"; heads: string[] }
-  | { kind: "rebase"; backend: GitRebaseBackend; step: number; total: number; head: string | null }
+  | { kind: "rebase"; backend: GitRebaseBackend; onto: string | null; step: number; total: number; head: string | null }
   | { kind: "am"; step: number; total: number }
   | { kind: "cherryPick"; head: string | null; sequenced: boolean }
   | { kind: "revert"; head: string | null; sequenced: boolean }

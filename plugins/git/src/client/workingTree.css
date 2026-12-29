@@ -28,3 +28,26 @@
 @media (hover: hover) {
   .kdg-working-row:not(:hover, :focus-within) .kdg-change + .kdg-index-action { visibility: hidden; }
 }
+
+.kdg-operation, .kdg-resolved {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-inline: 9px;
+}
+
+.kdg-operation {
+  flex: none;
+  flex-wrap: wrap;
+  gap: 3px 14px;
+  padding-block: 5px;
+  background: var(--kd-warn-tint);
+}
+
+.kdg-operation strong { color: var(--kd-warn-strong); }
+.kdg-operation code { font-family: var(--kd-font-mono); }
+.kdg-operation > span:last-child { margin-inline-start: auto; }
+.kdg-resolved { height: 28px; }
+.kdg-resolved:focus-visible { outline: 1px solid var(--kd-info); outline-offset: -1px; }
+.kdg-resolved > span:first-child { width: 2ch; text-align: center; color: var(--kd-ok-strong); }
+.kdg-resolved > span:last-child { flex: none; margin-inline-start: auto; color: var(--kd-text-2); }

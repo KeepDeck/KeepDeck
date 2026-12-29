@@ -51,7 +51,7 @@ async function writing() {
   const initial: GitSnapshot = {
     ...snapshot("root", "first"),
     changes: [{ path: "new", staged: "?", unstaged: "?", detail: { kind: "untracked" } }],
-    repository: { graphVersion: "v", ahead: null, behind: null, refs: [], upstream: null, operation: { kind: "none" } },
+    repository: { graphVersion: "v", ahead: null, behind: null, refs: [], upstream: null, resolved: [], operation: { kind: "none" } },
   };
   git.snapshot.mockResolvedValueOnce(ok(initial));
   const notice = deferred<GitResult<"changed">>();
@@ -303,7 +303,7 @@ function staged() {
     changes: [{ path: "notes", staged: "M", unstaged: ".", detail: {
       kind: "tracked", sub: "N...", head: file, index: file, worktreeMode: file.mode, movement: null,
     } }],
-    repository: { graphVersion: "g", ahead: null, behind: null, refs: [], upstream: null, operation: { kind: "none" } },
+    repository: { graphVersion: "g", ahead: null, behind: null, refs: [], upstream: null, resolved: [], operation: { kind: "none" } },
   }));
   return git;
 }

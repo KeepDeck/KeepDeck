@@ -19,7 +19,7 @@ const ref = (name: GitReference["name"]): GitReference => ({
 const snapshot = (refs: GitReference[]): GitSnapshot => ({
   submodulesUnchecked: false,
   scope: "scope", version: "status", changes: [], head: { kind: "branch", branch: "topic", oid: "c".repeat(40) },
-  repository: { graphVersion: "v", refs, operation: { kind: "none" }, upstream: null, ahead: null, behind: null },
+  repository: { graphVersion: "v", refs, resolved: [], operation: { kind: "none" }, upstream: null, ahead: null, behind: null },
 });
 
 let host: HTMLDivElement;
