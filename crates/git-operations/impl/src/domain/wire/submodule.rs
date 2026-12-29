@@ -24,7 +24,7 @@ pub enum GitSubmoduleState {
 #[ts(export, export_to = "gitOperations/")]
 pub struct GitSubmodule {
     pub path: GitName,
-    pub index: String,
+    pub index: Option<String>,
     pub head: Option<String>,
     pub state: GitSubmoduleState,
 }

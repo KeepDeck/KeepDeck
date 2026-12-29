@@ -91,7 +91,7 @@ fn scoped_gitlinks_track_three_commits_and_edits_even_when_parent_status_is_unch
         list(&folder),
         [Module {
             path: b"lib".to_vec(),
-            index,
+            index: Some(index),
             head: Some(base),
             state: State::Checkout {
                 oid: second,
@@ -104,6 +104,33 @@ fn scoped_gitlinks_track_three_commits_and_edits_even_when_parent_status_is_unch
             }
         }]
     );
+}
+
+#[test]
+fn parent_gitlink_conflict_keeps_one_row_without_an_update_target() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    init(root);
+    let lib = root.join("lib");
+    let base = init(&lib);
+    link(root, "lib", &base);
+    git(root, &["commit", "-qm", "module"], b"");
+    git(&lib, &["commit", "--allow-empty", "-qm", "ours"], b"");
+    let ours = git(&lib, &["rev-parse", "HEAD"], b"");
+    let theirs = git(&lib, &["rev-parse", "HEAD^{tree}"], b"");
+    let theirs = git(&lib, &["commit-tree", &theirs, "-m", "theirs"], b"");
+    let conflict = format!(
+        "0 {}\tlib\n160000 {base} 1\tlib\n160000 {ours} 2\tlib\n160000 {theirs} 3\tlib\n",
+        "0".repeat(base.len())
+    );
+    git(root, &["update-index", "--index-info"], conflict.as_bytes());
+    let c = Checkout::open(root).unwrap();
+    let modules = list(&c);
+    assert_eq!(modules.len(), 1);
+    assert_eq!(modules[0].path, b"lib");
+    assert_eq!(modules[0].head.as_ref(), Some(&base));
+    assert_eq!(modules[0].index, None);
+    assert!(matches!(&modules[0].state, State::Checkout { oid, conflicted: false, .. } if oid == &ours));
 }
 
 #[test]

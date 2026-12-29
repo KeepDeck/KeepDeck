@@ -11,8 +11,9 @@ function status(row: GitSubmodule) {
   const { state } = row;
   if (state.kind === "unknown") return "Checkout unavailable";
   if (state.kind === "uninitialized") return "Not initialized";
-  return [state.oid === row.index ? "At indexed commit" : "Different commit", state.staged && "Staged",
-    state.unstaged && "Unstaged", state.untracked && "Untracked", state.conflicted && "Conflicts",
+  return [row.index === null ? "Checkout" : state.oid === row.index ? "At indexed commit" : "Different commit",
+    state.staged && "Staged",
+    state.unstaged && "Unstaged", state.untracked && "Untracked", state.conflicted && "Checkout conflicts",
     state.absorbed && "Git directory in parent", state.nested && "Nested modules unchecked"].filter(Boolean).join(" · ");
 }
 
@@ -117,10 +118,11 @@ export function SubmoduleForm({ git, snapshot, writable, busy, leaving, close, s
             <strong><bdi>{gitName(path)}</bdi></strong>
             <span>{status(row)}</span>
             <code>Parent HEAD {row.head ?? "—"}</code>
-            <code>Index {index}</code>
+            {index === null ? <p role="alert">Gitlink conflict in the parent index. Resolve it before updating.</p>
+              : <code>Index {index}</code>}
             <code>Checkout {child?.oid ?? "—"}</code>
             {child && child.oid === index && <small>No update needed. HEAD stays as it is.</small>}
-            {writable && typeof path === "string" && (state.kind === "uninitialized" || update) &&
+            {writable && index !== null && typeof path === "string" && (state.kind === "uninitialized" || update) &&
               <Button size="sm" disabled={disabled} onClick={() => select({ path, index, current: child?.oid ?? null, access: null })}>
                 {child ? "Review update" : "Review initialization"}
               </Button>}

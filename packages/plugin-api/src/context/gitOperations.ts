@@ -163,7 +163,8 @@ export type GitSubmoduleState =
 
 export interface GitSubmodule {
   path: GitName;
-  index: string;
+  /** Null for an unresolved gitlink in the parent index. */
+  index: string | null;
   head: string | null;
   state: GitSubmoduleState;
 }

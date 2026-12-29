@@ -233,7 +233,8 @@ fn parent(
     {
         return Err(Busy);
     }
-    if submodule::links(c, None)?.get(&selection.path) != Some(&selection.index) {
+    let links = submodule::links(c, None)?;
+    if links.get(&selection.path).and_then(|slots| slots[0].as_ref()) != Some(&selection.index) {
         return Err(Changed);
     }
     registration(c, &selection.path, snap.status.branch.as_deref())

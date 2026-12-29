@@ -34,7 +34,8 @@ impl From<std::io::Error> for Error {
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub struct Module {
     pub path: Vec<u8>,
-    pub index: String,
+    /// None means that the parent has unmerged gitlink stages only.
+    pub index: Option<String>,
     pub head: Option<String>,
     pub state: State,
 }
@@ -54,7 +55,9 @@ pub enum State {
     },
 }
 
-type Links = BTreeMap<Vec<u8>, String>;
+// Keep all four slots for the final consistency check, even though only
+// stage zero is ever a target for Update.
+type Links = BTreeMap<Vec<u8>, [Option<String>; 4]>;
 
 pub(crate) fn links(c: &Checkout, head: Option<&str>) -> Result<Links, Error> {
     let args = match head {
@@ -74,19 +77,23 @@ pub(crate) fn links(c: &Checkout, head: Option<&str>) -> Result<Links, Error> {
         let mut parts = link.splitn(2, |&b| b == b'\t');
         let header = parts.next().ok_or(Unavailable)?;
         let path = parts.next().ok_or(Unavailable)?;
-        let oid = if head.is_some() {
-            header.strip_prefix(b"commit ").ok_or(Unavailable)?
+        let (oid, stage) = if head.is_some() {
+            (header.strip_prefix(b"commit ").ok_or(Unavailable)?, 0)
         } else {
-            let Some(oid) = header.strip_suffix(b" 0") else {
-                continue;
+            let [oid @ .., b' ', stage @ b'0'..=b'3'] = header else {
+                return Err(Unavailable);
             };
-            oid
+            (oid, usize::from(*stage - b'0'))
         };
         if !matches!(oid.len(), 40 | 64) {
             return Err(Unavailable);
         }
         let oid = operation::oid(oid, oid.len()).ok_or(Unavailable)?;
-        if result.insert(path.to_vec(), oid).is_some() {
+        let slots = result.entry(path.to_vec()).or_default();
+        if (stage == 0 && slots[1..].iter().any(Option::is_some))
+            || (stage != 0 && slots[0].is_some())
+            || slots[stage].replace(oid).is_some()
+        {
             return Err(Unavailable);
         }
         if result.len() > 128 {
@@ -227,13 +234,13 @@ pub fn list(c: &Checkout, version: &str, cancelled: &AtomicBool) -> Result<Vec<M
         None => Links::new(),
     };
     let mut modules = Vec::new();
-    for (path, oid) in &index {
+    for (path, stages) in &index {
         if cancelled.load(Ordering::Acquire) {
             return Err(Cancelled);
         }
         modules.push(Module {
-            head: head.remove(path),
-            index: oid.clone(),
+            head: head.remove(path).and_then(|mut slots| slots[0].take()),
+            index: stages[0].clone(),
             state: observe(c, path).unwrap_or(State::Unknown),
             path: path.clone(),
         });

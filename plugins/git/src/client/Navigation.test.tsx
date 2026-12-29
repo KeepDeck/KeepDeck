@@ -520,6 +520,9 @@ it("reviews a clean index gitlink, requests contact once and confirms its checko
       untracked: false, conflicted: false, nested: false, absorbed: true, oid: index } },
     { path: "other", index, head: index, state: { kind: "checkout", staged: false, unstaged: false,
       untracked: false, conflicted: false, nested: false, absorbed: true, oid: "c".repeat(40) } },
+    { path: "conflicted", index: null, head: index, state: { kind: "uninitialized" } },
+    { path: "inside", index, head: index, state: { kind: "checkout", staged: false, unstaged: false,
+      untracked: false, conflicted: true, nested: false, absorbed: false, oid: "c".repeat(40) } },
   ] });
   vi.mocked(git.planSubmodule).mockResolvedValue({ ok: true, value: {
     scope, version, purpose: "submodule", direction: "fetch", name: "lib", address, access: "anonymous", token: "contact",
@@ -532,6 +535,10 @@ it("reviews a clean index gitlink, requests contact once and confirms its checko
   expect(modules[1].textContent).toContain("No update needed");
   expect(modules[1].querySelector("button")).toBeNull();
   expect(modules[2].querySelector("button")?.textContent).toBe("Review update");
+  expect(modules[3].textContent).toContain("Gitlink conflict in the parent index");
+  expect(modules[3].querySelector("button")).toBeNull();
+  expect(modules[4].textContent).toContain("Checkout conflicts");
+  expect(modules[4].querySelector("button")).toBeNull();
   await act(async () => fetchButton("Review initialization").click());
   expect(git.planSubmodule).toHaveBeenCalledExactlyOnceWith(scope, version, { path: "lib", index, current: null, access: null });
   expect(host.querySelector(".kdg-submodules")?.textContent).toContain(address);
