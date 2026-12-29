@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { GitCommitChange, GitCommitKind, GitFailure, GitGraphRow, GitOperations } from "@keepdeck/plugin-api";
 import { Button, Dropdown } from "@keepdeck/ui-kit";
 import { FixedList } from "@keepdeck/ui-kit/VirtualList";
 import { ChangeRow } from "./ChangeRow";
+import { FileSteps, type FileNavigation } from "./FileSteps";
 import { gitName } from "./names";
 import { createRows, emptyRows, type Rows } from "./rows";
 import type { OpenFile } from "./filePreview";
@@ -15,6 +16,7 @@ interface Props {
   row: GitGraphRow;
   invalidate: Session["invalidate"];
   open: OpenFile;
+  navigation?: FileNavigation;
 }
 
 interface Files {
@@ -40,20 +42,21 @@ function pathOf({ kind, before, after }: GitCommitChange) {
 // The index is the host's immutable file ID within this comparison.
 const keyOf = (change: GitCommitChange) => String(change.index);
 
-function FileList({ git, scope, version, row: { oid }, parent, invalidate, open, retry }: Props & {
+function FileList({ git, scope, version, row: { oid }, parent, invalidate, open, navigation, retry }: Props & {
   parent: string | null;
   retry(): void;
 }) {
   const [table] = useState(createRows<GitCommitChange>);
-  const [cursor, setCursor] = useState<string>();
+  const [cursor, setCursor] = useState<{ next: string; selection: string }>();
   const [files, setFiles] = useState<Files>({ rows: emptyRows(), loading: true });
+  const pending = useRef<FileNavigation["source"] | null>(null);
 
   useEffect(() => {
     let current = true;
     const range = { commit: oid, parent };
     const request = cursor === undefined
       ? git.changes(scope, version, range)
-      : git.changes(scope, version, range, cursor);
+      : git.changes(scope, version, range, cursor.next);
     void request.catch(() => ({ ok: false, error: "unavailable" } as const)).then(result => {
       if (!current) return;
       if (!result.ok) {
@@ -62,30 +65,70 @@ function FileList({ git, scope, version, row: { oid }, parent, invalidate, open,
         if (failure === "changed" || failure === "revoked") invalidate(scope, failure);
         return;
       }
-      const { changes, next } = result.value;
-      setFiles({ selection: result.value.selection, rows: table.append(changes), loading: false, next: next ?? undefined });
+      const { selection, changes, next } = result.value;
+      if (cursor && selection !== cursor.selection) {
+        setFiles(previous => ({ ...previous, loading: false, failure: "stale" }));
+        return;
+      }
+      setFiles({ selection, rows: table.append(changes), loading: false, next: next ?? undefined });
     });
     return () => { current = false; };
   }, [git, scope, version, oid, parent, cursor, table, invalidate]);
 
   function more() {
-    if (files.next === undefined) return;
-    setCursor(files.next);
+    if (files.next === undefined || files.selection === undefined) return;
+    setCursor({ next: files.next, selection: files.selection });
     setFiles({ ...files, next: undefined, loading: true });
+  }
+
+  const source = navigation?.source;
+  const selected = source?.kind === "commit" && source.scope === scope && source.version === version
+    && source.oid === oid && source.selection === files.selection && files.rows.at(source.index)?.index === source.index
+    ? source : undefined;
+
+  function show(change: GitCommitChange) {
+    pending.current = null;
+    const side = change.after ?? change.before;
+    if (side && files.selection) open({ kind: "commit", scope, version, oid, selection: files.selection,
+      index: change.index, path: gitName(side.path) });
+  }
+
+  // Next can arrive during the list's own prefetch. Only the file that
+  // requested the step may consume it when the page arrives.
+  useLayoutEffect(() => {
+    if (!pending.current) return;
+    if (pending.current !== selected || files.failure) {
+      pending.current = null;
+    } else if (!files.loading) {
+      const next = files.rows.at(pending.current.index + 1);
+      pending.current = null;
+      if (next) show(next);
+    }
+  });
+
+  const previous = selected && files.rows.at(selected.index - 1);
+  const next = selected && files.rows.at(selected.index + 1);
+  function advance() {
+    if (next) show(next);
+    else if (selected) {
+      pending.current = selected;
+      more();
+    }
   }
 
   return (
     <>
+      {navigation && selected && (
+        <FileSteps navigation={navigation}
+          previous={previous && (() => show(previous))}
+          next={next || files.loading || files.next !== undefined ? advance : undefined} />
+      )}
       {files.rows.length > 0 && (
         <FixedList className="kdg-working" ariaLabel="Changed files" items={files.rows} itemKey={keyOf}
-          rowHeight={28} onReachEnd={files.next === undefined ? undefined : more}
+          rowHeight={28} revealIndex={selected?.index} onReachEnd={files.next === undefined ? undefined : more}
           render={(change, _index, tabIndex) => (
             <ChangeRow index={change.index} code={codes[change.kind]} path={pathOf(change)} tabIndex={tabIndex}
-              onOpen={() => {
-                const side = change.after ?? change.before;
-                if (side && files.selection) open({ kind: "commit", scope, version, oid, selection: files.selection,
-                  index: change.index, path: gitName(side.path) });
-              }} />
+              current={selected?.index === change.index} onOpen={() => show(change)} />
           )}
         />
       )}
@@ -114,10 +157,17 @@ export function CommitFiles(props: Props) {
         {parents.length > 1 ? (
           <Dropdown ariaLabel="Compare with" size="sm" className="kdg-target" value={parent ?? ""}
             options={parents.map((oid, i) => ({ value: oid, label: "Parent " + (i + 1) + " · " + oid.slice(0, 10) }))}
-            onChange={setParent} />
+            onChange={value => {
+              if (value === parent) return;
+              props.navigation?.close();
+              setParent(value);
+            }} />
         ) : parent ? <span title={parent}>Parent · {parent.slice(0, 10)}</span> : <span>No visible parent</span>}
       </div>
-      <FileList {...props} key={parent + ":" + attempt} parent={parent} retry={() => setAttempt(n => n + 1)} />
+      <FileList {...props} key={parent + ":" + attempt} parent={parent} retry={() => {
+        props.navigation?.close();
+        setAttempt(n => n + 1);
+      }} />
     </>
   );
 }

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { BY_KEY } from "./focusShown";
-import { scrolledTo, SPARE_ROWS, type ScrollRun } from "./spareRows";
+import { movedItselfTo, scrolledTo, SPARE_ROWS, type ScrollRun } from "./spareRows";
 import { HANDOFF_BOX, useFocusHandoff } from "./useFocusHandoff";
 
 interface FixedListProps<T> {
@@ -13,6 +13,8 @@ interface FixedListProps<T> {
   render(item: T, index: number, tabIndex: number): ReactNode;
   onReachEnd?(): void;
   initialTop?: number;
+  /** Reveal a new selection without taking focus from its controls. */
+  revealIndex?: number;
   onScrollTop?(top: number): void;
 }
 
@@ -20,7 +22,7 @@ interface FixedListProps<T> {
 // Row offsets and keyboard destinations are arithmetic, so adding a page
 // never measures, scans or rekeys the already loaded prefix.
 export function FixedList<T>({
-  items, itemKey, rowHeight, ariaLabel, className, render, onReachEnd, initialTop = 0, onScrollTop,
+  items, itemKey, rowHeight, ariaLabel, className, render, onReachEnd, initialTop = 0, revealIndex, onScrollTop,
 }: FixedListProps<T>) {
   const box = useRef<HTMLDivElement>(null);
   const start = useRef(initialTop);
@@ -48,6 +50,22 @@ export function FixedList<T>({
     return () => observer.disconnect();
   }, [measure]);
 
+  const reveal = useCallback((list: HTMLDivElement, index: number) => {
+    const top = index * rowHeight;
+    const bottom = top + rowHeight;
+    if (top < list.scrollTop) list.scrollTop = top;
+    else if (bottom > list.scrollTop + list.clientHeight) list.scrollTop = bottom - list.clientHeight;
+    run.current = movedItselfTo(run.current, list.scrollTop);
+    measure(list.scrollTop, list.clientHeight, SPARE_ROWS);
+  }, [measure, rowHeight]);
+
+  // Appending unrelated pages must not pull a reader back to the selection.
+  const selected = revealIndex !== undefined && revealIndex >= 0 && revealIndex < items.length
+    ? revealIndex : undefined;
+  useLayoutEffect(() => {
+    if (box.current && selected !== undefined) reveal(box.current, selected);
+  }, [reveal, selected]);
+
   useLayoutEffect(() => {
     if (pending.current === null) return;
     const target = box.current?.querySelector<HTMLElement>('[data-index="' + pending.current + '"] [tabindex]');
@@ -74,14 +92,10 @@ export function FixedList<T>({
     }
     event.preventDefault();
     if (next < 0 || next >= items.length) return;
-    const top = next * rowHeight;
-    const bottom = top + rowHeight;
-    if (top < list.scrollTop) list.scrollTop = top;
-    else if (bottom > list.scrollTop + list.clientHeight) list.scrollTop = bottom - list.clientHeight;
+    reveal(list, next);
     const target = list.querySelector<HTMLElement>('[data-index="' + next + '"] [tabindex]');
     if (target) target.focus({ ...BY_KEY, preventScroll: true });
     else pending.current = next;
-    measure(list.scrollTop, list.clientHeight, SPARE_ROWS);
     onScrollTop?.(list.scrollTop);
   }
 

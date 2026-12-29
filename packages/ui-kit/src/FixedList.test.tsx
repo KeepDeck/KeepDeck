@@ -6,6 +6,45 @@ import { present } from "@keepdeck/plugin-api/testing";
 import { installResizeObserver, pinListViewport } from "./virtualGeometry.test-support";
 import { FixedList } from "./VirtualList";
 
+it("reveals a newly available selection without moving focus or pinning later scrolls", () => {
+  installResizeObserver();
+  const restore = pinListViewport("files", 200, 320, 20);
+  const host = document.body.appendChild(document.createElement("div"));
+  const control = document.body.appendChild(document.createElement("button"));
+  const root = createRoot(host);
+  const show = (length: number, revealIndex: number) => act(() => root.render(
+    <FixedList className="files" ariaLabel="Files" rowHeight={20} revealIndex={revealIndex}
+      items={{ length, at: index => String(index) }} itemKey={key => key}
+      render={(row, _i, tabIndex) => <button tabIndex={tabIndex}>{row}</button>} />,
+  ));
+  try {
+    control.focus();
+    show(100, 100);
+    const list = present(host.querySelector<HTMLElement>(".files"), "files");
+    expect(list.scrollTop).toBe(0);
+    show(101, 100);
+    expect(list.scrollTop).toBe(1820);
+    expect(list.querySelector('[data-index="100"]')?.textContent).toBe("100");
+    expect(document.activeElement).toBe(control);
+    show(101, 94);
+    expect(list.scrollTop).toBe(1820);
+    show(101, 12);
+    expect(list.scrollTop).toBe(240);
+    act(() => {
+      list.scrollTop = 800;
+      list.dispatchEvent(new Event("scroll"));
+    });
+    show(200, 12);
+    expect(list.scrollTop).toBe(800);
+    expect(document.activeElement).toBe(control);
+  } finally {
+    act(() => root.unmount());
+    restore();
+    host.remove();
+    control.remove();
+  }
+});
+
 it("appends to a long walk without re-reading its prefix and focuses an unmounted destination", () => {
   installResizeObserver();
   const restore = pinListViewport("walk", 200, 320, 20);
