@@ -1,6 +1,6 @@
 # Plugins v2
 
-Plugins v2 uses [API revision 101](../../packages/plugin-api/src/manifest/version.ts) and accepts a minimum revision of 100. The [external bridge protocol](../../src/plugins/external/rpc/protocol.ts) stays at revision 100 for both logic and views. Its historical `apiVersion` field identifies the wire format. The host can show an incompatible installation in Settings while keeping its code inactive. Existing plugin settings and session data keep their storage identities.
+Plugins v2 uses [API revision 103](../../packages/plugin-api/src/manifest/version.ts) and accepts a minimum revision of 100. The [external bridge protocol](../../src/plugins/external/rpc/protocol.ts) stays at revision 100 for both logic and views. Its historical `apiVersion` field identifies the wire format. The host can show an incompatible installation in Settings while keeping its code inactive. Existing plugin settings and session data keep their storage identities.
 
 ## The decision
 
@@ -74,6 +74,28 @@ The host reports facts, including visibility while a modal blocks interaction. I
 Every asynchronous result belongs to a particular owner and request. Invalidate outstanding reads before cleanup, including error paths. A late answer may neither publish into a replacement nor arm a new watcher. Dispose handles returned after their owner went away. Host cleanup remains effective if plugin cleanup throws.
 
 For `services.fs.watch` and `services.git.watch`, each handle needs its own grant even when several subscribers share an OS watch. Await `ready` to detect refusal. A workspace change can revoke access after a successful start. During a recheck the host holds back notifications and coalesces them into one refresh if access survives. A refused handle stays silent. Dispose it and subscribe again when opening an available directory. The built-in Git view separately follows its checkout through `waitForChange`.
+
+### File previews
+
+Revision 102 added the optional [`services.fs.preview(path, signal)`](../../packages/plugin-api/src/context/services.ts). The [capability gate](../../src/plugins/capabilities/gate.ts) exposes it only to built-ins that declare `fs`. PDF pages require 103. Even with `everywhere`, the file must belong to a live workspace or worktree. The host refuses symlink traversal. Never retry a refused preview through `readFile`.
+
+The host reads up to 1 MiB and [checks image and PDF signatures](../../crates/file-preview/impl/src/domain/mod.rs) before decoding text. Add a format to [`viewerFor`](../../plugins/files/src/domain/preview.ts) and render it in the existing [Files viewer](../../plugins/files/src/components/FileViewer.tsx). Only text uses the path to choose a mode. Extend the versioned API when adding a new native render mode.
+
+| Input | Initial view and controls |
+| --- | --- |
+| Text | Source in `CodeView`. Markdown opens rendered with a switch to source. |
+| HTML | Source. Only a complete file offers Preview through `render("html", signal)`. |
+| PNG, JPEG, GIF, WebP | `render("image", signal)` returns one static PNG. Fit, zoom or pan. Input up to 8 MiB. |
+| PDF on macOS | [Request one page](../../plugins/files/src/components/PdfView.tsx) with `render({ pdf: { page, width } }, signal)`. Start at page 1, fit to width. Request [128–4096 physical pixels](../../crates/file-preview/impl/src/domain/pdf.rs) across. The raster can be smaller. Input up to 32 MiB. |
+| Other binary | File size and an option to open externally. |
+
+Both raster modes cap output at eight million pixels. For HTML the host [rebuilds the page](../../crates/file-preview/impl/src/domain/page.rs) with a restrictive content security policy. [Relative resources](../../crates/file-preview/impl/src/infrastructure/resources.rs) stay under the same root. CSS URLs resolve against their stylesheet. HTML and CSS share 1 MiB and 24 resource attempts. Images become PNG data URLs. The [sandboxed frame](../../plugins/files/src/components/Rendered.tsx) allows no scripts, host calls, navigation or network access.
+
+Each open returns `file`, `kind` and a `render` function. The [native reader](../../crates/file-preview/impl/src/infrastructure/mod.rs) rechecks the file version and root attachment on each render. Reopen on `changed`. [Cancel](../../plugins/files/src/components/useDocument.ts) on close or reopen, even at the same path. Abort obsolete renders on mode or page changes and ignore late answers. [Context revocation](../../src/plugins/host/context.ts) cancels outstanding requests.
+
+Git can reuse presentation. When [browsing a commit](#browsing-a-commit), read the blob through `gitOperations.file`. Never substitute checkout files or resources.
+
+See the [viewer tests](../../plugins/files/src/components/FileViewer.test.tsx), [host integration tests](../../integration/filePreview.host.test.ts) and [native read tests](../../crates/file-preview/impl/src/infrastructure/tests.rs).
 
 ### Local Git diffs
 
