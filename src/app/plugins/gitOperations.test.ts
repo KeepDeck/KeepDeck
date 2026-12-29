@@ -413,6 +413,10 @@ describe("Git activation and scope", () => {
     expect(await activate("gitOpen", "other", run)).toEqual(revoked);
     expect(await activate("gitOpen", row.id, run)).toEqual(stale);
     ipc.worktrees.mockResolvedValue([{ ...row, path: "/external" }]);
+    ipc.worktrees.mockRejectedValueOnce("stale");
+    expect(await activate("gitOpen", row.id, run)).toEqual(stale);
+    expect(ipc.worktrees).toHaveBeenLastCalledWith("owner", "first", row.id);
+    expect(open).not.toHaveBeenCalled();
     expect(await activate("gitOpen", row.id, run)).toEqual({ ok: true, value: undefined });
     const pending = activate("gitOpen", row.id, run);
     root.assignedAt++;

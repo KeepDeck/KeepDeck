@@ -197,6 +197,32 @@ pub fn list(checkout: &Checkout) -> Result<Vec<Row>, Error> {
     Ok(read(checkout)?.0)
 }
 
+impl Row {
+    /// A locked registration can outlive its volume, or name a directory
+    /// now occupied by an unrelated repository. Check only the chosen row.
+    pub fn verify_open(&self, checkout: &Checkout) -> Result<(), Error> {
+        if self.bare || self.prunable || self.source != Some(identity(&self.path)?) {
+            return Err(Changed);
+        }
+        let common = &checkout.layout().common;
+        let admin = if self.main {
+            identity(common)?
+        } else {
+            linked(common, &self.path)?.1
+        };
+        let target = Checkout::open(&self.path).map_err(|_| Changed)?;
+        let layout = target.layout();
+        if layout.root != self.path
+            || layout.common != *common
+            || identity(&layout.private)? != admin
+            || self.source != Some(identity(target.selected())?)
+        {
+            return Err(Changed);
+        }
+        Ok(())
+    }
+}
+
 fn destination(path: &Path, rows: &[Row], common: &Path) -> Result<Identity, Error> {
     let leaf = path
         .file_name()

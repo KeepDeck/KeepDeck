@@ -323,9 +323,10 @@ pub async fn git_operations_worktrees<R: Runtime>(
     git: tauri::State<'_, GitOperations>,
     owner: String,
     scope: String,
+    opening: Option<String>,
 ) -> Result<Vec<GitWorktree>, GitFailure> {
     main_page(&webview)?;
-    git.worktrees(owner, scope).await
+    git.worktrees(owner, scope, opening).await
 }
 
 #[tauri::command]

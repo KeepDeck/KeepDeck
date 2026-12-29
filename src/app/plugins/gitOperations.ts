@@ -630,7 +630,8 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
         if (!path || path.trim() !== path || !path.startsWith("/")) return failure("stale");
         selection.openingWorktree = true;
         try {
-          const fresh = await inspect(scope, "checkingWorktrees", ipc.worktrees);
+          const fresh = await inspect(scope, "checkingWorktrees", (key, selectedScope) =>
+            ipc.worktrees(key, selectedScope, id));
           if (!fresh.ok) return fresh;
           if (!current(selection)) return failure("revoked");
           const { workspace, team } = selection.target;

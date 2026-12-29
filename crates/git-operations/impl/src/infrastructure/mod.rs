@@ -722,7 +722,9 @@ impl Effects<Effect, Event> for Handler {
                                 tag::read(pin, &version, &name, cancelled)
                             }
                             Catalog::Remotes => remote::list(pin, scope, cancelled),
-                            Catalog::Worktrees => worktree::list(pin, scope, cancelled),
+                            Catalog::Worktrees { opening } => {
+                                worktree::list(pin, opening.as_deref(), cancelled)
+                            }
                             Catalog::Reflog(reference) => {
                                 reflog::list(pin, reference.as_deref(), cancelled)
                             }

@@ -53,7 +53,7 @@ impl Roots {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Catalog {
     Remotes,
-    Worktrees,
+    Worktrees { opening: Option<String> },
     Reflog(Option<String>),
     ResetPoints { version: String },
     Stashes { version: String },
@@ -77,7 +77,7 @@ impl Catalog {
     pub(crate) fn slot(&self) -> CatalogSlot {
         match self {
             Self::Remotes => CatalogSlot::Remotes,
-            Self::Worktrees => CatalogSlot::Worktrees,
+            Self::Worktrees { .. } => CatalogSlot::Worktrees,
             Self::Reflog(_) => CatalogSlot::Reflog,
             Self::ResetPoints { .. } => CatalogSlot::ResetPoints,
             Self::Stashes { .. } => CatalogSlot::Stashes,

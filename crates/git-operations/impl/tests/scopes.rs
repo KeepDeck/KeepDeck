@@ -1401,7 +1401,7 @@ async fn worktrees_share_the_preview_grant_but_only_lifecycle_can_publish() {
         .unwrap()
         .version;
     let (trees, remotes) = tokio::join!(
-        ops.worktrees(owner.clone(), scope.clone()),
+        ops.worktrees(owner.clone(), scope.clone(), None),
         ops.remotes(owner.clone(), scope.clone()),
     );
     assert!(remotes.unwrap().is_empty());
@@ -1461,6 +1461,49 @@ async fn worktrees_share_the_preview_grant_but_only_lifecycle_can_publish() {
     assert_eq!(start(fresh.token.clone()).await, Err(GitFailure::Stale));
     assert!(!ledger.exists());
     assert!(!destination.exists());
+}
+
+#[tokio::test]
+async fn opening_a_locked_worktree_checks_the_selected_registration_on_disk() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().canonicalize().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let linked = home.path().canonicalize().unwrap().join("linked");
+    git(&dir, &["init", "-q", "-b", "main"]);
+    git(&dir, &["commit", "--allow-empty", "-qm", "base"]);
+    let path = linked.to_str().unwrap();
+    git(&dir, &["worktree", "add", "--lock", "--detach", path]);
+    let state = roots(&dir);
+    let ops = GitOperations::start(
+        |_, _, _| unreachable!(),
+        home.path().join("git-index.json"),
+        |_, _, _, _| unreachable!(),
+        move || state.clone(),
+        |_, _| None,
+    );
+    let owner = ops.bind().unwrap();
+    let scope = ops
+        .discover(owner.clone(), target(), 1)
+        .await
+        .unwrap()
+        .scope;
+    let list = |opening| ops.worktrees(owner.clone(), scope.clone(), opening);
+    let selected = || async {
+        let rows = list(None).await.unwrap();
+        let row = rows.into_iter().find(|r| r.locked).unwrap();
+        assert!(!row.prunable);
+        row.id
+    };
+    let id = selected().await;
+    list(Some(id.clone())).await.unwrap();
+    let saved = linked.with_file_name("offline");
+    std::fs::rename(&linked, &saved).unwrap();
+    assert_eq!(list(Some(id)).await.unwrap_err(), GitFailure::Stale);
+    let offline = selected().await;
+    assert_eq!(list(Some(offline)).await.unwrap_err(), GitFailure::Stale);
+    std::fs::create_dir(&linked).unwrap();
+    git(&linked, &["init", "-q"]);
+    assert!(list(Some(selected().await)).await.is_err());
 }
 
 #[tokio::test]

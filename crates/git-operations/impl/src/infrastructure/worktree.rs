@@ -20,10 +20,11 @@ impl GitOperations {
         &self,
         owner: String,
         key: String,
+        opening: Option<String>,
     ) -> Result<Vec<GitWorktree>, GitFailure> {
         match self
             .request(|ask| Event::Catalog {
-                catalog: super::Catalog::Worktrees,
+                catalog: super::Catalog::Worktrees { opening },
                 ask,
                 owner,
                 key,
@@ -111,10 +112,18 @@ fn path(value: &std::path::Path) -> Result<String, GitFailure> {
         .ok_or(GitFailure::WorktreeUnsupported)
 }
 
-pub(super) fn list(pin: &Pin, _: String, cancelled: &AtomicBool) -> Reply {
+pub(super) fn list(pin: &Pin, opening: Option<&str>, cancelled: &AtomicBool) -> Reply {
     let checkout = pin.checkout.get().ok_or(GitFailure::Revoked)?;
     let rows = content::checked(checkout, cancelled, || {
-        worktree::list(checkout).map_err(failure)
+        let rows = worktree::list(checkout).map_err(failure)?;
+        if let Some(id) = opening {
+            let row = rows
+                .iter()
+                .find(|row| row.id == id)
+                .ok_or(GitFailure::Stale)?;
+            row.verify_open(checkout).map_err(failure)?;
+        }
+        Ok(rows)
     })?;
     let rows = rows
         .into_iter()
