@@ -3,6 +3,7 @@ import type { GitFailure, GitHead, GitOperations, ViewContribution, WorkspaceSna
 import { Button, Dropdown, GitBranchIcon, noAutoCorrect, RefreshIcon } from "@keepdeck/ui-kit";
 import { Comparison } from "./Comparison";
 import { createFilePreview, type FilePreview, type FileSource } from "./filePreview";
+import type { Steps } from "./FileSteps";
 import { CommitFiles } from "./CommitFiles";
 import { commitDate, Graph } from "./Graph";
 import { createGraphModel, type GraphModel } from "./graphModel";
@@ -60,12 +61,16 @@ function Panel({ session, graph, git, preview }: {
   // in the document that owns this renderer, including a detached window.
   const panel = useRef<HTMLElement>(null);
   const source = file?.source;
+  const steps = useRef<Steps | null>(null);
+  const navigation = source && { source, close: preview.close, steps };
   useLayoutEffect(() => {
     const old = previous.current;
     previous.current = source ?? null;
     if (source) {
       const doc = closeDiff.current?.ownerDocument;
-      if (!old || (doc && doc.activeElement === doc.body)) closeDiff.current?.focus({ preventScroll: true });
+      if (!old || (doc && (doc.activeElement === doc.body || doc.activeElement?.matches(".kdg-change, .kdg-file-steps :disabled")))) {
+        closeDiff.current?.focus({ preventScroll: true });
+      }
     } else if (old?.kind === "commit" && snapshot?.scope === old.scope && snapshot.repository?.graphVersion === old.version) {
       panel.current?.querySelector<HTMLElement>('[data-change-index="' + old.index + '"]')
         ?.focus({ preventScroll: true });
@@ -114,47 +119,70 @@ function Panel({ session, graph, git, preview }: {
       {failure ? <p className="kdg-note" role="status">{problems[failure]}</p>
         : watchLost && <p className="kdg-note" role="status">Automatic updates stopped. Refresh to reconnect.</p>}
       {snapshot ? (
-        <div className="kdg-stage">
-          <div className="kdg-body" inert={!!file}>
-            {repo && <Graph key={snapshot.scope} graph={graph} snapshot={snapshot} />}
-            <div className="kdg-inspector">
-              {repo && selected ? (
-                <section className="kdg-detail" aria-label="Commit details">
-                  <header className="kdg-meta kd-selectable">
-                    <strong>{selected.subject || "(no subject)"}{selected.subjectTruncated && "…"}</strong>
-                    <span>{selected.author}{selected.authorTruncated && "…"} · {commitDate(selected.timestamp)}</span>
-                    <code>{selected.oid}</code>
-                  </header>
-                  <CommitFiles key={[snapshot.scope, repo.graphVersion, selected.oid].join(":")}
-                    git={git} scope={snapshot.scope} version={repo.graphVersion} row={selected} invalidate={session.invalidate} open={preview.open} />
+        <div className="kdg-body" onKeyDownCapture={event => {
+          if (!source || event.defaultPrevented || event.nativeEvent.isComposing ||
+              event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+          const element = event.currentTarget.ownerDocument.defaultView?.Element;
+          const target = event.target;
+          if (!element || !(target instanceof element) ||
+              !target.closest(".kdg-preview, .kdg-file-steps, .kdg-change") ||
+              target.closest("input, textarea, select, [contenteditable]")) return;
+          if (event.key === "ArrowLeft") {
+            if (target.closest('[role="radiogroup"]') || (source.kind === "local" && source.view.kind === "conflict")) return;
+            preview.close();
+          } else if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+            const action = event.key === "ArrowUp" ? steps.current?.previous : steps.current?.next;
+            action?.();
+          } else return;
+          event.stopPropagation();
+          event.preventDefault();
+        }}>
+          {(repo || file) && (
+            <div className="kdg-main">
+              {repo && (
+                <div className="kdg-history" inert={!!file}>
+                  <Graph key={snapshot.scope} graph={graph} snapshot={snapshot} />
+                </div>
+              )}
+              {file && (
+                <section className="kdg-preview" aria-label="Changes in file">
+                  <Comparison comparison={file.comparison} path={file.source.path} versionLabel={fileLabel(file.source)}
+                    closeRef={closeDiff} onClose={preview.close} />
+                  {file.failure ? (
+                    <div className="kdg-note" role="status">
+                      {file.failure === "stale" ? "The comparison is out of date." : problems[file.failure]}{" "}
+                      <Button size="sm" onClick={() => preview.open(file.source)}>Retry</Button>
+                    </div>
+                  ) : !file.comparison && <p className="kdg-clean" role="status">Reading file…</p>}
                 </section>
-              ) : (
-                <>
-                  <Changes key={snapshot.scope} snapshot={snapshot} open={preview.open}
-                    previewKey={source?.kind === "local" ? source.key : undefined} />
-                  {repo && (
-                    <label className="kdg-draft">
-                      Commit message
-                      <textarea rows={2} {...noAutoCorrect} disabled={!interactive} value={state.draft}
-                        placeholder="Describe the staged changes" onChange={event => session.setDraft(event.currentTarget.value)} />
-                    </label>
-                  )}
-                </>
               )}
             </div>
-          </div>
-          {file && (
-            <section className="kdg-preview" aria-label="Changes in file">
-              <Comparison comparison={file.comparison} path={file.source.path} versionLabel={fileLabel(file.source)}
-                closeRef={closeDiff} onClose={preview.close} />
-              {file.failure ? (
-                <div className="kdg-note" role="status">
-                  {file.failure === "stale" ? "The comparison is out of date." : problems[file.failure]}{" "}
-                  <Button size="sm" onClick={() => preview.open(file.source)}>Retry</Button>
-                </div>
-              ) : !file.comparison && <p className="kdg-clean" role="status">Reading file…</p>}
-            </section>
           )}
+          <div className="kdg-inspector">
+            {repo && selected ? (
+              <section className="kdg-detail" aria-label="Commit details">
+                <header className="kdg-meta kd-selectable">
+                  <strong>{selected.subject || "(no subject)"}{selected.subjectTruncated && "…"}</strong>
+                  <span>{selected.author}{selected.authorTruncated && "…"} · {commitDate(selected.timestamp)}</span>
+                  <code>{selected.oid}</code>
+                </header>
+                <CommitFiles key={[snapshot.scope, repo.graphVersion, selected.oid].join(":")}
+                  git={git} scope={snapshot.scope} version={repo.graphVersion} row={selected} invalidate={session.invalidate} open={preview.open} navigation={navigation} />
+              </section>
+            ) : (
+              <>
+                <Changes key={snapshot.scope} snapshot={snapshot} open={preview.open}
+                  navigation={navigation} />
+                {repo && (
+                  <label className="kdg-draft">
+                    Commit message
+                    <textarea rows={2} {...noAutoCorrect} disabled={!interactive} value={state.draft}
+                      placeholder="Describe the staged changes" onChange={event => session.setDraft(event.currentTarget.value)} />
+                  </label>
+                )}
+              </>
+            )}
+          </div>
         </div>
       ) : loading && <p className="kdg-clean" role="status">Reading working tree…</p>}
     </section>

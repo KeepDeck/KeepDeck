@@ -34,6 +34,8 @@ it("keeps the Git draft through a document move but drops it when the workspace 
   let number = 0;
   let path = "deep-directory/".repeat(12) + "first.txt";
   let inserted = false;
+  let conflict = false;
+  const stage = { mode: 33188, oid: "c".repeat(40) };
   const refName = vi.fn((name: string) => name);
   const commits = Array.from({ length: 128 }, (_, i) => ({
     oid: i ? i.toString(16).padStart(40, "0") : head.oid,
@@ -52,10 +54,12 @@ it("keeps the Git draft through a document move but drops it when the workspace 
     revoke: vi.fn(async () => {}),
     discover: vi.fn(async () => ({ scope: "scope-" + number, extent: "checkout" as const, head, linked: false })),
     snapshot: vi.fn(async (_owner: string, scope: string): Promise<GitSnapshot> => ({
-      scope, version: inserted ? "new-version" : scope, head,
+      scope, version: conflict ? "conflict" : inserted ? "new-version" : scope, head,
       repository: { graphVersion: "v", refs: ["refs/heads/topic", "refs/remotes/origin/topic"].map(name =>
         ({ get name() { return refName(name); }, oid: head.oid, symbolic: null, upstream: null })), upstream: "origin/topic", ahead: 1, behind: 0, operation: { kind: "none" } },
-      changes: (inserted ? [...Array.from({ length: 100 }, (_, i) => "a" + i + ".txt"), path] : [path]).map(path =>
+      changes: conflict ? [{ path, staged: "U", unstaged: "U",
+        detail: { kind: "unmerged", sub: "N...", base: stage, ours: stage, theirs: stage, worktreeMode: 33188 } }]
+        : (inserted ? [...Array.from({ length: 100 }, (_, i) => "a" + i + ".txt"), path] : [path, "other.txt"]).map(path =>
         ({ path, staged: "?", unstaged: "?", detail: { kind: "untracked" } })),
     })),
     wait: vi.fn(() => new Promise<never>(() => {})),
@@ -71,7 +75,8 @@ it("keeps the Git draft through a document move but drops it when the workspace 
     })),
     tree: vi.fn(), file: vi.fn(),
     compareCommit: vi.fn(async (_key: string, scope: string) => comparison(scope, "v", "committed.txt")),
-    compareLocal: vi.fn(async (_key: string, scope: string, request: { version: string }) => comparison(scope, request.version, path)),
+    compareLocal: vi.fn(async (_key: string, scope: string, request: { version: string; index: number }) =>
+      comparison(scope, request.version, request.index === 1 ? "other.txt" : path)),
   };
   const activation = createGitOperations(() => roots, ipc)(() => true);
   const registry = createContributionRegistry<ViewContribution>();
@@ -121,6 +126,26 @@ it("keeps the Git draft through a document move but drops it when the workspace 
       { version: "scope-1", index: 0, view: { kind: "working" }, attempt: 1 });
     checkHeader(path, "Unstaged");
     expect(host.querySelector(".kdg-preview")?.textContent).toContain("contents of " + path);
+    const key = (node: HTMLElement, key: string) => act(async () => {
+      node.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+    });
+    expect(change().closest("[inert]")).toBeNull();
+    expect(change().getAttribute("aria-current")).toBe("true");
+    await act(async () => modes()[2].click());
+    await key(closeDiff(), "ArrowDown");
+    expect(host.querySelector(".kdg-preview")?.textContent).toContain("contents of other.txt");
+    expect(modes()[2].getAttribute("aria-checked")).toBe("true");
+    expect(host.querySelector('.kdg-change[aria-current="true"]')?.textContent).toContain("other.txt");
+    await key(field(), "ArrowUp");
+    expect(ipc.compareLocal).toHaveBeenCalledTimes(2);
+    await key(closeDiff(), "ArrowUp");
+    expect(host.querySelector(".kdg-preview")?.textContent).toContain("contents of " + path);
+    await key(modes()[2], "ArrowLeft");
+    expect(document.activeElement).toBe(modes()[1]);
+    await key(closeDiff(), "ArrowLeft");
+    expect(host.querySelector(".kdg-preview")).toBeNull();
+    expect(document.activeElement).toBe(change());
+    await act(async () => change().click());
     await act(async () => closeDiff().click());
     expect(document.activeElement).toBe(change());
     expect(field().value).toBe("A draft");
@@ -216,6 +241,13 @@ it("keeps the Git draft through a document move but drops it when the workspace 
     act(() => { working.dispatchEvent(new Event("scroll")); });
     expect(document.activeElement).toBe(present(working.querySelector('[data-change-index="100"]'), "second.txt"));
     expect(field().value).toBe("A draft");
+    conflict = true;
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    await act(async () => change().click());
+    await key(closeDiff(), "ArrowLeft");
+    expect(host.querySelector(".kdg-preview")?.textContent).toContain("Ours → Theirs");
+    await key(closeDiff(), "Escape");
+    expect(host.querySelector(".kdg-preview")).toBeNull();
     roots.set("ws", { instance: "two", cwd: "/repo", assignedAt: 2, teams: {} });
     await act(async () => views.removeStale());
     await show("panel");

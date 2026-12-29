@@ -83,25 +83,27 @@
 }
 
 .kdg-panel { container: git-panel / inline-size; }
-.kdg-body, .kdg-inspector, .kdg-detail, .kdg-graph {
+.kdg-body, .kdg-inspector, .kdg-detail, .kdg-graph, .kdg-main, .kdg-history {
   display: flex;
   min-height: 0;
   min-width: 0;
   flex: 1;
 }
 .kdg-body { border-top: 1px solid var(--kd-seam); }
+.kdg-main { position: relative; border-right: 1px solid var(--kd-seam); }
+.kdg-history[inert] { visibility: hidden; }
 .kdg-inspector, .kdg-detail, .kdg-graph { flex-direction: column; }
 .kdg-graph {
-  flex: 2;
   container: history / inline-size;
   background: var(--kd-strip);
-  border-right: 1px solid var(--kd-seam);
 }
-.kdg-graph + .kdg-inspector { flex: 0 0 clamp(270px, 30%, 440px); }
+.kdg-main + .kdg-inspector { flex: 0 0 clamp(270px, 30%, 440px); }
 @container git-panel (width < 760px) {
   .kdg-body { flex-direction: column; }
-  .kdg-graph { border: 0; border-bottom: 1px solid var(--kd-seam); }
-  .kdg-graph + .kdg-inspector { flex: 3; }
+  .kdg-main { flex: 2; border: 0; border-bottom: 1px solid var(--kd-seam); }
+  .kdg-main + .kdg-inspector { flex: 3; }
+  .kdg-main:has(.kdg-preview) + .kdg-inspector { flex: 1; }
+  .kdg-main:has(.kdg-preview) + .kdg-inspector :is(.kdg-draft, .kdg-meta) { display: none; }
 }
 
 .kdg-find, .kdg-wip, .kdg-commit { display: flex; align-items: center; gap: 8px; }
@@ -173,15 +175,26 @@
   .kdg-find { gap: 4px; padding-inline: 5px; }
 }
 
-.kdg-stage { display: flex; position: relative; flex: 1; min-height: 0; min-width: 0; }
-.kdg-body[inert] { visibility: hidden; }
+.kdg-file-steps {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 4px;
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--kd-seam);
+}
+.kdg-file-steps strong { margin-right: auto; }
+.kdg-change[aria-current="true"] {
+  background: var(--kd-working-tint);
+  box-shadow: inset 2px 0 var(--kd-focus);
+}
 .kdg-preview {
+  container: comparison / inline-size;
   display: flex;
   flex-direction: column;
   position: absolute;
   inset: 0;
   background: var(--kd-tile);
-  border-top: 1px solid var(--kd-seam);
 }
 .kdg-preview > header {
   display: grid;
@@ -208,7 +221,7 @@
 
 /* Keep the choice centered independently of the path and revision lengths.
    In a dock the metadata gets its own line above the controls. */
-@container git-panel (width < 620px) {
+@container comparison (width < 620px) {
   .kdg-preview > header:has(.kdg-modes) {
     grid-template-columns: repeat(6, minmax(0, 1fr));
     grid-template-areas:

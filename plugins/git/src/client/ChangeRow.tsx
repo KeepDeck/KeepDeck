@@ -11,16 +11,18 @@ interface ChangeRowProps {
   code: string;
   path: string;
   tabIndex?: number;
+  current?: boolean;
   onOpen(): void;
 }
 
-export function ChangeRow({ group, label, index, code, path, tabIndex, onOpen }: ChangeRowProps) {
+export function ChangeRow({ group, label, index, code, path, tabIndex, current, onOpen }: ChangeRowProps) {
   const status = statuses[code] ?? code;
   return (
     <button type="button"
       className="kdg-change"
       data-group={group}
       data-change-index={index}
+      aria-current={current || undefined}
       onClick={event => {
         event.currentTarget.focus({ preventScroll: true });
         onOpen();
