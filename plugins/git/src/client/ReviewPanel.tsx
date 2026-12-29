@@ -115,7 +115,9 @@ export function ReviewPanel({ model, panes, copy, close }: PanelProps) {
   function name(author: ReviewAuthor) {
     if (author.kind === "user") return "User";
     const seat = seats.find(item => item.assignmentUuid === author.assignmentUuid);
-    return panes.find(pane => pane.id === seat?.pane)?.name ?? "Agent · " + author.assignmentUuid.slice(0, 8);
+    const pane = panes.find(item => item.id === seat?.pane);
+    if (pane) return pane.name + " · " + pane.id;
+    return "Agent · " + (seat?.pane ?? author.assignmentUuid.slice(0, 8));
   }
   function message(text: string) {
     return <Markdown className="kd-md" text={text} mode="message" onCopyCode={copy} onOpenUrl={url => void copy(url)} />;

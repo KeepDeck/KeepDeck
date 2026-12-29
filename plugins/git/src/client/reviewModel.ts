@@ -98,7 +98,11 @@ export function createReview(git: Pick<GitOperations, "review">, file: GitCompar
       return;
     }
     if ("key" in action) previous = undefined;
-    set({ snapshot: answer.snapshot, seats: answer.recipients });
+    const available = new Set(answer.recipients.map(seat => seat.assignmentUuid));
+    set({
+      snapshot: answer.snapshot, seats: answer.recipients,
+      recipients: state.recipients.filter(uuid => available.has(uuid)),
+    });
     return answer.result;
   }
 
@@ -149,7 +153,12 @@ export function createReview(git: Pick<GitOperations, "review">, file: GitCompar
     if (result?.kind !== "reviews") return;
     const items = before ? state.catalog : [];
     const seen = new Set(items.map(item => item.current.reviewUid));
-    set({ catalog: [...items, ...result.items.filter(item => !seen.has(item.current.reviewUid))], before: result.before });
+    const rows = [...items, ...result.items.filter(item => !seen.has(item.current.reviewUid))];
+    // Keep an older public selection visible while reloading its threads.
+    // Otherwise the browser displays "New review" with an old UID still set.
+    const pinned = currentSummary(state);
+    if (pinned && !rows.some(item => item.current.reviewUid === pinned.current.reviewUid)) rows.push(pinned);
+    set({ catalog: rows, before: result.before });
   }
 
   function refresh() {
@@ -157,10 +166,13 @@ export function createReview(git: Pick<GitOperations, "review">, file: GitCompar
       set({ assignment: undefined });
       if (!await list(id)) return;
       await catalog(id);
+      if (state.failure) return;
       const current = state.current;
       if (current && currentSummary(state)) {
         set({ ...emptyThread, next: {} });
         await page(id, current.reviewUid, { kind: "threads", after: 0 });
+      } else if (current && !reviewDrafts(state).length) {
+        set({ ...emptyReview, current: undefined, publication: undefined, receipts: undefined });
       }
     });
   }
@@ -279,7 +291,11 @@ export function createReview(git: Pick<GitOperations, "review">, file: GitCompar
     body(text: string) { set({ body: text }); },
     edit(edit?: ReviewDraft) { set({ span: undefined, edit, body: edit?.body ?? "" }); },
     toggleDraft(id: string) { set({ selected: toggle(state.selected, id) }); },
-    toggleRecipient(id: string) { set({ recipients: toggle(state.recipients, id) }); },
+    toggleRecipient(id: string) {
+      if (!state.loading && state.seats.some(seat => seat.assignmentUuid === id)) {
+        set({ recipients: toggle(state.recipients, id) });
+      }
+    },
     more(cursor: ReviewPage) {
       const current = state.current;
       if (current) return run(id => page(id, current.reviewUid, cursor));

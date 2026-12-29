@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
-import type { GitChange, GitComparison, GitOperations, GitSnapshot, VisibleView } from "@keepdeck/plugin-api";
+import type { GitChange, GitComparison, GitOperations, GitSnapshot, PaneSnapshot, VisibleView } from "@keepdeck/plugin-api";
 import { present } from "@keepdeck/plugin-api/testing";
 import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtualGeometry.test-support";
 import { gitView } from "./view";
@@ -19,7 +19,7 @@ afterEach(() => {
   for (const dispose of cleanup.splice(0)) dispose();
 });
 
-async function mount() {
+async function mount(panes: PaneSnapshot[] = []) {
   installResizeObserver();
   const list = pinListViewport("kdg-working", 300, 360, 28);
   const source = pinListViewport("kdg-merge-lines", 220, 320, 22);
@@ -65,7 +65,7 @@ async function mount() {
   };
   const panel: VisibleView = {
     place: "panel", interactive: true, selectedPaneId: null,
-    workspace: { id: "ws", name: "Workspace", instance: "one", cwd: "/repo", teams: [], panes: [] },
+    workspace: { id: "ws", name: "Workspace", instance: "one", cwd: "/repo", teams: [], panes },
   };
   const instance = gitView(git, { writeText: vi.fn() }).create(panel);
   const reopen = async () => {
@@ -100,7 +100,10 @@ async function mount() {
     set.call(field, value);
     field.dispatchEvent(new Event("input", { bubbles: true }));
   });
-  return { host, button, click, render, reopen, git, conflict, applyConflict, saveResolution, changeIndex, commit, commitRequirements, typeDraft, pairs, update, refresh };
+  const rename = (next: PaneSnapshot[]) => act(async () => {
+    instance.update({ ...panel, workspace: { ...panel.workspace, panes: next } });
+  });
+  return { host, button, click, render, reopen, rename, git, conflict, applyConflict, saveResolution, changeIndex, commit, commitRequirements, typeDraft, pairs, update, refresh };
 }
 
 it("makes deletion explicit and invalidates confirmation if the file row changes", async () => {
@@ -275,6 +278,50 @@ it("keeps revocation available when the assigned agent is no longer in the check
     kind: "assign", current, assignmentUuid: null, expectedEpoch: "old",
   });
   expect(revoke.isConnected).toBe(false);
+});
+
+it("distinguishes equally named implementers across assignment, title change, reassignment and revocation", async () => {
+  const panes = ["pane-1", "pane-2"].map(id => ({ id, agentType: "codex", name: "Codex" }));
+  const { host, click, git } = await mount(panes);
+  const review = vi.mocked(git.review);
+  const current = { reviewUid: "uid", number: 1 };
+  const summary = { current, snapshot: "s", number: 3 };
+  const scope = { ok: true as const, snapshot: "s",
+    recipients: panes.map(({ id }, index) => ({ pane: id, assignmentUuid: "agent-" + index })) };
+  review.mockResolvedValueOnce({ ...scope, result: { kind: "drafts", items: [] } })
+    .mockResolvedValueOnce({ ...scope, result: { kind: "reviews", items: [summary], before: null } })
+    .mockResolvedValueOnce({ ...scope, result: {
+      kind: "review", review: summary, assignment: null, items: { kind: "threads", rows: [] }, next: null,
+    } });
+  for (const [index, assignmentUuid] of ["agent-1", "agent-0", null].entries()) {
+    review.mockResolvedValueOnce({ ...scope, result: { kind: "assignment", assignment: { assignmentUuid, epoch: String(index) } } });
+  }
+  const choose = (label: string, value: string) => act(async () => {
+    const field = present(host.querySelector<HTMLSelectElement>('select[aria-label="' + label + '"]'), label);
+    field.value = value;
+    field.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await click("Unstaged, Modified, notes");
+  await click("Code review");
+  await choose("Review", "uid");
+  expect([...host.querySelectorAll('select[aria-label="Choose implementer"] option')].slice(1).map(o => o.textContent))
+    .toEqual(["Codex · pane-1", "Codex · pane-2"]);
+  await choose("Choose implementer", "agent-1");
+  await click("Assign");
+  const assigned = () => host.querySelector(".kdg-review-row strong + span")?.textContent;
+  expect(assigned()).toBe("Codex · pane-2");
+  await rename([panes[0], { ...panes[1], name: "Reviewer" }]);
+  expect(assigned()).toBe("Reviewer · pane-2");
+  await choose("Choose implementer", "agent-0");
+  await click("Reassign");
+  expect(assigned()).toBe("Codex · pane-1");
+  await click("Revoke");
+  expect(host.querySelector('select[aria-label="Choose implementer"]')?.children).toHaveLength(3);
+  expect(review.mock.calls.slice(-3).map(([, , action]) => action)).toEqual([
+    { kind: "assign", current, assignmentUuid: "agent-1", expectedEpoch: null },
+    { kind: "assign", current, assignmentUuid: "agent-0", expectedEpoch: "0" },
+    { kind: "assign", current, assignmentUuid: null, expectedEpoch: "1" },
+  ]);
 });
 
 it("comments on either split side without staging lines or moving the diff", async () => {

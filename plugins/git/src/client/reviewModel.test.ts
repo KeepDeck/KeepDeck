@@ -110,3 +110,54 @@ it("keeps a reply on the published thread and separates changed lines from its o
   });
   expect(model.getSnapshot().selected).toEqual(["draft"]);
 });
+
+it("drops a removed Notify recipient on refresh without selecting its replacement", async () => {
+  const seat = [{ pane: "p", assignmentUuid: "replacement" }];
+  const drafts = reply({ kind: "drafts", items: [draft] });
+  const reviews = reply({ kind: "reviews", items: [], before: null });
+  const review = vi.fn<GitOperations["review"]>()
+    .mockResolvedValueOnce(drafts).mockResolvedValueOnce(reviews)
+    .mockResolvedValueOnce({ ...drafts, recipients: [] })
+    .mockResolvedValueOnce({ ...reviews, recipients: seat })
+    .mockResolvedValue({ ok: false, error: "unavailable" });
+  const model = createReview({ review }, file);
+  await model.refresh();
+  model.select(current, false);
+  model.toggleRecipient("seat");
+  await model.refresh();
+  expect(model.getSnapshot().recipients).toEqual([]);
+  model.toggleRecipient("seat");
+  model.toggleDraft("draft");
+  await model.publish();
+  expect(review.mock.calls.at(-1)?.[2]).toMatchObject({ kind: "publish", recipients: [] });
+  model.toggleRecipient("replacement");
+  await model.publish();
+  expect(review.mock.calls.at(-1)?.[2]).toMatchObject({
+    kind: "publish", recipients: [{ kind: "agent", assignmentUuid: "replacement" }],
+  });
+});
+
+it("keeps an earlier selection in the picker and refreshes the exact round a new comment will target", async () => {
+  const first = reply({ kind: "reviews", items: [{ ...summary, number: 98,
+    current: { ...current, reviewUid: "newer" } }], before: 98 });
+  const drafts = reply({ kind: "drafts", items: [] });
+  const review = vi.fn<GitOperations["review"]>()
+    .mockResolvedValueOnce(drafts).mockResolvedValueOnce(first)
+    .mockResolvedValueOnce(reply({ kind: "reviews", items: [summary], before: null }))
+    .mockResolvedValueOnce(history)
+    .mockResolvedValueOnce(drafts).mockResolvedValueOnce(first)
+    .mockResolvedValueOnce(history)
+    .mockResolvedValueOnce(reply({ kind: "draft", draft }));
+  const model = createReview({ review }, file);
+  await model.refresh();
+  await model.earlier();
+  await model.select(current);
+  await model.refresh();
+  const state = model.getSnapshot();
+  expect(state.catalog.filter(item => item.current.reviewUid === state.current?.reviewUid)).toEqual([summary]);
+  expect(review.mock.calls.at(-1)?.[2]).toMatchObject({ kind: "review", reviewUid: current.reviewUid });
+  model.pick("after", 0, false);
+  model.body("Text");
+  await model.save();
+  expect(review.mock.calls.at(-1)?.[2]).toMatchObject({ kind: "create", review: current });
+});
