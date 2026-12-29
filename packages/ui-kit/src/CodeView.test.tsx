@@ -77,6 +77,27 @@ describe("CodeView", () => {
     expect(panel.querySelector("mark")?.textContent).toBe("more");
   });
 
+  it("measures a retired long origin before taking a visual page step", async () => {
+    const line = "abcd".repeat(4096);
+    await show(line + "\n" + "next\n".repeat(500), true);
+    const rects = glyphRects((_, col) => new DOMRect(col % 4 * 10, Math.floor(col / 4) * 20, 10, 20));
+    try {
+      key("ArrowRight");
+      scroll(6000);
+      expect(panel.querySelector('[data-line="0"]')).toBeNull();
+      rects.mockClear();
+      key("PageDown", { shiftKey: true });
+      expect(panel.scrollTop).toBe(0);
+      scroll(panel.scrollTop);
+      expect(copy()).toBe(line.slice(1, 77));
+      expect(panel.querySelector<HTMLElement>("[data-caret]")?.dataset.line).toBe("0");
+      expect(panel.querySelectorAll("[data-line]").length).toBeLessThan(100);
+      expect(rects.mock.calls.length).toBeLessThan(100);
+    } finally {
+      rects.mockRestore();
+    }
+  });
+
   it("moves by visual pages within one tall line, then across CRLF and back", async () => {
     const line = "abcd".repeat(21);
     await show(line + "\r\nend", true);

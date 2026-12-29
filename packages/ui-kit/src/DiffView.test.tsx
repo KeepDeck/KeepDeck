@@ -226,6 +226,36 @@ describe("DiffView", () => {
     expect(panel.querySelector("mark")?.textContent).toBe("needle");
   });
 
+  it.each(["before", "after"] as const)("remounts the wrapped origin on the %s side of Split", async side => {
+    const tail = "abcd".repeat(150) + "\n" + "same\n".repeat(500);
+    await show("split", "L" + tail, "R" + tail, changes, true);
+    const rects = glyphRects((_, col) => new DOMRect(col % 4 * 10, Math.floor(col / 4) * 20, 10, 20));
+    try {
+      const selector = '[data-side="' + side + '"][data-line="0"]';
+      const cell = panel.querySelector<HTMLElement>(selector);
+      if (!cell) throw new Error("Missing first line");
+      act(() => {
+        cell.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+        window.dispatchEvent(new MouseEvent("mouseup"));
+      });
+      act(() => { panel.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight" })); });
+      act(() => {
+        panel.scrollTop = 6000;
+        panel.dispatchEvent(new Event("scroll"));
+      });
+      expect(panel.querySelector(selector)).toBeNull();
+      act(() => { panel.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", shiftKey: true })); });
+      expect(panel.scrollTop).toBe(0);
+      act(() => { panel.dispatchEvent(new Event("scroll")); });
+      expect(copy()).toBe("abcd");
+      const next = panel.querySelector<HTMLElement>(selector + "[data-caret]");
+      expect(next?.style.getPropertyValue("--kd-caret-x")).toBe("10px");
+      expect(next?.style.getPropertyValue("--kd-caret-y")).toBe("20px");
+    } finally {
+      rects.mockRestore();
+    }
+  });
+
   it.each(["before", "after"] as const)("keeps the visual goal and command shortcuts on %s", async (side) => {
     // Four fragments, with a tab, emoji, combining accent and short third line.
     const tail = "\t😀éfXghij\r\n";

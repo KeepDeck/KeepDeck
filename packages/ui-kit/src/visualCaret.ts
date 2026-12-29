@@ -16,7 +16,7 @@ export interface Caret {
   goal?: number;
   /** At a soft break the same source offset has two visual positions. */
   trailing?: boolean;
-  pending?: Destination;
+  pending?: Destination | { steps: number };
 }
 
 export function codeCell(panel: HTMLElement, side: Side, line: number) {
@@ -96,13 +96,17 @@ export function firstVisible(panel: HTMLElement, side: Side, source: SourceFile,
 
 export function vertical(panel: HTMLElement, side: Side, source: SourceFile, caret: Caret, steps: number, last: number): Caret | null {
   let target = caret.pending;
-  if (!target) {
+  if (!target || "steps" in target) {
+    const distance = steps + (target?.steps ?? 0);
     const line = Math.min(last, rowFor(source, caret.focus));
     const cell = codeCell(panel, side, line);
-    const view = cell && layout(cell, source, line);
+    // Scrolling can retire the origin independently of the selection. Keep
+    // its exact offset and affinity until reveal mounts that one row again.
+    if (!cell) return { ...caret, pending: { steps: distance } };
+    const view = layout(cell, source, line);
     if (!view) return null;
     const point = view.point(caret);
-    target = { line, row: point.row + steps, x: caret.goal ?? point.x };
+    target = { line, row: point.row + distance, x: caret.goal ?? point.x };
     if (target.row >= 0 && target.row <= view.last) return view.nearest(target.row, target.x);
     if (target.row < 0) target.line--;
     else {
