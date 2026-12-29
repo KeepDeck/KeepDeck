@@ -448,11 +448,18 @@ pub(super) fn held(state: &State, workspace: &WorkspaceId) -> Held {
         }
     }
     for writer in state.writers.values() {
-        if counts(mine, space_of(state, &writer.workspace)) {
+        if writer_covers(state, workspace, writer.space.as_ref()) {
             held.branches.extend(writer.branches.iter().cloned());
         }
     }
     held
+}
+
+/// A Git writer can outlive both its workspace row and the binding to
+/// the original checkout. Only two known, distinct repositories exclude it.
+pub(super) fn writer_covers(state: &State, workspace: &WorkspaceId, origin: Option<&Dir>) -> bool {
+    let repo = state.world.workspaces.get(workspace).and_then(|row| row.repo.as_ref());
+    repo.zip(origin).is_none_or(|(a, b)| a == b)
 }
 
 fn create_mut(op: &mut Op) -> Option<&mut Create> {

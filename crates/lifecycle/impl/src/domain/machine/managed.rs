@@ -164,15 +164,9 @@ pub(super) fn capture(state: &mut State, ask: AskId, request: Box<Request>, fx: 
         return fx.answer(ask, Answer::refused(Refusal::LocationHeld));
     }
     let space = state.world.workspaces[&workspace].branch_space().clone();
-    let managed = Job::new(request, space.clone(), false);
+    let managed = Job::new(request, space, false);
     if writing(state, &workspace)
-        || state.writers.values().any(|w| {
-            state
-                .world
-                .workspaces
-                .get(&w.workspace)
-                .is_none_or(|ws| ws.branch_space() == &space)
-        })
+        || state.writers.values().any(|w| create::writer_covers(state, &workspace, w.space.as_ref()))
         || protected(state, None)
             .iter()
             .any(|path| managed.covers(path))

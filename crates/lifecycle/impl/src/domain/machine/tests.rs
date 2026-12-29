@@ -7466,7 +7466,7 @@ fn a_built_pane_is_let_in_by_its_first_size_and_opens_at_its_second() {
         sim.send(Event::Answered { id: first.id, outcome: grid(80, 24, 1) });
         let Some(Stage::Leased { plan: leased, mode: PlanMode::Fresh, permit }) = sim.stage(1).cloned() else { panic!("remote: {remote}: {:?}", sim.stage(1)) };
         assert_eq!(leased, plan);
-        assert_eq!(sim.state.permits.get(&permit), Some(&Permit { workspace: ws(), owner: Some(owner.clone()), dir: dir.clone(), branches: vec![], nested: None }), "remote: {remote}: let in as the launch it is");
+        assert_eq!(sim.state.permits.get(&permit), Some(&Permit { workspace: ws(), owner: Some(owner.clone()), dir: dir.clone(), branches: vec![], space: None, nested: None }), "remote: {remote}: let in as the launch it is");
         assert_eq!(permit_timers(&sim), vec![permit], "remote: {remote}: one lapse owed for it");
         let second = sim.steps(1);
         assert!(
@@ -7624,7 +7624,7 @@ fn a_launch_whose_plan_or_owner_changed_under_its_permit_gives_the_permit_back()
                 sim.facts(|_| {});
                 assert!(matches!(&sim.steps(1)[..], [due] if matches!(due.cmd, Cmd::Measure { pass: Pass::Before, .. })));
                 sim.apply(|cmd| is_measure(cmd) && for_pane(cmd, 1));
-                let remote = Permit { workspace: ws(), owner: Some(LaunchOwner::Remote { pane: PaneId(1) }), dir: None, branches: vec![], nested: None };
+                let remote = Permit { workspace: ws(), owner: Some(LaunchOwner::Remote { pane: PaneId(1) }), dir: None, branches: vec![], space: None, nested: None };
                 assert_eq!(sim.state.permits.values().collect::<Vec<_>>(), vec![&remote], "{case}: let in anew as the launch it is now");
             }
             _ => assert!(next.is_empty(), "{case}: not placed where its team is: {next:?}"),
@@ -9530,6 +9530,8 @@ fn nested_write_excludes_other_placements_until_release_and_rechecks_occupancy()
 #[test]
 fn root_write_reserves_branch_names_until_release_without_rebinding_a_team() {
     let mut sim = Sim::starting(root_facts());
+    sim.intent(Intent::Describe { workspace: ws(), name: "app".into(), cwd: Dir::new("/repo"), worktree_base: None, repo: Some(Dir::new("/repo/.git")) });
+    sim.intent(Intent::Describe { workspace: elsewhere(), name: "b".into(), cwd: Dir::new("/b"), worktree_base: None, repo: Some(Dir::new("/b/.git")) });
     let begin = |sim: &mut Sim, location: Option<TeamId>, names: &[&str], changes_attachment| {
         let live = &sim.state.live_roots().0[&ws()];
         let generation = location.as_ref().map_or(live.directory.generation, |id| live.teams[id].generation);
@@ -9554,6 +9556,30 @@ fn root_write_reserves_branch_names_until_release_without_rebinding_a_team() {
     sim.send(Event::WriteEnded { permit });
     assert!(!super::create::held(&sim.state, &ws()).branches.contains("old"));
     assert!(matches!(begin(&mut sim, None, &["new"], true), Answer::Leased { .. }));
+}
+
+#[test]
+fn a_root_write_holds_the_original_repository_when_its_workspace_moves() {
+    for origin in [Some(Dir::new("/repo/.git")), None] {
+        let mut sim = Sim::starting(root_facts());
+        let describe = |workspace, cwd, repo| Intent::Describe {
+            workspace, name: "app".into(), cwd: Dir::new(cwd), worktree_base: None, repo,
+        };
+        sim.intent(describe(ws(), "/repo", Some(Dir::new("/repo/.git"))));
+        sim.intent(describe(elsewhere(), "/b", origin));
+        let generation = sim.state.live_roots().0[&elsewhere()].directory.generation;
+        let ask = sim.next_ask();
+        let claim = keepdeck_lifecycle_api::BranchClaim { names: vec!["topic".into()], changes_attachment: false };
+        sim.send(Event::BeginRootWrite { ask, workspace: elsewhere(), team: None, generation, claim });
+        let Some(Answer::Leased { permit }) = sim.answer(ask) else { panic!("writer") };
+        sim.intent(describe(elsewhere(), "/other", Some(Dir::new("/other/.git"))));
+        assert_eq!(sim.state.world.workspaces[&elsewhere()].cwd, Dir::new("/other"));
+        assert!(super::create::held(&sim.state, &ws()).holds_branch("topic"));
+        let busy = standalone(&mut sim, "/old", "/new", "different");
+        assert_eq!(sim.answer(busy), Some(Answer::refused(Refusal::Busy)));
+        sim.send(Event::WriteEnded { permit });
+        assert!(!super::create::held(&sim.state, &ws()).holds_branch("topic"));
+    }
 }
 
 #[test]

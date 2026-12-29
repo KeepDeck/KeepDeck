@@ -61,6 +61,9 @@ pub struct Permit {
     pub dir: Option<Dir>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub branches: Vec<String>,
+    /// Captured at writer admission. Describe can change the live mapping.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space: Option<Dir>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nested: Option<Dir>,
 }
@@ -238,7 +241,7 @@ pub(super) fn try_lease(state: &mut State, lease: LeaseAsk) -> Result<PermitId, 
         return Err(refusal);
     }
     let permit = mint_permit(state);
-    state.permits.insert(permit, Permit { workspace, owner, dir, branches: vec![], nested: None });
+    state.permits.insert(permit, Permit { workspace, owner, dir, branches: vec![], space: None, nested: None });
     Ok(permit)
 }
 
@@ -302,7 +305,8 @@ pub fn begin_arm(state: &mut State, ask: AskId, permit: PermitId, command: Comma
     if !may_plant(state, command, &workspace, &dir) {
         return refused(fx, ask, Refusal::TargetLeaving);
     }
-    state.writers.insert(permit, given);
+    let space = state.world.workspaces.get(&workspace).and_then(|row| row.repo.clone());
+    state.writers.insert(permit, Permit { space, ..given });
     fx.answer(ask, Answer::Leased { permit });
 }
 
@@ -358,7 +362,8 @@ pub(super) fn begin_root_write(state: &mut State, ask: AskId, workspace: Workspa
     } else {
         Answer::Leased { permit }
     };
-    state.writers.insert(permit, Permit { workspace, owner: None, dir: Some(dir), branches: claim.names, nested });
+    let space = state.world.workspaces.get(&workspace).and_then(|row| row.repo.clone());
+    state.writers.insert(permit, Permit { workspace, owner: None, dir: Some(dir), branches: claim.names, space, nested });
     fx.answer(ask, answer);
 }
 
