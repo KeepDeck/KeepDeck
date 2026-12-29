@@ -1,6 +1,9 @@
+#[cfg(test)]
+mod tests;
+
 use super::*;
 use crate::{cmd, guard::Frozen, index::FileLock, reflog, refs::transaction::Transaction};
-use keepdeck_fs::beneath::{open_beneath, open_dir, stat_beneath, stat_of, Kind};
+use keepdeck_fs::beneath::{open_beneath, open_dir, stat_beneath, stat_of, Kind, Stat};
 use sha2::{Digest, Sha256};
 use std::io::{ErrorKind, Read};
 use std::os::unix::fs::MetadataExt;
@@ -49,7 +52,10 @@ impl Stack {
         if table {
             return Err(Unsupported);
         }
-        let bytes = log(c)?;
+        Self::from_log(c, log(c)?, width)
+    }
+
+    fn from_log(c: &Checkout, bytes: Vec<u8>, width: usize) -> Result<Self, Error> {
         let refs = operation::git(
             c.selected(),
             &[
@@ -192,6 +198,15 @@ impl Stack {
     // A numeric 'stash drop' can race another worktree. Hold Git's
     // actual ref lock while replacing only the selected reflog record.
     pub fn remove(&self, c: &Checkout, key: &Key) -> Result<(), Error> {
+        self.remove_with(c, key, FileLock::publish_held)
+    }
+
+    fn remove_with(
+        &self,
+        c: &Checkout,
+        key: &Key,
+        publish_tip: impl FnOnce(&FileLock, Stat) -> Result<(), Error>,
+    ) -> Result<(), Error> {
         self.check(key)?;
         if self.entries.len() == 1 {
             self.transaction(c, format!("delete refs/stash {}\n", key.oid), None)?;
@@ -223,9 +238,38 @@ impl Stack {
         };
         self.verify(c)?;
         reference.owned()?;
-        lock.publish(log_stamp)?;
+        let published = lock.publish(log_stamp);
         if let Some(stamp) = tip {
-            reference.publish(stamp).map_err(|_| Error::Uncertain)?;
+            if published
+                .and_then(|_| publish_tip(&reference, stamp))
+                .is_err()
+            {
+                // A failed sync can follow a successful rename. Restore only
+                // while the unpublished ref lock and the exact installed log
+                // are still ours. Never try to repair an interrupted Drop on read.
+                let restore = || -> Result<(), Error> {
+                    if reference.owned()? != stamp {
+                        return Err(Changed);
+                    }
+                    let mut rollback = FileLock::stash(&logs)?;
+                    let saved = rollback.stage(&self.bytes)?;
+                    c.verify().map_err(|_| Changed)?;
+                    Self::from_log(c, self.bytes.clone(), width)?;
+                    let at = stat_beneath(&common, Path::new(LOG))?;
+                    if (at.dev, at.ino) != (log_stamp.dev, log_stamp.ino)
+                        || log(c)? != next
+                        || reference.owned()? != stamp
+                    {
+                        return Err(Changed);
+                    }
+                    rollback.publish(saved)?;
+                    self.verify(c)
+                };
+                restore().map_err(|_| Error::Uncertain)?;
+                return Err(Error::Unavailable);
+            }
+        } else {
+            published?;
         }
         if Self::read(c).map_err(|_| Error::Uncertain)?.bytes != next {
             return Err(Error::Uncertain);

@@ -105,11 +105,17 @@ impl FileLock {
     }
 
     pub fn publish(self, stamp: Stat) -> Result<(), Error> {
+        self.publish_held(stamp)
+    }
+
+    // A failed ref rename must leave the caller holding the lock while
+    // it checks whether the matching reflog can be rolled back.
+    pub(super) fn publish_held(&self, stamp: Stat) -> Result<(), Error> {
         self.publish_with_sync(stamp, File::sync_all)
     }
 
     fn publish_with_sync(
-        self,
+        &self,
         stamp: Stat,
         sync_directory: impl FnOnce(&File) -> io::Result<()>,
     ) -> Result<(), Error> {
