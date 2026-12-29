@@ -6,7 +6,7 @@ use crate::{
     checkout::Checkout,
     cmd, commit,
     layout::Layout,
-    operation::{self, tag},
+    operation::{self, remote::upstream, tag},
 };
 use std::{
     process::Command,
@@ -109,7 +109,28 @@ fn check_tag(checkout: &Checkout, version: &str, name: &str, oid: &str) -> Resul
     Ok(())
 }
 
+enum Request<'a> {
+    Tag(&'a str, TagAction),
+    DeleteBranch(&'a str),
+}
+
 impl Contact {
+    fn check_source(
+        &self,
+        checkout: &Checkout,
+        version: &str,
+        reference: &str,
+        oid: &str,
+    ) -> Result<(), Error> {
+        if let Some(name) = reference.strip_prefix("refs/tags/") {
+            check_tag(checkout, version, name, oid)?;
+        } else {
+            upstream::check_tracking(checkout, version, &self.name, reference, oid)
+                .map_err(ContactError::from)?;
+        }
+        policy(checkout)
+    }
+
     pub fn prepare_tag(
         self,
         checkout: &Checkout,
@@ -119,20 +140,43 @@ impl Contact {
         action: TagAction,
         cancelled: &AtomicBool,
     ) -> Result<Prepared, Error> {
-        self.prepare_tag_with(
+        self.prepare_with(
             checkout,
-            (version, name, oid),
-            action,
+            version,
+            oid,
+            Request::Tag(name, action),
             cancelled,
             Contact::command,
         )
     }
 
-    fn prepare_tag_with(
+    /// Delete only an ordinary, direct refs/heads/* on the approved push
+    /// destination. The lease protects its OID, not its type. A server may
+    /// hide symbolic refs or change the type after inspection.
+    pub fn prepare_branch_delete(
         self,
         checkout: &Checkout,
-        (version, name, oid): (&str, &str, &str),
-        action: TagAction,
+        version: &str,
+        merge: &str,
+        expected_oid: &str,
+        cancelled: &AtomicBool,
+    ) -> Result<Prepared, Error> {
+        self.prepare_with(
+            checkout,
+            version,
+            expected_oid,
+            Request::DeleteBranch(merge),
+            cancelled,
+            Contact::command,
+        )
+    }
+
+    fn prepare_with(
+        self,
+        checkout: &Checkout,
+        version: &str,
+        oid: &str,
+        request: Request<'_>,
         cancelled: &AtomicBool,
         command: impl FnOnce(&Self, &Scratch) -> Result<Command, ContactError>,
     ) -> Result<Prepared, Error> {
@@ -140,20 +184,25 @@ impl Contact {
         if self.direction != Direction::Push {
             return Err(Unsupported.into());
         }
-        let reference = format!("refs/tags/{name}");
-        if reference.len() > 4096 || name.chars().any(char::is_control) {
+        let (reference, deleting_branch) = match request {
+            Request::Tag(name, _) => (format!("refs/tags/{name}"), None),
+            Request::DeleteBranch(merge) if merge.starts_with("refs/heads/") => {
+                (merge.to_owned(), Some(merge))
+            }
+            Request::DeleteBranch(_) => return Err(Unsupported.into()),
+        };
+        if reference.len() > 4096 || reference.chars().any(char::is_control) {
             return Err(Unsupported.into());
         }
-        check_tag(checkout, version, name, oid)?;
-        policy(checkout)?;
-        let mut tips = self.inspect_with(checkout, cancelled, command)?;
+        self.check_source(checkout, version, &reference, oid)?;
+        let mut tips = self.inspect_with(checkout, cancelled, deleting_branch, command)?;
         let before = tips.remove(&reference);
-        let after = match (action, before.as_deref()) {
+        let after = match (request, before.as_deref()) {
             (_, Some(actual)) if actual != oid => return Err(Mismatch),
-            (TagAction::Publish, Some(_)) => return Err(AlreadyCurrent),
-            (TagAction::Delete, None) => return Err(Missing),
-            (TagAction::Publish, None) => Some(oid.to_owned()),
-            (TagAction::Delete, Some(_)) => None,
+            (Request::Tag(_, TagAction::Publish), Some(_)) => return Err(AlreadyCurrent),
+            (Request::Tag(_, TagAction::Publish), None) => Some(oid.to_owned()),
+            (_, None) => return Err(Missing),
+            (_, Some(_)) => None,
         };
         let receipt = Receipt {
             destination: self.evidence(),
@@ -190,14 +239,13 @@ impl Prepared {
             return Err(Changed.into());
         }
         let r = &self.receipt;
-        let name = r.reference.strip_prefix("refs/tags/").ok_or(Unsupported)?;
         let oid = r
             .after
             .as_deref()
             .or(r.before.as_deref())
             .ok_or(Unsupported)?;
-        check_tag(checkout, &self.version, name, oid)?;
-        policy(checkout)?;
+        self.contact
+            .check_source(checkout, &self.version, &r.reference, oid)?;
         self.contact.verify(checkout)?;
         Ok(())
     }

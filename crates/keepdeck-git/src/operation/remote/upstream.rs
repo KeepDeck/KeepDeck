@@ -165,6 +165,24 @@ fn current(checkout: &Checkout, version: &str) -> Result<Snapshot, Error> {
     Ok(snap)
 }
 
+/// A server-side deletion must originate at a single, current tracking
+/// ref. The fetch destination is not authority for the push endpoint.
+pub(super) fn check_tracking(
+    checkout: &Checkout,
+    version: &str,
+    remote: &str,
+    merge: &str,
+    expected: &str,
+) -> Result<(), Error> {
+    let snap = current(checkout, version)?;
+    let state = State::new(checkout, snap.refs.ok_or(Unsupported)?)?;
+    let target = state.target(remote, merge)?;
+    if target.oid.as_deref() != Some(expected) {
+        return Err(Changed);
+    }
+    state.verify()
+}
+
 /// None means an attached, existing branch without an upstream. A missing
 /// tracking tip still has a configured target and can be fetched.
 pub fn read(checkout: &Checkout, version: &str) -> Result<Option<Current>, Error> {

@@ -209,13 +209,14 @@ impl Contact {
         checkout: &Checkout,
         cancelled: &AtomicBool,
     ) -> Result<BTreeMap<String, String>, Error> {
-        self.inspect_with(checkout, cancelled, Self::command)
+        self.inspect_with(checkout, cancelled, None, Self::command)
     }
 
     fn inspect_with(
         &self,
         checkout: &Checkout,
         cancelled: &AtomicBool,
+        deleting_branch: Option<&str>,
         command: impl FnOnce(&Self, &Scratch) -> Result<Command, Error>,
     ) -> Result<BTreeMap<String, String>, Error> {
         if cancelled.load(Ordering::Acquire) {
@@ -223,7 +224,12 @@ impl Contact {
         }
         self.verify(checkout)?;
         let scratch = Scratch::new(self.width, cancelled)?;
-        let result = advertise(command(self, &scratch)?, self.width, cancelled)?;
+        let result = advertise(
+            command(self, &scratch)?,
+            self.width,
+            cancelled,
+            deleting_branch,
+        )?;
         self.verify(checkout)?;
         if cancelled.load(Ordering::Acquire) {
             return Err(Error::Cancelled);
@@ -236,13 +242,31 @@ fn advertise(
     mut git: Command,
     width: usize,
     cancelled: &AtomicBool,
+    deleting_branch: Option<&str>,
 ) -> Result<BTreeMap<String, String>, Error> {
-    git.args(["ls-remote", "--refs", "peer", "refs/heads/*", "refs/tags/*"]);
+    if deleting_branch.is_some() {
+        // Ask for all advertised links, including users outside heads/tags.
+        // Older peers may negotiate v0 and omit symbolic link information.
+        git.args([
+            "-c",
+            "protocol.version=2",
+            "ls-remote",
+            "--symref",
+            "--refs",
+            "peer",
+        ]);
+    } else {
+        git.args(["ls-remote", "--refs", "peer", "refs/heads/*", "refs/tags/*"]);
+    }
     let bytes = trusted::run(git, Stdio::null(), 8 * 1024 * 1024, cancelled)?;
-    parse(&bytes, width)
+    parse(&bytes, width, deleting_branch)
 }
 
-fn parse(bytes: &[u8], width: usize) -> Result<BTreeMap<String, String>, Error> {
+fn parse(
+    bytes: &[u8],
+    width: usize,
+    deleting_branch: Option<&str>,
+) -> Result<BTreeMap<String, String>, Error> {
     let mut tips = BTreeMap::new();
     if bytes.is_empty() {
         return Ok(tips);
@@ -256,6 +280,19 @@ fn parse(bytes: &[u8], width: usize) -> Result<BTreeMap<String, String>, Error> 
             return Err(Error::Limit);
         }
         let (oid, reference) = line.split_once('\t').ok_or(Error::Failed)?;
+        if let Some(full) = deleting_branch {
+            if reference != full
+                && operation::branch::conflicts(reference.as_bytes(), full.as_bytes())
+            {
+                return Err(Error::Unsupported);
+            }
+            if let Some(target) = oid.strip_prefix("ref: ") {
+                if reference == full || target.eq_ignore_ascii_case(full) {
+                    return Err(Error::Unsupported);
+                }
+                continue;
+            }
+        }
         let id = operation::oid(oid.as_bytes(), width).ok_or(Error::Unsupported)?;
         // Git's patterns can also match a suffix under another namespace.
         if !(reference.starts_with("refs/heads/") || reference.starts_with("refs/tags/")) {
@@ -341,7 +378,9 @@ mod tests {
             let client = Scratch::new(width, &cancelled).unwrap();
             let server = Scratch::new(width, &cancelled).unwrap();
             let peer = || peer(&client, server.root());
-            assert!(advertise(peer(), width, &cancelled).unwrap().is_empty());
+            assert!(advertise(peer(), width, &cancelled, None)
+                .unwrap()
+                .is_empty());
             let mut make = server.git();
             make.args(["mktree"]);
             let tree = trusted::run(make, Stdio::null(), 65, &cancelled).unwrap();
@@ -369,21 +408,21 @@ mod tests {
                 write.args(["update-ref", name, id]);
                 trusted::run(write, Stdio::null(), 128, &cancelled).unwrap();
             }
-            let refs = advertise(peer(), width, &cancelled).unwrap();
+            let refs = advertise(peer(), width, &cancelled, None).unwrap();
             assert_eq!(refs.len(), 3);
             assert_eq!(refs["refs/heads/main"], id);
             assert_eq!(refs["refs/tags/main"], id);
             assert_eq!(
-                advertise(peer(), width, &AtomicBool::new(true)),
+                advertise(peer(), width, &AtomicBool::new(true), None),
                 Err(Error::Cancelled)
             );
             assert_eq!(
-                advertise(client.git(), width, &cancelled),
+                advertise(client.git(), width, &cancelled, None),
                 Err(Error::Failed)
             );
             let record = format!("{id}\trefs/heads/main\n");
-            assert!(parse(record.repeat(2).as_bytes(), width).is_err());
-            assert!(parse(record.trim_end().as_bytes(), width).is_err());
+            assert!(parse(record.repeat(2).as_bytes(), width, None).is_err());
+            assert!(parse(record.trim_end().as_bytes(), width, None).is_err());
         }
     }
 }

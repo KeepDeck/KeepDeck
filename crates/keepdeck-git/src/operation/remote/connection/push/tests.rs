@@ -6,6 +6,8 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
+mod branch;
+
 const NAME: &str = "release/one";
 const FULL: &str = "refs/tags/release/one";
 const PUSH: &str = "https://example.invalid/team/publish";
@@ -31,10 +33,17 @@ fn contact(c: &Checkout) -> Contact {
 
 fn prepare(c: &Checkout, dir: &Path, oid: &str, action: TagAction) -> Result<Prepared, Error> {
     let v = snapshot::read_for_index(c).unwrap().version;
-    contact(c).prepare_tag_with(c, (&v, NAME, oid), action, &ACTIVE, |contact, scratch| {
-        assert_eq!(contact.address(), PUSH);
-        Ok(peer(scratch, dir))
-    })
+    contact(c).prepare_with(
+        c,
+        &v,
+        oid,
+        Request::Tag(NAME, action),
+        &ACTIVE,
+        |contact, scratch| {
+            assert_eq!(contact.address(), PUSH);
+            Ok(peer(scratch, dir))
+        },
+    )
 }
 
 fn publish(plan: Prepared, c: &Checkout, dir: &Path) -> Result<Outcome, Error> {
@@ -189,7 +198,7 @@ fn a_lost_acknowledgement_is_unknown_even_if_the_server_updated_the_ref() {
     let check = contact(&c);
     assert_eq!(check.evidence(), receipt.destination);
     let observed = check
-        .inspect_with(&c, &ACTIVE, |_, scratch| Ok(peer(scratch, remote)))
+        .inspect_with(&c, &ACTIVE, None, |_, scratch| Ok(peer(scratch, remote)))
         .unwrap();
     assert_eq!(observed.get(&receipt.reference), receipt.after.as_ref());
     let reply = format!("To peer\n=\t{oid}:{FULL}\t[up to date]\nDone\n");
