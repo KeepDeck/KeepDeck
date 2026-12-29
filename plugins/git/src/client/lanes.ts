@@ -1,0 +1,83 @@
+import type { GitGraphRow } from "@keepdeck/plugin-api";
+
+const inset = 10;
+export const laneX = (column: number) => inset + column * 14;
+
+export interface LaneRow {
+  readonly width: number;
+  readonly column: number;
+  /** Occupied columns at the top edge, packed into 32-bit words. */
+  readonly incoming: readonly number[];
+  /** Destinations at the bottom edge in Git parent order. */
+  readonly parents: readonly number[];
+}
+
+/** Only mounted rows need to expand the incoming lines. */
+export function* incomingColumns(row: LaneRow): Generator<number> {
+  for (let i = 0; i < row.incoming.length; i++) {
+    let bits = row.incoming[i];
+    while (bits) {
+      const lowest = bits & -bits;
+      yield i * 32 + 31 - Math.clz32(lowest);
+      bits ^= lowest;
+    }
+  }
+}
+
+/** Consume one topological stream across pages. Each parent owns a column
+ * until its commit arrives, even if several children converge on it. */
+export function createLanes() {
+  const waiting = new Map<string, number>();
+  const holes = new Set<number>();
+  let columns = 0;
+  let occupied: number[] = [];
+
+  function reserve(): number {
+    for (const column of holes) {
+      holes.delete(column);
+      return column;
+    }
+    return columns++;
+  }
+
+  function append({ oid, parents }: GitGraphRow): LaneRow {
+    const incoming = occupied;
+    const current = waiting.get(oid);
+    const column = current ?? reserve();
+    waiting.delete(oid);
+
+    // Copy only on a change of occupancy. Long runs of single-parent
+    // commits share one immutable top edge regardless of the graph width.
+    function toggle(slot: number) {
+      if (occupied === incoming) occupied = incoming.slice();
+      const word = slot >>> 5;
+      occupied[word] = (occupied[word] ?? 0) ^ (1 << (slot & 31));
+    }
+
+    const destinations: number[] = [];
+    let continued = false;
+    for (const parent of parents.length > 1 ? new Set(parents) : parents) {
+      let target = waiting.get(parent);
+      if (target === undefined) {
+        target = continued ? reserve() : column;
+        if (target !== current) toggle(target);
+        waiting.set(parent, target);
+        continued = true;
+      }
+      destinations.push(target);
+    }
+
+    // Include a line that ends here in this row's width. Only the next
+    // row may drop it. Never move a different live branch into its place.
+    const width = laneX(columns - 1) + inset;
+    if (!continued) {
+      if (current !== undefined) toggle(column);
+      holes.add(column);
+      while (holes.delete(columns - 1)) columns--;
+      if (current !== undefined) occupied.length = Math.ceil(columns / 32);
+    }
+    return { width, column, incoming, parents: destinations };
+  }
+
+  return { append };
+}
