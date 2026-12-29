@@ -762,6 +762,26 @@ describe("VirtualList", () => {
       expect([list().matches("[data-handoff]"), list().tabIndex]).toEqual([true, -1]);
     });
 
+    it("hands focus to a moved list even while the original window has a focused field", async () => {
+      restore = pinListViewport("list", 200, 300, ROW);
+      const frame = document.body.appendChild(document.createElement("iframe"));
+      const other = present(frame.contentDocument, "other document");
+      const field = document.body.appendChild(document.createElement("textarea"));
+      renderButtons();
+      other.body.append(host);
+      try {
+        act(() => field.focus());
+        act(() => present(host.querySelector<HTMLButtonElement>(".row"), "first row").focus());
+        await scrollFar();
+        expect(other.activeElement).toBe(list());
+        expect(document.activeElement).toBe(field);
+      } finally {
+        document.body.append(host);
+        field.remove();
+        frame.remove();
+      }
+    });
+
     it("takes nothing when no row was focused — a plain scroll is not a handoff", async () => {
       restore = pinListViewport("list", 200, 300, ROW);
       renderButtons();

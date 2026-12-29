@@ -1,4 +1,5 @@
 import { useEffect, useRef, type RefObject } from "react";
+import { isEventNode } from "./useAwayClose";
 
 /** What the box of a handoff is given: a script alone puts the keyboard on
  * it, and the app's stylesheet draws no ring round one so marked. */
@@ -25,17 +26,17 @@ export const HANDOFF_BOX = { tabIndex: -1, "data-handoff": "" } as const;
  * the next focusin.
  */
 export function useFocusHandoff(containerRef: RefObject<HTMLElement | null>): void {
-  const focusedRef = useRef<HTMLElement | null>(null);
+  const focusedRef = useRef<Node | null>(null);
 
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
     const onFocusIn = (e: FocusEvent) => {
-      const target = e.target instanceof HTMLElement ? e.target : null;
+      const target = isEventNode(e.target) ? e.target : null;
       focusedRef.current = target && target !== container ? target : null;
     };
     const onFocusOut = (e: FocusEvent) => {
-      const wentTo = e.relatedTarget instanceof HTMLElement ? e.relatedTarget : null;
+      const wentTo = isEventNode(e.relatedTarget) ? e.relatedTarget : null;
       if (wentTo && !container.contains(wentTo)) focusedRef.current = null;
     };
     container.addEventListener("focusin", onFocusIn);
@@ -52,7 +53,9 @@ export function useFocusHandoff(containerRef: RefObject<HTMLElement | null>): vo
     if (!container || typeof MutationObserver === "undefined") return;
     const observer = new MutationObserver(() => {
       const remembered = focusedRef.current;
-      if (remembered && !remembered.isConnected && document.activeElement === document.body) {
+      // The dock can move the same mounted node into another window.
+      const owner = container.ownerDocument;
+      if (remembered && !remembered.isConnected && owner.activeElement === owner.body) {
         container.focus({ preventScroll: true });
         focusedRef.current = null;
       }
