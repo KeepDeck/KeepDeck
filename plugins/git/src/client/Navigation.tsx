@@ -136,7 +136,9 @@ export function Navigation({ workspace, teamId, referenceGroups, initialFolded, 
           }} />
       </div>
       {rows.length ? (
-        <VirtualList key={filter} items={rows} itemKey={keyOf} estimate={height}
+        // A filter mounts a fresh list. Within it only a manual toggle
+        // replaces the folded set, so incoming refs never start a fold.
+        <VirtualList key={filter} easeKey={folded} items={rows} itemKey={keyOf} estimate={height}
           className="kdg-nav-list" ariaLabel="Directories and references"
           spacer={{ as: "ul", className: "kdg-nav-rows" }} item={{ as: "li" }}
           onPlace={({ key }) => setTop(key)} focusItem={focus} onItemFocused={() => setFocus(null)}

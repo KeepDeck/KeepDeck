@@ -131,6 +131,59 @@ it("uses the original raw Git reference for selection, menus and activation acro
   expect(onReference.mock.calls[2][0]).toBe(tag);
 });
 
+it("animates only manual folds and reverses a fast keyboard and mouse toggle in place", () => {
+  vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame", "performance"] });
+  try {
+    const box = () => host.querySelector<HTMLElement>(".kdg-nav-rows > [style*='overflow: clip']");
+    const height = () => Number.parseFloat(present(box(), "moving group").style.height);
+    const refs = [ref("refs/heads/topic"), ref("refs/heads/next"),
+      ...Array.from({ length: 60 }, (_, i) => ref("refs/remotes/origin/other-" + i))];
+    show(snapshot([ref("refs/heads/removed"), ...refs]));
+    show(snapshot(refs));
+    expect(box()).toBeNull();
+    const list = present(host.querySelector(".kdg-nav-list"), "navigation list");
+    act(() => {
+      list.scrollTop = 52;
+      list.dispatchEvent(new Event("scroll"));
+    });
+    const group = present([...host.querySelectorAll<HTMLButtonElement>(".kdg-nav-group")]
+      .find(button => button.textContent?.includes("Branches")), "branches");
+    group.focus();
+    key(group, "ArrowLeft");
+    const start = height();
+    act(() => { vi.advanceTimersByTime(48); });
+    const midway = height();
+    expect(midway).toBeGreaterThan(0);
+    expect(midway).toBeLessThan(start);
+    act(() => group.click());
+    expect(height()).toBeCloseTo(midway);
+    act(() => { vi.advanceTimersByTime(300); });
+    expect(box()).toBeNull();
+    expect(document.activeElement).toBe(group);
+    expect(list.scrollTop).toBe(52);
+    expect(item("topic").closest("[inert]")).toBeNull();
+    filter("next");
+    expect(box()).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("collapses without motion when reduced motion is requested", () => {
+  const media = window.matchMedia("(prefers-reduced-motion: reduce)");
+  Object.defineProperty(media, "matches", { value: true });
+  const preference = vi.spyOn(window, "matchMedia").mockReturnValue(media);
+  try {
+    show();
+    const group = present(host.querySelector<HTMLButtonElement>(".kdg-nav-group"), "directories");
+    act(() => group.click());
+    expect(group.getAttribute("aria-expanded")).toBe("false");
+    expect(host.querySelector(".kdg-nav-item")).toBeNull();
+  } finally {
+    preference.mockRestore();
+  }
+});
+
 it("moves focus beyond the rendered window and finds refs inside a folded group", () => {
   const refs = Array.from({ length: 2000 }, (_, i) => ref("refs/heads/feature-" + i));
   const { onReference } = show(snapshot(refs));
@@ -147,6 +200,7 @@ it("moves focus beyond the rendered window and finds refs inside a folded group"
   const group = present(document.activeElement, "branch group");
   key(group, "ArrowLeft");
   expect(group.getAttribute("aria-expanded")).toBe("false");
+  expect(host.querySelectorAll(".kdg-nav-item").length).toBeLessThan(100);
   const input = filter("FEATURE-1976");
   key(input, "ArrowDown");
   expect(document.activeElement).toBe(item("feature-1976"));
