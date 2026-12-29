@@ -170,6 +170,41 @@ fn an_unborn_head_stays_unborn_until_switch_and_uses_the_repository_object_width
 }
 
 #[test]
+fn an_unborn_linked_head_restores_to_shared_refs_without_changing_either_log() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let tip = init(root);
+    let other = tempfile::tempdir().unwrap();
+    let linked = other.path().canonicalize().unwrap().join("linked");
+    git(
+        root,
+        &["worktree", "add", "--detach", linked.to_str().unwrap()],
+        b"",
+    );
+    git(&linked, &["switch", "--orphan", "empty"], b"");
+    let checkout = Checkout::open(&linked).unwrap();
+    let layout = checkout.layout();
+    assert!(layout.private.join("commondir").is_file());
+    let logs = || {
+        [
+            fs::read(layout.private.join("logs/HEAD")).unwrap(),
+            fs::read(layout.common.join("logs/HEAD")).unwrap(),
+        ]
+    };
+    let before = logs();
+    apply(&checkout, restore("from-linked"), &tip, None);
+    assert_eq!(logs(), before);
+    assert_eq!(git(root, &["rev-parse", "refs/heads/from-linked"], b""), tip);
+    assert_eq!(
+        git(&linked, &["symbolic-ref", "HEAD"], b""),
+        "refs/heads/empty"
+    );
+    assert!(!layout.private.join("HEAD.lock").exists());
+    assert!(!layout.common.join("refs/heads/empty.lock").exists());
+    assert!(!layout.private.join("refs/heads/from-linked").exists());
+}
+
+#[test]
 fn create_from_a_tag_or_ancestor_then_switch_rename_detach_and_delete() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();

@@ -180,18 +180,6 @@ impl Frozen {
         })
     }
 
-    // Give update-ref a private HEAD outside the checkout while retaining
-    // the same live common refs. The directory dies with this configuration.
-    pub(crate) fn detached(&self, layout: &Layout, oid: &str) -> Result<Layout, GitError> {
-        let private = self.common.path().join("detached");
-        fs::create_dir(&private).map_err(|_| invalid())?;
-        fs::write(private.join("HEAD"), format!("{oid}\n")).map_err(|_| invalid())?;
-        Ok(Layout {
-            private,
-            ..layout.clone()
-        })
-    }
-
     pub fn configure(&self, git: &mut Command, layout: &Layout) {
         git.env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_SYSTEM", "/dev/null")

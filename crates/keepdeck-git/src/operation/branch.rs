@@ -471,16 +471,8 @@ fn create(
             && local(Some(reference)).is_ok_and(|name| Some(name) == plan.branch.as_deref());
         let source = if active { "HEAD" } else { reference };
         edits.push_str(&format!("verify {source} {oid}\n"));
-    } else if plan.recovery.is_some() {
-        if let Some(head) = &plan.head {
-            edits.push_str(&format!("verify HEAD {head}\n"));
-        } else {
-            // With --no-deref newer Git rejects an unborn symbolic HEAD
-            // as an existing name. Verify its missing branch directly.
-            let branch = plan.branch.as_deref().ok_or(Changed)?;
-            check_name(root, branch)?;
-            edits.push_str(&format!("verify refs/heads/{branch}\n"));
-        }
+    } else if let (Some(_), Some(head)) = (plan.recovery, &plan.head) {
+        edits.push_str(&format!("verify HEAD {head}\n"));
     }
     edits.push_str(&format!("create refs/heads/{name} {}\n", plan.target));
     if let Some(expected) = plan.recovery {
@@ -489,25 +481,28 @@ fn create(
         if recovery(checkout, reference, &plan.target)? != expected {
             return Err(Changed);
         }
-        // Verifying an absent branch under an unborn HEAD can also append
-        // a bogus zero -> zero entry. Hold the real attachment fixed while
-        // Git verifies absence and creates the new branch in one transaction.
-        let _head_lock;
-        let isolated;
-        let layout = if plan.head.is_none() && reference.is_none() {
-            let private = open_dir(&layout.private).map_err(|_| Changed)?;
-            _head_lock = crate::index::FileLock::head(&private).map_err(|_| Busy)?;
+        // Committing a verify of the unborn branch may append a bogus
+        // zero -> zero HEAD record. Prepare a dereferencing verify instead:
+        // Git holds HEAD and its missing referent through the separate
+        // no-deref create. Drop aborts the verify without a reflog write.
+        let mut head_verify;
+        if plan.head.is_none() && reference.is_none() {
             let branch = plan.branch.as_deref().ok_or(Changed)?;
+            check_name(root, branch)?;
+            let (mut probe, _) = guard::command(root, &["update-ref", "--stdin"]);
+            config.configure(&mut probe, layout);
+            head_verify = transaction::Transaction::prepare(
+                probe,
+                "verify HEAD\n".into(),
+                std::time::Instant::now() + cmd::GIT_TIMEOUT,
+            )?;
             if git(root, &["symbolic-ref", "--no-recurse", "HEAD"])?
                 != format!("refs/heads/{branch}\n").as_bytes()
+                || !head_verify.held().map_err(|_| Unavailable)?
             {
                 return Err(Changed);
             }
-            isolated = config.detached(layout, &plan.target)?;
-            &isolated
-        } else {
-            layout
-        };
+        }
         return Ok(control::transaction_with(
             root,
             &edits,
