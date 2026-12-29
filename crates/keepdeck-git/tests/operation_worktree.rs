@@ -223,6 +223,31 @@ fn a_new_checkout_at_the_same_path_needs_a_new_selection() {
 }
 
 #[test]
+fn locking_needs_no_commit_signature_and_accepts_explicit_absolute_paths() {
+    let repo = tempfile::tempdir().unwrap();
+    let (c, _) = init(repo.path());
+    let root = c.selected();
+    let parent = tempfile::tempdir().unwrap();
+    let path = parent.path().canonicalize().unwrap().join("topic");
+    git(
+        root,
+        &["worktree", "add", "-q", path.to_str().unwrap()],
+        b"",
+    );
+    git(root, &["config", "commit.gpgSign", "true"], b"");
+    git(root, &["config", "worktree.useRelativePaths", "false"], b"");
+    apply(&c, Action::Lock { id: id(&c, &path) });
+    apply(&c, Action::Unlock { id: id(&c, &path) });
+    assert_eq!(git(root, &["config", "commit.gpgSign"], b""), "true");
+    let lock = Action::Lock { id: id(&c, &path) };
+    git(root, &["config", "worktree.useRelativePaths", "true"], b"");
+    assert_eq!(preview(&c, &lock), Err(Error::Unsupported));
+    git(root, &["config", "worktree.useRelativePaths", "false"], b"");
+    git(root, &["config", "core.hooksPath", "custom"], b"");
+    assert_eq!(preview(&c, &lock), Err(Error::Unsupported));
+}
+
+#[test]
 fn pinned_parent_and_registration_cannot_be_substituted() {
     let repo = tempfile::tempdir().unwrap();
     let (c, commit) = init(repo.path());

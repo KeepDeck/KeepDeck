@@ -334,13 +334,31 @@ pub fn preview(checkout: &Checkout, action: &Action) -> Result<Plan, Error> {
             "--includes",
             "--name-only",
             "--get-regexp",
-            r"^(includeif\.|extensions\.worktreeconfig$|core\.worktree$|worktree\.userelativepaths$)",
+            r"^(includeif\.|extensions\.worktreeconfig$|core\.worktree$)",
         ],
     );
     if cmd::lookup(git, shown, 1024, &AtomicBool::new(false), "")?.is_some() {
         return Err(Unsupported);
     }
-    control::check_config(checkout)?;
+    if super::git(
+        repo,
+        &[
+            "config",
+            "--includes",
+            "--type=bool",
+            "--default=false",
+            "--get",
+            "worktree.useRelativePaths",
+        ],
+    )? != b"false\n"
+    {
+        return Err(Unsupported);
+    }
+    if matches!(action, Action::Lock { .. } | Action::Unlock { .. }) {
+        control::check_config_and_hooks(checkout, &[])?;
+    } else {
+        control::check_config(checkout)?;
+    }
     let snapshot = crate::snapshot::read_for_index(checkout).map_err(|_| Changed)?;
     if snapshot.operation != Some(Operation::None) {
         return Err(Busy);
