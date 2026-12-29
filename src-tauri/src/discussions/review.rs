@@ -125,7 +125,7 @@ pub(super) fn run(
         },
         presentation: file.presentation(),
     };
-    let request = file.request(query.snapshot.as_deref(), query.action)?;
+    let request = file.request(query.snapshot.as_deref(), query.action.prepare())?;
     let caller = Caller::User {
         page,
         scope: Some(Box::new(scope)),

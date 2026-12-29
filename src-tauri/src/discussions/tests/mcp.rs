@@ -249,6 +249,106 @@ fn invalid_frames_revocation_timeout_and_replacement_do_not_release_results() {
     assert!(begin(Some(7), true).is_none());
 }
 
+#[tokio::test]
+async fn revoking_the_implementer_while_encoding_a_conflict_withholds_the_error() {
+    use keepdeck_discussions_api::ReviewRound;
+    use keepdeck_git_operations::infrastructure::review::Action;
+    let temp = tempfile::tempdir().unwrap();
+    let repo = working_repo(temp.path());
+    let (host, bridge) = setup(temp.path(), &repo, FIRST);
+    let file = diff(&bridge);
+    let draft = call(
+        &bridge,
+        "create",
+        json!({
+            "file":file["file"],"snapshot":file["snapshot"],"side":"after",
+            "first":0,"end":1,"body":"review","key":"note"
+        }),
+    );
+    let draft = &draft["result"]["draft"];
+    let uid = &draft["message"]["reviewUid"];
+    let published = call(
+        &bridge,
+        "publish",
+        json!({
+            "file":file["file"],"snapshot":file["snapshot"],"review":uid,
+            "round":1,"selected":json!([{"messageId":draft["message"]["messageId"],"version":1}]).to_string(),
+            "key":"publish"
+        }),
+    );
+    assert_eq!(published["result"]["kind"], "publication");
+    let (git, owner, key) = pinned::select(&host, temp.path()).await;
+    let scope = || git.review_access(owner.clone(), key.clone());
+    let current = ReviewRound {
+        review_uid: uid.as_str().unwrap().into(),
+        number: 1,
+    };
+    let assign = |scope, expected_epoch, assignment_uuid| {
+        let file = opened(&repo);
+        let mut work = target();
+        work.resource.source = file.source().clone();
+        work.presentation = file.presentation();
+        let caller = Caller::User {
+            page: host.page(),
+            scope: Some(Box::new(scope)),
+        };
+        let request = Request::Assign {
+            current: current.clone(),
+            expected_epoch,
+            assignment_uuid,
+        };
+        let (ticket, _held) = host.db.approve(caller, work, request, deadline()).unwrap();
+        let (checkout, selection) = working(&repo);
+        let mut out = None;
+        host.db
+            .execute_git(ticket, checkout, selection, |answer| out = Some(answer))
+            .unwrap();
+        let Reply::Assignment(assignment) = out.unwrap().unwrap() else {
+            panic!()
+        };
+        assignment.epoch
+    };
+    let epoch = assign(scope().await.unwrap(), None, Some(FIRST.into()));
+    for revoke in [false, true] {
+        let access = scope().await.unwrap();
+        let intent = Intent::Review {
+            file: file["file"].as_str().unwrap().into(),
+            snapshot: Some("outdated".into()),
+            action: Action::Present {
+                current: current.clone(),
+                key: "present".into(),
+                assignment_epoch: Some(epoch.clone()),
+            }
+            .prepare(),
+        };
+        let work = bridge
+            .native
+            .owner
+            .begin("pane-1", Some(7), true, intent, deadline())
+            .unwrap();
+        let mut encoded = false;
+        let mut sent = false;
+        let delivered = work.run(
+            "live",
+            &Default::default(),
+            |result| {
+                assert_eq!(result, Err(Failure::Conflict));
+                encoded = true;
+                if revoke {
+                    assign(access, Some(epoch.clone()), None);
+                }
+                "error".into()
+            },
+            |_| {
+                sent = true;
+                true
+            },
+        );
+        assert!(encoded);
+        assert_eq!((delivered, sent), (!revoke, !revoke));
+    }
+}
+
 #[test]
 fn losing_delivery_after_commit_allows_the_same_key_to_recover_only_one_draft() {
     use keepdeck_git_operations::infrastructure::review::{Action, Pane};
@@ -268,7 +368,8 @@ fn losing_delivery_after_commit_allows_the_same_key_to_recover_only_one_draft() 
             end: 1,
             body: "lost".into(),
             key: "retry".into(),
-        },
+        }
+        .prepare(),
     };
     let work = owner
         .begin("pane-1", Some(7), true, intent, deadline())

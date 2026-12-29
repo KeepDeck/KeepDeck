@@ -5,7 +5,7 @@ use keepdeck_git_operations::{
     infrastructure::GitOperations,
 };
 
-async fn select(host: &Host, dir: &Path) -> (GitOperations, String, String) {
+pub(super) async fn select(host: &Host, dir: &Path) -> (GitOperations, String, String) {
     let roots = Roots {
         version: 1,
         live: host.lifecycle.borrow().value.live_roots().clone(),

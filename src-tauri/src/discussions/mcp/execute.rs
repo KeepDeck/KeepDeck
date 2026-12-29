@@ -225,28 +225,19 @@ impl Call {
             cancel,
             deadline,
         };
-        use keepdeck_discussions_api::ThreadAction;
-        use keepdeck_git_operations::infrastructure::review::Action;
+        // File lookup and snapshot validation can fail before the store
+        // sees a ticket. Such a failure still belongs to the original grant.
         let assignment = match &intent {
-            Intent::Review {
-                action:
-                    Action::Present {
-                        current,
-                        assignment_epoch: Some(epoch),
-                        ..
-                    }
-                    | Action::Transition {
-                        current,
-                        assignment_epoch: Some(epoch),
-                        action: ThreadAction::Ready,
-                        ..
-                    },
-                ..
-            } => Some((current.review_uid.clone(), epoch.clone())),
+            Intent::Review { action, .. } => {
+                match keepdeck_discussions::implementer(action.operation()) {
+                    Some((review, Some(epoch))) => Some((review.to_owned(), epoch.to_owned())),
+                    Some((_, None)) => return false,
+                    None => None,
+                }
+            }
             _ => None,
         };
         let answer = work.run(intent);
-        let protect = answer.is_ok();
         let bytes = encode(answer);
         if mount.verify().is_err() {
             lease.revoke();
@@ -260,7 +251,7 @@ impl Call {
                 })
                 .unwrap_or(false)
         };
-        if let Some((review, epoch)) = assignment.filter(|_| protect) {
+        if let Some((review, epoch)) = assignment {
             return service.with_current_assignment(
                 &mount.resource,
                 &review,

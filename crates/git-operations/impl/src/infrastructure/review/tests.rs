@@ -92,8 +92,8 @@ fn the_client_chooses_lines_but_cannot_supply_the_author_anchor_or_snapshot() {
         foreign[field] = json!("spoof");
         assert!(from_value::<Action>(foreign).is_err());
     }
-    let action = || from_value::<Action>(draft.clone()).unwrap();
-    let list = file.request(None, Action::List { before: None }).unwrap();
+    let action = || from_value::<Action>(draft.clone()).unwrap().prepare();
+    let list = file.request(None, Action::List { before: None }.prepare()).unwrap();
     assert!(matches!(list, Request::List { before: None }));
     let initial = file
         .answer(
@@ -105,7 +105,7 @@ fn the_client_chooses_lines_but_cannot_supply_the_author_anchor_or_snapshot() {
         )
         .unwrap();
     assert_eq!(to_value(&initial).unwrap()["result"]["before"], 7);
-    let next = || Action::List { before: Some(7) };
+    let next = || Action::List { before: Some(7) }.prepare();
     assert_eq!(file.request(None, next()), Err(Failure::Conflict));
     assert_eq!(
         file.request(Some(&initial.snapshot), next()),

@@ -152,7 +152,10 @@ impl<A: Authority> Store<A> {
         subject: &Subject,
         guard: &A::Guard<'_>,
     ) -> Result<(), Failure> {
-        if let Some((target, review, epoch)) = crate::domain::requires_implementer(operation) {
+        let Operation::Draft { target, request } = operation else {
+            return Ok(());
+        };
+        if let Some((review, epoch)) = crate::domain::implementer(request) {
             if !self.authority.can_present(grant, guard, target, review)
                 || !subject.may_use(
                     rows::assignment(db, &target.resource, review)?.as_ref(),

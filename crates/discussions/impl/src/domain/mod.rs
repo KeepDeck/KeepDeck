@@ -103,23 +103,21 @@ impl Subject {
     }
 }
 
-pub(crate) fn requires_implementer(op: &Operation) -> Option<(&Target, &str, Option<&str>)> {
-    match op {
-        Operation::Draft {
-            target,
-            request:
-                Request::Present {
-                    current,
-                    assignment_epoch,
-                    ..
-                }
-                | Request::Transition {
-                    current,
-                    assignment_epoch,
-                    action: keepdeck_discussions_api::ThreadAction::Ready,
-                    ..
-                },
-        } => Some((target, &current.review_uid, assignment_epoch.as_deref())),
+/// The same assignment must still authorize the operation at the store
+/// and when a caller hands its encoded answer to the transport.
+pub fn implementer(request: &Request) -> Option<(&str, Option<&str>)> {
+    match request {
+        Request::Present {
+            current,
+            assignment_epoch,
+            ..
+        }
+        | Request::Transition {
+            current,
+            assignment_epoch,
+            action: keepdeck_discussions_api::ThreadAction::Ready,
+            ..
+        } => Some((&current.review_uid, assignment_epoch.as_deref())),
         _ => None,
     }
 }

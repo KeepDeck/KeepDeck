@@ -7,7 +7,7 @@ use super::{journal, revision, snapshot, Pin};
 use crate::domain::{anchor, wire::*, ChangeSource, Observed, Revision};
 pub use crate::domain::{
     anchor::Position,
-    review::{Action, Answer, Pane},
+    review::{Action, Answer, Pane, ReviewRequest},
 };
 use keepdeck_discussions_api::{
     anchor::{Anchor, Comparison, Side},
@@ -336,7 +336,7 @@ impl ReviewFile {
             snapshot: hex(self.snapshot),
         }
     }
-    pub fn request(&self, expected: Option<&str>, action: Action) -> Result<Request, Failure> {
+    pub fn request(&self, expected: Option<&str>, action: ReviewRequest) -> Result<Request, Failure> {
         action.resolve(expected, &hex(self.snapshot), |side, lines| {
             self.capture(&self.presentation(), side, lines)
                 .map_err(|_| Failure::Invalid)

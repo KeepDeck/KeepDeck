@@ -3,7 +3,7 @@
 use keepdeck_discussions_api::{Message, ReviewPage, ReviewRound, ThreadAction};
 use keepdeck_git_operations::{
     domain::wire::{GitLocalRequest, GitLocalView},
-    infrastructure::review::Action,
+    infrastructure::review::{Action, ReviewRequest},
 };
 use keepdeck_mcp_connections::ProtectedTools;
 use serde::de::DeserializeOwned;
@@ -19,7 +19,7 @@ pub(crate) enum Intent {
     Review {
         file: String,
         snapshot: Option<String>,
-        action: Action,
+        action: ReviewRequest,
     },
 }
 
@@ -156,7 +156,7 @@ impl Args {
             },
             "transition" => Action::Transition {
                 current: self.round()?,
-                assignment_epoch: if self.0.get("action")?.as_str()? == "ready" {
+                assignment_epoch: if self.0.contains_key("assignmentEpoch") {
                     Some(self.take("assignmentEpoch")?)
                 } else {
                     None
@@ -207,7 +207,14 @@ impl Args {
                 } else {
                     Some(self.take("snapshot")?)
                 },
-                action: self.action(tool)?,
+                action: {
+                    let supplied = self.0.contains_key("assignmentEpoch");
+                    let action = self.action(tool)?.prepare();
+                    if keepdeck_discussions::implementer(action.operation()).is_some() != supplied {
+                        return None;
+                    }
+                    action
+                },
             },
         };
         self.0.is_empty().then_some(call)
@@ -217,6 +224,7 @@ impl Args {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use keepdeck_discussions_api::Request;
     use serde_json::json;
 
     #[test]
@@ -227,7 +235,8 @@ mod tests {
         assert!(decode(json!({"file":"f","before":8})).is_none());
         assert!(
             matches!(decode(json!({"file":"f","snapshot":"s","before":8})),
-            Some(Intent::Review {snapshot: Some(id), action: Action::List { before: Some(8) }, ..}) if id=="s")
+            Some(Intent::Review {snapshot: Some(id), action, ..}) if id=="s" &&
+                matches!(action.operation(), Request::List { before: Some(8) }))
         );
     }
 
@@ -239,9 +248,8 @@ mod tests {
         assert!(decode("keepdeck_git_present", &args).is_none());
         args["assignmentEpoch"] = json!("one");
         assert!(
-            matches!(decode("keepdeck_git_present",&args),Some(Intent::Review{
-            action:Action::Present {assignment_epoch:Some(epoch),..},..
-        }) if epoch=="one")
+            matches!(decode("keepdeck_git_present",&args),Some(Intent::Review{action,..})
+                if keepdeck_discussions::implementer(action.operation()) == Some(("r", Some("one"))))
         );
         args["thread"] = json!("t");
         args["version"] = json!(1);

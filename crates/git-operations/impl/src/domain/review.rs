@@ -92,20 +92,46 @@ pub enum Action {
     },
 }
 
-impl Action {
+/// Convert the caller's command before any I/O. Only the quotation itself
+/// needs the original, verified snapshot. The transport can inspect the
+/// command's credentials even if that file is no longer available.
+pub struct ReviewRequest {
+    request: Request,
+    span: Option<(Side, Range<u32>)>,
+}
+
+impl ReviewRequest {
+    pub fn operation(&self) -> &Request {
+        &self.request
+    }
+
     pub(crate) fn resolve(
-        self,
+        mut self,
         expected: Option<&str>,
         snapshot: &str,
         capture: impl FnOnce(Side, Range<u32>) -> Result<Anchor, Failure>,
     ) -> Result<Request, Failure> {
         if !match expected {
             Some(id) => id == snapshot,
-            None => matches!(self, Self::List { before: None } | Self::Reviews { .. }),
+            None => matches!(
+                self.request,
+                Request::List { before: None } | Request::Reviews { .. }
+            ),
         } {
             return Err(Failure::Conflict);
         }
-        Ok(match self {
+        if let Request::Create { anchor, .. } = &mut self.request {
+            let (side, lines) = self.span.ok_or(Failure::Invalid)?;
+            *anchor = Some(capture(side, lines)?);
+        }
+        Ok(self.request)
+    }
+}
+
+impl Action {
+    pub fn prepare(self) -> ReviewRequest {
+        let mut span = None;
+        let request = match self {
             Self::List { before } => Request::List { before },
             Self::Reviews { before } => Request::Reviews { before },
             Self::Review { review_uid, page } => Request::Review { review_uid, page },
@@ -116,12 +142,15 @@ impl Action {
                 end,
                 body,
                 key,
-            } => Request::Create {
-                review,
-                anchor: Some(capture(side.into(), first..end)?),
-                body,
-                key,
-            },
+            } => {
+                span = Some((side.into(), first..end));
+                Request::Create {
+                    review,
+                    anchor: None,
+                    body,
+                    key,
+                }
+            }
             Self::Edit {
                 message,
                 expected_version,
@@ -191,7 +220,8 @@ impl Action {
                 key,
             },
             Self::Deliveries { publication_id } => Request::Deliveries { publication_id },
-        })
+        };
+        ReviewRequest { request, span }
     }
 }
 
