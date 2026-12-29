@@ -49,7 +49,10 @@ fn hex(hash: [u8; 32]) -> String {
     out
 }
 
-fn identify(checkout: &Checkout) -> Result<Source, GitFailure> {
+/// Stable review scope for a root checkout, even without an open diff.
+/// The caller verifies the pinned checkout around the lookup and checks
+/// authorization independently. This identity grants no file access.
+pub fn identify(checkout: &Checkout) -> Result<Source, GitFailure> {
     let worktree = journal::identity(checkout).map_err(|_| GitFailure::NotCheckout)?;
     let repository =
         journal::fingerprint(&[&checkout.layout().common]).map_err(|_| GitFailure::Unavailable)?;

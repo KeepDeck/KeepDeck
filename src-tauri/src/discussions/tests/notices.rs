@@ -1,0 +1,255 @@
+use super::*;
+use keepdeck_discussions_api::{DeliveryStatus, Revision as Selected};
+
+fn run(
+    host: &Host,
+    repo: &Path,
+    (ticket, _held): (Ticket, Revocation),
+    receiver: Option<Receiver>,
+) -> Result<Reply, Failure> {
+    let mut reply = None;
+    host.db
+        .execute_notices(ticket, Checkout::open(repo).unwrap(), receiver, |answer| {
+            reply = Some(answer)
+        })?;
+    reply.unwrap()
+}
+
+fn agent(host: &Host, target: &Target, req: Request) -> (Ticket, Revocation) {
+    let grant = ResourceGrant {
+        session: 42,
+        ..grant()
+    };
+    host.db
+        .agent(
+            grant.clone(),
+            Arc::new(Mutex::new(Some(grant))),
+            target.clone(),
+            req,
+            deadline(),
+        )
+        .unwrap()
+}
+
+fn unexpected() -> Receiver {
+    Box::new(|_, _| panic!("unexpected delivery"))
+}
+
+#[test]
+fn a_restarted_agent_collects_the_original_link_without_a_diff_and_only_a_receiving_ack_counts() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = working_repo(dir.path());
+    let host = Host::open(dir.path(), FIRST, Forget::default().gate());
+    let file = opened(&repo);
+    let mut work = target();
+    work.resource.source = file.source().clone();
+    work.presentation = file.presentation();
+    let original = file.capture(&work.presentation, Side::After, 0..1).unwrap();
+    let save = |req| {
+        let (ticket, _held) = host
+            .db
+            .user(host.page(), work.clone(), req, deadline())
+            .unwrap();
+        let (checkout, selection) = working(&repo);
+        let mut reply = None;
+        host.db
+            .execute_git(ticket, checkout, selection, |answer| reply = Some(answer))
+            .unwrap();
+        reply.unwrap().unwrap()
+    };
+    let Reply::Draft(saved) = save(Request::Create {
+        review_uid: None,
+        anchor: Some(original.clone()),
+        key: "draft".into(),
+        body: "one".into(),
+    }) else {
+        panic!()
+    };
+    host.sessions.send_modify(|rows| rows.value.rows.clear());
+    let Reply::Publication(batch) = save(Request::Publish {
+        review_uid: saved.message.review_uid,
+        round: 1,
+        key: "publish".into(),
+        selected: vec![Selected {
+            message_id: saved.message.message_id,
+            version: 1,
+        }],
+        recipients: vec![
+            Author::Agent {
+                assignment_uuid: FIRST.into(),
+            },
+            Author::User,
+        ],
+    }) else {
+        panic!()
+    };
+    let deliver = Request::Deliver {
+        publication_id: batch.id.clone(),
+    };
+    let report = Request::Deliveries {
+        publication_id: batch.id.clone(),
+    };
+    work.presentation = Presentation::Unavailable;
+    let user = |req| {
+        host.db
+            .user(host.page(), work.clone(), req, deadline())
+            .unwrap()
+    };
+    let Reply::Deliveries(rows) = run(&host, &repo, user(report.clone()), None).unwrap() else {
+        panic!()
+    };
+    assert_eq!(rows.len(), 2);
+    assert!(rows.iter().any(
+        |d| d.status == DeliveryStatus::Stopped && matches!(d.recipient, Author::Agent { .. })
+    ));
+    assert!(host
+        .db
+        .agent(
+            grant(),
+            current(),
+            work.clone(),
+            deliver.clone(),
+            deadline()
+        )
+        .is_err());
+    let page = host.page();
+    let Reply::Delivery(person) = run(
+        &host,
+        &repo,
+        user(deliver.clone()),
+        Some(Box::new(move |to, item| {
+            assert!(matches!(to,Destination::InApp{page:at} if at==page));
+            Ack::Accepted {
+                notice_id: item.id.clone(),
+            }
+        })),
+    )
+    .unwrap() else {
+        panic!()
+    };
+    assert_eq!(person.status, DeliveryStatus::Delivered);
+    drop(host);
+
+    // All changes disappeared. A different assignment in the same seat
+    // receives nothing; the original returns in another live session.
+    fs::write(repo.join("a"), "before\n").unwrap();
+    let restart = |uuid| Host::with_session(dir.path(), uuid, Forget::default().gate(), 42);
+    let other = restart(OTHER);
+    assert_eq!(
+        run(&other, &repo, agent(&other, &work, Request::Inbox), None),
+        Ok(Reply::Deliveries(vec![]))
+    );
+    assert_eq!(
+        run(
+            &other,
+            &repo,
+            agent(&other, &work, deliver.clone()),
+            Some(unexpected())
+        ),
+        Err(Failure::Missing)
+    );
+    drop(other);
+
+    let host = restart(FIRST);
+    let collect = |req, receiver| run(&host, &repo, agent(&host, &work, req), receiver);
+    let Reply::Deliveries(inbox) = collect(Request::Inbox, None).unwrap() else {
+        panic!()
+    };
+    assert_eq!(inbox.len(), 1);
+    let notice = &inbox[0].notice;
+    assert_ne!(notice.id, person.notice.id);
+    assert_eq!(notice.link.publication_id, batch.id);
+    let Reply::Linked { messages, changed } = collect(
+        Request::Open {
+            link: notice.link.clone(),
+        },
+        None,
+    )
+    .unwrap() else {
+        panic!()
+    };
+    assert!(changed);
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0].revision.anchor, Some(original));
+
+    let Reply::Delivery(refused) = collect(
+        deliver.clone(),
+        Some(Box::new(|_, _| Ack::Accepted {
+            notice_id: "wrong".into(),
+        })),
+    )
+    .unwrap() else {
+        panic!()
+    };
+    assert_eq!(refused.status, DeliveryStatus::Refused);
+    let Reply::Delivery(accepted) = collect(
+        deliver.clone(),
+        Some(Box::new(|to, item| {
+            let Destination::Mail {
+                pane,
+                session,
+                assignment_uuid,
+            } = to
+            else {
+                panic!()
+            };
+            assert_eq!(pane, "pane-1");
+            assert_eq!(session, 42);
+            assert_eq!(assignment_uuid, FIRST);
+            Ack::Accepted {
+                notice_id: item.id.clone(),
+            }
+        })),
+    )
+    .unwrap() else {
+        panic!()
+    };
+    assert_eq!(accepted.status, DeliveryStatus::Delivered);
+    assert_eq!(accepted.notice.id, notice.id);
+    assert_eq!(
+        collect(deliver, Some(unexpected())),
+        Ok(Reply::Delivery(accepted))
+    );
+    let (ticket, held) = agent(&host, &work, Request::Inbox);
+    host.sessions.send_modify(|rows| rows.value.rows.clear());
+    assert_eq!(
+        run(&host, &repo, (ticket, held), None),
+        Err(Failure::Denied)
+    );
+}
+
+#[test]
+fn checkout_identity_never_authorizes_a_file_or_another_worktree() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = working_repo(dir.path());
+    let host = Host::open(dir.path(), FIRST, Forget::default().gate());
+    let mut work = target();
+    work.presentation = Presentation::Unavailable;
+    let issue = |target: &Target, req| {
+        host.db
+            .user(host.page(), target.clone(), req, deadline())
+            .unwrap()
+    };
+    assert_eq!(
+        run(&host, &repo, issue(&work, Request::Inbox), None),
+        Err(Failure::Denied)
+    );
+    work.resource.source = identify(&Checkout::open(&repo).unwrap()).unwrap();
+    assert_eq!(
+        run(&host, &repo, issue(&work, create()), None),
+        Err(Failure::Denied)
+    );
+    let child = repo.join("child");
+    fs::create_dir(&child).unwrap();
+    assert_eq!(
+        run(&host, &child, issue(&work, Request::Inbox), None),
+        Err(Failure::Denied)
+    );
+    let pinned = Checkout::open(&repo).unwrap();
+    fs::rename(&repo, dir.path().join("moved")).unwrap();
+    let (ticket, _held) = issue(&work, Request::Inbox);
+    assert_eq!(
+        host.db.execute_notices(ticket, pinned, None, |_| panic!()),
+        Err(Failure::Denied)
+    );
+}

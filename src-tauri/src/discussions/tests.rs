@@ -32,6 +32,8 @@ use std::{
     time::Duration,
 };
 
+mod notices;
+
 const FIRST: &str = "11111111-1111-4111-8111-111111111111";
 const OTHER: &str = "22222222-2222-4222-8222-222222222222";
 
@@ -43,10 +45,14 @@ struct Host {
 
 impl Host {
     fn open(path: &Path, uuid: &str, gate: Gate) -> Self {
+        Self::with_session(path, uuid, gate, 7)
+    }
+
+    fn with_session(path: &Path, uuid: &str, gate: Gate, id: u64) -> Self {
         let pane = PaneId(1);
         let team = TeamId("team-r".into());
         let instance = "ws-a#1".to_string();
-        let session = SessionId(7);
+        let session = SessionId(id);
         let starts = StartFacts {
             seq: 1,
             deck_rev: Revision(1),
@@ -185,7 +191,7 @@ impl Host {
 }
 
 fn fixture_grant(ticket: Ticket) -> Grant {
-    Grant::Approved(Box::new(ticket), Box::new(|_, _, _| Some(())))
+    Grant::Approved(Box::new(ticket), Box::new(|_, _, _| Some(())), None)
 }
 
 fn grant() -> ResourceGrant {

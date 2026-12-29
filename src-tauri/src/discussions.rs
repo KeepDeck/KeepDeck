@@ -2,11 +2,13 @@
 //! before queuing work. Never accept a caller, a grant or an author over IPC.
 use crate::forgotten::{Gate, Source};
 use crate::session_machine::Tag;
-use keepdeck_discussions::{Authority, Store, Subject};
-use keepdeck_discussions_api::{anchor::Anchor, Failure, Operation, Reply, Request, Target};
+use keepdeck_discussions::{Ack, Authority, Presence, Store, Subject};
+use keepdeck_discussions_api::{
+    anchor::Anchor, Author, Failure, Notice, Operation, Presentation, Reply, Request, Target,
+};
 use keepdeck_fsm_runtime::At;
 use keepdeck_git::checkout::Checkout;
-use keepdeck_git_operations::infrastructure::review::{ReviewFile, Selection};
+use keepdeck_git_operations::infrastructure::review::{identify, ReviewFile, Selection};
 use keepdeck_lifecycle::domain::machine::{start::Slot, LaunchOwner, SessionState, State};
 use keepdeck_lifecycle_api::{PaneId, SessionId, TeamId, WorkspaceId};
 use keepdeck_mcp_connections::ResourceGrant;
@@ -70,8 +72,24 @@ pub struct Ticket {
 
 type Verify = Box<dyn Fn(&Target, &Request, &AtomicBool) -> Option<()>>;
 
+/// Resolved only from the recipient's live authority at dispatch time.
+pub enum Destination {
+    InApp {
+        page: u64,
+    },
+    Mail {
+        pane: String,
+        session: u64,
+        assignment_uuid: String,
+    },
+}
+
+/// A trusted, nonblocking local receiver. It must deduplicate by Notice.id,
+/// acknowledge only after acceptance, and never reenter this store.
+pub type Receiver = Box<dyn Fn(Destination, &Notice) -> Ack>;
+
 enum Grant {
-    Approved(Box<Ticket>, Verify),
+    Approved(Box<Ticket>, Verify, Option<Receiver>),
     Cleanup(Operation),
 }
 
@@ -86,9 +104,30 @@ struct Access {
 // These reads pin the publications only for a synchronous store step.
 // No lookups, awaits or callbacks into either machine while held.
 struct Live<'a> {
-    _state: watch::Ref<'a, At<State>>,
-    _sessions: Option<watch::Ref<'a, At<Sessions<Tag>>>>,
-    _grant: Option<MutexGuard<'a, Option<ResourceGrant>>>,
+    state: watch::Ref<'a, At<State>>,
+    sessions: Option<watch::Ref<'a, At<Sessions<Tag>>>>,
+    grant: Option<MutexGuard<'a, Option<ResourceGrant>>>,
+}
+
+fn live_session(
+    state: &State,
+    rows: &Sessions<Tag>,
+    workspace: &WorkspaceId,
+    pane: PaneId,
+) -> Option<SessionId> {
+    let fact = state.starts.facts.as_ref()?.panes.get(&pane)?;
+    let Slot::Live { session: id, .. } = fact.slot else {
+        return None;
+    };
+    let session = state.sessions.get(&id)?;
+    let owner = LaunchOwner::Pane { pane };
+    let tag = rows.live_tag(id.0)?;
+    (session.workspace.as_ref() == Some(workspace)
+        && session.owner == owner
+        && session.state == SessionState::Live
+        && tag.owner == owner
+        && Some(tag.attempt) == session.attempt)
+        .then_some(id)
 }
 
 impl Access {
@@ -146,21 +185,13 @@ impl Access {
                 let pane = pane?;
                 let team = team?;
                 let fact = machine.starts.facts.as_ref()?.panes.get(&pane)?;
-                let id = SessionId(original.session);
-                let session = machine.sessions.get(&id)?;
-                let owner = LaunchOwner::Pane { pane };
                 let rows = self.sessions.borrow();
                 self.sessions.has_changed().ok()?;
-                let tag = rows.value.live_tag(original.session)?;
                 if fact.workspace != workspace
                     || fact.instance != resource.instance
                     || fact.team != team
-                    || !matches!(fact.slot, Slot::Live {session, ..} if session == id)
-                    || session.workspace.as_ref() != Some(&workspace)
-                    || session.owner != owner
-                    || session.state != SessionState::Live
-                    || tag.owner != owner
-                    || Some(tag.attempt) != session.attempt
+                    || live_session(machine, &rows.value, &workspace, pane)?
+                        != SessionId(original.session)
                 {
                     return None;
                 }
@@ -181,9 +212,9 @@ impl Access {
         Some((
             identity,
             Live {
-                _state: state,
-                _sessions: sessions,
-                _grant: grant,
+                state,
+                sessions,
+                grant,
             },
         ))
     }
@@ -192,6 +223,71 @@ impl Access {
 impl Authority for Access {
     type Grant = Grant;
     type Guard<'a> = Option<(MutexGuard<'a, ()>, Live<'a>)>;
+
+    fn presence(
+        &self,
+        guard: &Self::Guard<'_>,
+        target: &Target,
+        recipient: &Author,
+    ) -> Option<Presence> {
+        let (_activation, live) = guard.as_ref()?;
+        let Author::Agent { assignment_uuid } = recipient else {
+            return Some(Presence::Ready);
+        };
+        let machine = &live.state.value;
+        let workspace = WorkspaceId(target.resource.workspace.clone());
+        let root = machine.live_roots().0.get(&workspace)?;
+        let (&pane, fact) = machine
+            .starts
+            .facts
+            .as_ref()?
+            .panes
+            .iter()
+            .find(|(_, fact)| fact.assignment_uuid.as_ref() == Some(assignment_uuid))?;
+        if fact.workspace != workspace
+            || fact.instance != root.instance
+            || !root.teams.contains_key(&fact.team)
+            || machine.assignment_uuid(pane)? != assignment_uuid
+            || machine
+                .forgotten
+                .source(&workspace, Some(&fact.team), Some(&pane))
+        {
+            return None;
+        }
+        if let Some(grant) = &live.grant {
+            if grant.as_ref()?.team != fact.team.0 {
+                return None;
+            }
+        }
+        let rows = &live.sessions.as_ref()?.value;
+        Some(if live_session(machine, rows, &workspace, pane).is_some() {
+            Presence::Ready
+        } else {
+            Presence::Stopped
+        })
+    }
+
+    fn notify(&self, grant: &Grant, guard: &Self::Guard<'_>, notice: &Notice) -> Option<Ack> {
+        let (_activation, live) = guard.as_ref()?;
+        let Grant::Approved(ticket, _, Some(receive)) = grant else {
+            return None;
+        };
+        let destination = match &ticket.identity.subject {
+            Subject::User => Destination::InApp {
+                page: live.state.value.page,
+            },
+            Subject::Agent { assignment_uuid } => {
+                let now = live.grant.as_ref()?.as_ref()?;
+                Destination::Mail {
+                    pane: now.pane.clone(),
+                    session: now.session,
+                    assignment_uuid: assignment_uuid.clone(),
+                }
+            }
+            Subject::Lifecycle => return None,
+        };
+        Some(receive(destination, notice))
+    }
 
     fn lock<'a>(
         &'a self,
@@ -204,7 +300,7 @@ impl Authority for Access {
             {
                 Some((Subject::Lifecycle, None))
             }
-            (Grant::Approved(ticket, verify), Operation::Draft { target, request })
+            (Grant::Approved(ticket, verify, _), Operation::Draft { target, request })
                 if Arc::ptr_eq(&self.home, &ticket.home) && &ticket.operation == operation =>
             {
                 // Recheck after the store queue, then release all watch and
@@ -222,7 +318,13 @@ impl Authority for Access {
                 if cancelled.load(Ordering::Acquire) {
                     return None;
                 }
-                let (now, live) = self.live(&ticket.caller, target)?;
+                let (now, mut live) = self.live(&ticket.caller, target)?;
+                if live.sessions.is_none()
+                    && matches!(request,Request::Publish{recipients,..} if recipients.iter().any(|who|matches!(who,Author::Agent{..})))
+                {
+                    live.sessions = Some(self.sessions.borrow());
+                    self.sessions.has_changed().ok()?;
+                }
                 if now != ticket.identity || Instant::now() >= ticket.deadline {
                     return None;
                 }
@@ -355,7 +457,42 @@ impl Discussions {
             }
             Some(())
         };
-        self.execute(Grant::Approved(Box::new(ticket), Box::new(verify)), deliver)
+        self.execute(
+            Grant::Approved(Box::new(ticket), Box::new(verify), None),
+            deliver,
+        )
+    }
+
+    /// The work owner authorizes inbox, delivery or link access separately.
+    /// No current file is required. Only stored published text can be opened.
+    pub fn execute_notices(
+        &self,
+        ticket: Ticket,
+        checkout: Checkout,
+        receiver: Option<Receiver>,
+        deliver: impl FnOnce(Result<Reply, Failure>),
+    ) -> Result<(), Failure> {
+        let verify = move |target: &Target, request: &Request, _: &AtomicBool| {
+            if target.presentation != Presentation::Unavailable
+                || !matches!(
+                    request,
+                    Request::Inbox
+                        | Request::Deliveries { .. }
+                        | Request::Deliver { .. }
+                        | Request::Open { .. }
+                )
+            {
+                return None;
+            }
+            checkout.verify().ok()?;
+            let source = identify(&checkout).ok()?;
+            checkout.verify().ok()?;
+            (source == target.resource.source).then_some(())
+        };
+        self.execute(
+            Grant::Approved(Box::new(ticket), Box::new(verify), receiver),
+            deliver,
+        )
     }
 
     fn execute(
@@ -364,7 +501,7 @@ impl Discussions {
         deliver: impl FnOnce(Result<Reply, Failure>),
     ) -> Result<(), Failure> {
         let op = match &grant {
-            Grant::Approved(ticket, _) => &ticket.operation,
+            Grant::Approved(ticket, _, _) => &ticket.operation,
             Grant::Cleanup(op) => op,
         };
         let mut held = self.store.lock().map_err(|_| Failure::Unavailable)?;
