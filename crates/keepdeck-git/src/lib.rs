@@ -22,6 +22,9 @@
 mod cmd;
 mod error;
 mod guard;
+#[cfg(test)]
+#[path = "../tests/support/mod.rs"]
+mod support;
 #[cfg(unix)]
 mod trusted;
 

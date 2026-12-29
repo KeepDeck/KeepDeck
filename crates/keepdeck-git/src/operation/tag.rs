@@ -175,7 +175,7 @@ fn inspect(
     branch::check_name(dir, name).map_err(|_| InvalidName)?;
     let full = format!("refs/tags/{name}");
     let (table, width) = storage(dir)?;
-    if table || commit::reference_hook(dir)? {
+    if table || commit::hook(dir, "reference-transaction")? {
         return Err(Unsupported);
     }
     let common = open_dir(&checkout.layout().common).map_err(|_| Changed)?;

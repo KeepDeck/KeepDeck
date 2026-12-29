@@ -119,9 +119,9 @@ fn probe(root: &Path, args: &[&str], cancelled: &AtomicBool) -> Result<Option<Ve
     }
 }
 
-pub(crate) fn reference_hook(root: &Path) -> Result<bool, GitError> {
+pub(crate) fn hook(root: &Path, event: &'static str) -> Result<bool, GitError> {
     let cancelled = AtomicBool::new(false);
-    let events = ["reference-transaction"];
+    let events = [event];
     Ok(file_hooks(root, &cancelled, events)? || configured_hooks(root, &cancelled, events)?)
 }
 

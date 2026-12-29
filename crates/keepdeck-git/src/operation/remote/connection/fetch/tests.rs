@@ -1,11 +1,9 @@
-use super::super::Access;
+use super::super::{tests::peer, Access};
 use super::*;
+use crate::support::{self, git};
 use std::fs;
 use std::path::Path;
-
-#[path = "../../../../../tests/support/mod.rs"]
-mod support;
-use support::git;
+use std::sync::atomic::Ordering;
 
 mod publish;
 
@@ -39,16 +37,6 @@ fn server(dir: &Path, format: &str) -> String {
     let id = git(dir, &["commit-tree", &tree, "-m", "remote"], b"");
     git(dir, &["update-ref", "refs/heads/main", &id], b"");
     id
-}
-
-// Only the test can replace the approved endpoint with a private file transport.
-fn peer(client: &Scratch, dir: &Path) -> Command {
-    let mut git = client.git();
-    git.env("GIT_ALLOW_PROTOCOL", "file")
-        .env("GIT_CONFIG_COUNT", "1")
-        .env("GIT_CONFIG_KEY_0", "remote.peer.url")
-        .env("GIT_CONFIG_VALUE_0", format!("file://{}", dir.display()));
-    git
 }
 
 fn plan(checkout: &Checkout) -> Contact {

@@ -1,6 +1,8 @@
-//! A contact is a local preview. Inspection and fetch use the approved
+//! A contact is a local preview. Inspection, fetch and push use the approved
 //! endpoint only from an isolated bare repository.
 pub mod fetch;
+mod objects;
+pub mod push;
 use super::{config, root, Settings};
 use crate::{
     checkout::Checkout,
@@ -207,12 +209,21 @@ impl Contact {
         checkout: &Checkout,
         cancelled: &AtomicBool,
     ) -> Result<BTreeMap<String, String>, Error> {
+        self.inspect_with(checkout, cancelled, Self::command)
+    }
+
+    fn inspect_with(
+        &self,
+        checkout: &Checkout,
+        cancelled: &AtomicBool,
+        command: impl FnOnce(&Self, &Scratch) -> Result<Command, Error>,
+    ) -> Result<BTreeMap<String, String>, Error> {
         if cancelled.load(Ordering::Acquire) {
             return Err(Error::Cancelled);
         }
         self.verify(checkout)?;
         let scratch = Scratch::new(self.width, cancelled)?;
-        let result = advertise(self.command(&scratch)?, self.width, cancelled)?;
+        let result = advertise(command(self, &scratch)?, self.width, cancelled)?;
         self.verify(checkout)?;
         if cancelled.load(Ordering::Acquire) {
             return Err(Error::Cancelled);
@@ -263,6 +274,16 @@ fn parse(bytes: &[u8], width: usize) -> Result<BTreeMap<String, String>, Error> 
 mod tests {
     use super::*;
     use std::os::unix::net::UnixListener;
+
+    // Only the test can replace the approved endpoint with a private file transport.
+    pub(super) fn peer(client: &Scratch, dir: &Path) -> Command {
+        let mut git = client.git();
+        git.env("GIT_ALLOW_PROTOCOL", "file")
+            .env("GIT_CONFIG_COUNT", "1")
+            .env("GIT_CONFIG_KEY_0", "remote.peer.url")
+            .env("GIT_CONFIG_VALUE_0", format!("file://{}", dir.display()));
+        git
+    }
 
     fn contact(access: Access, agent: Option<Agent>) -> Contact {
         Contact {
@@ -319,14 +340,7 @@ mod tests {
         for width in [40, 64] {
             let client = Scratch::new(width, &cancelled).unwrap();
             let server = Scratch::new(width, &cancelled).unwrap();
-            let peer = || {
-                let mut git = client.git();
-                git.env("GIT_ALLOW_PROTOCOL", "file")
-                    .env("GIT_CONFIG_COUNT", "1")
-                    .env("GIT_CONFIG_KEY_0", "remote.peer.url")
-                    .env("GIT_CONFIG_VALUE_0", server.root());
-                git
-            };
+            let peer = || peer(&client, server.root());
             assert!(advertise(peer(), width, &cancelled).unwrap().is_empty());
             let mut make = server.git();
             make.args(["mktree"]);

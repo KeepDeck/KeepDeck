@@ -1,10 +1,10 @@
 //! Fetch a single approved destination into a fresh object store. The
 //! caller can review the exact tracking changes before any local write.
-use super::{Contact, Direction, Error, Scratch, Settings};
+use super::{objects::check, Contact, Direction, Error, Scratch, Settings};
 use crate::{checkout::Checkout, operation::branch};
 use std::collections::BTreeMap;
 use std::process::Command;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
 mod pack;
@@ -64,16 +64,6 @@ impl Prepared {
 struct Local {
     direct: Tips,
     head: Option<String>,
-}
-
-fn check(cancelled: &AtomicBool, deadline: Instant) -> Result<(), Error> {
-    if cancelled.load(Ordering::Acquire) {
-        return Err(Cancelled);
-    }
-    if Instant::now() >= deadline {
-        return Err(Timeout);
-    }
-    Ok(())
 }
 
 impl Contact {

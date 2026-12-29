@@ -1,9 +1,7 @@
 use super::*;
+use crate::support;
 use std::process::Command;
 use std::time::Duration;
-
-#[path = "../../tests/support/mod.rs"]
-mod support;
 
 fn wait_for(cancel: &Cancel, ready: impl Fn(&State) -> bool) {
     let (state, _) = cancel

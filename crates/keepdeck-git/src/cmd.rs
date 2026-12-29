@@ -297,8 +297,16 @@ pub(crate) fn run_interruptible(
     timeout: Option<Duration>,
     cancelled: Option<&AtomicBool>,
 ) -> Result<CappedBytes, GitError> {
-    capture(command, stdin, shown, cap, timeout, cancelled, None)
-        .map(|out| out.expect("ordinary commands never accept missing results"))
+    capture(
+        command,
+        stdin,
+        shown,
+        cap,
+        timeout,
+        cancelled,
+        Exit::Success,
+    )
+    .map(|out| out.expect("ordinary commands never accept missing results"))
 }
 
 /// Config and hook lookups use exit 1 with empty stdout for no match.
@@ -318,8 +326,32 @@ pub(crate) fn lookup(
         Some(cap),
         Some(GIT_TIMEOUT),
         Some(cancelled),
-        Some(no_match),
+        Exit::Lookup(no_match),
     )
+}
+
+enum Exit<'a> {
+    Success,
+    Lookup(&'a str),
+    Porcelain(&'a mut bool),
+}
+
+/// A push refusal is reported on stdout with exit 1. Only a complete
+/// porcelain reply can distinguish rejection from a lost acknowledgement.
+#[cfg(unix)]
+pub(crate) fn push_reply(command: Command, cancelled: &AtomicBool) -> Option<(bool, Vec<u8>)> {
+    let mut success = true;
+    let out = capture(
+        command,
+        Stdio::null(),
+        Vec::new(),
+        Some(64 * 1024),
+        Some(GIT_TIMEOUT),
+        Some(cancelled),
+        Exit::Porcelain(&mut success),
+    )
+    .ok()??;
+    (!out.truncated).then_some((success, out.bytes))
 }
 
 fn capture(
@@ -329,7 +361,7 @@ fn capture(
     cap: Option<usize>,
     timeout: Option<Duration>,
     cancelled: Option<&AtomicBool>,
-    no_match: Option<&str>,
+    exit: Exit<'_>,
 ) -> Result<Option<CappedBytes>, GitError> {
     check(cancelled)?;
     let (mut child, stderr) = spawn(command, stdin)?;
@@ -426,12 +458,19 @@ fn capture(
     if !cut_off && !status.success() {
         let stderr = stderr.finish_interruptible(cancelled);
         check(cancelled)?;
-        if status.code() == Some(1)
-            && !answer.truncated
-            && answer.bytes.is_empty()
-            && no_match.is_some_and(|expected| stderr.is_empty() || stderr == expected)
-        {
-            return Ok(None);
+        if status.code() == Some(1) && !answer.truncated {
+            match exit {
+                Exit::Lookup(expected)
+                    if answer.bytes.is_empty() && (stderr.is_empty() || stderr == expected) =>
+                {
+                    return Ok(None)
+                }
+                Exit::Porcelain(success) => {
+                    *success = false;
+                    return Ok(Some(answer));
+                }
+                _ => {}
+            }
         }
         return Err(GitError::Command {
             args: shown,

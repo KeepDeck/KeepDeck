@@ -1,0 +1,227 @@
+//! Build and check isolated, self-contained object databases. Only the
+//! exporting process can see the source. It has no transport.
+use super::{Error, Scratch};
+use crate::{checkout::Checkout, operation, trusted};
+use keepdeck_fs::beneath::{open_dir, stat_beneath, stat_of, Kind};
+use std::fs;
+use std::io::{self, Seek, Write};
+use std::path::Path;
+use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Instant;
+use Error::*;
+
+pub(super) const FILE_BYTES: u64 = 128 * 1024 * 1024;
+const DISK_BYTES: u64 = 2 * FILE_BYTES;
+const LOGICAL_BYTES: u64 = 1024 * 1024 * 1024;
+const OBJECTS: usize = 200_000;
+
+pub(super) fn space(path: &Path) -> Result<(), Error> {
+    let disk = rustix::fs::statfs(path).map_err(|_| Unavailable)?;
+    let free = disk.f_bavail.saturating_mul(disk.f_bsize as u64);
+    if free < DISK_BYTES {
+        return Err(Limit);
+    }
+    Ok(())
+}
+
+// The child enforces a hard per-file ceiling. Check the aggregate size
+// and shape before retaining a plan, including pack indexes and loose refs.
+pub(super) fn disk(root: &Path, cancelled: &AtomicBool, deadline: Instant) -> Result<(), Error> {
+    let mut pending = vec![root.to_owned()];
+    let mut bytes = 0u64;
+    let mut count = 0;
+    while let Some(dir) = pending.pop() {
+        for entry in fs::read_dir(dir).map_err(|_| Unavailable)? {
+            check(cancelled, deadline)?;
+            count += 1;
+            if count > 32768 {
+                return Err(Limit);
+            }
+            let path = entry.map_err(|_| Unavailable)?.path();
+            let meta = path.symlink_metadata().map_err(|_| Unavailable)?;
+            if meta.is_dir() {
+                pending.push(path);
+            } else if meta.is_file() {
+                bytes = bytes.saturating_add(meta.len());
+                if bytes > DISK_BYTES || meta.len() > FILE_BYTES {
+                    return Err(Limit);
+                }
+            } else {
+                return Err(Unsupported);
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn check(cancelled: &AtomicBool, deadline: Instant) -> Result<(), Error> {
+    if cancelled.load(Ordering::Acquire) {
+        return Err(Cancelled);
+    }
+    if Instant::now() >= deadline {
+        return Err(Timeout);
+    }
+    Ok(())
+}
+
+fn io_error(_: io::Error) -> Error {
+    Unavailable
+}
+
+pub(super) fn stage<'a>(
+    source: &Scratch,
+    objects: Option<&Path>,
+    ids: impl Iterator<Item = &'a str>,
+    width: usize,
+    cancelled: &AtomicBool,
+    deadline: Instant,
+) -> Result<(Scratch, String), Error> {
+    space(source.root())?;
+    let mut input = tempfile::tempfile().map_err(io_error)?;
+    for oid in ids {
+        operation::oid(oid.as_bytes(), width).ok_or(Unsupported)?;
+        writeln!(input, "{oid}").map_err(io_error)?;
+    }
+    input.rewind().map_err(io_error)?;
+    let mut export = source.git();
+    export.args([
+        "pack-objects",
+        "--stdout",
+        "--revs",
+        "--threads=1",
+        "--window-memory=32m",
+    ]);
+    if let Some(path) = objects {
+        export
+            .env("GIT_OBJECT_DIRECTORY", path)
+            .args(["--no-reuse-delta", "--no-reuse-object"]);
+    }
+    let bytes = trusted::run_until(
+        export,
+        input.into(),
+        FILE_BYTES as usize,
+        cancelled,
+        deadline,
+    )?;
+    let mut pack = tempfile::tempfile().map_err(io_error)?;
+    pack.write_all(&bytes).map_err(io_error)?;
+    drop(bytes);
+    pack.rewind().map_err(io_error)?;
+    let staging = Scratch::new(width, cancelled)?;
+    let mut import = staging.git();
+    trusted::limit_file(&mut import, FILE_BYTES);
+    import
+        .args(["index-pack", "--strict", "--stdin", "--threads=1"])
+        .arg(format!("--max-input-size={}", FILE_BYTES));
+    let reply = trusted::run_until(import, pack.into(), 128, cancelled, deadline)?;
+    let hash = reply
+        .strip_prefix(b"pack\t")
+        .and_then(|b| b.strip_suffix(b"\n"))
+        .and_then(|id| operation::oid(id, width))
+        .ok_or(Failed)?;
+    Ok((staging, hash))
+}
+
+/// Never give a transport the checkout's object directory. Repack the
+/// approved tip locally without reusing deltas against unrelated objects.
+pub(super) fn outgoing(
+    checkout: &Checkout,
+    tip: &str,
+    width: usize,
+    cancelled: &AtomicBool,
+) -> Result<Scratch, Error> {
+    let deadline = Instant::now() + crate::cmd::GIT_TIMEOUT;
+    check(cancelled, deadline)?;
+    checkout.verify().map_err(|_| Changed)?;
+    let common = open_dir(&checkout.layout().common).map_err(|_| Changed)?;
+    let path = checkout.layout().common.join("objects");
+    let dir = keepdeck_fs::beneath::open_beneath(&common, Path::new("objects"))
+        .map_err(|_| Unsupported)?;
+    let pinned = stat_of(&dir).map_err(io_error)?;
+    if pinned.kind != Kind::Dir
+        || !matches!(
+            stat_beneath(&dir, Path::new("info/alternates")),
+            Err(e) if e.kind() == io::ErrorKind::NotFound
+        )
+    {
+        return Err(Unsupported);
+    }
+    let source = Scratch::new(width, cancelled)?;
+    let (scratch, _) = stage(
+        &source,
+        Some(&path),
+        std::iter::once(tip),
+        width,
+        cancelled,
+        deadline,
+    )?;
+    let current = stat_beneath(&common, Path::new("objects")).map_err(|_| Changed)?;
+    if (current.dev, current.ino) != (pinned.dev, pinned.ino) {
+        return Err(Changed);
+    }
+    checkout.verify().map_err(|_| Changed)?;
+    disk(scratch.root(), cancelled, deadline)?;
+    verify(&scratch, Some(tip), cancelled, deadline)?;
+    Ok(scratch)
+}
+
+pub(super) fn verify(
+    scratch: &Scratch,
+    tip: Option<&str>,
+    cancelled: &AtomicBool,
+    deadline: Instant,
+) -> Result<(), Error> {
+    let local = |args: &[&str], cap| {
+        let mut git = scratch.git();
+        git.args(args);
+        trusted::run_until(git, Stdio::null(), cap, cancelled, deadline).map_err(Error::from)
+    };
+    let sizes = local(
+        &[
+            "cat-file",
+            "--batch-all-objects",
+            "--unordered",
+            "--batch-check=%(objectsize)",
+        ],
+        OBJECTS * 21,
+    )?;
+    inventory(&sizes)?;
+    let mut args = vec![
+        "fsck",
+        "--strict",
+        "--full",
+        "--no-reflogs",
+        "--no-dangling",
+        "--no-progress",
+    ];
+    if let Some(tip) = tip {
+        // Only this closure may be visible to a network-enabled command.
+        args.extend(["--unreachable", tip]);
+    }
+    let output = local(&args, 1024)?;
+    if tip.is_some() && !output.is_empty() {
+        return Err(Unsupported);
+    }
+    Ok(())
+}
+
+fn inventory(raw: &[u8]) -> Result<(), Error> {
+    let mut total = 0u64;
+    for (n, line) in std::str::from_utf8(raw)
+        .map_err(|_| Failed)?
+        .split_inclusive('\n')
+        .enumerate()
+    {
+        let size = line
+            .strip_suffix('\n')
+            .ok_or(Failed)?
+            .parse::<u64>()
+            .map_err(|_| Failed)?;
+        total = total.saturating_add(size);
+        if n >= OBJECTS || total > LOGICAL_BYTES {
+            return Err(Limit);
+        }
+    }
+    Ok(())
+}

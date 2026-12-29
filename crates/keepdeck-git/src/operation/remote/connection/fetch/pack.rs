@@ -1,12 +1,13 @@
 //! Build a non-thin pack from the approved tips only. Validate it in a
 //! second, empty object database before placing anything in the checkout.
-use super::{receive, Error, Prepared, Scratch};
-use crate::{checkout::Checkout, operation, trusted};
+use super::super::objects;
+use super::{Error, Prepared};
+use crate::{checkout::Checkout, operation};
 use keepdeck_fs::beneath::{open_beneath, open_dir, stat_at, stat_of, Kind, Stat};
 use rustix::fs::{linkat, openat, unlinkat, AtFlags, Mode, OFlags};
 use std::ffi::OsStr;
 use std::fs::File;
-use std::io::{self, Read, Seek, Write};
+use std::io::{self, Read, Write};
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
@@ -95,7 +96,7 @@ impl Keep {
 fn identical(mut original: File, mut existing: File) -> Result<bool, Error> {
     let a = stat_of(&original).map_err(io_error)?;
     let b = stat_of(&existing).map_err(io_error)?;
-    if b.kind != Kind::File || b.len != a.len || b.len > receive::FILE_BYTES {
+    if b.kind != Kind::File || b.len != a.len || b.len > objects::FILE_BYTES {
         return Ok(false);
     }
     let mut left = [0u8; 16384];
@@ -132,7 +133,7 @@ fn place(dir: &File, source: &Path, name: &str) -> Result<(), Error> {
     let temporary = format!(".keepdeck-{:016x}.tmp", operation::fingerprint(name));
     let mut copy = Owned::create(dir, temporary, Mode::from_raw_mode(0o444))?.ok_or(Changed)?;
     let len = stat_of(&original).map_err(io_error)?.len;
-    if len > receive::FILE_BYTES {
+    if len > objects::FILE_BYTES {
         return Err(Limit);
     }
     if io::copy(&mut original.take(len + 1), &mut copy.file).map_err(io_error)? != len {
@@ -161,49 +162,20 @@ impl Prepared {
             return Ok(None);
         }
         let flag = AtomicBool::new(false);
-        receive::space(self.scratch.root())?;
-        let mut input = tempfile::tempfile().map_err(io_error)?;
-        for oid in ids {
-            writeln!(input, "{oid}").map_err(io_error)?;
-        }
-        input.rewind().map_err(io_error)?;
-        let mut export = self.scratch.git();
-        export.args([
-            "pack-objects",
-            "--stdout",
-            "--revs",
-            "--threads=1",
-            "--window-memory=32m",
-        ]);
-        let bytes = trusted::run_until(
-            export,
-            input.into(),
-            receive::FILE_BYTES as usize,
+        let (staging, hash) = objects::stage(
+            &self.scratch,
+            None,
+            ids.map(String::as_str),
+            self.contact.width,
             &flag,
             deadline,
         )?;
-        let mut pack = tempfile::tempfile().map_err(io_error)?;
-        pack.write_all(&bytes).map_err(io_error)?;
-        drop(bytes);
-        pack.rewind().map_err(io_error)?;
-        let staging = Scratch::new(self.contact.width, &flag)?;
-        let mut import = staging.git();
-        trusted::limit_file(&mut import, receive::FILE_BYTES);
-        import
-            .args(["index-pack", "--strict", "--stdin", "--threads=1"])
-            .arg(format!("--max-input-size={}", receive::FILE_BYTES));
-        let reply = trusted::run_until(import, pack.into(), 128, &flag, deadline)?;
-        let hash = reply
-            .strip_prefix(b"pack\t")
-            .and_then(|b| b.strip_suffix(b"\n"))
-            .and_then(|id| operation::oid(id, self.contact.width))
-            .ok_or(Failed)?;
         let base = format!("pack-{hash}");
         let source = staging.root().join("objects/pack");
         let common = open_dir(&self.layout.common).map_err(io_error)?;
         let dir = open_beneath(&common, Path::new("objects/pack")).map_err(|_| Unsupported)?;
         checkout.verify().map_err(|_| Changed)?;
-        receive::space(&self.layout.common)?;
+        objects::space(&self.layout.common)?;
         if Instant::now() >= deadline {
             return Err(Timeout);
         }
