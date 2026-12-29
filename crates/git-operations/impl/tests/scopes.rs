@@ -1082,11 +1082,14 @@ async fn file_trace_uses_the_graph_revision_and_rejects_replayed_attempts() {
     let dir = tmp.path();
     git(dir, &["init", "-q", "-b", "main"]);
     std::fs::write(dir.join("file"), "first\nsecond").unwrap();
-    git(dir, &["add", "file"]);
+    std::fs::write(dir.join("binary"), b"a\0b").unwrap();
+    let large = vec![b'a'; keepdeck_git::blob::BLOB_MAX_BYTES + 1];
+    std::fs::write(dir.join("large"), large).unwrap();
+    git(dir, &["add", "file", "binary", "large"]);
     git(dir, &["commit", "-qm", "root"]);
     std::fs::write(dir.join("file"), "dirty").unwrap();
     let (ops, owner, graph) = open_history(dir).await;
-    let trace = |mode, attempt, version: &str| {
+    let trace = |mode, attempt, version: &str, path: &str| {
         ops.file_trace(
             owner.clone(),
             graph.scope.clone(),
@@ -1096,27 +1099,35 @@ async fn file_trace_uses_the_graph_revision_and_rejects_replayed_attempts() {
                 mode,
                 offset: 0,
                 commit: graph.rows[0].oid.clone(),
-                path: GitName::Text("file".into()),
+                path: GitName::Text(path.into()),
             },
         )
     };
-    let page = trace(GitTraceMode::Blame, 1, &graph.version).await.unwrap();
+    let page = trace(GitTraceMode::Blame, 1, &graph.version, "file").await.unwrap();
     assert_eq!(page.rows, graph.rows);
     assert_eq!(page.lines, [0, 0]);
     assert_eq!(page.next_offset, None);
     assert_eq!(
-        trace(GitTraceMode::History, 1, &graph.version).await,
+        trace(GitTraceMode::History, 1, &graph.version, "file").await,
         Err(GitFailure::Stale)
     );
     assert_eq!(
-        trace(GitTraceMode::History, 2, "wrong").await,
+        trace(GitTraceMode::History, 2, "wrong", "file").await,
         Err(GitFailure::Stale)
     );
-    let history = trace(GitTraceMode::History, 2, &graph.version)
+    let history = trace(GitTraceMode::History, 2, &graph.version, "file")
         .await
         .unwrap();
     assert_eq!(history.rows, graph.rows);
     assert!(history.lines.is_empty());
+    assert_eq!(
+        trace(GitTraceMode::Blame, 3, &graph.version, "binary").await,
+        Err(GitFailure::TraceUnsupported)
+    );
+    assert_eq!(
+        trace(GitTraceMode::Blame, 4, &graph.version, "large").await,
+        Err(GitFailure::TraceTooLarge)
+    );
 }
 
 #[tokio::test]

@@ -142,6 +142,8 @@ function failure(error: unknown): { ok: false; error: GitFailure } {
     case "rangeMultipleBases":
     case "rangeUnsupported":
     case "rangeTooLarge":
+    case "traceTooLarge":
+    case "traceUnsupported":
     case "recoveryDestination":
     case "recoveryIncomplete":
     case "patchDestination":

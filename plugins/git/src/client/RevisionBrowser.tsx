@@ -7,6 +7,7 @@ import { BackIcon, Button, CloseIcon } from "@keepdeck/ui-kit";
 import { CodeView } from "@keepdeck/ui-kit/CodeView";
 import { Segmented } from "@keepdeck/ui-kit/Segmented";
 import { FixedList } from "@keepdeck/ui-kit/VirtualList";
+import { traceProblems } from "./activity";
 import { describeFile } from "./Comparison";
 import { commitDate } from "./Graph";
 import { gitName } from "./names";
@@ -30,7 +31,10 @@ interface Props {
   visit(row: GitGraphRow, source: HTMLButtonElement): void;
 }
 
-function Failure({ retry }: { retry(): void }) {
+function Failure({ error, retry }: { error: GitFailure; retry(): void }) {
+  if (error === "traceTooLarge" || error === "traceUnsupported") {
+    return <p role="status" className="kdg-note">{traceProblems[error]}</p>;
+  }
   return <div role="status" className="kdg-note">
     Couldn’t read this revision. <Button size="sm" onClick={retry}>Retry</Button>
   </div>;
@@ -54,7 +58,7 @@ function useRead<T>({ scope, invalidate }: Props, read: () => Promise<GitResult<
     pending: !result,
     value: result?.ok ? result.value : undefined,
     status: !result ? <p role="status" className="kdg-clean">Reading revision…</p>
-      : result.ok ? null : <Failure retry={() => { setResult(undefined); setAttempt(n => n + 1); }} />,
+      : result.ok ? null : <Failure error={result.error} retry={() => { setResult(undefined); setAttempt(n => n + 1); }} />,
   };
 }
 
@@ -195,7 +199,7 @@ function Directory({ git, scope, version, commit, invalidate, path, choose, retr
             );
           }} />
       )}
-      {list.failure ? <Failure retry={retry} /> : list.loading ? <p role="status">Reading folder…</p>
+      {list.failure ? <Failure error={list.failure} retry={retry} /> : list.loading ? <p role="status">Reading folder…</p>
         : !list.entries.length && (list.next ? <Button size="sm" onClick={more}>Load more</Button>
           : <p className="kdg-clean" role="status">Empty folder</p>)}
     </>

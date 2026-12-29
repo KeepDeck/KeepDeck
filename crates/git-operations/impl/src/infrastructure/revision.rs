@@ -60,6 +60,16 @@ fn failure(error: range::Error) -> GitFailure {
     }
 }
 
+fn trace_failure(error: keepdeck_git::graph::Error) -> GitFailure {
+    use keepdeck_git::{graph::Error, GitError};
+    match error {
+        Error::Limit => GitFailure::TraceTooLarge,
+        Error::InvalidRecord | Error::Git(GitError::InvalidInput(_)) => GitFailure::TraceUnsupported,
+        Error::Cancelled => GitFailure::Stale,
+        Error::Incomplete | Error::Git(_) => GitFailure::Unavailable,
+    }
+}
+
 fn checked<T>(
     pin: &Pin,
     cancelled: &AtomicBool,
@@ -246,7 +256,7 @@ impl Table {
                         r.offset,
                         cancelled,
                     )
-                    .map_err(|_| GitFailure::Unavailable)?;
+                    .map_err(trace_failure)?;
                     let count = match r.mode {
                         GitTraceMode::History => page.rows.len(),
                         GitTraceMode::Blame => page.lines.len(),

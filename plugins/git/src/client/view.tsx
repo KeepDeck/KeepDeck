@@ -40,7 +40,7 @@ import { createGraphModel, type GraphModel } from "./graphModel";
 import type { FirstPages } from "./history";
 import { gitName, headUnavailable } from "./names";
 import { canCommit, canPreviewCommit, createSession, targetOf, type Session } from "./session";
-import { tagRefusals, rangeProblems, branchRefusals, commitRefusals, indexRefusals, remoteRefusals, resolutionRefusals, worktreeRefusals } from "./activity";
+import { tagRefusals, traceProblems, rangeProblems, branchRefusals, commitRefusals, indexRefusals, remoteRefusals, resolutionRefusals, worktreeRefusals } from "./activity";
 import { hasMarkers } from "./resolutionOptions";
 import { FileResolution, type ActionControls } from "./ConflictActions";
 import { IntegrationPreview, useIntegration } from "./IntegrationPreview";
@@ -55,6 +55,7 @@ const Changes = memo(WorkingTree);
 const problems: Record<GitFailure, string> = {
   ...tagRefusals,
   ...rangeProblems,
+  ...traceProblems,
   ...worktreeRefusals,
   ...remoteRefusals,
   ...branchRefusals,

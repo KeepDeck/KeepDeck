@@ -1363,6 +1363,10 @@ describe("Git commit changes and file versions", () => {
     expect((await open()).ok).toBe(true);
     waiting.reject("changed");
     expect(await pending).toEqual(stale);
+    for (const error of ["traceTooLarge", "traceUnsupported"]) {
+      ipc.fileTrace.mockRejectedValueOnce(error);
+      expect(await read("refs")).toEqual({ ok: false, error });
+    }
     expect(ipc.revoke).not.toHaveBeenCalled();
   });
 

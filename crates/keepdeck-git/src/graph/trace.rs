@@ -154,8 +154,10 @@ pub fn blame(
     stop: &AtomicBool,
 ) -> Result<Page, Error> {
     let entry = tree::file(&repo.root, oid, path, stop)?;
-    let blob::Body::Bytes(text) = blob::read_oid(&repo.root, &entry.oid, entry.mode, stop)? else {
-        return Err(Error::InvalidRecord);
+    let text = match blob::read_oid(&repo.root, &entry.oid, entry.mode, stop)? {
+        blob::Body::Bytes(text) => text,
+        blob::Body::TooLarge { .. } => return Err(Error::Limit),
+        blob::Body::Gitlink | blob::Body::Symlink => return Err(Error::InvalidRecord),
     };
     if text.contains(&0) || std::str::from_utf8(&text).is_err() {
         return Err(Error::InvalidRecord);

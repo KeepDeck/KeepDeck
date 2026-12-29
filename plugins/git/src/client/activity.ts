@@ -1,6 +1,11 @@
 import type { GitBranchAction, GitRemoteAction, GitIntegrationKind, GitConflictAction, GitConflictOutcome,
   GitStashKind, GitFailure, GitIndexAction, GitIndexRecovery, GitIndexResult, GitIndexSelection, GitWorktreeAction } from "@keepdeck/plugin-api";
 
+export const traceProblems = {
+  traceTooLarge: "This file or its history exceeds the size limit.",
+  traceUnsupported: "This view isn’t available for this file at the selected revision.",
+};
+
 export const rangeProblems = {
   rangeNoBase: "No common ancestor in the local history.",
   rangeMultipleBases: "There are several common bases. Choose a starting commit.",

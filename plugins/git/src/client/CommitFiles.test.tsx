@@ -354,6 +354,24 @@ it("returns from an off-graph blame commit to the same byte path, page and scrol
   expect(host.querySelector('[aria-label="Line authors"]')?.textContent).toContain("first");
 });
 
+it("offers retry only for temporary file history and blame failures", async () => {
+  const git = await inspect(added(0));
+  vi.mocked(git.fileTrace)
+    .mockResolvedValueOnce({ ok: false, error: "unavailable" })
+    .mockResolvedValueOnce({ ok: false, error: "traceTooLarge" })
+    .mockResolvedValueOnce({ ok: false, error: "traceUnsupported" });
+  await act(async () => present(host.querySelector<HTMLButtonElement>(".kdg-change"), "change").click());
+  await click("Open file");
+  await click("History");
+  const browser = present(host.querySelector(".kdg-revision"), "revision");
+  await click("Retry");
+  expect(browser.textContent).toContain("exceeds the size limit");
+  expect(browser.textContent).not.toContain("Retry");
+  await click("Blame");
+  expect(browser.textContent).toContain("isn’t available for this file");
+  expect(browser.textContent).not.toContain("Retry");
+});
+
 it("opens the deleted file and traces history and blame from the chosen merge parent", async () => {
   const git = await inspect({ ...added(0), kind: "deleted", after: null, before: side("gone") });
   vi.mocked(git.fileTrace).mockImplementation(async (scope, version) => ({

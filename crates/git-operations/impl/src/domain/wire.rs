@@ -203,6 +203,8 @@ pub enum GitFailure {
     RangeMultipleBases,
     RangeUnsupported,
     RangeTooLarge,
+    TraceTooLarge,
+    TraceUnsupported,
     PatchDestination,
     RecoveryDestination,
     RecoveryIncomplete,
