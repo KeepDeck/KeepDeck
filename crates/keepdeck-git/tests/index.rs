@@ -279,6 +279,12 @@ fn oversized_hook_configuration_fails_closed_without_revealing_keys_or_commands(
     let paths = [b"file".to_vec()];
     let before = index(root);
     let pending = prepare(&checkout, Stage, &paths).unwrap();
+    let status_cost = || {
+        let start = keepdeck_git::spawns();
+        assert_eq!(keepdeck_git::status::status(root).unwrap().entries.len(), 1);
+        keepdeck_git::spawns() - start
+    };
+    let baseline = status_cost();
     git(root, &["config", "include.path", "included"], b"");
     let included = root.join(".git/included");
     let hook = |name| {
@@ -296,9 +302,7 @@ fn oversized_hook_configuration_fails_closed_without_revealing_keys_or_commands(
 
     fs::write(included, hook("x".repeat(17 * 1024))).unwrap();
     // The status probe still covers only filters, regardless of hook count.
-    let count = keepdeck_git::spawns();
-    assert_eq!(keepdeck_git::status::status(root).unwrap().entries.len(), 1);
-    assert_eq!(keepdeck_git::spawns() - count, 5);
+    assert_eq!(status_cost(), baseline);
     assert_eq!(
         prepare(&checkout, Stage, &paths).unwrap_err(),
         Error::Unavailable
