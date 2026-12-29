@@ -73,7 +73,7 @@ function gitHost() {
     async snapshot(scope) {
       assert.equal(scope, active);
       return { ok: true, value: {
-        scope, version: "status-" + ++calls.snapshot, head,
+        scope, version: "status-" + ++calls.snapshot, head, submodulesUnchecked: false,
         repository: {
           graphVersion, refs: [], upstream: null, ahead: null, behind: null, operation: { kind: "none" },
         },
