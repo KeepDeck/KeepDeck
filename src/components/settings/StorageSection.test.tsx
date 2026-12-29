@@ -16,14 +16,29 @@ const terminal = vi.hoisted(() => ({
 }));
 vi.mock("../../ipc/terminal", () => terminal);
 const reviews = vi.hoisted(() => ({
+  cleaned: vi.fn<(refresh: () => void) => Promise<() => void>>(),
+  off: vi.fn<() => void>(),
   read: vi.fn<() => Promise<DiscussionStorage>>(),
   set: vi.fn<(version: number, limits: DiscussionStorage["limits"]) => Promise<DiscussionStorage>>(),
 }));
 vi.mock("../../ipc/discussionStorage", () => ({ discussionStorage: reviews }));
-vi.mock("../../app/runtimeContext", () => {
-  const snapshot = { workspaces: [{ id: "ws-1", name: "Website" }] };
-  return { useRuntimePart: () => ({ subscribe: () => () => {}, getSnapshot: () => snapshot }) };
+const deck = vi.hoisted(() => {
+  type Workspace = { id: string; name: string };
+  let snapshot: { workspaces: Workspace[] } = { workspaces: [] };
+  const listeners = new Set<() => void>();
+  return {
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    getSnapshot: () => snapshot,
+    show(workspaces: Workspace[]) {
+      snapshot = { workspaces };
+      listeners.forEach(listener => listener());
+    },
+  };
 });
+vi.mock("../../app/runtimeContext", () => ({ useRuntimePart: () => deck }));
 
 const report: DiscussionStorage = {
   version: 3, limits: { workspaceMib: 128, profileMib: 512 },
@@ -95,6 +110,8 @@ describe("clearing the history in Storage", () => {
   let answer: (cleanup: HistoryCleanup) => void;
 
   beforeEach(async () => {
+    deck.show([{ id: "ws-1", name: "Website" }]);
+    reviews.cleaned.mockResolvedValue(reviews.off);
     reviews.read.mockResolvedValue(report);
     terminal.terminalHistoryUsage.mockResolvedValue({ kind: "ready", usage: usageOf(7, 2) });
     terminal.cleanTerminalHistory.mockReturnValue(
@@ -140,6 +157,65 @@ describe("clearing the history in Storage", () => {
     expect(host.textContent).toContain("Limits saved");
     expect(host.textContent).not.toContain("Website has reached the reserve");
     expect(terminal.cleanTerminalHistory).not.toHaveBeenCalled();
+  });
+
+  it("drops removed rows, then uses the cleanup result even if the earlier read arrives last", async () => {
+    await act(async () => deck.show([{ id: "ws-1", name: "Site" }]));
+    expect(host.textContent).toContain("Site has reached the reserve");
+    expect(reviews.read).toHaveBeenCalledTimes(1);
+    let finish!: (value: DiscussionStorage) => void;
+    reviews.read.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    await act(async () => deck.show([]));
+    expect(reviews.read).toHaveBeenCalledTimes(2);
+    expect(host.textContent).not.toContain("Other workspace");
+    expect(host.textContent).not.toContain("120 of");
+    reviews.read.mockResolvedValue({ ...report, profile: { used: 0, level: "normal" }, workspaces: [] });
+    const [cleaned] = present(reviews.cleaned.mock.calls[0], "the cleanup listener");
+    await act(async () => cleaned());
+    expect(host.textContent).toContain("Profile usage · 0 of 512 MiB");
+    await act(async () => finish(report));
+    expect(host.textContent).not.toContain("Other workspace");
+    expect(host.textContent).toContain("Profile usage · 0 of 512 MiB");
+    expect(reviews.cleaned).toHaveBeenCalledTimes(1);
+  });
+
+  it("waits for a pending save before refreshing after cleanup", async () => {
+    const [cleaned] = present(reviews.cleaned.mock.calls[0], "the cleanup listener");
+    let finish!: (value: DiscussionStorage) => void;
+    reviews.set.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    await editLimit(0, "256");
+    await press("Save limits");
+    await act(async () => cleaned());
+    expect(reviews.read).toHaveBeenCalledTimes(1);
+    const saved = { ...report, version: 4, limits: { workspaceMib: 256, profileMib: 512 } };
+    reviews.read.mockResolvedValue({ ...saved, profile: { used: 0, level: "normal" }, workspaces: [] });
+    await act(async () => finish(saved));
+    expect(reviews.read).toHaveBeenCalledTimes(2);
+    expect(host.textContent).toContain("Profile usage · 0 of 512 MiB");
+    expect(host.textContent).not.toContain("Website has reached the reserve");
+  });
+
+  it("releases the cleanup listener on leaving and ignores late notifications", async () => {
+    const { StorageSection } = await import("./StorageSection");
+    const [cleaned] = present(reviews.cleaned.mock.calls[0], "the cleanup listener");
+    await act(async () => root.render(createElement(StorageSection, { active: false })));
+    expect(reviews.off).toHaveBeenCalledTimes(1);
+    await act(async () => root.render(createElement(StorageSection, { active: true })));
+    await act(async () => cleaned());
+    expect(reviews.read).toHaveBeenCalledTimes(2);
+  });
+
+  it("unsubscribes even when registration finishes after unmount", async () => {
+    const { StorageSection } = await import("./StorageSection");
+    await act(async () => root.render(createElement(StorageSection, { active: false })));
+    let registered!: (off: () => void) => void;
+    reviews.cleaned.mockReturnValueOnce(new Promise(resolve => { registered = resolve; }));
+    await act(async () => root.render(createElement(StorageSection, { active: true })));
+    await act(async () => root.render(null));
+    const off = vi.fn();
+    await act(async () => registered(off));
+    expect(off).toHaveBeenCalledTimes(1);
+    expect(reviews.read).toHaveBeenCalledTimes(1);
   });
 
   it("replaces a saved confirmation and limits with the current report on return", async () => {
