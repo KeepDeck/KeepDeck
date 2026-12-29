@@ -9335,17 +9335,42 @@ fn live_roots_change_on_a_batched_return_or_new_instance_but_ignore_stale_facts(
 }
 
 fn standalone(sim: &mut Sim, source: &str, destination: &str, branch: &str) -> AskId {
+    standalone_from(sim, None, source, destination, branch)
+}
+
+fn standalone_from(sim: &mut Sim, location: Option<TeamId>, source: &str, destination: &str, branch: &str) -> AskId {
     use keepdeck_lifecycle_api::worktree::{Action, Request, Ticket};
     let ask = sim.next_ask();
-    let generation = sim.state.live_roots().0[&ws()].directory.generation;
+    let live = &sim.state.live_roots().0[&ws()];
+    let root = location.as_ref().map_or(&live.directory, |id| &live.teams[id]);
     let ticket = Ticket {
-        repo: "/repo".into(), path: source.into(), branch: Some(branch.into()), head: "head".into(),
+        repo: root.cwd.clone(), path: source.into(), branch: Some(branch.into()), head: "head".into(),
         action: Action::Move { id: "linked".into(), path: destination.into() },
         common: (1, 2), source: Some((1, 3)), admin: Some((1, 4)), parent: Some((1, 5)),
         root: (1, 6), registration: 7, version: "version".into(),
     };
-    sim.send(Event::ManageWorktree { ask, request: Box::new(Request { workspace: ws(), team: None, generation, ticket }) });
+    sim.send(Event::ManageWorktree { ask, request: Box::new(Request { workspace: ws(), team: location, generation: root.generation, ticket }) });
     ask
+}
+
+#[test]
+fn standalone_holds_the_requesting_team_until_the_result_is_durable() {
+    use keepdeck_lifecycle_api::worktree::Status;
+    let mut sim = Sim::starting(root_facts());
+    let ask = standalone_from(&mut sim, Some(team("1")), "/old", "/new", "topic");
+    sim.flush_journals();
+    let op = sim.owed().into_iter().find_map(|effect| match effect {
+        Effect::ManageWorktree { op, .. } => Some(op),
+        _ => None,
+    }).unwrap();
+    let close = sim.intent(disband("1", consent_for_team_1()));
+    assert_eq!(sim.answer(close), Some(Answer::refused(Refusal::Busy)));
+    assert!(sim.owed().iter().any(|e| matches!(e, Effect::ManageWorktree { .. })));
+    sim.send(Event::WorktreeDone { op, result: Ok(Status::Completed) });
+    assert_eq!(capture::disband_blocked(&sim.state, &ws(), &team("1")), Some(Refusal::Busy));
+    sim.flush_journals();
+    assert_eq!(sim.answer(ask), Some(Answer::Worktree { op, result: Ok(Status::Completed) }));
+    assert_eq!(capture::disband_blocked(&sim.state, &ws(), &team("1")), None);
 }
 
 fn standalone_writer(sim: &mut Sim) -> Answer {

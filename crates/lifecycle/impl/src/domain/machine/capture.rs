@@ -50,6 +50,7 @@ impl Op {
                 scope.folders.insert(unheld.path.clone());
             }
             Kind::ManageWorktree(job) => {
+                scope.teams.extend(job.request.team.iter().cloned());
                 scope.folders.insert(Dir::new(&job.request.ticket.path));
                 scope.folders.extend(job.destination());
             }
