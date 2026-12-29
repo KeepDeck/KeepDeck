@@ -280,6 +280,42 @@ describe("Files and Git on the host", () => {
         target: expect.objectContaining({ workspace: first.id, instance: d.workspace().instance }),
       }));
       expect(callsOf(h, "pty_open", mark)).toHaveLength(0);
+
+      // The hook can outlive its view. Hold only the reply to a real native
+      // write, then change the working file while the dock has no owner.
+      const command = "git_operations_decide_index";
+      const held = h.hold({ reply: command });
+      const stage = get('[aria-label="Stage tracked.unknown"]');
+      const gesture = () => {
+        const event = new MouseEvent("click", { bubbles: true });
+        Object.defineProperty(event, "isTrusted", { value: true });
+        stage.dispatchEvent(event);
+      };
+      try {
+        await act(async () => { gesture(); });
+        await until("the host applied Stage", () => answersTo(h, command).length === 1);
+        await held.caught;
+        expect(answersTo(h, command)).toEqual(["applied"]);
+        expect(run("show", ":tracked.unknown").toString()).toBe("changed-2\n");
+        await hidden();
+        writeFileSync(tracked, "later edit\n");
+      } finally {
+        await act(async () => { held.release(); });
+      }
+      const reopen = h.tape.length;
+      await hover();
+      await until("the staged and later edits returned", () => gitLive() &&
+        !!mount.querySelector('[aria-label="Unstage tracked.unknown"]') &&
+        !!mount.querySelector('[aria-label="Stage tracked.unknown"]'));
+      const [decision] = callsOf(h, command);
+      expect(decision).toMatchObject({ decision: "apply", id: expect.any(String) });
+      expect(answersTo(h, "git_operations_discover", reopen)).toContainEqual(expect.objectContaining({
+        recovery: expect.objectContaining({ kind: "receipt", action: "stage", status: "applied",
+          id: (decision as { id: string }).id }),
+      }));
+      expect(callsOf(h, command)).toHaveLength(1);
+      expect(run("show", ":tracked.unknown").toString()).toBe("changed-2\n");
+      expect(run("show", ":earlier.unknown").toString()).toBe("other file\n");
     } finally {
       await act(async () => root.unmount());
       restoreDiff();
