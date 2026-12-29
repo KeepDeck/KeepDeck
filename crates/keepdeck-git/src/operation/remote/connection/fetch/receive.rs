@@ -10,12 +10,12 @@ use std::time::Instant;
 
 use Error::*;
 
-const FILE_BYTES: u64 = 128 * 1024 * 1024;
+pub(super) const FILE_BYTES: u64 = 128 * 1024 * 1024;
 const DISK_BYTES: u64 = 2 * FILE_BYTES;
 const LOGICAL_BYTES: u64 = 1024 * 1024 * 1024;
 const OBJECTS: usize = 200_000;
 
-fn space(path: &Path) -> Result<(), Error> {
+pub(super) fn space(path: &Path) -> Result<(), Error> {
     let disk = rustix::fs::statfs(path).map_err(|_| Unavailable)?;
     let free = disk.f_bavail.saturating_mul(disk.f_bsize as u64);
     if free < DISK_BYTES {

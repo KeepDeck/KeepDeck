@@ -1,18 +1,17 @@
 //! Fetch a single approved destination into a fresh object store. The
 //! caller can review the exact tracking changes before any local write.
 use super::{Contact, Direction, Error, Scratch, Settings};
-use crate::{
-    checkout::Checkout,
-    operation::{branch, marker, remote::tracking},
-    refs,
-};
-use keepdeck_fs::beneath::open_dir;
+use crate::{checkout::Checkout, operation::branch};
 use std::collections::BTreeMap;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
+mod pack;
+mod publish;
 mod receive;
+mod state;
+pub use state::{observe, Receipt};
 #[cfg(test)]
 mod tests;
 
@@ -33,10 +32,12 @@ pub struct Change {
 /// Dropping an unapproved plan discards its objects. Neither the contact
 /// nor a directory or credential is part of the public result.
 pub struct Prepared {
-    _contact: Contact,
-    _scratch: Scratch,
+    contact: Contact,
+    scratch: Scratch,
+    layout: crate::layout::Layout,
+    receipt: Receipt,
     changes: Vec<Change>,
-    heads: usize,
+    incoming: Tips,
 }
 
 impl Prepared {
@@ -45,11 +46,20 @@ impl Prepared {
     }
 
     pub fn heads(&self) -> usize {
-        self.heads
+        self.incoming.len()
+    }
+
+    /// Full refs/heads/* names, including tips that needed no local update.
+    pub fn incoming(&self) -> &BTreeMap<String, String> {
+        &self.incoming
+    }
+
+    pub fn receipt(&self) -> Receipt {
+        self.receipt.clone()
     }
 }
 
-#[derive(Eq, PartialEq)]
+#[derive(Clone, Eq, PartialEq)]
 struct Local {
     direct: Tips,
     head: Option<String>,
@@ -100,58 +110,25 @@ impl Contact {
             return Err(Changed);
         }
         let changes = before.changes(&self.name, &incoming, prune)?;
-        // for-each-ref omits dangling symbolic refs. Inspect every
-        // destination under the actual common directory, without links.
-        let common = open_dir(&checkout.layout().common).map_err(|_| Changed)?;
-        for change in &changes {
-            check(cancelled, deadline)?;
-            if let Some(raw) = marker(&common, &change.reference, 128).map_err(|_| Unsupported)? {
-                let oid = raw.strip_suffix(b"\n").unwrap_or(&raw);
-                if change.old.as_ref().map(|id| id.as_bytes()) != Some(oid) {
-                    return Err(Unsupported);
-                }
-            }
-        }
+        let receipt = before.plan(&self, &changes)?;
         checkout.verify().map_err(|_| Changed)?;
         check(cancelled, deadline)?;
         Ok(Prepared {
-            _contact: self,
-            _scratch: scratch,
+            contact: self,
+            scratch,
+            layout: checkout.layout().clone(),
+            receipt,
             changes,
-            heads: incoming.len(),
+            incoming: incoming
+                .into_iter()
+                .map(|(name, oid)| (format!("refs/heads/{name}"), oid))
+                .collect(),
         })
     }
 
     fn local(&self, checkout: &Checkout) -> Result<Local, Error> {
         self.verify(checkout)?;
-        let name = &self.name;
-        if Settings::read(checkout)?
-            .remotes
-            .keys()
-            .any(|other| other != name && branch::conflicts(other.as_bytes(), name.as_bytes()))
-        {
-            return Err(Unsupported);
-        }
-        let refs = refs::read(checkout.selected()).map_err(|_| Unavailable)?;
-        let rows = tracking(checkout, &refs, name)?;
-        let mut direct = Tips::new();
-        let mut head = None;
-        let mut bytes = 0;
-        for row in rows {
-            let full = String::from_utf8(row.name).map_err(|_| Unsupported)?;
-            if let Some(target) = row.symbolic {
-                head = Some(String::from_utf8(target).map_err(|_| Unsupported)?);
-                continue;
-            }
-            bytes += full.len() + row.oid.len();
-            if direct.len() >= MAX_REFS || bytes > MAX_BYTES || full.len() > 4096 {
-                return Err(Limit);
-            }
-            if direct.insert(full, row.oid).is_some() {
-                return Err(Unsupported);
-            }
-        }
-        Ok(Local { direct, head })
+        Local::read(checkout, &self.name, &Settings::read(checkout)?)
     }
 }
 

@@ -7,6 +7,8 @@ use std::path::Path;
 mod support;
 use support::git;
 
+mod publish;
+
 const MAIN: &str = "refs/remotes/origin/main";
 const HEAD: &str = "refs/remotes/origin/HEAD";
 const OLD: &str = "refs/remotes/origin/old";
@@ -103,7 +105,7 @@ fn fresh_heads_only_and_exact_optional_prune_leave_the_checkout_untouched() {
         assert_eq!(rows[1].reference, "refs/remotes/origin/nested/new");
         assert!(rows[1].old.is_none());
         assert_eq!(rows[1].new.as_ref(), Some(&id));
-        let path = first._scratch.root().to_owned();
+        let path = first.scratch.root().to_owned();
         assert!(!path.join("FETCH_HEAD").exists());
         git(repo, &["update-ref", "-d", "refs/heads/nested/new"], b"");
         let second = fetch(&checkout, repo, true).unwrap();

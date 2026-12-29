@@ -136,12 +136,16 @@ impl Contact {
     }
 
     pub fn evidence(&self) -> String {
+        Self::destination(self.direction, &self.address)
+    }
+
+    fn destination(direction: Direction, address: &str) -> String {
         let mut hash = Sha256::new();
-        hash.update(match self.direction {
+        hash.update(match direction {
             Direction::Fetch => b"fetch\0".as_slice(),
             Direction::Push => b"push\0".as_slice(),
         });
-        hash.update(self.address.as_bytes());
+        hash.update(address.as_bytes());
         format!("{:x}", hash.finalize())
     }
 
