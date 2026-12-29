@@ -13,7 +13,7 @@ import type { Contribution } from "../plugins/registries/contributions";
  */
 
 export interface FileOpenOutcome {
-  /** Who opened it: a handler's id, or `"system"` for the OS default app. */
+  /** Who opened it: a handler's id, "superseded" for a retired click, or `"system"` for the OS default app. */
   via: string;
   /** Whether any registered handler passed on the request first — a caller
    * can say "opened externally" at the gesture instead of staying silent. */
@@ -27,10 +27,14 @@ export function createFileOpenManager(
   systemOpen: (path: string) => Promise<void>,
   warn: (message: string) => void,
 ) {
+  let latest = 0;
   return {
     async open(request: FileOpenRequest): Promise<FileOpenOutcome> {
+      const turn = ++latest;
       let declined = false;
-      for (const { pluginId, entry } of handlers()) {
+      for (const handler of handlers()) {
+        const { pluginId, entry } = handler;
+        if (!handlers().includes(handler)) return { via: "superseded", declined };
         try {
           if (await entry.open(request)) return { via: entry.id, declined };
         } catch (error) {
@@ -40,6 +44,7 @@ export function createFileOpenManager(
             `file-open handler ${pluginId}:${entry.id} failed for ${request.path}: ${errorMessage(error)}`,
           );
         }
+        if (turn !== latest || !handlers().includes(handler)) return { via: "superseded", declined };
         declined = true;
       }
       await systemOpen(request.path);

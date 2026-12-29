@@ -61,6 +61,20 @@ describe("createFileOpenManager", () => {
     expect(all.system).toHaveBeenCalledWith("/b");
   });
 
+  it.each(["new click", "new activation"])("skips system fallback after a %s", async reason => {
+    let finish!: (accepted: boolean) => void;
+    const previous = contribution("files", "peek", ({ path }) =>
+      path === "/old" ? new Promise(resolve => { finish = resolve; }) : Promise.resolve(true));
+    const handlers = [previous];
+    const { chain, system } = manager(handlers);
+    const old = chain.open({ path: "/old" });
+    if (reason === "new click") await chain.open({ path: "/new" });
+    else handlers[0] = { ...previous };
+    finish(false);
+    expect(await old).toMatchObject({ via: "superseded" });
+    expect(system).not.toHaveBeenCalled();
+  });
+
   it("a throwing handler is logged and treated as a decline — the click still lands", async () => {
     const { chain, system, warn } = manager([
       contribution("p1", "boom", async () => {

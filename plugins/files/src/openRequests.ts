@@ -18,11 +18,24 @@ export interface OpenRequest {
 }
 
 let pending: OpenRequest | null = null;
+let generation = 0;
+
+/** Order terminal gestures before the asynchronous listing, alongside tree opens. */
+export function beginProbe(): () => boolean {
+  const turn = ++generation;
+  return () => generation === turn;
+}
+
+export function invalidateProbes(): void {
+  generation++;
+}
+
 const listeners = new Set<() => void>();
 
 /** Park a request and wake the consumer (it may also mount later and find
  * the request waiting). */
 export function requestOpen(request: OpenRequest): void {
+  invalidateProbes();
   pending = request;
   for (const listener of [...listeners]) listener();
 }

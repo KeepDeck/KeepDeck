@@ -127,6 +127,40 @@ describe("the peek opener", () => {
     expect(takeOpenRequest()).toEqual({ path: "/repo/readme.md" });
   });
 
+  it.each(["file", "missing", "error"])("consumes a late %s after a tree open without replacing it", async outcome => {
+    let finish!: () => void;
+    const { open } = await handler(async () => {
+      await new Promise<void>(resolve => { finish = resolve; });
+      if (outcome === "error") throw new Error();
+      return outcome === "missing" ? [] : [entry("old.md", "file")];
+    });
+    const slow = open({ path: "/repo/old.md" });
+    requestOpen({ path: "/repo/new.md" });
+    expect(takeOpenRequest()).toEqual({ path: "/repo/new.md" });
+    finish();
+    expect(await slow).toBe(true);
+    expect(takeOpenRequest()).toBeNull();
+  });
+
+  it("retires the earlier terminal click on another click or activation", async () => {
+    let finish!: () => void;
+    const { open } = await handler(async path => {
+      if (path === "/repo") await new Promise<void>(resolve => { finish = resolve; });
+      return [entry("file", "file")];
+    });
+    const first = open({ path: "/repo/file" });
+    await open({ path: "/other/file" });
+    finish();
+    expect(await first).toBe(true);
+    expect(takeOpenRequest()?.path).toBe("/other/file");
+    const previous = open({ path: "/repo/file" });
+    await plugin.deactivate?.();
+    await registerFiles(makeCtx().ctx);
+    finish();
+    expect(await previous).toBe(true);
+    expect(takeOpenRequest()).toBeNull();
+  });
+
   it("declines outside the fs scope — the probe's rejection is an answer", async () => {
     const { open } = await handler(async () => {
       throw new Error("outside the allowed roots");
