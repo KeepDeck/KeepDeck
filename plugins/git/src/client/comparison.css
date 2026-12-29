@@ -1,0 +1,50 @@
+.kdg-comparison, .kdg-comparison-info {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.kdg-comparison-info {
+  gap: 6px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding: 10px 8px;
+  margin: 0;
+  color: var(--kd-text-2);
+}
+
+.kdg-comparison-summary {
+  padding: 4px 8px 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+  font-family: var(--kd-font-mono);
+}
+
+.kdg-comparison-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 5px 8px;
+  color: var(--kd-text-2);
+  border-bottom: 1px solid var(--kd-seam);
+}
+
+.kdg-comparison-scroll {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+  background: var(--kd-tile);
+}
+
+.kdg-comparison-scroll:focus-visible {
+  outline: 1px solid var(--kd-info);
+  outline-offset: -1px;
+}
+
+/* Preserve space for both code columns alongside their fixed gutters. */
+.kdg-comparison-scroll .kd-diff--split.kd-code--wrap { min-width: 40ch; }
