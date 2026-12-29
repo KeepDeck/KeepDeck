@@ -12,15 +12,20 @@ use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::fs::File;
 use std::hash::{BuildHasher, Hash, Hasher};
-use std::io::ErrorKind;
+use std::io::{self, ErrorKind};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::sync::OnceLock;
 
+mod worktree;
+pub use worktree::WorktreeFile;
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Snapshot {
     pub status: RepoStatus,
+    /// Readable worktree sides in status order, keyed by their original row.
+    pub worktree: Vec<WorktreeFile>,
     pub refs: Option<Vec<Reference>>,
     /// HEAD, visible refs and shallow boundary within this checkout.
     pub graph_version: Option<String>,
@@ -69,19 +74,23 @@ pub fn read(checkout: &Checkout, include_shared: bool) -> Result<Snapshot, Snaps
     checkout.verify().map_err(|_| Changed)?;
     let result = open_dir(checkout.selected())
         .map_err(|_| Unavailable)
-        .and_then(|dir| twice(|| observe(checkout, &dir, include_shared)));
+        .and_then(|dir| twice(|files| observe(checkout, &dir, include_shared, files)));
     checkout.verify().map_err(|_| Changed)?;
     result
 }
 
 fn twice(
-    mut observe: impl FnMut() -> Result<Snapshot, SnapshotError>,
+    mut observe: impl FnMut(Option<&mut Vec<WorktreeFile>>) -> Result<Snapshot, SnapshotError>,
 ) -> Result<Snapshot, SnapshotError> {
-    let first = observe()?;
-    let second = observe()?;
+    // Both passes hash every stamp. Only the final one retains names and
+    // stamps for later comparisons, without a third walk of the directory.
+    let first = observe(None)?;
+    let mut files = Vec::new();
+    let mut second = observe(Some(&mut files))?;
     if first != second {
         return Err(Changed);
     }
+    second.worktree = files;
     Ok(second)
 }
 
@@ -89,6 +98,7 @@ fn observe(
     checkout: &Checkout,
     dir: &File,
     include_shared: bool,
+    files: Option<&mut Vec<WorktreeFile>>,
 ) -> Result<Snapshot, SnapshotError> {
     let path = checkout.selected();
     let root = path == checkout.layout().root;
@@ -132,9 +142,10 @@ fn observe(
     // HEAD plus the visible changes carry the staged modes, OIDs and conflict
     // stages. Avoid listing the entire index on every refresh.
     (&status, &operation).hash(&mut hash);
-    hash_worktree(dir, &status.entries, &mut hash)?;
+    hash_worktree(dir, &status.entries, &mut hash, files)?;
     Ok(Snapshot {
         status,
+        worktree: Vec::new(),
         refs,
         graph_version,
         shallow,
@@ -147,6 +158,7 @@ fn hash_worktree(
     dir: &File,
     entries: &[StatusEntry],
     hash: &mut impl Hasher,
+    mut files: Option<&mut Vec<WorktreeFile>>,
 ) -> Result<(), SnapshotError> {
     // A staged change can still report a nonzero worktree mode at a name
     // moved away by a separate unstaged rename. A copy leaves its source.
@@ -155,35 +167,51 @@ fn hash_worktree(
         .filter(|entry| entry.unstaged == 'R')
         .filter_map(|entry| entry.orig_path.as_deref())
         .collect();
-    for entry in entries {
+    for (index, entry) in entries.iter().enumerate() {
         // After rm --cached a visible file has its own untracked entry.
-        let absent = match &entry.kind {
-            StatusKind::Untracked => false,
+        let mode = match &entry.kind {
+            StatusKind::Untracked => None,
             StatusKind::Ordinary(pair) | StatusKind::RenameOrCopy { tracked: pair, .. } => {
-                pair.worktree_mode == 0
+                Some(pair.worktree_mode)
             }
-            StatusKind::Unmerged(conflict) => conflict.worktree_mode == 0,
+            StatusKind::Unmerged(conflict) => Some(conflict.worktree_mode),
         };
-        if absent {
+        if mode == Some(0) {
             continue;
         }
         let path = Path::new(OsStr::from_bytes(&entry.path));
-        match stat_beneath(dir, path) {
-            Ok(stat) => hash_stat(stat, hash),
+        let stat = match stat_beneath(dir, path) {
+            Ok(stat) => stat,
             Err(error)
                 if error.kind() == ErrorKind::NotFound
                     && entry.unstaged == '.'
-                    && !matches!(entry.kind, StatusKind::Untracked)
-                    && moved.contains(entry.path.as_ref()) => {}
-            Err(error) => {
-                return Err(match error.kind() {
-                    ErrorKind::NotFound | ErrorKind::NotADirectory => Changed,
-                    _ => Unavailable,
-                })
+                    && mode.is_some()
+                    && moved.contains(entry.path.as_ref()) =>
+            {
+                continue
+            }
+            Err(error) => return Err(failure(error)),
+        };
+        hash_stat(stat, hash);
+        if let Some(files) = &mut files {
+            if mode.is_none() || entry.unstaged != '.' {
+                files.push(WorktreeFile {
+                    index,
+                    path: entry.path.clone(),
+                    mode,
+                    stat,
+                });
             }
         }
     }
     Ok(())
+}
+
+fn failure(error: io::Error) -> SnapshotError {
+    match error.kind() {
+        ErrorKind::NotFound | ErrorKind::NotADirectory => Changed,
+        _ => Unavailable,
+    }
 }
 
 fn hash_stat(stat: Stat, hash: &mut impl Hasher) {
@@ -223,8 +251,8 @@ mod tests {
         let dir = open_dir(checkout.selected()).unwrap();
         let file = path.join("new");
         fs::write(&file, "first").unwrap();
-        let result = twice(|| {
-            let item = observe(&checkout, &dir, false)?;
+        let result = twice(|files| {
+            let item = observe(&checkout, &dir, false, files)?;
             fs::write(&file, "longer").unwrap();
             Ok(item)
         });
@@ -233,7 +261,7 @@ mod tests {
         let entry = status::status(path).unwrap().entries.remove(0);
         fs::remove_file(file).unwrap();
         let mut hash = RandomState::new().build_hasher();
-        assert_eq!(hash_worktree(&dir, &[entry], &mut hash), Err(Changed));
+        assert_eq!(hash_worktree(&dir, &[entry], &mut hash, None), Err(Changed));
     }
 
     #[test]
@@ -251,6 +279,6 @@ mod tests {
         };
         let dir = open_dir(selected.path()).unwrap();
         let mut hash = RandomState::new().build_hasher();
-        assert!(hash_worktree(&dir, &[entry], &mut hash).is_err());
+        assert!(hash_worktree(&dir, &[entry], &mut hash, None).is_err());
     }
 }
