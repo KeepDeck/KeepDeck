@@ -201,6 +201,28 @@ fn removal_checks_for_nested_git_directories_and_files_hidden_from_status() {
 }
 
 #[test]
+fn a_new_checkout_at_the_same_path_needs_a_new_selection() {
+    let repo = tempfile::tempdir().unwrap();
+    let (c, _) = init(repo.path());
+    let parent = tempfile::tempdir().unwrap();
+    let path = parent.path().canonicalize().unwrap().join("topic");
+    let name = path.to_str().unwrap();
+    git(c.selected(), &["branch", "topic"], b"");
+    let add = || git(c.selected(), &["worktree", "add", "-q", name, "topic"], b"");
+    add();
+    let old = id(&c, &path);
+    // Prevent immediate reuse of the old inode on filesystems that recycle it.
+    let _hold = fs::File::open(&path).unwrap();
+    git(c.selected(), &["worktree", "remove", name], b"");
+    add();
+    assert_eq!(
+        preview(&c, &Action::Remove { id: old }),
+        Err(Error::Changed)
+    );
+    apply(&c, Action::Lock { id: id(&c, &path) });
+}
+
+#[test]
 fn pinned_parent_and_registration_cannot_be_substituted() {
     let repo = tempfile::tempdir().unwrap();
     let (c, commit) = init(repo.path());

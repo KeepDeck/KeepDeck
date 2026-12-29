@@ -43,6 +43,7 @@ pub enum Action {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Row {
     pub id: String,
+    source: Option<Identity>,
     pub path: PathBuf,
     pub head: Option<String>,
     pub branch: Option<String>,
@@ -155,9 +156,18 @@ fn read(checkout: &Checkout) -> Result<(Vec<Row>, u64), Error> {
                 String::from_utf8(name.to_vec()).map_err(|_| Unsupported)
             })
             .transpose()?;
+        // Git can reuse every field of a registration after remove + add.
+        // Keep unavailable rows visible, but never act on an unpinned one.
+        let source = entry
+            .path
+            .symlink_metadata()
+            .ok()
+            .filter(|m| m.is_dir())
+            .map(|m| ((m.dev(), m.ino()), m.created().ok()));
         let key = fingerprint((
             &checkout.layout().common,
             entry.path,
+            source,
             entry.head,
             &branch,
             entry.locked,
@@ -166,6 +176,7 @@ fn read(checkout: &Checkout) -> Result<(Vec<Row>, u64), Error> {
         ));
         rows.push(Row {
             id: format!("{key:016x}"),
+            source: source.map(|(identity, _)| identity),
             path: entry.path.to_owned(),
             head: entry.head.map(str::to_owned),
             branch,
@@ -382,6 +393,9 @@ pub fn preview(checkout: &Checkout, action: &Action) -> Result<Plan, Error> {
                 plan.parent = Some(destination(path, &rows, common)?);
             }
             let (source, admin) = linked(common, &row.path)?;
+            if row.source != Some(source) {
+                return Err(Changed);
+            }
             if matches!(action, Action::Move { .. } | Action::Remove { .. }) {
                 clean(common, &row.path)?;
             }
