@@ -5,14 +5,15 @@ mod comparison;
 mod content;
 mod graph;
 mod index;
+mod journal;
 mod revision;
 mod snapshot;
 mod tree;
 
 use crate::domain::wire::{
     GitCommitPage, GitCommitRange, GitCommitRequest, GitComparison, GitExtent, GitFailure, GitFile,
-    GitFileRequest, GitGraphPage, GitGraphRequest, GitHead, GitLocalRequest, GitName, GitNotice,
-    GitScope, GitSearch, GitSnapshot, GitTarget, GitTreeDirectory, GitTreePage,
+    GitFileRequest, GitGraphPage, GitGraphRequest, GitHead, GitIndexOutcome, GitLocalRequest,
+    GitName, GitNotice, GitScope, GitSearch, GitSnapshot, GitTarget, GitTreeDirectory, GitTreePage,
 };
 use crate::domain::{
     update, work, Effect, Event, Listing, Observed, Read, Reply, Revision, Roots, State, Stream,
@@ -67,12 +68,13 @@ impl GitOperations {
     /// The link also supplies a fresh snapshot at admission and completion
     /// so a delayed watch task cannot extend a directory's lifetime.
     pub fn start(
+        journal_path: std::path::PathBuf,
         with_index: impl Fn(
                 &GitTarget,
                 u64,
                 &keepdeck_git::layout::Layout,
-                Box<dyn FnOnce() -> Result<(), GitFailure> + '_>,
-            ) -> Result<(), GitFailure>
+                Box<dyn FnOnce() -> Result<GitIndexOutcome, GitFailure> + '_>,
+            ) -> Result<GitIndexOutcome, GitFailure>
             + Send
             + Sync
             + 'static,
@@ -86,6 +88,7 @@ impl GitOperations {
             pending: pending.clone(),
             pin: None,
             index: None,
+            journal: Arc::new(journal::Journal::new(journal_path)),
             with_index: Arc::new(with_index),
             tips: None,
             walk: None,
@@ -360,6 +363,7 @@ struct Handler {
     watch: Watch,
     with_index: index::WithIndex,
     index: Option<index::Slot>,
+    journal: Arc<journal::Journal>,
     pin: Option<(String, Arc<Pin>)>,
     tips: Option<Arc<graph::Tips>>,
     walk: Option<graph::Walk>,
@@ -586,13 +590,14 @@ impl Effects<Effect, Event> for Handler {
                     .filter(|(active, _)| *active == key)
                     .map(|(_, pin)| Arc::downgrade(pin));
                 let watch = self.watch.clone();
+                let journal = self.journal.clone();
                 let notify = events.clone();
                 let latest = self.latest.clone();
                 events.spawn(async move {
                     let scope = key.clone();
                     let result = supervised(move || {
                         Ok(match pin.and_then(|pin| pin.upgrade()) {
-                            Some(pin) => probe(&pin, scope, read, watch, notify),
+                            Some(pin) => probe(&pin, scope, read, watch, notify, &journal),
                             None => Err(GitFailure::Revoked),
                         })
                     })
@@ -610,7 +615,14 @@ impl Effects<Effect, Event> for Handler {
     }
 }
 
-fn probe(pin: &Pin, scope: String, read: Read, watch: Watch, events: Events<Event>) -> Reply {
+fn probe(
+    pin: &Pin,
+    scope: String,
+    read: Read,
+    watch: Watch,
+    events: Events<Event>,
+    journal: &journal::Journal,
+) -> Reply {
     let path = match read {
         Read::Open(path) => path,
         Read::Snapshot { include_shared } => {
@@ -656,6 +668,11 @@ fn probe(pin: &Pin, scope: String, read: Read, watch: Watch, events: Events<Even
     // A missing local object is not evidence that the checkout changed.
     // Still give a concurrent branch switch or replacement precedence.
     let oid = repo::head_commit(dir);
+    let recovery = if dir == checkout.layout().root && oid.is_ok() {
+        index::recover(checkout, journal)
+    } else {
+        None
+    };
     if branch != repo::current_branch_bytes(dir).map_err(|_| GitFailure::Changed)? {
         return Err(GitFailure::Changed);
     }
@@ -670,6 +687,7 @@ fn probe(pin: &Pin, scope: String, read: Read, watch: Watch, events: Events<Even
             GitExtent::Folder
         },
         linked: layout.private != layout.common,
+        recovery,
         head,
     }))
 }

@@ -46,7 +46,12 @@ pub(crate) fn paths(
         GitName::Raw { bytes } => bytes.clone(),
     };
     let mut paths = BTreeSet::new();
+    let mut selected = BTreeSet::new();
     for &index in request.selection.indices() {
+        // Count selected rows once, even when a rename expands to two paths.
+        if !selected.insert(index) {
+            return Err(GitFailure::Stale);
+        }
         let row = changes.get(index as usize).ok_or(GitFailure::Stale)?;
         // Validate the chosen axis, including absent stages and conflicts.
         sides(row, &view)?;

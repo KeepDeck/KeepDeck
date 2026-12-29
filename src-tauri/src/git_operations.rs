@@ -34,10 +34,12 @@ fn latest(states: &Lifecycle) -> Roots {
 pub fn start(
     machine: keepdeck_lifecycle::infrastructure::requester::Requester,
     locks: crate::worktree::RepoLocks,
+    journal: std::path::PathBuf,
 ) -> GitOperations {
     let mut states = machine.machine().state();
     let source = states.clone();
     let service = GitOperations::start(
+        journal,
         move |target, generation, layout, publish| {
             locks.with_index(&machine, target, generation, layout, publish)
         },

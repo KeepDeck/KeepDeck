@@ -65,7 +65,9 @@ async fn an_existing_scope_observes_commits_but_never_follows_a_replacement_inde
     let dir = tmp.path();
     git(dir, &["init", "-q", "-b", "main"]);
     let state = roots(dir);
+    let home = tempfile::tempdir().unwrap();
     let git_ops = GitOperations::start(
+        home.path().join("git-index.json"),
         |_, _, _, publish| publish(),
         move || state.clone(),
         |_, _| None,
@@ -108,7 +110,9 @@ async fn discovery_reports_an_unreadable_local_head_and_can_retry_after_repair()
     git(dir, &["init", "-q", "-b", "main"]);
     git(dir, &["commit", "-q", "--allow-empty", "-m", "root"]);
     let state = roots(dir);
+    let home = tempfile::tempdir().unwrap();
     let service = GitOperations::start(
+        home.path().join("git-index.json"),
         |_, _, _, publish| publish(),
         move || state.clone(),
         |_, _| None,
@@ -156,7 +160,9 @@ async fn a_team_has_its_own_detached_checkout_and_never_uses_a_workspace_fallbac
         );
     let shared = Arc::new(Mutex::new(state));
     let current = shared.clone();
+    let home = tempfile::tempdir().unwrap();
     let service = GitOperations::start(
+        home.path().join("git-index.json"),
         |_, _, _, publish| publish(),
         move || current.lock().unwrap().clone(),
         |_, _| None,
@@ -281,7 +287,9 @@ async fn delayed_revocation_cannot_displace_a_new_owner() {
     let tmp = tempfile::tempdir().unwrap();
     git(tmp.path(), &["init", "-q", "-b", "main"]);
     let state = roots(tmp.path());
+    let home = tempfile::tempdir().unwrap();
     let service = GitOperations::start(
+        home.path().join("git-index.json"),
         |_, _, _, publish| publish(),
         move || state.clone(),
         |_, _| None,
@@ -308,7 +316,9 @@ async fn distinct_non_utf8_head_names_survive_discovery_and_refresh() {
     let dir = tmp.path();
     git(dir, &["init", "-q", "-b", "main"]);
     let state = roots(dir);
+    let home = tempfile::tempdir().unwrap();
     let service = GitOperations::start(
+        home.path().join("git-index.json"),
         |_, _, _, publish| publish(),
         move || state.clone(),
         |_, _| None,
@@ -348,7 +358,9 @@ async fn refresh_preserves_both_sides_of_a_staged_rename_with_worktree_edits() {
     git(dir, &["mv", "old", "new"]);
     std::fs::write(dir.join("new"), "edited\n").unwrap();
     let state = roots(dir);
+    let home = tempfile::tempdir().unwrap();
     let git_ops = GitOperations::start(
+        home.path().join("git-index.json"),
         |_, _, _, publish| publish(),
         move || state.clone(),
         |_, _| None,
@@ -431,7 +443,9 @@ async fn notices_survive_a_gap_between_waiters_and_stop_when_the_owner_leaves() 
     let state = roots(tmp.path());
     let saved = Arc::new(Mutex::new(None::<Signal>));
     let watch = saved.clone();
+    let home = tempfile::tempdir().unwrap();
     let service = GitOperations::start(
+        home.path().join("git-index.json"),
         |_, _, _, publish| publish(),
         move || state.clone(),
         move |_, signal| {
@@ -497,7 +511,9 @@ async fn one_shot_pages_survive_wip_but_not_new_tips_or_a_replaced_checkout() {
     let dir = tmp.path();
     history(dir);
     let state = roots(dir);
+    let home = tempfile::tempdir().unwrap();
     let ops = GitOperations::start(
+        home.path().join("git-index.json"),
         |_, _, _, publish| publish(),
         move || state.clone(),
         |_, _| None,
@@ -578,7 +594,9 @@ async fn linked_checkout_checks_common_shallow_before_open_and_between_pages() {
     );
     git(dir, &["worktree", "add", "-q", "--detach", "linked"]);
     let state = roots(&dir.join("linked"));
+    let home = tempfile::tempdir().unwrap();
     let ops = GitOperations::start(
+        home.path().join("git-index.json"),
         |_, _, _, publish| publish(),
         move || state.clone(),
         |_, _| None,
@@ -623,7 +641,9 @@ async fn linked_checkout_checks_common_shallow_before_open_and_between_pages() {
 
 async fn open_history(dir: &Path) -> (GitOperations, String, GitGraphPage) {
     let state = roots(dir);
+    let home = tempfile::tempdir().unwrap();
     let ops = GitOperations::start(
+        home.path().join("git-index.json"),
         |_, _, _, publish| publish(),
         move || state.clone(),
         |_, _| None,
@@ -790,7 +810,9 @@ async fn separate_rows_for_the_same_path_distinguish_deletion_from_empty_text() 
     git(dir, &["commit", "-qm", "root"]);
     git(dir, &["rm", "--cached", "-q", "empty"]);
     let state = roots(dir);
+    let home = tempfile::tempdir().unwrap();
     let ops = GitOperations::start(
+        home.path().join("git-index.json"),
         |_, _, _, publish| publish(),
         move || state.clone(),
         |_, _| None,
@@ -870,7 +892,9 @@ async fn conflict_compares_selected_stages_and_distinguishes_a_missing_base() {
     let dir = tmp.path();
     conflicting_merge(dir);
     let state = roots(dir);
+    let home = tempfile::tempdir().unwrap();
     let ops = GitOperations::start(
+        home.path().join("git-index.json"),
         |_, _, _, publish| publish(),
         move || state.clone(),
         |_, _| None,
@@ -927,7 +951,9 @@ async fn index_actions_use_the_selected_axis_and_preserve_unselected_changes() {
     let dir = tmp.path();
     git(dir, &["init", "-q", "-b", "main"]);
     let state = roots(dir);
+    let home = tempfile::tempdir().unwrap();
     let service = GitOperations::start(
+        home.path().join("git-index.json"),
         |target_ref, generation, _, publish| {
             assert_eq!(target_ref, &target());
             assert_eq!(generation, 1);
@@ -1013,12 +1039,83 @@ async fn index_actions_use_the_selected_axis_and_preserve_unselected_changes() {
         .await
         .unwrap();
     assert_eq!(plan.changes.len(), 2);
+    let id = plan.id.clone();
     assert_eq!(decide(plan.id, Apply).await, Ok(GitIndexOutcome::Applied));
     assert_eq!(
         command(dir).arg("ls-files").output().unwrap().stdout,
         b"c\n"
     );
     assert_eq!(std::fs::read(dir.join("renamed")).unwrap(), b"second");
+
+    use keepdeck_git_operations::domain::wire::{GitIndexRecovery, GitIndexStatus};
+    drop(service);
+    let state = roots(dir);
+    let reopened = GitOperations::start(
+        home.path().join("git-index.json"),
+        |_, _, _, _| panic!("discovery must never publish an index"),
+        move || state.clone(),
+        |_, _| None,
+    );
+    let scope = reopened
+        .discover(reopened.bind().unwrap(), target(), 1)
+        .await
+        .unwrap();
+    assert!(matches!(scope.recovery, Some(GitIndexRecovery::Receipt {
+        id: receipt, action: Unstage, count: 1, lines: false, status: GitIndexStatus::Applied, ..
+    }) if receipt == id));
+}
+
+#[tokio::test]
+async fn damaged_journal_allows_reading_but_blocks_index_publication() {
+    use keepdeck_git_operations::domain::wire::{
+        GitIndexAction, GitIndexDecision, GitIndexRecovery, GitIndexRequest,
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    git(dir, &["init", "-q", "-b", "main"]);
+    std::fs::write(dir.join("file"), b"original").unwrap();
+    git(dir, &["add", "file"]);
+    std::fs::write(dir.join("file"), b"working").unwrap();
+    let original = std::fs::read(dir.join(".git/index")).unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("git-index.json");
+    std::fs::write(&path, b"{").unwrap();
+    let state = roots(dir);
+    let service = GitOperations::start(
+        path.clone(),
+        |_, _, _, publish| publish(),
+        move || state.clone(),
+        |_, _| None,
+    );
+    let owner = service.bind().unwrap();
+    let scope = service.discover(owner.clone(), target(), 1).await.unwrap();
+    assert_eq!(scope.recovery, Some(GitIndexRecovery::Unavailable));
+    let snapshot = service
+        .snapshot(owner.clone(), scope.scope.clone())
+        .await
+        .unwrap();
+    let plan = service
+        .prepare_index(
+            owner.clone(),
+            scope.scope.clone(),
+            GitIndexRequest {
+                version: snapshot.version,
+                attempt: 1,
+                action: GitIndexAction::Stage,
+                selection: GitIndexSelection::Files { indices: vec![0] },
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        service
+            .decide_index(owner, scope.scope, plan.id, GitIndexDecision::Apply)
+            .await,
+        Err(GitFailure::IndexJournal)
+    );
+    assert_eq!(std::fs::read(path).unwrap(), b"{");
+    assert_eq!(std::fs::read(dir.join(".git/index")).unwrap(), original);
+    assert_eq!(std::fs::read(dir.join("file")).unwrap(), b"working");
 }
 
 #[tokio::test]
@@ -1040,7 +1137,9 @@ async fn lines_belong_to_one_comparison_and_update_only_the_index() {
     git(dir, &["commit", "-qm", "initial"]);
     std::fs::write(&file, &working).unwrap();
     let state = roots(dir);
+    let home = tempfile::tempdir().unwrap();
     let service = GitOperations::start(
+        home.path().join("git-index.json"),
         |_, _, _, publish| publish(),
         move || state.clone(),
         |_, _| None,
@@ -1136,7 +1235,9 @@ async fn lines_belong_to_one_comparison_and_update_only_the_index() {
     let staged = compare(version.clone(), 4, GitLocalView::Staged)
         .await
         .unwrap();
-    let plan = prepare(version, 5, Unstage, 4, last(&staged)).await.unwrap();
+    let plan = prepare(version, 5, Unstage, 4, last(&staged))
+        .await
+        .unwrap();
     assert_eq!(apply(plan.id).await, Ok(GitIndexOutcome::Applied));
     check(&format!("A\r\nX\r\n{gap}end"));
 }
@@ -1159,7 +1260,9 @@ async fn index_refusals_distinguish_limits_and_unsupported_files_without_staging
     }
 
     let state = roots(dir);
+    let home = tempfile::tempdir().unwrap();
     let service = GitOperations::start(
+        home.path().join("git-index.json"),
         |_, _, _, _| panic!("refused selection reached publication"),
         move || state.clone(),
         |_, _| None,
@@ -1204,6 +1307,10 @@ async fn index_refusals_distinguish_limits_and_unsupported_files_without_staging
     assert_eq!(
         prepare(3, vec![ordinary, row("filtered")]).await,
         Err(GitFailure::IndexUnsupported)
+    );
+    assert_eq!(
+        prepare(4, vec![ordinary, ordinary]).await,
+        Err(GitFailure::Stale)
     );
     assert!(!dir.join(".git/index").exists());
 }

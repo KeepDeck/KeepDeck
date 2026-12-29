@@ -1,4 +1,6 @@
-use super::{comparison::Local, GitOperations, Handler, Pin, Reply, Response, Source};
+use super::{
+    comparison::Local, journal::Journal, GitOperations, Handler, Pin, Reply, Response, Source,
+};
 use crate::domain::{comparison::partial, index::paths, wire::*, Event, Observed};
 use keepdeck_fsm_runtime::{supervised, Events};
 use keepdeck_git::{
@@ -11,10 +13,88 @@ use keepdeck_git::{
 use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 
-type Publish<'a> = Box<dyn FnOnce() -> Result<(), GitFailure> + 'a>;
+type Published = Result<GitIndexOutcome, GitFailure>;
+type Publish<'a> = Box<dyn FnOnce() -> Published + 'a>;
 pub(super) type WithIndex =
-    Arc<dyn Fn(&GitTarget, u64, &Layout, Publish<'_>) -> Result<(), GitFailure> + Send + Sync>;
-pub(super) type Slot = Arc<Mutex<Option<Candidate>>>;
+    Arc<dyn Fn(&GitTarget, u64, &Layout, Publish<'_>) -> Published + Send + Sync>;
+pub(super) type Slot = Arc<Mutex<Option<Prepared>>>;
+
+// Keep the receipt with the exact candidate the machine admits. In particular
+// a rename can edit two paths while representing one selected file.
+pub(super) struct Prepared {
+    candidate: Candidate,
+    id: String,
+    action: GitIndexAction,
+    count: u32,
+    lines: bool,
+}
+
+impl Prepared {
+    fn publish(mut self, checkout: &Checkout, journal: &Journal) -> Published {
+        checkout.verify().map_err(|_| GitFailure::Stale)?;
+        let before = self.candidate.evidence().map_err(failure)?;
+        let mut pending = journal
+            .begin(
+                checkout,
+                before,
+                self.id,
+                self.action,
+                self.count,
+                self.lines,
+            )
+            .map_err(|_| GitFailure::IndexJournal)?;
+        let mut failed_recording = false;
+        let result = self.candidate.apply_recorded(checkout, |digest| {
+            pending.prepared(digest).map_err(|_| {
+                failed_recording = true;
+                Error::Unavailable
+            })
+        });
+        // After rename even a storage failure cannot establish that the
+        // old index survived. Leave the last durable evidence for recovery.
+        if result == Err(Error::Uncertain) {
+            return Ok(GitIndexOutcome::Unknown);
+        }
+        let recorded = pending.finish(result.is_ok());
+        match result {
+            Ok(()) if recorded.is_err() => Ok(GitIndexOutcome::Unknown),
+            Ok(()) => Ok(GitIndexOutcome::Applied),
+            Err(_) if failed_recording => Err(GitFailure::IndexJournal),
+            Err(error) => Err(failure(error)),
+        }
+    }
+}
+
+/// Observe once at discovery, never for a background status refresh.
+/// An unreadable journal must not take away the user's read-only view.
+pub(super) fn recover(checkout: &Checkout, journal: &Journal) -> Option<GitIndexRecovery> {
+    use crate::domain::journal::Comparison;
+    use GitIndexStatus::*;
+    let record = match journal.latest(checkout) {
+        Ok(record) => record?,
+        Err(_) => return Some(GitIndexRecovery::Unavailable),
+    };
+    let status = match record.outcome() {
+        Some(true) => Applied,
+        Some(false) => Failed,
+        None => match index::evidence(checkout) {
+            Ok(now) => match record.compare(now.context, now.index) {
+                Comparison::Before => Before,
+                Comparison::After => After,
+                Comparison::Diverged => Diverged,
+            },
+            Err(_) => Unknown,
+        },
+    };
+    Some(GitIndexRecovery::Receipt {
+        id: record.id,
+        at: record.at,
+        action: record.action,
+        count: record.count,
+        lines: record.lines,
+        status,
+    })
+}
 
 impl GitOperations {
     pub async fn prepare_index(
@@ -81,7 +161,7 @@ fn failure(error: Error) -> GitFailure {
         Error::Changed | Error::Invalid => GitFailure::Stale,
         Error::TooLarge => GitFailure::IndexTooLarge,
         Error::Unsupported => GitFailure::IndexUnsupported,
-        Error::Unavailable => GitFailure::Unavailable,
+        Error::Unavailable | Error::Uncertain => GitFailure::Unavailable,
     }
 }
 
@@ -156,9 +236,23 @@ fn prepare(
             })
         })
         .collect::<Result<_, _>>()?;
-    *slot.lock().unwrap() = Some(candidate);
+    // Both selections have been validated and bounded by now.
+    let (count, lines) = match &request.selection {
+        GitIndexSelection::Files { indices } => (indices.len() as u32, false),
+        GitIndexSelection::Lines { ranges, .. } => {
+            (ranges.iter().map(|r| r.end - r.start).sum(), true)
+        }
+    };
+    let id = Uuid::new_v4().to_string();
+    *slot.lock().unwrap() = Some(Prepared {
+        candidate,
+        id: id.clone(),
+        action: request.action,
+        count,
+        lines,
+    });
     Ok(GitIndexPlan {
-        id: Uuid::new_v4().to_string(),
+        id,
         action: request.action,
         changes,
     })
@@ -219,6 +313,7 @@ impl Handler {
         let slot = self.index.take();
         let pin = self.checkout_pin(&key);
         let with_index = self.with_index.clone();
+        let journal = self.journal.clone();
         events.spawn(async move {
             let result = supervised(move || {
                 let checkout = pin.as_ref().and_then(|pin| pin.checkout.get());
@@ -230,9 +325,9 @@ impl Handler {
                     &target,
                     generation,
                     checkout.layout(),
-                    Box::new(move || candidate.apply(checkout).map_err(failure)),
+                    Box::new(move || candidate.publish(checkout, &journal)),
                 );
-                Ok(result.map(|()| GitIndexOutcome::Applied))
+                Ok(result)
             })
             .await
             .unwrap_or(Ok(GitIndexOutcome::Unknown));

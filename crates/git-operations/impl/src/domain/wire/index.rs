@@ -92,3 +92,33 @@ pub enum GitIndexOutcome {
     Cancelled,
     Unknown,
 }
+
+/// Only a durable completion can attest to the result. The other states
+/// describe an observation made when a full checkout is opened.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "gitOperations/")]
+pub enum GitIndexStatus {
+    Applied,
+    Failed,
+    Before,
+    After,
+    Diverged,
+    Unknown,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = "gitOperations/")]
+pub enum GitIndexRecovery {
+    Unavailable,
+    Receipt {
+        id: String,
+        #[ts(type = "number")]
+        at: u64,
+        action: GitIndexAction,
+        count: u32,
+        lines: bool,
+        status: GitIndexStatus,
+    },
+}

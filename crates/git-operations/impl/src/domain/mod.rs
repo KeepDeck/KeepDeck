@@ -4,6 +4,7 @@
 pub(crate) mod comparison;
 mod graph;
 pub(crate) mod index;
+pub(crate) mod journal;
 pub(crate) use graph::{Listing, Revision, Stream};
 pub mod wire;
 
@@ -733,6 +734,7 @@ mod tests {
                 scope: n.to_string(),
                 extent: GitExtent::Checkout,
                 linked: false,
+                recovery: None,
                 head: wire::GitHead::Unborn {
                     branch: wire::GitName::Text("main".into()),
                 },

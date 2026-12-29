@@ -6,6 +6,9 @@ description = "Keep Git operations bound to the selected live workspace or team 
 
 [dependencies]
 imara-diff = { version = "0.2", default-features = false }
+keepdeck-fs = { path = "../../keepdeck-fs" }
+serde_json = "1"
+sha2 = "0.10"
 keepdeck-fsm = { path = "../../keepdeck-fsm" }
 keepdeck-fsm-runtime = { path = "../../keepdeck-fsm-runtime" }
 keepdeck-git = { path = "../../keepdeck-git" }

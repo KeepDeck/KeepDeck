@@ -38,6 +38,9 @@ pub struct GitScope {
     pub extent: GitExtent,
     pub linked: bool,
     pub head: GitHead,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub recovery: Option<GitIndexRecovery>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
@@ -90,6 +93,7 @@ pub enum GitFailure {
     Stale,
     IndexTooLarge,
     IndexUnsupported,
+    IndexJournal,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS)]

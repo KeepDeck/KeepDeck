@@ -401,6 +401,7 @@ fn compose<R: tauri::Runtime>(
             let locks = app.state::<worktree::RepoLocks>().inner().clone();
             let stores = std::sync::Arc::new(lifecycle::AppStores::new(app.handle().clone()));
             let doors = std::sync::Arc::new(lifecycle::AppDoors::new(sessions.clone(), locks.clone(), stores));
+            let git_journal = home.claim.root().with_file_name("git-index.json");
             let lifecycle = tauri::async_runtime::block_on(async move { lifecycle::Lifecycle::start(doors, home) });
             // The sessions' watcher and the stores' commit gate hold the
             // machine's requester rather than look it up in the managed
@@ -415,7 +416,7 @@ fn compose<R: tauri::Runtime>(
             // workspaces, and write through the same gate.
             let states = lifecycle.requester().machine().state();
             let git_machine = lifecycle.requester();
-            app.manage(tauri::async_runtime::block_on(async move { git_operations::start(git_machine, locks) }));
+            app.manage(tauri::async_runtime::block_on(async move { git_operations::start(git_machine, locks, git_journal) }));
             let tasks_gate = gate.clone();
             let carried_from = lifecycle.requester();
             let answer: tasks::Answer = std::sync::Arc::new(move |id, outcome| {
