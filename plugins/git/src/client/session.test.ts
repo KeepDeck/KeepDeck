@@ -12,7 +12,7 @@ const panel: VisibleView = {
 };
 const main: GitHead = { kind: "unborn", branch: "main" };
 const ok = <T>(value: T) => ({ ok: true, value } as const);
-const scope = (id: string): GitScope => ({ scope: id, head: main, linked: false, extent: "checkout" });
+const scope = (id: string): GitScope => ({ scope: id, checkoutId: "a".repeat(64), head: main, linked: false, extent: "checkout" });
 const snapshot = (id: string, version: string, head: GitHead = main): GitSnapshot => ({
   scope: id, version, head, changes: [], submodulesUnchecked: false, repository: null,
 });
@@ -62,7 +62,33 @@ it("blocks navigation during setup and keeps a late partial result with the orig
   session.select();
   await until(session, s => !!s.snapshot);
   expect(session.getSnapshot().recent).toMatchObject([{ command: "initRepository", outcome: "partial" }]);
+  git.discover.mockResolvedValueOnce(ok({ ...scope("replacement"), checkoutId: "b".repeat(64) }));
+  session.invalidate("root", "changed");
+  await until(session, s => s.snapshot?.scope === "replacement");
+  expect(session.getSnapshot().recent).toEqual([]);
   expect(setup.run).toHaveBeenCalledOnce();
+  session.dispose();
+});
+
+it("binds a setup reply received while hidden only to the first checkout opened in that folder", async () => {
+  const git = fixture();
+  const reply = deferred<GitResult<"partial">>();
+  const setup = { cwd: "/repo", run: vi.fn(() => reply.promise), close: vi.fn() };
+  git.discover.mockResolvedValueOnce({ ok: false, error: "notCheckout", setup });
+  const session = createSession(git, panel);
+  await until(session, s => !!s.setup);
+  const pending = session.setup({ kind: "init" }, new MouseEvent("click"));
+  session.update({ place: "hidden" });
+  reply.resolve(ok("partial"));
+  await pending;
+  session.update(panel);
+  expect(session.getSnapshot().recent).toEqual([]);
+  await until(session, s => !!s.snapshot);
+  expect(session.getSnapshot().recent).toMatchObject([{ command: "initRepository", outcome: "partial" }]);
+  git.discover.mockResolvedValueOnce(ok({ ...scope("replacement"), checkoutId: "b".repeat(64) }));
+  session.invalidate("root", "changed");
+  await until(session, s => s.snapshot?.scope === "replacement");
+  expect(session.getSnapshot().recent).toEqual([]);
   session.dispose();
 });
 
@@ -218,6 +244,8 @@ it.each(["cancel", "inactive", "hide", "retarget", "dispose"])("aborts preparati
   }
   if (how === "hide") {
     session.update(panel);
+    expect(session.getSnapshot().recent).toEqual([]);
+    await until(session, s => !!s.snapshot);
     expect(session.getSnapshot().recent?.[0].outcome).toBe("cancelled");
   }
   session.dispose();
@@ -584,6 +612,65 @@ it("reconciles an unconfirmed commit by receipt without trusting an index match 
   await until(session, s => s.snapshot?.scope === "different");
   expect(session.getSnapshot().recent).toEqual([]);
   expect(git.commit).toHaveBeenCalledOnce();
+  session.dispose();
+});
+
+it.each(["replacement", "legacy"])("isolates draft and live Activity at the same path on %s discovery", async mode => {
+  const git = staged();
+  git.commitRequirements.mockResolvedValue(ok({ hooks: false, signing: false }));
+  git.commit.mockResolvedValue(ok({ kind: "unknown" }));
+  const first = scope("root");
+  if (mode === "legacy") delete first.checkoutId;
+  git.discover.mockResolvedValueOnce(ok(first));
+  const session = createSession(git, panel);
+  await until(session, s => !!s.snapshot);
+  session.setDraft("Private notes");
+  await until(session, canCommit);
+  const initial = session.getSnapshot().snapshot;
+  if (!initial) throw new Error("Missing snapshot");
+  await session.commit(initial, new MouseEvent("click"));
+  await until(session, s => !s.loading);
+  session.setCommitOptions({ amend: false, sign: true });
+  expect(session.getSnapshot().recent).toMatchObject([{ action: "commit", outcome: "unknown" }]);
+  session.update({ place: "hidden" });
+  const discovery = deferred<GitResult<GitScope>>();
+  git.discover.mockReturnValueOnce(discovery.promise);
+  session.update({ ...panel, place: "window" });
+  expect(session.getSnapshot()).toMatchObject({ recent: [], draft: "", options: undefined });
+  const next = { ...first, scope: "new" };
+  if (mode === "replacement") next.checkoutId = "b".repeat(64);
+  discovery.resolve(ok(next));
+  await until(session, s => !!s.snapshot);
+  expect(session.getSnapshot()).toMatchObject({ recent: [], draft: "", options: undefined, commitReview: undefined });
+  session.dispose();
+});
+
+it("keeps a late commit reply with its original checkout after replacement in a window", async () => {
+  const git = staged();
+  git.commitRequirements.mockResolvedValue(ok({ hooks: false, signing: false }));
+  const reply = deferred<GitResult<{ kind: "committed"; oid: string }>>();
+  git.commit.mockReturnValueOnce(reply.promise);
+  const session = createSession(git, panel);
+  await until(session, s => !!s.snapshot);
+  session.setDraft("Same text");
+  await until(session, canCommit);
+  const initial = session.getSnapshot().snapshot;
+  if (!initial) throw new Error("Missing snapshot");
+  const pending = session.commit(initial, new MouseEvent("click"));
+  session.update({ place: "hidden" });
+  git.discover.mockResolvedValueOnce(ok({ ...scope("replacement"), checkoutId: "b".repeat(64) }));
+  session.update({ ...panel, place: "window" });
+  await until(session, s => !!s.snapshot);
+  expect(session.getSnapshot()).toMatchObject({ committing: false, draft: "", recent: [] });
+  session.setDraft("Same text");
+  reply.resolve(ok({ kind: "committed", oid: "c".repeat(40) }));
+  await pending;
+  expect(session.getSnapshot()).toMatchObject({ draft: "Same text", recent: [] });
+  expect(git.snapshot).toHaveBeenCalledTimes(2);
+  session.update({ place: "hidden" });
+  session.update(panel);
+  await until(session, s => !!s.snapshot);
+  expect(session.getSnapshot()).toMatchObject({ draft: "", recent: [{ action: "commit", outcome: "applied" }] });
   session.dispose();
 });
 

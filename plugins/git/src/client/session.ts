@@ -42,6 +42,7 @@ interface CommitOptions {
 
 interface Selection {
   target: string;
+  checkout: string;
   draftKey?: string;
   discovery?: AbortController;
   setup?: AbortController;
@@ -99,11 +100,15 @@ export function createSession(git: GitOperations, initial: VisibleView) {
   const options = new Map<string, CommitOptions>();
   const pendingActions = new Map<string, Operation>();
   const pendingCommits = new Set<string>();
-  const pendingSetups = new Set<string>();
+  const pendingSetups = new Map<string, { checkout?: string }>();
   const activity = createActivity();
   let state: SessionState = { facts: initial, loading: false, watchLost: false, draft: "" };
   let instance = initial.workspace.instance;
   let active: Selection | undefined;
+  let opening = 0;
+  // A watch failure can release the scope before publication replies.
+  // Never carry the previous binding into a new discovery.
+  let displayedCheckout: string | undefined;
   let disposed = false;
 
   function publish(patch: Partial<SessionState>) {
@@ -126,15 +131,14 @@ export function createSession(git: GitOperations, initial: VisibleView) {
   function start(facts: ViewFacts, teamId?: string, retryChange = true) {
     release();
     const target = facts.place === "hidden" ? undefined : targetOf(facts, teamId);
-    const selection = target ? { target, retryChange, reading: false, queued: false, waiting: false } : undefined;
+    displayedCheckout = undefined;
+    const selection = target ? { target, checkout: "", retryChange, reading: false, queued: false, waiting: false } : undefined;
     active = selection;
     publish({
       facts, teamId, setup: undefined, setupStatus: target && pendingSetups.has(target) ? "cancelling" : undefined,
       scope: undefined, snapshot: undefined, index: undefined, draft: "", requirements: undefined, loading: !!selection,
       options: undefined, cancellation: undefined, stagedChanged: false,
-      applying: target ? pendingActions.get(target) : undefined,
-      committing: !!target && pendingCommits.has(target),
-      recent: target ? activity.forTarget(target) : undefined,
+      applying: undefined, committing: false, recent: [],
       failure: !selection && facts.place !== "hidden" ? "revoked" : undefined, watchLost: false,
     });
     if (selection && active === selection && facts.place !== "hidden") {
@@ -150,10 +154,12 @@ export function createSession(git: GitOperations, initial: VisibleView) {
       return;
     }
     release();
+    if (failure === "changed") displayedCheckout = undefined;
     publish({
       scope: undefined, snapshot: undefined, index: undefined, draft: "", stagedChanged: false, requirements: undefined, loading: false, failure,
       watchLost: false,
-      recent: failure === "changed" || failure === "revoked" ? activity.forTarget(selection.target) : state.recent,
+      applying: undefined, committing: false, cancellation: undefined, options: undefined,
+      recent: failure === "changed" || failure === "revoked" ? [] : state.recent,
     });
   }
 
@@ -174,16 +180,30 @@ export function createSession(git: GitOperations, initial: VisibleView) {
           result.setup.close();
           return fail(selection, "revoked");
         }
-        publish({ setup: result.setup, loading: false });
+        publish({ setup: result.setup, loading: false, recent: activity.forTarget(selection.target) });
         return;
       }
       return fail(selection, result.error);
     }
     const scope = result.value;
-    activity.restore(selection.target, scope.earlierRecovery);
-    activity.restore(selection.target, scope.recovery);
-    selection.draftKey = draftKey(selection.target, scope.head);
-    publish({ scope, recent: activity.forTarget(selection.target, scope.recovery, scope.earlierRecovery), draft: drafts.get(selection.draftKey)?.message ?? "" });
+    // A legacy host or subfolder can only own state for this opening.
+    const identity = scope.extent === "checkout" && typeof scope.checkoutId === "string" && scope.checkoutId;
+    const checkout = JSON.stringify([selection.target, identity || ++opening]);
+    selection.checkout = checkout;
+    displayedCheckout = checkout;
+    if (scope.extent === "checkout") {
+      const setup = pendingSetups.get(selection.target);
+      if (setup) setup.checkout ??= checkout;
+      activity.bindSetup(selection.target, checkout);
+    }
+    activity.restore(checkout, scope.earlierRecovery);
+    activity.restore(checkout, scope.recovery);
+    selection.draftKey = draftKey(checkout, scope.head);
+    publish({
+      scope, recent: activity.forTarget(checkout, scope.recovery, scope.earlierRecovery),
+      applying: pendingActions.get(checkout), committing: pendingCommits.has(checkout),
+      draft: drafts.get(selection.draftKey)?.message ?? "",
+    });
     void read(selection, scope);
   }
 
@@ -231,7 +251,7 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     selection.reading = false;
     const again = selection.queued;
     selection.queued = false;
-    const key = draftKey(selection.target, snapshot.head);
+    const key = draftKey(selection.checkout, snapshot.head);
     selection.draftKey = key;
     const choice = options.get(key);
     // The branch and its first commit share a draft. If the branch
@@ -240,7 +260,7 @@ export function createSession(git: GitOperations, initial: VisibleView) {
       if (choice.sign) options.set(key, { amend: false, sign: true });
       else options.delete(key);
     }
-    const keepCheck = state.requirements && state.snapshot && key === draftKey(selection.target, state.snapshot.head)
+    const keepCheck = state.requirements && state.snapshot && key === draftKey(selection.checkout, state.snapshot.head)
       && (hasStaged(snapshot.changes) || options.get(key)?.amend);
     const draft = drafts.get(key);
     let stagedChanged = false;
@@ -329,8 +349,8 @@ export function createSession(git: GitOperations, initial: VisibleView) {
       if (!canPrepareCommit(state) || state.commitReview?.kind !== "ready" || state.commitReview.plan !== plan) return;
     } else if (approval === "preview" ? !canPreviewCommit(state) : !canCommit(state)) return;
     const message = state.draft;
-    const key = draftKey(selection.target, snapshot.head);
-    pendingCommits.add(selection.target);
+    const key = draftKey(selection.checkout, snapshot.head);
+    pendingCommits.add(selection.checkout);
     let result: Awaited<ReturnType<GitOperations["commit"]>>;
     try {
       // Consume the user gesture before rendering the disabled button.
@@ -350,9 +370,9 @@ export function createSession(git: GitOperations, initial: VisibleView) {
       selection.publication = undefined;
       selection.write = undefined;
     }
-    pendingCommits.delete(selection.target);
+    pendingCommits.delete(selection.checkout);
     const oid = result.ok && result.value.kind === "committed" ? result.value.oid : undefined;
-    activity.commit(selection.target, result.ok ? oid ? "applied" : "unknown" : result.error, oid, result.receiptId);
+    activity.commit(selection.checkout, result.ok ? oid ? "applied" : "unknown" : result.error, oid, result.receiptId);
     if (oid && drafts.get(key)?.message === message) {
       drafts.delete(key);
       options.delete(key);
@@ -360,13 +380,13 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     // A dock move may have replaced the selection during publication.
     const current = active;
     const scope = state.scope;
-    if (state.facts.place === "hidden" || targetOf(state.facts, state.teamId) !== selection.target) return;
-    const recent = activity.forTarget(selection.target, scope?.recovery, scope?.earlierRecovery);
+    if (displayedCheckout !== selection.checkout) return;
+    const recent = activity.forTarget(selection.checkout, scope?.recovery, scope?.earlierRecovery);
     if (!current || !scope) {
       publish({ committing: false, cancellation: undefined, recent });
       return;
     }
-    const currentKey = draftKey(current.target, state.snapshot?.head ?? scope.head);
+    const currentKey = draftKey(current.checkout, state.snapshot?.head ?? scope.head);
     publish({
       committing: false, cancellation: undefined, draft: drafts.get(currentKey)?.message ?? "", loading: true, options: options.get(currentKey),
       requirements: undefined, recent,
@@ -400,7 +420,7 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     if (!selection || selection.write || state.committing || state.applying || state.loading ||
         facts.place === "hidden" || !facts.interactive || scope?.extent !== "checkout" ||
         scope.recovery?.kind === "unavailable" || !snapshot.repository || snapshot !== state.snapshot) return;
-    const target = selection.target;
+    const target = selection.checkout;
     const operation = action.kind === "rebase" && action.rewrite?.acknowledge ? "clearRewrite"
       : action.kind === "branch" ? action.action.kind
       : action.kind === "push" ? action.history ? action.history.mode === "force" ? "forceBranch" : "publishBranch"
@@ -437,7 +457,7 @@ export function createSession(git: GitOperations, initial: VisibleView) {
       fetchRemote: action.kind === "fetch" ? action.name : undefined,
       submodule: action.kind === "submodule" ? { path: action.path, oid: action.index } : undefined,
     });
-    if (state.facts.place === "hidden" || targetOf(state.facts, state.teamId) !== target) return;
+    if (displayedCheckout !== target) return;
     publish({ applying: undefined, recent: activity.forTarget(target, state.scope?.recovery, state.scope?.earlierRecovery),
       settingsRevision: (state.settingsRevision ?? 0) + 1 });
     // Discovery owns recovery reminders. A clear can retire the receipt
@@ -489,20 +509,20 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     // Advance only a matching baseline, never adopt the next snapshot
     // wholesale. Another writer can replace even the very same path.
     if (outcome === "applied" && proposed) {
-      const draft = drafts.get(draftKey(selection.target, snapshot.head));
+      const draft = drafts.get(draftKey(selection.checkout, snapshot.head));
       if (draft?.staged && sameStaged(draft.staged, stagedEntries(snapshot.changes))) {
         draft.staged = afterIndexChange(draft.staged, proposed);
       }
     }
-    activity.add(selection.target, action, count, outcome, change.kind, receiptId);
+    activity.add(selection.checkout, action, count, outcome, change.kind, receiptId);
     // A failed watch can release the scope while its directory is still visible.
-    if (state.facts.place === "hidden" || targetOf(state.facts, state.teamId) !== selection.target) return;
-    const recent = activity.forTarget(selection.target, state.scope?.recovery, state.scope?.earlierRecovery);
+    if (displayedCheckout !== selection.checkout) return;
+    const recent = activity.forTarget(selection.checkout, state.scope?.recovery, state.scope?.earlierRecovery);
     if (active !== selection) {
       // Reopening the same directory gets its receipt, never the old
       // operation's progress or scope. A newer write owns its own refresh.
       publish({ recent });
-      if (receiptId && active?.target === selection.target && state.scope) void read(active, state.scope);
+      if (receiptId && active?.checkout === selection.checkout && state.scope) void read(active, state.scope);
       return;
     }
     selection.write = undefined;
@@ -592,7 +612,8 @@ export function createSession(git: GitOperations, initial: VisibleView) {
       if (!selection || !state.setup || state.setupStatus || state.facts.place === "hidden" || !state.facts.interactive) return;
       const task = new AbortController();
       selection.setup = task;
-      pendingSetups.add(selection.target);
+      const installation: { checkout?: string } = {};
+      pendingSetups.set(selection.target, installation);
       const run = state.setup.run(request, click, task.signal);
       publish({ setupStatus: request.kind });
       const reply = await run.catch(unavailable);
@@ -604,16 +625,22 @@ export function createSession(git: GitOperations, initial: VisibleView) {
         // Hiding the panel requests cancellation. A late install may
         // still finish, so retain its verdict only for the original root.
         if (reply.ok || status === "unavailable") {
-          activity.operation(selection.target, request.kind === "init" ? "initRepository" : "cloneRepository",
+          activity.operation(installation.checkout ?? selection.target, request.kind === "init" ? "initRepository" : "cloneRepository",
             reply.ok ? reply.value : "unknown");
         }
         if (state.facts.place !== "hidden" && targetOf(state.facts, state.teamId) === selection.target) {
+          if (installation.checkout && installation.checkout !== displayedCheckout) {
+            publish({ setupStatus: undefined });
+            return;
+          }
           if (reply.ok && reply.value === "completed" && active && !state.scope) {
             start(state.facts, state.teamId);
             return;
           }
           publish({ setupStatus: reply.ok && reply.value === "completed" ? undefined : status,
-            recent: activity.forTarget(selection.target, state.scope?.recovery, state.scope?.earlierRecovery) });
+            recent: displayedCheckout || state.setup
+              ? activity.forTarget(displayedCheckout ?? selection.target, state.scope?.recovery, state.scope?.earlierRecovery)
+              : state.recent });
         }
         return;
       }

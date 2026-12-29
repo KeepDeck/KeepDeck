@@ -46,7 +46,7 @@ function describe(entry: Entry) {
       "worktree.lock": worktreeLabels.lock, "worktree.unlock": worktreeLabels.unlock,
       resolve: "Resolve file", continue: "Continue", skip: "Skip", abort: "Abort",
       initSubmodule: "Initialize submodule", updateSubmodule: "Update submodule",
-      initRepository: "Initialize repository", cloneRepository: "Clone repository",
+      initRepository: "Init in the original folder", cloneRepository: "Clone into the original folder",
       discard: "Discard changes", restoreDiscard: "Restore discarded changes",
       reset: "Reset", restoreReset: "Restore reset point",
       createTag: "Create tag", deleteTag: "Delete local tag",
