@@ -61,10 +61,19 @@ export function buildPluginContext(
     };
   }
 
-  /** A watch handle tracked like any disposable, its `ready` passed through
-   * untouched — the brace owns the cleanup, not the arming outcome. */
+  function disposeSafely(run: () => void): void {
+    try {
+      run();
+    } catch (error) {
+      log.error(`teardown failed: ${errorMessage(error)}`);
+    }
+  }
+
+  /** A refused watch no longer needs a slot in the plugin's teardown set.
+   * Keep the original ready promise so the caller still sees the refusal. */
   function trackWatch(handle: WatchHandle): WatchHandle {
     const tracked = track(handle);
+    void handle.ready.catch(() => disposeSafely(tracked.dispose));
     return { ready: handle.ready, dispose: () => tracked.dispose() };
   }
 
@@ -92,11 +101,7 @@ export function buildPluginContext(
     revokeContext();
     for (const run of [...disposers]) {
       disposers.delete(run);
-      try {
-        run();
-      } catch (error) {
-        log.error(`teardown failed: ${errorMessage(error)}`);
-      }
+      disposeSafely(run);
     }
   }
 

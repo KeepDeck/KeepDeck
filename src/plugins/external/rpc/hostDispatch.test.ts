@@ -598,6 +598,36 @@ it("offers no private Git operations over external RPC", async () => {
   dispatch.dispose();
 });
 
+it("a late watch refusal cannot retire or signal the replacement under the same id", async () => {
+  let reject!: (reason: Error) => void;
+  const ready = new Promise<void>((_, fail) => { reject = fail; });
+  const old = vi.fn();
+  const current = vi.fn();
+  const push = vi.fn();
+  let staleChange!: () => void;
+  const dispatch = createHostDispatch(fakePluginContext({
+    services: {
+      fs: { watch: (_path, change) => {
+        staleChange = change;
+        return { ready, dispose: old };
+      } },
+      git: { watch: () => ({ ready: Promise.resolve(), dispose: current }) },
+    },
+  }), push);
+  const first = dispatch.call("services.fs.watch", [7, "/old"]);
+  await dispatch.call("services.git.watch", [7, "/new"]);
+  reject(new Error("denied"));
+  await expect(first).rejects.toThrow("denied");
+  staleChange();
+  expect(push).not.toHaveBeenCalled();
+  expect(old).toHaveBeenCalledOnce();
+  expect(current).not.toHaveBeenCalled();
+  await dispatch.call("services.git.unwatch", [7]);
+  dispatch.dispose();
+  expect(current).toHaveBeenCalledOnce();
+  expect(old).toHaveBeenCalledOnce();
+});
+
 describe("git diffs over the RPC seam", () => {
   const diff: GitDiff = { text: "@@ -1 +1 @@\n", truncated: true };
 

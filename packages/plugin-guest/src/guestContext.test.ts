@@ -11,6 +11,23 @@ const payloadOf = (call: readonly unknown[] | undefined, what: string) =>
   recordOf(argsOf(present(call, what))[1], what);
 
 describe("buildGuestContext", () => {
+  it("forgets the guest callback when ready rejects, without waiting for dispose", async () => {
+    const call = vi.fn((path: string, ..._args: unknown[]) =>
+      path === "services.fs.watch" ? Promise.reject(new Error("denied")) : Promise.resolve(),
+    );
+    const { ctx, dispatchEvent } = buildGuestContext({ call }, fakeManifest());
+    const onChange = vi.fn();
+    const handle = ctx.services.fs.watch("/repo", onChange);
+    await expect(handle.ready).rejects.toThrow("denied");
+    const watch = call.mock.calls.find(([path]) => path === "services.fs.watch");
+    const id = firstArgOf(present(watch, "watch")[1]);
+    dispatchEvent(`fswatch:${id}`, undefined);
+    expect(onChange).not.toHaveBeenCalled();
+    expect(call).toHaveBeenCalledWith("log.warn", [expect.stringContaining("denied")]);
+    handle.dispose();
+    expect(call.mock.calls.some(([path]) => path === "services.fs.unwatch")).toBe(false);
+  });
+
   it("carries the host-provided manifest through as ctx.manifest", () => {
     const manifest = fakeManifest("dev.custom");
     const { ctx } = buildGuestContext(new GuestRpc({ postMessage() {} }), manifest);
