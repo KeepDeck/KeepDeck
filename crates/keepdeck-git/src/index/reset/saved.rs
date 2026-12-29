@@ -139,8 +139,11 @@ pub fn point(c: &Checkout, path: &Path) -> Result<Point, Error> {
 
 impl Saved {
     pub(super) fn load(c: &Checkout, path: &Path) -> Result<Self, Error> {
-        let data = checked(c, path)?;
-        let input = &mut data.as_slice();
+        Self::decode(c, &checked(c, path)?)
+    }
+
+    fn decode(c: &Checkout, mut data: &[u8]) -> Result<Self, Error> {
+        let input = &mut data;
         let point = header(c, input)?;
         let tree = read_oid(input, point.before.len())?;
         let next_tree = read_oid(input, point.before.len())?;
@@ -228,13 +231,15 @@ impl Saved {
         if data.len() as u64 > capacity {
             return Err(TooLarge);
         }
+        // The final name makes the point discoverable even after a crash.
+        // Validate the actual encoded pack and index before publishing it.
+        let saved = Self::decode(c, &data)?;
+        saved.verify()?;
         archive::write(c, path, &data)?;
-        let expected = &data[data.len() - 32..];
-        let saved = Self::load(c, path)?;
-        if saved.digest != expected {
+        drop(data);
+        if !checked(c, path)?.ends_with(&saved.digest) {
             return Err(Changed);
         }
-        saved.verify()?;
         Ok(saved)
     }
 }

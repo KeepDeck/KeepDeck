@@ -281,6 +281,37 @@ fn recover_history_and_the_only_staged_copy_after_restart_refresh_and_pruning() 
 }
 
 #[test]
+fn a_pack_rejected_by_strict_verification_never_becomes_a_point() {
+    let home = tempfile::tempdir().unwrap();
+    let dir = home.path();
+    let (_, target) = setup(dir, "--object-format=sha1");
+    let storage = private();
+    let path = storage.path().join("point");
+    let head = git(dir, &["rev-parse", "HEAD"], b"");
+    let tree = git(dir, &["rev-parse", "HEAD^{tree}"], b"");
+    // A readable commit without an author is rejected by index-pack --strict.
+    let bytes = format!("tree {tree}\nparent {head}\ncommitter A <a@b> 1234567890 +0000\n\nx\n");
+    let bad = git(
+        dir,
+        &["hash-object", "--literally", "-w", "-t", "commit", "--stdin"],
+        bytes.as_bytes(),
+    );
+    git(dir, &["update-ref", "HEAD", &bad], b"");
+    let c = Checkout::open(dir).unwrap();
+    let v = version(&c);
+    let p = reset::preview(&c, &v, &target, Mode::Soft).unwrap();
+    assert_eq!(
+        reset::run(&c, &v, &target, Mode::Soft, &p.evidence, &path, u64::MAX),
+        Err(Error::Recording)
+    );
+    assert!(!path.exists());
+    assert_eq!(git(dir, &["rev-parse", "HEAD"], b""), bad);
+    git(dir, &["update-ref", "HEAD", &head], b"");
+    run(&Checkout::open(dir).unwrap(), &target, Mode::Soft, &path);
+    assert_eq!(reset::point(&c, &path).unwrap().before, head);
+}
+
+#[test]
 fn no_publication_without_a_new_private_archive_or_with_a_stale_approval() {
     let home = tempfile::tempdir().unwrap();
     let dir = home.path();
