@@ -110,9 +110,13 @@ impl RepoLocks {
                 let private: Vec<_> = ids(|l| &l.private)?.into_iter().map(|id| self.private.for_key(id)).collect();
                 let _refs = common.iter().map(|l| l.try_write().map_err(lock_failure)).collect::<Result<Vec<_>, _>>()?;
                 let _indices = private.iter().map(|l| l.try_lock().map_err(lock_failure)).collect::<Result<Vec<_>, _>>()?;
+                let resolved = managed::resolved(&nested).map_err(|_| GitFailure::Busy)?;
+                if resolved != nested {
+                    return Err(GitFailure::Stale);
+                }
                 let reply = tokio::runtime::Handle::current().block_on(machine.request(|ask| Event::BeginNestedWrite {
                     ask, workspace: target.workspace.clone(), team: target.team.as_ref().map(|t| t.id.clone()),
-                    generation, relative: relative.into(),
+                    generation, relative: relative.into(), resolved: Some(resolved),
                 }));
                 let (permit, protected) = match reply {
                     Response::Replied(Answer::NestedLease { permit, protected }) => (permit, protected),
@@ -940,7 +944,8 @@ mod tests {
         for path in [&repo, &linked] {
             let mut row = template.clone();
             row.id.0 = path.file_name().unwrap().to_string_lossy().into_owned();
-            row.cwd = Dir::new(path.to_str().unwrap());
+            let assigned = if path == &repo { &alias } else { path };
+            row.cwd = Dir::new(assigned.to_str().unwrap());
             row.teams.clear();
             row.panes.clear();
             roots.insert(row.id.clone(), StartWorkspace {
@@ -1018,9 +1023,23 @@ mod tests {
         git(&lib, &["init", "-q"]);
         let parent = discover(&repo).unwrap();
         let child = discover(&lib).unwrap();
+        let late_alias = home.path().join("late-alias");
         tokio::task::spawn_blocking(move || {
             let kind = GitWrite::Submodule { parent: &parent, relative: "lib", child: Some(&child) };
             locks.with_write(&machine, &nested_target, first, kind, || {
+                // The original workspace uses one alias. A different one
+                // appears after the protected set was handed to this writer.
+                std::os::unix::fs::symlink(&child.root, &late_alias).unwrap();
+                let cwd = Dir::new(late_alias.to_str().unwrap());
+                let resolved = Some(managed::resolved(&cwd).unwrap());
+                let intent = keepdeck_lifecycle::domain::model::Intent::Describe {
+                    workspace: nested_target.workspace.clone(), name: "late".into(), cwd,
+                    worktree_base: None, repo: None,
+                };
+                let reply = tokio::runtime::Handle::current().block_on(machine.request(|ask| Event::Assigning {
+                    ask, intent, candidates: Vec::new(), resolved,
+                }));
+                assert!(matches!(reply, Response::Replied(Answer::Refused { refusal: Refusal::LocationHeld })));
                 for layout in [&parent, &child] {
                     let common = locks.for_repo(&layout.root).unwrap();
                     let private = locks.private.for_key(identity(&layout.private).unwrap());

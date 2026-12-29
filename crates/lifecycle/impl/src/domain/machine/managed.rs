@@ -66,7 +66,7 @@ pub(super) fn reserved(state: &State, path: &Dir) -> bool {
         .values()
         .filter_map(job)
         .any(|job| job.covers(path))
-        || state.writers.values().filter_map(|w| w.nested.as_ref()).any(|child| child.overlaps(path))
+        || state.writers.values().flat_map(|w| w.nested_dirs()).any(|child| child.overlaps(path))
 }
 
 pub(super) fn writing(state: &State, workspace: &WorkspaceId) -> bool {
@@ -116,7 +116,7 @@ pub(super) fn protected(state: &State, except: Option<OpId>) -> BTreeSet<Dir> {
             TeamAt::Unplaced => {}
         }
     }
-    dirs.extend(state.writers.values().filter_map(|w| w.nested.clone()));
+    dirs.extend(state.writers.values().flat_map(|w| w.nested_dirs()).cloned());
     dirs.extend(state.sessions.open().values().filter_map(|s| s.dir.clone()));
     dirs.extend(state.attempts.values().filter_map(|a| a.dir.clone()));
     dirs.extend(

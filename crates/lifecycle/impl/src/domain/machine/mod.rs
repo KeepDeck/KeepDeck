@@ -347,6 +347,8 @@ pub enum Event {
     /// One relative gitlink in the leased checkout, never an arbitrary root.
     BeginNestedWrite {
         ask: AskId, workspace: WorkspaceId, team: Option<TeamId>, generation: u64, relative: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        resolved: Option<Dir>,
     },
     #[serde(alias = "armEnded")]
     WriteEnded { permit: PermitId },
@@ -565,7 +567,9 @@ fn step(state: &mut State, event: Event, fx: &mut Fx) {
         Event::Release { permit } => launch::release(state, permit),
         Event::BeginArm { ask, permit, command, workspace, dir } => launch::begin_arm(state, ask, permit, command, workspace, dir, fx),
         Event::BeginRootWrite { ask, workspace, team, generation, claim } => launch::begin_root_write(state, ask, workspace, team, generation, launch::WriteTarget::Root(claim), fx),
-        Event::BeginNestedWrite { ask, workspace, team, generation, relative } => launch::begin_root_write(state, ask, workspace, team, generation, launch::WriteTarget::Nested(relative), fx),
+        Event::BeginNestedWrite { ask, workspace, team, generation, relative, resolved } => launch::begin_root_write(
+            state, ask, workspace, team, generation, launch::WriteTarget::Nested { relative, resolved }, fx,
+        ),
         Event::WriteEnded { permit } => {
             state.writers.remove(&permit);
         }

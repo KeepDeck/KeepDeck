@@ -283,7 +283,9 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, candidates: Vec<Str
         }
         // A running worker has already taken its immutable set of protected
         // locations. An unresolved new path can no longer join that check.
-        if resolved.is_none() && state.ops.values().filter_map(super::managed::job).any(|job| job.dispatched()) {
+        if resolved.is_none() && (state.writers.values().any(|w| w.nested.is_some())
+            || state.ops.values().filter_map(super::managed::job).any(|job| job.dispatched()))
+        {
             return refuse(fx, ask, Refusal::Busy);
         }
     }

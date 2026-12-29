@@ -66,6 +66,15 @@ pub struct Permit {
     pub space: Option<Dir>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nested: Option<Dir>,
+    /// The checkout itself may have been opened through an alias.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nested_resolved: Option<Dir>,
+}
+
+impl Permit {
+    pub(super) fn nested_dirs(&self) -> impl Iterator<Item = &Dir> {
+        self.nested.iter().chain(&self.nested_resolved)
+    }
 }
 
 /// An admitted launch, until its session shows up or the door says it did
@@ -241,7 +250,7 @@ pub(super) fn try_lease(state: &mut State, lease: LeaseAsk) -> Result<PermitId, 
         return Err(refusal);
     }
     let permit = mint_permit(state);
-    state.permits.insert(permit, Permit { workspace, owner, dir, branches: vec![], space: None, nested: None });
+    state.permits.insert(permit, Permit { workspace, owner, dir, branches: vec![], space: None, nested: None, nested_resolved: None });
     Ok(permit)
 }
 
@@ -312,7 +321,7 @@ pub fn begin_arm(state: &mut State, ask: AskId, permit: PermitId, command: Comma
 
 pub(super) enum WriteTarget {
     Root(keepdeck_lifecycle_api::BranchClaim),
-    Nested(String),
+    Nested { relative: String, resolved: Option<Dir> },
 }
 
 /// Admission and the hold are one step. The lifecycle's own directory is
@@ -330,18 +339,18 @@ pub(super) fn begin_root_write(state: &mut State, ask: AskId, workspace: Workspa
     if super::managed::reserved(state, &dir) || super::managed::writing(state, &workspace) {
         return refused(fx, ask, Refusal::Busy);
     }
-    let (claim, nested, protected) = match target {
-        WriteTarget::Root(claim) => (claim, None, Vec::new()),
-        WriteTarget::Nested(relative) => {
+    let (claim, nested, nested_resolved, protected) = match target {
+        WriteTarget::Root(claim) => (claim, None, None, Vec::new()),
+        WriteTarget::Nested { relative, resolved } => {
             if relative.trim() != relative || relative.split('/').any(|p| matches!(p, "" | "." | "..") || p.eq_ignore_ascii_case(".git")) {
                 return refused(fx, ask, Refusal::LocationHeld);
             }
             let child = Dir::new(&format!("{}/{}", dir.as_str().trim_end_matches('/'), relative));
             let held = super::managed::protected(state, None);
-            if held.iter().any(|at| child.contains(at)) {
+            if held.iter().any(|at| child.contains(at) || resolved.as_ref().is_some_and(|dir| dir.contains(at))) {
                 return refused(fx, ask, Refusal::Busy);
             }
-            (Default::default(), Some(child), held.into_iter().collect())
+            (Default::default(), Some(child), resolved, held.into_iter().collect())
         }
     };
     let mut attachment = None;
@@ -375,7 +384,7 @@ pub(super) fn begin_root_write(state: &mut State, ask: AskId, workspace: Workspa
         Answer::Leased { permit }
     };
     let space = state.world.workspaces.get(&workspace).and_then(|row| row.repo.clone());
-    state.writers.insert(permit, Permit { workspace, owner: None, dir: Some(dir), branches: claim.names, space, nested });
+    state.writers.insert(permit, Permit { workspace, owner: None, dir: Some(dir), branches: claim.names, space, nested, nested_resolved });
     fx.answer(ask, answer);
 }
 

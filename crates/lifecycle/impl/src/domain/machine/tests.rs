@@ -7487,7 +7487,7 @@ fn a_built_pane_is_let_in_by_its_first_size_and_opens_at_its_second() {
         sim.send(Event::Answered { id: first.id, outcome: grid(80, 24, 1) });
         let Some(Stage::Leased { plan: leased, mode: PlanMode::Fresh, permit }) = sim.stage(1).cloned() else { panic!("remote: {remote}: {:?}", sim.stage(1)) };
         assert_eq!(leased, plan);
-        assert_eq!(sim.state.permits.get(&permit), Some(&Permit { workspace: ws(), owner: Some(owner.clone()), dir: dir.clone(), branches: vec![], space: None, nested: None }), "remote: {remote}: let in as the launch it is");
+        assert_eq!(sim.state.permits.get(&permit), Some(&Permit { workspace: ws(), owner: Some(owner.clone()), dir: dir.clone(), branches: vec![], space: None, nested: None, nested_resolved: None }), "remote: {remote}: let in as the launch it is");
         assert_eq!(permit_timers(&sim), vec![permit], "remote: {remote}: one lapse owed for it");
         let second = sim.steps(1);
         assert!(
@@ -7645,7 +7645,7 @@ fn a_launch_whose_plan_or_owner_changed_under_its_permit_gives_the_permit_back()
                 sim.facts(|_| {});
                 assert!(matches!(&sim.steps(1)[..], [due] if matches!(due.cmd, Cmd::Measure { pass: Pass::Before, .. })));
                 sim.apply(|cmd| is_measure(cmd) && for_pane(cmd, 1));
-                let remote = Permit { workspace: ws(), owner: Some(LaunchOwner::Remote { pane: PaneId(1) }), dir: None, branches: vec![], space: None, nested: None };
+                let remote = Permit { workspace: ws(), owner: Some(LaunchOwner::Remote { pane: PaneId(1) }), dir: None, branches: vec![], space: None, nested: None, nested_resolved: None };
                 assert_eq!(sim.state.permits.values().collect::<Vec<_>>(), vec![&remote], "{case}: let in anew as the launch it is now");
             }
             _ => assert!(next.is_empty(), "{case}: not placed where its team is: {next:?}"),
@@ -9529,12 +9529,29 @@ fn nested_write_excludes_other_placements_until_release_and_rechecks_occupancy()
         let ask = sim.next_ask();
         sim.send(Event::BeginNestedWrite {
             ask, workspace: ws(), team: None, generation, relative: relative.into(),
+            resolved: Some(Dir::new("/physical/vendor/lib")),
         });
         sim.answer(ask).unwrap()
     };
     assert_eq!(begin(&mut sim, "../b"), Answer::refused(Refusal::LocationHeld));
     let Answer::NestedLease { permit, protected } = begin(&mut sim, "vendor/lib") else { panic!("free child") };
     assert!(protected.contains(&Dir::new("/wt/kd-app-1")));
+    let placement = |sim: &mut Sim, intent, resolved: Option<&str>| {
+        let ask = sim.next_ask();
+        sim.send(Event::Assigning { ask, intent, candidates: Vec::new(), resolved: resolved.map(Dir::new) });
+        sim.refusal(ask)
+    };
+    let alias = Intent::CreateWorkspace {
+        workspace: WorkspaceId("alias".into()), name: "alias".into(), cwd: Dir::new("/alias/lib"),
+        worktree_base: None, draft: draft(), repo: None,
+    };
+    assert_eq!(placement(&mut sim, alias.clone(), Some("/physical/vendor/lib")), Some(Refusal::LocationHeld));
+    assert_eq!(placement(&mut sim, alias, None), Some(Refusal::Busy));
+    let team_alias = Intent::CreateTeam {
+        workspace: ws(), team: team("alias"), site: Site::Existing { cwd: Dir::new("/alias/lib/sub") },
+        draft: draft(), members: vec![draft()],
+    };
+    assert_eq!(placement(&mut sim, team_alias, Some("/physical/vendor/lib/sub")), Some(Refusal::LocationHeld));
     let dir = Dir::new("/repo/vendor/LIB/inner");
     let attach = |sim: &mut Sim| sim.intent(Intent::CreateTeam {
         workspace: ws(), team: team("nested"), site: Site::Existing { cwd: dir.clone() },
