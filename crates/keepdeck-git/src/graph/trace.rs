@@ -5,14 +5,20 @@ use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::sync::atomic::AtomicBool;
 
-const PAGE: usize = 128;
+mod history;
+pub use history::History;
 
-#[derive(Debug)]
+const PAGE: usize = 128;
+const MAX_BYTES: usize = 8 * 1024 * 1024;
+
+#[derive(Debug, Default)]
 pub struct Page {
     pub rows: Vec<Row>,
     /// Blame only. One index into rows per line, in file order.
     pub lines: Vec<u32>,
     pub has_more: bool,
+    /// The history reached its local budget before Git reached EOF.
+    pub limited: bool,
 }
 
 // Blame can implicitly read .mailmap even without --use-mailmap. Run
@@ -39,7 +45,7 @@ fn run(repo: &Layout, args: &[&OsStr], stop: &AtomicBool) -> Result<Vec<u8>, Err
         .into_iter()
         .chain(options.iter().map(OsStr::new))
         .chain(args.iter().copied());
-    let out = run_git_cancellable("/".as_ref(), args, 8 * 1024 * 1024, Some(stop))?;
+    let out = run_git_cancellable("/".as_ref(), args, MAX_BYTES, Some(stop))?;
     if out.truncated {
         return Err(Error::Limit);
     }
@@ -61,46 +67,7 @@ pub fn history(
     offset: u32,
     stop: &AtomicBool,
 ) -> Result<Page, Error> {
-    let commit = tree::file_commit(&repo.root, oid, path, stop)?;
-    // --skip skips rename detection too. Replay the bounded prefix so a
-    // rename on an earlier page still selects the correct older path.
-    let count = offset.checked_add(PAGE as u32 + 1).ok_or(Error::Limit)?;
-    let limit = format!("--max-count={count}");
-    let mut args = log();
-    args.extend([
-        OsStr::new("--follow"),
-        OsStr::new("--find-renames"),
-        limit.as_ref(),
-        commit.as_ref(),
-        "--".as_ref(),
-        OsStr::from_bytes(path),
-    ]);
-    let bytes = run(repo, &args, stop)?;
-    let mut input = bytes.as_slice();
-    let mut rows = Vec::new();
-    let mut size = 0;
-    for i in 0..count {
-        let Some(row) = record::read(&mut input, commit.len())? else {
-            break;
-        };
-        if i < offset {
-            continue;
-        }
-        size += row.bytes();
-        if rows.len() == PAGE || size > PAGE_BYTES {
-            return Ok(Page {
-                rows,
-                lines: vec![],
-                has_more: true,
-            });
-        }
-        rows.push(row);
-    }
-    Ok(Page {
-        rows,
-        lines: vec![],
-        has_more: false,
-    })
+    History::open(repo, oid, path, stop)?.page(offset, stop)
 }
 
 // Incremental output has one range header per group, in traversal order.
@@ -168,11 +135,7 @@ pub fn blame(
         .checked_sub(offset)
         .ok_or(Error::InvalidRecord)?
         .min(PAGE);
-    let mut page = Page {
-        rows: vec![],
-        lines: vec![],
-        has_more: false,
-    };
+    let mut page = Page::default();
     if count == 0 {
         return Ok(page);
     }

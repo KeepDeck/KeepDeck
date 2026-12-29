@@ -17,6 +17,9 @@ use uuid::Uuid;
 pub(super) struct Table {
     data: OnceLock<Data>,
     offset: Mutex<usize>,
+    // The table belongs to one checkout and graph version. Retain one
+    // file walk, with no child process or open pipe between page reads.
+    history: Mutex<Option<trace::History>>,
 }
 
 struct Data {
@@ -185,6 +188,13 @@ impl Table {
         cancelled: &AtomicBool,
     ) -> Reply {
         checked(pin, cancelled, |checkout| {
+            let previous = {
+                let mut slot = self.history.lock().unwrap();
+                if cancelled.load(Ordering::Acquire) {
+                    return Err(GitFailure::Stale);
+                }
+                slot.take()
+            };
             let load = |side: GitCommitSide| -> Result<GitFileVersion, GitFailure> {
                 Ok(GitFileVersion {
                     content: content::blob(checkout, &side.oid, side.mode, cancelled)?,
@@ -245,18 +255,26 @@ impl Table {
                     ))))
                 }
                 Revision::Trace(r) => {
-                    let read = match r.mode {
-                        GitTraceMode::History => trace::history,
-                        GitTraceMode::Blame => trace::blame,
+                    let repo = checkout.layout();
+                    let path = path_bytes(&r.path);
+                    let page = match r.mode {
+                        GitTraceMode::History => {
+                            let mut walk = match previous {
+                                Some(walk) if walk.matches(repo, &r.commit, path) => walk,
+                                _ => trace::History::open(repo, &r.commit, path, cancelled)
+                                    .map_err(trace_failure)?,
+                            };
+                            let page = walk.page(r.offset, cancelled).map_err(trace_failure)?;
+                            let mut slot = self.history.lock().unwrap();
+                            if cancelled.load(Ordering::Acquire) {
+                                return Err(GitFailure::Stale);
+                            }
+                            *slot = Some(walk);
+                            page
+                        }
+                        GitTraceMode::Blame => trace::blame(repo, &r.commit, path, r.offset, cancelled)
+                            .map_err(trace_failure)?,
                     };
-                    let page = read(
-                        checkout.layout(),
-                        &r.commit,
-                        path_bytes(&r.path),
-                        r.offset,
-                        cancelled,
-                    )
-                    .map_err(trace_failure)?;
                     let count = match r.mode {
                         GitTraceMode::History => page.rows.len(),
                         GitTraceMode::Blame => page.lines.len(),
@@ -267,6 +285,7 @@ impl Table {
                         rows: page.rows.into_iter().map(Into::into).collect(),
                         lines: page.lines,
                         next_offset: page.has_more.then_some(r.offset + count as u32),
+                        limited: page.limited.then_some(true),
                     }))
                 }
                 Revision::File(r) => {

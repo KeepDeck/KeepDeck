@@ -144,4 +144,7 @@ pub struct GitTracePage {
     pub rows: Vec<super::GitGraphRow>,
     pub lines: Vec<u32>,
     pub next_offset: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub limited: Option<bool>,
 }

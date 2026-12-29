@@ -84,6 +84,7 @@ function TracePage(props: Props & {
         <Button size="sm" disabled={more == null} onClick={() => { if (more != null) next(more); }}>Next page</Button>
       </div>
       {status}
+      {value?.limited && <p role="status" className="kdg-note">File history limit reached. Older commits aren’t shown.</p>}
       {rows && (rows.length ? (
         <FixedList className="kdg-working kdg-trace" ariaLabel={blame ? "Line authors" : "File history"}
           items={{ length: rows.length, at: i => ({ row: rows[i], index: offset + i }) }}

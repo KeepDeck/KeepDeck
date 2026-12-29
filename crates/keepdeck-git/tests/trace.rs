@@ -72,6 +72,61 @@ fn the_selected_revision_survives_rename_deletion_and_worktree_edits() {
 }
 
 #[test]
+fn history_windows_follow_renames_and_stop_at_exact_boundaries() {
+    use keepdeck_git::spawns;
+    use std::fmt::Write;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-qb", "main"], b"");
+    let mut stream = String::new();
+    let subject = "s".repeat(1024);
+    for n in 1..=513 {
+        writeln!(
+            stream,
+            "commit refs/heads/main\ncommitter Test <test@example.invalid> {} +0000\ndata 1024\n{subject}",
+            1_700_000_000 + n
+        )
+        .unwrap();
+        if n == 450 {
+            stream.push_str("R old new\n\n");
+        } else {
+            let path = if n < 450 { "old" } else { "new" };
+            writeln!(stream, "M 100644 inline {path}\ndata 4\n{n:04}\n").unwrap();
+        }
+    }
+    git(root, &["fast-import", "--quiet"], stream.as_bytes());
+    let tip = git(root, &["rev-parse", "HEAD"], b"");
+    let repo = layout::discover(root).unwrap();
+    let stop = AtomicBool::new(false);
+    let mut walk = trace::History::open(&repo, &tip, b"new", &stop).unwrap();
+    assert!(!walk.matches(&repo, &tip, b"old"));
+    let mut seen = Vec::new();
+    for (offset, commands) in [(0, 1), (128, 2), (256, 2), (384, 1), (512, 2)] {
+        let before = spawns();
+        let page = walk.page(offset, &stop).unwrap();
+        assert_eq!(spawns() - before, commands, "offset {offset}");
+        assert_eq!(page.has_more, offset != 512);
+        assert!(!page.limited);
+        assert_eq!(page.rows.len(), if offset == 512 { 1 } else { 128 });
+        seen.extend(page.rows.into_iter().map(|row| row.commit.sha));
+    }
+    // Every commit, including the rename, touched the selected file.
+    let all = git(root, &["rev-list", "HEAD"], b"");
+    assert_eq!(seen, all.lines().collect::<Vec<_>>());
+    let before = spawns();
+    let back = walk.page(128, &stop).unwrap();
+    assert_eq!(spawns() - before, 1);
+    assert_eq!(back.rows[0].commit.sha, seen[128]);
+    assert!(walk.page(256, &AtomicBool::new(true)).is_err());
+
+    let exact = git(root, &["rev-parse", "HEAD~385"], b"");
+    let last = trace::history(&repo, &exact, b"old", 0, &stop).unwrap();
+    assert_eq!(last.rows.len(), 128);
+    assert!(!last.has_more && !last.limited);
+}
+
+#[test]
 fn a_merge_deletion_can_trace_the_second_parents_file() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

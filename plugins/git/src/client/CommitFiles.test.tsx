@@ -354,6 +354,20 @@ it("returns from an off-graph blame commit to the same byte path, page and scrol
   expect(host.querySelector('[aria-label="Line authors"]')?.textContent).toContain("first");
 });
 
+it("keeps the last readable history rows and explains why paging stopped", async () => {
+  const git = await inspect(added(0));
+  vi.mocked(git.fileTrace).mockResolvedValueOnce({
+    ok: true, value: { scope: "scope", version: "refs", rows: [origin], lines: [], nextOffset: null, limited: true },
+  });
+  await act(async () => present(host.querySelector<HTMLButtonElement>(".kdg-change"), "change").click());
+  await click("Open file");
+  await click("History");
+  const browser = present(host.querySelector(".kdg-revision"), "revision");
+  expect(browser.textContent).toContain("Original version");
+  expect(browser.textContent).toContain("File history limit reached");
+  expect([...browser.querySelectorAll("button")].find(button => button.textContent === "Next page")?.disabled).toBe(true);
+});
+
 it("offers retry only for temporary file history and blame failures", async () => {
   const git = await inspect(added(0));
   vi.mocked(git.fileTrace)

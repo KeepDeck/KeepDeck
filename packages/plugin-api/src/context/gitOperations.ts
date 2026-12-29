@@ -523,6 +523,8 @@ export interface GitTracePage {
   /** For blame, one zero-based index into rows per line, in file order. */
   lines: number[];
   nextOffset: number | null;
+  /** No continuation because the local history limit was reached. */
+  limited?: boolean;
 }
 
 export interface GitFile {
