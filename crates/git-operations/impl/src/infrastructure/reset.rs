@@ -120,17 +120,30 @@ impl Directory {
     }
 
     fn check(&self, journal: &Journal) -> Result<(), GitFailure> {
-        let parent = self
-            .path
-            .parent()
-            .ok_or(IndexJournal)?
-            .canonicalize()
-            .map_err(|_| IndexJournal)?;
-        let location = parent.join(self.path.file_name().ok_or(IndexJournal)?);
+        match fs::symlink_metadata(&self.path) {
+            Ok(m) if m.is_dir() && m.mode() & 0o077 == 0 => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            _ => return Err(IndexJournal),
+        }
+        // A first journal write can create its parent. Resolve the existing
+        // prefix before letting it create anything in another checkout.
+        let mut parent = self.path.parent().ok_or(IndexJournal)?;
+        while matches!(fs::symlink_metadata(parent), Err(e) if e.kind() == io::ErrorKind::NotFound)
+        {
+            parent = parent.parent().ok_or(IndexJournal)?;
+        }
+        let suffix = self.path.strip_prefix(parent).map_err(|_| IndexJournal)?;
+        if suffix
+            .components()
+            .any(|c| !matches!(c, std::path::Component::Normal(_)))
+        {
+            return Err(IndexJournal);
+        }
+        let location = parent.canonicalize().map_err(|_| IndexJournal)?.join(suffix);
         // Includes unregistered and linked worktrees reached through a symlink.
-        for ancestor in parent.ancestors() {
-            if !matches!(fs::symlink_metadata(ancestor.join(".git")),Err(e) if e.kind()==io::ErrorKind::NotFound)
-            {
+        for ancestor in location.ancestors() {
+            let marker = fs::symlink_metadata(ancestor.join(".git"));
+            if !matches!(marker, Err(e) if e.kind() == io::ErrorKind::NotFound) {
                 return Err(IndexJournal);
             }
         }
@@ -148,11 +161,7 @@ impl Directory {
                 }
             }
         }
-        match fs::symlink_metadata(&self.path) {
-            Ok(m) if m.is_dir() && m.mode() & 0o077 == 0 => Ok(()),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
-            _ => Err(IndexJournal),
-        }
+        Ok(())
     }
 
     fn entries(&self) -> Result<fs::ReadDir, GitFailure> {
@@ -289,6 +298,10 @@ pub(super) fn preview(
             evidence: plan.evidence,
         },
     ))))
+}
+
+pub(super) fn check_storage(c: &Checkout, journal: &Journal) -> Result<(), GitFailure> {
+    Directory::new(c, journal)?.check(journal)
 }
 
 pub(super) fn run(

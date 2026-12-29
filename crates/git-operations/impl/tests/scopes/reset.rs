@@ -211,11 +211,36 @@ async fn reset_uses_one_grant_and_recovers_outside_the_rotating_receipt_even_at_
 
 #[tokio::test]
 async fn refuse_archive_inside_a_different_checkout() {
-    let repo = tempfile::tempdir().unwrap();
     let other = tempfile::tempdir().unwrap();
     git(other.path(), &["init", "-q"]);
+    refuse_storage(other.path()).await;
+    assert!(!other.path().join("journal.reset").exists());
+    let missing = other.path().join("missing");
+    refuse_storage(&missing).await;
+    assert!(!missing.exists());
+}
+
+#[tokio::test]
+async fn refuse_a_linked_worktree_as_the_archive_directory() {
+    use std::os::unix::fs::PermissionsExt;
+    let other = tempfile::tempdir().unwrap();
+    fixture(other.path());
+    let home = tempfile::tempdir().unwrap();
+    let archive = home.path().join("journal.reset");
+    git(
+        other.path(),
+        &["worktree", "add", "--detach", archive.to_str().unwrap()],
+    );
+    fs::set_permissions(&archive, fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(archive.join(".git").is_file());
+    refuse_storage(home.path()).await;
+    assert_eq!(fs::read_dir(archive).unwrap().count(), 2);
+}
+
+async fn refuse_storage(home: &Path) {
+    let repo = tempfile::tempdir().unwrap();
     let oid = fixture(repo.path());
-    let (ops, owner, scope, _) = open(repo.path(), other.path()).await;
+    let (ops, owner, scope, _) = open(repo.path(), home).await;
     let version = ops
         .snapshot(owner.clone(), scope.clone())
         .await
@@ -248,6 +273,6 @@ async fn refuse_archive_inside_a_different_checkout() {
         .await,
         Err(GitFailure::IndexJournal)
     );
-    assert!(!other.path().join("journal.reset").exists());
+    assert!(!home.join("journal.json").exists());
     assert_eq!(fs::read(repo.path().join("file")).unwrap(), b"working");
 }

@@ -234,7 +234,10 @@ fn recorded(
             Approval::Remote(plan) => {
                 journal.begin_remote(checkout, id.clone(), plan.action.operation())
             }
-            Approval::Reset(plan) => journal.begin_reset(checkout, id.clone(), plan),
+            Approval::Reset(plan) => {
+                super::reset::check_storage(checkout, journal)?;
+                journal.begin_reset(checkout, id.clone(), plan)
+            }
             Approval::Stash(plan) => journal.begin_stash(checkout, id.clone(), plan),
             Approval::Tag(plan) => journal.begin_tag(checkout, id.clone(), plan.deleting),
             Approval::Branch(plan) => journal.begin_branch(checkout, id.clone(), plan),
