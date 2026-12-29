@@ -404,6 +404,20 @@ fn fixed_tips_walk_merge_and_nested_tag_once_in_both_object_formats() {
         assert_eq!(row.parents, [right, left]);
         assert!(row.subject_truncated);
         assert_eq!(row.commit.subject, "界".repeat(4096 / 3));
+        let lookup = |filter| {
+            let mut cursor = Cursor::open(repo, tips, Some(&filter)).unwrap();
+            let page = cursor.next_page(1).unwrap();
+            assert!(!page.has_more);
+            page.rows
+        };
+        assert_eq!(lookup(Filter::Sha(merge.to_uppercase())), [row.clone()]);
+        assert!(lookup(Filter::Sha(outer.clone())).is_empty());
+        assert_eq!(lookup(Filter::Tip(outer.clone()))[0].commit.sha, other);
+        assert!(lookup(Filter::Tip(file.clone())).is_empty());
+        assert!(matches!(
+            Cursor::open(repo, tips, Some(&Filter::Tip(root.clone()))),
+            Err(Error::InvalidRecord)
+        ));
         assert!(rows
             .iter()
             .any(|r| r.commit.sha == root && r.parents.is_empty()));

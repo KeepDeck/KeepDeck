@@ -45,6 +45,8 @@ pub enum Filter {
     Author(String),
     /// A hexadecimal prefix, including a complete object ID.
     Sha(String),
+    /// Resolve a pinned starting point, peeling tags to their commit.
+    Tip(String),
     /// Literal file or directory relative to the selected directory.
     Path(Vec<u8>),
 }
@@ -58,7 +60,7 @@ fn arguments(
     let mut args: Vec<_> = ARGS.iter().map(OsString::from).collect();
     let mut prefix = None;
     match filter {
-        None => (),
+        None | Some(Filter::Tip(_)) => (),
         Some(Filter::Message(text) | Filter::Author(text)) => {
             if text.len() > 4096 {
                 return Err(Error::Limit);
@@ -208,7 +210,20 @@ impl Cursor {
                 input.push(b'\n');
             }
         }
-        let (args, prefix) = arguments(filter, width.unwrap_or(64))?;
+        let (mut args, prefix) = arguments(filter, width.unwrap_or(64))?;
+        // Only a pinned tip is already known to be reachable. For an exact
+        // SHA keep the output filter too: a tag's own ID is not a commit ID.
+        let tip = match filter {
+            Some(Filter::Tip(oid)) if seen.contains(oid.as_str()) => Some(oid),
+            Some(Filter::Tip(_)) => return Err(Error::InvalidRecord),
+            _ => prefix.as_ref().filter(|oid| seen.contains(oid.as_str())),
+        };
+        if let Some(oid) = tip {
+            input.clear();
+            input.extend_from_slice(oid.as_bytes());
+            input.push(b'\n');
+            args.push("--no-walk=unsorted".into());
+        }
         let Some(width) = width else {
             let shared = Arc::new(Shared::default());
             shared.state.lock().unwrap().end = Some(Ok(()));

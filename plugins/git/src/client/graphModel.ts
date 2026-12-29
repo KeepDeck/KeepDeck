@@ -5,7 +5,7 @@ import { createHistory, type FirstPages } from "./history";
 import { createLanes, type LaneRow } from "./lanes";
 import type { Session } from "./session";
 
-export type SearchMode = Exclude<GitSearch["kind"], "clear">;
+export type SearchMode = Exclude<GitSearch["kind"], "clear" | "tip">;
 interface Results {
   mode: SearchMode;
   text: string;

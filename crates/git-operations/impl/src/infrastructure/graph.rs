@@ -117,6 +117,7 @@ fn consume(
                 Some(GitSearch::Message { text }) => Some(Filter::Message(text)),
                 Some(GitSearch::Author { text }) => Some(Filter::Author(text)),
                 Some(GitSearch::Sha { text }) => Some(Filter::Sha(text)),
+                Some(GitSearch::Tip { oid }) => Some(Filter::Tip(oid)),
                 Some(GitSearch::Path { path }) => Some(Filter::Path(match path {
                     GitName::Text(path) => path.into_bytes(),
                     GitName::Raw { bytes } => bytes,

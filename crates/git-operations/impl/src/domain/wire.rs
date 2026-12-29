@@ -104,6 +104,7 @@ pub enum GitSearch {
     Message { text: String },
     Author { text: String },
     Sha { text: String },
+    Tip { oid: String },
     Path { path: GitName },
     Clear,
 }

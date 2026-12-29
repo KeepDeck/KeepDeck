@@ -49,6 +49,8 @@ export type GitSearch =
   | { kind: "message"; text: string }
   | { kind: "author"; text: string }
   | { kind: "sha"; text: string }
+  /** Full direct OID from a snapshot ref or HEAD. Returns the target commit, if any. */
+  | { kind: "tip"; oid: string }
   | { kind: "path"; path: GitName }
   | { kind: "clear" };
 
