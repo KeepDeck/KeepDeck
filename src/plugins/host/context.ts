@@ -142,6 +142,18 @@ export function buildPluginContext(
   // Abort work on either viewer cancellation or context revocation.
   // Watch handles share the normal disposable lifetime.
   function withTrackedResources(services: PluginContext["services"]): PluginContext["services"] {
+    const capture = services.fs.previewScope;
+    const previewScope: typeof capture = capture && ((path, source) => {
+      const scope = !revoked && capture(path, source);
+      if (!scope) return null;
+      return {
+        current: () => !revoked && scope.current(),
+        subscribe(listener) {
+          if (revoked) return () => {};
+          return track({ dispose: scope.subscribe(listener) }).dispose;
+        },
+      };
+    });
     const open = services.fs.preview;
     const preview: typeof open = open && (async (path, signal) => {
       const doc = await whileActive(signal, (active) => open(path, active));
@@ -156,6 +168,7 @@ export function buildPluginContext(
       fs: {
         ...services.fs,
         ...(preview && { preview }),
+        ...(previewScope && { previewScope }),
         watch: (path, onChange) => trackWatch(services.fs.watch(path, onChange)),
       },
       git: {

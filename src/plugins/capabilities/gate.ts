@@ -53,6 +53,7 @@ export interface FsBackend {
     opts?: FsReadFileOptions,
   ): Promise<FsFile>;
   preview?: PluginFs["preview"];
+  previewScope?: PluginFs["previewScope"];
   readImage(documentPath: string, source: string): Promise<string>;
   watch(path: string, scope: FsScope, onChange: () => void): WatchHandle;
 }
@@ -258,6 +259,7 @@ export function createCapabilityGate(
   const fs: PluginFs = {
     ...(opts.builtin && manifest.capabilities.some((capability) => capability.kind === "fs") && {
       ...(backend.fs.preview && { preview: backend.fs.preview }),
+      ...(backend.fs.previewScope && { previewScope: backend.fs.previewScope }),
       readImage: (documentPath: string, source: string) =>
         backend.fs.readImage(documentPath, source),
     }),

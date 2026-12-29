@@ -1,4 +1,5 @@
 import type { WorkspaceRef } from "../domain/workspaceInstance";
+import type { CaptureFile } from "./fileOpenManager";
 import { createPluginViews, type ViewRegistration } from "./pluginViews";
 import { historyStores } from "./historyStores";
 import { invoke } from "@tauri-apps/api/core";
@@ -152,6 +153,7 @@ export function createPluginManager(
   commandRegistry: CommandRegistry,
   builtinPlugins?: BuiltinPlugins,
   gitOperations?: ReturnType<typeof createGitOperations>,
+  captureFile?: CaptureFile,
 ) {
   const pluginRegistries = createContributionRegistries();
 
@@ -296,17 +298,6 @@ export function createPluginManager(
     return [...roots];
   }
 
-  // A registered team directory may outlive its last pane. The fs grant
-  // covers only folders in the deck projection, even while the native
-  // generation still exists. Rust checks components and descriptor ancestry.
-  async function previewRead<T>(path: string, read: () => Promise<T>): Promise<T> {
-    const allowed = () => fsRoots("workspace").some(root => path.startsWith(root.replace(/\/+$/, "") + "/"));
-    if (!allowed()) throw "denied";
-    const result = await read();
-    if (!allowed()) throw "denied";
-    return result;
-  }
-
   const watchProjectDir = makeWatchFanout(
     {
       label: "fs",
@@ -396,11 +387,27 @@ export function createPluginManager(
       copyDir: pluginsFsWriteCopyDir,
     },
     fs: {
+      previewScope(path, source) {
+        const scope = captureFile?.(path);
+        if (!scope?.target || (source && (scope.target.workspace !== source.id || scope.target.instance !== source.instance))) {
+          return null;
+        }
+        return { current: scope.current, subscribe: scope.subscribe };
+      },
       async preview(path, signal) {
-        const { file, kind, version } = await previewRead(path, () => projectPreviewOpen(path, signal));
+        const scope = captureFile?.(path);
+        if (!scope?.target || !scope.current()) throw "denied";
+        const target = scope.target;
+        const { file, kind, version } = await projectPreviewOpen(path, signal, target);
+        if (!scope.current()) throw "denied";
         return {
           file, kind,
-          render: (mode, next) => previewRead(path, () => projectPreviewRender(path, version, mode, next)),
+          async render(mode, next) {
+            if (!scope.current()) throw "denied";
+            const result = await projectPreviewRender(path, version, mode, next, target);
+            if (!scope.current()) throw "denied";
+            return result;
+          },
         };
       },
       readImage: (documentPath, source) =>

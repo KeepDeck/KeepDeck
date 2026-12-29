@@ -367,12 +367,15 @@ describe("PluginHost", () => {
     }));
     const services = deps.services(manifest("p"), "builtin");
     services.fs.preview = open;
+    services.fs.previewScope = () => ({ current: () => true, subscribe: () => () => {} });
     let fs!: PluginServices["fs"];
     host.install({
       manifest: manifest("p", { capabilities: [{ kind: "fs", scope: "workspace" }] }),
       load: async () => ({ activate(ctx) { fs = ctx.services.fs; } }),
     }, "builtin");
     await host.activate("p");
+    const scope = fs.previewScope?.("/p");
+    expect(scope?.current()).toBe(true);
     const document = await fs.preview?.("/p");
     if (!document) throw new Error("Missing file preview");
     let finish!: () => void;
@@ -381,6 +384,8 @@ describe("PluginHost", () => {
     }));
     const result = document.render("image");
     const disabling = host.setEnabled("p", false);
+    expect(scope?.current()).toBe(false);
+    expect(fs.previewScope?.("/p")).toBeNull();
     expect(render.mock.calls[0][1]?.aborted).toBe(true);
     finish();
     await expect(result).rejects.toBe("cancelled");

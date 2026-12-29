@@ -693,6 +693,10 @@ describe("createCapabilityGate — fs", () => {
     const opts = { diagnostics: "silent" as const, log: fakeLog(), permissions: NO_PERMISSIONS, builtin: true };
     const files = manifest([{ kind: "fs", scope: "workspace" }]);
     backend.fs.preview = vi.fn();
+    backend.fs.previewScope = vi.fn();
+    expect(createCapabilityGate(files, backend, { ...opts, builtin: false }).fs.previewScope).toBeUndefined();
+    expect(createCapabilityGate(manifest([]), backend, opts).fs.previewScope).toBeUndefined();
+    expect(createCapabilityGate(files, backend, opts).fs.previewScope).toBe(backend.fs.previewScope);
     expect(createCapabilityGate(files, backend, { ...opts, builtin: false }).fs.preview).toBeUndefined();
     expect(createCapabilityGate(manifest([]), backend, opts).fs.preview).toBeUndefined();
     expect(createCapabilityGate(files, backend, opts).fs.preview).toBe(backend.fs.preview);

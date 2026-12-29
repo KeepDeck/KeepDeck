@@ -1,7 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import type { FileOpenHandler } from "@keepdeck/plugin-api";
 import type { Contribution } from "../plugins/registries/contributions";
-import { createFileOpenManager } from "./fileOpenManager";
+import { initialDeckState } from "../domain/deck";
+import { createWorkspaceInstance } from "../domain/workspaceInstance";
+import { createDeckStore } from "./deckStore";
+import { createFileAccess, createFileOpenManager } from "./fileOpenManager";
 
 const contribution = (
   pluginId: string,
@@ -99,5 +102,61 @@ describe("createFileOpenManager", () => {
     await expect(chain.open({ path: "/a" })).rejects.toThrow(
       "no app for this type",
     );
+  });
+});
+
+describe("terminal link ownership", () => {
+  const workspace = (id: string, cwd: string) => ({
+    id, cwd, name: id, instance: createWorkspaceInstance(), worktreeBaseDir: null, panes: [],
+  });
+
+  it("uses only the unique owner in the active workspace, including nested roots", async () => {
+    const outer = workspace("outer", "/repo");
+    const inner = workspace("inner", "/repo/nested");
+    const deck = createDeckStore({ ...initialDeckState, activeId: outer.id, workspaces: [outer, inner] });
+    const files = createFileAccess(deck);
+    const system = vi.fn(async () => {});
+    const chain = createFileOpenManager(() => [], system, vi.fn(), files.capture);
+    const path = "/repo/nested/document";
+    expect((await chain.open({ path })).via).toBe("superseded");
+    expect(system).not.toHaveBeenCalled();
+    expect(files.capture("/repo/nested-other/document").target?.workspace).toBe(outer.id);
+    deck.dispatch({ type: "selectWorkspace", id: inner.id });
+    expect(files.capture(path).target?.instance).toBe(inner.instance);
+    deck.dispatch({ type: "createWorkspace", workspace: workspace("alias", inner.cwd), at: "2026-01-01T00:00:00.000Z" });
+    expect(files.capture(path).current()).toBe(false);
+    expect((await chain.open({ path: "/outside/document" })).via).toBe("system");
+    files.dispose();
+  });
+
+  it.each(["switch", "reattach", "replace"])("drops the old assignment after a %s even at the same path", async reason => {
+    const ws = workspace("ws", "/repo");
+    const other = workspace("other", "/other");
+    const state = { ...initialDeckState, activeId: ws.id, workspaces: [ws, other] };
+    const deck = createDeckStore(state);
+    const files = createFileAccess(deck);
+    const path = "/repo/file";
+    const original = files.capture(path);
+    expect(original.current()).toBe(true);
+    let finish!: (value: boolean) => void;
+    const entry = contribution("files", "peek", () => new Promise(resolve => { finish = resolve; }));
+    const system = vi.fn(async () => {});
+    const chain = createFileOpenManager(() => [entry], system, vi.fn(), files.capture);
+    const slow = chain.open({ path });
+    if (reason === "switch") {
+      deck.dispatch({ type: "selectWorkspace", id: other.id });
+      deck.dispatch({ type: "selectWorkspace", id: ws.id });
+    } else if (reason === "reattach") {
+      deck.dispatch({ type: "hydrate", state: { ...state, workspaces: [{ ...ws, cwd: "/tmp/other" }] } });
+      deck.dispatch({ type: "hydrate", state });
+    } else {
+      deck.dispatch({ type: "hydrate", state: { ...state, workspaces: [workspace(ws.id, ws.cwd)] } });
+    }
+    finish(false);
+    expect((await slow).via).toBe("superseded");
+    expect(system).not.toHaveBeenCalled();
+    expect(original.current()).toBe(false);
+    expect(files.capture(path).current()).toBe(true);
+    files.dispose();
   });
 });

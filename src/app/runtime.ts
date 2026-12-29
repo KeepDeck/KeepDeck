@@ -28,7 +28,7 @@ import {
   tauriDownloadBackend,
   type DownloadBackend,
 } from "./downloadManager";
-import { createFileOpenManager } from "./fileOpenManager";
+import { createFileAccess, createFileOpenManager } from "./fileOpenManager";
 import { createJournalPersistence } from "./journalPersistence";
 import { handOverTeams } from "./teamsHandover";
 import type { UsageSession } from "../ipc/generated/usage/UsageSession";
@@ -255,11 +255,13 @@ export function createAppRuntime(
         return result.kind === "accepted";
       },
     }),
+    path => fileAccess.capture(path),
   );
   /** How a pane reads, for anything that has to name one. Read per call — a
    * plugin can be installed or removed while the deck is up. */
   const agentLabels = () => plugins.pluginRegistries.agents.list().map(({ entry }) => titleAgentOf(entry));
   const deckStore = createDeckStore(undefined, agentLabels, revision + 1);
+  const fileAccess = createFileAccess(deckStore);
   // The page life's one owner of pointer drags: one session for the whole
   // app, whichever view starts it — ended when the deck moves what it
   // stands on.
@@ -993,6 +995,7 @@ export function createAppRuntime(
       companionHellos?.dispose();
       companionDeclines?.dispose();
       paneUnbinds?.dispose();
+      fileAccess.dispose();
       pluginDeckBridge.dispose();
       for (const stop of stopSeats) stop();
       seats.dispose();
@@ -1037,6 +1040,7 @@ export function createAppRuntime(
       () => plugins.pluginRegistries.fileOpeners.list(),
       openPath,
       (message) => log.warn("web:file-open", message),
+      fileAccess.capture,
     ),
   };
 }

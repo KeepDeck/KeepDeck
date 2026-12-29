@@ -3,6 +3,9 @@ import { afterEach, expect, it, vi } from "vitest";
 import { API_VERSION, MIN_COMPATIBLE_API_VERSION, type PluginContext, type PluginManifest } from "@keepdeck/plugin-api";
 import { connectPluginGuest } from "../../packages/plugin-guest/src/connect";
 import { createWorkspaceInstance } from "../domain/workspaceInstance";
+import { initialDeckState } from "../domain/deck";
+import { createDeckStore } from "./deckStore";
+import { createFileAccess } from "./fileOpenManager";
 import { DEFAULT_SETTINGS } from "../domain/settings";
 import * as previewIpc from "../ipc/filePreview";
 import * as fsIpc from "../ipc/projectFs";
@@ -266,6 +269,9 @@ it.each(["fs", "git"] as const)("rechecks live %s grants when the deck changes",
 
   const wide = vi.fn<(ctx: PluginContext) => void>();
   const narrow = vi.fn<(ctx: PluginContext) => void>();
+  const workspace = { id: "ws", instance: createWorkspaceInstance(), cwd: "/repo", name: "ws", worktreeBaseDir: null, panes: [] };
+  const deck = createDeckStore({ ...initialDeckState, activeId: workspace.id, workspaces: [workspace] });
+  const files = createFileAccess(deck);
   const manager = createPluginManager(
     new DownloadManager(tauriDownloadBackend),
     { lease: vi.fn(), workspace: () => null, claimed: vi.fn() }, commands,
@@ -278,8 +284,9 @@ it.each(["fs", "git"] as const)("rechecks live %s grants when the deck changes",
       },
       load: async () => ({ activate: source === "git" ? wide : narrow }),
     })),
+    undefined,
+    files.capture,
   );
-  const workspace = { id: "ws", instance: createWorkspaceInstance(), cwd: "/repo", name: "ws", worktreeBaseDir: null, panes: [] };
   let open = true;
   const access = { workspaces: () => open ? [workspace] : [], setPluginSlot: vi.fn() };
   manager.wireDeckAccess(access);
@@ -295,19 +302,27 @@ it.each(["fs", "git"] as const)("rechecks live %s grants when the deck changes",
       file: { path, text: null, truncated: false, size: 12, isBinary: true, readBytes: 12 },
     });
     const render = vi.spyOn(previewIpc, "projectPreviewRender").mockImplementation(async () => {
-      open = false;
+      deck.dispatch({ type: "hydrate", state: initialDeckState });
       return { kind: "image", width: 3, height: 1, src: "late" };
     });
     await expect(preview("/repo-neighbor/image")).rejects.toBe("denied");
     expect(read).not.toHaveBeenCalled();
+    const capture = narrow.mock.calls[0][0].services.fs.previewScope;
+    expect(capture?.(path, { ...workspace, instance: "stale" })).toBeNull();
+    const scope = capture?.(path, workspace);
+    expect(scope?.current()).toBe(true);
     const document = await preview(path);
+    const target = { workspace: workspace.id, instance: workspace.instance, team: null, assignedAt: 0 };
+    expect(read).toHaveBeenCalledWith(path, expect.any(AbortSignal), target);
     document.file.path = "/repo/other";
     await expect(document.render("image")).rejects.toBe("denied");
-    expect(render).toHaveBeenCalledExactlyOnceWith(path, "original", "image", expect.any(AbortSignal));
+    expect(scope?.current()).toBe(false);
+    expect(render).toHaveBeenCalledExactlyOnceWith(path, "original", "image", expect.any(AbortSignal), target);
     await expect(document.render("image")).rejects.toBe("denied");
     expect(render).toHaveBeenCalledOnce();
     open = true;
   }
+  files.dispose();
   const limited = narrow.mock.calls[0][0].services[service];
   const owner = wide.mock.calls[0][0].services[service].watch("/repo", always);
   await owner.ready;

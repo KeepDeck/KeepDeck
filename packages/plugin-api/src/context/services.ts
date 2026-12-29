@@ -297,6 +297,12 @@ export interface PluginFs {
   /** Built-ins declaring fs only. Restricted to live workspace directories,
    * even with an everywhere grant. Abort on viewer close or replacement. */
   preview?(path: string, signal?: AbortSignal): Promise<FsPreview>;
+  /** Built-in previews capture their owner before asynchronous work. A null
+   * result means the file has no eligible owner in the active workspace. */
+  previewScope?(path: string, source?: WorkspaceRef): {
+    current(): boolean;
+    subscribe(listener: () => void): () => void;
+  } | null;
   /** Watch a directory for changes to its LISTING — a child added, removed, or
    * renamed, NOT a content edit. `onChange` fires (coalesced) when the entries
    * change; re-`readDir` to get the new listing. Passive OS notification, so
