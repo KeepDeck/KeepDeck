@@ -2,10 +2,7 @@
 //! expose the first frame, and PNG exposes its default image (including APNG).
 use crate::domain::{PreviewFailure as Failure, Raster, IMAGE_LIMIT, PIXELS, SIDE};
 use base64::{engine::general_purpose::STANDARD, Engine};
-use image::{
-    codecs::png::PngEncoder, DynamicImage, ImageDecoder, ImageEncoder, ImageError, ImageFormat,
-    ImageReader, Limits,
-};
+use image::{DynamicImage, ImageDecoder, ImageError, ImageFormat, ImageReader, Limits};
 use std::io::{self, Cursor, Write};
 
 const WORKING_BYTES: u64 = 64 * 1024 * 1024;
@@ -80,9 +77,14 @@ struct Output {
 
 impl Write for Output {
     fn write(&mut self, data: &[u8]) -> io::Result<usize> {
-        if data.len() > IMAGE_LIMIT as usize - self.data.len() {
+        if self.full || data.len() > IMAGE_LIMIT as usize - self.data.len() {
             self.full = true;
             return Err(io::Error::other("image_limit"));
+        }
+        let needed = self.data.len() + data.len();
+        if needed > self.data.capacity() {
+            let capacity = needed.next_power_of_two().min(IMAGE_LIMIT as usize);
+            self.data.reserve_exact(capacity - self.data.len());
         }
         self.data.extend_from_slice(data);
         Ok(data.len())
@@ -101,20 +103,30 @@ pub(super) fn decode_with_limit(bytes: &[u8], max_pixels: u64) -> Result<Raster,
     encode(pixels(bytes, max_pixels)?.into_rgba8())
 }
 
+// A whole-image encoder can buffer the complete compressed image before
+// Output sees a single pixel. Keep only the filter rows, zlib state and
+// one bounded IDAT chunk alongside the capped output.
+fn write_png(rgba: &image::RgbaImage, out: &mut Output) -> Result<(), png::EncodingError> {
+    let mut encoder = png::Encoder::new(out, rgba.width(), rgba.height());
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder.set_deflate_compression(png::DeflateCompression::Level(1));
+    let mut writer = encoder.write_header()?;
+    let mut stream = writer.stream_writer_with_size(32 * 1024)?;
+    stream.write_all(rgba.as_raw())?;
+    stream.finish()?;
+    writer.finish()
+}
+
 pub(super) fn encode(rgba: image::RgbaImage) -> Result<Raster, Failure> {
     let (width, height) = rgba.dimensions();
     let mut output = Output::default();
-    let result = PngEncoder::new(&mut output).write_image(
-        rgba.as_raw(),
-        width,
-        height,
-        image::ExtendedColorType::Rgba8,
-    );
+    let result = write_png(&rgba, &mut output);
     drop(rgba);
     if output.full {
         return Err(Failure::TooLarge);
     }
-    result.map_err(failure)?;
+    result.map_err(|_| Failure::Invalid)?;
     let mut src = String::with_capacity(22 + output.data.len().div_ceil(3) * 4);
     src.push_str("data:image/png;base64,");
     STANDARD.encode_string(output.data, &mut src);
@@ -124,6 +136,7 @@ pub(super) fn encode(rgba: image::RgbaImage) -> Result<Raster, Failure> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use image::ImageEncoder;
 
     #[test]
     fn only_a_static_png_leaves_the_decoder() {
@@ -146,6 +159,32 @@ mod tests {
             let image = image::load_from_memory(&png).unwrap();
             assert_eq!((image.width(), image.height()), (5, 3));
         }
+    }
+
+    #[test]
+    fn noisy_pixels_round_trip_across_bounded_png_chunks() {
+        let mut pixels = image::RgbaImage::new(160, 128);
+        let mut seed = 134237u32;
+        for byte in pixels.as_mut() {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            *byte = seed as u8;
+        }
+        let mut output = Output::default();
+        write_png(&pixels, &mut output).unwrap();
+        let mut chunks = &output.data[8..]; // Skip the PNG signature.
+        let mut count = 0;
+        while !chunks.is_empty() {
+            let len = u32::from_be_bytes(chunks[..4].try_into().unwrap()) as usize;
+            if &chunks[4..8] == b"IDAT" {
+                assert!(len <= 32 * 1024);
+                count += 1;
+            }
+            chunks = &chunks[12 + len..]; // Length, type, data and CRC.
+        }
+        assert!(count > 1);
+        assert_eq!(image::load_from_memory(&output.data).unwrap().into_rgba8(), pixels);
     }
 
     #[test]

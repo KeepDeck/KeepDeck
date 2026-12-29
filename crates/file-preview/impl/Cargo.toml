@@ -10,6 +10,8 @@ cssparser = "0.36"
 html5ever = "0.38"
 url = "2"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+moxcms = "0.8.1"
+png = "0.18.1"
 keepdeck-fs = { path = "../../keepdeck-fs" }
 keepdeck-fsm = { path = "../../keepdeck-fsm" }
 keepdeck-lifecycle-api = { path = "../../lifecycle/api" }
