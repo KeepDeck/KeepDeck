@@ -398,8 +398,11 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
         if (source.stream === "plan") {
           if (!("token" in value) || !value.token) return failure("stale");
           pending.planKind = "amend" in value ? "commit" : "access" in value ? "contact" : "operation";
-          if ((!("relation" in value) || value.relation !== "current") &&
-              (!("conflicts" in value) || !value.conflicts.length)) pending.planToken = value.token;
+          // New rewrites stay preview-only until an interrupted replay can
+          // be reconciled. A verified pause has its own one-shot approval.
+          const actionable = !("relation" in value) ||
+            (value.rewrite ? !!value.rewrite.resume : value.relation !== "current");
+          if (actionable && (!("conflicts" in value) || !value.conflicts.length)) pending.planToken = value.token;
         }
         if ("selection" in value) {
           if (pending.rows && pending.rows.selection !== value.selection) return failure("stale");
@@ -669,9 +672,9 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
         (key, attempt) => ipc.compareLocal(key, scope, { version, index, view, attempt })),
       conflict: (scope, version, index) => versioned({ stream: "conflict", index }, scope, version,
         (key, attempt) => ipc.conflict(key, scope, { version, index, attempt })),
-      planIntegration: (scope, version, kind, target, reference) =>
+      planIntegration: (scope, version, kind, target, reference, rewrite) =>
         versioned({ stream: "plan" }, scope, version,
-          (key, attempt) => ipc.planIntegration(key, scope, { version, kind, target, reference, attempt })),
+          (key, attempt) => ipc.planIntegration(key, scope, { version, kind, target, reference, attempt, ...rewrite && { rewrite } })),
       planContact: (scope, version, name, direction, access, purpose) =>
         versioned({ stream: "plan" }, scope, version,
           (key, attempt) => ipc.planContact(key, scope, { version, name, direction, access, purpose, attempt })),

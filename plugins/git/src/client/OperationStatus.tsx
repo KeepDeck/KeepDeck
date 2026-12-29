@@ -1,3 +1,5 @@
+import { Button } from "@keepdeck/ui-kit";
+import type { PlanTarget } from "./objectMenu";
 import { Choices, type ActionControls } from "./ConflictActions";
 import { operationOptions } from "./resolutionOptions";
 import type { GitOperation, GitSnapshot } from "@keepdeck/plugin-api";
@@ -6,7 +8,7 @@ function commit(oid: string | null) {
   return oid ? <code title={oid}>{oid.slice(0, 10)}</code> : "unknown";
 }
 
-function description(operation: Exclude<GitOperation, { kind: "none" }>) {
+function description(operation: Exclude<GitOperation, { kind: "none" | "rewrite" }>) {
   switch (operation.kind) {
     case "rebase":
       return <>
@@ -24,11 +26,30 @@ function description(operation: Exclude<GitOperation, { kind: "none" }>) {
   }
 }
 
-export function OperationStatus({ snapshot, conflicts, controls, drafts }: {
+export function OperationStatus({ snapshot, conflicts, controls, drafts, review }: {
+  review?(target: PlanTarget): void;
   snapshot: GitSnapshot; conflicts: number; controls: ActionControls; drafts: boolean;
 }) {
   const operation = snapshot.repository?.operation;
   if (!operation || operation.kind === "none") return null;
+  if (operation.kind === "rewrite") {
+    const stop = operation.status;
+    if (stop.kind === "unknown") return <div className="kdg-operation" role="alert">
+      Interactive rebase state could not be verified. Inspect HEAD, the index and your original branch before making changes.
+    </div>;
+    const open = (abort: boolean) => review?.({ kind: "rebase", oid: stop.target, reference: null,
+      rewrite: { kind: "resume", id: stop.id, abort, message: null } });
+    return <div role="status" className="kdg-operation kd-selectable">
+      <strong>Interactive rebase · {stop.group} of {stop.total}</strong>
+      <span>{stop.conflict ? "Conflict" : "Edit"} · {commit(stop.oid)} on <bdi>{stop.branch}</bdi></span>
+      <span>{conflicts ? conflicts + " unresolved" : "Stage your changes before continuing."}</span>
+      <Button size="sm" disabled={controls.busy || drafts || !review || !stop.canContinue}
+        onClick={() => open(false)}>Review continuation</Button>
+      <Button size="sm" disabled={controls.busy || drafts || !review || !stop.canAbort}
+        onClick={() => open(true)}>Review abort</Button>
+      {!stop.canAbort && <span>Abort is unavailable because the paused files or index could not be verified.</span>}
+    </div>;
+  }
   const options = operationOptions(snapshot, conflicts);
   return (
     <div role="status" className="kdg-operation kd-selectable">

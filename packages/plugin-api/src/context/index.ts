@@ -221,6 +221,7 @@ export type {
 } from "./services.ts";
 export type {
   GitChange, GitCommitChange, GitCommitKind, GitCommitPage, GitCommitRange, GitRangeChoice, GitCommitRequirements, GitCommitResult, GitCommitSide,
+  GitRewriteRequest, GitRewritePlan, GitRewriteStep, GitRewriteStatus,
   GitConflictAction, GitConflictChoice, GitConflictOutcome, GitIntegrationKind, GitIntegrationPlan, GitBranchAction, GitBranchPlan,
   GitReflog, GitReflogReason, GitReflogEntry,
   GitAccess, GitDirection, GitContact, GitContactPurpose, GitAdvertisement, GitFetchPlan, GitPushPlan, GitPushCheck, GitPendingPush, GitTrackingChange,

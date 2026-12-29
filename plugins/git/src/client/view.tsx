@@ -410,9 +410,9 @@ function Panel({ session, graph, git, preview, clipboard }: {
         <Button size="sm" onClick={() => setPinned(undefined)}>Clear</Button>
       </div>}
       {snapshot && repo && <OperationStatus key={snapshot.scope + snapshot.version} snapshot={snapshot}
-        controls={actions} conflicts={conflicts} drafts={preview.hasDrafts()} />}
+        controls={actions} conflicts={conflicts} drafts={preview.hasDrafts()} review={integration.open} />}
       {snapshot && integration.preview && <IntegrationPreview preview={integration.preview}
-        busy={actions.busy || preview.hasDrafts()} close={integration.close} replan={integration.open}
+        busy={actions.busy || preview.hasDrafts()} close={integration.close} replan={integration.open} edit={integration.edit}
         start={(plan, click) => {
           void session.startPlan(snapshot, plan, click);
           integration.close();

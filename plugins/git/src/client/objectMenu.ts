@@ -1,4 +1,4 @@
-import type { GitBranchAction, GitIntegrationKind, GitGraphRow, GitRangeChoice, GitRemote, GitWorktree, WorkspaceSnapshot } from "@keepdeck/plugin-api";
+import type { GitBranchAction, GitIntegrationKind, GitRewriteRequest, GitGraphRow, GitRangeChoice, GitRemote, GitWorktree, WorkspaceSnapshot } from "@keepdeck/plugin-api";
 import type { MenuAction } from "@keepdeck/ui-kit";
 import { canOpenWorktree, type NavigationItem } from "./navigationModel";
 import type { GraphModel } from "./graphModel";
@@ -7,7 +7,7 @@ import { branchLabels, remoteLabels, remoteRefusals, worktreeLabels, worktreeRef
 export type GitItem = NavigationItem | GitGraphRow;
 export type OpenMenu = (point: { x: number; y: number }, item: GitItem) => void;
 
-export type PlanTarget = { kind: GitIntegrationKind; oid: string; reference: string | null; ffOnly?: boolean };
+export type PlanTarget = { kind: GitIntegrationKind; oid: string; reference: string | null; ffOnly?: boolean; rewrite?: GitRewriteRequest };
 export type BranchTarget = { kind: GitBranchAction["kind"]; oid: string | null; reference: string | null };
 export type TagTarget =
   | { kind: "create"; commit: string }
@@ -76,6 +76,8 @@ export function actionsFor(item: GitItem, workspace: WorkspaceSnapshot, graph: G
     ...branches?.tag ? [{ id: "createTag", label: "Create tag here…",
       onSelect: () => branches.tag?.({ kind: "create", commit: item.oid }) }] : [],
     ...integrate(item.oid),
+    ...plan ? [{ id: "interactiveRebase", label: "Interactive rebase after this commit…",
+      onSelect: () => plan({ kind: "rebase", oid: item.oid, reference: null, rewrite: { kind: "plan", steps: null } }) }] : [],
     { id: "sha", label: "Copy commit SHA", onSelect: () => copy(item.oid) },
     { id: "subject", label: "Copy commit subject", disabled: !item.subject || item.subjectTruncated,
       onSelect: () => copy(item.subject) },

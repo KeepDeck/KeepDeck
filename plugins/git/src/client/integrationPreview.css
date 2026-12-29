@@ -28,3 +28,20 @@
 }
 .kdg-integration li { padding: 3px 0; }
 .kdg-integration code { font-family: var(--kd-font-mono); color: var(--kd-text-2); }
+
+.kdg-rewrite { display: grid; gap: 8px; }
+.kdg-rewrite p { margin: 0; color: var(--kd-text-2); }
+.kdg-rewrite summary { cursor: pointer; }
+.kdg-rewrite-row { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+.kdg-rewrite-row bdi { flex: 1 1 8em; }
+.kdg-rewrite li { border-block-start: 1px solid var(--kd-seam); }
+.kdg-rewrite textarea, .kdg-rewrite select {
+  color: inherit;
+  background: var(--kd-hover);
+  border: 1px solid var(--kd-seam);
+  border-radius: 4px;
+  padding: 4px;
+  font: inherit;
+}
+.kdg-rewrite textarea { width: 100%; box-sizing: border-box; resize: vertical; }
+.kdg-rewrite-message { white-space: pre-wrap; overflow-wrap: anywhere; }

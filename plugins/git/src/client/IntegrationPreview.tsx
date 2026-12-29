@@ -1,41 +1,56 @@
-import type { GitIntegrationPlan, GitOperations, GitResult, GitSnapshot } from "@keepdeck/plugin-api";
+import type { GitIntegrationPlan, GitOperations, GitResult, GitRewriteRequest, GitSnapshot } from "@keepdeck/plugin-api";
 import { Button } from "@keepdeck/ui-kit";
 import { useLayoutEffect, useState } from "react";
 import type { PlanTarget } from "./objectMenu";
 import { reasons } from "./GitActivity";
 import { gitName } from "./names";
+import { RewriteEditor, RewriteResult } from "./RewriteEditor";
 import "./integrationPreview.css";
 
 interface Preview {
   target: PlanTarget;
+  original?: GitIntegrationPlan;
+  pending: boolean;
   result?: GitResult<GitIntegrationPlan>;
 }
 
-export function useIntegration(git: GitOperations, snapshot: GitSnapshot | undefined, interactive: boolean, place: string) {
+export function useIntegration(git: Pick<GitOperations, "planIntegration">, snapshot: GitSnapshot | undefined, interactive: boolean, place: string) {
   const [preview, setPreview] = useState<Preview>();
   const graph = snapshot?.repository?.graphVersion;
   useLayoutEffect(() => setPreview(undefined), [interactive, place, snapshot?.scope, snapshot?.version, graph]);
   return {
     preview,
     close: () => setPreview(undefined),
+    edit(rewrite: GitRewriteRequest) {
+      setPreview(current => current?.original ? {
+        target: { ...current.target, rewrite }, original: current.original, pending: false,
+      } : current);
+    },
     open(target: PlanTarget) {
       if (!snapshot || !interactive) return;
       const { scope, version, head } = snapshot;
-      const request = { target };
+      const sameDraft = target === preview?.target;
+      const request: Preview = { target, pending: true, original: sameDraft ? preview?.original : undefined };
       setPreview(request);
       function accept(result: GitResult<GitIntegrationPlan>) {
         if (result.ok) {
           const plan = result.value;
-          if (plan.scope !== scope || plan.version !== version || plan.kind !== target.kind ||
-              plan.target !== target.oid || plan.reference !== target.reference || head.kind !== "branch" ||
-              plan.branch !== head.branch || plan.head !== head.oid || !plan.token) {
+          const resume = target.rewrite?.kind === "resume" ? target.rewrite : undefined;
+          const matches = resume
+            ? head.kind === "detached" && plan.rewrite?.resume?.id === resume.id && plan.rewrite.resume.abort === resume.abort
+            : head.kind === "branch" && plan.branch === head.branch && plan.head === head.oid && !plan.rewrite?.resume;
+          if (!matches || plan.scope !== scope || plan.version !== version || plan.kind !== target.kind ||
+              plan.target !== target.oid || plan.reference !== target.reference || !plan.token ||
+              !!plan.rewrite !== !!target.rewrite) {
             result = { ok: false, error: "stale" };
           }
         }
-        setPreview(current => current === request ? { target, result } : current);
+        const original = request.original ?? (result.ok && result.value.rewrite ? result.value : undefined);
+        setPreview(current => current === request ? { target, original, result, pending: false } : current);
       }
-      void git.planIntegration(snapshot.scope, snapshot.version, target.kind, target.oid, target.reference)
-        .then(accept, () => accept({ ok: false, error: "unavailable" }));
+      const args = [scope, version, target.kind, target.oid, target.reference] as const;
+      const pending = target.rewrite ? git.planIntegration(...args, target.rewrite) : git.planIntegration(...args);
+      void pending.then(accept, () => accept({ ok: false, error: "unavailable" }));
     },
   };
 }
@@ -46,16 +61,18 @@ function consequence(plan: GitIntegrationPlan) {
   return plan.kind === "merge" ? "Create a merge commit." : "Replay these commits with new IDs.";
 }
 
-export function IntegrationPreview({ preview, busy, close, start, replan }: {
+export function IntegrationPreview({ preview, busy, close, start, replan, edit }: {
+  edit(request: GitRewriteRequest): void;
   preview: Preview;
   busy: boolean;
   close(): void;
   replan(target: PlanTarget): void;
   start(plan: GitIntegrationPlan, click: MouseEvent): void;
 }) {
-  const { target, result } = preview;
+  const { target, result, original, pending } = preview;
   const plan = result?.ok ? result.value : undefined;
-  const name = target.ffOnly ? "Fast-forward" : target.kind === "merge" ? "Merge" : "Rebase";
+  const name = target.rewrite?.kind === "resume" ? target.rewrite.abort ? "Abort rebase" : "Continue rebase"
+    : target.rewrite ? "Interactive rebase" : target.ffOnly ? "Fast-forward" : target.kind === "merge" ? "Merge" : "Rebase";
   const refused = target.ffOnly && plan?.relation !== "fastForward";
   const ref = target.reference?.replace(/^refs\/(heads|remotes)\//, "");
   const source = <bdi title={target.oid}>{ref && gitName(ref) + " "}{target.oid.slice(0, 10)}</bdi>;
@@ -63,16 +80,30 @@ export function IntegrationPreview({ preview, busy, close, start, replan }: {
   return (
     <section className="kdg-integration" aria-label={name + " preview"}>
       <header>
-        <strong>{target.kind === "merge" ? <>{name} {source} into {branch ?? "current branch"}</>
+        <strong>{target.rewrite ? <>Interactive rebase after {source} · {branch ?? "current branch"}</>
+          : target.kind === "merge" ? <>{name} {source} into {branch ?? "current branch"}</>
           : <>Rebase {branch ?? "current branch"} onto {source}</>}</strong>
         <Button size="sm" onClick={close}>Cancel</Button>
-        {plan && !refused && plan.relation !== "current" &&
+        {original && !plan && !pending &&
+          <Button size="sm" disabled={busy} onClick={() => replan(target)}>Review plan</Button>}
+        {plan && !refused && (plan.rewrite ? plan.rewrite.resume : plan.relation !== "current") &&
           <button type="button" className="kd-btn kd-btn--sm kd-btn--primary" disabled={busy}
             data-git-plan={plan.token} onClick={event => start(plan, event.nativeEvent)}>{name}</button>}
       </header>
-      {!result ? <span role="status">Checking history…</span>
-        : !result.ok && <span role="alert">{reasons[result.error]}</span>}
-      {plan && <>
+      {target.rewrite?.kind === "plan" && <span role="status">
+        Preview only. Starting an interactive rebase is unavailable while recovery after interruption is under review.
+      </span>}
+      {pending && <span role="status">Checking history…</span>}
+      {result && !result.ok && <span role="alert">{reasons[result.error]}</span>}
+      {original && target.rewrite && <div className="kdg-rewrite">
+        <RewriteEditor original={original} request={target.rewrite} edit={edit} />
+        {plan?.rewrite && <>
+          {plan.published && !plan.rewrite.resume?.abort &&
+            <strong role="alert">At least one commit is on a remote-tracking branch. Rebasing rewrites shared history.</strong>}
+          <RewriteResult plan={plan.rewrite} />
+        </>}
+      </div>}
+      {plan && !plan.rewrite && <>
         {refused && plan.relation === "diverged"
           ? <div>
             <p role="alert">Branches have diverged. Fast-forward only cannot update this branch.</p>

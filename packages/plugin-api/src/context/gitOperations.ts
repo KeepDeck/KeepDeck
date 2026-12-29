@@ -30,11 +30,33 @@ export type GitConflictAction =
   | { kind: "continue" }
   | { kind: "skip" }
   | { kind: "abort" };
-export type GitConflictOutcome = "completed" | "conflict" | "partial" | "unknown";
+export type GitConflictOutcome = "completed" | "paused" | "conflict" | "partial" | "unknown";
 
 export type GitIntegrationKind = "merge" | "rebase";
 
+export interface GitRewriteStep {
+  oid: string;
+  action: "pick" | "squash" | "fixup" | "edit" | "drop";
+  message: string | null;
+}
+
+export type GitRewriteRequest =
+  | { kind: "plan"; steps: GitRewriteStep[] | null }
+  | { kind: "resume"; id: string; abort: boolean; message: string | null };
+
+export interface GitRewritePlan {
+  steps: GitRewriteStep[];
+  groups: { members: string[]; message: string }[];
+  resume?: { id: string; group: number; abort: boolean; stamp: string };
+}
+
+export type GitRewriteStatus =
+  | { kind: "unknown" }
+  | { kind: "paused"; id: string; branch: string; target: string; group: number; total: number;
+      oid: string; message: string; conflict: boolean; canAbort: boolean; canContinue: boolean };
+
 export interface GitIntegrationPlan {
+  rewrite?: GitRewritePlan;
   scope: string;
   version: string;
   token: string;
@@ -251,7 +273,7 @@ export type GitIndexRecovery =
   | { kind: "remote"; id: string; at: number; operation: GitRemoteAction["kind"]; status: PublicationStatus }
   | { kind: "branch"; id: string; at: number; operation: GitBranchAction["kind"]; head: string | null;
     target: string; status: PublicationStatus }
-  | { kind: "integration"; id: string; at: number; stopped: boolean; operation: GitIntegrationKind; head: string;
+  | { kind: "integration"; rewrite?: string; id: string; at: number; stopped: boolean; operation: GitIntegrationKind; head: string;
     target: string; status: PublicationStatus; observed: "original" | "target" | "other" | "unknown";
     index: "same" | "changed" | "unknown" }
   | { kind: "conflict"; id: string; at: number; stopped: boolean; action: GitConflictAction; status: PublicationStatus }
@@ -500,6 +522,7 @@ export type GitDetail =
 export type GitRebaseBackend = "merge" | "apply";
 export type GitOperation =
   | { kind: "none" }
+  | { kind: "rewrite"; status: GitRewriteStatus }
   | { kind: "merge"; heads: string[] }
   | { kind: "rebase"; backend: GitRebaseBackend; onto: string | null; step: number; total: number; head: string | null }
   | { kind: "am"; step: number; total: number }
@@ -709,7 +732,8 @@ export interface GitOperations {
   applyConflict(scope: string, version: string, action: GitConflictAction, token: string | null, click: MouseEvent):
     Promise<GitResult<GitConflictOutcome> & { receiptId?: string }>;
   /** Preview a full commit ID, optionally pinned to a branch reference. */
-  planIntegration(scope: string, version: string, kind: GitIntegrationKind, target: string, reference: string | null):
+  planIntegration(scope: string, version: string, kind: GitIntegrationKind, target: string, reference: string | null,
+    rewrite?: GitRewriteRequest):
     Promise<GitResult<GitIntegrationPlan>>;
   tag(scope: string, version: string, name: string): Promise<GitResult<GitTag>>;
   planTag(scope: string, version: string, action: GitTagAction): Promise<GitResult<GitTagPlan>>;

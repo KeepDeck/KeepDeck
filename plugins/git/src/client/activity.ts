@@ -183,7 +183,8 @@ export function createActivity() {
         record(target, { ...receipt, action: "operation", command: recovery.operation, previousHead: recovery.head ?? undefined,
           observation: recovery.kind === "integration" && outcome === "unknown"
             ? { observed: recovery.observed, index: recovery.index } : undefined,
-          outcome: recovery.kind === "integration" && recovery.stopped ? "conflict" : outcome === "applied" ? "completed" : outcome });
+          outcome: recovery.kind === "integration" && recovery.stopped
+            ? recovery.rewrite ? "paused" : "conflict" : outcome === "applied" ? "completed" : outcome });
       } else if (recovery.kind === "push" || recovery.kind === "stash") {
         record(target, { ...receipt, action: "operation", command: recovery.operation,
           outcome: outcome === "applied" ? "completed" : outcome });
