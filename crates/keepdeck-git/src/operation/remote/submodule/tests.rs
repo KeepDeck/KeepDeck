@@ -59,6 +59,43 @@ fn parent_repo(root: &Path, target: &str, url: &str) -> Checkout {
 }
 
 #[test]
+fn local_update_accepts_only_the_relative_registration_resolved_by_git() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let lib = root.join("lib");
+    fs::create_dir(&lib).unwrap();
+    git(&lib, &["init", "-qb", "main"], b"");
+    let oid = commit(&lib, b"target");
+    let old = commit(&lib, b"old");
+    let c = parent_repo(root, &oid, "../lib.git");
+    git(root, &["remote", "add", "origin", URL], b"");
+    git(root, &["submodule", "init", "--", "lib"], b"");
+    let key = "submodule.vendor/lib.url";
+    let expected = "https://example.invalid/team/lib.git";
+    assert_eq!(git(root, &["config", key], b""), expected);
+    let request = || {
+        let version = snapshot::read(&c, true).unwrap().version;
+        preview(&c, &version, selection(&oid, Some(old.clone())))
+    };
+    let stale = request().unwrap();
+    git(
+        root,
+        &["config", key, "https://example.invalid/other.git"],
+        b"",
+    );
+    assert!(matches!(request(), Err(Error::Unsupported)));
+    assert!(stale.publish(&c).is_err());
+    assert_eq!(git(&lib, &["rev-parse", "HEAD"], b""), old);
+    git(root, &["config", key, expected], b"");
+    git(root, &["remote", "add", "peer", "git@example.invalid:t/r"], b"");
+    git(root, &["config", "branch.main.remote", "peer"], b"");
+    assert!(matches!(request(), Err(Error::Unsupported)));
+    git(root, &["config", key, "git@example.invalid:t/lib.git"], b"");
+    assert_eq!(request().unwrap().publish(&c), Ok(Outcome::Completed));
+    assert_eq!(git(&lib, &["rev-parse", "HEAD"], b""), oid);
+}
+
+#[test]
 fn init_registers_an_absorbed_module_at_the_indexed_ancestor_only_after_confirmation() {
     let tmp = tempfile::tempdir().unwrap();
     let server = tempfile::tempdir().unwrap();

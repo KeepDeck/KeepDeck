@@ -102,7 +102,60 @@ fn settings<'a>(raw: &'a [u8], name: &str) -> Result<BTreeMap<&'a str, &'a str>,
     Ok(result)
 }
 
-fn registration(c: &Checkout, path: &[u8]) -> Result<Option<Registration>, Error> {
+// Git init resolves a relative declaration against the current branch's
+// fetch remote, treating the repository name as a directory. Only compare
+// this result with an existing registration. It never authorizes contact.
+fn registered_relative(
+    c: &Checkout,
+    branch: Option<&[u8]>,
+    declared: &str,
+    registered: &str,
+) -> Result<bool, Error> {
+    if !declared.starts_with("../") && !declared.starts_with("./") {
+        return Ok(false);
+    }
+    let settings = config::Settings::read(c)?;
+    let remote = branch
+        .map(std::str::from_utf8)
+        .transpose()
+        .map_err(|_| Unsupported)?
+        .and_then(|name| settings.tracking.get(name))
+        .and_then(|info| info.remote.as_deref())
+        .unwrap_or("origin");
+    let base = settings
+        .remotes
+        .get(remote)
+        .and_then(|info| info.url.as_deref())
+        .ok_or(Unsupported)?;
+    let base = base.strip_suffix('/').unwrap_or(base);
+    let path = if base.starts_with("git@") {
+        base.split_once(':')
+    } else {
+        base.split_once("://")
+            .and_then(|(_, rest)| rest.split_once('/'))
+    };
+    let (_, mut path) = path.ok_or(Unsupported)?;
+    let prefix = &base[..base.len() - path.len()];
+    let mut tail = declared;
+    while let Some((part, rest)) = tail.split_once('/') {
+        match part {
+            "." => (),
+            ".." if !path.is_empty() => path = path.rsplit_once('/').map_or("", |(dir, _)| dir),
+            ".." => return Err(Unsupported),
+            _ => break,
+        }
+        tail = rest;
+    }
+    let separator = if path.is_empty() { "" } else { "/" };
+    let resolved = format!("{prefix}{path}{separator}{tail}");
+    Ok(!tail.is_empty() && config::valid_url(&resolved) && registered == resolved)
+}
+
+fn registration(
+    c: &Checkout,
+    path: &[u8],
+    branch: Option<&[u8]>,
+) -> Result<Option<Registration>, Error> {
     let root = open_dir(c.selected()).map_err(|_| Changed)?;
     let Some(file) = operation::marker(&root, ".gitmodules", 1024 * 1024)? else {
         return Ok(None);
@@ -137,9 +190,12 @@ fn registration(c: &Checkout, path: &[u8]) -> Result<Option<Registration>, Error
     let url = *declared.get("url").ok_or(Unsupported)?;
     let config = config_rows(c, &["config", "--includes", "-z", "--list"])?;
     let local = settings(&config, name)?;
-    if local.get("url").is_some_and(|u| *u != url)
-        || local.get("active").is_some_and(|v| *v != "true")
-    {
+    if let Some(&registered) = local.get("url") {
+        if registered != url && !registered_relative(c, branch, url, registered)? {
+            return Err(Unsupported);
+        }
+    }
+    if local.get("active").is_some_and(|v| *v != "true") {
         return Err(Unsupported);
     }
     Ok(Some(Registration {
@@ -180,7 +236,7 @@ fn parent(
     if submodule::links(c, None)?.get(&selection.path) != Some(&selection.index) {
         return Err(Changed);
     }
-    registration(c, &selection.path)
+    registration(c, &selection.path, snap.status.branch.as_deref())
 }
 
 fn clean(child: &Checkout, expected: Option<&str>) -> Result<String, Error> {
