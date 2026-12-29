@@ -1,5 +1,6 @@
 //! One synchronous transaction. Its subject is fixed at admission. A new
 //! grant, even one for that same subject, cannot substitute for the original.
+use keepdeck_discussions_api::anchor::{Anchor, Comparison};
 use keepdeck_discussions_api::{
     Draft, Failure, Message, Operation, Presentation, Reply, Request, Source,
 };
@@ -16,6 +17,7 @@ pub enum Subject {
 /// instance, resource and operation. Every lock must check that binding,
 /// cancellation, expiry and the forgotten-workspace gate. Revocation and
 /// deletion synchronize on the same lock, including revoke then regrant.
+/// A create grant also binds the selection verified by the source owner.
 /// Only lifecycle can obtain the cleanup grant for a forgotten workspace.
 pub trait Authority {
     type Grant;
@@ -47,8 +49,14 @@ pub(crate) enum Event<'a> {
 
 /// Each lookup has already selected only the caller's rows at the target.
 pub(crate) enum Facts {
-    Previous { draft: Draft, opened_review: bool },
-    Review(Option<u32>),
+    Previous {
+        draft: Draft,
+        opened_review: bool,
+    },
+    Review {
+        round: Option<u32>,
+        git_source: Option<Comparison>,
+    },
     Message(Option<Draft>),
     List(Vec<Draft>),
     Cleanup,
@@ -72,6 +80,7 @@ pub(crate) enum Effect {
     Inspect,
     Append {
         write: Write,
+        anchor: Option<Anchor>,
         key: String,
         body: String,
     },
@@ -119,6 +128,25 @@ pub(crate) fn update(state: &State, event: Event<'_>) -> Next<State, Effect> {
     }
 }
 
+/// The shared Git snapshot is the lowercase hex of the full comparison.
+/// Provenance and the right to select these lines belong to the source owner.
+pub(crate) fn valid_anchor(anchor: &Anchor, presentation: &Presentation) -> bool {
+    if !anchor.valid() {
+        return false;
+    }
+    match (anchor, presentation) {
+        (Anchor::ArtifactV1(_), Presentation::Artifact { .. }) => true,
+        (Anchor::GitV1(git), Presentation::Git { snapshot }) => {
+            const HEX: &[u8] = b"0123456789abcdef";
+            git.comparison
+                .iter()
+                .flat_map(|&byte| [HEX[usize::from(byte >> 4)], HEX[usize::from(byte & 15)]])
+                .eq(snapshot.bytes())
+        }
+        _ => false,
+    }
+}
+
 fn valid(operation: &Operation) -> bool {
     let (target, request) = match operation {
         Operation::ForgetWorkspace { workspace } => return !workspace.is_empty(),
@@ -143,7 +171,13 @@ fn valid(operation: &Operation) -> bool {
     };
     presented
         && match request {
-            Request::Create { key, .. } | Request::Edit { key, .. } => !key.is_empty(),
+            Request::Create { key, anchor, .. } => {
+                !key.is_empty()
+                    && anchor
+                        .as_ref()
+                        .is_none_or(|a| valid_anchor(a, &target.presentation))
+            }
+            Request::Edit { key, .. } => !key.is_empty(),
             Request::Read { version, .. } => version.is_none_or(|v| v > 0),
             Request::List => true,
         }
@@ -163,9 +197,13 @@ fn decide(request: &Request, facts: Facts) -> Effect {
         ) => {
             let same = match request {
                 Request::Create {
-                    review_uid, body, ..
+                    review_uid,
+                    body,
+                    anchor,
+                    ..
                 } => {
                     draft.version == 1
+                        && *anchor == draft.anchor
                         && *body == draft.body
                         && opened_review == review_uid.is_none()
                         && review_uid
@@ -196,15 +234,22 @@ fn decide(request: &Request, facts: Facts) -> Effect {
                 review_uid,
                 key,
                 body,
+                anchor,
             },
-            Facts::Review(round),
+            Facts::Review { round, git_source },
         ) => {
             let round = match (review_uid, round) {
                 (Some(_), Some(round)) => round,
                 (None, None) => 1,
                 _ => return Answer(Err(Failure::Missing)),
             };
+            if let (Some(Anchor::GitV1(git)), Some(existing)) = (anchor, git_source) {
+                if git.source != existing {
+                    return Answer(Err(Failure::Conflict));
+                }
+            }
             Effect::Append {
+                anchor: anchor.clone(),
                 write: Write::Create {
                     review_uid: review_uid.clone(),
                     round,
@@ -233,6 +278,7 @@ fn decide(request: &Request, facts: Facts) -> Effect {
                 version: current.version + 1,
             };
             Effect::Append {
+                anchor: current.anchor,
                 write,
                 key: key.clone(),
                 body: body.clone(),

@@ -1,6 +1,7 @@
 //! An operation names work, never its author. The owner checks the original
 //! grant for this exact operation, including the current workspace instance.
 pub mod anchor;
+use anchor::Anchor;
 use serde::Serialize;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -46,6 +47,8 @@ pub enum Request {
     /// None opens a parallel review. Some adds a separate private thread.
     Create {
         review_uid: Option<String>,
+        /// The source owner verifies the selection against the exact target.
+        anchor: Option<Anchor>,
         key: String,
         body: String,
     },
@@ -78,6 +81,8 @@ pub enum Operation {
 pub struct Draft {
     pub message: Message,
     pub thread_id: String,
+    /// Original selection, shared by every revision of the thread.
+    pub anchor: Option<Anchor>,
     pub round: u32,
     pub version: u32,
     pub body: String,

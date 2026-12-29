@@ -42,18 +42,22 @@ impl<A: Authority> Store<A> {
         let tx = db
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(unavailable)?;
-        match tx
+        let version = tx
             .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
-            .map_err(unavailable)?
-        {
+            .map_err(unavailable)?;
+        match version {
             0 => {
                 tx.execute_batch(include_str!("schema.sql"))
                     .map_err(unavailable)?;
                 tx.execute("INSERT INTO profile VALUES (1, ?1)", [uuid()])
                     .map_err(unavailable)?;
             }
-            1 => {}
+            1 | 2 => {}
             _ => return Err(Failure::Unavailable),
+        }
+        if version < 2 {
+            tx.execute_batch(include_str!("anchors.sql"))
+                .map_err(unavailable)?;
         }
         let profile: String = tx
             .query_row("SELECT uuid FROM profile WHERE singleton = 1", [], |row| {
