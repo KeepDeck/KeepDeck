@@ -138,6 +138,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
     closeArtifacts,
     review,
     closeReview,
+    openTasksFromReview,
     openTaskFromArtifacts,
     openTasks,
     closeTasks,
@@ -487,7 +488,8 @@ function App({ runtime }: { runtime: AppRuntime }) {
             />
           )}
           {review && (
-            <ReviewDialog review={review} workspace={active} onClose={closeReview} canClose={canCloseDialog} />
+            <ReviewDialog review={review} workspace={active} onClose={closeReview} canClose={canCloseDialog}
+              tasks={tasks} onOpenTask={openTasksFromReview} />
           )}
           {tasksOpen && (
             <TasksDialog

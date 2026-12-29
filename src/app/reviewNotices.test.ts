@@ -27,7 +27,8 @@ function setup() {
     pending: vi.fn(async () => [notice]),
     received: vi.fn(async () => {}),
     open: vi.fn(async () => [{ thread: "thread", location: null }]),
-    thread: vi.fn(async () => ({ root: { id: "m", round: 1, body: "comment" }, quote: "original", replies: [], next: null })),
+    link: vi.fn(async () => {}),
+    thread: vi.fn(async () => ({ tasks: [], root: { id: "m", round: 1, body: "comment" }, quote: "original", replies: [], next: null })),
     changed: async (cb: () => void) => {
       wake = cb;
       return () => {};

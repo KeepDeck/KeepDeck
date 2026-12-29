@@ -2,6 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it } from "vitest";
+import { createWorkspaceInstance } from "../domain/workspaceInstance";
 import { useModalRouter } from "./useModalRouter";
 import { present } from "@keepdeck/plugin-api/testing";
 
@@ -36,6 +37,28 @@ function mount() {
 }
 
 describe("useModalRouter", () => {
+  it("only replaces a live review with its own workspace's task", () => {
+    const { router, render } = mount();
+    const focus = { workspaceId: "ws-1", taskId: "task-1" };
+    act(() => router().showReview({
+      workspace: { id: focus.workspaceId, instance: createWorkspaceInstance() },
+      number: 7, choices: [{ thread: "thread", location: null }],
+      current: () => true, subscribe: () => () => {},
+      thread: async () => null, link: async () => false,
+    }));
+    expect(router().canOpenDialog).toBe(false);
+    act(() => router().openTasksFromReview({ ...focus, workspaceId: "ws-2" }));
+    expect(router().tasksOpen).toBe(false);
+    render(true);
+    act(() => router().openTasksFromReview(focus));
+    expect(router().tasksOpen).toBe(false);
+    render(false);
+    act(() => router().openTasksFromReview(focus));
+    expect(router().review).toBeNull();
+    expect(router().tasksFocus).toEqual(focus);
+    expect(router().tasksOpen).toBe(true);
+  });
+
   it("holds one dialog at a time and refuses to open over a transaction", () => {
     const { render, router } = mount();
     let opened = false;

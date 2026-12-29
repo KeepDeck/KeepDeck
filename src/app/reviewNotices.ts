@@ -2,7 +2,7 @@ import { createReviewFeed } from "./reviewFeed";
 import type { NotificationSource } from "../domain/notifications";
 import { isWorkspaceInstance } from "../domain/workspaceInstance";
 import type { GitTarget } from "../ipc/generated/gitOperations/GitTarget";
-import { reviewNotices, type NoticeThread, type ReviewChoice, type ReviewScope } from "../ipc/reviewNotices";
+import { reviewNotices, type NoticeThread, type ReviewChoice, type ReviewTask, type ReviewScope } from "../ipc/reviewNotices";
 import { reviewPublished, reviewTitle } from "../presentation/reviewNoticeWords";
 import type { NotificationCenter } from "./notificationCenter";
 import { getSettings, subscribeSettings } from "./settingsManager";
@@ -22,6 +22,7 @@ export interface ReviewDestination {
   choices: ReviewChoice[];
   current(): boolean;
   subscribe(listener: () => void): () => void;
+  link(id: string, task: ReviewTask): Promise<boolean>;
   thread(id: string, after: number): Promise<NoticeThread | null>;
 }
 
@@ -99,6 +100,10 @@ export function createReviewNotices(notify: NotificationCenter["notify"], port =
         subscribe(listener) {
           listeners.add(listener);
           return () => listeners.delete(listener);
+        },
+        async link(id, task) {
+          if (!live(scope)) return false;
+          return port.link(scope, source, id, task).then(() => live(scope), () => false);
         },
         async thread(id, after) {
           if (!live(scope)) return null;

@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import { present } from "@keepdeck/plugin-api/testing";
-import { teamedWorkspaces } from "../app/testing";
+import { boardsShut, teamedWorkspaces } from "../app/testing";
 import type { ReviewDestination } from "../app/reviewNotices";
 import { ReviewDialog } from "./ReviewDialog";
 
@@ -20,7 +20,9 @@ it("selects the original lines, pages replies and hides the entire discussion on
     ],
     current: () => live,
     subscribe(listener) { wake = listener; return () => {}; },
+    link: vi.fn(),
     thread: vi.fn(async (id: string, after: number) => ({
+      tasks: [],
       root: { id, body: id + " comment", round: 1 },
       quote: id === "second" ? "old code" : null,
       replies: after ? [{ id: "m", body: "new reply", round: 2 }] : [],
@@ -28,7 +30,7 @@ it("selects the original lines, pages replies and hides the entire discussion on
     })),
   };
   try {
-    await act(async () => root.render(<ReviewDialog review={review} workspace={workspace} onClose={vi.fn()} canClose />));
+    await act(async () => root.render(<ReviewDialog review={review} workspace={workspace} tasks={boardsShut()} onOpenTask={vi.fn()} onClose={vi.fn()} canClose />));
     expect(document.body.textContent).toContain("first comment");
     const select = present(document.querySelector("select"), "discussion selector");
     await act(async () => {

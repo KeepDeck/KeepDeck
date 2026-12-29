@@ -628,6 +628,7 @@ export function useAppController(runtime: AppRuntime) {
     closeArtifacts: modal.closeArtifacts,
     review: modal.review,
     closeReview: modal.closeReview,
+    openTasksFromReview: modal.openTasksFromReview,
     /** The Tasks door, gated like the artifacts one: null while the
      * feature is off, so the bar shows no way into a refusal. */
     openTasks: tasksDoors.open,

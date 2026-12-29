@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { NoticeThread, ReviewChoice, ReviewDestination } from "../app/reviewNotices";
+import { useReviewTasks, type TaskDoors } from "../app/useReviewTasks";
 import type { Workspace } from "../domain/deck";
 import { reviewLocation, reviewTitle, reviewUnavailable } from "../presentation/reviewNoticeWords";
 import { Button } from "../ui/Button";
@@ -11,14 +12,14 @@ function label({ location }: ReviewChoice) {
   return location ? reviewLocation(location.path, location.side, location.lines) : "General comment";
 }
 
-interface Props {
+interface Props extends Omit<TaskDoors, "workspace"> {
   review: ReviewDestination;
   workspace: Workspace | null;
   canClose: boolean;
   onClose(): void;
 }
 
-export function ReviewDialog({ review, workspace, canClose, onClose }: Props) {
+export function ReviewDialog({ review, workspace, tasks, onOpenTask, canClose, onClose }: Props) {
   const surface = useRef<HTMLDivElement>(null);
   useEscape(onClose, canClose, surface);
   const live = useSyncExternalStore(review.subscribe, review.current);
@@ -42,14 +43,16 @@ export function ReviewDialog({ review, workspace, canClose, onClose }: Props) {
                 <option key={item.thread} value={item.thread}>{index + 1}. {label(item)}</option>)}
             </select>
           )}
-          <Discussion key={choice.thread} review={review} choice={choice} deny={setUnavailable} />
+          <Discussion key={choice.thread} review={review} choice={choice} deny={setUnavailable}
+            doors={{ workspace, tasks, onOpenTask }} />
         </> : <p role="status">{reviewUnavailable}</p>}
       </div>
     </ModalOverlay>
   );
 }
 
-function Discussion({ review, choice, deny }: {
+function Discussion({ review, choice, deny, doors }: {
+  doors: TaskDoors;
   review: ReviewDestination;
   choice: ReviewChoice;
   deny(value: true): void;
@@ -86,6 +89,50 @@ function Discussion({ review, choice, deny }: {
           {data.next === after ? "Loading…" : "More replies"}
         </Button>
       )}
+      <TaskLinks review={review} choice={choice} linked={data.tasks} doors={doors} deny={deny} />
     </section>
+  );
+}
+
+function TaskLinks({ review, choice, doors, linked, deny }: {
+  review: ReviewDestination;
+  choice: ReviewChoice;
+  doors: TaskDoors;
+  linked: string[];
+  deny(value: true): void;
+}) {
+  const view = useReviewTasks(doors, review, choice.thread, linked, deny);
+  const [creating, setCreating] = useState(false);
+  return (
+    <footer>
+      <h3>Linked tasks</h3>
+      {view.available ? <>
+        {view.linked.map((task, index) => task
+          ? <Button key={task.uid} size="sm" onClick={() => view.open(task.uid)}>{task.id} · {task.title}</Button>
+          : <p key={index}>Linked task unavailable</p>)}
+        <div className="review-dialog__actions">
+          {creating ?
+            <input aria-label="Task title" className="form__input" value={view.title} disabled={view.sending}
+              onChange={event => view.setTitle(event.target.value)} placeholder="New task title" /> :
+            <input aria-label="Existing task" className="form__input" value={view.key} disabled={view.sending}
+              onChange={event => view.setKey(event.target.value)} placeholder="task-123" />}
+          {creating ?
+            <Button disabled={view.sending || !view.title.trim()} onClick={() => {
+              void view.create().then(() => setCreating(false));
+            }}>Create and link</Button> :
+            <Button disabled={view.sending || !view.canLink} onClick={() => void view.attach()}>Link task</Button>}
+          <Button variant="ghost" disabled={view.sending} onClick={() => setCreating(!creating)}>
+            {creating ? "Use existing task" : "New task"}
+          </Button>
+        </div>
+        {creating && <small>Only the title is sent to Tasks. The new task starts unassigned.</small>}
+        {!creating && view.key.trim() && <small>{view.candidate?.title ?? "No matching task on this board"}</small>}
+        {view.issue && <p role="status">{{
+          create: "Could not create the task. Check the title and try again.",
+          link: "Could not confirm the link. Retry with the existing task key.",
+          uncertain: "Check the board before creating another task. The save was not confirmed.",
+        }[view.issue]}</p>}
+      </> : <small>Task board unavailable</small>}
+    </footer>
   );
 }

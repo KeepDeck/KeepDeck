@@ -138,6 +138,12 @@ export function useModalRouter({
     setTasksFocus(focus);
     setTasksOpen(true);
   };
+  const openTasksFromReview = (focus: TaskFocus) => {
+    if (!review?.current() || transactionOpen || review.workspace.id !== focus.workspaceId) return;
+    setReview(null);
+    setTasksFocus(focus);
+    setTasksOpen(true);
+  };
   const closeTasks = () => {
     if (transactionOpen) return;
     setTasksOpen(false);
@@ -243,6 +249,7 @@ export function useModalRouter({
     openTasks,
     openTeamBoard,
     openTasksFromArtifacts,
+    openTasksFromReview,
     openTasksFromGoTo,
     closeTasks,
     focusTask,

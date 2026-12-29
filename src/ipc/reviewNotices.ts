@@ -28,7 +28,14 @@ export interface ReviewPost {
   round: number;
 }
 
+export interface ReviewTask {
+  task: string;
+  uid: string;
+  life: number;
+}
+
 export interface NoticeThread {
+  tasks: string[];
   root: ReviewPost;
   quote: string | null;
   replies: ReviewPost[];
@@ -44,5 +51,7 @@ export const reviewNotices = {
     invoke<ReviewChoice[]>("review_notices", { owner, key, action: { kind: "threads", review, publication } }),
   thread: ({ owner, key }: ReviewScope, { review, publication }: ReviewLink, thread: string, after: number) =>
     invoke<NoticeThread>("review_notices", { owner, key, action: { kind: "thread", review, publication, thread, after } }),
+  link: ({ owner, key }: ReviewScope, { review, publication }: ReviewLink, thread: string, { task, uid, life }: ReviewTask) =>
+    invoke<void>("review_notices", { owner, key, action: { kind: "linkTask", review, publication, thread, task, uid, life } }),
   changed: (refresh: () => void) => listen("review-published", refresh),
 };

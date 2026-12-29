@@ -38,3 +38,7 @@
   font-family: var(--kd-font-mono);
   font-size: var(--kd-font-small);
 }
+
+.review-dialog footer { border-top: 1px solid var(--kd-seam); padding-top: 14px; }
+.review-dialog__actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 8px 0; }
+.review-dialog__actions input { flex: 1 1 160px; }
