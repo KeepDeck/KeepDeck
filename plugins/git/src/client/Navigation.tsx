@@ -60,7 +60,8 @@ export function Navigation({ workspace, teamId, referenceGroups, initialFolded, 
   const canTag = !!addTag;
   const showRemotes = !!remotes;
   const expanded = remotes && !folded.has("remotes");
-  const list = useSettings(expanded ? remotes : undefined);
+  // A folded group still needs its address matches to render the filtered heading.
+  const list = useSettings(expanded || filter.trim() ? remotes : undefined);
   const showTrees = !!worktrees && !folded.has("directories");
   const visible = worktrees?.visible;
   useLayoutEffect(() => {

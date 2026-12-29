@@ -1300,6 +1300,19 @@ it("previews the effects of a push-only edit separately from changing the fetch 
   expect(startPlan).not.toHaveBeenCalled();
 });
 
+it("keeps Remotes available when folding an address match without tracking refs", async () => {
+  const { remotes } = await client([], [origin]);
+  filter("example.test");
+  const heading = () => present([...host.querySelectorAll<HTMLButtonElement>(".kdg-nav-group")]
+    .find(button => button.textContent?.includes("Remotes")), "remotes heading");
+  act(() => heading().click());
+  expect(heading().getAttribute("aria-expanded")).toBe("false");
+  expect(host.querySelector(".kdg-nav-item")).toBeNull();
+  act(() => heading().click());
+  expect(item("origin").title).toContain(origin.url);
+  expect(remotes).toHaveBeenCalledOnce();
+});
+
 it("demands fresh settings only when expanded and ignores a late settings read", async () => {
   const { remotes, menu, planRemote, startPlan } = await client([], [origin, { name: "hidden", url: null, push: null }]);
   const group = present([...host.querySelectorAll<HTMLButtonElement>(".kdg-nav-group")]
