@@ -114,7 +114,7 @@ Call `snapshot(scope)` for a fresh observation. It returns HEAD, changes relativ
 
 Status reads track changes to the recorded submodule commit without scanning nested working files. When `submodulesUnchecked` is true, the snapshot cannot establish whether those files are clean, even if `changes` is empty. Show that limitation alongside the file list. The older `services.git.status` contract cannot represent incomplete coverage and rejects these results.
 
-Status reads and index previews use the same filter restrictions. A configured driver can remain unused. If Git needs an external clean or process filter to compare a file, the read fails instead of running the driver or silently treating raw bytes as the stored content.
+Status and index preparation disable the external clean and process filters found in the effective Git configuration. A configured driver can remain unused. If a comparison requires a disabled filter, the read fails. Keep the error visible and leave the selection available for refresh.
 
 Conflicts can persist without an operation marker. Staging a resolution can clear conflicts while an operation is still stopped. Never select a continuation from an ambiguous or incomplete operation.
 
@@ -133,6 +133,8 @@ Each range has a zero-based `edit` in `comparison.edits`, a `side` of `before` o
 Only tracked text modifications with the same regular file mode and path throughout are eligible. Each side and the result must fit in 1 MiB. A selection that would join an unterminated line to another line fails. Stage also rejects conversions that would change the displayed bytes. On a stale comparison keep the original selection for review and require a new click. Never reuse positions on different content or fall back to the entire file.
 
 A group is accepted or rejected as a whole. An `indexTooLarge` result means the request exceeded a limit, such as 4,096 paths, 16 MiB of working files for Stage or a 64 MiB index. A rename can contribute two paths. Let the user choose a smaller group when possible. An `indexUnsupported` result covers cases such as a selected gitlink or a file with a filter attribute. Refreshing alone cannot remove either restriction.
+
+The click authorizes an index edit only. KeepDeck disables the filesystem monitor and redirects file-based hooks for local Git commands. Index edits also disable configured hooks when writing the temporary index and verifying HEAD. A configuration that exceeds the inspection limit blocks the edit. The service reads driver and hook names before launching Git. A concurrent change to configuration can introduce a new name between those steps, so these checks assume stable configuration.
 
 Rust resolves the byte paths from its own snapshot and builds a temporary index. The latest candidate is valid for up to one minute in this selection. Closing the scope discards any unconfirmed plan. Before publishing, the service obtains a lifecycle hold and checks the checkout, HEAD, index and inputs under Git locks. A second request with the same plan ID can report progress or the previous result. It cannot apply the plan twice.
 
