@@ -6,7 +6,7 @@ mod stream;
 #[cfg(test)]
 mod tests;
 
-use crate::{cmd, head::is_commit_sha, Commit, GitError};
+use crate::{cmd, guard, head::is_commit_sha, Commit, GitError};
 use std::collections::{HashSet, VecDeque};
 use std::ffi::OsString;
 use std::path::Path;
@@ -18,8 +18,6 @@ const PAGE_BYTES: usize = 512 * 1024;
 const START_BYTES: usize = 16 * 1024 * 1024;
 const QUEUE: usize = 8;
 const ARGS: &[&str] = &[
-    "--no-optional-locks",
-    "--no-replace-objects",
     "--literal-pathspecs",
     "log",
     "--topo-order",
@@ -229,11 +227,7 @@ impl Cursor {
             shared.state.lock().unwrap().end = Some(Ok(()));
             return Ok(Self { shared });
         };
-        let (mut command, args) = cmd::git_command(repo, args);
-        // Older Git versions require the transport restriction as well.
-        command
-            .env("GIT_NO_LAZY_FETCH", "1")
-            .env("GIT_ALLOW_PROTOCOL", "");
+        let (command, args) = guard::command_os(repo, args.iter().map(OsString::as_os_str));
         stream::start(command, args, input, width, prefix)
     }
 

@@ -1,4 +1,4 @@
-//! Git commands for reading status and editing a private index.
+//! Local Git reads and private index edits.
 use crate::{cmd, GitError};
 use std::collections::HashSet;
 use std::ffi::OsStr;
@@ -7,9 +7,16 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-// Git must not run a post-index-change or reference-transaction hook for
-// scratch files or a verify-only transaction. Keep object lookups local.
 pub(crate) fn command(dir: &Path, args: &[&str]) -> (Command, Vec<String>) {
+    command_os(dir, args.iter().map(OsStr::new))
+}
+
+// Even diff-tree can read the working index and invoke core.fsmonitor.
+// Hooks must also stay off for scratch indexes and verify-only transactions.
+pub(crate) fn command_os<'a>(
+    dir: &Path,
+    args: impl IntoIterator<Item = &'a OsStr>,
+) -> (Command, Vec<String>) {
     let (mut git, shown) = cmd::git_command(
         dir,
         [
@@ -23,15 +30,23 @@ pub(crate) fn command(dir: &Path, args: &[&str]) -> (Command, Vec<String>) {
             "core.splitIndex=false",
         ]
         .into_iter()
-        .chain(args.iter().copied()),
+        .map(OsStr::new)
+        .chain(args),
     );
+    // Deny every transport even on Git versions without the lazy-fetch switch.
     git.env("GIT_ALLOW_PROTOCOL", "")
         .env("GIT_NO_LAZY_FETCH", "1")
+        .env("GIT_TERMINAL_PROMPT", "0")
         .env_remove("GIT_ICASE_PATHSPECS")
         .env_remove("GIT_LITERAL_PATHSPECS")
         .env_remove("GIT_GLOB_PATHSPECS")
         .env_remove("GIT_NOGLOB_PATHSPECS");
     (git, shown)
+}
+
+pub(crate) fn read(dir: &Path, args: &[&str], cap: usize) -> Result<cmd::CappedBytes, GitError> {
+    let (git, shown) = command(dir, args);
+    run(git, shown, cap)
 }
 
 // Writing an index can rehash a racily clean file outside the selected

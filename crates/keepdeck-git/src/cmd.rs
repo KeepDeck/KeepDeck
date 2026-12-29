@@ -180,22 +180,13 @@ where
 }
 
 /// Local-only capped read whose owner can revoke it even while stdout is blocked.
-pub(crate) fn run_git_cancellable<I, S>(
+pub(crate) fn run_git_cancellable<'a>(
     dir: &Path,
-    args: I,
+    args: impl IntoIterator<Item = &'a OsStr>,
     max_bytes: usize,
     cancelled: &AtomicBool,
-) -> Result<CappedBytes, GitError>
-where
-    I: IntoIterator<Item = S>,
-    S: AsRef<OsStr>,
-{
-    let (mut command, shown) = git_command(dir, args);
-    // Even metadata queries can fetch promised objects. Deny every transport
-    // as a backstop for Git versions without the lazy-fetch switch.
-    command
-        .env("GIT_NO_LAZY_FETCH", "1")
-        .env("GIT_ALLOW_PROTOCOL", "");
+) -> Result<CappedBytes, GitError> {
+    let (command, shown) = crate::guard::command_os(dir, args);
     run_interruptible(
         command,
         Stdio::null(),
@@ -207,11 +198,9 @@ where
 }
 
 pub(crate) fn probe_paths(dir: &Path, flags: &[&str]) -> Result<Vec<u8>, GitError> {
-    let args = ["rev-parse", "--path-format=absolute"]
-        .into_iter()
-        .chain(flags.iter().copied());
-    let (command, shown) = git_command(dir, args);
-    let out = run(command, shown, Some(64 * 1024), Some(GIT_TIMEOUT))?;
+    let mut args = vec!["rev-parse", "--path-format=absolute"];
+    args.extend_from_slice(flags);
+    let out = crate::guard::read(dir, &args, 64 * 1024)?;
     if out.truncated {
         return Err(GitError::InvalidInput(
             "Git directory response exceeded the limit".into(),

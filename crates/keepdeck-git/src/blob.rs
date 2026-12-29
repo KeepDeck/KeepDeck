@@ -5,6 +5,7 @@
 //! say) needs the whole file on each side. The working tree's side is a plain
 //! file read; these are the sides only git can produce.
 
+use std::ffi::OsStr;
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
@@ -47,13 +48,7 @@ pub fn read_oid(
     let cat = |arg: &str, limit| {
         let out = run_git_cancellable(
             repo,
-            [
-                "--no-optional-locks",
-                "--no-replace-objects",
-                "cat-file",
-                arg,
-                oid,
-            ],
+            ["cat-file", arg, oid].map(OsStr::new),
             limit,
             cancelled,
         )?;

@@ -5,6 +5,33 @@ use std::io::Write;
 use std::sync::atomic::AtomicBool;
 use support::{git, tree};
 
+#[cfg(unix)]
+#[test]
+fn comparing_commits_does_not_run_the_worktree_fsmonitor() {
+    use std::{fs, os::unix::fs::PermissionsExt};
+
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    git(dir, &["init", "-q"], b"");
+    fs::write(dir.join("file"), "before").unwrap();
+    git(dir, &["add", "file"], b"");
+    git(dir, &["commit", "-qm", "base"], b"");
+    let base = git(dir, &["rev-parse", "HEAD"], b"");
+    fs::write(dir.join("file"), "after").unwrap();
+    git(dir, &["commit", "-qam", "edit"], b"");
+    let tip = git(dir, &["rev-parse", "HEAD"], b"");
+
+    // Even diff-tree can consult the checkout's populated index.
+    let monitor = dir.join(".git/monitor");
+    fs::write(&monitor, "#!/bin/sh\necho ran > .git/ran\nexit 1\n").unwrap();
+    fs::set_permissions(&monitor, fs::Permissions::from_mode(0o755)).unwrap();
+    git(dir, &["config", "core.fsmonitor", ".git/monitor"], b"");
+    let changes = read(dir, &tip, Some(&base), &AtomicBool::new(false)).unwrap();
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].kind, Kind::Modified);
+    assert!(!dir.join(".git/ran").exists());
+}
+
 #[test]
 fn raw_changes_keep_both_sides_and_distinguish_empty_from_absent() {
     for format in ["sha1", "sha256"] {

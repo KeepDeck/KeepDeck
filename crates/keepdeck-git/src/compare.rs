@@ -1,6 +1,7 @@
 //! A complete raw diff from one actual parent (or from the empty tree).
 //! The caller owns checkout access and the lifetime of the selection.
 use crate::{cmd::run_git_cancellable, head::is_commit_sha, GitError};
+use std::ffi::OsStr;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -37,9 +38,7 @@ fn invalid() -> GitError {
 }
 
 fn output(dir: &Path, args: &[&str], cancelled: &AtomicBool) -> Result<Vec<u8>, GitError> {
-    let flags = ["--no-replace-objects", "--no-optional-locks"];
-    let command = flags.into_iter().chain(args.iter().copied());
-    let result = run_git_cancellable(dir, command, MAX_BYTES, cancelled)?;
+    let result = run_git_cancellable(dir, args.iter().map(OsStr::new), MAX_BYTES, cancelled)?;
     if result.truncated {
         return Err(invalid());
     }

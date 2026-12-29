@@ -41,12 +41,7 @@ fn read(
     cap: usize,
     cancelled: &AtomicBool,
 ) -> Result<Vec<u8>, GitError> {
-    let flags = [
-        "--no-replace-objects",
-        "--no-optional-locks",
-        "--literal-pathspecs",
-    ];
-    let command = flags.iter().map(OsStr::new).chain(args.iter().copied());
+    let command = std::iter::once(OsStr::new("--literal-pathspecs")).chain(args.iter().copied());
     let output = run_git_cancellable(dir, command, cap, cancelled)?;
     if output.truncated {
         return Err(invalid());
