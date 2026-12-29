@@ -416,21 +416,20 @@ fn request(version: &str, attempt: u64, next: Option<String>) -> GitGraphRequest
 }
 
 fn history(dir: &Path) {
-    use std::io::Write;
-    use std::process::Stdio;
+    use std::io::{Seek, Write};
     git(dir, &["init", "-q", "-b", "main"]);
-    let mut import = command(dir)
-        .args(["fast-import", "--quiet"])
-        .stdin(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut input = import.stdin.take().unwrap();
+    let mut input = tempfile::tempfile().unwrap();
     for i in 1..=132 {
         let subject = format!("commit {i}");
         writeln!(input, "commit refs/heads/main\ncommitter Test <test@example.invalid> {} +0000\ndata {}\n{subject}\n", 1700000000 + i, subject.len()).unwrap();
     }
-    drop(input);
-    assert!(import.wait().unwrap().success());
+    input.rewind().unwrap();
+    assert!(command(dir)
+        .args(["fast-import", "--quiet"])
+        .stdin(input)
+        .status()
+        .unwrap()
+        .success());
 }
 
 #[tokio::test]

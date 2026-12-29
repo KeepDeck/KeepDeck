@@ -1,44 +1,8 @@
+mod support;
+
 use keepdeck_git::tree::{file, Kind};
-use std::io::Write;
-use std::path::Path;
-use std::process::{Command, Stdio};
 use std::sync::atomic::AtomicBool;
-
-fn git(dir: &Path, args: &[&str], input: &[u8]) -> String {
-    let mut child = Command::new("git")
-        .current_dir(dir)
-        .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap())
-        .env("HOME", dir)
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_TEMPLATE_DIR", "")
-        .args([
-            "-c",
-            "user.name=Test",
-            "-c",
-            "user.email=test@example.invalid",
-        ])
-        .args(args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    child.stdin.take().unwrap().write_all(input).unwrap();
-    let output = child.wait_with_output().unwrap();
-    assert!(output.status.success(), "{args:?}");
-    String::from_utf8(output.stdout).unwrap().trim().into()
-}
-
-fn tree(dir: &Path, records: &[(&str, &str, &[u8])]) -> String {
-    let mut bytes = Vec::new();
-    for (mode, id, path) in records {
-        write!(bytes, "{mode} {id}\t").unwrap();
-        bytes.extend_from_slice(path);
-        bytes.push(0);
-    }
-    git(dir, &["mktree", "-z"], &bytes)
-}
+use support::{git, tree};
 
 #[test]
 fn exact_lookup_reads_only_the_requested_commit_entry_in_a_partial_clone() {

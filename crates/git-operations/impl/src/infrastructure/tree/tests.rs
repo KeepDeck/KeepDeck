@@ -1,12 +1,15 @@
 use super::*;
 use crate::domain::wire::GitName;
 use keepdeck_git::spawns;
-use std::io::Write;
+use std::io::{Seek, Write};
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 fn git(dir: &Path, args: &[&str], input: &[u8]) -> String {
-    let mut child = Command::new("git")
+    let mut stdin = tempfile::tempfile().unwrap();
+    stdin.write_all(input).unwrap();
+    stdin.rewind().unwrap();
+    let output = Command::new("git")
         .current_dir(dir)
         .env_clear()
         .env("PATH", std::env::var_os("PATH").unwrap())
@@ -21,13 +24,14 @@ fn git(dir: &Path, args: &[&str], input: &[u8]) -> String {
             "user.email=test@example.invalid",
         ])
         .args(args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
+        .stdin(stdin)
+        .output()
         .unwrap();
-    child.stdin.take().unwrap().write_all(input).unwrap();
-    let output = child.wait_with_output().unwrap();
-    assert!(output.status.success(), "{args:?}");
+    assert!(
+        output.status.success(),
+        "{args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     String::from_utf8(output.stdout).unwrap().trim().into()
 }
 
