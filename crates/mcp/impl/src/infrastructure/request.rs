@@ -109,6 +109,47 @@ struct Slot {
     action: Option<Action>,
 }
 
+/// The one id rule both sides apply: a string, or an INTEGER-VALUED number
+/// within ±(2^53−1) — the range every JSON parser preserves exactly —
+/// emitted as an integer. The value test, not the token class: serde keeps
+/// `1e2` as a float where JSON.parse yields the integer 100, so filtering
+/// on serde's integer types alone made the two sides answer the same
+/// request with different ids (round-2 finding).
+///
+/// Integer tokens are read as integers and never routed through f64 —
+/// exactness there must not depend on a float parser. Float-syntax tokens
+/// have no other route, which is why this crate enables serde_json's
+/// `float_roundtrip` (see Cargo.toml): without it that parser is not
+/// correctly rounded, and ids like `9007199254740991.0` land one ULP away
+/// from what JSON.parse produces.
+pub fn echoable_id(id: Value) -> Option<Value> {
+    const SAFE_MAX: i64 = 9_007_199_254_740_991;
+    let echo = |value: i64| Value::from(value);
+    match id {
+        Value::String(_) => Some(id),
+        Value::Number(ref n) => {
+            if let Some(value) = n.as_i64() {
+                return (-SAFE_MAX..=SAFE_MAX).contains(&value).then(|| echo(value));
+            }
+            if let Some(value) = n.as_u64() {
+                return (value <= SAFE_MAX as u64).then(|| echo(value as i64));
+            }
+            n.as_f64()
+                .filter(|f| f.fract() == 0.0 && f.abs() <= SAFE_MAX as f64)
+                .map(|f| echo(f as i64))
+        }
+        _ => None,
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RequestError {
+    Parse,
+    InvalidRequest,
+    InvalidParams,
+    Denied,
+}
+
 pub struct Request {
     slot: Arc<Mutex<Slot>>,
     ready: Option<Ready>,
@@ -124,32 +165,43 @@ impl Request {
         session: Option<u64>,
         via_service: bool,
         deadline: Instant,
-    ) -> Option<Self> {
-        let call = if tools.is_empty() {
-            None
-        } else {
-            let frame: Value = serde_json::from_str(line).ok()?;
-            match frame["method"].as_str().and_then(|m| Method::parse(m).ok()) {
-                Some(Method::Tools(Operation::Call)) => {
-                    let params = &frame["params"];
-                    match tools.get(params["name"].as_str()?) {
-                        Some(resolve) => Some(resolve(pane, via_service, &params["arguments"])?),
-                        None => None,
-                    }
+    ) -> Result<Self, RequestError> {
+        let frame: Value = serde_json::from_str(line).map_err(|_| RequestError::Parse)?;
+        // Reject uncorrelatable requests before a protected resolver can see
+        // their arguments. The notification path never parks a request.
+        echoable_id(frame["id"].clone()).ok_or(RequestError::InvalidRequest)?;
+        let method = frame["method"]
+            .as_str()
+            .ok_or(RequestError::InvalidRequest)?;
+        let call = match Method::parse(method) {
+            Ok(Method::Tools(Operation::Call)) => {
+                let params = &frame["params"];
+                let name = params["name"].as_str().ok_or(RequestError::InvalidParams)?;
+                match tools.get(name) {
+                    Some(resolve) => Some(
+                        resolve(pane, via_service, &params["arguments"])
+                            .ok_or(RequestError::Denied)?,
+                    ),
+                    None => None,
                 }
-                _ => None,
             }
+            _ => None,
         };
         let (authority, action, ready) = match call {
             Some(call) => (Some(call.authority), Some(call.action), Some(call.ready)),
             None => (None, None, None),
         };
         let grant = match &authority {
-            Some(owner) => owner.try_lock().ok()?.clone().map(Arc::new),
+            Some(owner) => owner
+                .try_lock()
+                .map_err(|_| RequestError::Denied)?
+                .clone()
+                .map(Arc::new),
             None => None,
         };
-        let state = park(pane, session, deadline, authority.is_some(), grant)?;
-        Some(Self {
+        let state = park(pane, session, deadline, authority.is_some(), grant)
+            .ok_or(RequestError::Denied)?;
+        Ok(Self {
             slot: Arc::new(Mutex::new(Slot { state, action })),
             ready,
             authority,
@@ -304,23 +356,37 @@ mod tests {
     }
 
     #[test]
+    fn invalid_ids_never_reach_a_protected_resolver() {
+        let mut routes = ProtectedTools::default();
+        routes.insert(
+            "read".into(),
+            Box::new(|_, _, _| panic!("invalid call reached owner")),
+        );
+        for id in ["true", "[]", "{}", "0.5", "9007199254740992", "null"] {
+            let frame = CALL.replacen("\"id\":1", &format!("\"id\":{id}"), 1);
+            let result = Request::begin(&routes, &frame, "pane", Some(8), false, deadline());
+            assert_eq!(result.err(), Some(RequestError::InvalidRequest));
+        }
+    }
+
+    #[test]
     fn protected_route_requires_the_owners_grant_for_this_terminal() {
         let owner = Arc::new(Mutex::new(None));
         let (tools, _) = tools(&owner);
         let begin = |pane, session, service| {
             Request::begin(&tools, CALL, pane, session, service, deadline())
         };
-        assert!(begin("pane", Some(8), false).is_none());
+        assert!(begin("pane", Some(8), false).is_err());
         let list = r#"{"id":2,"method":"tools/list"}"#;
         assert!(Request::begin(&tools, list, "pane", None, true, deadline())
             .unwrap()
             .finish(|| true));
         *owner.lock().unwrap() = Some(grant());
-        assert!(begin("pane", Some(8), true).is_none());
-        assert!(begin("another", Some(8), false).is_none());
-        assert!(begin("pane", None, false).is_none());
-        assert!(begin("pane", Some(9), false).is_none());
-        assert!(begin("pane", Some(8), false).is_some());
+        assert!(begin("pane", Some(8), true).is_err());
+        assert!(begin("another", Some(8), false).is_err());
+        assert!(begin("pane", None, false).is_err());
+        assert!(begin("pane", Some(9), false).is_err());
+        assert!(begin("pane", Some(8), false).is_ok());
     }
 
     #[test]
@@ -382,7 +448,7 @@ mod tests {
         assert!(request.finish(|| owner.try_lock().is_err()));
         let mut request = begin().unwrap();
         let _held = owner.lock().unwrap();
-        assert!(begin().is_none());
+        assert!(begin().is_err());
         request.take_owner(2).unwrap()();
         assert_eq!(calls.load(Ordering::Relaxed), 1);
         assert!(!request.finish(|| panic!("owner busy")));
@@ -394,7 +460,7 @@ mod tests {
         let (tools, calls) = tools(&owner);
         let end = deadline();
         let begin = |at| Request::begin(&tools, CALL, "pane", Some(8), false, at);
-        assert!(begin(Instant::now()).is_none());
+        assert!(begin(Instant::now()).is_err());
         let mut expired = begin(end).unwrap();
         expired.deadline = Instant::now();
         expired.take_owner(1).unwrap()();

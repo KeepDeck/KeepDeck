@@ -9,6 +9,7 @@ pub use domain::{Definition, Failure};
 pub use infrastructure::accounts::{directory, Access, Accounts, McpAccountState};
 pub use infrastructure::login::{Logins, McpLoginRequest, McpLoginResult};
 pub use infrastructure::request::{
-    Execute, ProtectedCall, ProtectedTools, Request as BridgeRequest, WorkerRequest,
+    echoable_id, Execute, ProtectedCall, ProtectedTools, Request as BridgeRequest, RequestError,
+    WorkerRequest,
 };
 pub use infrastructure::{oauth, Connections, Lease};

@@ -14,7 +14,7 @@ keepdeck-fs = { path = "../../keepdeck-fs" }
 keepdeck-proc = { path = "../../keepdeck-proc" }
 uuid = { version = "1", features = ["v4"] }
 ts-rs = "12"
-serde_json = "1"
+serde_json = { version = "1", features = ["float_roundtrip"] }
 log = "0.4"
 tokio = { version = "1", features = ["sync", "time", "process", "rt", "macros", "io-util", "net"] }
 rmcp = { version = "3.16", default-features = false, features = ["client", "auth", "transport-async-rw", "transport-streamable-http-client-reqwest"] }

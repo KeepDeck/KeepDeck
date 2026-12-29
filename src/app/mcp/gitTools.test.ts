@@ -44,14 +44,17 @@ it("admits a native Git request only for a live assignment and returns no page r
       } },
   );
   await pump.ready;
-  function call(args: object) {
+  function call(args: object, id: unknown = 3) {
     return new Promise<[string | null, string | null]>(resolve => {
       finish = resolve;
       deliver({ ...caller, id: 81, challenge: "private",
-        line: JSON.stringify({ id: 3, method: "tools/call", params: { name: "keepdeck_git_changes", arguments: args } }) });
+        line: JSON.stringify({ id, method: "tools/call", params: { name: "keepdeck_git_changes", arguments: args } }) });
     });
   }
   expect(await call({ author: "other" })).toEqual([null, null]);
+  for (const id of [true, {}, [], 0.1, 2 ** 53, null]) {
+    expect(await call({}, id)).toEqual([null, null]);
+  }
   const present = bind(caller).list().find(c => c.id === "keepdeck.git.present");
   expect(present?.args).toContainEqual(expect.objectContaining({ name: "assignmentEpoch", required: true }));
   const [name, epoch] = await call({});

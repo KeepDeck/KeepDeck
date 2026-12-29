@@ -96,6 +96,14 @@ describe("handleMcpLine — session plumbing", () => {
     expect(reply.error.code).toBe(-32700);
   });
 
+  it("rejects an invalid id before binding a caller", async () => {
+    const commands = port();
+    const reply = await parse(answer(commands, request(1.5, "tools/list")));
+    expect(reply.id).toBeNull();
+    expect(reply.error.code).toBe(-32600);
+    expect(commands.bind).not.toHaveBeenCalled();
+  });
+
   it("an unknown method with an id gets method-not-found", async () => {
     const reply = await parse(answer(port(), request(3, "resources/list")));
     expect(reply.error.code).toBe(-32601);

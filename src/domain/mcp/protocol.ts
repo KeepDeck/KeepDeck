@@ -8,6 +8,7 @@ import {
   PARSE_ERROR,
   errorReply,
   resultReply,
+  routableId,
 } from "./jsonrpc";
 import { isJsonRecord } from "@keepdeck/plugin-api";
 
@@ -163,6 +164,7 @@ export async function handleMcpLine(
   // Notifications (no id) are consumed, never answered — replying would
   // violate JSON-RPC and confuse the client's framing.
   if (!hasId) return null;
+  if (routableId(message.id) === null) return errorReply(line, INVALID_REQUEST, "invalid request id");
 
   // Who asks is settled before anything is answered: a pane that left the
   // deck while the request crossed is refused as the socket door refuses,

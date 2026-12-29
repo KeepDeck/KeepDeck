@@ -28,7 +28,7 @@ use crate::mcp::connections::Library;
 use crate::mcp::server::{LineHandler, Reply};
 use crate::session_machine::SessionMachine;
 use keepdeck_lifecycle_api::SessionId;
-use keepdeck_mcp_connections::{BridgeRequest, ProtectedTools};
+use keepdeck_mcp_connections::{echoable_id, BridgeRequest, ProtectedTools, RequestError};
 use keepdeck_pty_sessions::domain::sessions::{CallerRefusal, Door, Named, Secret};
 
 /// Mirrored by `MCP_REQUEST_EVENT` in src/ipc/mcpBridge.ts.
@@ -153,7 +153,7 @@ impl McpBridge {
 
     /// Park a fresh request slot; the returned receiver rendezvouses with
     /// [`resolve`](Self::resolve).
-    fn begin(&self, frame: &McpRequest, deadline: Instant) -> Option<(u64, Receiver<String>)> {
+    fn begin(&self, frame: &McpRequest, deadline: Instant) -> Result<(u64, Receiver<String>), RequestError> {
         let request = BridgeRequest::begin(
             &self.protected,
             &frame.line,
@@ -168,7 +168,7 @@ impl McpBridge {
             .lock()
             .expect("mcp bridge poisoned")
             .insert(id, Pending { request, sender: tx });
-        Some((id, rx))
+        Ok((id, rx))
     }
 
     /// Hand off only after successful emission. Never hold the table lock
@@ -210,6 +210,15 @@ fn error_reply(request_line: &str, code: i64, message: &str) -> String {
     error_line(request_line, serde_json::json!({ "code": code, "message": message }))
 }
 
+fn request_failure(line: &str, error: RequestError) -> String {
+    match error {
+        RequestError::Parse => error_reply(line, -32700, "Invalid JSON"),
+        RequestError::InvalidRequest => error_reply(line, -32600, "Invalid request"),
+        RequestError::InvalidParams => error_reply(line, -32602, "tools/call names no tool"),
+        RequestError::Denied => error_reply(line, CALLER_REFUSED, "resource access denied"),
+    }
+}
+
 /// A JSON-RPC error reply carrying `error` whole, under the request's id as
 /// [`error_reply`] echoes it.
 fn error_line(request_line: &str, error: serde_json::Value) -> String {
@@ -235,39 +244,6 @@ fn is_notification(line: &str) -> bool {
     match serde_json::from_str::<serde_json::Value>(line) {
         Ok(serde_json::Value::Object(map)) => !map.contains_key("id"),
         _ => false,
-    }
-}
-
-/// The one id rule both sides apply: a string, or an INTEGER-VALUED number
-/// within ±(2^53−1) — the range every JSON parser preserves exactly —
-/// emitted as an integer. The value test, not the token class: serde keeps
-/// `1e2` as a float where JSON.parse yields the integer 100, so filtering
-/// on serde's integer types alone made the two sides answer the same
-/// request with different ids (round-2 finding).
-///
-/// Integer tokens are read as integers and never routed through f64 —
-/// exactness there must not depend on a float parser. Float-syntax tokens
-/// have no other route, which is why this crate enables serde_json's
-/// `float_roundtrip` (see Cargo.toml): without it that parser is not
-/// correctly rounded, and ids like `9007199254740991.0` land one ULP away
-/// from what JSON.parse produces.
-fn echoable_id(id: serde_json::Value) -> Option<serde_json::Value> {
-    const SAFE_MAX: i64 = 9_007_199_254_740_991;
-    let echo = |value: i64| serde_json::Value::from(value);
-    match id {
-        serde_json::Value::String(_) => Some(id),
-        serde_json::Value::Number(ref n) => {
-            if let Some(value) = n.as_i64() {
-                return (-SAFE_MAX..=SAFE_MAX).contains(&value).then(|| echo(value));
-            }
-            if let Some(value) = n.as_u64() {
-                return (value <= SAFE_MAX as u64).then(|| echo(value as i64));
-            }
-            n.as_f64()
-                .filter(|f| f.fract() == 0.0 && f.abs() <= SAFE_MAX as f64)
-                .map(|f| echo(f as i64))
-        }
-        _ => None,
     }
 }
 
@@ -377,9 +353,9 @@ pub(crate) fn webview_handler<R: Runtime>(app: AppHandle<R>) -> LineHandler {
             }
             return Reply::Nothing;
         }
-        let denied = || Reply::Line(error_reply(line, CALLER_REFUSED, "resource access denied"));
-        let Some((id, reply)) = bridge.begin(&request, deadline) else {
-            return denied();
+        let (id, reply) = match bridge.begin(&request, deadline) {
+            Ok(slot) => slot,
+            Err(error) => return Reply::Line(request_failure(line, error)),
         };
         request.id = id;
         if let Err(e) = app.emit(MCP_REQUEST_EVENT, &request) {
@@ -394,7 +370,9 @@ pub(crate) fn webview_handler<R: Runtime>(app: AppHandle<R>) -> LineHandler {
         bridge.notify_owner(id);
         match reply.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
             Ok(reply) => discovery.reply(listing, reply),
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) if Instant::now() < deadline => denied(),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) if Instant::now() < deadline => {
+                Reply::Line(request_failure(line, RequestError::Denied))
+            }
             Err(_) => {
                 bridge.abandon(id);
                 Reply::Line(error_reply(
@@ -559,6 +537,28 @@ mod tests {
         }
     }
 
+    #[test]
+    fn registration_preserves_protocol_errors_and_never_parks_bad_frames() {
+        let mut bridge = McpBridge::default();
+        for protected in [false, true] {
+            if protected {
+                bridge.protected.insert("read".into(), Box::new(|_, _, _| None));
+            }
+            for (line, id, code) in [
+                ("{", serde_json::Value::Null, -32700),
+                (r#"{"id":true,"method":"tools/call","params":{"name":"read"}}"#, serde_json::Value::Null, -32600),
+                (r#"{"id":1,"method":"tools/call"}"#, 1.into(), -32602),
+                (r#"{"id":"a","method":"tools/call","params":{"name":1}}"#, "a".into(), -32602),
+            ] {
+                let error = bridge.begin(&frame(line), Instant::now() + REPLY_TIMEOUT).unwrap_err();
+                let reply: serde_json::Value = serde_json::from_str(&request_failure(line, error)).unwrap();
+                assert_eq!(reply["id"], id);
+                assert_eq!(reply["error"]["code"], code);
+            }
+            assert!(bridge.pending.lock().unwrap().is_empty());
+        }
+    }
+
     fn parked(bridge: &McpBridge) -> (u64, Receiver<String>) {
         let request = frame(r#"{"id":1,"method":"tools/list"}"#);
         bridge.begin(&request, Instant::now() + REPLY_TIMEOUT).unwrap()
@@ -617,7 +617,7 @@ mod tests {
         let (old, pending) = begin().unwrap();
         let stale = trigger(old);
         *owner.lock().unwrap() = None;
-        assert!(begin().is_none());
+        assert!(matches!(begin(), Err(RequestError::Denied)));
         grant.generation += 1;
         *owner.lock().unwrap() = Some(grant.clone());
         assert!(!stale());

@@ -103,7 +103,7 @@ impl McpBridge {
         deadline: Instant,
         emit: impl FnOnce(&McpRequest) -> bool,
     ) -> Option<String> {
-        let (id, reply) = self.begin(frame, deadline)?;
+        let (id, reply) = self.begin(frame, deadline).ok()?;
         frame.id = id;
         if !emit(frame) {
             self.abandon(id);
