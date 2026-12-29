@@ -2,6 +2,8 @@ mod setup;
 pub use setup::*;
 mod submodule;
 pub use submodule::*;
+mod reset;
+pub use reset::*;
 mod stash;
 pub use stash::*;
 mod tag;
@@ -164,6 +166,7 @@ pub enum GitFailure {
     IndexTooLarge,
     IndexUnsupported,
     IndexJournal,
+    ResetStorageFull,
     CommitMessage,
     CommitIdentity,
     CommitUnsupported,

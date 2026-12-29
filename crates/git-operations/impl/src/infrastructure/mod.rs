@@ -20,6 +20,7 @@ mod revision;
 mod rewrite;
 mod setup;
 mod snapshot;
+mod reset;
 mod stash;
 mod submodule;
 mod tag;
@@ -159,7 +160,7 @@ impl GitOperations {
             pending: pending.clone(),
             pin: None,
             index: None,
-            journal: Arc::new(journal::Journal::new(journal_path)),
+            journal: Arc::new(journal::Journal::with_roots(journal_path, latest.clone())),
             with_write: Arc::new(with_write),
             manage_worktree: Arc::new(manage_worktree),
             tips: None,
@@ -707,6 +708,7 @@ impl Effects<Effect, Event> for Handler {
             }
             Effect::ReadCatalog { catalog, ask, key } => {
                 let slot = catalog.slot();
+                let journal = self.journal.clone();
                 let pending =
                     self.read_selected(
                         events,
@@ -714,6 +716,7 @@ impl Effects<Effect, Event> for Handler {
                         key,
                         move |pin, scope, cancelled| match catalog {
                             Catalog::Submodules { version } => submodule::read(pin, &version, cancelled),
+                            Catalog::ResetPoints { version } => reset::read(pin, &version, &journal, cancelled),
                             Catalog::Stashes { version } => stash::read(pin, &version, cancelled),
                             Catalog::Tag { version, name } => {
                                 tag::read(pin, &version, &name, cancelled)

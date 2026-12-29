@@ -50,6 +50,13 @@ pub(crate) enum Operation {
         submodule: bool,
         oid: String,
     },
+    Reset {
+        reset: super::wire::GitResetKind,
+        mode: super::wire::GitResetMode,
+        before: String,
+        after: String,
+        point: String,
+    },
     Stash {
         stash: super::wire::GitStashKind,
         oid: String,
@@ -88,6 +95,7 @@ impl Operation {
             (
                 Self::Push { .. }
                 | Self::Fetch { .. }
+                | Self::Reset { .. }
                 | Self::Stash { .. }
                 | Self::Submodule { .. }
                 | Self::Tag { .. }
@@ -156,7 +164,12 @@ impl Operation {
             }
             Self::Tag { .. } | Self::Remote { .. } | Self::Conflict { .. } => true,
             Self::Index { count, .. } => *count > 0,
-            Self::Commit { oid, tree, .. }
+            Self::Reset {
+                before: oid,
+                after: tree,
+                ..
+            }
+            | Self::Commit { oid, tree, .. }
             | Self::Integration {
                 head: oid,
                 target: tree,
@@ -256,6 +269,7 @@ impl Record {
                     self.operation,
                     Operation::Branch { .. }
                         | Operation::Remote { .. }
+                        | Operation::Reset { .. }
                         | Operation::Stash { .. }
                         | Operation::Submodule { .. }
                         | Operation::Tag { .. }
@@ -300,6 +314,22 @@ impl Record {
                 at: self.at,
                 init: submodule,
                 oid,
+                status,
+            },
+            Operation::Reset {
+                reset,
+                mode,
+                before,
+                after,
+                point,
+            } => GitIndexRecovery::Reset {
+                id: self.id,
+                at: self.at,
+                operation: reset,
+                mode,
+                before,
+                after,
+                point,
                 status,
             },
             Operation::Stash { stash, oid } => GitIndexRecovery::Stash {
@@ -390,7 +420,11 @@ impl Ledger {
         let mut ids = BTreeSet::new();
         self.0.len() <= LIMIT
             && self.0.iter().all(|r| {
-                valid_id(&r.id) && ids.insert(&r.id) && r.operation.valid() && r.at <= LAST_DATE
+                valid_id(&r.id)
+                    && !matches!(&r.operation,Operation::Reset {point,..} if !valid_id(point))
+                    && ids.insert(&r.id)
+                    && r.operation.valid()
+                    && r.at <= LAST_DATE
             })
     }
 

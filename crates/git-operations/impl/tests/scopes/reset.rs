@@ -1,0 +1,252 @@
+use super::{command, git, roots, target, GitOperations};
+use keepdeck_git_operations::domain::wire::{
+    GitConflictOutcome, GitFailure, GitIndexRecovery, GitIndexStatus, GitResetAction, GitResetMode,
+    GitResetRequest, GitStartRequest,
+};
+use keepdeck_git_operations::infrastructure::Write;
+use std::{fs, path::Path};
+use uuid::Uuid;
+
+async fn open(
+    dir: &Path,
+    home: &Path,
+) -> (GitOperations, String, String, Option<GitIndexRecovery>) {
+    let state = roots(dir);
+    let ops = GitOperations::start(
+        |_, _, _| unreachable!(),
+        home.join("journal.json"),
+        |_, _, write, publish| {
+            let Write::Shared(_, claim) = write else {
+                panic!("expected shared permit")
+            };
+            assert_eq!(claim.names, ["main"]);
+            assert!(!claim.changes_attachment);
+            publish()
+        },
+        move || state.clone(),
+        |_, _| None,
+    );
+    let owner = ops.bind().unwrap();
+    let scope = ops.discover(owner.clone(), target(), 1).await.unwrap();
+    (ops, owner, scope.scope, scope.recovery)
+}
+
+fn fixture(dir: &Path) -> String {
+    git(dir, &["init", "-qb", "main"]);
+    for value in ["old", "new"] {
+        fs::write(dir.join("file"), value).unwrap();
+        git(dir, &["add", "file"]);
+        git(dir, &["commit", "-qm", value]);
+    }
+    fs::write(dir.join("file"), "staged").unwrap();
+    git(dir, &["add", "file"]);
+    fs::write(dir.join("file"), "working").unwrap();
+    let output = command(dir).args(["rev-parse", "HEAD^"]).output().unwrap();
+    assert!(output.status.success());
+    String::from_utf8(output.stdout).unwrap().trim().to_owned()
+}
+
+#[tokio::test]
+async fn reset_uses_one_grant_and_recovers_outside_the_rotating_receipt_even_at_capacity() {
+    let repo = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let dir = repo.path();
+    let oid = fixture(dir);
+    let id = Uuid::new_v4().to_string();
+    {
+        let (ops, owner, scope, _) = open(dir, home.path()).await;
+        let version = ops
+            .snapshot(owner.clone(), scope.clone())
+            .await
+            .unwrap()
+            .version;
+        let plan = |mode, attempt| {
+            ops.plan_reset(
+                owner.clone(),
+                scope.clone(),
+                GitResetRequest {
+                    version: version.clone(),
+                    attempt,
+                    action: GitResetAction::Reset {
+                        oid: oid.clone(),
+                        mode,
+                    },
+                },
+            )
+        };
+        let start = |token| {
+            ops.start_plan(
+                owner.clone(),
+                scope.clone(),
+                GitStartRequest {
+                    id: id.clone(),
+                    token,
+                },
+            )
+        };
+        let stale = plan(GitResetMode::Soft, 1).await.unwrap();
+        let approved = plan(GitResetMode::Hard, 2).await.unwrap();
+        assert!(approved.changes);
+        assert_eq!(start(stale.token.clone()).await, Err(GitFailure::Stale));
+        assert_eq!(
+            start(approved.token.clone()).await,
+            Ok(GitConflictOutcome::Completed)
+        );
+        assert_eq!(start(approved.token.clone()).await, Err(GitFailure::Stale));
+        assert_eq!(fs::read(dir.join("file")).unwrap(), b"old");
+    }
+    {
+        let (ops, owner, scope, recovery) = open(dir, home.path()).await;
+        let snap = ops.snapshot(owner.clone(), scope.clone()).await.unwrap();
+        assert!(
+            matches!(recovery, Some(GitIndexRecovery::Reset { point, status: GitIndexStatus::Applied, .. }) if point == id)
+        );
+        let p = ops
+            .plan_reset(
+                owner.clone(),
+                scope.clone(),
+                GitResetRequest {
+                    version: snap.version,
+                    attempt: 1,
+                    action: GitResetAction::Reset {
+                        oid,
+                        mode: GitResetMode::Soft,
+                    },
+                },
+            )
+            .await
+            .unwrap();
+        assert!(!p.changes && !p.token.is_empty());
+        assert_eq!(
+            ops.start_plan(
+                owner,
+                scope,
+                GitStartRequest {
+                    id: Uuid::new_v4().to_string(),
+                    token: p.token.clone()
+                }
+            )
+            .await,
+            Err(GitFailure::Stale)
+        );
+    }
+    // Simulate journal rotation and a failed reservation in another checkout.
+    fs::remove_file(home.path().join("journal.json")).unwrap();
+    let archive = home.path().join("journal.reset");
+    for i in 0..127 {
+        fs::write(archive.join(format!(".incomplete-{i}")), b"").unwrap();
+    }
+    let (ops, owner, scope, _) = open(dir, home.path()).await;
+    let version = ops
+        .snapshot(owner.clone(), scope.clone())
+        .await
+        .unwrap()
+        .version;
+    let points = ops
+        .reset_points(owner.clone(), scope.clone(), version.clone())
+        .await
+        .unwrap();
+    assert_eq!(points.len(), 1);
+    assert_eq!(points[0].id, id);
+    let p = ops
+        .plan_reset(
+            owner.clone(),
+            scope.clone(),
+            GitResetRequest {
+                version,
+                attempt: 1,
+                action: GitResetAction::Restore { id },
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        ops.start_plan(
+            owner.clone(),
+            scope.clone(),
+            GitStartRequest {
+                id: Uuid::new_v4().to_string(),
+                token: p.token.clone()
+            }
+        )
+        .await,
+        Ok(GitConflictOutcome::Completed)
+    );
+    assert_eq!(fs::read(dir.join("file")).unwrap(), b"working");
+    let version = ops
+        .snapshot(owner.clone(), scope.clone())
+        .await
+        .unwrap()
+        .version;
+    let p = ops
+        .plan_reset(
+            owner.clone(),
+            scope.clone(),
+            GitResetRequest {
+                version,
+                attempt: 2,
+                action: GitResetAction::Reset {
+                    oid: points[0].after.clone(),
+                    mode: GitResetMode::Hard,
+                },
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        ops.start_plan(
+            owner,
+            scope,
+            GitStartRequest {
+                id: Uuid::new_v4().to_string(),
+                token: p.token.clone()
+            }
+        )
+        .await,
+        Err(GitFailure::ResetStorageFull)
+    );
+    assert_eq!(fs::read(dir.join("file")).unwrap(), b"working");
+}
+
+#[tokio::test]
+async fn refuse_archive_inside_a_different_checkout() {
+    let repo = tempfile::tempdir().unwrap();
+    let other = tempfile::tempdir().unwrap();
+    git(other.path(), &["init", "-q"]);
+    let oid = fixture(repo.path());
+    let (ops, owner, scope, _) = open(repo.path(), other.path()).await;
+    let version = ops
+        .snapshot(owner.clone(), scope.clone())
+        .await
+        .unwrap()
+        .version;
+    let p = ops
+        .plan_reset(
+            owner.clone(),
+            scope.clone(),
+            GitResetRequest {
+                version,
+                attempt: 1,
+                action: GitResetAction::Reset {
+                    oid,
+                    mode: GitResetMode::Hard,
+                },
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        ops.start_plan(
+            owner,
+            scope,
+            GitStartRequest {
+                id: Uuid::new_v4().to_string(),
+                token: p.token.clone()
+            }
+        )
+        .await,
+        Err(GitFailure::IndexJournal)
+    );
+    assert!(!other.path().join("journal.reset").exists());
+    assert_eq!(fs::read(repo.path().join("file")).unwrap(), b"working");
+}

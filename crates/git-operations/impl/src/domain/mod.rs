@@ -10,6 +10,7 @@ mod graph;
 pub(crate) mod index;
 mod integration;
 pub(crate) mod journal;
+pub(crate) mod reset;
 pub(crate) mod review;
 pub(crate) mod rewrite;
 pub(crate) mod stash;
@@ -54,6 +55,7 @@ pub(crate) enum Catalog {
     Remotes,
     Worktrees,
     Reflog(Option<String>),
+    ResetPoints { version: String },
     Stashes { version: String },
     Submodules { version: String },
     Tag { version: String, name: String },
@@ -65,6 +67,7 @@ pub(crate) enum CatalogSlot {
     Remotes,
     Worktrees,
     Reflog,
+    ResetPoints,
     Stashes,
     Submodules,
     Tag,
@@ -76,6 +79,7 @@ impl Catalog {
             Self::Remotes => CatalogSlot::Remotes,
             Self::Worktrees => CatalogSlot::Worktrees,
             Self::Reflog(_) => CatalogSlot::Reflog,
+            Self::ResetPoints { .. } => CatalogSlot::ResetPoints,
             Self::Stashes { .. } => CatalogSlot::Stashes,
             Self::Submodules { .. } => CatalogSlot::Submodules,
             Self::Tag { .. } => CatalogSlot::Tag,
@@ -178,6 +182,7 @@ pub(crate) enum Observed {
     CommitRequirements(wire::GitCommitRequirements),
     Remotes(Vec<wire::GitRemote>),
     Reflog(wire::GitReflog),
+    ResetPoints(Vec<wire::GitResetPoint>),
     Stashes(Vec<wire::GitStashEntry>),
     Submodules(Vec<wire::GitSubmodule>),
     Tag(wire::GitTag),

@@ -38,7 +38,7 @@ fn invalid() -> io::Error {
     ErrorKind::InvalidData.into()
 }
 
-fn valid_id(id: &str) -> bool {
+pub(super) fn valid_id(id: &str) -> bool {
     Uuid::parse_str(id).is_ok_and(|uuid| uuid.to_string() == id)
 }
 
@@ -76,6 +76,8 @@ pub(super) fn fingerprint(dirs: &[&Path]) -> io::Result<Digest> {
 pub(super) struct Journal {
     path: PathBuf,
     store: Mutex<Store>,
+    pub(super) reset_writer: Mutex<()>,
+    pub(super) latest: super::Source,
 }
 
 #[derive(Default)]
@@ -167,10 +169,17 @@ fn persist_bytes(path: &Path, bytes: &[u8]) -> io::Result<Stat> {
 }
 
 impl Journal {
-    pub(super) fn new(path: PathBuf) -> Self {
+    #[cfg(test)]
+    fn new(path: PathBuf) -> Self {
+        Self::with_roots(path, std::sync::Arc::new(Default::default))
+    }
+
+    pub(super) fn with_roots(path: PathBuf, latest: super::Source) -> Self {
         Self {
+            latest,
             path,
             store: Mutex::default(),
+            reset_writer: Mutex::default(),
         }
     }
 
@@ -276,6 +285,27 @@ impl Journal {
         let operation = Operation::Submodule {
             submodule: plan.current.is_none(),
             oid: plan.index.clone(),
+        };
+        self.start(checkout, evidence, id, operation)
+    }
+
+    pub(super) fn reset_dir(&self) -> PathBuf {
+        self.path.with_extension("reset")
+    }
+
+    pub(super) fn begin_reset(
+        &self,
+        checkout: &Checkout,
+        id: String,
+        plan: &crate::domain::wire::GitResetPlan,
+    ) -> io::Result<Pending<'_>> {
+        let evidence = index::evidence(checkout).map_err(|_| invalid())?;
+        let operation = Operation::Reset {
+            reset: plan.operation,
+            mode: plan.mode,
+            before: plan.before.clone(),
+            after: plan.after.clone(),
+            point: plan.point(&id).to_owned(),
         };
         self.start(checkout, evidence, id, operation)
     }

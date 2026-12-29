@@ -234,6 +234,7 @@ fn recorded(
             Approval::Remote(plan) => {
                 journal.begin_remote(checkout, id.clone(), plan.action.operation())
             }
+            Approval::Reset(plan) => journal.begin_reset(checkout, id.clone(), plan),
             Approval::Stash(plan) => journal.begin_stash(checkout, id.clone(), plan),
             Approval::Tag(plan) => journal.begin_tag(checkout, id.clone(), plan.deleting),
             Approval::Branch(plan) => journal.begin_branch(checkout, id.clone(), plan),
@@ -259,6 +260,10 @@ fn recorded(
             .publish(checkout)
             .map(to_outcome)
             .map_err(super::contact::failure),
+        OperationWrite::Start {
+            plan: Approval::Reset(plan),
+            id,
+        } => super::reset::run(checkout, &plan, &id, journal).map(to_outcome),
         OperationWrite::Start {
             plan: Approval::Stash(plan),
             ..
@@ -425,6 +430,10 @@ impl Handler {
                         action: GitConflictAction::Resolve { .. },
                         ..
                     }) => Write::Resolution(checkout.layout()),
+                    OperationWrite::Start {
+                        plan: Approval::Reset(plan),
+                        ..
+                    } => Write::Shared(checkout.layout(), plan.claim()),
                     OperationWrite::Start {
                         plan: Approval::Branch(plan),
                         ..

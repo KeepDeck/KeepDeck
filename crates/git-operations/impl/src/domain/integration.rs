@@ -16,6 +16,7 @@ pub(crate) enum Preview {
     Integration(GitPlanRequest),
     Branch(GitBranchRequest),
     Submodule(super::wire::GitSubmoduleRequest),
+    Reset(super::wire::GitResetRequest),
     Stash(GitStashRequest),
     Tag(GitTagRequest),
     Remote(GitRemoteRequest),
@@ -31,6 +32,7 @@ pub(crate) enum Approval {
     Integration(Arc<GitIntegrationPlan>),
     Branch(Arc<GitBranchPlan>),
     Submodule(Arc<super::wire::GitSubmodulePlan>),
+    Reset(Arc<super::wire::GitResetPlan>),
     Stash(Arc<GitStashPlan>),
     Tag(Arc<GitTagPlan>),
     Remote(Arc<GitRemotePlan>),
@@ -41,6 +43,7 @@ impl Approval {
     fn matches(&self, token: &str, selection: &super::comparison::Comparison) -> bool {
         let (expected, version) = match self {
             Self::Submodule(plan) => (&plan.token, &plan.version),
+            Self::Reset(plan) => (&plan.token, &plan.version),
             Self::Stash(plan) => (&plan.token, &plan.version),
             Self::Tag(plan) => (&plan.token, &plan.version),
             Self::Push(plan) => (&plan.token, &plan.version),
@@ -155,6 +158,7 @@ impl Planner {
             {
                 Some(Grant::Diverged(p.clone()))
             }
+            Ok(Observed::Approved(Approval::Reset(p))) if !p.changes => None,
             Ok(Observed::Approved(Approval::Stash(p))) if !p.conflicts.is_empty() => None,
             Ok(Observed::Approved(plan)) => Some(Grant::Operation(plan.clone())),
             _ => None,
@@ -172,6 +176,7 @@ impl Selection {
             Preview::Worktree(r) => (r.attempt, &r.version),
             Preview::Remote(r) => (r.attempt, &r.version),
             Preview::Submodule(r) => (r.attempt, &r.version),
+            Preview::Reset(r) => (r.attempt, &r.version),
             Preview::Stash(r) => (r.attempt, &r.version),
             Preview::Tag(r) => (r.attempt, &r.version),
             Preview::Branch(r) => (r.attempt, &r.version),

@@ -18,6 +18,9 @@ import type { GitTag } from "./generated/gitOperations/GitTag";
 import type { GitSubmodule } from "./generated/gitOperations/GitSubmodule";
 import type { GitSubmoduleRequest } from "./generated/gitOperations/GitSubmoduleRequest";
 import type { GitSubmodulePreview } from "./generated/gitOperations/GitSubmodulePreview";
+import type { GitResetPoint } from "./generated/gitOperations/GitResetPoint";
+import type { GitResetRequest } from "./generated/gitOperations/GitResetRequest";
+import type { reset as GitResetPlan } from "./generated/gitOperations/reset";
 import type { GitStashEntry } from "./generated/gitOperations/GitStashEntry";
 import type { GitStashRequest } from "./generated/gitOperations/GitStashRequest";
 import type { stash as GitStashPlan } from "./generated/gitOperations/stash";
@@ -80,6 +83,10 @@ export const gitOperations = {
     invoke<GitSubmodule[]>("git_operations_submodules", { owner, scope, version }),
   planSubmodule: (owner: string, scope: string, request: GitSubmoduleRequest) =>
     invoke<GitSubmodulePreview>("git_operations_plan_submodule", { owner, scope, request }),
+  resetPoints: (owner: string, scope: string, version: string) =>
+    invoke<GitResetPoint[]>("git_operations_reset_points", { owner, scope, version }),
+  planReset: (owner: string, scope: string, request: GitResetRequest) =>
+    invoke<GitResetPlan>("git_operations_plan_reset", { owner, scope, request }),
   stashes: (owner: string, scope: string, version: string) =>
     invoke<GitStashEntry[]>("git_operations_stashes", { owner, scope, version }),
   planStash: (owner: string, scope: string, request: GitStashRequest) =>

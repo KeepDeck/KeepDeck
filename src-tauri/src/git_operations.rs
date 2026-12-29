@@ -5,6 +5,7 @@ use crate::window_frame::MAIN;
 use keepdeck_fsm_runtime::At;
 use keepdeck_git_operations::domain::wire::{
     GitSubmodule, GitSubmodulePreview, GitSubmoduleRequest,
+    GitResetPlan, GitResetPoint, GitResetRequest,
     GitStashEntry, GitStashPlan, GitStashRequest,
     GitTag, GitTagPlan, GitTagRequest,
     GitBranchPlan, GitBranchRequest, GitRemote, GitRemotePlan, GitRemoteRequest,
@@ -361,6 +362,30 @@ pub async fn git_operations_plan_submodule<R: Runtime>(
 ) -> Result<GitSubmodulePreview, GitFailure> {
     main_page(&webview)?;
     git.plan_submodule(owner, scope, request).await
+}
+
+#[tauri::command]
+pub async fn git_operations_reset_points<R: Runtime>(
+    webview: Webview<R>,
+    git: tauri::State<'_, GitOperations>,
+    owner: String,
+    scope: String,
+    version: String,
+) -> Result<Vec<GitResetPoint>, GitFailure> {
+    main_page(&webview)?;
+    git.reset_points(owner, scope, version).await
+}
+
+#[tauri::command]
+pub async fn git_operations_plan_reset<R: Runtime>(
+    webview: Webview<R>,
+    git: tauri::State<'_, GitOperations>,
+    owner: String,
+    scope: String,
+    request: GitResetRequest,
+) -> Result<std::sync::Arc<GitResetPlan>, GitFailure> {
+    main_page(&webview)?;
+    git.plan_reset(owner, scope, request).await
 }
 
 #[tauri::command]
@@ -977,6 +1002,21 @@ mod tests {
                 assert_eq!(linked()["path"], json!(moved));
                 assert!(!child.exists());
                 assert_eq!(std::fs::read(moved.join("test.txt")).unwrap(), b"first");
+                let current = call("git_operations_snapshot", check.clone()).unwrap();
+                assert_eq!(
+                    call("git_operations_reset_points", json!({
+                        "owner":owner, "scope":opened["scope"], "version":current["version"]
+                    })),
+                    Ok(json!([]))
+                );
+                let reset = call("git_operations_plan_reset", json!({
+                    "owner":owner, "scope":opened["scope"],
+                    "request":{"version":current["version"], "attempt":6,
+                        "action":{"kind":"reset","mode":"soft","oid":written["oid"]}}
+                })).unwrap();
+                assert_eq!(reset["kind"], "reset");
+                assert_eq!(reset["changes"], false);
+                assert!(reset.get("evidence").is_none());
                 assert!(git()
                     .args(["config", "commit.gpgSign", "true"])
                     .status()

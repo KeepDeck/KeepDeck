@@ -152,6 +152,17 @@ pub enum GitIndexRecovery {
         oid: String,
         status: GitIndexStatus,
     },
+    Reset {
+        id: String,
+        #[ts(type = "number")]
+        at: u64,
+        operation: super::GitResetKind,
+        mode: super::GitResetMode,
+        before: String,
+        after: String,
+        point: String,
+        status: GitIndexStatus,
+    },
     Stash {
         id: String,
         #[ts(type = "number")]
