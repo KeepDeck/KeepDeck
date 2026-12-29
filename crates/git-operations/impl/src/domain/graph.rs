@@ -1,12 +1,15 @@
-//! History, changes and directory navigation share a graph version, but each has
+//! History, search, changes and directory navigation share a graph version, but each has
 //! its own ordering, continuation and lifetime. IO stays in the handler.
-use super::wire::{GitCommitRange, GitCommitRequest, GitFileRequest, GitTreeDirectory};
+use super::wire::{
+    GitCommitRange, GitCommitRequest, GitFileRequest, GitGraphPage, GitSearch, GitTreeDirectory,
+};
 use super::{Effect, Event, GitFailure, GitGraphRequest, Observed, Owed, Reply};
 use std::time::Duration;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Listing {
     History,
+    Search(GitSearch),
     Tree(GitTreeDirectory),
     Changes(GitCommitRange),
 }
@@ -14,6 +17,7 @@ pub(crate) enum Listing {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Stream {
     History,
+    Search,
     Tree,
     Changes,
 }
@@ -28,6 +32,8 @@ pub(crate) enum Revision {
 pub(super) struct Graph {
     version: Option<String>,
     history: Walk,
+    search: Walk,
+    query: Option<GitSearch>,
     tree: Walk,
     changes: Walk,
     selection: Option<(String, usize)>,
@@ -99,6 +105,7 @@ impl Graph {
     fn walk(&mut self, stream: Stream) -> &mut Walk {
         match stream {
             Stream::History => &mut self.history,
+            Stream::Search => &mut self.search,
             Stream::Tree => &mut self.tree,
             Stream::Changes => &mut self.changes,
         }
@@ -106,6 +113,8 @@ impl Graph {
 
     pub(super) fn stop(&mut self, reason: GitFailure, effects: &mut Vec<Effect>) {
         self.history.stop(Stream::History, reason, effects);
+        self.search.stop(Stream::Search, reason, effects);
+        self.query = None;
         self.tree.stop(Stream::Tree, reason, effects);
         self.changes.stop(Stream::Changes, reason, effects);
         self.selection = None;
@@ -131,6 +140,13 @@ impl Graph {
         let stream = match &listing {
             Listing::Tree(_) => Stream::Tree,
             Listing::History => Stream::History,
+            Listing::Search(query) => {
+                if request.next.is_some() && self.query.as_ref() != Some(query) {
+                    effects.push(Effect::Answer(ask, Err(GitFailure::Stale)));
+                    return;
+                }
+                Stream::Search
+            }
             Listing::Changes(_) => Stream::Changes,
         };
         let current = self.version.as_ref() == Some(&request.version);
@@ -147,8 +163,26 @@ impl Graph {
         if open {
             walk.stop(stream, GitFailure::Stale, effects);
             walk.attempt = request.attempt;
+            if matches!(listing, Listing::Search(GitSearch::Clear)) {
+                self.query = None;
+                effects.push(Effect::Answer(
+                    ask,
+                    Ok(Observed::Page(GitGraphPage {
+                        scope: key,
+                        version: request.version,
+                        rows: vec![],
+                        next: None,
+                    })),
+                ));
+                return;
+            }
         }
         walk.page = Some(Page::Reading(ask));
+        if let Listing::Search(query) = &listing {
+            if open {
+                self.query = Some(query.clone());
+            }
+        }
         if open && stream == Stream::Changes {
             if self.revision.as_ref().is_some_and(|file| file.from_changes) {
                 self.stop_file(GitFailure::Stale, effects);
@@ -212,6 +246,7 @@ impl Graph {
     pub(super) fn work(&self, key: &str, mut owed: Owed<Effect, Event>) -> Owed<Effect, Event> {
         for (stream, walk) in [
             (Stream::History, &self.history),
+            (Stream::Search, &self.search),
             (Stream::Tree, &self.tree),
             (Stream::Changes, &self.changes),
         ] {

@@ -128,9 +128,15 @@ A missing side is null. An empty file has empty text. Each present side carries 
 
 After a checkout snapshot, call `graph(scope, repository.graphVersion)`. The host walks the snapshot's HEAD, local and remote-tracking branches and tags together in topological order. It reads original commit objects, ignoring replacement refs. Each row has a full object ID, ordered parent IDs, author, Unix timestamp in seconds and subject. Check the truncation flags before using the displayed text.
 
-Pass the returned `next` once as the third argument to continue. Only `next === null` signals the end. A page may contain fewer than 128 rows because of the byte limit. Omitting the argument restarts the walk, even for the same graph version. Each scope has one walk. A continuation expires after 60 seconds of inactivity.
+Pass the returned `next` once as the third argument to continue. Only `next === null` signals the end. A page may contain fewer than 128 rows because of the byte limit. Omitting the argument restarts the walk, even for the same graph version. Each scope has one unfiltered history walk. A continuation expires after 60 seconds of inactivity.
 
 On `stale`, discard the obsolete response. If the view still needs that history, refresh the snapshot and restart from the current version. A failed history read with `unavailable` also permits a fresh walk. Both leave the working tree and subscription usable. On `changed` or `revoked`, rediscover the selection. Folder selections cannot read checkout history.
+
+### Searching history
+
+Call `search(scope, repository.graphVersion, query, next?)` to search the same tips independently of the visible pages. Choose `{ kind: "message", text }` for a literal match in the commit message, `{ kind: "author", text }` for author name or email, or `{ kind: "sha", text }` for a hexadecimal ID prefix. Use `{ kind: "path", path }` with a literal checkout-relative `GitName` for path history. This follows the path across merges without following renames. Results retain original parents, which may be absent from the matches.
+
+Repeat the query with its single-use continuation. A new search or `{ kind: "clear" }` without a continuation cancels the last search. Clearing returns an empty page. The same 60-second inactivity limit and graph version rules apply to both walks.
 
 ### Browsing a commit
 

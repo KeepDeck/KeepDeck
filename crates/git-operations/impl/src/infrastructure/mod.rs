@@ -11,7 +11,7 @@ mod tree;
 use crate::domain::wire::{
     GitCommitPage, GitCommitRange, GitCommitRequest, GitComparison, GitExtent, GitFailure, GitFile,
     GitFileRequest, GitGraphPage, GitGraphRequest, GitHead, GitLocalRequest, GitName, GitNotice,
-    GitScope, GitSnapshot, GitTarget, GitTreeDirectory, GitTreePage,
+    GitScope, GitSearch, GitSnapshot, GitTarget, GitTreeDirectory, GitTreePage,
 };
 use crate::domain::{
     update, work, Effect, Event, Listing, Observed, Read, Reply, Revision, Roots, State, Stream,
@@ -77,6 +77,7 @@ impl GitOperations {
             pin: None,
             tips: None,
             walk: None,
+            search: None,
             tree: None,
             local: None,
             comparison: None,
@@ -177,6 +178,22 @@ impl GitOperations {
         request: GitGraphRequest,
     ) -> Result<GitGraphPage, GitFailure> {
         match self.page(owner, key, request, Listing::History).await? {
+            Observed::Page(page) => Ok(page),
+            _ => Err(GitFailure::Unavailable),
+        }
+    }
+
+    pub async fn search(
+        &self,
+        owner: String,
+        key: String,
+        request: GitGraphRequest,
+        query: GitSearch,
+    ) -> Result<GitGraphPage, GitFailure> {
+        match self
+            .page(owner, key, request, Listing::Search(query))
+            .await?
+        {
             Observed::Page(page) => Ok(page),
             _ => Err(GitFailure::Unavailable),
         }
@@ -291,7 +308,7 @@ impl GitOperations {
 }
 
 enum Reader {
-    History(Arc<Mutex<graph::Slot>>),
+    History(Arc<Mutex<graph::Slot>>, Option<GitSearch>),
     Tree(tree::Reader, GitTreeDirectory),
     Changes(Arc<revision::Table>, GitCommitRange, Arc<AtomicBool>),
 }
@@ -299,7 +316,9 @@ enum Reader {
 impl Reader {
     fn read(self, pin: &Pin, tips: &graph::Tips, scope: String) -> Reply {
         match self {
-            Self::History(slot) => graph::read(pin, tips, &slot, scope).map(Observed::Page),
+            Self::History(slot, query) => {
+                graph::read(pin, tips, &slot, scope, query).map(Observed::Page)
+            }
             Self::Changes(table, range, cancelled) => table
                 .page(pin, scope, tips.version.clone(), range, &cancelled)
                 .map(Observed::Changes),
@@ -330,6 +349,7 @@ struct Handler {
     pin: Option<(String, Arc<Pin>)>,
     tips: Option<Arc<graph::Tips>>,
     walk: Option<graph::Walk>,
+    search: Option<graph::Walk>,
     tree: Option<tree::Walk>,
     local: Option<Arc<comparison::Local>>,
     comparison: Option<comparison::Pending>,
@@ -417,6 +437,7 @@ impl Effects<Effect, Event> for Handler {
                     .and_then(|(_, pin)| pin.prepared.lock().unwrap().clone());
             }
             Effect::StopWalk(Stream::History) => self.walk = None,
+            Effect::StopWalk(Stream::Search) => self.search = None,
             Effect::StopWalk(Stream::Tree) => self.tree = None,
             Effect::StopWalk(Stream::Changes) => self.changes = None,
             Effect::ReadPage {
@@ -427,12 +448,19 @@ impl Effects<Effect, Event> for Handler {
                 listing,
             } => {
                 let (stream, reader) = match listing {
-                    Listing::History => {
+                    Listing::History | Listing::Search(_) => {
+                        let (stream, walk, query) = if let Listing::Search(query) = listing {
+                            (Stream::Search, &mut self.search, Some(query))
+                        } else {
+                            (Stream::History, &mut self.walk, None)
+                        };
                         if open {
-                            self.walk = Some(graph::Walk::default());
+                            *walk = Some(graph::Walk::default());
                         }
-                        let slot = self.walk.as_ref().map(|walk| walk.slot.clone());
-                        (Stream::History, slot.map(Reader::History))
+                        let reader = walk
+                            .as_ref()
+                            .map(|w| Reader::History(w.slot.clone(), query));
+                        (stream, reader)
                     }
                     Listing::Changes(range) => {
                         if open {

@@ -5,7 +5,7 @@ use crate::window_frame::MAIN;
 use keepdeck_fsm_runtime::At;
 use keepdeck_git_operations::domain::wire::{
     GitCommitPage, GitCommitRange, GitCommitRequest, GitComparison, GitFailure, GitFile,
-    GitFileRequest, GitGraphPage, GitGraphRequest, GitLocalRequest, GitNotice, GitScope,
+    GitFileRequest, GitGraphPage, GitGraphRequest, GitLocalRequest, GitNotice, GitScope, GitSearch,
     GitSnapshot, GitTarget, GitTreeDirectory, GitTreePage,
 };
 use keepdeck_git_operations::domain::Roots;
@@ -139,6 +139,19 @@ pub async fn git_operations_graph<R: Runtime>(
 ) -> Result<GitGraphPage, GitFailure> {
     main_page(&webview)?;
     git.graph(owner, scope, request).await
+}
+
+#[tauri::command]
+pub async fn git_operations_search<R: Runtime>(
+    webview: Webview<R>,
+    git: tauri::State<'_, GitOperations>,
+    owner: String,
+    scope: String,
+    request: GitGraphRequest,
+    query: GitSearch,
+) -> Result<GitGraphPage, GitFailure> {
+    main_page(&webview)?;
+    git.search(owner, scope, request, query).await
 }
 
 #[tauri::command]
@@ -385,6 +398,18 @@ mod tests {
                 assert_eq!(row["authorTruncated"], false);
                 assert_eq!(row["subjectTruncated"], false);
                 assert!(row["timestamp"].is_i64());
+                let mut search = json!({
+                    "owner":owner, "scope":opened["scope"],
+                    "request":{"version":page["version"],"attempt":1,"next":null},
+                    "query":{"kind":"author","text":"alice"}
+                });
+                assert_eq!(call("git_operations_search", search.clone()).unwrap(), page);
+                search["query"] = json!({"kind":"clear"});
+                search["request"]["attempt"] = json!(2);
+                assert_eq!(
+                    call("git_operations_search", search).unwrap()["rows"],
+                    json!([])
+                );
                 let directory = json!({
                     "owner":owner, "scope":opened["scope"],
                     "request":{"version":page["version"],"attempt":1,"next":null},

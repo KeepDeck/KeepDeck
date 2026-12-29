@@ -97,6 +97,17 @@ pub struct GitGraphRequest {
     pub next: Option<String>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export, export_to = "gitOperations/")]
+pub enum GitSearch {
+    Message { text: String },
+    Author { text: String },
+    Sha { text: String },
+    Path { path: GitName },
+    Clear,
+}
+
 /// A complete object ID and a literal, root-relative directory name.
 /// The empty name selects the commit's root tree.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS)]

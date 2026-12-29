@@ -358,3 +358,44 @@ fn replacing_a_commit_cancels_its_diff_but_not_an_independent_file() {
     let revoked = step(&mut state, Event::Revoke(None));
     assert!(revoked.contains(&Effect::Answer(7, Err(GitFailure::Revoked))));
 }
+
+#[test]
+fn replacing_or_clearing_search_leaves_the_history_continuation_intact() {
+    use crate::domain::wire::GitSearch;
+    let mut state = opened();
+    let search = |ask, attempt, next, query| {
+        let mut event = read(ask, attempt, next);
+        if let Event::Graph { listing, .. } = &mut event {
+            *listing = Listing::Search(query);
+        }
+        event
+    };
+    let author = GitSearch::Author { text: "Ada".into() };
+    step(&mut state, read(2, 1, None));
+    step(&mut state, page(2, 1, "graph"));
+    step(&mut state, search(3, 1, None, author.clone()));
+    let mut result = page(3, 1, "matches");
+    if let Event::Page { stream, .. } = &mut result {
+        *stream = Stream::Search;
+    }
+    step(&mut state, result);
+    assert_eq!(
+        step(&mut state, search(4, 1, Some("matches"), GitSearch::Clear)),
+        [stale(4)]
+    );
+    step(&mut state, search(5, 1, Some("matches"), author.clone()));
+    assert!(
+        matches!(step(&mut state, search(6, 2, None, GitSearch::Clear)).as_slice(),
+        [Effect::StopWalk(Stream::Search), Effect::Answer(5, Err(GitFailure::Stale)),
+        Effect::Answer(6, Ok(Observed::Page(page)))] if page.rows.is_empty() && page.next.is_none())
+    );
+    assert_eq!(step(&mut state, search(7, 1, None, author)), [stale(7)]);
+    assert!(matches!(
+        step(&mut state, read(8, 1, Some("graph"))).as_slice(),
+        [Effect::ReadPage {
+            listing: Listing::History,
+            open: false,
+            ..
+        }]
+    ));
+}

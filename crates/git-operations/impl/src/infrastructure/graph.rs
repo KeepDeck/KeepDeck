@@ -1,8 +1,10 @@
 use super::Pin;
-use crate::domain::wire::{GitFailure, GitGraphPage, GitGraphRow, GitHead, GitRepository};
+use crate::domain::wire::{
+    GitFailure, GitGraphPage, GitGraphRow, GitHead, GitName, GitRepository, GitSearch,
+};
 use crate::domain::GRAPH_PAGE_SIZE;
 use keepdeck_git::checkout::Checkout;
-use keepdeck_git::graph::{Cancel, Cursor, Error, Row};
+use keepdeck_git::graph::{Cancel, Cursor, Error, Filter, Row};
 use keepdeck_git::snapshot::Shallow;
 use std::sync::{Arc, Mutex};
 use uuid::Uuid;
@@ -104,13 +106,29 @@ fn consume(
     checkout: &Checkout,
     tips: &Tips,
     slot: &Mutex<Slot>,
+    query: Option<GitSearch>,
 ) -> Result<keepdeck_git::graph::Page, GitFailure> {
     let ready = slot.lock().unwrap().take()?;
     let mut cursor = match ready {
         Some(cursor) => cursor,
         None => {
-            let cursor = Cursor::open(checkout.selected(), tips.starts.iter().map(String::as_str))
-                .map_err(failure)?;
+            let filter = match query {
+                None => None,
+                Some(GitSearch::Message { text }) => Some(Filter::Message(text)),
+                Some(GitSearch::Author { text }) => Some(Filter::Author(text)),
+                Some(GitSearch::Sha { text }) => Some(Filter::Sha(text)),
+                Some(GitSearch::Path { path }) => Some(Filter::Path(match path {
+                    GitName::Text(path) => path.into_bytes(),
+                    GitName::Raw { bytes } => bytes,
+                })),
+                Some(GitSearch::Clear) => return Err(GitFailure::Stale),
+            };
+            let cursor = Cursor::open(
+                checkout.selected(),
+                tips.starts.iter().map(String::as_str),
+                filter.as_ref(),
+            )
+            .map_err(failure)?;
             // Release may have arrived during open, before we had a handle.
             slot.lock().unwrap().publish(&cursor)?;
             cursor
@@ -132,13 +150,14 @@ pub(super) fn read(
     tips: &Tips,
     slot: &Mutex<Slot>,
     scope: String,
+    query: Option<GitSearch>,
 ) -> Result<GitGraphPage, GitFailure> {
     if matches!(*slot.lock().unwrap(), Slot::Closed) {
         return Err(GitFailure::Stale);
     }
     let checkout = pin.checkout.get().ok_or(GitFailure::Revoked)?;
     verify(checkout, tips)?;
-    let result = consume(checkout, tips, slot);
+    let result = consume(checkout, tips, slot, query);
     if matches!(*slot.lock().unwrap(), Slot::Closed) {
         return Err(GitFailure::Stale);
     }
@@ -175,7 +194,7 @@ mod tests {
     fn release_cancels_the_cursor_on_either_side_of_handle_publication() {
         // An empty cursor normally returns a clean EOF. Its cancellation
         // signal is observable without scheduling a reader or sleeping.
-        let open = || Cursor::open(Path::new("."), []).unwrap();
+        let open = || Cursor::open(Path::new("."), [], None).unwrap();
         let first = Walk::default();
         let worker = first.slot.clone();
         let mut late = open();

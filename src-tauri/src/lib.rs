@@ -473,6 +473,7 @@ fn compose<R: tauri::Runtime>(
             git_operations::git_operations_discover,
             git_operations::git_operations_snapshot,
             git_operations::git_operations_graph,
+            git_operations::git_operations_search,
             git_operations::git_operations_tree,
             git_operations::git_operations_changes,
             git_operations::git_operations_compare_commit,
