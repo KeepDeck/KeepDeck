@@ -124,8 +124,9 @@ function FileList({ git, scope, version, row: { oid }, parent, invalidate, open,
           next={next || files.loading || files.next !== undefined ? advance : undefined} />
       )}
       {files.rows.length > 0 && (
-        <FixedList className="kdg-working" ariaLabel="Changed files" items={files.rows} itemKey={keyOf}
-          rowHeight={28} revealIndex={selected?.index} onReachEnd={files.next === undefined ? undefined : more}
+        <FixedList key={files.selection} className="kdg-working" ariaLabel="Changed files" items={files.rows} itemKey={keyOf}
+          rowHeight={28} revealIndex={selected?.index} focusOnClear={!navigation}
+          onReachEnd={files.next === undefined ? undefined : more}
           render={(change, _index, tabIndex) => (
             <ChangeRow index={change.index} code={codes[change.kind]} path={pathOf(change)} tabIndex={tabIndex}
               current={selected?.index === change.index} onOpen={() => show(change)} />

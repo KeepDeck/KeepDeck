@@ -15,6 +15,8 @@ interface FixedListProps<T> {
   initialTop?: number;
   /** Reveal a new selection without taking focus from its controls. */
   revealIndex?: number;
+  /** When the selection clears, return focus once to the last revealed row. */
+  focusOnClear?: boolean;
   onScrollTop?(top: number): void;
 }
 
@@ -22,7 +24,8 @@ interface FixedListProps<T> {
 // Row offsets and keyboard destinations are arithmetic, so adding a page
 // never measures, scans or rekeys the already loaded prefix.
 export function FixedList<T>({
-  items, itemKey, rowHeight, ariaLabel, className, render, onReachEnd, initialTop = 0, revealIndex, onScrollTop,
+  items, itemKey, rowHeight, ariaLabel, className, render, onReachEnd, initialTop = 0,
+  revealIndex, focusOnClear = false, onScrollTop,
 }: FixedListProps<T>) {
   const box = useRef<HTMLDivElement>(null);
   const start = useRef(initialTop);
@@ -62,15 +65,28 @@ export function FixedList<T>({
   // Appending unrelated pages must not pull a reader back to the selection.
   const selected = revealIndex !== undefined && revealIndex >= 0 && revealIndex < items.length
     ? revealIndex : undefined;
+  const previous = useRef<number | undefined>(undefined);
   useLayoutEffect(() => {
-    if (box.current && selected !== undefined) reveal(box.current, selected);
-  }, [reveal, selected]);
+    const old = previous.current;
+    previous.current = selected;
+    const list = box.current;
+    if (!list) return;
+    if (selected !== undefined) {
+      pending.current = null;
+      reveal(list, selected);
+    } else if (focusOnClear && old !== undefined && revealIndex === undefined) {
+      pending.current = old;
+      reveal(list, old);
+    }
+  }, [focusOnClear, reveal, revealIndex, selected]);
 
   useLayoutEffect(() => {
     if (pending.current === null) return;
     const target = box.current?.querySelector<HTMLElement>('[data-index="' + pending.current + '"] [tabindex]');
+    // A reveal requested in a layout effect mounts distant rows next commit.
+    if (!target) return;
     pending.current = null;
-    target?.focus({ ...BY_KEY, preventScroll: true });
+    target.focus({ ...BY_KEY, preventScroll: true });
   });
 
   const atEnd = last > 0 && last >= items.length;

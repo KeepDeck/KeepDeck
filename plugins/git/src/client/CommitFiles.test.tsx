@@ -108,6 +108,33 @@ it("does not jump to a late page after choosing another file", async () => {
   expect(steps.current).toBeNull();
 });
 
+it("returns to the unmounted file on close only within the same selection", async () => {
+  const { show, changes } = fixture();
+  const range = { commit, parent: null };
+  changes.mockResolvedValueOnce(page(range, Array.from({ length: 128 }, (_, i) => added(i))));
+  const first = source(0);
+  await show([], first);
+  const list = present(host.querySelector<HTMLElement>(".kdg-working"), "changed files");
+  const scrollAway = () => act(() => {
+    list.scrollTop = 3080;
+    list.dispatchEvent(new Event("scroll"));
+  });
+  scrollAway();
+  await show([], first);
+  expect(list.querySelector('[data-change-index="0"]')).toBeNull();
+  await show([]);
+  expect(list.scrollTop).toBe(0);
+  expect(document.activeElement?.getAttribute("data-change-index")).toBe("0");
+
+  await show([], first);
+  step("Next").focus();
+  scrollAway();
+  await show([], source(0, "another-selection"));
+  await show([]);
+  expect(list.scrollTop).toBe(3080);
+  expect(list.querySelector('[data-change-index="0"]')).toBeNull();
+});
+
 it("paginates a root from the empty tree without replacing earlier files", async () => {
   const { changes, show } = fixture();
   const range = { commit, parent: null };

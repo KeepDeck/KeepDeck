@@ -12,8 +12,8 @@ it("reveals a newly available selection without moving focus or pinning later sc
   const host = document.body.appendChild(document.createElement("div"));
   const control = document.body.appendChild(document.createElement("button"));
   const root = createRoot(host);
-  const show = (length: number, revealIndex: number) => act(() => root.render(
-    <FixedList className="files" ariaLabel="Files" rowHeight={20} revealIndex={revealIndex}
+  const show = (length: number, revealIndex?: number) => act(() => root.render(
+    <FixedList className="files" ariaLabel="Files" rowHeight={20} revealIndex={revealIndex} focusOnClear
       items={{ length, at: index => String(index) }} itemKey={key => key}
       render={(row, _i, tabIndex) => <button tabIndex={tabIndex}>{row}</button>} />,
   ));
@@ -36,6 +36,13 @@ it("reveals a newly available selection without moving focus or pinning later sc
     });
     show(200, 12);
     expect(list.scrollTop).toBe(800);
+    expect(document.activeElement).toBe(control);
+    expect(list.querySelector('[data-index="12"]')).toBeNull();
+    show(200);
+    expect(list.scrollTop).toBe(240);
+    expect(document.activeElement?.textContent).toBe("12");
+    control.focus();
+    show(300);
     expect(document.activeElement).toBe(control);
   } finally {
     act(() => root.unmount());
