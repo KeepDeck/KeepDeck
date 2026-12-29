@@ -16,7 +16,7 @@ import { toWorkspaceSnapshot } from "../src/app/pluginSnapshots";
 import { AppRuntimeProvider } from "../src/app/runtimeContext";
 import { DockRegion } from "../src/components/dock/DockRegion";
 import { startDeck, type Deck } from "../src/testing/host/deck";
-import { answersTo, callsOf, repliedTo, useHost, type Host } from "../src/testing/host/host";
+import { answersTo, callsOf, repliedTo, settledCalls, useHost, type Host, type TapeLine } from "../src/testing/host/host";
 import { pointerEvent } from "../src/ui/dragManager.test-support";
 
 function install(source: string, raw: unknown, plugin: KeepDeckPlugin) {
@@ -69,6 +69,37 @@ function fileWatches(h: Host, live: number) {
     typeof args === "object" && args !== null && "event" in args && args.event === event,
   )).toHaveLength(1);
 }
+
+// A change can reach the waiting client just before revoke. Otherwise
+// revoke cancels both the wait and any snapshot still in flight.
+function gitReadsFinished(h: Pick<Host, "tape">) {
+  const waits = settledCalls(h, "git_operations_wait");
+  const snapshots = settledCalls(h, "git_operations_snapshot");
+  return waits.length === callsOf(h, "git_operations_wait").length &&
+    waits.every(reply => "error" in reply ? reply.error === "revoked" : reply.ok === "changed") &&
+    snapshots.length === callsOf(h, "git_operations_snapshot").length &&
+    snapshots.every(reply => "ok" in reply || reply.error === "revoked");
+}
+
+it("requires every Git read to finish normally or by revocation before declaring the dock idle", () => {
+  function finished(wait: object, snapshot?: object) {
+    const tape: TapeLine[] = [
+      { ms: 0, way: "page →", line: '{"id":1,"cmd":"git_operations_wait"}' },
+      { ms: 1, way: "page →", line: '{"id":2,"cmd":"git_operations_snapshot"}' },
+      { ms: 2, way: "← host", line: JSON.stringify({ ...wait, id: 1 }) },
+    ];
+    if (snapshot) tape.push({ ms: 3, way: "← host", line: JSON.stringify({ id: 2, ...snapshot }) });
+    return gitReadsFinished({ tape });
+  }
+  const revoked = { error: "revoked" };
+  const changed = { ok: "changed" };
+  expect(finished(revoked)).toBe(false);
+  expect(finished(revoked, { ok: {} })).toBe(true);
+  expect(finished(changed, revoked)).toBe(true);
+  expect(finished(changed, { error: "unavailable" })).toBe(false);
+  expect(finished({ error: "busy" }, revoked)).toBe(false);
+  expect(finished({ ok: "lost" }, revoked)).toBe(false);
+});
 
 describe("Files and Git on the host", () => {
   const host = useHost();
@@ -137,7 +168,7 @@ describe("Files and Git on the host", () => {
       const pendingWaits = () => callsOf(h, "git_operations_wait").length - repliedTo(h, "git_operations_wait").length;
       const gitOwners = () => callsOf(h, "git_operations_bind").length - answersTo(h, "git_operations_revoke").length;
       const gitLive = () => gitOwners() === 1 && pendingWaits() === 1;
-      const gitReleased = () => gitOwners() === 0 && pendingWaits() === 0;
+      const gitReleased = () => gitOwners() === 0 && gitReadsFinished(h);
       const gitRequests = (mark = 0) => h.tape.slice(mark).filter(({ way, line }) =>
         way === "page →" && line.includes('"cmd":"git_operations_'));
       const hidden = async () => {
