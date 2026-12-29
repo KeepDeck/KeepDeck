@@ -1627,14 +1627,18 @@ async fn remote_inspection_requires_the_live_grant_and_unchanged_destination() {
     assert_eq!(first.address, fetch);
     assert_eq!(second.address, push);
     assert!(!format!("{second:?}").contains(push));
-    // Remove the destination before any attempt to consume a token. Even a
-    // broken assertion must not turn this test into a network client.
-    git(dir, &["remote", "remove", "origin"]);
+    // Keep the remote but make both addresses unsupported and local. A live
+    // grant must reach validation, while a cancelled one would return Stale.
+    git(dir, &["config", "remote.origin.url", "./source"]);
+    git(dir, &["config", "remote.origin.pushurl", "./destination"]);
     let inspect = |token| ops.inspect_contact(owner.clone(), scope.clone(), token);
     assert_eq!(inspect(first.token.clone()).await, Err(GitFailure::Stale));
     ops.cancel_contact(owner.clone(), scope.clone(), first.token.clone());
     ops.cancel_contact("other".into(), scope.clone(), second.token.clone());
-    assert_eq!(inspect(second.token.clone()).await, Err(GitFailure::Stale));
+    assert_eq!(
+        inspect(second.token.clone()).await,
+        Err(GitFailure::RemoteUnsupported)
+    );
     assert_eq!(inspect(second.token.clone()).await, Err(GitFailure::Stale));
 }
 
