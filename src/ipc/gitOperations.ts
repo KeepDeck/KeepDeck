@@ -10,6 +10,7 @@ import type { GitGraphRequest } from "./generated/gitOperations/GitGraphRequest"
 import type { GitLocalRequest } from "./generated/gitOperations/GitLocalRequest";
 import type { GitNotice } from "./generated/gitOperations/GitNotice";
 import type { GitScope } from "./generated/gitOperations/GitScope";
+import type { GitSearch } from "./generated/gitOperations/GitSearch";
 import type { GitSnapshot } from "./generated/gitOperations/GitSnapshot";
 import type { GitTreeDirectory } from "./generated/gitOperations/GitTreeDirectory";
 import type { GitTreePage } from "./generated/gitOperations/GitTreePage";
@@ -27,6 +28,8 @@ export const gitOperations = {
     invoke<GitSnapshot>("git_operations_snapshot", { owner, scope }),
   graph: (owner: string, scope: string, request: GitGraphRequest) =>
     invoke<GitGraphPage>("git_operations_graph", { owner, scope, request }),
+  search: (owner: string, scope: string, request: GitGraphRequest, query: GitSearch) =>
+    invoke<GitGraphPage>("git_operations_search", { owner, scope, request, query }),
   tree: (owner: string, scope: string, request: GitGraphRequest, directory: GitTreeDirectory) =>
     invoke<GitTreePage>("git_operations_tree", { owner, scope, request, directory }),
   changes: (owner: string, scope: string, request: GitGraphRequest, range: GitCommitRange) =>

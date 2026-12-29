@@ -32,7 +32,7 @@ function fixture() {
     snapshot: vi.fn<GitOperations["snapshot"]>().mockImplementation(async (id) => ok(snapshot(id))),
     waitForChange: vi.fn<GitOperations["waitForChange"]>().mockImplementation(() => new Promise(() => {})),
     graph: vi.fn<GitOperations["graph"]>().mockImplementation(async (id, version) => page(["first"], null, id, version)),
-    close: vi.fn(), tree: vi.fn(), changes: vi.fn(), file: vi.fn(), compareCommit: vi.fn(), compareLocal: vi.fn(),
+    close: vi.fn(), search: vi.fn(), tree: vi.fn(), changes: vi.fn(), file: vi.fn(), compareCommit: vi.fn(), compareLocal: vi.fn(),
   } satisfies GitOperations;
   const session = createSession(git, panel);
   const history = createHistory(git, session);

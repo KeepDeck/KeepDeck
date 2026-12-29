@@ -460,6 +460,7 @@ describe("PluginHost", () => {
       discover: vi.fn().mockResolvedValue({ scope: "a" }),
       snapshot: vi.fn(),
       graph: vi.fn(),
+      search: vi.fn(),
       tree: vi.fn(),
       changes: vi.fn(),
       compareCommit: vi.fn(),

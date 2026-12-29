@@ -45,6 +45,13 @@ export interface GitReference {
   upstream: GitName | null;
 }
 
+export type GitSearch =
+  | { kind: "message"; text: string }
+  | { kind: "author"; text: string }
+  | { kind: "sha"; text: string }
+  | { kind: "path"; path: GitName }
+  | { kind: "clear" };
+
 export interface GitGraphPage {
   scope: string;
   version: string;
@@ -203,6 +210,9 @@ export interface GitOperations {
   /** Start at the latest snapshot's repository.graphVersion. Omit next to
    * restart. On stale, refresh the snapshot and start a new walk. */
   graph(scope: string, version: string, next?: string): Promise<GitResult<GitGraphPage>>;
+  /** Search independently of graph at repository.graphVersion. Repeat the
+   * query with next. Starting a new query or clear replaces the last search. */
+  search(scope: string, version: string, query: GitSearch, next?: string): Promise<GitResult<GitGraphPage>>;
   /** One directory at repository.graphVersion. Pass the same directory
    * with its single-use continuation. A new directory leaves graph intact. */
   tree(scope: string, version: string, directory: GitTreeDirectory, next?: string): Promise<GitResult<GitTreePage>>;

@@ -10,7 +10,7 @@ import type { DeckStore } from "../deckStore";
 
 type Roots = DeckStore["workspaceRoots"];
 type Page = GitGraphPage | GitTreePage | GitCommitPage;
-type PageStream = "history" | "tree" | "changes";
+type PageStream = "history" | "search" | "tree" | "changes";
 type Attempt = { attempt: number; next?: string; rows?: { selection: string; count: number } };
 type Source =
   | { stream: PageStream; next: string | undefined }
@@ -26,6 +26,7 @@ type Selection = {
   graphVersion?: string | null;
   snapshot?: { version: string; count: number };
   history?: Attempt;
+  search?: Attempt;
   tree?: Attempt;
   changes?: Attempt;
   file?: Attempt;
@@ -87,7 +88,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations) {
     let selected: Selection | undefined;
     // Rust can receive concurrent invocations out of order.
     let sequence = 0;
-    const attempts = { history: 0, tree: 0, changes: 0, file: 0, local: 0 };
+    const attempts = { history: 0, search: 0, tree: 0, changes: 0, file: 0, local: 0 };
     let revoked = false;
 
     function current(selection: Selection) {
@@ -137,6 +138,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations) {
             const version = value.repository?.graphVersion ?? null;
             if (version !== selection.graphVersion) {
               selection.history = undefined;
+              selection.search = undefined;
               selection.tree = undefined;
               selection.changes = undefined;
               selection.file = undefined;
@@ -271,6 +273,8 @@ export function createGitOperations(roots: Roots, ipc = gitOperations) {
       },
       snapshot: (scope) => read(scope, "reading", ipc.snapshot),
       graph: (scope, version, next) => page("history", scope, version, next, ipc.graph),
+      search: (scope, version, query, next) => page("search", scope, version, next,
+        (key, selectedScope, request) => ipc.search(key, selectedScope, request, query)),
       tree: (scope, version, directory, next) => page("tree", scope, version, next,
         (key, selectedScope, request) => ipc.tree(key, selectedScope, request, directory)),
       changes: (scope, version, range, next) => page("changes", scope, version, next,

@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { describe, expect, expectTypeOf, it, vi } from "vitest";
 import type {
   GitCommitPage, GitCommitRange, GitComparison, GitFailure, GitFile, GitGraphPage, GitLocalView, GitTreePage,
-  GitTreeDirectory, GitNotice, GitScope, GitSnapshot,
+  GitTreeDirectory, GitNotice, GitScope, GitSearch, GitSnapshot,
 } from "@keepdeck/plugin-api";
 import type { GitCommitPage as WireCommitPage } from "../../ipc/generated/gitOperations/GitCommitPage";
 import type { GitCommitRange as WireCommitRange } from "../../ipc/generated/gitOperations/GitCommitRange";
@@ -12,6 +12,7 @@ import type { GitLocalView as WireLocalView } from "../../ipc/generated/gitOpera
 import type { GitTreePage as WireTree } from "../../ipc/generated/gitOperations/GitTreePage";
 import type { GitTreeDirectory as WireDirectory } from "../../ipc/generated/gitOperations/GitTreeDirectory";
 import type { GitGraphPage as WirePage } from "../../ipc/generated/gitOperations/GitGraphPage";
+import type { GitSearch as WireSearch } from "../../ipc/generated/gitOperations/GitSearch";
 import type { GitFailure as WireFailure } from "../../ipc/generated/gitOperations/GitFailure";
 import type { GitNotice as WireNotice } from "../../ipc/generated/gitOperations/GitNotice";
 import type { GitSnapshot as WireSnapshot } from "../../ipc/generated/gitOperations/GitSnapshot";
@@ -78,6 +79,7 @@ function fixture() {
     wait: vi.fn<typeof gitOperations.wait>().mockResolvedValue("changed"),
     snapshot: vi.fn<typeof gitOperations.snapshot>().mockResolvedValue(snapshot("first")),
     graph: vi.fn<typeof gitOperations.graph>(),
+    search: vi.fn<typeof gitOperations.search>(),
     tree: vi.fn<typeof gitOperations.tree>(),
     changes: vi.fn<typeof gitOperations.changes>(),
     compareCommit: vi.fn<typeof gitOperations.compareCommit>(),
@@ -94,6 +96,7 @@ describe("Git activation and scope", () => {
     expectTypeOf<GitNotice>().toEqualTypeOf<WireNotice>();
     expectTypeOf<GitSnapshot>().toEqualTypeOf<WireSnapshot>();
     expectTypeOf<GitGraphPage>().toEqualTypeOf<WirePage>();
+    expectTypeOf<GitSearch>().toEqualTypeOf<WireSearch>();
     expectTypeOf<GitTreePage>().toEqualTypeOf<WireTree>();
     expectTypeOf<GitTreeDirectory>().toEqualTypeOf<WireDirectory>();
     expectTypeOf<GitCommitRange>().toEqualTypeOf<WireCommitRange>();
@@ -108,6 +111,7 @@ describe("Git activation and scope", () => {
     bridge.mockResolvedValueOnce("owner").mockResolvedValueOnce(result("a")).mockResolvedValueOnce(result("b"))
       .mockResolvedValueOnce(checkout("b")).mockResolvedValueOnce("changed")
       .mockResolvedValueOnce({ scope: "b", version: "refs", rows: [], next: null })
+      .mockResolvedValueOnce({ scope: "b", version: "refs", rows: [], next: null })
       .mockResolvedValueOnce(comparison("b"))
       .mockResolvedValueOnce(changePage("b", "list"))
       .mockResolvedValueOnce(commitComparison("b"))
@@ -119,6 +123,8 @@ describe("Git activation and scope", () => {
     expect(await service.snapshot("b")).toEqual({ ok: true, value: checkout("b") });
     expect(await service.waitForChange("b")).toEqual({ ok: true, value: "changed" });
     expect((await service.graph("b", "refs")).ok).toBe(true);
+    const query: GitSearch = { kind: "path", path: side.path };
+    expect((await service.search("b", "refs", query)).ok).toBe(true);
     expect(await service.compareLocal("b", "v", 1, { kind: "working" })).toEqual({ ok: true, value: comparison("b") });
     expect((await service.changes("b", "refs", range)).ok).toBe(true);
     expect((await service.compareCommit("b", "refs", "list", 0)).ok).toBe(true);
@@ -131,6 +137,7 @@ describe("Git activation and scope", () => {
       ["git_operations_snapshot", { owner: "owner", scope: "b" }],
       ["git_operations_wait", { owner: "owner", scope: "b" }],
       ["git_operations_graph", { owner: "owner", scope: "b", request: { version: "refs", attempt: 1, next: null } }],
+      ["git_operations_search", { owner: "owner", scope: "b", request: { version: "refs", attempt: 1, next: null }, query }],
       ["git_operations_compare_local", {
         owner: "owner", scope: "b", request: { version: "v", attempt: 1, index: 1, view: { kind: "working" } },
       }],
@@ -496,13 +503,41 @@ describe("Git graph delivery", () => {
     await service.snapshot("first");
     const refused = { ok: false, error: "notCheckout" };
     expect(await service.graph("first", "refs")).toEqual(refused);
+    expect(await service.search("first", "refs", { kind: "message", text: "fix" })).toEqual(refused);
     expect(await service.changes("first", "refs", range)).toEqual(refused);
     expect(await service.compareCommit("first", "refs", "list", 0)).toEqual(refused);
     expect(await service.file("first", "refs", range.commit, side.path)).toEqual(refused);
     expect(ipc.graph).not.toHaveBeenCalled();
+    expect(ipc.search).not.toHaveBeenCalled();
     expect(ipc.changes).not.toHaveBeenCalled();
     expect(ipc.compareCommit).not.toHaveBeenCalled();
     expect(ipc.file).not.toHaveBeenCalled();
+  });
+
+  it("clears a pending search continuation without losing history and retires searches on new tips", async () => {
+    const { ipc, service } = fixture();
+    await service.discover(workspace);
+    ipc.snapshot.mockResolvedValue(checkout("first"));
+    await service.snapshot("first");
+    const query = { kind: "author", text: "Alice" } as const;
+    const pending = deferred<GitGraphPage>();
+    const cleared = { ...page, rows: [] };
+    ipc.graph.mockResolvedValueOnce(firstPage("graph")).mockResolvedValueOnce(page);
+    ipc.search.mockResolvedValueOnce(firstPage("matches")).mockReturnValueOnce(pending.promise)
+      .mockResolvedValueOnce(cleared).mockResolvedValueOnce(firstPage("more"));
+    await service.graph("first", "refs");
+    await service.search("first", "refs", query);
+    const old = service.search("first", "refs", query, "matches");
+    expect(await service.search("first", "refs", { kind: "clear" })).toEqual({ ok: true, value: cleared });
+    pending.resolve(page);
+    expect(await old).toEqual(stale);
+    expect(await service.graph("first", "refs", "graph")).toEqual({ ok: true, value: page });
+    await service.search("first", "refs", query);
+    ipc.snapshot.mockResolvedValueOnce(checkout("first", "new"));
+    await service.snapshot("first");
+    expect(await service.search("first", "new", query, "more")).toEqual(stale);
+    expect(ipc.search.mock.calls.map(([, , request]) => [request.attempt, request.next]))
+      .toEqual([[1, null], [1, "matches"], [2, null], [3, null]]);
   });
 
   it("keeps history when a byte-named directory replaces a pending tree, but retires both on new tips", async () => {
