@@ -185,6 +185,49 @@ fn run(c: &Checkout, target: &str, mode: Mode, path: &Path) {
 }
 
 #[test]
+fn reset_and_restore_without_creating_a_missing_parent() {
+    for mode in [Mode::Soft, Mode::Mixed] {
+        let home = tempfile::tempdir().unwrap();
+        let storage = private();
+        let path = storage.path().join("point");
+        let dir = home.path();
+        git(dir, &["init", "-qb", "main"], b"");
+        let old = dir.join("old");
+        fs::create_dir(&old).unwrap();
+        fs::write(old.join("only"), b"T").unwrap();
+        git(dir, &["add", "old/only"], b"");
+        git(dir, &["commit", "-qm", "target"], b"");
+        let target = git(dir, &["rev-parse", "HEAD"], b"");
+        git(dir, &["rm", "-q", "old/only"], b"");
+        git(dir, &["commit", "-qm", "remove"], b"");
+        let head = git(dir, &["rev-parse", "HEAD"], b"");
+        let c = Checkout::open(dir).unwrap();
+        assert!(matches!(
+            reset::preview(&c, &version(&c), &target, Mode::Hard),
+            Err(Error::Unsupported)
+        ));
+        run(&c, &target, mode, &path);
+        assert!(!old.exists());
+        assert_eq!(git(dir, &["rev-parse", "HEAD"], b""), target);
+        assert_eq!(git(dir, &["ls-files"], b"").is_empty(), mode == Mode::Soft);
+
+        let c = Checkout::open(dir).unwrap();
+        fs::create_dir(&old).unwrap();
+        assert!(matches!(
+            reset::preview_restore(&c, &version(&c), &path),
+            Err(Error::Changed)
+        ));
+        fs::remove_dir(&old).unwrap();
+        let v = version(&c);
+        let plan = reset::preview_restore(&c, &v, &path).unwrap();
+        reset::restore(&c, &v, &path, &plan.evidence).unwrap();
+        assert_eq!(git(dir, &["rev-parse", "HEAD"], b""), head);
+        assert!(git(dir, &["ls-files"], b"").is_empty());
+        assert!(!old.exists());
+    }
+}
+
+#[test]
 fn recover_history_and_the_only_staged_copy_after_restart_refresh_and_pruning() {
     for mode in [Mode::Mixed, Mode::Hard, Mode::Soft] {
         let home = tempfile::tempdir().unwrap();

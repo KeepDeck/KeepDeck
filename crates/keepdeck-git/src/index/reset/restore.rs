@@ -56,9 +56,8 @@ pub(super) fn prepare(c: &Checkout, version: &str, path: &Path) -> Result<Restor
         .zip(to)
         .zip(restored)
     {
-        let (dir, name) = discard::directory(&root, &e.path)?;
-        let live = discard::working(&dir, name, &mut remaining)?;
-        if discard::id(&dir)? != e.parent
+        let (parent, live) = read_work(&root, &e.path, point.mode, &mut remaining)?;
+        if parent != e.parent
             || live != e.original && (point.mode != Mode::Hard || live != e.discarded)
         {
             return Err(Changed);

@@ -160,6 +160,23 @@ fn stages(edit: &Edit<'_>, paths: &[Vec<u8>], oid: &str) -> Result<Vec<Option<St
     Ok(stages)
 }
 
+type Working = ((u64, u64), Option<discard::Image>);
+
+fn read_work(
+    root: &std::fs::File,
+    path: &[u8],
+    mode: Mode,
+    budget: &mut usize,
+) -> Result<Working, Error> {
+    match discard::directory_if_present(root, path)? {
+        Some((dir, name)) => Ok((discard::id(&dir)?, discard::working(&dir, name, budget)?)),
+        // Only a nested path can lack its parent. Record the root identity
+        // so a directory appearing later invalidates the approval.
+        None if mode != Mode::Hard => Ok((discard::id(root)?, None)),
+        None => Err(Unsupported),
+    }
+}
+
 struct Job {
     plan: Plan,
     tree: String,
@@ -200,8 +217,7 @@ fn build(c: &Checkout, version: &str, target: &str, mode: Mode) -> Result<Job, E
         if index.as_ref().is_some_and(|s| s.mode == 0o120000) {
             return Err(Unsupported);
         }
-        let (dir, name) = discard::directory(&root, &path)?;
-        let original = discard::working(&dir, name, &mut remaining)?;
+        let (parent, original) = read_work(&root, &path, mode, &mut remaining)?;
         let working = discard::working_stage(&edit, original.as_ref())?;
         let discarded = if mode == Mode::Hard {
             // A staged deletion may already have an untracked replacement.
@@ -233,7 +249,7 @@ fn build(c: &Checkout, version: &str, target: &str, mode: Mode) -> Result<Job, E
         });
         work.push(discard::Entry {
             path,
-            parent: discard::id(&dir)?,
+            parent,
             original,
             discarded,
         });

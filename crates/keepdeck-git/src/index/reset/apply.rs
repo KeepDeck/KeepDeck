@@ -56,15 +56,13 @@ impl Job {
         let root = open_dir(c.selected())?;
         let mut budget = WORK_BYTES;
         for entry in &self.work {
-            let (dir, name) = discard::directory(&root, &entry.path)?;
+            let (parent, live) = read_work(&root, &entry.path, self.plan.mode, &mut budget)?;
             let expected = if applied && self.plan.mode == Mode::Hard {
                 &entry.discarded
             } else {
                 &entry.original
             };
-            if discard::id(&dir)? != entry.parent
-                || &discard::working(&dir, name, &mut budget)? != expected
-            {
+            if parent != entry.parent || &live != expected {
                 return Err(Changed);
             }
         }

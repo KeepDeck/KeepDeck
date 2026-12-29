@@ -122,16 +122,27 @@ pub(super) fn identity(checkout: &Checkout) -> Result<[u8; 32], Error> {
 }
 
 pub(super) fn directory<'a>(root: &File, raw: &'a [u8]) -> Result<(File, &'a OsStr), Error> {
+    directory_if_present(root, raw)?.ok_or(Unsupported)
+}
+
+pub(super) fn directory_if_present<'a>(
+    root: &File,
+    raw: &'a [u8],
+) -> Result<Option<(File, &'a OsStr)>, Error> {
     let path = Path::new(OsStr::from_bytes(raw));
     let name = path.file_name().ok_or(Invalid)?;
     let parent = match path.parent().filter(|p| !p.as_os_str().is_empty()) {
-        Some(dir) => open_beneath(root, dir).map_err(|_| Unsupported)?,
+        Some(dir) => match open_beneath(root, dir) {
+            Ok(parent) => parent,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(_) => return Err(Unsupported),
+        },
         None => root.try_clone()?,
     };
     if stat_of(&parent)?.kind != Kind::Dir {
         return Err(Unsupported);
     }
-    Ok((parent, name))
+    Ok(Some((parent, name)))
 }
 
 pub(super) fn id(file: &File) -> Result<(u64, u64), Error> {
