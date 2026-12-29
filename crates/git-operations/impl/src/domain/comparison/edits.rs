@@ -84,8 +84,8 @@ fn edits(
 }
 
 // Patience diff. A line appearing in a single contiguous run on each
-// side contributes its first position. This handles moved blocks of
-// repeated lines without enumerating every possible pair of positions.
+// side contributes one pair per shared line, in order. This gives a
+// run its full weight without enumerating the product of its lengths.
 fn ordered_matches(
     a: &[Token],
     b: &[Token],
@@ -119,14 +119,23 @@ fn ordered_matches(
         if first != x || y >= b.len() {
             continue;
         }
-        let n = tails.partition_point(|&(_, end)| end < y);
-        if n > 0 {
-            previous[x] = Some(tails[n - 1]);
-        }
-        if n == tails.len() {
-            tails.push((x, y));
-        } else {
-            tails[n] = (x, y);
+        for (offset, (left, right)) in a[x..].iter().zip(&b[y..]).enumerate() {
+            if left != token || right != token {
+                break;
+            }
+            if offset > 0 && offset % POLL == 0 && !keep_going() {
+                return None;
+            }
+            let pair = (x + offset, y + offset);
+            let n = tails.partition_point(|&(_, end)| end < pair.1);
+            if n > 0 {
+                previous[pair.0] = Some(tails[n - 1]);
+            }
+            if n == tails.len() {
+                tails.push(pair);
+            } else {
+                tails[n] = pair;
+            }
         }
     }
     let mut next = tails.last().copied();
@@ -367,6 +376,11 @@ mod tests {
 
     #[test]
     fn large_moves_keep_whole_runs_and_never_report_a_partial_script() {
+        let run = "x\n".repeat(513);
+        assert_eq!(
+            compare(&format!("{run}y\n"), &format!("y\n{run}")).unwrap(),
+            [edit(0, 0, 0, 1), edit(513, 1, 514, 0)]
+        );
         let a = "a\n".repeat(MAX_LINES / 4);
         let b = "b\n".repeat(MAX_LINES / 4);
         let changes = compare(&format!("{a}{b}"), &format!("{b}{a}")).unwrap();
