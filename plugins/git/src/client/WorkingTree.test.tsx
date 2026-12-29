@@ -93,7 +93,7 @@ it("submits only the clicked side of a file or group with its original native ev
     expect(button.dataset.gitIndex).toBe(action);
     const event = new MouseEvent("click", { bubbles: true });
     button.dispatchEvent(event);
-    expect(changeIndex).toHaveBeenLastCalledWith(expect.objectContaining({ changes }), action, indices, event);
+    expect(changeIndex).toHaveBeenLastCalledWith(expect.objectContaining({ changes }), action, { kind: "files", indices }, event);
     expect(changeIndex.mock.lastCall?.[3]).toBe(event);
   };
   expect(host.querySelector('[data-group="conflict"] + button')).toBeNull();
@@ -181,7 +181,7 @@ it("keeps one keyboard entry in the visible window and discards old rows on a cl
   expect(list.querySelectorAll("li").length).toBeLessThan(500);
   expect(list.querySelector('[data-change-index="499"]')).toBeNull();
   present(list.querySelector<HTMLButtonElement>('[aria-label="Stage all"]'), "whole group").click();
-  expect(changeIndex.mock.calls[0][2]).toEqual(changes.map((_, index) => index));
+  expect(changeIndex.mock.calls[0][2]).toEqual({ kind: "files", indices: changes.map((_, index) => index) });
   act(() => {
     list.scrollTop = list.scrollHeight - list.clientHeight;
     list.dispatchEvent(new Event("scroll"));

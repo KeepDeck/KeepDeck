@@ -5,6 +5,7 @@ import { Button, ChevronDownIcon, ChevronUpIcon, CloseIcon } from "@keepdeck/ui-
 import { DiffView, type DiffMode, type StepChange } from "@keepdeck/ui-kit/DiffView";
 import { Segmented } from "@keepdeck/ui-kit/Segmented";
 import { gitName } from "./names";
+import { LineTools, useChangeGutter, type LineControls } from "./LineTools";
 import "./comparison.css";
 
 const modes: { value: DiffMode; label: string }[] = [
@@ -55,6 +56,7 @@ function textOf(file: GitFileVersion | null) {
 
 interface ComparisonProps {
   comparison: GitComparison | undefined;
+  controls?: LineControls;
   path: string;
   versionLabel: string;
   closeRef: Ref<HTMLButtonElement>;
@@ -62,7 +64,7 @@ interface ComparisonProps {
   onClose(): void;
 }
 
-export function Comparison({ comparison, path, versionLabel, closeRef, stepRef, onClose }: ComparisonProps) {
+export function Comparison({ comparison, controls, path, versionLabel, closeRef, stepRef, onClose }: ComparisonProps) {
   const [mode, setMode] = useState<DiffMode>("hunks");
   const [wrap, setWrap] = useState(true);
   const left = textOf(comparison?.before ?? null);
@@ -97,17 +99,25 @@ export function Comparison({ comparison, path, versionLabel, closeRef, stepRef, 
           <CloseIcon />
         </Button>
       </header>
+      {controls && (mode !== "file" || controls.status) && (
+        <LineTools controls={controls} onReview={() => {
+          if (mode === "file") setMode("hunks");
+          controls.review();
+        }} />
+      )}
       {comparison && <Content key={path} comparison={comparison} left={left} right={right} mode={mode} wrap={wrap}
-        stepRef={canStep ? stepRef : null} />}
+        controls={controls} stepRef={canStep ? stepRef : null} />}
     </>
   );
 }
 
-function Content({ comparison, left, right, mode, wrap, stepRef }: {
+function Content({ comparison, controls, left, right, mode, wrap, stepRef }: {
+  controls?: LineControls;
   comparison: GitComparison; left?: string; right?: string; mode: DiffMode; wrap: boolean; stepRef: Ref<StepChange>;
 }) {
   const scroll = useRef<HTMLDivElement>(null);
   const { before, after, edits } = comparison;
+  const changeGutter = useChangeGutter(edits, controls);
   const summary = details(comparison);
 
   if (!edits || left === undefined || right === undefined || (!before && !after)) {
@@ -132,8 +142,10 @@ function Content({ comparison, left, right, mode, wrap, stepRef }: {
   return (
     <div className="kdg-comparison">
       {summary && <bdi className="kdg-comparison-summary" title={summary} dir="ltr">{summary}</bdi>}
-      <div className="kdg-comparison-scroll" role="region" aria-label="File comparison" tabIndex={0} ref={scroll}>
-        <DiffView before={left} after={right} changes={edits} mode={mode} wrap={wrap} lang={lang} scrollRef={scroll} stepRef={stepRef} />
+      <div className="kdg-comparison-scroll" data-picking={changeGutter ? true : undefined}
+        role="region" aria-label="File comparison" tabIndex={0} ref={scroll}>
+        <DiffView before={left} after={right} changes={edits} mode={mode} wrap={wrap} lang={lang}
+          scrollRef={scroll} stepRef={stepRef} changeGutter={changeGutter} />
       </div>
     </div>
   );

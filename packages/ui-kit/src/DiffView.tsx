@@ -1,4 +1,4 @@
-import { useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref, type RefObject } from "react";
+import { useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref, type RefObject } from "react";
 import { sourceFile, useHighlights, type SourceFile } from "@keepdeck/code-kit";
 import { CodeLine } from "./CodeLine";
 import { diffIndex, diffKey, diffRows, type DiffMode, type DiffRow, type LineChange } from "./diffRows";
@@ -8,7 +8,14 @@ import { useCodeSelection } from "./useCodeSelection";
 import { useRowWindow } from "./useRowWindow";
 
 export type { DiffMode, LineChange };
+export { diffHunks } from "./diffRows";
 export type StepChange = (direction: 1 | -1) => void;
+
+export interface ChangeGutter {
+  width: number;
+  /** Zero-based source line on a changed side, independent of wrapping. */
+  render(side: Side, line: number): ReactNode;
+}
 
 interface DiffViewProps {
   before: string;
@@ -19,6 +26,7 @@ interface DiffViewProps {
   mode: DiffMode;
   scrollRef: RefObject<HTMLElement | null>;
   stepRef?: Ref<StepChange>;
+  changeGutter?: ChangeGutter;
 }
 
 type Side = SourceSelection["side"];
@@ -34,7 +42,7 @@ export function DiffView(props: DiffViewProps) {
   return <Revision key={current.revision} {...props} sources={sources} />;
 }
 
-function Revision({ sources, changes, mode, scrollRef, stepRef, wrap, lang }: DiffViewProps & { sources: Sources }) {
+function Revision({ sources, changes, mode, scrollRef, stepRef, wrap, lang, changeGutter }: DiffViewProps & { sources: Sources }) {
   const [side, setSide] = useState<Side>(sources.after.text ? "after" : "before");
   // File follows the inspected revision, including deleted lines.
   const showOriginal = mode === "file" && side === "before";
@@ -47,7 +55,7 @@ function Revision({ sources, changes, mode, scrollRef, stepRef, wrap, lang }: Di
     return diffRows(sources.before, sources.after, changes, mode, opened);
   }, [sources, changes, mode, opened, showOriginal]);
   if (!model) return <p role="alert">Changes do not match these files.</p>;
-  return <WindowedDiff {...{ lines: model, sources, mode, scrollRef, stepRef, changes, wrap, lang, side, setSide }}
+  return <WindowedDiff {...{ lines: model, sources, mode, scrollRef, stepRef, changes, wrap, lang, side, setSide, changeGutter }}
     expand={(start) => setOpened((last) => new Set(last).add(start))} />;
 }
 
@@ -67,8 +75,8 @@ function editRanges(lines: DiffRow[], changes: readonly LineChange[]) {
   return ranges;
 }
 
-function WindowedDiff({ lines, sources, mode, scrollRef, stepRef, changes, wrap, lang, side, setSide, expand }:
-  Pick<DiffViewProps, "mode" | "scrollRef" | "stepRef" | "changes" | "wrap" | "lang"> & {
+function WindowedDiff({ lines, sources, mode, scrollRef, stepRef, changes, wrap, lang, side, setSide, expand, changeGutter }:
+  Pick<DiffViewProps, "mode" | "scrollRef" | "stepRef" | "changes" | "wrap" | "lang" | "changeGutter"> & {
     lines: DiffRow[];
     sources: Sources;
     side: Side;
@@ -190,7 +198,8 @@ function WindowedDiff({ lines, sources, mode, scrollRef, stepRef, changes, wrap,
   });
 
   const split = mode === "split";
-  const gutter = split || mode === "file" ? 64 : 116;
+  const extra = mode === "file" ? 0 : changeGutter?.width ?? 0;
+  const gutter = (split || mode === "file" ? 64 : 116) + extra;
   const width = Math.max(sources.before.columns, sources.after.columns);
   function cell(row: DiffRow, side: Side) {
     const index = row[side];
@@ -198,7 +207,9 @@ function WindowedDiff({ lines, sources, mode, scrollRef, stepRef, changes, wrap,
     if (index === undefined) return <div className="kd-diff__gap" aria-hidden />;
     return (
       <div className={change ? "kd-diff__cell kd-diff__" + side : "kd-diff__cell"}>
-        <span className="kd-code__number kd-inert" aria-hidden>
+        <span className="kd-code__number kd-inert" aria-hidden={change && changeGutter ? undefined : true}
+          style={extra ? { width: gutter, paddingLeft: extra } : undefined}>
+          {change && changeGutter?.render(side, index)}
           {split || mode === "file" ? index + 1 : (
             <>
               <span>{row.before === undefined ? "" : row.before + 1}</span>

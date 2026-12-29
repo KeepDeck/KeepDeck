@@ -1,5 +1,6 @@
 import type {
-  GitFailure, GitHead, GitIndexAction, GitIndexResult, GitOperations, GitResult, GitScope, GitSnapshot, ViewFacts, VisibleView,
+  GitFailure, GitHead, GitIndexAction, GitIndexResult, GitIndexSelection, GitOperations, GitResult, GitScope, GitSnapshot,
+  ViewFacts, VisibleView,
 } from "@keepdeck/plugin-api";
 import { createActivity, type Entry } from "./activity";
 import type { Group } from "./navigationModel";
@@ -153,11 +154,14 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     publish({ index: { ...state.index, kind: "cancelling" } });
   }
 
-  async function changeIndex(snapshot: GitSnapshot, action: GitIndexAction, indices: readonly number[], click: MouseEvent) {
+  async function changeIndex(snapshot: GitSnapshot, action: GitIndexAction, change: GitIndexSelection, click: MouseEvent) {
     const selection = active;
     const { scope, facts } = state;
     if (!selection || selection.write || state.loading || facts.place === "hidden" || !facts.interactive ||
-        scope?.extent !== "checkout" || !snapshot.repository || snapshot !== state.snapshot || !indices.length) return;
+        scope?.extent !== "checkout" || !snapshot.repository || snapshot !== state.snapshot) return;
+    const count = change.kind === "files" ? change.indices.length
+      : change.ranges.reduce((total, range) => total + range.end - range.start, 0);
+    if (!count) return;
     const controller = new AbortController();
     selection.write = controller;
     let publishing = false;
@@ -165,7 +169,7 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     try {
       // The host consumes the click during dispatch, before a render can
       // disable the button. Only preparation is cancellable.
-      const pending = git.changeIndex(scope.scope, snapshot.version, action, indices, click, controller.signal, () => {
+      const pending = git.changeIndex(scope.scope, snapshot.version, action, change, click, controller.signal, () => {
         if (selection !== active || controller.signal.aborted) return;
         publishing = true;
         publish({ index: { kind: "publishing", action } });
@@ -178,7 +182,8 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     if (disposed) return;
     // Closing a scope can return revoked before preparation sees the abort.
     if (!publishing && controller.signal.aborted) result = { ok: true, value: "cancelled" };
-    activity.add(selection.target, action, indices.length, result.ok ? result.value : result.error);
+    const outcome = result.ok ? result.value : result.error;
+    activity.add(selection.target, action, count, outcome, change.kind);
     // A failed watch can release the scope while its directory is still visible.
     if (state.facts.place === "hidden" || targetOf(state.facts, state.teamId) !== selection.target) return;
     const recent = activity.forTarget(selection.target);
@@ -192,6 +197,7 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     selection.write = undefined;
     publish({ index: undefined, recent, loading: true });
     void read(selection, scope);
+    return outcome;
   }
 
   start(initial);

@@ -60,9 +60,9 @@ async function writing() {
   const session = createSession(git, panel);
   await until(session, s => s.snapshot === initial);
   const click = new MouseEvent("click");
-  const done = session.changeIndex(initial, "stage", [0], click);
-  const [scope, version, action, indices, native, signal, publishing] = git.changeIndex.mock.calls[0];
-  expect([scope, version, action, indices]).toEqual(["root", "first", "stage", [0]]);
+  const done = session.changeIndex(initial, "stage", { kind: "files", indices: [0] }, click);
+  const [scope, version, action, selection, native, signal, publishing] = git.changeIndex.mock.calls[0];
+  expect([scope, version, action, selection]).toEqual(["root", "first", "stage", { kind: "files", indices: [0] }]);
   expect(native).toBe(click);
   return { git, session, initial, signal, publishing, result, done, notice };
 }
@@ -70,7 +70,7 @@ async function writing() {
 it.each(["cancel", "inactive", "hide", "retarget", "dispose"])("aborts preparation on %s and isolates late replies", async how => {
   const { session, git, initial, signal, result, done } = await writing();
   expect(session.getSnapshot().index?.kind).toBe("preparing");
-  await session.changeIndex(initial, "stage", [0], new MouseEvent("click"));
+  await session.changeIndex(initial, "stage", { kind: "files", indices: [0] }, new MouseEvent("click"));
   expect(git.changeIndex).toHaveBeenCalledOnce();
   if (how === "cancel") session.cancelIndex();
   if (how === "inactive") session.update({ ...panel, interactive: false });
@@ -116,7 +116,7 @@ it("refreshes on an error and refuses the old row even when the scope is unchang
   await done;
   await until(session, s => s.snapshot?.version === "second");
   expect(session.getSnapshot().recent?.[0]).toMatchObject({ action: "stage", count: 1, outcome: "stale" });
-  await session.changeIndex(initial, "stage", [0], new MouseEvent("click"));
+  await session.changeIndex(initial, "stage", { kind: "files", indices: [0] }, new MouseEvent("click"));
   expect(git.changeIndex).toHaveBeenCalledOnce();
   session.dispose();
 });

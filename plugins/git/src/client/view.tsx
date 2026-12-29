@@ -104,6 +104,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
     }
   }
   const source = file?.source;
+  const lines = file && preview.lineControls(file);
   const openWorkingFile = useCallback((file: FileSource) => {
     // A pending reference lookup must not replace the file's inspector.
     graph.workingTree();
@@ -217,14 +218,15 @@ function Panel({ session, graph, git, preview, clipboard }: {
                 )}
                 {file && (
                   <section className="kdg-preview" aria-label="Changes in file">
-                    <Comparison comparison={file.comparison} path={file.source.path} versionLabel={fileLabel(file.source)}
+                    <Comparison comparison={lines?.draft?.comparison ?? file.comparison} controls={lines ?? undefined}
+                      path={file.source.path} versionLabel={fileLabel(file.source)}
                       closeRef={closeDiff} stepRef={stepChange} onClose={preview.close} />
                     {file.failure ? (
                       <div className="kdg-note" role="status">
                         {file.failure === "stale" ? "The comparison is out of date." : problems[file.failure]}{" "}
                         <Button size="sm" onClick={() => preview.open(file.source)}>Retry</Button>
                       </div>
-                    ) : !file.comparison && <p className="kdg-clean" role="status">Reading file…</p>}
+                    ) : !file.comparison && !lines?.draft && <p className="kdg-clean" role="status">Reading file…</p>}
                   </section>
                 )}
               </div>

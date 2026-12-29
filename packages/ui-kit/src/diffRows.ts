@@ -39,6 +39,18 @@ function lineCount(source: SourceFile) {
 
 const CONTEXT = 3;
 
+/** Half-open edit ranges whose context touches, independent of folding. */
+export function diffHunks(changes: readonly LineChange[]) {
+  const hunks: { start: number; end: number }[] = [];
+  for (let i = 0; i < changes.length; i++) {
+    const previous = changes[i - 1];
+    if (!previous || changes[i].before - previous.before - previous.removed > 2 * CONTEXT) {
+      hunks.push({ start: i, end: i + 1 });
+    } else hunks[hunks.length - 1].end = i + 1;
+  }
+  return hunks;
+}
+
 export function diffRows(
   before: SourceFile, after: SourceFile, changes: readonly LineChange[],
   mode: DiffMode, expanded: ReadonlySet<number>,

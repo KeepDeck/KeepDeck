@@ -1,4 +1,4 @@
-import type { GitFailure, GitIndexAction, GitIndexResult } from "@keepdeck/plugin-api";
+import type { GitFailure, GitIndexAction, GitIndexResult, GitIndexSelection } from "@keepdeck/plugin-api";
 
 export const indexRefusals = {
   indexTooLarge: "Selection or index too large. Try fewer files or use Git in a terminal.",
@@ -10,6 +10,7 @@ export interface Entry {
   at: number;
   action: GitIndexAction;
   count: number;
+  unit: GitIndexSelection["kind"];
   outcome: GitIndexResult | GitFailure;
 }
 
@@ -19,8 +20,8 @@ export function createActivity() {
   let serial = 0;
   const recent: { target: string; entry: Entry }[] = [];
   return {
-    add(target: string, action: GitIndexAction, count: number, outcome: Entry["outcome"]) {
-      recent.unshift({ target, entry: { id: ++serial, at: Date.now(), action, count, outcome } });
+    add(target: string, action: GitIndexAction, count: number, outcome: Entry["outcome"], unit: Entry["unit"] = "files") {
+      recent.unshift({ target, entry: { id: ++serial, at: Date.now(), action, count, outcome, unit } });
       if (recent.length > 50) recent.pop();
     },
     forTarget(target: string) {

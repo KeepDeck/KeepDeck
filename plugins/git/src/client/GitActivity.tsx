@@ -15,11 +15,12 @@ const reasons = {
   unknown: "Result unknown. Check the index before trying again.",
 };
 
-function describe({ action, count, outcome }: Entry) {
-  const files = count + (count === 1 ? " file" : " files");
-  if (outcome === "applied") return (action === "stage" ? "Staged " : "Unstaged ") + files;
-  const name = (action === "stage" ? "Stage " : "Unstage ") + files;
-  if (outcome === "indexTooLarge" && count === 1) return name + " · File or index too large. Use Git in a terminal.";
+function describe({ action, count, unit, outcome }: Entry) {
+  const amount = count + (unit === "lines" ? " line" : " file") + (count === 1 ? "" : "s");
+  if (outcome === "applied") return (action === "stage" ? "Staged " : "Unstaged ") + amount;
+  const name = (action === "stage" ? "Stage " : "Unstage ") + amount;
+  if (outcome === "indexUnsupported" && unit === "lines") return name + " · Check line endings and Git attributes.";
+  if (outcome === "indexTooLarge" && (count === 1 || unit === "lines")) return name + " · File or index too large. Use Git in a terminal.";
   return name + " · " + (outcome === "cancelled" ? "Cancelled" : reasons[outcome]);
 }
 

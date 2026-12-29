@@ -83,7 +83,7 @@ export function WorkingTree({ snapshot, open, navigation, tipJump, changeIndex, 
               else for (const item of rows) {
                 if (item.kind === "file" && item.group === row.group) indices.push(item.index);
               }
-              void changeIndex(snapshot, action, indices, event.nativeEvent);
+              void changeIndex(snapshot, action, { kind: "files", indices }, event.nativeEvent);
             }}>
             {row.kind === "heading" ? label : action === "stage" ? <PlusIcon /> : (
               <svg width="13" height="13" viewBox="0 0 24 24" aria-hidden="true">
