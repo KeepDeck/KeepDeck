@@ -476,6 +476,151 @@ done
 }
 
 #[test]
+fn linked_status_freezes_nested_includes_without_losing_encoding_or_split_index() {
+    use keepdeck_git::status::status;
+    use std::{env, os::unix::fs::PermissionsExt};
+    const CHILD: &str = "KEEPDECK_TEST_FROZEN_STATUS";
+    if let Some(sub) = env::var_os(CHILD) {
+        let err = status(Path::new(&sub)).unwrap_err();
+        assert!(!format!("{err:?}").contains("private-driver"));
+        return;
+    }
+
+    let dir = committed();
+    let repo = dir.path();
+    let tmp = tempdir().unwrap();
+    let home = tmp.path().canonicalize().unwrap();
+    let tree = home.join("linked");
+    git(repo, &["config", "extensions.worktreeConfig", "true"]);
+    git(
+        repo,
+        &["worktree", "add", "-qb", "linked", tree.to_str().unwrap()],
+    );
+    let sub = tree.join("app");
+    let checkout = Checkout::open(&sub).unwrap();
+    let private = &checkout.layout().private;
+    let cfg = private.join("config.worktree");
+    let included = home.join("included");
+    let late = home.join("late");
+    let attrs = home.join("attrs");
+    let excludes = home.join("excludes");
+    fs::write(
+        &attrs,
+        "file filter=private-driver\nencoded working-tree-encoding=UTF-16LE\n",
+    )
+    .unwrap();
+    fs::write(&excludes, "ignored\n").unwrap();
+    fs::write(
+        &included,
+        format!(
+            "[includeIf \"onbranch:linked\"]\n path = late\n[core]\n attributesFile = {}\n",
+            attrs.display()
+        ),
+    )
+    .unwrap();
+    fs::write(&late, "").unwrap();
+    git(
+        repo,
+        &[
+            "config",
+            &format!("includeIf.gitdir:{}.path", private.display()),
+            included.to_str().unwrap(),
+        ],
+    );
+    git(
+        &tree,
+        &[
+            "config",
+            "--worktree",
+            "core.excludesFile",
+            excludes.to_str().unwrap(),
+        ],
+    );
+    fs::write(sub.join("encoded"), b"A\0B\0").unwrap();
+    git(&sub, &["add", "encoded"]);
+    git(&tree, &["commit", "-qm", "encoded"]);
+    git(&tree, &["update-index", "--split-index"]);
+    git(repo, &["pack-refs", "--all"]);
+    fs::write(sub.join("ignored"), "hidden").unwrap();
+    fs::write(sub.join("encoded"), b"A\0B\0").unwrap();
+    fs::write(sub.join("file"), b"base\n").unwrap();
+    fs::File::open(sub.join("file"))
+        .unwrap()
+        .set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(60))
+        .unwrap();
+    fs::write(tree.join("outside"), "out of scope").unwrap();
+    assert_eq!(git(&tree, &["show", "HEAD:app/encoded"]), "AB");
+    let before = fs::read(private.join("index")).unwrap();
+    let baseline = status(&sub).unwrap();
+    assert!(baseline.entries.is_empty());
+    assert_eq!(baseline.oid.unwrap(), git(&tree, &["rev-parse", "HEAD"]));
+    let first = read(&checkout, false).unwrap();
+    fs::write(&late, "[core]\n autocrlf = false\n").unwrap();
+    let second = read(&checkout, false).unwrap();
+    assert_eq!(first.status, second.status);
+    assert_ne!(first.version, second.version);
+
+    let script = home.join("git");
+    fs::write(
+        &script,
+        r#"#!/bin/sh
+set -e
+for arg do
+    if [ "$arg" = status ]; then
+        cat "$HOME/change" >> "$SOURCE"
+        touch "$HOME/swapped"
+    fi
+done
+exec "$REAL_GIT" "$@"
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    let path = keepdeck_env::augmented_path();
+    for (source, required) in [(&late, false), (&cfg, true)] {
+        let original = fs::read(source).unwrap();
+        fs::write(home.join("change"), format!("\n[filter \"private-driver\"]\n clean = echo ran > {}/ran && exit 1\n required = {required}\n", home.display())).unwrap();
+        let child = Command::new(env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "linked_status_freezes_nested_includes_without_losing_encoding_or_split_index",
+            ])
+            .env_clear()
+            .env("HOME", &home)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("REAL_GIT", keepdeck_env::find_program("git", path).unwrap())
+            .env(
+                "PATH",
+                env::join_paths(std::iter::once(home.clone()).chain(env::split_paths(path)))
+                    .unwrap(),
+            )
+            .env(CHILD, &sub)
+            .env("SOURCE", source)
+            .status()
+            .unwrap();
+        assert!(child.success());
+        assert!(!home.join("ran").exists());
+        fs::remove_file(home.join("swapped")).unwrap();
+        assert_eq!(fs::read(private.join("index")).unwrap(), before);
+        // Control: these same unchanged bytes really do invoke the newly
+        // configured driver on a normal Git read. Optional failure can look clean.
+        let control = Command::new(keepdeck_env::find_program("git", path).unwrap())
+            .current_dir(&sub)
+            .env_clear()
+            .env("HOME", &home)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("PATH", path)
+            .args(["--no-optional-locks", "status", "--porcelain=v2", "--", "."])
+            .output()
+            .unwrap();
+        assert_eq!(control.status.success(), !required);
+        assert!(control.stdout.is_empty());
+        fs::remove_file(home.join("ran")).unwrap();
+        fs::write(source, original).unwrap();
+    }
+}
+
+#[test]
 fn status_preserves_relative_gitdir_and_newlines_in_paths() {
     let dir = tempdir().unwrap();
     let root = dir.path().join("repo\nname");

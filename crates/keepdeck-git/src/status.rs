@@ -84,13 +84,13 @@ fn invalid() -> GitError {
 /// listing must never make the missing paths appear clean.
 pub fn status(path: &Path) -> Result<RepoStatus, GitError> {
     #[cfg(not(unix))]
-    return read(path, None, None);
+    return read_inner(path, None, None, |_| {});
 
     #[cfg(unix)]
     crate::checkout::Checkout::read_once(path, |selected, layout| {
         let private = open_dir(&layout.private).map_err(|_| invalid())?;
         let before = index_stamp(&private).map_err(|_| invalid())?;
-        let result = read(selected, Some(&layout.root), None)?;
+        let (result, _) = read(selected, layout, None)?;
         if index_stamp(&private).map_err(|_| invalid())? != before {
             return Err(GitError::InvalidInput("index changed during status".into()));
         }
@@ -112,9 +112,10 @@ pub(crate) fn index_stamp(private: &std::fs::File) -> std::io::Result<Option<Sta
 
 /// Only a complete listing of ordinary modes establishes that the selection
 /// has no gitlinks. Older Git may lack --format. Never retry with recursion.
-fn submodules_unchecked(path: &Path) -> bool {
+fn submodules_unchecked(path: &Path, configure: &impl Fn(&mut std::process::Command)) -> bool {
     let list = |format| {
-        let (git, args) = guard::command(path, &["ls-files", format, "-z", "--", "."]);
+        let (mut git, args) = guard::command(path, &["ls-files", format, "-z", "--", "."]);
+        configure(&mut git);
         guard::run(git, args, MAX_BYTES)
     };
     match list("--format=%(objectmode)") {
@@ -181,30 +182,48 @@ fn prefix(path: &Path, root: Option<&Path>, output: &CappedBytes) -> Result<Vec<
     Ok(prefix)
 }
 
+#[cfg(unix)]
 pub(crate) fn read(
+    path: &Path,
+    layout: &crate::layout::Layout,
+    cached_modes: Option<bool>,
+) -> Result<(RepoStatus, [u8; 32]), GitError> {
+    let config = guard::Frozen::capture(path, layout)?;
+    let result = read_inner(path, Some(&layout.root), cached_modes, |git| {
+        config.configure(git, layout)
+    })?;
+    config.verify()?;
+    Ok((result, config.fingerprint))
+}
+
+fn read_inner(
     path: &Path,
     root: Option<&Path>,
     cached_modes: Option<bool>,
+    configure: impl Fn(&mut std::process::Command),
 ) -> Result<RepoStatus, GitError> {
-    let (git, args) = guard::guarded_command(
-        path,
-        &[
-            "status",
-            "--ignore-submodules=dirty",
-            "--porcelain=v2",
-            "--branch",
-            "-z",
-            "--untracked-files=all",
-            "--find-renames=50%",
-            "--ahead-behind",
-            "--no-show-stash",
-            "--",
-            ".",
-        ],
-    )?;
-    let output = guard::run(git, args, MAX_BYTES)?;
+    let options = &[
+        "status",
+        "--ignore-submodules=dirty",
+        "--porcelain=v2",
+        "--branch",
+        "-z",
+        "--untracked-files=all",
+        "--find-renames=50%",
+        "--ahead-behind",
+        "--no-show-stash",
+        "--",
+        ".",
+    ];
+    #[cfg(unix)]
+    let (mut git, args) = guard::command(path, options);
+    #[cfg(not(unix))]
+    let (mut git, args) = guard::guarded_command(path, options)?;
+    configure(&mut git);
+    let output = guard::run(git, args, MAX_BYTES).map_err(|_| invalid())?;
     let mut result = parse_status(&output, &prefix(path, root, &output)?)?;
-    result.submodules_unchecked = cached_modes.unwrap_or_else(|| submodules_unchecked(path));
+    result.submodules_unchecked =
+        cached_modes.unwrap_or_else(|| submodules_unchecked(path, &configure));
     // A real branch can also be named "(detached)".
     if result.branch.as_deref() == Some(b"(detached)") {
         let branch = crate::repo::current_branch_bytes(path)?;

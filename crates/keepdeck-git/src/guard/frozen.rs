@@ -1,0 +1,295 @@
+//! Expand includes in the real checkout. Subsequent processes see an
+//! isolated common configuration, but the original HEAD, refs and index.
+use super::{command, run};
+use crate::{layout::Layout, GitError};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
+use std::fs;
+use std::io::ErrorKind;
+use std::os::unix::{
+    ffi::OsStrExt,
+    fs::{symlink, MetadataExt},
+};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+const CONFIG_BYTES: usize = 1024 * 1024;
+
+fn invalid() -> GitError {
+    GitError::InvalidInput("Git configuration".into())
+}
+
+#[derive(Eq, PartialEq)]
+struct Stamp {
+    dev: u64,
+    ino: u64,
+    changed: (i64, i64),
+}
+
+fn stamp(path: &Path) -> Result<Option<Stamp>, GitError> {
+    match path.metadata() {
+        Ok(meta) => Ok(Some(Stamp {
+            dev: meta.dev(),
+            ino: meta.ino(),
+            changed: (meta.ctime(), meta.ctime_nsec()),
+        })),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        Err(_) => Err(invalid()),
+    }
+}
+
+#[derive(Default)]
+struct Sources(BTreeMap<PathBuf, Option<Stamp>>);
+
+impl Sources {
+    fn watch(&mut self, path: PathBuf) -> Result<(), GitError> {
+        if !self.0.contains_key(&path) {
+            if self.0.len() >= 512 {
+                return Err(invalid());
+            }
+            self.0.insert(path.clone(), stamp(&path)?);
+        }
+        Ok(())
+    }
+
+    fn include(&mut self, origin: &Path, value: &[u8]) -> Result<(), GitError> {
+        let path = Path::new(OsStr::from_bytes(value));
+        let path = if let Ok(rest) = path.strip_prefix("~") {
+            PathBuf::from(std::env::var_os("HOME").ok_or_else(invalid)?).join(rest)
+        } else if value.starts_with(b"~") || value.starts_with(b"%(prefix)") {
+            return Err(invalid());
+        } else {
+            origin.parent().ok_or_else(invalid)?.join(path)
+        };
+        self.watch(path)
+    }
+
+    fn verify(&self) -> Result<(), GitError> {
+        for (path, seen) in &self.0 {
+            if stamp(path)? != *seen {
+                return Err(invalid());
+            }
+        }
+        Ok(())
+    }
+}
+
+pub(crate) struct Frozen {
+    common: tempfile::TempDir,
+    sources: Sources,
+    pub fingerprint: [u8; 32],
+}
+
+impl Frozen {
+    pub fn capture(dir: &Path, layout: &Layout) -> Result<Self, GitError> {
+        let mut sources = Sources::default();
+        for path in [
+            layout.common.join("config"),
+            layout.private.join("config.worktree"),
+            layout.private.join("HEAD"),
+            layout.common.join("info/attributes"),
+            layout.common.join("info/exclude"),
+        ] {
+            sources.watch(path)?;
+        }
+        let started = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|_| invalid())?;
+        let (probe, _) = command(
+            dir,
+            &[
+                "config",
+                "--includes",
+                "-z",
+                "--show-scope",
+                "--show-origin",
+                "--list",
+            ],
+        );
+        let dump = run(probe, Vec::new(), CONFIG_BYTES).map_err(|_| invalid())?;
+        if dump.truncated {
+            return Err(invalid());
+        }
+        let config = project(&layout.root, &dump.bytes, &mut sources)?;
+        // An include may have changed before its origin became known.
+        if sources
+            .0
+            .values()
+            .flatten()
+            .any(|s| s.changed > (started.as_secs() as i64, started.subsec_nanos() as i64))
+        {
+            return Err(invalid());
+        }
+        let common = tempfile::tempdir().map_err(|_| invalid())?;
+        if common
+            .path()
+            .canonicalize()
+            .map_err(|_| invalid())?
+            .starts_with(&layout.root)
+        {
+            return Err(invalid());
+        }
+        // Never mirror a config, commondir or an entire repository. Loose
+        // refs stay live and packed refs can be replaced atomically by Git.
+        for name in ["refs", "objects", "packed-refs", "shallow", "info"] {
+            symlink(layout.common.join(name), common.path().join(name)).map_err(|_| invalid())?;
+        }
+        fs::write(common.path().join("config"), &config).map_err(|_| invalid())?;
+        sources.verify()?;
+        Ok(Self {
+            common,
+            sources,
+            fingerprint: Sha256::digest(config).into(),
+        })
+    }
+
+    pub fn configure(&self, git: &mut Command, layout: &Layout) {
+        git.env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_SYSTEM", "/dev/null")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_DIR", &layout.private)
+            .env("GIT_COMMON_DIR", self.common.path())
+            .env("GIT_OBJECT_DIRECTORY", layout.common.join("objects"))
+            .env("GIT_WORK_TREE", &layout.root);
+    }
+
+    pub fn verify(&self) -> Result<(), GitError> {
+        self.sources.verify()
+    }
+}
+
+// Git's -z listing separates scope, origin and record with NUL. Only
+// the first LF of a record separates the key from a possibly empty value.
+fn project(root: &Path, bytes: &[u8], sources: &mut Sources) -> Result<Vec<u8>, GitError> {
+    let mut fields = bytes
+        .strip_suffix(&[0])
+        .ok_or_else(invalid)?
+        .split(|b| *b == 0);
+    let mut out = Vec::new();
+    let mut drivers = BTreeSet::new();
+    while let Some(scope) = fields.next() {
+        let origin = fields.next().ok_or_else(invalid)?;
+        let record = fields.next().ok_or_else(invalid)?;
+        if scope == b"command" {
+            // Only command()'s fixed overrides, applied again on execution.
+            continue;
+        }
+        if !matches!(scope, b"local" | b"worktree" | b"system" | b"global") {
+            return Err(invalid());
+        }
+        let file = root.join(OsStr::from_bytes(
+            origin.strip_prefix(b"file:").ok_or_else(invalid)?,
+        ));
+        sources.watch(file.clone())?;
+        let mut pair = record.splitn(2, |b| *b == b'\n');
+        let key = pair.next().ok_or_else(invalid)?;
+        let value = pair.next();
+        let first = key.iter().position(|b| *b == b'.').ok_or_else(invalid)?;
+        let last = key.iter().rposition(|b| *b == b'.').ok_or_else(invalid)?;
+        let section = &key[..first];
+        let var = &key[last + 1..];
+        let sub = (last > first).then(|| &key[first + 1..last]);
+        match (section, sub, var) {
+            (b"include" | b"includeif", _, b"path") => {
+                sources.include(&file, value.ok_or_else(invalid)?)?;
+                continue;
+            }
+            (b"extensions", None, b"worktreeconfig" | b"partialclone") => continue,
+            (b"extensions", None, b"objectformat")
+            | (b"core", None, b"repositoryformatversion")
+                if scope == b"local" => {}
+            (b"extensions", None, b"refstorage") if value == Some(b"files") => continue,
+            (b"extensions", _, _) => return Err(invalid()),
+            (b"filter", Some(driver), b"clean" | b"process") => {
+                drivers.insert(driver);
+                if drivers.len() > 128 {
+                    return Err(invalid());
+                }
+                continue;
+            }
+            (b"filter", Some(_), b"required") => {}
+            (
+                b"core",
+                None,
+                b"filemode"
+                | b"ignorecase"
+                | b"precomposeunicode"
+                | b"trustctime"
+                | b"checkstat"
+                | b"symlinks"
+                | b"autocrlf"
+                | b"safecrlf"
+                | b"eol"
+                | b"checkroundtripencoding"
+                | b"attributesfile"
+                | b"excludesfile"
+                | b"bigfilethreshold"
+                | b"protecthfs"
+                | b"protectntfs"
+                | b"sparsecheckout"
+                | b"sparsecheckoutcone"
+                | b"untrackedcache"
+                | b"quotepath",
+            ) => {}
+            (b"branch", Some(_), b"remote" | b"merge") | (b"remote", Some(_), b"fetch") => {}
+            (b"diff", None, b"renames" | b"renamelimit")
+            | (b"status", None, b"renames" | b"renamelimit")
+            | (b"index", None, b"version" | b"sparse") => {}
+            _ => continue,
+        }
+        write_entry(&mut out, section, sub, var, value)?;
+    }
+    // Dropping an optional filter alone would silently stage raw bytes.
+    // A required driver with no command fails on conversion, even if the
+    // real configuration supplied a working clean or process command.
+    for driver in drivers {
+        write_entry(
+            &mut out,
+            b"filter",
+            Some(driver),
+            b"required",
+            Some(b"true"),
+        )?;
+    }
+    Ok(out)
+}
+
+fn write_entry(
+    out: &mut Vec<u8>,
+    section: &[u8],
+    sub: Option<&[u8]>,
+    var: &[u8],
+    value: Option<&[u8]>,
+) -> Result<(), GitError> {
+    fn quote(out: &mut Vec<u8>, raw: &[u8]) {
+        out.push(b'"');
+        for byte in raw {
+            match byte {
+                b'\\' | b'"' => out.extend_from_slice(&[b'\\', *byte]),
+                b'\n' => out.extend_from_slice(b"\\n"),
+                b'\t' => out.extend_from_slice(b"\\t"),
+                _ => out.push(*byte),
+            }
+        }
+        out.push(b'"');
+    }
+    out.push(b'[');
+    out.extend_from_slice(section);
+    if let Some(name) = sub {
+        if name.iter().any(u8::is_ascii_control) {
+            return Err(invalid());
+        }
+        out.push(b' ');
+        quote(out, name);
+    }
+    out.extend_from_slice(b"]\n");
+    out.extend_from_slice(var);
+    if let Some(value) = value {
+        out.push(b'=');
+        quote(out, value);
+    }
+    out.push(b'\n');
+    Ok(())
+}

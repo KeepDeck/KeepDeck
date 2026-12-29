@@ -152,8 +152,8 @@ fn observe(
     files: Option<&mut Vec<WorktreeFile>>,
 ) -> Result<Snapshot, SnapshotError> {
     let path = checkout.selected();
-    let status =
-        status::read(path, Some(&checkout.layout().root), cached_modes).map_err(|_| Unavailable)?;
+    let (status, config) =
+        status::read(path, checkout.layout(), cached_modes).map_err(|_| Unavailable)?;
     // A ref alone doesn't guarantee its commit still exists. None is valid
     // for an unborn branch only.
     if repo::head_commit(path).map_err(|_| Unavailable)? != status.oid {
@@ -196,7 +196,7 @@ fn observe(
         .as_ref()
         .and_then(|op| resolved::read(path, op, &status))
         .unwrap_or_default();
-    (&status, &operation, &resolved).hash(&mut hash);
+    (&status, &operation, &resolved, config).hash(&mut hash);
     hash_worktree(dir, &status.entries, &mut hash, files)?;
     Ok(Snapshot {
         status,

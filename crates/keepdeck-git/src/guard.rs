@@ -1,5 +1,9 @@
 //! Local Git reads and private index edits.
+#[cfg(unix)]
+mod frozen;
 use crate::{cmd, GitError};
+#[cfg(unix)]
+pub(crate) use frozen::Frozen;
 use std::collections::HashSet;
 use std::ffi::OsStr;
 #[cfg(unix)]

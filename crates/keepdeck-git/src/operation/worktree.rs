@@ -253,7 +253,7 @@ fn clean(common: &Path, path: &Path) -> Result<(), Error> {
     if super::read(&checkout)? != Operation::None {
         return Err(Busy);
     }
-    let state = status::read(path, Some(path), None)?;
+    let (state, _) = status::read(path, layout, None)?;
     if state.submodules_unchecked {
         return Err(Unsupported);
     }
