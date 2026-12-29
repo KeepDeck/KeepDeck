@@ -95,13 +95,11 @@ pub fn run(
     for id in [&plan.head, &plan.target].into_iter().chain(parent) {
         branch::check_tree(root, id).map_err(|_| Unsupported)?;
     }
-    let from = if kind == Kind::Revert {
-        parent.map(String::as_str)
-    } else {
-        None
-    };
-    control::protect_untracked(root, from, std::slice::from_ref(&plan.target))?;
+    // Keep incoming paths in the reviewed delta even if our branch
+    // renamed an entire directory since the selected parent.
     let mut args = vec![
+        "-c",
+        "merge.directoryRenames=false",
         kind.verb(),
         "--no-edit",
         "--no-gpg-sign",
@@ -115,6 +113,7 @@ pub fn run(
     args.extend(["--", &plan.target]);
     let command = control::command(root, &args)?;
     start::ready(&private, root)?;
+    control::protect_single(root, parent.map(String::as_str), &plan.target)?;
     control::current(checkout, version)?;
     if status::index_stamp(&private).map_err(|_| Changed)? != index {
         return Err(Changed);

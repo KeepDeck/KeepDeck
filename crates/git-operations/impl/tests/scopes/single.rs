@@ -151,6 +151,48 @@ async fn picks_and_reverts_one_commit_and_cleans_up_both_empty_results() {
 }
 
 #[tokio::test]
+async fn merge_pick_protects_ignored_files_and_directories_against_each_mainline() {
+    let home = tempfile::tempdir().unwrap();
+    let root = &home.path().join("repo");
+    let base = init(root);
+    git(root, &["checkout", "-qb", "right"]);
+    let second = commit(root, "settings.local", "from right");
+    git(root, &["checkout", "-qb", "left", &base]);
+    let first = commit(root, "one", "from left");
+    git(root, &["merge", "-q", "--no-edit", "right"]);
+    let merge = read(root, &["rev-parse", "HEAD"]);
+    git(root, &["checkout", "-q", "main"]);
+    fs::create_dir_all(root.join(".git/info")).unwrap();
+    fs::write(root.join(".git/info/exclude"), "settings.local\none\n").unwrap();
+    let session = Session::open(root).await;
+    for (attempt, parent, path) in [(1, &first, "settings.local"), (4, &second, "one")] {
+        let plan = session
+            .preview(Kind::CherryPick, &merge, Some(parent), attempt)
+            .await
+            .unwrap();
+        let ignored = root.join(path);
+        fs::write(&ignored, b"local\0data").unwrap();
+        assert_eq!(session.start(&plan).await, Err(GitFailure::OperationDirty));
+        assert_eq!(fs::read(&ignored).unwrap(), b"local\0data");
+        assert_eq!(
+            session.preview(Kind::CherryPick, &merge, Some(parent), attempt + 1).await,
+            Err(GitFailure::OperationDirty)
+        );
+        fs::remove_file(&ignored).unwrap();
+        fs::create_dir(&ignored).unwrap();
+        fs::write(ignored.join("keep"), "local").unwrap();
+        assert_eq!(
+            session.preview(Kind::CherryPick, &merge, Some(parent), attempt + 2).await,
+            Err(GitFailure::OperationDirty)
+        );
+        assert_eq!(fs::read(ignored.join("keep")).unwrap(), b"local");
+        fs::remove_dir_all(&ignored).unwrap();
+        assert_eq!(read(root, &["rev-parse", "HEAD"]), base);
+        assert!(!root.join(".git/CHERRY_PICK_HEAD").exists());
+    }
+}
+
+#[tokio::test]
 async fn merge_requires_an_exact_mainline_and_rechecks_the_destination() {
     let home = tempfile::tempdir().unwrap();
     let root = &home.path().join("repo");

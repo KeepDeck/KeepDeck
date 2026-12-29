@@ -158,42 +158,9 @@ pub(super) fn protect_untracked(
     reset: Option<&str>,
     remaining: &[String],
 ) -> Result<(), Error> {
-    // Refuse skip-worktree and assume-unchanged even with clean status.
-    let listing = index_and_others(root)?;
-    let top = |path: &[u8]| {
-        let name = path.split(|c| *c == b'/').next().ok_or(Unsupported)?;
-        if name.is_empty() || !name.is_ascii() {
-            return Err(Unsupported);
-        }
-        Ok(name.to_ascii_lowercase())
-    };
-    let mut others = HashSet::new();
-    for row in listing.split_inclusive(|b| *b == 0) {
-        let row = row.strip_suffix(&[0]).ok_or(Unsupported)?;
-        match row.first() {
-            Some(b'H' | b'M') => {}
-            Some(b'?') => {
-                if reset.is_some() || !remaining.is_empty() {
-                    others.insert(top(row.strip_prefix(b"? ").ok_or(Unsupported)?)?);
-                }
-            }
-            _ => return Err(Unsupported),
-        }
-    }
-    if others.is_empty() {
-        return Ok(());
-    }
-    let check = |args: &[&str]| -> Result<(), Error> {
-        let paths = inspect(root, args)?;
-        for row in paths.split_inclusive(|b| *b == 0) {
-            if others.contains(&top(row.strip_suffix(&[0]).ok_or(Unsupported)?)?) {
-                return Err(Dirty);
-            }
-        }
-        Ok(())
-    };
+    let mut checks = Vec::new();
     if let Some(target) = reset {
-        check(&["ls-tree", "-z", "--name-only", target, "--"])?;
+        checks.push(vec!["ls-tree", "-z", "--name-only", target, "--"]);
     }
     if !remaining.is_empty() {
         let mut args = vec![
@@ -211,7 +178,70 @@ pub(super) fn protect_untracked(
         ];
         args.extend(remaining.iter().map(String::as_str));
         args.push("--");
-        check(&args)?;
+        checks.push(args);
+    }
+    protect_paths(root, &checks)
+}
+
+// An ordinary log of a merge can report no paths at all. Both single
+// operations use the delta against exactly the approved mainline parent.
+// With no parent the whole root commit is the delta.
+pub(super) fn protect_single(
+    root: &Path,
+    parent: Option<&str>,
+    target: &str,
+) -> Result<(), Error> {
+    let Some(parent) = parent else {
+        return protect_untracked(root, Some(target), &[]);
+    };
+    protect_paths(root, &[vec![
+        "diff-tree",
+        "--no-commit-id",
+        "--name-only",
+        "--no-renames",
+        "--no-ext-diff",
+        "--no-textconv",
+        "-r",
+        "-z",
+        parent,
+        target,
+        "--",
+    ]])
+}
+
+fn protect_paths(root: &Path, checks: &[Vec<&str>]) -> Result<(), Error> {
+    // Refuse skip-worktree and assume-unchanged even with clean status.
+    let listing = index_and_others(root)?;
+    let top = |path: &[u8]| {
+        let name = path.split(|c| *c == b'/').next().ok_or(Unsupported)?;
+        if name.is_empty() || !name.is_ascii() {
+            return Err(Unsupported);
+        }
+        Ok(name.to_ascii_lowercase())
+    };
+    let mut others = HashSet::new();
+    for row in listing.split_inclusive(|b| *b == 0) {
+        let row = row.strip_suffix(&[0]).ok_or(Unsupported)?;
+        match row.first() {
+            Some(b'H' | b'M') => {}
+            Some(b'?') => {
+                if !checks.is_empty() {
+                    others.insert(top(row.strip_prefix(b"? ").ok_or(Unsupported)?)?);
+                }
+            }
+            _ => return Err(Unsupported),
+        }
+    }
+    if others.is_empty() {
+        return Ok(());
+    }
+    for args in checks {
+        let paths = inspect(root, args)?;
+        for row in paths.split_inclusive(|b| *b == 0) {
+            if others.contains(&top(row.strip_suffix(&[0]).ok_or(Unsupported)?)?) {
+                return Err(Dirty);
+            }
+        }
     }
     Ok(())
 }

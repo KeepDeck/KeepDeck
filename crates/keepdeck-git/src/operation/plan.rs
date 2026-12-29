@@ -345,6 +345,8 @@ pub fn single(
         ),
         _ => return Err(Unsupported),
     };
+    let parent = mainline.or_else(|| parents.first().map(String::as_str));
+    super::control::protect_single(root, parent, &target)?;
     let commits = read_entries(root, &target, None, None, 1, None)?;
     if commits.len() != 1 || commits[0].oid != target {
         return Err(Changed);
