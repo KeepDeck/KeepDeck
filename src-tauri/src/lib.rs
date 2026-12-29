@@ -8,6 +8,7 @@ mod artifacts;
 mod bridge;
 mod clipboard;
 mod containment;
+pub mod discussions;
 mod dnd;
 mod dock_window;
 mod downloads;
@@ -402,6 +403,7 @@ fn compose<R: tauri::Runtime>(
             let locks = app.state::<worktree::RepoLocks>().inner().clone();
             let stores = std::sync::Arc::new(lifecycle::AppStores::new(app.handle().clone()));
             let doors = std::sync::Arc::new(lifecycle::AppDoors::new(sessions.clone(), locks.clone(), stores));
+            let discussions_db = home.claim.root().with_file_name("discussions.sqlite");
             let git_journal = home.claim.root().with_file_name("git-index.json");
             let lifecycle = tauri::async_runtime::block_on(async move { lifecycle::Lifecycle::start(doors, home) });
             // The sessions' watcher and the stores' commit gate hold the
@@ -416,6 +418,7 @@ fn compose<R: tauri::Runtime>(
             // The tasks' boards follow the machine's facts of their
             // workspaces, and write through the same gate.
             let states = lifecycle.requester().machine().state();
+            app.manage(discussions::Discussions::open(discussions_db, gate.clone(), states.clone(), sessions.machine.state()));
             let git_machine = lifecycle.requester();
             app.manage(tauri::async_runtime::block_on(async move { git_operations::start(git_machine, locks, git_journal) }));
             let tasks_gate = gate.clone();

@@ -3077,6 +3077,8 @@ dependencies = [
  "infer",
  "keepdeck-arrangement",
  "keepdeck-banners",
+ "keepdeck-discussions",
+ "keepdeck-discussions-api",
  "keepdeck-env",
  "keepdeck-fs",
  "keepdeck-fsm-runtime",

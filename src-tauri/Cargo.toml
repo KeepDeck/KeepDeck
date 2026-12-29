@@ -80,6 +80,8 @@ keepdeck-banners = { path = "../crates/banners/impl" }
 keepdeck-usage = { path = "../crates/usage/impl" }
 # What a restore says of a file it could not use.
 keepdeck-sqlite = { path = "../crates/keepdeck-sqlite" }
+keepdeck-discussions = { path = "../crates/discussions/impl" }
+keepdeck-discussions-api = { path = "../crates/discussions/api" }
 keepdeck-env = { path = "../crates/keepdeck-env" }
 keepdeck-fs = { path = "../crates/keepdeck-fs" }
 notify = "6"

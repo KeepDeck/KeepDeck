@@ -57,6 +57,7 @@ impl<R: tauri::Runtime> StoreDoors for AppStores<R> {
         let ws = workspace.0.as_str();
         let (dirs_lock, grants) = (self.app.state::<PluginDirsLock>(), self.app.state::<PluginGrants>());
         each([
+            ("discussions", self.app.state::<crate::discussions::Discussions>().forget(ws)),
             ("artifacts", self.app.state::<ArtifactsState>().drop_workspace(ws)),
             ("MCP library", crate::mcp::library::forget_scope(&self.app.state::<McpLibraryLock>(), ws)),
             ("skills staging", crate::skills::forget_staging(&self.app.state::<SkillsLocks>(), ws)),
