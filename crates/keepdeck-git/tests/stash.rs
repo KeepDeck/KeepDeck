@@ -177,6 +177,52 @@ fn only_selected_images_enter_the_stash_and_pop_restores_the_partial_index() {
 }
 
 #[test]
+fn pop_recreates_only_missing_stash_parents_after_approval() {
+    for format in ["--object-format=sha1", "--object-format=sha256"] {
+        let home = tempfile::tempdir().unwrap();
+        let dir = home.path();
+        let c = setup(dir, format);
+        let fresh = dir.join("fresh");
+        fs::create_dir_all(fresh.join("nested")).unwrap();
+        fs::write(fresh.join("only"), b"one").unwrap();
+        fs::write(fresh.join("nested/other"), b"two").unwrap();
+        git(dir, &["stash", "push", "-u", "-qm", "fresh"], b"");
+        assert!(!fresh.exists());
+        let v = version(&c);
+        let key = stash::list(&c, &v).unwrap().remove(0).key;
+        let action = Action::Apply {
+            key: key.clone(),
+            index: true,
+            pop: true,
+        };
+        let plan = stash::preview(&c, &v, &action).unwrap();
+        assert!(plan.conflicts.is_empty());
+        assert!(!fresh.exists());
+
+        // Empty directories are invisible in status, but not in the proof.
+        fs::create_dir(&fresh).unwrap();
+        assert_eq!(
+            stash::run(&c, &v, &action, &plan.evidence),
+            Err(Error::Changed)
+        );
+        fs::remove_dir(&fresh).unwrap();
+        let elsewhere = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(elsewhere.path(), &fresh).unwrap();
+        let conflict = stash::preview(&c, &version(&c), &action).unwrap();
+        assert_eq!(conflict.conflicts.len(), 2);
+        assert!(fs::read_dir(elsewhere.path()).unwrap().next().is_none());
+        assert_eq!(git(dir, &["rev-parse", "stash"], b""), key.oid);
+        fs::remove_file(&fresh).unwrap();
+
+        run(&c, &action);
+        assert_eq!(fs::read(fresh.join("only")).unwrap(), b"one");
+        assert_eq!(fs::read(fresh.join("nested/other")).unwrap(), b"two");
+        assert_eq!(git(dir, &["ls-files", "fresh"], b""), "");
+        assert!(stash::list(&c, &version(&c)).unwrap().is_empty());
+    }
+}
+
+#[test]
 fn a_conflicting_pop_keeps_the_entry_and_working_only_apply_keeps_the_index() {
     let home = tempfile::tempdir().unwrap();
     let dir = home.path();

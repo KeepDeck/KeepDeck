@@ -39,6 +39,7 @@ struct Job {
     plan: Plan,
     stack: Stack,
     work: Vec<discard::Entry>,
+    directories: directories::Missing,
     index: Vec<Option<Stage>>,
     digest: Option<[u8; 32]>,
 }
@@ -102,6 +103,7 @@ fn build(c: &Checkout, version: &str, action: &Action, seconds: Option<u64>) -> 
         validate_paths(&paths)?;
     }
     let mut work = Vec::new();
+    let mut directories = directories::Missing::default();
     let mut index = Vec::new();
     let mut conflicts = Vec::new();
     if matches!(action, Action::Apply { .. }) {
@@ -137,7 +139,12 @@ fn build(c: &Checkout, version: &str, action: &Action, seconds: Option<u64>) -> 
                 return Err(Unsupported);
             }
             let mut read = || -> Result<_, Error> {
-                let (dir, name) = discard::directory(&root, &file.path)?;
+                let Some((dir, name)) = discard::directory_if_present(&root, &file.path)? else {
+                    if save || before.is_some() || at_head.is_some() || file.working.is_none() {
+                        return Err(Unsupported);
+                    }
+                    return Ok((directories.record(&root, &file.path)?, None));
+                };
                 let image = discard::working(&dir, name, &mut remaining)?;
                 Ok((discard::id(&dir)?, image))
             };
@@ -206,6 +213,7 @@ fn build(c: &Checkout, version: &str, action: &Action, seconds: Option<u64>) -> 
         &oid,
         &files,
         &work,
+        &directories,
         &conflicts,
     ));
     let plan = Plan {
@@ -219,6 +227,7 @@ fn build(c: &Checkout, version: &str, action: &Action, seconds: Option<u64>) -> 
         plan,
         stack,
         work,
+        directories,
         index,
         digest,
     })
@@ -230,7 +239,7 @@ pub fn preview(c: &Checkout, version: &str, action: &Action) -> Result<Plan, Err
 
 impl Job {
     fn install(
-        &self,
+        &mut self,
         c: &Checkout,
         base: &Base,
         head: &mut Head,
@@ -254,23 +263,30 @@ impl Job {
         }
         let stamp = lock.owned()?;
         let root = open_dir(c.selected())?;
+        let verify = || {
+            base.verify(c)?;
+            inputs.verify(&base.layout, &[])?;
+            self.stack.verify(c)
+        };
+        let mut guard = || {
+            head.verify()?;
+            held.owned()?;
+            if lock.owned()? != stamp || index_stat(&private)? != before {
+                return Err(Changed);
+            }
+            Ok(())
+        };
+        if !self.directories.is_empty() {
+            verify()?;
+            guard()?;
+            self.directories.create(&root, &mut self.work)?;
+        }
         discard::install(
             &root,
             self.work.iter().filter(|e| e.original != e.discarded),
             false,
-            || {
-                base.verify(c)?;
-                inputs.verify(&base.layout, &[])?;
-                self.stack.verify(c)
-            },
-            || {
-                head.verify()?;
-                held.owned()?;
-                if lock.owned()? != stamp || index_stat(&private)? != before {
-                    return Err(Changed);
-                }
-                Ok(())
-            },
+            verify,
+            guard,
         )?;
         let mut budget = WORK_BYTES;
         for e in &self.work {

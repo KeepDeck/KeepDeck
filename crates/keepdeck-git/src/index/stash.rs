@@ -1,5 +1,6 @@
 //! The stash is shared by all worktrees. A position alone can silently
 //! select another entry between the list, preview and execution.
+mod directories;
 mod objects;
 mod stack;
 mod write;
