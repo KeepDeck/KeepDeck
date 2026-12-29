@@ -20,7 +20,7 @@ fn failure(error: ImageError) -> Failure {
 
 // Codecs can have additional internal allocations. Budget the known concurrent
 // surfaces separately from the input, encoded data and codec-specific limits.
-fn pixels(bytes: &[u8]) -> Result<DynamicImage, Failure> {
+fn pixels(bytes: &[u8], max_pixels: u64) -> Result<DynamicImage, Failure> {
     if bytes.len() as u64 > IMAGE_LIMIT {
         return Err(Failure::TooLarge);
     }
@@ -40,7 +40,7 @@ fn pixels(bytes: &[u8]) -> Result<DynamicImage, Failure> {
     if area == 0 {
         return Err(Failure::Invalid);
     }
-    if area > PIXELS {
+    if area > PIXELS.min(max_pixels) {
         return Err(Failure::TooLarge);
     }
     let raw = decoder.total_bytes();
@@ -94,7 +94,11 @@ impl Write for Output {
 }
 
 pub(super) fn decode(bytes: &[u8]) -> Result<Raster, Failure> {
-    encode(pixels(bytes)?.into_rgba8())
+    decode_with_limit(bytes, PIXELS)
+}
+
+pub(super) fn decode_with_limit(bytes: &[u8], max_pixels: u64) -> Result<Raster, Failure> {
+    encode(pixels(bytes, max_pixels)?.into_rgba8())
 }
 
 pub(super) fn encode(rgba: image::RgbaImage) -> Result<Raster, Failure> {
@@ -190,10 +194,25 @@ mod tests {
             ]);
             encoder.set_exif_metadata(exif).unwrap();
             encoder.write_image(pixels.as_raw(), 2, 1, image::ExtendedColorType::Rgba8).unwrap();
-            let rotated = super::pixels(&bytes).unwrap().into_rgba8();
+            let rotated = super::pixels(&bytes, PIXELS).unwrap().into_rgba8();
             assert_eq!(rotated.dimensions(), (1, 2));
             assert_eq!(rotated.as_raw(), pixels.as_raw());
         }
+    }
+
+    #[test]
+    fn remaining_pixels_are_checked_before_decoding_image_data() {
+        let mut bytes = Cursor::new(Vec::new());
+        DynamicImage::new_rgb8(5, 3)
+            .write_to(&mut bytes, ImageFormat::Png)
+            .unwrap();
+        let bytes = bytes.into_inner();
+        assert!(decode_with_limit(&bytes, 15).is_ok());
+        // Keep the header and first IDAT marker but no pixel data.
+        // A decode attempted before checking the budget would fail as Invalid.
+        let end = bytes.windows(4).position(|w| w == b"IDAT").unwrap() + 4;
+        assert_eq!(decode_with_limit(&bytes[..end], 15).err(), Some(Failure::Invalid));
+        assert_eq!(decode_with_limit(&bytes[..end], 14).err(), Some(Failure::TooLarge));
     }
 
     #[test]
