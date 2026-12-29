@@ -6,6 +6,7 @@ use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 use std::io::{BufWriter, Seek, Write};
 use std::path::Path;
+use std::sync::atomic::AtomicBool;
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub struct Reference {
@@ -67,9 +68,13 @@ impl<'a> Reader<'a> {
             ],
         )?;
         let mut refs = parse(&raw)?;
-        let commits = self
-            .commits
-            .get_or_init(|| peel(self.repo, &refs).unwrap_or_default());
+        let commits = self.commits.get_or_init(|| {
+            let tags = refs
+                .iter()
+                .filter(|r| r.commit.is_none())
+                .map(|r| r.oid.as_str());
+            peel(self.repo, tags, None).unwrap_or_default()
+        });
         for r in &mut refs {
             if r.commit.is_none() {
                 r.commit = commits.get(&r.oid).cloned();
@@ -81,18 +86,17 @@ impl<'a> Reader<'a> {
 
 // Asking for objecttype in for-each-ref can fail the entire listing on
 // a missing object. Keep direct references even when peeling fails.
-fn peel(repo: &Path, refs: &[Reference]) -> Option<HashMap<String, String>> {
+pub(crate) fn peel<'a>(
+    repo: &Path,
+    oids: impl Iterator<Item = &'a str>,
+    cancelled: Option<&AtomicBool>,
+) -> Option<HashMap<String, String>> {
     let mut seen = HashSet::new();
-    let unique: Vec<_> = refs
-        .iter()
-        .filter(|r| r.commit.is_none() && seen.insert(&r.oid))
-        .map(|r| r.oid.as_str())
-        .collect();
+    let unique: Vec<_> = oids.filter(|oid| seen.insert(*oid)).collect();
     if unique.is_empty() {
-        return None;
+        return Some(HashMap::new());
     }
-    // Both the requests and replies are shorter than the source ref records.
-    // The full hex OIDs come from Git, never from revision or ref names.
+    // Both requests and replies use full hex OIDs, never revision or ref names.
     let mut input = tempfile::tempfile().ok()?;
     {
         let mut writer = BufWriter::new(&mut input);
@@ -114,9 +118,9 @@ fn peel(repo: &Path, refs: &[Reference]) -> Option<HashMap<String, String>> {
         git,
         input.into(),
         shown,
-        Some(MAX_BYTES),
+        Some(MAX_BYTES.min(unique.len() * 80)),
         Some(cmd::GIT_TIMEOUT),
-        None,
+        cancelled,
     )
     .ok()?;
     if output.truncated {

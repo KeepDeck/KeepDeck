@@ -124,7 +124,7 @@ fn git(path: &Path, args: &[&str]) -> Result<Vec<u8>, GitError> {
     Ok(output.bytes)
 }
 
-fn format(raw: &[u8]) -> Result<(bool, usize), GitError> {
+pub(crate) fn format(raw: &[u8]) -> Result<(bool, usize), GitError> {
     // Older rev-parse echoes an unknown flag verbatim. It predates
     // reftable support. Never retry a failed lookup as an empty result.
     let mut lines = raw
@@ -195,7 +195,7 @@ fn heads(dir: &File, path: &Path, table: bool) -> Result<Heads, GitError> {
     Ok(heads)
 }
 
-fn oid(bytes: &[u8], width: usize) -> Option<String> {
+pub(crate) fn oid(bytes: &[u8], width: usize) -> Option<String> {
     let id = str::from_utf8(bytes).ok()?;
     (id.len() == width && is_commit_sha(id) && !bytes.iter().all(|b| *b == b'0'))
         .then(|| id.to_owned())

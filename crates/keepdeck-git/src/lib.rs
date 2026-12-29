@@ -47,6 +47,8 @@ pub mod log;
 pub mod operation;
 pub mod project;
 pub mod provenance;
+#[cfg(unix)]
+pub mod reflog;
 pub mod refs;
 pub mod repo;
 #[cfg(unix)]
