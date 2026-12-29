@@ -261,6 +261,20 @@ impl Journal {
         )
     }
 
+    pub(super) fn begin_submodule(
+        &self,
+        checkout: &Checkout,
+        id: String,
+        plan: &crate::domain::wire::GitSubmodulePlan,
+    ) -> io::Result<Pending<'_>> {
+        let evidence = index::evidence(checkout).map_err(|_| invalid())?;
+        let operation = Operation::Submodule {
+            submodule: plan.current.is_none(),
+            oid: plan.index.clone(),
+        };
+        self.start(checkout, evidence, id, operation)
+    }
+
     pub(super) fn begin_stash(
         &self,
         checkout: &Checkout,

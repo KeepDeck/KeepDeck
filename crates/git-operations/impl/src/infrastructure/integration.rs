@@ -55,6 +55,7 @@ pub(super) fn preview(
         Preview::Commit(r) => return super::commit::preview(pin, scope, r, cancelled),
         Preview::Worktree(r) => return super::worktree::preview(pin, scope, r, cancelled),
         Preview::Remote(r) => return super::remote::preview(pin, scope, r, cancelled),
+        Preview::Submodule(r) => return super::submodule::preview(pin, scope, r, cancelled),
         Preview::Stash(r) => return super::stash::preview(pin, scope, r, cancelled, local),
         Preview::Tag(r) => return super::tag::preview(pin, scope, r, cancelled),
         Preview::Branch(r) => return super::branch::preview(pin, scope, r, cancelled),

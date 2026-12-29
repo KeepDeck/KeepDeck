@@ -1,5 +1,7 @@
 mod setup;
 pub use setup::*;
+mod submodule;
+pub use submodule::*;
 mod stash;
 pub use stash::*;
 mod tag;

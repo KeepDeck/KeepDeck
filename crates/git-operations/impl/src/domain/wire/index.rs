@@ -144,6 +144,14 @@ pub enum GitIndexRecovery {
         at: u64,
         status: GitIndexStatus,
     },
+    Submodule {
+        id: String,
+        #[ts(type = "number")]
+        at: u64,
+        init: bool,
+        oid: String,
+        status: GitIndexStatus,
+    },
     Stash {
         id: String,
         #[ts(type = "number")]

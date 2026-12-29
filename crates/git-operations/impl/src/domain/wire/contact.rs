@@ -81,6 +81,7 @@ pub enum GitPushKind {
 pub enum GitContactPurpose {
     #[default]
     Check,
+    Submodule,
     Fetch,
     Prune,
     Pull {
@@ -115,6 +116,7 @@ impl std::fmt::Debug for GitContactPurpose {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             Self::Check => "Check",
+            Self::Submodule => "Submodule",
             Self::Fetch => "Fetch",
             Self::Prune => "Prune",
             Self::Pull { .. } => "Pull",
@@ -131,6 +133,7 @@ impl GitContactPurpose {
     pub(crate) fn allows(&self, direction: GitDirection) -> bool {
         match self {
             Self::Check => true,
+            Self::Submodule => false, // Only a pinned gitlink can request this transport.
             Self::ReconcilePush { .. } => direction == GitDirection::Push,
             Self::Fetch | Self::Prune => direction == GitDirection::Fetch,
             Self::Pull { reference } => {
@@ -214,6 +217,7 @@ impl std::fmt::Debug for GitPushPlan {
 #[ts(export, export_to = "gitOperations/")]
 pub enum GitInspection {
     Advertisement(GitAdvertisement),
+    Submodule(std::sync::Arc<super::GitSubmodulePlan>),
     Fetch(std::sync::Arc<GitFetchPlan>),
     Push(std::sync::Arc<GitPushPlan>),
     Checked(GitPushCheck),

@@ -54,6 +54,7 @@ pub(crate) enum Catalog {
     Worktrees,
     Reflog(Option<String>),
     Stashes { version: String },
+    Submodules { version: String },
     Tag { version: String, name: String },
 }
 
@@ -64,6 +65,7 @@ pub(crate) enum CatalogSlot {
     Worktrees,
     Reflog,
     Stashes,
+    Submodules,
     Tag,
 }
 
@@ -74,6 +76,7 @@ impl Catalog {
             Self::Worktrees => CatalogSlot::Worktrees,
             Self::Reflog(_) => CatalogSlot::Reflog,
             Self::Stashes { .. } => CatalogSlot::Stashes,
+            Self::Submodules { .. } => CatalogSlot::Submodules,
             Self::Tag { .. } => CatalogSlot::Tag,
         }
     }
@@ -175,6 +178,7 @@ pub(crate) enum Observed {
     Remotes(Vec<wire::GitRemote>),
     Reflog(wire::GitReflog),
     Stashes(Vec<wire::GitStashEntry>),
+    Submodules(Vec<wire::GitSubmodule>),
     Tag(wire::GitTag),
     Worktrees(Vec<wire::GitWorktree>),
     CommitResult(wire::GitCommitResult),

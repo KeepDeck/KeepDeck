@@ -3,5 +3,6 @@ import type { GitAdvertisement } from "./GitAdvertisement";
 import type { GitFetchPlan } from "./GitFetchPlan";
 import type { GitPushCheck } from "./GitPushCheck";
 import type { GitPushPlan } from "./GitPushPlan";
+import type { submodule } from "./submodule";
 
-export type GitInspection = GitAdvertisement | GitFetchPlan | GitPushPlan | GitPushCheck;
+export type GitInspection = GitAdvertisement | submodule | GitFetchPlan | GitPushPlan | GitPushCheck;

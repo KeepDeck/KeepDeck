@@ -55,6 +55,7 @@ impl GitOperations {
             Observed::PushChecked(result) => Ok(GitInspection::Checked(result)),
             Observed::Advertisement(result) => Ok(GitInspection::Advertisement(result)),
             Observed::Approved(Approval::Push(plan)) => Ok(GitInspection::Push(plan)),
+            Observed::Approved(Approval::Submodule(plan)) => Ok(GitInspection::Submodule(plan)),
             Observed::Approved(Approval::Fetch(plan)) => Ok(GitInspection::Fetch(plan)),
             _ => Err(GitFailure::Unavailable),
         }
@@ -154,6 +155,7 @@ pub(super) fn push_failure(error: push::Error) -> GitFailure {
 // One slot per inspection isolates late replies and temporary objects.
 pub(super) enum Transfer {
     Fetch(fetch::Prepared),
+    Submodule(Box<keepdeck_git::operation::remote::submodule::Prepared>),
     Push(push::Prepared),
 }
 pub(super) type Slot = Arc<Mutex<Option<(String, Transfer)>>>;
@@ -166,6 +168,9 @@ pub(super) fn inspect(
     journal: &super::journal::Journal,
 ) -> Reply {
     let checkout = pin.checkout.get().ok_or(GitFailure::Revoked)?;
+    if plan.purpose == GitContactPurpose::Submodule {
+        return super::submodule::inspect(pin, &plan.token, cancelled, slot);
+    }
     let prepared = pin
         .contact
         .lock()

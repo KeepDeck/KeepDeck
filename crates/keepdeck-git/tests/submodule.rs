@@ -66,6 +66,7 @@ fn scoped_gitlinks_track_three_commits_and_edits_even_when_parent_status_is_unch
             unstaged: false,
             untracked: false,
             conflicted: false,
+            absorbed: false,
             nested_unchecked: false
         }
     );
@@ -98,6 +99,7 @@ fn scoped_gitlinks_track_three_commits_and_edits_even_when_parent_status_is_unch
                 unstaged: true,
                 untracked: true,
                 conflicted: false,
+                absorbed: false,
                 nested_unchecked: false
             }
         }]
@@ -121,7 +123,9 @@ fn an_absorbed_checkout_must_belong_to_this_parent() {
     git(root, &["commit", "-qm", "gitlink"], b"");
     git(root, &["submodule", "absorbgitdirs", "--", "lib"], b"");
     let parent = Checkout::open(root).unwrap();
-    assert!(matches!(&list(&parent)[0].state, State::Checkout { oid: seen, .. } if seen == &oid));
+    assert!(
+        matches!(&list(&parent)[0].state, State::Checkout { oid: seen, absorbed: true, .. } if seen == &oid)
+    );
     let other = tempfile::tempdir().unwrap();
     init(other.path());
     fs::write(

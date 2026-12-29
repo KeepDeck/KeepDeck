@@ -140,7 +140,7 @@ pub(super) fn failure(error: control::Error) -> Failure {
     }
 }
 
-fn take_transfer(slot: Option<Slot>, token: &str) -> Result<Transfer, Failure> {
+pub(super) fn take_transfer(slot: Option<Slot>, token: &str) -> Result<Transfer, Failure> {
     slot.and_then(|slot| slot.lock().unwrap().take())
         .filter(|(approved, _)| approved == token)
         .map(|(_, transfer)| transfer)
@@ -176,7 +176,7 @@ fn recorded(
                 journal.begin_fetch(checkout, id.clone(), receipt)
             }
             Approval::Integration(plan) => journal.begin_integration(checkout, id.clone(), plan),
-            Approval::Push(_) => return Err(Failure::Stale),
+            Approval::Submodule(_) | Approval::Push(_) => return Err(Failure::Stale),
             Approval::Worktree(_) => return Err(Failure::WorktreeUnsupported),
             Approval::Remote(plan) => {
                 journal.begin_remote(checkout, id.clone(), plan.action.operation())
@@ -194,7 +194,7 @@ fn recorded(
     let result = match request {
         OperationWrite::AcknowledgePush(_) => return Err(Failure::Stale),
         OperationWrite::Start {
-            plan: Approval::Worktree(_) | Approval::Push(_),
+            plan: Approval::Worktree(_) | Approval::Submodule(_) | Approval::Push(_),
             ..
         } => Err(Failure::WorktreeUnsupported),
         OperationWrite::Conflict(request) => perform(checkout, &request, &mut stop),
@@ -281,7 +281,7 @@ impl Handler {
         let slot = if matches!(
             &request,
             OperationWrite::Start {
-                plan: Approval::Fetch(_) | Approval::Push(_),
+                plan: Approval::Fetch(_) | Approval::Push(_) | Approval::Submodule(_),
                 ..
             }
         ) {
@@ -299,6 +299,36 @@ impl Handler {
                 let Some(checkout) = pin.as_ref().and_then(|pin| pin.checkout.get()) else {
                     return Ok(Err(Failure::Revoked));
                 };
+                if let OperationWrite::Start {
+                    id,
+                    plan: Approval::Submodule(plan),
+                } = &request
+                {
+                    let Some(pin) = &pin else {
+                        return Ok(Err(Failure::Revoked));
+                    };
+                    let ready = super::submodule::Ready::take(pin, plan, slot);
+                    return Ok(ready.and_then(|ready| {
+                        let child = ready.checkout().map(|child| child.layout().clone());
+                        let kind = Write::Submodule {
+                            parent: checkout.layout(),
+                            relative: &plan.path,
+                            child: child.as_ref(),
+                        };
+                        guarded(&with_write, &target, generation, kind, || {
+                            let pending = journal
+                                .begin_submodule(checkout, id.clone(), plan)
+                                .map_err(|_| Failure::IndexJournal)?;
+                            let result = ready.publish(checkout).map(to_outcome);
+                            if matches!(result, Ok(Outcome::Unknown))
+                                || pending.finish(result.is_ok()).is_err()
+                            {
+                                return Ok(Outcome::Unknown);
+                            }
+                            result
+                        })
+                    }));
+                }
                 // Lifecycle owns the reservation, repository lock and journal for worktrees.
                 if let OperationWrite::Start {
                     plan: Approval::Worktree(displayed),

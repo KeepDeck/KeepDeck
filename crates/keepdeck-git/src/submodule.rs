@@ -50,6 +50,7 @@ pub enum State {
         untracked: bool,
         conflicted: bool,
         nested_unchecked: bool,
+        absorbed: bool,
     },
 }
 
@@ -210,6 +211,7 @@ fn observe(c: &Checkout, name: &[u8]) -> Result<State, Error> {
         untracked,
         conflicted,
         nested_unchecked: status.submodules_unchecked,
+        absorbed: child.layout().private != child.selected().join(".git"),
     })
 }
 

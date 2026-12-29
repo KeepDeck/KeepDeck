@@ -15,6 +15,7 @@ use std::sync::Arc;
 pub(crate) enum Preview {
     Integration(GitPlanRequest),
     Branch(GitBranchRequest),
+    Submodule(super::wire::GitSubmoduleRequest),
     Stash(GitStashRequest),
     Tag(GitTagRequest),
     Remote(GitRemoteRequest),
@@ -29,6 +30,7 @@ pub(crate) enum Approval {
     Push(Arc<GitPushPlan>),
     Integration(Arc<GitIntegrationPlan>),
     Branch(Arc<GitBranchPlan>),
+    Submodule(Arc<super::wire::GitSubmodulePlan>),
     Stash(Arc<GitStashPlan>),
     Tag(Arc<GitTagPlan>),
     Remote(Arc<GitRemotePlan>),
@@ -38,6 +40,7 @@ pub(crate) enum Approval {
 impl Approval {
     fn matches(&self, token: &str, selection: &super::comparison::Comparison) -> bool {
         let (expected, version) = match self {
+            Self::Submodule(plan) => (&plan.token, &plan.version),
             Self::Stash(plan) => (&plan.token, &plan.version),
             Self::Tag(plan) => (&plan.token, &plan.version),
             Self::Push(plan) => (&plan.token, &plan.version),
@@ -106,6 +109,10 @@ impl Planner {
 
     pub(super) fn transfer(&self) -> Option<(&str, &str)> {
         match &self.grant {
+            Some(Grant::Operation(Approval::Submodule(plan))) => plan
+                .contact
+                .as_deref()
+                .map(|contact| (contact, plan.token.as_str())),
             Some(Grant::Operation(Approval::Fetch(plan))) => Some((&plan.contact, &plan.token)),
             Some(Grant::Diverged(plan) | Grant::Operation(Approval::Push(plan))) => {
                 Some((&plan.contact, &plan.token))
@@ -164,6 +171,7 @@ impl Selection {
             Preview::Commit(r) => (r.attempt, &r.version),
             Preview::Worktree(r) => (r.attempt, &r.version),
             Preview::Remote(r) => (r.attempt, &r.version),
+            Preview::Submodule(r) => (r.attempt, &r.version),
             Preview::Stash(r) => (r.attempt, &r.version),
             Preview::Tag(r) => (r.attempt, &r.version),
             Preview::Branch(r) => (r.attempt, &r.version),
@@ -258,7 +266,10 @@ impl Selection {
             return;
         };
         if !self.index.begin_write(ask) {
-            if matches!(plan, Approval::Fetch(_) | Approval::Push(_)) {
+            if matches!(
+                plan,
+                Approval::Fetch(_) | Approval::Push(_) | Approval::Submodule(_)
+            ) {
                 effects.push(Effect::StopPlan);
             }
             effects.push(Effect::Answer(ask, Err(GitFailure::Busy)));

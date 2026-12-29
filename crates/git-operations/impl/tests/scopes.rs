@@ -1610,6 +1610,79 @@ async fn local_remote_settings_do_not_require_refs_or_leave_addresses_in_the_jou
 }
 
 #[tokio::test]
+async fn submodule_contacts_and_writes_are_distinct_single_use_grants() {
+    use keepdeck_git_operations::domain::wire::{
+        GitConflictOutcome, GitIndexRecovery, GitIndexStatus, GitStartRequest,
+        GitSubmodulePreview, GitSubmoduleRequest, GitSubmoduleState,
+    };
+    use keepdeck_git_operations::infrastructure::Write;
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    git(dir, &["init", "-qb", "main"]);
+    let lib = dir.join("lib");
+    git(dir, &["init", "-qb", "main", "lib"]);
+    git(&lib, &["commit", "--allow-empty", "-qm", "module"]);
+    let head = || {
+        let out = command(&lib).args(["rev-parse", "HEAD"]).output().unwrap();
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    let oid = head();
+    std::fs::write(
+        dir.join(".gitmodules"),
+        "[submodule \"missing\"]\n path = missing\n url = https://example.invalid/lib.git\n\
+         [submodule \"lib\"]\n path = lib\n url = https://example.invalid/lib.git\n",
+    ).unwrap();
+    git(dir, &["add", ".gitmodules"]);
+    for path in ["lib", "missing"] {
+        git(dir, &["update-index", "--add", "--cacheinfo", &format!("160000,{oid},{path}")]);
+    }
+    git(dir, &["commit", "-qm", "parent"]);
+    git(&lib, &["commit", "--allow-empty", "-qm", "advance"]);
+    let state = roots(dir);
+    let home = tempfile::tempdir().unwrap();
+    let ops = GitOperations::start(
+        |_, _, _| unreachable!(),
+        home.path().join("git-index.json"),
+        move |_, _, write, publish| {
+            assert!(matches!(write, Write::Submodule { relative: "lib", child: Some(_), .. }));
+            publish()
+        },
+        move || state.clone(),
+        |_, _| None,
+    );
+    let owner = ops.bind().unwrap();
+    let scope = ops.discover(owner.clone(), target(), 1).await.unwrap().scope;
+    let version = ops.snapshot(owner.clone(), scope.clone()).await.unwrap().version;
+    let rows = ops.submodules(owner.clone(), scope.clone(), version.clone()).await.unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[1].state, GitSubmoduleState::Uninitialized);
+    let plan = |path: &str, current, attempt| {
+        ops.plan_submodule(owner.clone(), scope.clone(), GitSubmoduleRequest {
+            version: version.clone(), attempt, path: path.into(), current, index: oid.clone(), access: None,
+        })
+    };
+    let start = |token| {
+        ops.start_plan(owner.clone(), scope.clone(), GitStartRequest {
+            id: uuid::Uuid::new_v4().to_string(), token,
+        })
+    };
+    let GitSubmodulePreview::Contact(ask) = plan("missing", None, 1).await.unwrap() else { panic!() };
+    assert_eq!(ask.address, "https://example.invalid/lib.git");
+    assert_eq!(start(ask.token.clone()).await, Err(GitFailure::Stale));
+    ops.cancel_contact(owner.clone(), scope.clone(), ask.token.clone());
+    assert_eq!(ops.inspect_contact(owner.clone(), scope.clone(), ask.token.clone()).await, Err(GitFailure::Stale));
+    assert!(!dir.join("missing").exists());
+    let GitSubmodulePreview::Local(local) = plan("lib", Some(head()), 2).await.unwrap() else { panic!() };
+    assert_eq!(start(local.token.clone()).await, Ok(GitConflictOutcome::Completed));
+    assert_eq!(head(), oid);
+    assert_eq!(start(local.token.clone()).await, Err(GitFailure::Stale));
+    let reopened = ops.discover(owner, target(), 2).await.unwrap();
+    assert!(matches!(reopened.recovery, Some(GitIndexRecovery::Submodule {
+        status: GitIndexStatus::Applied, init: false, ..
+    })));
+}
+
+#[tokio::test]
 async fn stash_conflict_has_no_grant_and_does_not_replace_the_save_receipt() {
     use keepdeck_git_operations::domain::wire::{
         GitConflictOutcome, GitIndexRecovery, GitIndexStatus, GitStartRequest, GitStashAction,

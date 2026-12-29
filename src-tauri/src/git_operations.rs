@@ -4,6 +4,7 @@
 use crate::window_frame::MAIN;
 use keepdeck_fsm_runtime::At;
 use keepdeck_git_operations::domain::wire::{
+    GitSubmodule, GitSubmodulePreview, GitSubmoduleRequest,
     GitStashEntry, GitStashPlan, GitStashRequest,
     GitTag, GitTagPlan, GitTagRequest,
     GitBranchPlan, GitBranchRequest, GitRemote, GitRemotePlan, GitRemoteRequest,
@@ -336,6 +337,30 @@ pub async fn git_operations_plan_worktree<R: Runtime>(
 ) -> Result<std::sync::Arc<GitWorktreePlan>, GitFailure> {
     main_page(&webview)?;
     git.plan_worktree(owner, scope, request).await
+}
+
+#[tauri::command]
+pub async fn git_operations_submodules<R: Runtime>(
+    webview: Webview<R>,
+    git: tauri::State<'_, GitOperations>,
+    owner: String,
+    scope: String,
+    version: String,
+) -> Result<Vec<GitSubmodule>, GitFailure> {
+    main_page(&webview)?;
+    git.submodules(owner, scope, version).await
+}
+
+#[tauri::command]
+pub async fn git_operations_plan_submodule<R: Runtime>(
+    webview: Webview<R>,
+    git: tauri::State<'_, GitOperations>,
+    owner: String,
+    scope: String,
+    request: GitSubmoduleRequest,
+) -> Result<GitSubmodulePreview, GitFailure> {
+    main_page(&webview)?;
+    git.plan_submodule(owner, scope, request).await
 }
 
 #[tauri::command]
@@ -828,6 +853,12 @@ mod tests {
                 assert_eq!(written["oid"], fresh["head"]["oid"]);
                 assert_eq!(
                     call("git_operations_stashes", json!({
+                        "owner":owner, "scope":opened["scope"], "version":fresh["version"]
+                    })),
+                    Ok(json!([]))
+                );
+                assert_eq!(
+                    call("git_operations_submodules", json!({
                         "owner":owner, "scope":opened["scope"], "version":fresh["version"]
                     })),
                     Ok(json!([]))

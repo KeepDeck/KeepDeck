@@ -20,6 +20,7 @@ mod revision;
 mod setup;
 mod snapshot;
 mod stash;
+mod submodule;
 mod tag;
 mod tree;
 mod worktree;
@@ -99,6 +100,7 @@ struct Pin {
     checkout: OnceLock<Checkout>,
     commit: Mutex<Option<commit::Prepared>>,
     contact: Mutex<Option<contact::Prepared>>,
+    submodule: Mutex<Option<(String, submodule::Held)>>,
     prepared: Mutex<Option<Arc<graph::Tips>>>,
     local: Mutex<Option<Arc<comparison::Local>>>,
     subscription: Mutex<Option<Subscription>>,
@@ -611,6 +613,7 @@ impl Effects<Effect, Event> for Handler {
                 if let Some(pin) = self.checkout_pin(&key) {
                     pin.commit.lock().unwrap().take();
                     pin.contact.lock().unwrap().take();
+                    pin.submodule.lock().unwrap().take();
                 }
                 self.plan =
                     Some(
@@ -709,6 +712,7 @@ impl Effects<Effect, Event> for Handler {
                         ask,
                         key,
                         move |pin, scope, cancelled| match catalog {
+                            Catalog::Submodules { version } => submodule::read(pin, &version, cancelled),
                             Catalog::Stashes { version } => stash::read(pin, &version, cancelled),
                             Catalog::Tag { version, name } => {
                                 tag::read(pin, &version, &name, cancelled)

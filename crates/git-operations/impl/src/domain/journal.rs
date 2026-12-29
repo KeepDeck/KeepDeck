@@ -46,6 +46,10 @@ pub(crate) enum Operation {
         destination: String,
         after: Digest,
     },
+    Submodule {
+        submodule: bool,
+        oid: String,
+    },
     Stash {
         stash: super::wire::GitStashKind,
         oid: String,
@@ -83,6 +87,7 @@ impl Operation {
                 Self::Push { .. }
                 | Self::Fetch { .. }
                 | Self::Stash { .. }
+                | Self::Submodule { .. }
                 | Self::Tag { .. }
                 | Self::Remote { .. }
                 | Self::Integration { .. }
@@ -144,7 +149,7 @@ impl Operation {
             } => [fetch, destination]
                 .iter()
                 .all(|hash| hash.len() == 64 && hash.bytes().all(|c| c.is_ascii_hexdigit())),
-            Self::Stash { oid, .. } => {
+            Self::Submodule { oid, .. } | Self::Stash { oid, .. } => {
                 matches!(oid.len(), 40 | 64) && oid.bytes().all(|b| b.is_ascii_hexdigit())
             }
             Self::Tag { .. } | Self::Remote { .. } | Self::Conflict { .. } => true,
@@ -250,6 +255,7 @@ impl Record {
                     Operation::Branch { .. }
                         | Operation::Remote { .. }
                         | Operation::Stash { .. }
+                        | Operation::Submodule { .. }
                         | Operation::Tag { .. }
                         | Operation::Push { .. }
                 ) =>
@@ -285,6 +291,13 @@ impl Record {
             Operation::Fetch { .. } => GitIndexRecovery::Fetch {
                 id: self.id,
                 at: self.at,
+                status,
+            },
+            Operation::Submodule { submodule, oid } => GitIndexRecovery::Submodule {
+                id: self.id,
+                at: self.at,
+                init: submodule,
+                oid,
                 status,
             },
             Operation::Stash { stash, oid } => GitIndexRecovery::Stash {
