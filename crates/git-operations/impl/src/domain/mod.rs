@@ -109,6 +109,7 @@ pub(crate) enum Observed {
         stamp: String,
     },
     Resolution(wire::GitResolutionOutcome),
+    ConflictResult(wire::GitConflictOutcome),
     Selected(GitScope),
     Plan(wire::GitIndexPlan),
     Outcome(wire::GitIndexOutcome),
@@ -145,6 +146,18 @@ pub(crate) enum Event {
         key: String,
         roots: Roots,
         request: wire::GitResolutionRequest,
+    },
+    ApplyConflict {
+        ask: u64,
+        owner: String,
+        key: String,
+        roots: Roots,
+        request: wire::GitConflictActionRequest,
+    },
+    ConflictApplied {
+        ask: u64,
+        key: String,
+        result: Result<wire::GitConflictOutcome, GitFailure>,
     },
     ResolutionSaved {
         ask: u64,
@@ -289,6 +302,13 @@ pub(crate) enum Effect {
         request: wire::GitConflictRequest,
     },
     StopConflict,
+    ApplyConflict {
+        ask: u64,
+        key: String,
+        target: GitTarget,
+        generation: u64,
+        request: wire::GitConflictActionRequest,
+    },
     SaveResolution {
         ask: u64,
         key: String,
@@ -440,6 +460,23 @@ impl State {
                 if let Some(selected) = self.reader(roots, &owner, &key, ask, true, effects) {
                     selected.open_conflict(ask, request, effects);
                 }
+            }
+            Event::ApplyConflict {
+                ask,
+                owner,
+                key,
+                roots,
+                request,
+            } => {
+                if let Some(selected) = self.reader(roots, &owner, &key, ask, true, effects) {
+                    selected.apply_conflict(ask, request, effects);
+                }
+            }
+            Event::ConflictApplied { ask, key, result } => {
+                if let Some(selected) = self.selected.as_mut().filter(|s| s.key == key) {
+                    selected.index.finish_write(ask);
+                }
+                effects.push(Effect::Answer(ask, result.map(Observed::ConflictResult)));
             }
             Event::SaveResolution {
                 ask,

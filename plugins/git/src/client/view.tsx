@@ -17,6 +17,8 @@ import type { FirstPages } from "./history";
 import { gitName, headUnavailable } from "./names";
 import { canCommit, createSession, targetOf, type Session } from "./session";
 import { commitRefusals, indexRefusals, resolutionRefusals } from "./activity";
+import { hasMarkers } from "./resolutionOptions";
+import { FileResolution, type ActionControls } from "./ConflictActions";
 import { OperationStatus } from "./OperationStatus";
 import { workingRows } from "./workingRows";
 import { GitActivity } from "./GitActivity";
@@ -166,6 +168,18 @@ function Panel({ session, graph, git, preview, clipboard }: {
   const directory = teamId === undefined ? workspace : workspace.teams.find(team => team.id === teamId);
   const first = repo && snapshot && workingRows(snapshot.changes)[0];
   const conflicts = first?.kind === "heading" && first.group === "conflict" ? first.count : 0;
+  const actions: ActionControls = {
+    busy: !interactive || loading || !!state.index || !!state.committing || !!state.applying ||
+      scope?.recovery?.kind === "unavailable" || file?.merge?.status === "saving",
+    apply(action, click) {
+      if (!snapshot) return;
+      const token = action.kind === "resolve" ? file?.merge?.file.token ?? null : null;
+      void preview.applyConflict(snapshot, action, token, click);
+    },
+  };
+  const conflict = snapshot && repo && source?.kind === "local" && source.view.kind === "conflict" &&
+    source.scope === snapshot.scope && source.version === snapshot.version && !file?.loading && !file?.merge?.stale
+    ? snapshot.changes[source.index] : undefined;
   const last = state.recent?.[0];
   const tip = last?.action === "commit" && last.oid;
   const showCommit = tip && graph.labels(tip) && selected?.oid !== tip && !reviewing
@@ -225,7 +239,9 @@ function Panel({ session, graph, git, preview, clipboard }: {
       {copyFailed && <div className="kdg-note" role="alert">Couldn’t copy to the clipboard.{" "}
         <Button size="sm" onClick={() => setCopyFailed(false)}>Dismiss</Button>
       </div>}
-      {repo && <OperationStatus operation={repo.operation} conflicts={conflicts} />}
+      {snapshot && repo && <OperationStatus key={snapshot.scope + snapshot.version} snapshot={snapshot}
+        controls={actions} conflicts={conflicts} drafts={preview.hasDrafts()} />}
+      {state.applying && <p className="kdg-note" role="status">Applying Git operation…</p>}
       <div className="kdg-workspace">
         {visible && <Navigation workspace={workspace} teamId={teamId} referenceGroups={graph.referenceGroups()}
           initialFolded={state.folded} onFold={session.fold}
@@ -265,10 +281,15 @@ function Panel({ session, graph, git, preview, clipboard }: {
                 )}
                 {file && (
                   <section className="kdg-preview" aria-label="Changes in file">
+                    {conflict && <FileResolution key={JSON.stringify([file.source.scope, file.source.version,
+                      file.source.index, file.merge?.file.token])} change={conflict} index={file.source.index}
+                      rebase={repo?.operation.kind === "rebase"} controls={actions}
+                      dirty={!!file.merge && file.merge.draft.text !== file.merge.file.working}
+                      markers={!!file.failure || !!file.merge && hasMarkers(file.merge.file.working)} />}
                     {file.merge && merge ? (
                       <ConflictEditor merge={file.merge} controls={merge} path={file.source.path}
                         rebase={repo?.operation.kind === "rebase"} closeRef={closeDiff} stepRef={stepChange}
-                        canSave={interactive && !loading && !state.committing && !state.index} onClose={preview.close}
+                        canSave={!actions.busy} applying={!!state.applying} onClose={preview.close}
                         error={status && status !== "saving" && status !== "saved" && status !== "unknown" ? problems[status] : undefined} />
                     ) : <>
                     {file.unsupported && <p className="kdg-note" role="status">{problems[file.unsupported]}</p>}
@@ -305,7 +326,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
                     </Button>)}
                   <Changes key={snapshot.scope} snapshot={snapshot} open={openWorkingFile} tipJump={graph.jump()}
                     stagedOnly={reviewing}
-                    changeIndex={session.changeIndex} indexDisabled={!interactive || loading || !!state.index || !!state.committing}
+                    changeIndex={session.changeIndex} indexDisabled={actions.busy}
                     navigation={navigation} />
                   {reviewing ? <div className="kdg-summary kd-selectable">{state.draft}</div> : repo?.operation.kind === "none" && (
                     <div className="kdg-draft">

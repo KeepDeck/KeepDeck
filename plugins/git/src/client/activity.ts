@@ -1,6 +1,9 @@
-import type { GitFailure, GitIndexAction, GitIndexRecovery, GitIndexResult, GitIndexSelection } from "@keepdeck/plugin-api";
+import type { GitConflictAction, GitConflictOutcome, GitFailure, GitIndexAction, GitIndexRecovery, GitIndexResult, GitIndexSelection } from "@keepdeck/plugin-api";
 
 export const resolutionRefusals = {
+  operationDirty: "Local edits could be overwritten. Inspect the working tree before proceeding.",
+  operationUnsupported: "This operation needs manual attention. Check Git settings and finish in a terminal.",
+  operationUnresolved: "Resolve all conflicts before continuing.",
   resolutionUnsupported: "This conflict can’t be edited here.",
   resolutionTooLarge: "The conflict or result is too large for this editor.",
 };
@@ -31,7 +34,17 @@ interface IndexEntry {
   recovered?: Receipt["status"];
 }
 
-export type Entry = IndexEntry | {
+interface ConflictEntry {
+  id: number;
+  at: number;
+  action: "conflict";
+  command: GitConflictAction["kind"];
+  outcome: GitConflictOutcome | GitFailure | "failed";
+  receiptId?: string;
+  recovered?: Receipt["status"];
+}
+
+export type Entry = IndexEntry | ConflictEntry | {
   id: number;
   at: number;
   action: "commit";
@@ -62,6 +75,9 @@ export function createActivity() {
     if (recent.length > 50) recent.pop();
   }
   return {
+    conflict(target: string, command: ConflictEntry["command"], outcome: ConflictEntry["outcome"], receiptId?: string) {
+      record(target, { id: ++serial, at: Date.now(), action: "conflict", command, outcome, receiptId });
+    },
     commit(target: string, outcome: "applied" | "unknown" | GitFailure, oid?: string, receiptId?: string) {
       record(target, { id: ++serial, at: Date.now(), action: "commit", outcome, oid, receiptId });
     },
@@ -73,7 +89,10 @@ export function createActivity() {
       const { id, at, status } = recovery;
       const outcome = status === "applied" || status === "failed" ? status : "unknown";
       const receipt = { id: ++serial, receiptId: id, at, recovered: status };
-      if (recovery.kind === "commit") {
+      if (recovery.kind === "conflict") {
+        record(target, { ...receipt, action: "conflict", command: recovery.action.kind,
+          outcome: outcome === "applied" ? "completed" : outcome });
+      } else if (recovery.kind === "commit") {
         record(target, { ...receipt, action: "commit", outcome, oid: recovery.oid, index: recovery.index });
       } else {
         const { action, count, lines } = recovery;

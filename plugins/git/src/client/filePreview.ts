@@ -270,6 +270,14 @@ export function createFilePreview(git: GitOperations, session: Session, history:
 
   return {
     lineControls, mergeControls, detachedDrafts,
+    hasDrafts: () => edits.size > 0,
+    async applyConflict(...args: Parameters<Session["applyConflict"]>) {
+      const before = state;
+      await session.applyConflict(...args);
+      // A refused action may consume a text grant without advancing the
+      // version. Keep another file opened during the operation intact.
+      if (before?.merge && state === before && current(before.source)) void load(before.source);
+    },
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => { listeners.delete(listener); };

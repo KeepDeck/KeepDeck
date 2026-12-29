@@ -1135,6 +1135,110 @@ async fn rebase_snapshot_keeps_resolved_paths_outside_status_and_inside_checkout
 }
 
 #[tokio::test]
+async fn resolving_a_file_and_finishing_its_merge_are_separate_one_shot_writes() {
+    use keepdeck_git_operations::domain::wire::{
+        GitConflictAction as Action, GitConflictActionRequest, GitConflictChoice,
+        GitConflictOutcome, GitConflictRequest, GitIndexRecovery, GitIndexStatus, GitOperation,
+    };
+    use keepdeck_git_operations::infrastructure::Write;
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    conflicting_merge(dir);
+    git(dir, &["config", "user.name", "Test"]);
+    git(dir, &["config", "user.email", "test@example.invalid"]);
+    let state = roots(dir);
+    let home = tempfile::tempdir().unwrap();
+    let published = Arc::new(Mutex::new(Vec::new()));
+    let writes = published.clone();
+    let ops = GitOperations::start(
+        home.path().join("git-index.json"),
+        move |_, _, write, publish| {
+            writes
+                .lock()
+                .unwrap()
+                .push(matches!(write, Write::Commit(_)));
+            publish()
+        },
+        move || state.clone(),
+        |_, _| None,
+    );
+    let owner = ops.bind().unwrap();
+    let scope = ops
+        .discover(owner.clone(), target(), 1)
+        .await
+        .unwrap()
+        .scope;
+    let snapshot = || ops.snapshot(owner.clone(), scope.clone());
+    let apply = |version: &str, action, token, attempt| {
+        ops.apply_conflict(
+            owner.clone(),
+            scope.clone(),
+            GitConflictActionRequest {
+                id: uuid::Uuid::new_v4().to_string(),
+                version: version.into(),
+                action,
+                token,
+                attempt,
+            },
+        )
+    };
+    let version = snapshot().await.unwrap().version;
+    let read = ops
+        .conflict(
+            owner.clone(),
+            scope.clone(),
+            GitConflictRequest {
+                version: version.clone(),
+                index: 0,
+                attempt: 1,
+            },
+        )
+        .await
+        .unwrap();
+    let pick = Action::Resolve {
+        index: 0,
+        choice: GitConflictChoice::Theirs,
+    };
+    assert_eq!(
+        apply(&version, pick, Some("wrong".into()), 1).await,
+        Err(GitFailure::Stale)
+    );
+    assert_eq!(
+        apply(&version, pick, Some(read.token), 2).await,
+        Ok(GitConflictOutcome::Completed)
+    );
+    assert_eq!(apply(&version, pick, None, 2).await, Err(GitFailure::Stale));
+    let ready = snapshot().await.unwrap();
+    assert!(matches!(
+        ready.repository.unwrap().operation,
+        GitOperation::Merge { .. }
+    ));
+    assert_eq!(std::fs::read(dir.join("file")).unwrap(), b"theirs\n");
+    assert_eq!(
+        apply(&ready.version, Action::Continue, None, 3).await,
+        Ok(GitConflictOutcome::Completed)
+    );
+    assert_eq!(
+        apply(&ready.version, Action::Continue, None, 3).await,
+        Err(GitFailure::Stale)
+    );
+    assert_eq!(*published.lock().unwrap(), vec![false, true]);
+    assert!(matches!(
+        snapshot().await.unwrap().repository.unwrap().operation,
+        GitOperation::None
+    ));
+    let recovered = ops.discover(owner, target(), 2).await.unwrap().recovery;
+    assert!(matches!(
+        recovered,
+        Some(GitIndexRecovery::Conflict {
+            action: Action::Continue,
+            status: GitIndexStatus::Applied,
+            ..
+        })
+    ));
+}
+
+#[tokio::test]
 async fn conflict_resolution_requires_a_fresh_read_and_preserves_every_index_stage() {
     use keepdeck_git_operations::domain::wire::{
         GitConflictBlock, GitConflictRequest, GitResolutionOutcome, GitResolutionRequest,

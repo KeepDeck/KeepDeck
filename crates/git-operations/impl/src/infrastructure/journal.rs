@@ -211,6 +211,21 @@ impl Journal {
         )
     }
 
+    pub(super) fn begin_conflict(
+        &self,
+        checkout: &Checkout,
+        id: String,
+        action: crate::domain::wire::GitConflictAction,
+    ) -> io::Result<Pending<'_>> {
+        let evidence = index::evidence(checkout).map_err(|_| invalid())?;
+        self.start(
+            checkout,
+            evidence,
+            id,
+            Operation::Conflict { conflict: action },
+        )
+    }
+
     fn start(
         &self,
         checkout: &Checkout,

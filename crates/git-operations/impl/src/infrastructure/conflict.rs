@@ -56,7 +56,7 @@ impl GitOperations {
     }
 }
 
-fn failure(error: Error) -> GitFailure {
+pub(super) fn failure(error: Error) -> GitFailure {
     match error {
         Error::Changed => GitFailure::Stale,
         Error::Busy => GitFailure::Busy,

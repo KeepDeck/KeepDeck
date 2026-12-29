@@ -1,4 +1,6 @@
-import type { GitOperation } from "@keepdeck/plugin-api";
+import { Choices, type ActionControls } from "./ConflictActions";
+import { operationOptions } from "./resolutionOptions";
+import type { GitOperation, GitSnapshot } from "@keepdeck/plugin-api";
 
 function commit(oid: string | null) {
   return oid ? <code title={oid}>{oid.slice(0, 10)}</code> : "unknown";
@@ -22,12 +24,20 @@ function description(operation: Exclude<GitOperation, { kind: "none" }>) {
   }
 }
 
-export function OperationStatus({ operation, conflicts }: { operation: GitOperation; conflicts: number }) {
-  if (operation.kind === "none") return null;
+export function OperationStatus({ snapshot, conflicts, controls, drafts }: {
+  snapshot: GitSnapshot; conflicts: number; controls: ActionControls; drafts: boolean;
+}) {
+  const operation = snapshot.repository?.operation;
+  if (!operation || operation.kind === "none") return null;
+  const options = operationOptions(snapshot, conflicts);
   return (
     <div role="status" className="kdg-operation kd-selectable">
       {description(operation)}
       <span>{conflicts ? conflicts + " unresolved" : "No unresolved files"}</span>
+      {(!options.length || (!conflicts && !snapshot.repository?.resolved.length)) &&
+        <span>Finish this operation in a terminal.</span>}
+      <Choices options={options} controls={controls}
+        blocked={drafts ? "Save or discard your drafts first." : undefined} />
     </div>
   );
 }

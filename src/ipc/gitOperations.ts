@@ -5,6 +5,8 @@ import type { GitCommitPage } from "./generated/gitOperations/GitCommitPage";
 import type { GitCommitRange } from "./generated/gitOperations/GitCommitRange";
 import type { GitCommitRequest } from "./generated/gitOperations/GitCommitRequest";
 import type { GitComparison } from "./generated/gitOperations/GitComparison";
+import type { GitConflictActionRequest } from "./generated/gitOperations/GitConflictActionRequest";
+import type { GitConflictOutcome } from "./generated/gitOperations/GitConflictOutcome";
 import type { GitConflictFile } from "./generated/gitOperations/GitConflictFile";
 import type { GitConflictRequest } from "./generated/gitOperations/GitConflictRequest";
 import type { GitResolutionRequest } from "./generated/gitOperations/GitResolutionRequest";
@@ -61,6 +63,8 @@ export const gitOperations = {
     invoke<GitComparison>("git_operations_compare_local", { owner, scope, request }),
   conflict: (owner: string, scope: string, request: GitConflictRequest) =>
     invoke<GitConflictFile>("git_operations_conflict", { owner, scope, request }),
+  applyConflict: (owner: string, scope: string, request: GitConflictActionRequest) =>
+    invoke<GitConflictOutcome>("git_operations_apply_conflict", { owner, scope, request }),
   saveResolution: (owner: string, scope: string, request: GitResolutionRequest) =>
     invoke<GitResolutionOutcome>("git_operations_save_resolution", { owner, scope, request }),
 };

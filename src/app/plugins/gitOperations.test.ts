@@ -98,6 +98,7 @@ function fixture() {
     prepareIndex: vi.fn(), decideIndex: vi.fn(),
     compareLocal: vi.fn<typeof gitOperations.compareLocal>(),
     conflict: vi.fn<typeof gitOperations.conflict>(),
+    applyConflict: vi.fn<typeof gitOperations.applyConflict>(),
     saveResolution: vi.fn<typeof gitOperations.saveResolution>(),
   };
   const open = createGitOperations(() => roots, ipc);
@@ -165,6 +166,38 @@ describe("Git activation and scope", () => {
       expect(await save()).toEqual(stale);
       expect(ipc.saveResolution).toHaveBeenCalledExactlyOnceWith("owner", "first",
         { version: "v", index: 0, token: "grant", text: "" });
+    } finally {
+      button.remove();
+    }
+  });
+
+  it("binds resolution to the displayed file and choice, never replaying a lost confirmation", async () => {
+    const { ipc, service } = fixture();
+    ipc.snapshot.mockResolvedValue(checkout("first"));
+    ipc.conflict.mockResolvedValue(conflict("first"));
+    ipc.applyConflict.mockRejectedValue(new Error("lost reply"));
+    await service.discover(workspace);
+    await service.snapshot("first");
+    await service.conflict("first", "v", 0);
+    const button = document.body.appendChild(document.createElement("button"));
+    function confirm(token: string | null) {
+      const click = new MouseEvent("click", { bubbles: true });
+      Object.defineProperty(click, "isTrusted", { value: true });
+      let result: ReturnType<typeof service.applyConflict> | undefined;
+      button.onclick = event => {
+        result = service.applyConflict("first", "v", { kind: "resolve", index: 0, choice: "working" }, token, event);
+      };
+      button.dispatchEvent(click);
+      return result;
+    }
+    try {
+      button.dataset.gitConflict = "theirs-0";
+      expect(await confirm("grant")).toEqual(revoked);
+      button.dataset.gitConflict = "working-0";
+      expect(await confirm(null)).toEqual(stale);
+      expect(await confirm("grant")).toMatchObject({ ok: true, value: "unknown" });
+      expect(await confirm("grant")).toEqual(stale);
+      expect(ipc.applyConflict).toHaveBeenCalledTimes(1);
     } finally {
       button.remove();
     }

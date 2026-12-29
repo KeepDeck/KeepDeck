@@ -1,6 +1,6 @@
 import type {
   GitIndexAction, GitCommitPage, GitComparison, GitFile, GitGraphPage, GitTreePage, GitNotice, GitOperations, GitResult,
-  GitConflictFile, GitScope, GitSnapshot, WorkspaceRef,
+  GitConflictAction, GitConflictFile, GitScope, GitSnapshot, WorkspaceRef,
 } from "@keepdeck/plugin-api";
 import type { GitFailure } from "../../ipc/generated/gitOperations/GitFailure";
 import type { GitIndexSelection as WireSelection } from "../../ipc/generated/gitOperations/GitIndexSelection";
@@ -36,6 +36,7 @@ type Selection = {
   reading?: boolean;
   checkingCommit?: boolean;
   commitAttempt?: number;
+  conflictAttempt?: number;
   writing?: boolean;
   waiting?: boolean;
   failure?: GitFailure;
@@ -55,14 +56,17 @@ const maxResolutionBytes = 1_048_576;
 // A real mouse or keyboard activation of a mounted button. The event path
 // disappears after dispatch. Use the DOM method across adopted windows.
 const consumed = new WeakSet<Event>();
-function takeClick(click: MouseEvent, action: GitIndexAction | "commit" | "resolution") {
+function takeClick(click: MouseEvent, action: GitIndexAction | "commit" | "resolution" | GitConflictAction) {
   if (!click?.isTrusted || click.type !== "click" || click.defaultPrevented || consumed.has(click)) return false;
   try {
     const path = Event.prototype.composedPath.call(click);
     const button = path.find((node): node is HTMLButtonElement =>
       "localName" in node && node.localName === "button" && "dataset" in node);
     if (!button?.isConnected || button.matches(":disabled") || button.closest("[inert], [aria-disabled=true]")) return false;
-    switch (action) {
+    if (typeof action === "object") {
+      const expected = action.kind === "resolve" ? action.choice + "-" + action.index : action.kind;
+      if (button.dataset.gitConflict !== expected) return false;
+    } else switch (action) {
       case "resolution": if (button.dataset.gitResolution !== "") return false; break;
       case "commit": if (button.dataset.gitCommit !== "") return false; break;
       default: if (button.dataset.gitIndex !== action) return false;
@@ -93,6 +97,9 @@ function failure(error: unknown): { ok: false; error: GitFailure } {
     case "commitMessage":
     case "resolutionUnsupported":
     case "resolutionTooLarge":
+    case "operationDirty":
+    case "operationUnsupported":
+    case "operationUnresolved":
     case "indexUnsupported":
     case "unavailable":
       return { ok: false, error: error satisfies GitFailure };
@@ -401,6 +408,38 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
         (key, attempt) => ipc.compareLocal(key, scope, { version, index, view, attempt })),
       conflict: (scope, version, index) => versioned({ stream: "conflict", index }, scope, version,
         (key, attempt) => ipc.conflict(key, scope, { version, index, attempt })),
+      async applyConflict(scope, version, action, token, click) {
+        const selection = selected;
+        const key = owner;
+        if (!key || !selection || !current(selection) || selection.scope !== scope || !takeClick(click, action)) {
+          return failure("revoked");
+        }
+        if (selection.writing) return failure("busy");
+        if (selection.graphVersion == null) return failure("notCheckout");
+        if (selection.snapshot?.version !== version) return failure("stale");
+        if (action.kind === "resolve") {
+          if (!validIndex(action.index, selection.snapshot.count)) return failure("stale");
+          const grant = selection.conflict?.resolution;
+          if ((token !== null || grant?.index === action.index) &&
+              (grant?.index !== action.index || token !== grant.token)) return failure("stale");
+        } else if (token !== null) return failure("stale");
+        const receiptId = crypto.randomUUID();
+        const attempt = selection.conflictAttempt = (selection.conflictAttempt ?? 0) + 1;
+        selection.conflict = undefined;
+        selection.writing = true;
+        try {
+          const value = await ipc.applyConflict(key, scope, { id: receiptId, version, action, token, attempt });
+          return { ok: true, value, receiptId };
+        } catch (error) {
+          const result = failure(error);
+          if (result.error === "unavailable" && error !== "unavailable") {
+            return { ok: true, value: "unknown", receiptId };
+          }
+          return { ...result, receiptId };
+        } finally {
+          selection.writing = false;
+        }
+      },
       async saveResolution(scope, version, index, token, text, click) {
         const selection = selected;
         const key = owner;

@@ -34,6 +34,9 @@ pub(crate) enum Operation {
         count: u32,
         lines: bool,
     },
+    Conflict {
+        conflict: super::wire::GitConflictAction,
+    },
     Commit {
         oid: String,
         tree: String,
@@ -42,8 +45,26 @@ pub(crate) enum Operation {
 }
 
 impl Operation {
+    fn supersedes(&self, earlier: &Self) -> bool {
+        match (self, earlier) {
+            // A second resolution can refer to an entirely different file,
+            // even when the old status index has been reused.
+            (
+                Self::Conflict {
+                    conflict: super::wire::GitConflictAction::Resolve { .. },
+                },
+                _,
+            ) => false,
+            (Self::Conflict { conflict }, Self::Conflict { conflict: previous }) => {
+                conflict == previous
+            }
+            _ => std::mem::discriminant(self) == std::mem::discriminant(earlier),
+        }
+    }
+
     fn valid(&self) -> bool {
         match self {
+            Self::Conflict { .. } => true,
             Self::Index { count, .. } => *count > 0,
             Self::Commit { oid, tree, .. } => {
                 matches!(oid.len(), 40 | 64)
@@ -114,6 +135,12 @@ impl Record {
             },
         };
         match self.operation {
+            Operation::Conflict { conflict } => GitIndexRecovery::Conflict {
+                id: self.id,
+                at: self.at,
+                action: conflict,
+                status,
+            },
             Operation::Index {
                 action,
                 count,
@@ -231,10 +258,11 @@ pub(crate) fn update(ledger: &Ledger, event: Event<'_>) -> Next<Ledger, ()> {
                 // An index write cannot settle an interrupted ref update
                 // or vice versa, even in the same checkout.
                 let checkout = r.checkout;
+                let published = r.operation.clone();
                 records.retain(|r| {
                     r.checkout != checkout
                         || r.outcome().is_some()
-                        || matches!(r.operation, Operation::Index { .. }) != index
+                        || !published.supersedes(&r.operation)
                 });
             }
         }
@@ -296,6 +324,38 @@ mod tests {
         assert_eq!(ledger.latest([2; 32]).unwrap().id, "3");
         assert!(update(&ledger, Event::Finished("4", false)).state.is_none());
         assert!(!ledger.0.iter().any(|r| r.id == "1"));
+    }
+
+    #[test]
+    fn finishing_a_commit_does_not_confirm_an_interrupted_rebase() {
+        let mut stop = begin(1, 1);
+        if let Event::Begin { operation, .. } = &mut stop {
+            *operation = Operation::Conflict {
+                conflict: super::super::wire::GitConflictAction::Continue,
+            };
+        }
+        let ledger = step(&Ledger::default(), stop);
+        let mut resolve = begin(3, 1);
+        if let Event::Begin { operation, .. } = &mut resolve {
+            *operation = Operation::Conflict {
+                conflict: super::super::wire::GitConflictAction::Resolve {
+                    index: 0,
+                    choice: super::super::wire::GitConflictChoice::Working,
+                },
+            };
+        }
+        let ledger = step(&step(&ledger, resolve), Event::Finished("3", true));
+        assert_eq!(ledger.latest([1; 32]).unwrap().id, "1");
+        let mut commit = begin(2, 1);
+        if let Event::Begin { operation, .. } = &mut commit {
+            *operation = Operation::Commit {
+                oid: "a".repeat(40),
+                tree: "b".repeat(40),
+                after: [9; 32],
+            };
+        }
+        let ledger = step(&step(&ledger, commit), Event::Finished("2", true));
+        assert_eq!(ledger.latest([1; 32]).unwrap().id, "1");
     }
 
     #[test]

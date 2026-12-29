@@ -36,11 +36,12 @@ async function mount() {
   const commit = vi.fn<GitOperations["commit"]>();
   const commitRequirements = vi.fn<GitOperations["commitRequirements"]>();
   const conflict = vi.fn<GitOperations["conflict"]>();
+  const applyConflict = vi.fn<GitOperations["applyConflict"]>();
   const saveResolution = vi.fn<GitOperations["saveResolution"]>();
   const git: GitOperations = {
     discover: async () => ({ ok: true, value: { scope: "scope", head, linked: false, extent: "checkout" } }),
     snapshot: async () => ({ ok: true, value: snapshot }),
-    conflict, saveResolution, commit, commitRequirements, waitForChange: () => new Promise(() => {}),
+    conflict, applyConflict, saveResolution, commit, commitRequirements, waitForChange: () => new Promise(() => {}),
     graph: async () => ({ ok: true, value: { scope: "scope", version: "v", rows: [], next: null } }),
     compareLocal: async (scope, version, _index, view) => {
       const pair: GitComparison = {
@@ -96,8 +97,30 @@ async function mount() {
     set.call(field, value);
     field.dispatchEvent(new Event("input", { bubbles: true }));
   });
-  return { host, button, click, render, reopen, conflict, saveResolution, changeIndex, commit, commitRequirements, typeDraft, pairs, update, refresh };
+  return { host, button, click, render, reopen, conflict, applyConflict, saveResolution, changeIndex, commit, commitRequirements, typeDraft, pairs, update, refresh };
 }
+
+it("makes deletion explicit and invalidates confirmation if the file row changes", async () => {
+  const { host, click, update, conflict, applyConflict, refresh, button } = await mount();
+  const file: GitChange = { path: "notes", staged: "U", unstaged: "D",
+    detail: { kind: "unmerged", sub: "N...", base: stage, ours: stage, theirs: { mode: 0, oid: "0".repeat(40) }, worktreeMode: stage.mode } };
+  conflict.mockResolvedValue({ ok: false, error: "resolutionUnsupported" });
+  applyConflict.mockResolvedValue({ ok: true, value: "unknown" });
+  update("one", [file]);
+  await refresh();
+  await click("Conflicts, Deleted by them, notes");
+  await click("Delete");
+  expect(host.textContent).toContain("Delete the working file");
+  expect(applyConflict).not.toHaveBeenCalled();
+  update("two", [row, file]);
+  await refresh();
+  expect(host.textContent).not.toContain("Confirm delete");
+  await click("Use ours");
+  expect(button("Confirm use ours").dataset.gitConflict).toBe("ours-1");
+  const event = await click("Confirm use ours");
+  expect(applyConflict).toHaveBeenCalledExactlyOnceWith("scope", "two", { kind: "resolve", index: 1, choice: "ours" }, null, event);
+  expect(host.textContent).toContain("Not confirmed");
+});
 
 it("keeps a merge draft across files and refuses to overwrite an external resolution", async () => {
   const { host, button, click, reopen, update, conflict, saveResolution, typeDraft, refresh, changeIndex } = await mount();
@@ -113,6 +136,7 @@ it("keeps a merge draft across files and refuses to overwrite an external resolu
   await click("Conflicts, Both modified, notes");
   const result = () => present(host.querySelector<HTMLTextAreaElement>(".kdg-output"), "merge result");
   expect(result().value).toBe(working);
+  expect(button("Mark resolved").disabled).toBe(true);
   await click("Take Base");
   expect(result().value).toBe("initial\n");
   await click("Take Theirs");

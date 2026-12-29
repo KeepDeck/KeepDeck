@@ -46,7 +46,30 @@
 
 .kdg-operation strong { color: var(--kd-warn-strong); }
 .kdg-operation code { font-family: var(--kd-font-mono); }
-.kdg-operation > span:last-child { margin-inline-start: auto; }
+.kdg-choices, .kdg-resolution {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  overflow-wrap: anywhere;
+}
+.kdg-choices { margin-inline-start: auto; }
+.kdg-resolution {
+  flex: none;
+  padding: 5px 8px;
+  background: var(--kd-strip);
+  color: var(--kd-text-2);
+  border-bottom: 1px solid var(--kd-seam);
+  max-height: 36%;
+  overflow: auto;
+}
+.kdg-resolution > bdi {
+  max-width: 100%;
+  color: var(--kd-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
 .kdg-resolved { height: 28px; }
 .kdg-resolved:focus-visible { outline: 1px solid var(--kd-info); outline-offset: -1px; }
 .kdg-resolved > span:first-child { width: 2ch; text-align: center; color: var(--kd-ok-strong); }

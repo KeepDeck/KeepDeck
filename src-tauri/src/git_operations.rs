@@ -5,6 +5,7 @@ use crate::window_frame::MAIN;
 use keepdeck_fsm_runtime::At;
 use keepdeck_git_operations::domain::wire::{
     GitCommitPage, GitCommitRange, GitCommitRequest, GitCommitRequirements, GitCommitResult,
+    GitConflictActionRequest, GitConflictOutcome,
     GitComparison, GitConflictFile, GitConflictRequest, GitFailure, GitFile, GitFileRequest,
     GitGraphPage, GitGraphRequest, GitIndexDecision, GitIndexOutcome, GitIndexPlan,
     GitIndexRequest, GitLocalCommitRequest, GitLocalRequest, GitNotice, GitResolutionOutcome,
@@ -174,6 +175,18 @@ pub async fn git_operations_conflict<R: Runtime>(
 ) -> Result<GitConflictFile, GitFailure> {
     main_page(&webview)?;
     git.conflict(owner, scope, request).await
+}
+
+#[tauri::command]
+pub async fn git_operations_apply_conflict<R: Runtime>(
+    webview: Webview<R>,
+    git: tauri::State<'_, GitOperations>,
+    owner: String,
+    scope: String,
+    request: GitConflictActionRequest,
+) -> Result<GitConflictOutcome, GitFailure> {
+    main_page(&webview)?;
+    git.apply_conflict(owner, scope, request).await
 }
 
 #[tauri::command]

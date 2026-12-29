@@ -4,6 +4,7 @@
 mod commit;
 mod comparison;
 mod conflict;
+mod conflict_action;
 mod content;
 mod graph;
 mod index;
@@ -493,6 +494,15 @@ impl Effects<Effect, Event> for Handler {
                 ));
             }
             Effect::StopConflict => self.conflict = None,
+            Effect::ApplyConflict {
+                ask,
+                key,
+                target,
+                generation,
+                request,
+            } => {
+                self.apply_conflict(events, key, ask, target, generation, request);
+            }
             Effect::SaveResolution {
                 ask,
                 key,

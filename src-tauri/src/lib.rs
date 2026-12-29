@@ -486,6 +486,7 @@ fn compose<R: tauri::Runtime>(
             git_operations::git_operations_compare_local,
             git_operations::git_operations_conflict,
             git_operations::git_operations_save_resolution,
+            git_operations::git_operations_apply_conflict,
             git_operations::git_operations_wait,
             banners::banner_show,
             banners::banner_permission,

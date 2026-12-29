@@ -72,3 +72,55 @@ pub enum GitResolutionOutcome {
     Saved,
     Unknown,
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "gitOperations/")]
+pub enum GitConflictChoice {
+    Working,
+    Ours,
+    Theirs,
+    Delete,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export, export_to = "gitOperations/")]
+pub enum GitConflictAction {
+    Resolve {
+        index: u32,
+        choice: GitConflictChoice,
+    },
+    Continue,
+    Skip,
+    Abort,
+}
+
+#[derive(Clone, PartialEq, Eq, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export, export_to = "gitOperations/")]
+pub struct GitConflictActionRequest {
+    pub id: String,
+    pub version: String,
+    pub action: GitConflictAction,
+    pub token: Option<String>,
+    #[ts(type = "number")]
+    pub attempt: u64,
+}
+
+impl fmt::Debug for GitConflictActionRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("GitConflictActionRequest")
+            .field("action", &self.action)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "gitOperations/")]
+pub enum GitConflictOutcome {
+    Completed,
+    Conflict,
+    Unknown,
+}

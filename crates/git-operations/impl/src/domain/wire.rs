@@ -137,6 +137,9 @@ pub enum GitFailure {
     CommitUnsupported,
     ResolutionUnsupported,
     ResolutionTooLarge,
+    OperationDirty,
+    OperationUnsupported,
+    OperationUnresolved,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS)]

@@ -51,17 +51,18 @@ interface Props {
   path: string;
   rebase: boolean;
   canSave: boolean;
+  applying: boolean;
   error?: string;
   closeRef: Ref<HTMLButtonElement>;
   stepRef: RefObject<StepChange | null>;
   onClose(): void;
 }
 
-export function ConflictEditor({ merge, controls, path, rebase, canSave, error, closeRef, stepRef, onClose }: Props) {
+export function ConflictEditor({ merge, controls, path, rebase, canSave, applying, error, closeRef, stepRef, onClose }: Props) {
   const { file, draft, status, stale } = merge;
   const { current, regions, text } = draft;
   const result = useRef<HTMLTextAreaElement>(null);
-  const locked = !!stale || status === "saving" || controls.full;
+  const locked = applying || !!stale || status === "saving" || controls.full;
   const dirty = file.working !== text;
   const count = regions.length;
   const region = regions[current];

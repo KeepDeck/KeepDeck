@@ -27,6 +27,15 @@ const recoveryText = {
 };
 
 function describe(entry: Entry) {
+  if (entry.action === "conflict") {
+    const name = { resolve: "Resolve file", continue: "Continue", skip: "Skip", abort: "Abort" }[entry.command];
+    if (entry.outcome === "completed") return name + (entry.recovered ? " · Previously applied" : " · Applied");
+    if (entry.outcome === "conflict") return name + " · Git stopped at another conflict.";
+    if (entry.outcome === "unknown") return name + " · Not confirmed. Check the files and operation before retrying.";
+    if (entry.outcome === "failed") return name + " · Previous attempt failed.";
+    if (entry.outcome === "resolutionUnsupported") return "This choice can’t be applied safely. Resolve the file in a terminal.";
+    return name + " · " + reasons[entry.outcome];
+  }
   if (entry.action === "commit") {
     const oid = entry.oid?.slice(0, 10);
     if (entry.outcome === "applied") return (entry.recovered ? "Previous commit " : "Committed ") + oid;

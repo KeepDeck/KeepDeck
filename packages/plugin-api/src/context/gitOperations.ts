@@ -23,7 +23,16 @@ export interface GitScope {
 /** Only applied and failed are confirmed. Other values describe the checkout at open. */
 type PublicationStatus = "applied" | "failed" | "before" | "after" | "diverged" | "unknown";
 
+export type GitConflictChoice = "working" | "ours" | "theirs" | "delete";
+export type GitConflictAction =
+  | { kind: "resolve"; index: number; choice: GitConflictChoice }
+  | { kind: "continue" }
+  | { kind: "skip" }
+  | { kind: "abort" };
+export type GitConflictOutcome = "completed" | "conflict" | "unknown";
+
 export type GitIndexRecovery =
+  | { kind: "conflict"; id: string; at: number; action: GitConflictAction; status: PublicationStatus }
   | { kind: "unavailable" }
   | {
     kind: "commit";
@@ -279,7 +288,7 @@ export type GitNotice = "changed" | "lost";
 export type GitFailure = "unavailable" | "revoked" | "changed" | "notCheckout" | "headUnavailable"
   | "busy" | "stale" | "indexTooLarge" | "indexUnsupported" | "indexJournal"
   | "commitMessage" | "commitUnsupported" | "commitIdentity"
-  | "resolutionUnsupported" | "resolutionTooLarge";
+  | "resolutionUnsupported" | "resolutionTooLarge" | "operationDirty" | "operationUnresolved" | "operationUnsupported";
 export type GitResult<T> = { ok: true; value: T } | { ok: false; error: GitFailure };
 
 /** Available to the shipped Git plugin after activation. Each started discovery
@@ -315,6 +324,11 @@ export interface GitOperations {
   /** Read the literal checkout-relative path at a commit. File reads and
    * commit comparisons supersede each other at the same graph version. */
   file(scope: string, version: string, commit: string, path: GitName): Promise<GitResult<GitFile>>;
+  /** Consume a native confirmation click for this exact choice or operation.
+   * Pass the latest file token when resolving from a text editor. Refresh
+   * after every attempt. A conflict result means Git reached another stop. */
+  applyConflict(scope: string, version: string, action: GitConflictAction, token: string | null, click: MouseEvent):
+    Promise<GitResult<GitConflictOutcome> & { receiptId?: string }>;
   /** Read an unmerged text file at the checkout root. Replaces the previous save token. */
   conflict(scope: string, version: string, index: number): Promise<GitResult<GitConflictFile>>;
   /** Consume the latest token and a native Save click. Only the working file changes.

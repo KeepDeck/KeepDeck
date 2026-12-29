@@ -1,11 +1,15 @@
 //! One current conflict per checkout. A reread issues a fresh grant even
 //! when the underlying file has the same content stamp.
-use super::wire::{GitConflictRequest, GitFailure, GitResolutionRequest};
+use super::wire::{
+    GitConflictAction, GitConflictActionRequest, GitConflictRequest, GitFailure,
+    GitResolutionRequest,
+};
 use super::{Effect, Observed, Reply, Selection};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Conflict {
     attempt: u64,
+    action_attempt: u64,
     pending: Option<u64>,
     grant: Option<Grant>,
 }
@@ -61,6 +65,60 @@ impl Selection {
             request,
         });
         self.conflict.pending = Some(ask);
+    }
+
+    pub(super) fn apply_conflict(
+        &mut self,
+        ask: u64,
+        mut request: GitConflictActionRequest,
+        effects: &mut Vec<Effect>,
+    ) {
+        let stale = || Effect::Answer(ask, Err(GitFailure::Stale));
+        if request.attempt <= self.conflict.action_attempt {
+            effects.push(stale());
+            return;
+        }
+        self.conflict.action_attempt = request.attempt;
+        if !self.comparison.matches(&request.version) {
+            effects.push(stale());
+            return;
+        }
+        // Only text reads grant a content stamp. A whole-file choice for
+        // unsupported content still requires a fresh native snapshot.
+        if let GitConflictAction::Resolve { index, .. } = request.action {
+            if request.token.is_none()
+                && self
+                    .conflict
+                    .grant
+                    .as_ref()
+                    .is_some_and(|grant| grant.index == index)
+            {
+                effects.push(stale());
+                return;
+            }
+        }
+        if let Some(token) = request.token.take() {
+            let Some(grant) = self.conflict.grant.take_if(|grant| {
+                matches!(request.action, GitConflictAction::Resolve { index, .. } if index == grant.index)
+                    && grant.token == token
+            }) else {
+                effects.push(stale());
+                return;
+            };
+            request.token = Some(grant.stamp);
+        }
+        if !self.index.begin_write(ask) {
+            effects.push(Effect::Answer(ask, Err(GitFailure::Busy)));
+            return;
+        }
+        self.conflict.stop(GitFailure::Stale, effects);
+        effects.push(Effect::ApplyConflict {
+            ask,
+            key: self.key.clone(),
+            target: self.target.clone(),
+            generation: self.generation,
+            request,
+        });
     }
 
     pub(super) fn save_resolution(
