@@ -61,6 +61,7 @@ pub(super) fn reserved(state: &State, path: &Dir) -> bool {
         .values()
         .filter_map(job)
         .any(|job| job.covers(path))
+        || state.writers.values().filter_map(|w| w.nested.as_ref()).any(|child| child.overlaps(path))
 }
 
 pub(super) fn writing(state: &State, workspace: &WorkspaceId) -> bool {
@@ -91,7 +92,7 @@ fn current(state: &State, request: &Request) -> bool {
 
 // Includes other workspaces and work in flight. The native door checks
 // the same set after resolving filesystem aliases outside the pure machine.
-fn protected(state: &State, except: Option<OpId>) -> BTreeSet<Dir> {
+pub(super) fn protected(state: &State, except: Option<OpId>) -> BTreeSet<Dir> {
     let mut dirs: BTreeSet<_> = state
         .world
         .workspaces
@@ -110,6 +111,7 @@ fn protected(state: &State, except: Option<OpId>) -> BTreeSet<Dir> {
             TeamAt::Unplaced => {}
         }
     }
+    dirs.extend(state.writers.values().filter_map(|w| w.nested.clone()));
     dirs.extend(state.sessions.open().values().filter_map(|s| s.dir.clone()));
     dirs.extend(state.attempts.values().filter_map(|a| a.dir.clone()));
     dirs.extend(

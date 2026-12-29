@@ -28,7 +28,7 @@ use serde::Serialize;
 
 /// A symlink or another spelling of the same Git directory must take the
 /// same lock. Git reports a common directory even inside a linked checkout.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 struct DirectoryId {
     device: u64,
     inode: u64,
@@ -89,6 +89,45 @@ impl RepoLocks {
         write: impl FnOnce() -> Result<T, GitFailure>,
     ) -> Result<T, GitFailure> {
         let (shared_dir, private_dir) = match kind {
+            GitWrite::Submodule { parent, relative, child } => {
+                use keepdeck_lifecycle::domain::dir::Dir;
+                let path = parent.root.join(relative);
+                let nested = Dir::new(path.to_str().ok_or(GitFailure::OperationUnsupported)?);
+                if child.is_some_and(|layout| layout.root != path) {
+                    return Err(GitFailure::Stale);
+                }
+                // Across both checkouts acquire common locks before private
+                // locks, in directory identity order within each group.
+                let ids = |get: fn(&keepdeck_git::layout::Layout) -> &Path| {
+                    let mut keys = std::iter::once(parent).chain(child)
+                        .map(|layout| identity(get(layout)).map_err(|_| GitFailure::Stale))
+                        .collect::<Result<Vec<_>, _>>()?;
+                    keys.sort_unstable();
+                    keys.dedup();
+                    Ok::<_, GitFailure>(keys)
+                };
+                let common: Vec<_> = ids(|l| &l.common)?.into_iter().map(|id| self.common.for_key(id)).collect();
+                let private: Vec<_> = ids(|l| &l.private)?.into_iter().map(|id| self.private.for_key(id)).collect();
+                let _refs = common.iter().map(|l| l.try_write().map_err(lock_failure)).collect::<Result<Vec<_>, _>>()?;
+                let _indices = private.iter().map(|l| l.try_lock().map_err(lock_failure)).collect::<Result<Vec<_>, _>>()?;
+                let reply = tokio::runtime::Handle::current().block_on(machine.request(|ask| Event::BeginNestedWrite {
+                    ask, workspace: target.workspace.clone(), team: target.team.as_ref().map(|t| t.id.clone()),
+                    generation, relative: relative.into(),
+                }));
+                let (permit, protected) = match reply {
+                    Response::Replied(Answer::NestedLease { permit, protected }) => (permit, protected),
+                    Response::Replied(Answer::Refused { refusal: Refusal::Busy | Refusal::LocationHeld }) => return Err(GitFailure::Busy),
+                    Response::Replied(Answer::Refused { .. }) => return Err(GitFailure::Revoked),
+                    _ => return Err(GitFailure::Unavailable),
+                };
+                let _writing = Writing { machine, permit };
+                for dir in protected {
+                    if nested.contains(&managed::resolved(&dir).map_err(|_| GitFailure::Busy)?) {
+                        return Err(GitFailure::Busy);
+                    }
+                }
+                return write();
+            }
             GitWrite::Setup(dir) => (dir, dir),
             GitWrite::Index(layout) | GitWrite::Resolution(layout) | GitWrite::Shared(layout, _) => {
                 (layout.common.as_path(), layout.private.as_path())
@@ -100,7 +139,7 @@ impl RepoLocks {
             GitWrite::Index(_) | GitWrite::Resolution(_) => {
                 (Some(common.try_read().map_err(lock_failure)?), None)
             }
-            GitWrite::Setup(_) | GitWrite::Shared(_, _) => (None, Some(common.try_write().map_err(lock_failure)?)),
+            GitWrite::Setup(_) | GitWrite::Shared(_, _) | GitWrite::Submodule { .. } => (None, Some(common.try_write().map_err(lock_failure)?)),
         };
         let _index = private.try_lock().map_err(lock_failure)?;
         let reply = tokio::runtime::Handle::current().block_on(machine.request(|ask| Event::BeginRootWrite {
@@ -932,6 +971,7 @@ mod tests {
         assert!(matches!(common.try_write(), Err(TryLockError::WouldBlock)));
         let duplicate = discover(&alias).unwrap();
         let sibling = discover(&linked).unwrap();
+        let nested_target = main.clone();
         let check = {
             let (locks, machine) = (locks.clone(), machine.clone());
             tokio::task::spawn_blocking(move || {
@@ -956,6 +996,24 @@ mod tests {
         assert_eq!(worker.await.unwrap(), Err(GitFailure::Stale));
         assert!(common.try_write().is_ok());
         let mut states = states;
+        states.wait_for(|at| at.value.writers.is_empty()).await.unwrap();
+        let lib = repo.join("lib");
+        std::fs::create_dir(&lib).unwrap();
+        git(&lib, &["init", "-q"]);
+        let parent = discover(&repo).unwrap();
+        let child = discover(&lib).unwrap();
+        tokio::task::spawn_blocking(move || {
+            let kind = GitWrite::Submodule { parent: &parent, relative: "lib", child: Some(&child) };
+            locks.with_write(&machine, &nested_target, first, kind, || {
+                for layout in [&parent, &child] {
+                    let common = locks.for_repo(&layout.root).unwrap();
+                    let private = locks.private.for_key(identity(&layout.private).unwrap());
+                    assert!(matches!(common.try_read(), Err(TryLockError::WouldBlock)));
+                    assert!(matches!(private.try_lock(), Err(TryLockError::WouldBlock)));
+                }
+                Ok(())
+            })
+        }).await.unwrap().unwrap();
         states.wait_for(|at| at.value.writers.is_empty()).await.unwrap();
         std::fs::remove_dir_all(linked).unwrap();
         std::fs::remove_dir_all(repo).unwrap();

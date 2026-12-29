@@ -61,6 +61,8 @@ pub struct Permit {
     pub dir: Option<Dir>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub branches: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nested: Option<Dir>,
 }
 
 /// An admitted launch, until its session shows up or the door says it did
@@ -236,7 +238,7 @@ pub(super) fn try_lease(state: &mut State, lease: LeaseAsk) -> Result<PermitId, 
         return Err(refusal);
     }
     let permit = mint_permit(state);
-    state.permits.insert(permit, Permit { workspace, owner, dir, branches: vec![] });
+    state.permits.insert(permit, Permit { workspace, owner, dir, branches: vec![], nested: None });
     Ok(permit)
 }
 
@@ -304,9 +306,14 @@ pub fn begin_arm(state: &mut State, ask: AskId, permit: PermitId, command: Comma
     fx.answer(ask, Answer::Leased { permit });
 }
 
+pub(super) enum WriteTarget {
+    Root(keepdeck_lifecycle_api::BranchClaim),
+    Nested(String),
+}
+
 /// Admission and the hold are one step. The lifecycle's own directory is
 /// the one teardown must wait for, even after it stops publishing the root.
-pub(super) fn begin_root_write(state: &mut State, ask: AskId, workspace: WorkspaceId, team: Option<TeamId>, generation: u64, claim: keepdeck_lifecycle_api::BranchClaim, fx: &mut Fx) {
+pub(super) fn begin_root_write(state: &mut State, ask: AskId, workspace: WorkspaceId, team: Option<TeamId>, generation: u64, target: WriteTarget, fx: &mut Fx) {
     let root = state.live_roots().0.get(&workspace).and_then(|ws| match team {
         Some(id) => ws.teams.get(&id),
         None => Some(&ws.directory),
@@ -319,6 +326,20 @@ pub(super) fn begin_root_write(state: &mut State, ask: AskId, workspace: Workspa
     if super::managed::reserved(state, &dir) || super::managed::writing(state, &workspace) {
         return refused(fx, ask, Refusal::Busy);
     }
+    let (claim, nested, protected) = match target {
+        WriteTarget::Root(claim) => (claim, None, Vec::new()),
+        WriteTarget::Nested(relative) => {
+            if relative.trim() != relative || relative.split('/').any(|p| matches!(p, "" | "." | "..") || p.eq_ignore_ascii_case(".git")) {
+                return refused(fx, ask, Refusal::LocationHeld);
+            }
+            let child = Dir::new(&format!("{}/{}", dir.as_str().trim_end_matches('/'), relative));
+            let held = super::managed::protected(state, None);
+            if held.iter().any(|at| child.contains(at)) {
+                return refused(fx, ask, Refusal::Busy);
+            }
+            (Default::default(), Some(child), held.into_iter().collect())
+        }
+    };
     if claim.changes_attachment && state.world.teams.values().any(|row| matches!(
         &row.at,
         crate::domain::world::TeamAt::Attached { cwd, branch: Some(_) } if cwd == &dir
@@ -332,8 +353,13 @@ pub(super) fn begin_root_write(state: &mut State, ask: AskId, workspace: Workspa
         }
     }
     let permit = mint_permit(state);
-    state.writers.insert(permit, Permit { workspace, owner: None, dir: Some(dir), branches: claim.names });
-    fx.answer(ask, Answer::Leased { permit });
+    let answer = if nested.is_some() {
+        Answer::NestedLease { permit, protected }
+    } else {
+        Answer::Leased { permit }
+    };
+    state.writers.insert(permit, Permit { workspace, owner: None, dir: Some(dir), branches: claim.names, nested });
+    fx.answer(ask, answer);
 }
 
 /// The PTY runs locally even for a remote agent. Check its client's

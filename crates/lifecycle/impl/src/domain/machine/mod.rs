@@ -344,6 +344,10 @@ pub enum Event {
         #[serde(default)]
         claim: keepdeck_lifecycle_api::BranchClaim,
     },
+    /// One relative gitlink in the leased checkout, never an arbitrary root.
+    BeginNestedWrite {
+        ask: AskId, workspace: WorkspaceId, team: Option<TeamId>, generation: u64, relative: String,
+    },
     #[serde(alias = "armEnded")]
     WriteEnded { permit: PermitId },
     /// The spawn door spends a permit, just before the launch.
@@ -557,7 +561,8 @@ fn step(state: &mut State, event: Event, fx: &mut Fx) {
         Event::Lease { ask, lease } => launch::lease(state, ask, lease, fx),
         Event::Release { permit } => launch::release(state, permit),
         Event::BeginArm { ask, permit, command, workspace, dir } => launch::begin_arm(state, ask, permit, command, workspace, dir, fx),
-        Event::BeginRootWrite { ask, workspace, team, generation, claim } => launch::begin_root_write(state, ask, workspace, team, generation, claim, fx),
+        Event::BeginRootWrite { ask, workspace, team, generation, claim } => launch::begin_root_write(state, ask, workspace, team, generation, launch::WriteTarget::Root(claim), fx),
+        Event::BeginNestedWrite { ask, workspace, team, generation, relative } => launch::begin_root_write(state, ask, workspace, team, generation, launch::WriteTarget::Nested(relative), fx),
         Event::WriteEnded { permit } => {
             state.writers.remove(&permit);
         }

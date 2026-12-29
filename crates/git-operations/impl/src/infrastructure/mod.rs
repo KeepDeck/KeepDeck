@@ -49,6 +49,11 @@ type Source = Arc<dyn Fn() -> Roots + Send + Sync>;
 /// Updates to shared refs hold the common repository and private index locks.
 pub enum Write<'a> {
     Setup(&'a Path),
+    Submodule {
+        parent: &'a keepdeck_git::layout::Layout,
+        relative: &'a str,
+        child: Option<&'a keepdeck_git::layout::Layout>,
+    },
     Index(&'a keepdeck_git::layout::Layout),
     Resolution(&'a keepdeck_git::layout::Layout),
     Shared(

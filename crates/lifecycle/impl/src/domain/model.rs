@@ -497,6 +497,9 @@ pub enum Answer {
     Members { decisions: Vec<MemberDecision> },
     Accepted { op: OpId, minted: Minted },
     Leased { permit: PermitId },
+    /// Native writers resolve aliases of every protected path before publication.
+    #[ts(skip)]
+    NestedLease { permit: PermitId, protected: Vec<Dir> },
     Admitted { attempt: AttemptId },
     /// The boot handshake: the operations the journal left, now finishing.
     Booted { finishing: Vec<OpId> },
