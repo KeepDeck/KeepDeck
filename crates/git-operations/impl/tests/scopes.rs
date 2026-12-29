@@ -1894,6 +1894,7 @@ async fn a_branch_claim_requires_the_latest_preview_and_reopens_as_a_receipt() {
             GitPlanRequest {
                 version: version.clone(),
                 kind: GitIntegrationKind::Merge,
+                rewrite: None,
                 target: oid.into(),
                 reference: Some("refs/heads/feature".into()),
                 attempt: 1,
@@ -2084,6 +2085,7 @@ async fn resolving_a_file_and_finishing_its_merge_are_separate_one_shot_writes()
             GitPlanRequest {
                 version: clean.version.clone(),
                 kind,
+                rewrite: None,
                 target: topic.trim().into(),
                 reference: Some("refs/heads/topic".into()),
                 attempt,
@@ -2993,4 +2995,58 @@ async fn setup_revocation_while_waiting_for_the_lease_never_installs_the_checkou
     release.send(()).unwrap();
     assert_eq!(observed.await.unwrap(), Err(GitFailure::RemoteCancelled));
     assert!(!home.path().join(".git").exists());
+}
+
+#[tokio::test]
+async fn rewrite_reads_the_exact_ancestor_range_and_warns_about_published_commits() {
+    use keepdeck_git_operations::domain::wire::{
+        GitIntegrationKind, GitPlanRequest, GitRewriteRequest, GitRewriteAction, GitRelation,
+    };
+    let home = tempfile::tempdir().unwrap();
+    let dir = home.path().join("repo");
+    std::fs::create_dir(&dir).unwrap();
+    let root = dir.as_path();
+    git(root, &["init", "-q", "-b", "main"]);
+    let commit = |text| {
+        git(root, &["commit", "-q", "--allow-empty", "-m", text]);
+        let out = command(root).args(["rev-parse","HEAD"]).output().unwrap();
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    let base = commit("root");
+    let a = commit("first\n\nbody");
+    let b = commit("second");
+    git(root, &["update-ref", "refs/remotes/origin/main", &a]);
+    let state = roots(root);
+    let ops = GitOperations::start(
+        |_, _, _| unreachable!(),
+        home.path().join("journal"),
+        |_, _, _, _| unreachable!(),
+        move || state.clone(),
+        |_, _| None,
+    );
+    let owner = ops.bind().unwrap();
+    let scope = ops.discover(owner.clone(), target(), 1).await.unwrap().scope;
+    let version = ops.snapshot(owner.clone(), scope.clone()).await.unwrap().version;
+    let plan = |attempt, rewrite| ops.plan_integration(owner.clone(), scope.clone(), GitPlanRequest {
+        attempt, version:version.clone(), target:base.clone(), reference:None,
+        kind:GitIntegrationKind::Rebase, rewrite,
+    });
+    let standard = plan(1,None).await.unwrap();
+    assert_eq!(standard.relation,GitRelation::Current);
+    assert!(standard.commits.is_empty() && standard.rewrite.is_none());
+    let interactive = plan(2,Some(GitRewriteRequest::Plan{ steps:None })).await.unwrap();
+    assert!(interactive.published);
+    let rewrite = interactive.rewrite.as_ref().unwrap();
+    assert_eq!(rewrite.groups[0].message, "first\n\nbody\n");
+    let mut steps = rewrite.steps.clone();
+    assert_eq!(steps[0].oid,a);
+    assert_eq!(steps[1].oid,b);
+    steps.reverse();
+    steps[1].action = GitRewriteAction::Fixup;
+    let revised = plan(3,Some(GitRewriteRequest::Plan{steps:Some(steps)})).await.unwrap();
+    assert_ne!(interactive.token,revised.token);
+    let groups = &revised.rewrite.as_ref().unwrap().groups;
+    assert_eq!(groups.len(),1);
+    assert_eq!(groups[0].members,[b,a]);
+    assert_eq!(groups[0].message,"second\n");
 }

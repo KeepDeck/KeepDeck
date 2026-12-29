@@ -10,6 +10,7 @@ mod graph;
 pub(crate) mod index;
 mod integration;
 pub(crate) mod journal;
+pub(crate) mod rewrite;
 pub(crate) mod stash;
 pub(crate) use graph::{ChangeSource, Listing, Revision, Stream};
 pub mod wire;

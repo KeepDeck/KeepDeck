@@ -73,6 +73,8 @@ impl std::fmt::Debug for GitCommitPlan {
 pub struct GitPlanRequest {
     pub version: String,
     pub kind: GitIntegrationKind,
+    #[ts(optional)]
+    pub rewrite: Option<GitRewriteRequest>,
     pub target: String,
     pub reference: Option<String>,
     #[ts(type = "number")]
@@ -101,6 +103,9 @@ pub struct GitIntegrationPlan {
     pub branch: String,
     pub relation: GitRelation,
     pub commits: Vec<GitPlanEntry>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub rewrite: Option<GitRewritePlan>,
     pub published: bool,
 }
 
@@ -127,4 +132,56 @@ impl std::fmt::Debug for GitStartRequest {
             .field("id", &self.id)
             .finish()
     }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "gitOperations/")]
+pub enum GitRewriteAction {
+    Pick,
+    Squash,
+    Fixup,
+    Edit,
+    Drop,
+}
+
+#[derive(Clone, Eq, PartialEq, Deserialize, Serialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export, export_to = "gitOperations/")]
+pub struct GitRewriteStep {
+    pub oid: String,
+    pub action: GitRewriteAction,
+    /// Optional replacement message for the resulting group at this step.
+    pub message: Option<String>,
+}
+
+impl std::fmt::Debug for GitRewriteStep {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GitRewriteStep")
+            .field("action", &self.action)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export, export_to = "gitOperations/")]
+pub enum GitRewriteRequest {
+    Plan { steps: Option<Vec<GitRewriteStep>> },
+}
+
+#[derive(Clone, Eq, PartialEq, Deserialize, Serialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export, export_to = "gitOperations/")]
+pub struct GitRewriteGroup {
+    pub members: Vec<String>,
+    pub message: String,
+}
+
+#[derive(Clone, Eq, PartialEq, Deserialize, Serialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export, export_to = "gitOperations/")]
+pub struct GitRewritePlan {
+    pub steps: Vec<GitRewriteStep>,
+    pub groups: Vec<GitRewriteGroup>,
 }

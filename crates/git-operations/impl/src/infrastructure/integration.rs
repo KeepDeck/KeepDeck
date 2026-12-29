@@ -61,7 +61,26 @@ pub(super) fn preview(
         Preview::Integration(r) => r,
     };
     let checkout = pin.checkout.get().ok_or(GitFailure::Revoked)?;
-    let plan = content::checked(checkout, cancelled, || {
+    let (plan, rewrite) = content::checked(checkout, cancelled, || {
+        if let Some(crate::domain::wire::GitRewriteRequest::Plan { steps }) = request.rewrite {
+            if request.kind != GitIntegrationKind::Rebase {
+                return Err(GitFailure::OperationUnsupported);
+            }
+            let (plan, messages) = plan::rewrite(
+                checkout,
+                &request.version,
+                &request.target,
+                request.reference.as_deref(),
+            )
+            .map_err(super::conflict_action::failure)?;
+            let originals = plan
+                .commits
+                .iter()
+                .map(|row| row.oid.as_str())
+                .zip(messages.iter().map(String::as_str));
+            let approved = crate::domain::rewrite::arrange(originals, steps)?;
+            return Ok((plan, Some(approved)));
+        }
         plan::preview(
             checkout,
             &request.version,
@@ -69,6 +88,7 @@ pub(super) fn preview(
             &request.target,
             request.reference.as_deref(),
         )
+        .map(|plan| (plan, None))
         .map_err(super::conflict_action::failure)
     })?;
     Ok(Observed::Approved(Approval::Integration(Arc::new(
@@ -77,6 +97,7 @@ pub(super) fn preview(
             token: Uuid::new_v4().to_string(),
             version: request.version,
             kind: request.kind,
+            rewrite,
             reference: request.reference,
             head: plan.head,
             target: plan.target,

@@ -329,3 +329,70 @@ pub fn preview(
         published,
     })
 }
+
+/// An interactive replay selects the parent of the first change. A normal
+/// rebase onto the same ancestor must still report Current without a replay.
+pub fn rewrite(
+    checkout: &Checkout,
+    version: &str,
+    target: &str,
+    reference: Option<&str>,
+) -> Result<(Plan, Vec<String>), Error> {
+    let mut plan = preview(checkout, version, Kind::Rebase, target, reference)?;
+    if plan.relation != Relation::Current || plan.head == plan.target {
+        return Err(Unsupported);
+    }
+    let root = checkout.selected();
+    plan.commits = entries(root, &plan.head, &plan.target, Some(&plan.target))?;
+    let refs = observe(checkout, version)?.refs.ok_or(Unsupported)?;
+    let remotes = refs
+        .iter()
+        .filter(|r| r.name.starts_with(b"refs/remotes/"))
+        .map(|r| r.oid.as_str());
+    plan.published = reachable(root, &plan.commits.first().ok_or(Unsupported)?.oid, remotes)?;
+    // Read bodies separately so a preview of ordinary merge or pull doesn't
+    // load private messages. Demand an exact match to the checked chain.
+    let range = format!("{}..{}", plan.target, plan.head);
+    let output = guard::read(
+        root,
+        &[
+            "log",
+            "--reverse",
+            "--no-decorate",
+            "--no-notes",
+            "--no-color",
+            "--no-show-signature",
+            "--no-patch",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--encoding=UTF-8",
+            "-z",
+            "--format=%H%x00%B",
+            &range,
+            "--",
+        ],
+        MAX_BYTES,
+    )?;
+    if output.truncated {
+        return Err(Unsupported);
+    }
+    let mut fields = output
+        .bytes
+        .strip_suffix(&[0])
+        .ok_or(Unsupported)?
+        .split(|b| *b == 0);
+    let mut messages = Vec::new();
+    for entry in &plan.commits {
+        if fields.next() != Some(entry.oid.as_bytes()) {
+            return Err(Changed);
+        }
+        let text =
+            std::str::from_utf8(fields.next().ok_or(Unsupported)?).map_err(|_| Unsupported)?;
+        messages.push(text.to_owned());
+    }
+    if fields.next().is_some() {
+        return Err(Unsupported);
+    }
+    observe(checkout, version)?;
+    Ok((plan, messages))
+}
