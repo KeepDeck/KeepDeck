@@ -1,5 +1,5 @@
-use crate::domain::storage::{Growth, DEFAULT_LIMITS};
-use keepdeck_discussions_api::{Operation, StorageLimits};
+use crate::domain::storage::{Growth, Usage, DEFAULT_LIMITS};
+use keepdeck_discussions_api::{Failure, Operation, StorageLimits, StorageReport};
 use rusqlite::{params, Result, Transaction};
 
 // Use the same expression for the one-time backfill and all subsequent
@@ -113,6 +113,7 @@ pub(super) fn measure(tx: &Transaction<'_>, op: &Operation) -> Result<Option<Gro
     let workspace = match op {
         Operation::Draft { target, .. } => &target.resource.workspace,
         Operation::ForgetWorkspace { workspace } => workspace,
+        Operation::Storage(_) => return Err(rusqlite::Error::InvalidQuery),
     };
     tx.execute("UPDATE byte_delta SET value=0", [])?;
     tx.execute(
@@ -146,4 +147,68 @@ pub(super) fn measure(tx: &Transaction<'_>, op: &Operation) -> Result<Option<Gro
         },
     )?;
     Ok((delta > 0).then_some(growth))
+}
+
+pub(super) fn inspect(tx: &Transaction<'_>) -> Result<Usage> {
+    let (version, limits, profile) = tx.query_row(
+        "SELECT version,workspace_mib,profile_mib,used FROM storage_policy WHERE singleton=1",
+        [],
+        |row| {
+            Ok((
+                row.get(0)?,
+                StorageLimits {
+                    workspace_mib: row.get(1)?,
+                    profile_mib: row.get(2)?,
+                },
+                count(row, 3)?,
+            ))
+        },
+    )?;
+    // A forgotten workspace can leave a number counter in the profile.
+    // Never bring its identity back to the page for a breakdown.
+    let mut statement = tx.prepare(
+        "SELECT w.workspace,w.used FROM workspace_usage w
+         WHERE EXISTS(SELECT 1 FROM reviews r WHERE r.workspace=w.workspace)
+         ORDER BY w.used DESC,w.workspace",
+    )?;
+    let workspaces = statement
+        .query_map([], |row| Ok((row.get(0)?, count(row, 1)?)))?
+        .collect::<Result<Vec<_>>>()?;
+    let pragma = |name| tx.pragma_query_value(None, name, |row| count(row, 0));
+    let page_bytes = pragma("page_size")?;
+    let database_bytes = pragma("page_count")?
+        .checked_mul(page_bytes)
+        .ok_or(rusqlite::Error::InvalidQuery)?;
+    Ok(Usage {
+        version,
+        limits,
+        profile,
+        workspaces,
+        database_bytes,
+        free_pages: pragma("freelist_count")?,
+        page_bytes,
+    })
+}
+
+pub(super) fn configure(
+    tx: &Transaction<'_>,
+    expected: u32,
+    report: &StorageReport,
+) -> std::result::Result<(), Failure> {
+    let affected = tx
+        .execute(
+            "UPDATE storage_policy SET version=?1,workspace_mib=?2,profile_mib=?3
+         WHERE singleton=1 AND version=?4",
+            params![
+                report.version,
+                report.limits.workspace_mib,
+                report.limits.profile_mib,
+                expected
+            ],
+        )
+        .map_err(super::unavailable)?;
+    if affected != 1 {
+        return Err(Failure::Conflict);
+    }
+    Ok(())
 }

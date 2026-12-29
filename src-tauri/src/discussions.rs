@@ -22,6 +22,7 @@ use tokio::sync::watch;
 
 pub(crate) mod bridge;
 pub mod mail;
+pub(crate) mod storage;
 #[cfg(test)]
 mod tests;
 
@@ -95,6 +96,11 @@ pub type Receiver = Box<dyn Fn(Destination, &Notice) -> Ack>;
 enum Grant {
     Approved(Box<Ticket>, Verify, Option<Receiver>),
     Cleanup(Operation),
+    Storage {
+        page: u64,
+        operation: Operation,
+        deadline: Instant,
+    },
 }
 
 #[derive(Clone)]
@@ -108,6 +114,7 @@ struct Access {
 // These reads pin the publications only for a synchronous store step.
 // No lookups, awaits or callbacks into either machine while held.
 struct Live<'a> {
+    _activation: Option<MutexGuard<'a, ()>>,
     _checkout: Option<Held<'a>>,
     state: watch::Ref<'a, At<State>>,
     sessions: Option<watch::Ref<'a, At<Sessions<Tag>>>>,
@@ -183,7 +190,9 @@ impl Access {
         let (subject, generation) = match caller {
             Caller::User { page, scope } => {
                 if let Some(scope) = scope {
-                    if scope.target().workspace != workspace || scope.target().instance != resource.instance {
+                    if scope.target().workspace != workspace
+                        || scope.target().instance != resource.instance
+                    {
                         return None;
                     }
                     checkout = Some(scope.hold(machine.live_roots())?);
@@ -224,6 +233,7 @@ impl Access {
         Some((
             identity,
             Live {
+                _activation: None,
                 _checkout: checkout,
                 state,
                 sessions,
@@ -235,7 +245,7 @@ impl Access {
 
 impl Authority for Access {
     type Grant = Grant;
-    type Guard<'a> = Option<(MutexGuard<'a, ()>, Live<'a>)>;
+    type Guard<'a> = Option<Live<'a>>;
 
     fn presence(
         &self,
@@ -243,7 +253,7 @@ impl Authority for Access {
         target: &Target,
         recipient: &Author,
     ) -> Option<Presence> {
-        let (_activation, live) = guard.as_ref()?;
+        let live = guard.as_ref()?;
         let Author::Agent { assignment_uuid } = recipient else {
             return Some(Presence::Ready);
         };
@@ -281,7 +291,7 @@ impl Authority for Access {
     }
 
     fn notify(&self, grant: &Grant, guard: &Self::Guard<'_>, notice: &Notice) -> Option<Ack> {
-        let (_activation, live) = guard.as_ref()?;
+        let live = guard.as_ref()?;
         let Grant::Approved(ticket, _, Some(receive)) = grant else {
             return None;
         };
@@ -313,6 +323,30 @@ impl Authority for Access {
             {
                 Some((Subject::Lifecycle, None))
             }
+            (
+                Grant::Storage {
+                    page,
+                    operation: expected,
+                    deadline,
+                },
+                Operation::Storage(_),
+            ) if expected == operation => {
+                let state = self.lifecycle.borrow();
+                self.lifecycle.has_changed().ok()?;
+                if state.value.page != *page || Instant::now() >= *deadline {
+                    return None;
+                }
+                Some((
+                    Subject::User,
+                    Some(Live {
+                        _activation: None,
+                        _checkout: None,
+                        state,
+                        sessions: None,
+                        grant: None,
+                    }),
+                ))
+            }
             (Grant::Approved(ticket, verify, _), Operation::Draft { target, request })
                 if Arc::ptr_eq(&self.home, &ticket.home) && &ticket.operation == operation =>
             {
@@ -341,7 +375,8 @@ impl Authority for Access {
                 if now != ticket.identity || Instant::now() >= ticket.deadline {
                     return None;
                 }
-                Some((now.subject, Some((active, live))))
+                live._activation = Some(active);
+                Some((now.subject, Some(live)))
             }
             _ => None,
         }
@@ -394,7 +429,12 @@ impl Discussions {
         request: Request,
         deadline: Instant,
     ) -> Result<(Ticket, Revocation), Failure> {
-        self.approve(Caller::User { page, scope: None }, target, request, deadline)
+        self.approve(
+            Caller::User { page, scope: None },
+            target,
+            request,
+            deadline,
+        )
     }
 
     /// The resolver must bind its opaque resource key to this exact target
@@ -479,7 +519,13 @@ impl Discussions {
             }
             Some(())
         };
-        let publishing = matches!(&ticket.operation, Operation::Draft { request: Request::Publish { .. }, .. });
+        let publishing = matches!(
+            &ticket.operation,
+            Operation::Draft {
+                request: Request::Publish { .. },
+                ..
+            }
+        );
         let result = self.execute(
             Grant::Approved(Box::new(ticket), Box::new(verify), None),
             deliver,
@@ -532,7 +578,7 @@ impl Discussions {
     ) -> Result<(), Failure> {
         let op = match &grant {
             Grant::Approved(ticket, _, _) => &ticket.operation,
-            Grant::Cleanup(op) => op,
+            Grant::Cleanup(op) | Grant::Storage { operation: op, .. } => op,
         };
         let mut held = self.store.lock().map_err(|_| Failure::Unavailable)?;
         held.as_mut().map_err(|e| *e)?.execute(&grant, op, deliver)

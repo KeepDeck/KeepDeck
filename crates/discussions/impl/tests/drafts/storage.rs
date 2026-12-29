@@ -332,3 +332,88 @@ fn oversized_inputs_do_not_leave_partial_rows() {
     );
     assert_eq!(checked(&db), before);
 }
+
+#[test]
+fn only_a_current_user_can_change_limits_and_lowering_them_never_erases_data() {
+    use keepdeck_discussions_api::{StorageLevel, StorageLimits, StorageRequest};
+    let home = tempdir().unwrap();
+    let path = home.path().join("db");
+    let owner = Owner::default();
+    let mut store = Store::open(&path, owner.clone()).unwrap();
+    let read_settings = Operation::Storage(StorageRequest::Read);
+    let set = |version, workspace_mib, profile_mib| {
+        Operation::Storage(StorageRequest::Set {
+            version,
+            limits: StorageLimits {
+                workspace_mib,
+                profile_mib,
+            },
+        })
+    };
+    let mut run = |who, op| owner.run(&mut store, who, op);
+    for subject in [agent(FIRST), Subject::Lifecycle] {
+        assert_eq!(
+            run(subject.clone(), read_settings.clone()),
+            Err(Failure::Denied)
+        );
+        assert_eq!(run(subject, set(1, 1, 1)), Err(Failure::Denied));
+    }
+    assert_eq!(run(Subject::User, set(1, 0, 1)), Err(Failure::Invalid));
+    owner.change(2, None);
+    assert_eq!(run(Subject::User, set(1, 1, 1)), Err(Failure::Denied));
+    let Reply::Storage(initial) = run(Subject::User, read_settings.clone()).unwrap() else {
+        panic!()
+    };
+    assert_eq!(initial.version, 1);
+    assert_eq!(initial.limits.workspace_mib, 128);
+    assert_eq!(initial.limits.profile_mib, 512);
+    assert_eq!(initial.profile.used, 0);
+    assert!(initial.workspaces.is_empty());
+    assert_eq!(initial.warning_percent, 80);
+    assert_eq!(initial.reserve_percent, 10);
+    let mut t = target();
+    for i in 0..15 {
+        if i >= 13 {
+            t.resource.workspace = "other".into();
+        }
+        draft(run(
+            Subject::User,
+            on(&t, create(None, &i.to_string(), &"a".repeat(65536))),
+        ));
+    }
+    let Reply::Storage(warn) = run(Subject::User, set(1, 1, 1)).unwrap() else {
+        panic!()
+    };
+    assert_eq!(warn.profile.level, StorageLevel::Reserved);
+    assert_eq!(warn.workspaces[0].budget.level, StorageLevel::Warning);
+    assert_eq!(warn.workspaces[1].budget.level, StorageLevel::Normal);
+    assert_eq!(run(Subject::User, set(1, 10, 10)), Err(Failure::Conflict));
+    assert_eq!(
+        run(Subject::User, on(&t, create(None, "next", "body"))),
+        Err(Failure::QuotaExceeded)
+    );
+    run(Subject::User, set(2, 1, 2)).unwrap();
+    draft(run(
+        Subject::User,
+        on(&t, create(None, "next", &"b".repeat(65536))),
+    ));
+    let Reply::Storage(full) = run(Subject::User, set(3, 1, 1)).unwrap() else {
+        panic!()
+    };
+    assert_eq!(full.profile.level, StorageLevel::Full);
+    assert!(full.profile.used > warn.profile.used);
+    let Reply::Drafts(list) = run(Subject::User, on(&t, Request::List)).unwrap() else {
+        panic!()
+    };
+    assert_eq!(list.len(), 3);
+    drop(store);
+    let mut store = Store::open(&path, owner.clone()).unwrap();
+    let Reply::Storage(saved) = owner.run(&mut store, Subject::User, read_settings).unwrap() else {
+        panic!()
+    };
+    assert_eq!(saved.version, 4);
+    assert_eq!(saved.limits, full.limits);
+    assert_eq!(saved.profile, full.profile);
+    assert_eq!(saved.database_bytes, std::fs::metadata(path).unwrap().len());
+    assert!(saved.free_pages * saved.page_bytes <= saved.database_bytes);
+}

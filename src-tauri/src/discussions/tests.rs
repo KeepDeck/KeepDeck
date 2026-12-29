@@ -612,3 +612,45 @@ fn a_git_change_before_commit_rejects_the_batch_and_after_commit_only_blocks_del
         assert_eq!(messages[0].publication_id, receipt.id);
     }
 }
+
+#[test]
+fn the_storage_page_cannot_be_substituted_and_only_aggregates_cross_the_wire() {
+    use keepdeck_discussions_api::{StorageLimits, StorageRequest};
+    let home = tempfile::tempdir().unwrap();
+    let host = Host::open(home.path(), FIRST, Forget::default().gate());
+    host.run(host.agent(create())).unwrap();
+    let page = host.page();
+    let read = || Grant::Storage {
+        page,
+        operation: Operation::Storage(StorageRequest::Read),
+        deadline: deadline(),
+    };
+    let mut report = None;
+    host.db
+        .execute(read(), |answer| report = Some(answer.unwrap()))
+        .unwrap();
+    let Some(Reply::Storage(report)) = report else {
+        panic!()
+    };
+    let wire = serde_json::to_value(&report).unwrap();
+    assert_eq!(wire["workspaces"][0]["workspace"], ws().0);
+    assert_eq!(wire["limits"]["workspaceMib"], 128);
+    assert_eq!(wire["limits"]["profileMib"], 512);
+    for hidden in [FIRST, "private", "checkout", "snapshot", "ws-a#1"] {
+        assert!(!wire.to_string().contains(hidden));
+    }
+    let stale = Grant::Storage {
+        page,
+        deadline: deadline(),
+        operation: Operation::Storage(StorageRequest::Set {
+            version: report.version,
+            limits: StorageLimits {
+                workspace_mib: 1,
+                profile_mib: 1,
+            },
+        }),
+    };
+    host.lifecycle.send_modify(|at| at.value.page += 1);
+    assert_eq!(host.db.execute(stale, |_| panic!()), Err(Failure::Denied));
+    assert_eq!(host.db.execute(read(), |_| panic!()), Err(Failure::Denied));
+}

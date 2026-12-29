@@ -162,12 +162,15 @@ pub struct PublishedMessage {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Operation {
+    Storage(StorageRequest),
     Draft {
         target: Box<Target>,
         request: Request,
     },
     /// Reserved for lifecycle cleanup through the trusted owner.
-    ForgetWorkspace { workspace: String },
+    ForgetWorkspace {
+        workspace: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -183,6 +186,7 @@ pub struct Draft {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Reply {
+    Storage(StorageReport),
     Draft(Draft),
     Drafts(Vec<Draft>),
     Publication(Publication),
@@ -199,13 +203,57 @@ pub enum Reply {
     Forgotten,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum StorageRequest {
+    Read,
+    Set { version: u32, limits: StorageLimits },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum StorageLevel {
+    Normal,
+    Warning,
+    Reserved,
+    Full,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Budget {
+    pub used: u64,
+    pub level: StorageLevel,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct WorkspaceUsage {
+    pub workspace: String,
+    pub budget: Budget,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageReport {
+    pub version: u32,
+    pub limits: StorageLimits,
+    pub warning_percent: u64,
+    pub reserve_percent: u64,
+    pub profile: Budget,
+    pub workspaces: Vec<WorkspaceUsage>,
+    pub database_bytes: u64,
+    pub free_pages: u64,
+    pub page_bytes: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StorageLimits {
     pub workspace_mib: u32,
     pub profile_mib: u32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub enum Failure {
     QuotaExceeded,
     Denied,

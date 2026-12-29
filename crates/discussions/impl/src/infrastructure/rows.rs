@@ -62,6 +62,11 @@ pub(super) fn inspect(
     operation: &Operation,
     author: &str,
 ) -> Result<Facts, Failure> {
+    if matches!(operation, Operation::Storage(_)) {
+        return super::storage::inspect(tx)
+            .map(Facts::Storage)
+            .map_err(unavailable);
+    }
     let Operation::Draft { target, request } = operation else {
         return Ok(Facts::Cleanup);
     };
@@ -221,6 +226,13 @@ pub(super) fn apply(
 ) -> Result<Reply, Failure> {
     match (operation, plan) {
         (_, Some(Effect::Answer(reply))) => reply,
+        (
+            Operation::Storage(keepdeck_discussions_api::StorageRequest::Set { version, .. }),
+            Some(Effect::SetStorage(report)),
+        ) => {
+            super::storage::configure(tx, *version, &report)?;
+            Ok(Reply::Storage(report))
+        }
         (_, Some(Effect::Record(item))) => super::notices::record(tx, *item, author),
         (
             Operation::Draft {

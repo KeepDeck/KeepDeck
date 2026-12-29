@@ -92,6 +92,7 @@ pub(crate) struct Candidate {
 }
 
 pub(crate) enum Facts {
+    Storage(storage::Usage),
     Previous {
         draft: Draft,
         opened_review: bool,
@@ -133,6 +134,7 @@ pub(crate) enum Write {
 }
 
 pub(crate) enum Effect {
+    SetStorage(keepdeck_discussions_api::StorageReport),
     Inspect,
     Append {
         write: Write,
@@ -158,6 +160,7 @@ pub(crate) fn update(state: &State, event: Event<'_>) -> Next<State, Effect> {
                     Subject::User | Subject::Agent { .. },
                     Operation::Draft { .. }
                 ) | (Subject::Lifecycle, Operation::ForgetWorkspace { .. })
+                    | (Subject::User, Operation::Storage(_))
             );
             if !allowed {
                 return stay();
@@ -171,6 +174,7 @@ pub(crate) fn update(state: &State, event: Event<'_>) -> Next<State, Effect> {
         }
         (State::Reading(subject), Event::Loaded(operation, facts)) => {
             let effect = match operation {
+                Operation::Storage(request) => storage::decide(request, facts),
                 Operation::Draft { request, .. } => decide(request, facts),
                 Operation::ForgetWorkspace { .. } => Effect::Delete,
             };
@@ -224,6 +228,7 @@ pub(crate) fn valid_anchor(anchor: &Anchor, presentation: &Presentation) -> bool
 
 fn valid(operation: &Operation) -> bool {
     let (target, request) = match operation {
+        Operation::Storage(request) => return storage::valid(request),
         Operation::ForgetWorkspace { workspace } => return !workspace.is_empty(),
         Operation::Draft { target, request } => (target, request),
     };
