@@ -1,7 +1,8 @@
 use keepdeck_git_operations::domain::wire::{
-    GitCommitRange, GitCommitRequest, GitContent, GitExtent, GitFailure, GitFileRequest,
-    GitGraphPage, GitGraphRequest, GitHead, GitIndexSelection, GitLineEdit, GitLocalRequest,
-    GitLocalView, GitName, GitTarget, GitTeam, GitTreeDirectory,
+    GitCommitRange, GitCommitRequest, GitCommitResult, GitContent, GitExtent, GitFailure,
+    GitFileRequest, GitGraphPage, GitGraphRequest, GitHead, GitIndexSelection, GitLineEdit,
+    GitLocalCommitRequest, GitLocalRequest, GitLocalView, GitName, GitTarget, GitTeam,
+    GitTreeDirectory,
 };
 use keepdeck_git_operations::domain::Roots;
 use keepdeck_git_operations::infrastructure::GitOperations;
@@ -147,6 +148,92 @@ async fn commit_requirements_can_retry_without_reopening_but_cannot_follow_a_rep
     assert_eq!(
         service.snapshot(owner, scope).await,
         Err(GitFailure::Revoked)
+    );
+}
+
+#[tokio::test]
+async fn local_commit_rechecks_the_branch_and_index_and_keeps_unstaged_edits() {
+    use keepdeck_git_operations::infrastructure::Write;
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    git(dir, &["init", "-q", "-b", "main"]);
+    git(dir, &["config", "user.name", "Local"]);
+    git(dir, &["config", "user.email", "local@example.invalid"]);
+    git(dir, &["commit", "-q", "--allow-empty", "-m", "root"]);
+    git(dir, &["branch", "other"]);
+    let file = dir.join("tracked");
+    std::fs::write(&file, "first").unwrap();
+    git(dir, &["add", "tracked"]);
+    let state = roots(dir);
+    let home = tempfile::tempdir().unwrap();
+    let service = GitOperations::start(
+        home.path().join("git-index.json"),
+        |selected, generation, write, publish| {
+            assert_eq!(selected, &target());
+            assert_eq!(generation, 1);
+            assert!(matches!(write, Write::Commit(_)));
+            publish()
+        },
+        move || state.clone(),
+        |_, _| None,
+    );
+    let owner = service.bind().unwrap();
+    let key = service
+        .discover(owner.clone(), target(), 1)
+        .await
+        .unwrap()
+        .scope;
+    let snapshot = || service.snapshot(owner.clone(), key.clone());
+    let commit = |version, attempt| {
+        service.commit(
+            owner.clone(),
+            key.clone(),
+            GitLocalCommitRequest {
+                version,
+                attempt,
+                message: "Only staged changes".into(),
+            },
+        )
+    };
+    let before = snapshot().await.unwrap();
+    git(dir, &["symbolic-ref", "HEAD", "refs/heads/other"]);
+    assert_eq!(
+        commit(before.version.clone(), 1).await,
+        Err(GitFailure::Stale)
+    );
+    git(dir, &["symbolic-ref", "HEAD", "refs/heads/main"]);
+    std::fs::write(&file, "staged").unwrap();
+    git(dir, &["add", "tracked"]);
+    std::fs::write(&file, "remaining").unwrap();
+    assert_eq!(commit(before.version, 2).await, Err(GitFailure::Stale));
+
+    let staged = snapshot().await.unwrap();
+    git(dir, &["config", "commit.gpgSign", "true"]);
+    assert_eq!(
+        commit(staged.version.clone(), 3).await,
+        Err(GitFailure::CommitUnsupported)
+    );
+    git(dir, &["config", "commit.gpgSign", "false"]);
+    let GitCommitResult::Committed { oid } = commit(staged.version, 4).await.unwrap() else {
+        panic!("missing commit receipt");
+    };
+    let after = snapshot().await.unwrap();
+    assert!(matches!(after.head, GitHead::Branch { oid: head, .. } if head == oid));
+    assert_eq!(after.changes.len(), 1);
+    assert_eq!(after.changes[0].unstaged, 'M');
+    let show = |spec| command(dir).args(["show", spec]).output().unwrap().stdout;
+    assert_eq!(show("HEAD:tracked"), b"staged");
+    assert_eq!(show(":tracked"), b"staged");
+    assert_eq!(std::fs::read(file).unwrap(), b"remaining");
+    git(dir, &["diff", "--quiet", "--cached"]);
+    git(dir, &["merge-base", "--is-ancestor", "other", "HEAD"]);
+    assert_eq!(
+        command(dir)
+            .args(["rev-list", "--count", "HEAD"])
+            .output()
+            .unwrap()
+            .stdout,
+        b"2\n"
     );
 }
 

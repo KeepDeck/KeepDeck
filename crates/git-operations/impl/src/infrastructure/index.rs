@@ -1,12 +1,12 @@
 use super::{
-    comparison::Local, journal::Journal, GitOperations, Handler, Pin, Reply, Response, Source,
+    comparison::Local, guarded, journal::Journal, GitOperations, Handler, Reply, Response, Source,
+    Write,
 };
 use crate::domain::{comparison::partial, index::paths, wire::*, Event, Observed};
 use keepdeck_fsm_runtime::{supervised, Events};
 use keepdeck_git::{
     checkout::Checkout,
     index::{self, Action, Candidate, Error},
-    layout::Layout,
     snapshot,
     status::Stage,
 };
@@ -14,9 +14,6 @@ use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 
 type Published = Result<GitIndexOutcome, GitFailure>;
-type Publish<'a> = Box<dyn FnOnce() -> Published + 'a>;
-pub(super) type WithIndex =
-    Arc<dyn Fn(&GitTarget, u64, &Layout, Publish<'_>) -> Published + Send + Sync>;
 pub(super) type Slot = Arc<Mutex<Option<Prepared>>>;
 
 // Keep the receipt with the exact candidate the machine admits. In particular
@@ -255,13 +252,6 @@ fn prepare(
 }
 
 impl Handler {
-    fn checkout_pin(&self, key: &str) -> Option<Arc<Pin>> {
-        self.pin
-            .as_ref()
-            .filter(|(active, _)| active == key)
-            .map(|(_, pin)| pin.clone())
-    }
-
     pub(super) fn prepare_index(
         &mut self,
         events: &Events<Event>,
@@ -308,7 +298,7 @@ impl Handler {
     ) {
         let slot = self.index.take();
         let pin = self.checkout_pin(&key);
-        let with_index = self.with_index.clone();
+        let with_write = self.with_write.clone();
         let journal = self.journal.clone();
         events.spawn(async move {
             let result = supervised(move || {
@@ -317,11 +307,12 @@ impl Handler {
                 let (Some(checkout), Some(candidate)) = (checkout, candidate) else {
                     return Ok(Err(GitFailure::Stale));
                 };
-                let result = with_index(
+                let result = guarded(
+                    &with_write,
                     &target,
                     generation,
-                    checkout.layout(),
-                    Box::new(move || candidate.publish(checkout, &journal)),
+                    Write::Index(checkout.layout()),
+                    move || candidate.publish(checkout, &journal),
                 );
                 Ok(result)
             })

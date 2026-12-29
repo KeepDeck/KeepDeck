@@ -15,8 +15,9 @@ use std::sync::{Arc, RwLock, TryLockError};
 
 use crate::keyed_locks::{KeyedLocks, PoisonPolicy};
 use keepdeck_fsm_runtime::request::Response;
-use keepdeck_git::{branch, head, layout::Layout, provenance, repo, worktree, worktree_base};
+use keepdeck_git::{branch, head, provenance, repo, worktree, worktree_base};
 use keepdeck_git_operations::domain::wire::{GitFailure, GitTarget};
+use keepdeck_git_operations::infrastructure::Write as GitWrite;
 use keepdeck_lifecycle::domain::machine::Event;
 use keepdeck_lifecycle::domain::model::{Answer, Refusal};
 use keepdeck_lifecycle::infrastructure::requester::{Requester, Writing};
@@ -76,17 +77,23 @@ impl RepoLocks {
     /// Called inside the blocking worker after confirmation. The closure
     /// rechecks the checkout and expected index against external Git writers
     /// and finishes its cleanup before the lifecycle hold is released.
-    pub(crate) fn with_index<T>(
+    pub(crate) fn with_write<T>(
         &self,
         machine: &Requester,
         target: &GitTarget,
         generation: u64,
-        layout: &Layout,
+        kind: GitWrite<'_>,
         write: impl FnOnce() -> Result<T, GitFailure>,
     ) -> Result<T, GitFailure> {
+        let layout = match kind {
+            GitWrite::Index(layout) | GitWrite::Commit(layout) => layout,
+        };
         let common = self.common.for_key(identity(&layout.common).map_err(|_| GitFailure::Unavailable)?);
         let private = self.private.for_key(identity(&layout.private).map_err(|_| GitFailure::Unavailable)?);
-        let _shared = common.try_read().map_err(lock_failure)?;
+        let (_shared, _exclusive) = match kind {
+            GitWrite::Index(_) => (Some(common.try_read().map_err(lock_failure)?), None),
+            GitWrite::Commit(_) => (None, Some(common.try_write().map_err(lock_failure)?)),
+        };
         let _index = private.try_lock().map_err(lock_failure)?;
         let reply = tokio::runtime::Handle::current().block_on(machine.request(|ask| Event::BeginRootWrite {
             ask,
@@ -839,12 +846,18 @@ mod tests {
             let layout = discover(&repo).unwrap();
             let index = layout.private.join("index");
             let approved = std::fs::read(&index).unwrap();
-            tokio::task::spawn_blocking(move || locks.with_index(&machine, &target, first, &layout, || {
-                started.send(()).unwrap();
-                wait.recv().unwrap();
-                // Only the publisher can validate its inputs against other processes.
-                if std::fs::read(index).unwrap() == approved { Ok(()) } else { Err(GitFailure::Stale) }
-            }))
+            tokio::task::spawn_blocking(move || {
+                locks.with_write(&machine, &target, first, GitWrite::Index(&layout), || {
+                    started.send(()).unwrap();
+                    wait.recv().unwrap();
+                    // Only the publisher can validate its inputs against other processes.
+                    if std::fs::read(index).unwrap() == approved {
+                        Ok(())
+                    } else {
+                        Err(GitFailure::Stale)
+                    }
+                })
+            })
         };
         ready.await.unwrap();
         let common = locks.for_repo(&linked).unwrap();
@@ -854,8 +867,18 @@ mod tests {
         let check = {
             let (locks, machine) = (locks.clone(), machine.clone());
             tokio::task::spawn_blocking(move || {
-                assert_eq!(locks.with_index(&machine, &main, first, &duplicate, || Ok(())), Err(GitFailure::Busy));
-                assert_eq!(locks.with_index(&machine, &other, second, &sibling, || Ok(())), Ok(()));
+                let check = |target, generation, kind| {
+                    locks.with_write(&machine, target, generation, kind, || Ok(()))
+                };
+                assert_eq!(
+                    check(&main, first, GitWrite::Index(&duplicate)),
+                    Err(GitFailure::Busy)
+                );
+                assert_eq!(
+                    check(&other, second, GitWrite::Commit(&sibling)),
+                    Err(GitFailure::Busy)
+                );
+                assert_eq!(check(&other, second, GitWrite::Index(&sibling)), Ok(()));
             })
         };
         check.await.unwrap();

@@ -4,10 +4,11 @@
 use crate::window_frame::MAIN;
 use keepdeck_fsm_runtime::At;
 use keepdeck_git_operations::domain::wire::{
-    GitCommitPage, GitCommitRange, GitCommitRequest, GitCommitRequirements, GitComparison,
-    GitFailure, GitFile, GitFileRequest, GitGraphPage, GitGraphRequest, GitIndexDecision,
-    GitIndexOutcome, GitIndexPlan, GitIndexRequest, GitLocalRequest, GitNotice, GitScope,
-    GitSearch, GitSnapshot, GitTarget, GitTreeDirectory, GitTreePage,
+    GitCommitPage, GitCommitRange, GitCommitRequest, GitCommitRequirements, GitCommitResult,
+    GitComparison, GitFailure, GitFile, GitFileRequest, GitGraphPage, GitGraphRequest,
+    GitIndexDecision, GitIndexOutcome, GitIndexPlan, GitIndexRequest, GitLocalCommitRequest,
+    GitLocalRequest, GitNotice, GitScope, GitSearch, GitSnapshot, GitTarget, GitTreeDirectory,
+    GitTreePage,
 };
 use keepdeck_git_operations::domain::Roots;
 use keepdeck_git_operations::infrastructure::GitOperations;
@@ -40,8 +41,8 @@ pub fn start(
     let source = states.clone();
     let service = GitOperations::start(
         journal,
-        move |target, generation, layout, publish| {
-            locks.with_index(&machine, target, generation, layout, publish)
+        move |target, generation, write, publish| {
+            locks.with_write(&machine, target, generation, write, publish)
         },
         move || latest(&source),
         |checkout, signal| {
@@ -148,6 +149,18 @@ pub async fn git_operations_commit_requirements<R: Runtime>(
 ) -> Result<GitCommitRequirements, GitFailure> {
     main_page(&webview)?;
     git.commit_requirements(owner, scope).await
+}
+
+#[tauri::command]
+pub async fn git_operations_commit<R: Runtime>(
+    webview: Webview<R>,
+    git: tauri::State<'_, GitOperations>,
+    owner: String,
+    scope: String,
+    request: GitLocalCommitRequest,
+) -> Result<GitCommitResult, GitFailure> {
+    main_page(&webview)?;
+    git.commit(owner, scope, request).await
 }
 
 #[tauri::command]
@@ -429,22 +442,26 @@ mod tests {
                     Ok(json!("applied"))
                 );
 
-                assert!(git()
-                    .args([
-                        "-c",
-                        "user.name=Alice",
-                        "-c",
-                        "user.email=alice@example.invalid",
-                        "commit",
-                        "-q",
-                        "--allow-empty",
-                        "-m",
-                        "First commit",
-                    ])
-                    .status()
-                    .unwrap()
-                    .success());
+                for (key, value) in [
+                    ("user.name", "Alice"),
+                    ("user.email", "alice@example.invalid"),
+                ] {
+                    assert!(git()
+                        .args(["config", key, value])
+                        .status()
+                        .unwrap()
+                        .success());
+                }
+                let staged = call("git_operations_snapshot", check.clone()).unwrap();
+                let commit = json!({
+                    "owner":owner, "scope":opened["scope"],
+                    "request":{"version":staged["version"], "attempt":1, "message":"First commit"}
+                });
+                let written = call("git_operations_commit", commit.clone()).unwrap();
+                assert_eq!(written["kind"], "committed");
+                assert_eq!(call("git_operations_commit", commit), Err(json!("stale")));
                 let fresh = call("git_operations_snapshot", check.clone()).unwrap();
+                assert_eq!(written["oid"], fresh["head"]["oid"]);
                 local["request"]["attempt"] = json!(2);
                 assert_eq!(
                     call("git_operations_compare_local", local),

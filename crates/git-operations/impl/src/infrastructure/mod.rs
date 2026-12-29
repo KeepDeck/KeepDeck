@@ -1,6 +1,7 @@
 //! One local service per host. Only its handler holds directory descriptors.
 //! A late open cannot overwrite the descriptor of a newer selection.
 
+mod commit;
 mod comparison;
 mod content;
 mod graph;
@@ -13,8 +14,8 @@ mod tree;
 use crate::domain::wire::{
     GitCommitPage, GitCommitRange, GitCommitRequest, GitCommitRequirements, GitComparison,
     GitExtent, GitFailure, GitFile, GitFileRequest, GitGraphPage, GitGraphRequest, GitHead,
-    GitIndexOutcome, GitLocalRequest, GitName, GitNotice, GitScope, GitSearch, GitSnapshot,
-    GitTarget, GitTreeDirectory, GitTreePage,
+    GitLocalRequest, GitName, GitNotice, GitScope, GitSearch, GitSnapshot, GitTarget,
+    GitTreeDirectory, GitTreePage,
 };
 use crate::domain::{
     update, work, Effect, Event, Listing, Observed, Read, Reply, Revision, Roots, State, Stream,
@@ -28,6 +29,36 @@ use std::sync::{Arc, Mutex, OnceLock};
 use uuid::Uuid;
 
 type Source = Arc<dyn Fn() -> Roots + Send + Sync>;
+
+/// A commit publishes a shared ref as well as reserving the private index.
+pub enum Write<'a> {
+    Index(&'a keepdeck_git::layout::Layout),
+    Commit(&'a keepdeck_git::layout::Layout),
+}
+
+type Publish<'a> = Box<dyn FnOnce() -> Result<(), GitFailure> + 'a>;
+type WithWrite =
+    Arc<dyn Fn(&GitTarget, u64, Write<'_>, Publish<'_>) -> Result<(), GitFailure> + Send + Sync>;
+
+fn guarded<T>(
+    with_write: &WithWrite,
+    target: &GitTarget,
+    generation: u64,
+    kind: Write<'_>,
+    publish: impl FnOnce() -> Result<T, GitFailure>,
+) -> Result<T, GitFailure> {
+    let mut value = None;
+    with_write(
+        target,
+        generation,
+        kind,
+        Box::new(|| {
+            value = Some(publish()?);
+            Ok(())
+        }),
+    )?;
+    value.ok_or(GitFailure::Unavailable)
+}
 
 /// Keep the OS subscription alive exactly as long as this checkout.
 /// The callback receives true if the source can no longer be trusted.
@@ -70,12 +101,7 @@ impl GitOperations {
     /// so a delayed watch task cannot extend a directory's lifetime.
     pub fn start(
         journal_path: std::path::PathBuf,
-        with_index: impl Fn(
-                &GitTarget,
-                u64,
-                &keepdeck_git::layout::Layout,
-                Box<dyn FnOnce() -> Result<GitIndexOutcome, GitFailure> + '_>,
-            ) -> Result<GitIndexOutcome, GitFailure>
+        with_write: impl Fn(&GitTarget, u64, Write<'_>, Publish<'_>) -> Result<(), GitFailure>
             + Send
             + Sync
             + 'static,
@@ -90,7 +116,7 @@ impl GitOperations {
             pin: None,
             index: None,
             journal: Arc::new(journal::Journal::new(journal_path)),
-            with_index: Arc::new(with_index),
+            with_write: Arc::new(with_write),
             tips: None,
             walk: None,
             search: None,
@@ -395,7 +421,7 @@ struct Handler {
     latest: Source,
     pending: PendingReplies<u64, Reply>,
     watch: Watch,
-    with_index: index::WithIndex,
+    with_write: WithWrite,
     index: Option<index::Slot>,
     journal: Arc<journal::Journal>,
     pin: Option<(String, Arc<Pin>)>,
@@ -412,6 +438,13 @@ struct Handler {
 }
 
 impl Handler {
+    fn checkout_pin(&self, key: &str) -> Option<Arc<Pin>> {
+        self.pin
+            .as_ref()
+            .filter(|(active, _)| active == key)
+            .map(|(_, pin)| pin.clone())
+    }
+
     fn read_selected(
         &self,
         events: &Events<Event>,
@@ -421,11 +454,7 @@ impl Handler {
     ) -> comparison::Pending {
         let pending = comparison::Pending::default();
         let cancelled = pending.0.clone();
-        let pin = self
-            .pin
-            .as_ref()
-            .filter(|(active, _)| *active == key)
-            .map(|(_, pin)| Arc::downgrade(pin));
+        let pin = self.checkout_pin(&key).as_ref().map(Arc::downgrade);
         let latest = self.latest.clone();
         events.spawn(async move {
             let scope = key.clone();
@@ -451,6 +480,15 @@ impl Handler {
 impl Effects<Effect, Event> for Handler {
     fn run(&mut self, effect: Effect, events: &Events<Event>) {
         match effect {
+            Effect::Commit {
+                ask,
+                key,
+                target,
+                generation,
+                request,
+            } => {
+                self.commit(events, key, ask, target, generation, request);
+            }
             Effect::PrepareIndex {
                 ask,
                 key,

@@ -8,6 +8,8 @@ use std::collections::BTreeSet;
 pub(super) struct Index {
     attempt: u64,
     phase: Option<Phase>,
+    commit_attempt: u64,
+    committing: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -76,6 +78,12 @@ pub(crate) fn paths(
 }
 
 impl Index {
+    pub(super) fn finish_commit(&mut self, ask: u64) {
+        if self.committing == Some(ask) {
+            self.committing = None;
+        }
+    }
+
     pub(super) fn invalidate(&mut self, cause: GitFailure, effects: &mut Vec<Effect>) {
         match &self.phase {
             Some(Phase::Preparing(ask)) => effects.push(Effect::Answer(*ask, Err(cause))),
@@ -132,13 +140,51 @@ impl Index {
 }
 
 impl Selection {
+    pub(super) fn commit(
+        &mut self,
+        ask: u64,
+        request: GitLocalCommitRequest,
+        effects: &mut Vec<Effect>,
+    ) {
+        if request.attempt <= self.index.commit_attempt {
+            effects.push(Effect::Answer(ask, Err(GitFailure::Stale)));
+            return;
+        }
+        // A delayed duplicate must not become eligible after a refusal.
+        self.index.commit_attempt = request.attempt;
+        if self.index.committing.is_some()
+            || matches!(
+                self.index.phase,
+                Some(Phase::Preparing(_) | Phase::Ready(_) | Phase::Applying(..))
+            )
+        {
+            effects.push(Effect::Answer(ask, Err(GitFailure::Busy)));
+        } else if !self.comparison.matches(&request.version) {
+            effects.push(Effect::Answer(ask, Err(GitFailure::Stale)));
+        } else {
+            self.index.committing = Some(ask);
+            effects.push(Effect::Commit {
+                ask,
+                key: self.key.clone(),
+                target: self.target.clone(),
+                generation: self.generation,
+                request,
+            });
+        }
+    }
+
     pub(super) fn prepare_index(
         &mut self,
         ask: u64,
         request: GitIndexRequest,
         effects: &mut Vec<Effect>,
     ) {
-        let Index { phase, attempt } = &mut self.index;
+        let Index {
+            phase,
+            attempt,
+            committing,
+            ..
+        } = &mut self.index;
         if request.attempt <= *attempt
             || request.selection.indices().is_empty()
             || !self.comparison.matches(&request.version)
@@ -147,7 +193,8 @@ impl Selection {
             return;
         }
         *attempt = request.attempt;
-        if matches!(phase, Some(Phase::Applying(..) | Phase::Preparing(_))) {
+        if committing.is_some() || matches!(phase, Some(Phase::Applying(..) | Phase::Preparing(_)))
+        {
             effects.push(Effect::Answer(ask, Err(GitFailure::Busy)));
             return;
         }

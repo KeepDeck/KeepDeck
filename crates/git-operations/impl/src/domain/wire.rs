@@ -52,6 +52,32 @@ pub struct GitCommitRequirements {
     pub signing: bool,
 }
 
+#[derive(Clone, PartialEq, Eq, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export, export_to = "gitOperations/")]
+pub struct GitLocalCommitRequest {
+    pub version: String,
+    #[ts(type = "number")]
+    pub attempt: u64,
+    pub message: String,
+}
+
+impl std::fmt::Debug for GitLocalCommitRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GitLocalCommitRequest")
+            .field("attempt", &self.attempt)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = "gitOperations/")]
+pub enum GitCommitResult {
+    Committed { oid: String },
+    Unknown,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "gitOperations/")]
@@ -103,6 +129,9 @@ pub enum GitFailure {
     IndexTooLarge,
     IndexUnsupported,
     IndexJournal,
+    CommitMessage,
+    CommitIdentity,
+    CommitUnsupported,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS)]

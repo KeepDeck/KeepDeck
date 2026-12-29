@@ -108,6 +108,7 @@ pub(crate) enum Observed {
     Notice(GitNotice),
     Snapshot(Box<GitSnapshot>),
     CommitRequirements(wire::GitCommitRequirements),
+    CommitResult(wire::GitCommitResult),
     Page(GitGraphPage),
     Tree(GitTreePage),
     Changes(wire::GitCommitPage),
@@ -124,6 +125,18 @@ pub(crate) enum Read {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Event {
+    Commit {
+        ask: u64,
+        owner: String,
+        key: String,
+        roots: Roots,
+        request: wire::GitLocalCommitRequest,
+    },
+    Committed {
+        ask: u64,
+        key: String,
+        result: Result<wire::GitCommitResult, GitFailure>,
+    },
     PrepareIndex {
         ask: u64,
         owner: String,
@@ -244,6 +257,13 @@ pub(crate) type Reply = Result<Observed, GitFailure>;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Effect {
+    Commit {
+        ask: u64,
+        key: String,
+        target: GitTarget,
+        generation: u64,
+        request: wire::GitLocalCommitRequest,
+    },
     PrepareIndex {
         ask: u64,
         key: String,
@@ -370,6 +390,24 @@ impl State {
 
     fn step(&mut self, event: Event, effects: &mut Vec<Effect>) {
         match event {
+            Event::Commit {
+                ask,
+                owner,
+                key,
+                roots,
+                request,
+            } => {
+                if let Some(selected) = self.reader(roots, &owner, &key, ask, true, effects) {
+                    selected.commit(ask, request, effects);
+                }
+            }
+            Event::Committed { ask, key, result } => {
+                // As with index publication, the reply survives a change of view.
+                if let Some(selected) = self.selected.as_mut().filter(|s| s.key == key) {
+                    selected.index.finish_commit(ask);
+                }
+                effects.push(Effect::Answer(ask, result.map(Observed::CommitResult)));
+            }
             Event::PrepareIndex {
                 ask,
                 owner,

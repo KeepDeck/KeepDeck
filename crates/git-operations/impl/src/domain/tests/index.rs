@@ -1,7 +1,7 @@
 use super::*;
 use wire::{GitIndexAction, GitIndexDecision, GitIndexOutcome, GitIndexPlan, GitIndexRequest};
 
-fn prepare() -> State {
+fn selected() -> State {
     let mut state = update(&reading(1), finish(1, 1)).state.unwrap();
     state
         .selected
@@ -9,23 +9,26 @@ fn prepare() -> State {
         .unwrap()
         .comparison
         .accept("1", "v", &mut vec![]);
-    update(
-        &state,
-        Event::PrepareIndex {
-            ask: 2,
-            key: "1".into(),
-            owner: "owner".into(),
-            roots: roots(1),
-            request: GitIndexRequest {
-                version: "v".into(),
-                action: GitIndexAction::Stage,
-                selection: wire::GitIndexSelection::Files { indices: vec![0] },
-                attempt: 1,
-            },
+    state
+}
+
+fn prepare_event() -> Event {
+    Event::PrepareIndex {
+        ask: 2,
+        key: "1".into(),
+        owner: "owner".into(),
+        roots: roots(1),
+        request: GitIndexRequest {
+            version: "v".into(),
+            action: GitIndexAction::Stage,
+            selection: wire::GitIndexSelection::Files { indices: vec![0] },
+            attempt: 1,
         },
-    )
-    .state
-    .unwrap()
+    }
+}
+
+fn prepare() -> State {
+    update(&selected(), prepare_event()).state.unwrap()
 }
 
 fn ready() -> State {
@@ -55,6 +58,92 @@ fn decide(decision: GitIndexDecision) -> Event {
         id: "plan".into(),
         decision,
     }
+}
+
+fn commit(attempt: u64) -> Event {
+    Event::Commit {
+        ask: 4,
+        key: "1".into(),
+        owner: "owner".into(),
+        roots: roots(1),
+        request: wire::GitLocalCommitRequest {
+            version: "v".into(),
+            attempt,
+            message: "private draft".into(),
+        },
+    }
+}
+
+#[test]
+fn commit_requires_the_live_checkout_and_its_accepted_snapshot() {
+    let active = selected();
+    let mut folder = active.clone();
+    folder.selected.as_mut().unwrap().extent = Some(GitExtent::Folder);
+    let mut moved = commit(1);
+    if let Event::Commit { roots: sample, .. } = &mut moved {
+        *sample = roots(2);
+    }
+    let unopened = update(&reading(1), finish(1, 1)).state.unwrap();
+    for (state, event, error) in [
+        (folder, commit(1), GitFailure::NotCheckout),
+        (unopened, commit(1), GitFailure::Stale),
+        (active, moved, GitFailure::Revoked),
+    ] {
+        let effects = update(&state, event).effects;
+        assert!(effects.contains(&Effect::Answer(4, Err(error))));
+        assert!(!effects.iter().any(|e| matches!(e, Effect::Commit { .. })));
+    }
+}
+
+#[test]
+fn commit_excludes_index_writes_and_consumes_even_a_busy_attempt() {
+    let applying = update(&ready(), decide(GitIndexDecision::Apply))
+        .state
+        .unwrap();
+    for state in [prepare(), ready(), applying] {
+        assert_eq!(
+            update(&state, commit(1)).effects,
+            [Effect::Answer(4, Err(GitFailure::Busy))]
+        );
+    }
+    let started = update(&selected(), commit(1));
+    assert!(matches!(
+        started.effects.as_slice(),
+        [Effect::Commit { generation: 1, .. }]
+    ));
+    assert!(!format!("{:?}", started.effects).contains("private draft"));
+    let running = started.state.unwrap();
+    assert_eq!(
+        update(&running, prepare_event()).effects,
+        [Effect::Answer(2, Err(GitFailure::Busy))]
+    );
+    let duplicate = update(&running, commit(2));
+    assert_eq!(
+        duplicate.effects,
+        [Effect::Answer(4, Err(GitFailure::Busy))]
+    );
+    let completed = Event::Committed {
+        ask: 4,
+        key: "1".into(),
+        result: Ok(wire::GitCommitResult::Unknown),
+    };
+    let finished = update(&duplicate.state.unwrap(), completed.clone())
+        .state
+        .unwrap();
+    for attempt in [1, 2] {
+        assert_eq!(
+            update(&finished, commit(attempt)).effects,
+            [Effect::Answer(4, Err(GitFailure::Stale))]
+        );
+    }
+    let revoked = update(&running, Event::Revoke(None)).state.unwrap();
+    assert_eq!(
+        update(&revoked, completed).effects,
+        [Effect::Answer(
+            4,
+            Ok(Observed::CommitResult(wire::GitCommitResult::Unknown))
+        )]
+    );
 }
 
 #[test]
