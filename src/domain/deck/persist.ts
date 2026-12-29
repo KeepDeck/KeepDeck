@@ -82,13 +82,8 @@ export type HydrateDeckResult =
 
 /** Serialize the deck for storage. A pane keeps its session binding so
  * an explicit start can resume it. A workspace's view is written inside it
- * (`view`, since v12), and only its durable half — the pane in focus, the
- * pane selected, the team the stage had open — so a launch returns the
- * person where they were; `dock`/`dockTab` and the hidden placements are
- * session-only and never written, so every launch starts with the dock
- * closed. The line between the halves is whose answer it is: what the
- * person chose to have open survives, what a run's circumstances produced
- * starts over. */
+ * (`view`, since v12). The selected tool survives a restart. The dock
+ * itself starts closed, with no detached window or hidden placements. */
 export function serializeDeck(
   state: DeckState,
   docExtras: Record<string, unknown> = {},
@@ -177,6 +172,7 @@ function storedView(view: WorkspaceView | undefined): Record<string, unknown> | 
     ...(view.focus !== undefined && { focus: view.focus }),
     ...(view.select !== undefined && { select: view.select }),
     ...(view.teamOpen !== undefined && { teamOpen: view.teamOpen }),
+    ...(view.dockTab !== undefined && { dockTab: view.dockTab }),
     ...(view.foldedEpics !== undefined && { foldedEpics: view.foldedEpics }),
     ...(view.foldedGroups !== undefined && { foldedGroups: view.foldedGroups }),
     ...(view.tasksBy !== undefined && { tasksBy: view.tasksBy }),
@@ -199,6 +195,9 @@ function readView(value: unknown, ws: Workspace): WorkspaceView | undefined {
   const paneIds = new Set(ws.panes.map((pane) => pane.id));
   const view: WorkspaceView = {};
   if (typeof value.select === "string" && paneIds.has(value.select)) view.select = value.select;
+  // Registrations can arrive after hydration. The dock resolves this key
+  // against the available views each time it presents the workspace.
+  if (typeof value.dockTab === "string" && value.dockTab.trim()) view.dockTab = value.dockTab;
   const focus = Array.isArray(value.focus)
     ? liveSpotlights(ws, value.focus.filter((id): id is string => typeof id === "string"))
     : undefined;
