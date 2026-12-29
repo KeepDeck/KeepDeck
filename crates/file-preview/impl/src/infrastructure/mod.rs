@@ -237,6 +237,9 @@ struct Document {
 
 fn regular(dir: &File, rel: &Path) -> Result<(File, Stat)> {
     let expected = stat_beneath(dir, rel).map_err(|_| Error::Unavailable)?;
+    if expected.kind == Kind::Link {
+        return Err(Error::Symlink);
+    }
     if expected.kind != Kind::File {
         return Err(Error::Denied);
     }

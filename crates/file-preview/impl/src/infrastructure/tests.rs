@@ -138,9 +138,11 @@ fn no_link_or_parent_walk_and_no_late_answer_after_cancel() {
     let service = service(dir.path());
     symlink(&path, dir.path().join("link")).unwrap();
     symlink(dir.path(), dir.path().join("via")).unwrap();
-    for file in ["link", "via/file"] {
-        assert!(request(&service, &dir.path().join(file)).open().is_err());
-    }
+    assert_eq!(
+        request(&service, &dir.path().join("link")).open().unwrap_err(),
+        Error::Symlink
+    );
+    assert!(request(&service, &dir.path().join("via/file")).open().is_err());
     assert!(service
         .begin(
             "id".into(),

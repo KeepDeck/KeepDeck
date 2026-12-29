@@ -21,6 +21,7 @@ pub(crate) const PIXELS: u64 = 8_000_000;
 #[serde(rename_all = "camelCase")]
 pub enum PreviewFailure {
     Denied,
+    Symlink,
     Changed,
     Unavailable,
     Unsupported,
