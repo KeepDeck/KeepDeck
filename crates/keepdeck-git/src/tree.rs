@@ -1,4 +1,4 @@
-//! One immutable directory. Git exits before the caller starts paging.
+//! Immutable directory listings and exact file lookups by commit and byte path.
 use crate::{cmd::run_git_cancellable, head::is_commit_sha, GitError};
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
@@ -80,6 +80,47 @@ fn component(name: &[u8]) -> bool {
     !matches!(name, b"" | b"." | b"..") && !name.contains(&0)
 }
 
+// Read the entry from its parent without opening the object it names.
+fn lookup(
+    dir: &Path,
+    oid: &str,
+    path: &[u8],
+    cancelled: &AtomicBool,
+) -> Result<(String, Entry), GitError> {
+    if path.len() > PATH_BYTES || !path.split(|b| *b == b'/').all(component) {
+        return Err(invalid());
+    }
+    let commit = peel(dir, oid, "commit", cancelled)?;
+    let record = read(
+        dir,
+        &[
+            "ls-tree".as_ref(),
+            "-z".as_ref(),
+            "--full-tree".as_ref(),
+            commit.as_ref(),
+            "--".as_ref(),
+            OsStr::from_bytes(path),
+        ],
+        PATH_BYTES + 128,
+        cancelled,
+    )?;
+    let entry = parse(record.strip_suffix(&[0]).ok_or_else(invalid)?, commit.len())?;
+    if entry.name != path {
+        return Err(invalid());
+    }
+    Ok((commit, entry))
+}
+
+/// Return a blob, symlink or gitlink without following it. The entry carries
+/// the full repository-relative path. No blob size or content is requested.
+pub fn file(dir: &Path, oid: &str, path: &[u8], cancelled: &AtomicBool) -> Result<Entry, GitError> {
+    let (_, entry) = lookup(dir, oid, path, cancelled)?;
+    match entry.kind {
+        Kind::Blob | Kind::Commit => Ok(entry),
+        Kind::Tree => Err(invalid()),
+    }
+}
+
 /// Empty path selects the root. Resolve the commit first, since ^{tree} alone
 /// would also admit a tree object or a tag pointing directly to one.
 pub fn open(
@@ -88,33 +129,16 @@ pub fn open(
     path: &[u8],
     cancelled: &AtomicBool,
 ) -> Result<Listing, GitError> {
-    if path.len() > PATH_BYTES || (!path.is_empty() && !path.split(|b| *b == b'/').all(component)) {
-        return Err(invalid());
-    }
-    let commit = peel(dir, oid, "commit", cancelled)?;
-    let tree = if path.is_empty() {
-        peel(dir, &commit, "tree", cancelled)?
+    let (commit, tree) = if path.is_empty() {
+        let commit = peel(dir, oid, "commit", cancelled)?;
+        let tree = peel(dir, &commit, "tree", cancelled)?;
+        (commit, tree)
     } else {
-        // Check the type in the parent, including for a gitlink whose
-        // destination commit happens to be present in this object store.
-        let record = read(
-            dir,
-            &[
-                "ls-tree".as_ref(),
-                "-z".as_ref(),
-                "--full-tree".as_ref(),
-                commit.as_ref(),
-                "--".as_ref(),
-                OsStr::from_bytes(path),
-            ],
-            PATH_BYTES + 128,
-            cancelled,
-        )?;
-        let entry = parse(record.strip_suffix(&[0]).ok_or_else(invalid)?, commit.len())?;
-        if entry.kind != Kind::Tree || entry.name != path {
+        let (commit, entry) = lookup(dir, oid, path, cancelled)?;
+        if entry.kind != Kind::Tree {
             return Err(invalid());
         }
-        entry.oid
+        (commit, entry.oid)
     };
     let bytes = match read(
         dir,
