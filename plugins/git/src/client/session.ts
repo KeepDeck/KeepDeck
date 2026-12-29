@@ -1,9 +1,9 @@
 import type {
-  GitCommitRequirements, GitFailure, GitHead, GitIndexAction, GitIndexResult, GitIndexSelection, GitOperations, GitResult, GitScope, GitSnapshot,
+  GitCommitRequirements, GitCommitResult, GitFailure, GitHead, GitIndexAction, GitIndexResult, GitIndexSelection, GitOperations, GitResult, GitScope, GitSnapshot,
   ViewFacts, VisibleView,
 } from "@keepdeck/plugin-api";
 import { createActivity, type Entry } from "./activity";
-import { hasStaged } from "./workingRows";
+import { hasStaged, workingRows } from "./workingRows";
 import type { Group } from "./navigationModel";
 
 export interface SessionState {
@@ -14,6 +14,7 @@ export interface SessionState {
   scope?: GitScope;
   snapshot?: GitSnapshot;
   draft: string;
+  committing?: boolean;
   requirements?: GitCommitRequirements | "checking" | "unavailable";
   loading: boolean;
   failure?: GitFailure;
@@ -51,9 +52,18 @@ function unavailable() {
   return { ok: false, error: "unavailable" } as const;
 }
 
+export function canCommit(state: SessionState) {
+  const { facts, snapshot, scope, requirements } = state;
+  return !!snapshot && scope?.extent === "checkout" && snapshot.repository?.operation.kind === "none"
+    && facts.place !== "hidden" && facts.interactive && !state.loading && !state.index && !state.committing
+    && !!state.draft.trim() && typeof requirements === "object" && !requirements.hooks && !requirements.signing
+    && hasStaged(snapshot.changes) && workingRows(snapshot.changes)[0]?.group !== "conflict";
+}
+
 export function createSession(git: GitOperations, initial: VisibleView) {
   const listeners = new Set<() => void>();
   const drafts = new Map<string, string>();
+  const pendingCommits = new Set<string>();
   const activity = createActivity();
   let state: SessionState = { facts: initial, loading: false, watchLost: false, draft: "" };
   let instance = initial.workspace.instance;
@@ -80,6 +90,7 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     active = selection;
     publish({
       facts, teamId, scope: undefined, snapshot: undefined, index: undefined, draft: "", requirements: undefined, loading: !!selection,
+      committing: !!target && pendingCommits.has(target),
       recent: target ? activity.forTarget(target) : undefined,
       failure: !selection && facts.place !== "hidden" ? "revoked" : undefined, watchLost: false,
     });
@@ -186,6 +197,43 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     else void read(selection, scope);
   }
 
+  async function commit(snapshot: GitSnapshot, click: MouseEvent) {
+    const selection = active;
+    if (!selection || selection.write || state.snapshot !== snapshot || !canCommit(state)) return;
+    const message = state.draft;
+    const key = draftKey(selection.target, snapshot.head);
+    pendingCommits.add(selection.target);
+    let result: GitResult<GitCommitResult>;
+    try {
+      // Consume the user gesture before rendering the disabled button.
+      const pending = git.commit(snapshot.scope, snapshot.version, message, click);
+      publish({ committing: true });
+      result = await pending;
+    } catch {
+      result = { ok: true, value: { kind: "unknown" } };
+    }
+    if (disposed) return;
+    pendingCommits.delete(selection.target);
+    const oid = result.ok && result.value.kind === "committed" ? result.value.oid : undefined;
+    activity.commit(selection.target, result.ok ? oid ? "applied" : "unknown" : result.error, oid);
+    if (oid && drafts.get(key) === message) drafts.delete(key);
+    // A dock move may have replaced the selection during publication.
+    const current = active;
+    const scope = state.scope;
+    if (state.facts.place === "hidden" || targetOf(state.facts, state.teamId) !== selection.target) return;
+    const recent = activity.forTarget(selection.target, scope?.recovery);
+    if (!current || !scope) {
+      publish({ committing: false, recent });
+      return;
+    }
+    const currentKey = draftKey(current.target, state.snapshot?.head ?? scope.head);
+    publish({
+      committing: false, draft: drafts.get(currentKey) ?? "", loading: true,
+      requirements: undefined, recent,
+    });
+    void read(current, scope);
+  }
+
   function cancelIndex() {
     if (!active?.write || state.index?.kind !== "preparing") return;
     active.write.abort();
@@ -195,7 +243,7 @@ export function createSession(git: GitOperations, initial: VisibleView) {
   async function changeIndex(snapshot: GitSnapshot, action: GitIndexAction, change: GitIndexSelection, click: MouseEvent) {
     const selection = active;
     const { scope, facts } = state;
-    if (!selection || selection.write || state.loading || facts.place === "hidden" || !facts.interactive ||
+    if (!selection || selection.write || state.committing || state.loading || facts.place === "hidden" || !facts.interactive ||
         scope?.extent !== "checkout" || !snapshot.repository || snapshot !== state.snapshot) return;
     const count = change.kind === "files" ? change.indices.length
       : change.ranges.reduce((total, range) => total + range.end - range.start, 0);
@@ -240,6 +288,7 @@ export function createSession(git: GitOperations, initial: VisibleView) {
 
   start(initial);
   return {
+    commit,
     changeIndex,
     cancelIndex,
     getSnapshot: () => state,
@@ -292,7 +341,7 @@ export function createSession(git: GitOperations, initial: VisibleView) {
       if (active && !active.write) void checkDraft(active, true);
     },
     setDraft(text: string) {
-      if (!active || !state.scope || text === state.draft) return;
+      if (!active || state.committing || !state.scope || text === state.draft) return;
       const key = draftKey(active.target, state.snapshot?.head ?? state.scope.head);
       if (text) drafts.set(key, text);
       else drafts.delete(key);
@@ -305,6 +354,7 @@ export function createSession(git: GitOperations, initial: VisibleView) {
       if (disposed) return;
       disposed = true;
       release();
+      pendingCommits.clear();
       drafts.clear();
       activity.clear();
       listeners.clear();

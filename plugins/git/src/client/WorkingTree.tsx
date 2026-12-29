@@ -35,7 +35,18 @@ function adjacent(rows: Row[], index: number, step: 1 | -1) {
 
 type FileRow = Extract<Row, { kind: "file" }>;
 
+export function firstStaged(snapshot: GitSnapshot) {
+  const row = workingRows(snapshot.changes).find(item => item.kind === "file" && item.group === "staged");
+  return row?.kind === "file" ? sourceFor(snapshot, row) : undefined;
+}
+
+function sourceFor(snapshot: GitSnapshot, row: FileRow) {
+  return { kind: "local" as const, scope: snapshot.scope, version: snapshot.version,
+    path: gitName(row.change.path), key: row.key, index: row.index, view: localView(row.group) };
+}
+
 interface Props {
+  stagedOnly?: boolean;
   snapshot: GitSnapshot;
   open: OpenFile;
   navigation?: FileNavigation;
@@ -44,13 +55,15 @@ interface Props {
   indexDisabled: boolean;
 }
 
-export function WorkingTree({ snapshot, open, navigation, tipJump, changeIndex, indexDisabled }: Props) {
-  const rows = workingRows(snapshot.changes);
+export function WorkingTree({ snapshot, open, navigation, tipJump, changeIndex, indexDisabled, stagedOnly }: Props) {
+  const rows = useMemo(() => {
+    const all = workingRows(snapshot.changes);
+    return stagedOnly ? all.filter(row => row.group === "staged") : all;
+  }, [snapshot.changes, stagedOnly]);
   const previewKey = navigation?.source.kind === "local" ? navigation.source.key : undefined;
   const selected = useMemo(() => previewKey ? rows.findIndex(row => row.key === previewKey) : -1, [rows, previewKey]);
   function show(row: FileRow) {
-    open({ kind: "local", scope: snapshot.scope, version: snapshot.version,
-      path: gitName(row.change.path), key: row.key, index: row.index, view: localView(row.group) });
+    open(sourceFor(snapshot, row));
   }
   function step(direction: 1 | -1) {
     const file = adjacent(rows, selected, direction);
@@ -59,7 +72,7 @@ export function WorkingTree({ snapshot, open, navigation, tipJump, changeIndex, 
   function renderRow(row: Row, current: boolean) {
     const tabIndex = row.key === top ? 0 : undefined;
     const group = titles[row.group];
-    const action = !snapshot.repository || row.group === "conflict" ? undefined
+    const action = stagedOnly || !snapshot.repository || row.group === "conflict" ? undefined
       : row.group === "staged" ? "unstage" : "stage";
     const path = row.kind === "file" ? displayPath(row.change, row.code) : "all";
     const label = (action === "unstage" ? "Unstage " : "Stage ") + path;
@@ -122,7 +135,7 @@ export function WorkingTree({ snapshot, open, navigation, tipJump, changeIndex, 
       <VirtualList
         className="kdg-working"
         role="list"
-        ariaLabel={snapshot.repository ? "Working tree" : "Folder changes"}
+        ariaLabel={stagedOnly ? "Staged files" : snapshot.repository ? "Working tree" : "Folder changes"}
         spacer={{ as: "ul", className: "kdg-working-list" }}
         item={{ as: "li" }}
         items={rows}

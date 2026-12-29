@@ -30,6 +30,7 @@ type Selection = {
   scope?: string;
   reading?: boolean;
   checkingCommit?: boolean;
+  commitAttempt?: number;
   writing?: boolean;
   waiting?: boolean;
   failure?: GitFailure;
@@ -46,13 +47,13 @@ type Selection = {
 // A real mouse or keyboard activation of a mounted button. The event path
 // disappears after dispatch. Use the DOM method across adopted windows.
 const consumed = new WeakSet<Event>();
-function takeClick(click: MouseEvent, action: GitIndexAction) {
+function takeClick(click: MouseEvent, action: GitIndexAction | "commit") {
   if (!click?.isTrusted || click.type !== "click" || click.defaultPrevented || consumed.has(click)) return false;
   try {
     const path = Event.prototype.composedPath.call(click);
     const button = path.find((node): node is HTMLButtonElement =>
       "localName" in node && node.localName === "button" && "dataset" in node);
-    if (!button?.isConnected || button.dataset.gitIndex !== action ||
+    if (!button?.isConnected || (action === "commit" ? button.dataset.gitCommit !== "" : button.dataset.gitIndex !== action) ||
         button.matches(":disabled") || button.closest("[inert], [aria-disabled=true]")) return false;
   } catch {
     return false;
@@ -75,6 +76,9 @@ function failure(error: unknown): { ok: false; error: GitFailure } {
     case "stale":
     case "indexTooLarge":
     case "indexJournal":
+    case "commitIdentity":
+    case "commitUnsupported":
+    case "commitMessage":
     case "indexUnsupported":
     case "unavailable":
       return { ok: false, error: error satisfies GitFailure };
@@ -373,6 +377,31 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
         (key, attempt) => ipc.file(key, scope, { version, attempt, commit, path })),
       compareLocal: (scope, version, index, view) => versioned({ stream: "local", index }, scope, version,
         (key, attempt) => ipc.compareLocal(key, scope, { version, index, view, attempt })),
+      async commit(scope, version, message, click) {
+        const selection = selected;
+        const key = owner;
+        if (!key || !selection || !current(selection) || selection.scope !== scope || !takeClick(click, "commit")) {
+          return failure("revoked");
+        }
+        if (selection.writing) return failure("busy");
+        if (selection.graphVersion == null) return failure("notCheckout");
+        if (!selection.snapshot || selection.snapshot.version !== version) return failure("stale");
+        if (typeof message !== "string" || !message.trim() || message.includes("\0") ||
+            new TextEncoder().encode(message).length > 65536) return failure("commitMessage");
+        selection.writing = true;
+        const attempt = selection.commitAttempt = (selection.commitAttempt ?? 0) + 1;
+        try {
+          const value = await ipc.commit(key, scope, { version, message, attempt });
+          return { ok: true, value };
+        } catch (error) {
+          // A transport failure can follow an already published ref.
+          const result = failure(error);
+          if (result.error === "unavailable" && error !== "unavailable") return { ok: true, value: { kind: "unknown" } };
+          return result;
+        } finally {
+          selection.writing = false;
+        }
+      },
       async changeIndex(scope, version, action, choice, click, signal, publishing) {
         const selection = selected;
         const key = owner;

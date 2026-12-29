@@ -32,11 +32,12 @@ async function mount() {
   let first = "one";
   const pairs: GitComparison[] = [];
   const changeIndex = vi.fn<GitOperations["changeIndex"]>().mockResolvedValue({ ok: true, value: "applied" });
+  const commit = vi.fn<GitOperations["commit"]>();
   const commitRequirements = vi.fn<GitOperations["commitRequirements"]>();
   const git: GitOperations = {
     discover: async () => ({ ok: true, value: { scope: "scope", head, linked: false, extent: "checkout" } }),
     snapshot: async () => ({ ok: true, value: snapshot }),
-    commitRequirements, waitForChange: () => new Promise(() => {}),
+    commit, commitRequirements, waitForChange: () => new Promise(() => {}),
     graph: async () => ({ ok: true, value: { scope: "scope", version: "v", rows: [], next: null } }),
     compareLocal: async (scope, version, _index, view) => {
       const pair: GitComparison = {
@@ -80,17 +81,74 @@ async function mount() {
     first = start;
   }
   const refresh = () => act(async () => { window.dispatchEvent(new Event("focus")); });
-  return { host, button, click, render, changeIndex, commitRequirements, pairs, update, refresh };
-}
-
-it("keeps the staged draft across a failed check and a retry without probing on every edit", async () => {
-  const { host, commitRequirements, click, update, refresh } = await mount();
-  const field = present(host.querySelector("textarea"), "draft");
-  const set = present(Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set, "value setter");
-  const type = (text: string) => act(async () => {
-    set.call(field, text);
+  const typeDraft = (value: string) => act(async () => {
+    const field = present(host.querySelector("textarea"), "draft");
+    const set = present(Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set, "value setter");
+    set.call(field, value);
     field.dispatchEvent(new Event("input", { bubbles: true }));
   });
+  return { host, button, click, render, changeIndex, commit, commitRequirements, typeDraft, pairs, update, refresh };
+}
+
+it("commits once directly, keeping the draft until Git confirms publication", async () => {
+  const { host, button, click, typeDraft, commit, commitRequirements, update } = await mount();
+  commitRequirements.mockResolvedValue({ ok: true, value: { hooks: false, signing: false } });
+  expect(button("Commit").disabled).toBe(true);
+  await typeDraft("Keep edits\n\nOnly the staged ones");
+  commit.mockResolvedValueOnce({ ok: true, value: { kind: "unknown" } })
+    .mockResolvedValueOnce({ ok: true, value: { kind: "committed", oid: "c".repeat(40) } });
+  const clickEvent = await click("Commit");
+  expect(commit).toHaveBeenCalledExactlyOnceWith("scope", "first", "Keep edits\n\nOnly the staged ones", clickEvent);
+  expect(host.textContent).toContain("Check history");
+  expect(host.querySelector("textarea")?.value).toContain("Keep edits");
+  update("next", [{ ...row, staged: "." }]);
+  await click("Commit");
+  expect(commit).toHaveBeenCalledTimes(2);
+  expect(host.querySelector("textarea")?.value).toBe("");
+  expect(host.textContent).toContain("Committed cccccccccc");
+  expect(host.querySelector('[data-group="unstaged"]')).toBeTruthy();
+  expect(button("Commit").disabled).toBe(true);
+});
+
+it("leaves preview when the staged snapshot changes without submitting its replacement", async () => {
+  const { host, click, typeDraft, commit, commitRequirements, update, refresh } = await mount();
+  commitRequirements.mockResolvedValue({ ok: true, value: { hooks: false, signing: false } });
+  await typeDraft("Review this");
+  await click("Preview");
+  expect(host.querySelector("header [data-git-commit]")).toBeTruthy();
+  update("replacement", [row, { ...row, path: "late" }]);
+  await refresh();
+  expect(host.querySelector("header [data-git-commit]")).toBeNull();
+  expect(host.querySelector("textarea")?.value).toBe("Review this");
+  expect(commit).not.toHaveBeenCalled();
+});
+
+it("previews only staged sides and commits the same snapshot from the header", async () => {
+  const { host, click, typeDraft, commit, commitRequirements, update, refresh, pairs } = await mount();
+  update("ready", [{ ...row, staged: ".", path: "excluded" }, row, { ...row, path: "other" }]);
+  await refresh();
+  commitRequirements.mockResolvedValue({ ok: true, value: { hooks: false, signing: false } });
+  commit.mockResolvedValue({ ok: false, error: "commitIdentity" });
+  await typeDraft("Ready");
+  await click("Preview");
+  expect(commit).not.toHaveBeenCalled();
+  expect(host.querySelectorAll('[data-group="staged"]')).toHaveLength(2);
+  expect(host.querySelector('[data-group="unstaged"], [data-git-index]')).toBeNull();
+  expect(host.querySelector(".kdg-panel > header [data-git-commit]")).toBeTruthy();
+  await click("Next file");
+  expect(pairs.map(pair => pair.after?.oid)).toEqual([stage.oid, stage.oid]);
+  await click("Back to changes");
+  expect(host.querySelector("textarea")?.value).toBe("Ready");
+  await click("Preview");
+  const clickEvent = await click("Commit");
+  expect(commit).toHaveBeenCalledExactlyOnceWith("scope", "ready", "Ready", clickEvent);
+  expect(host.querySelector("textarea")?.value).toBe("Ready");
+  expect(host.textContent).toContain("user.email");
+});
+
+it("keeps the staged draft across a failed check and a retry without probing on every edit", async () => {
+  const { host, commitRequirements, click, update, refresh, typeDraft: type, button } = await mount();
+  const field = present(host.querySelector("textarea"), "draft");
   commitRequirements.mockResolvedValueOnce({ ok: false, error: "unavailable" })
     .mockResolvedValueOnce({ ok: true, value: { hooks: true, signing: true } });
   await type("   ");
@@ -100,6 +158,7 @@ it("keeps the staged draft across a failed check and a retry without probing on 
   expect(commitRequirements).toHaveBeenCalledExactlyOnceWith("scope");
   await click("Retry");
   expect(field.value).toBe("Update notes");
+  expect(button("Commit").disabled).toBe(true);
   expect(host.querySelector(".kdg-draft [role=status]")?.textContent).toMatch(/hooks.*sign/i);
   update("empty", [{ ...row, staged: "." }]);
   await refresh();

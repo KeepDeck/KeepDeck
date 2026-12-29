@@ -2,10 +2,11 @@
 import { invoke } from "@tauri-apps/api/core";
 import { describe, expect, expectTypeOf, it, vi } from "vitest";
 import type {
-  GitCommitPage, GitCommitRange, GitCommitRequirements, GitComparison, GitFailure, GitFile, GitGraphPage, GitLineRange, GitLocalView, GitTreePage,
+  GitCommitPage, GitCommitRange, GitCommitRequirements, GitCommitResult, GitComparison, GitFailure, GitFile, GitGraphPage, GitLineRange, GitLocalView, GitTreePage,
   GitTreeDirectory, GitNotice, GitScope, GitSearch, GitSnapshot,
 } from "@keepdeck/plugin-api";
 import type { GitCommitPage as WireCommitPage } from "../../ipc/generated/gitOperations/GitCommitPage";
+import type { GitCommitResult as WireCommitResult } from "../../ipc/generated/gitOperations/GitCommitResult";
 import type { GitCommitRequirements as WireRequirements } from "../../ipc/generated/gitOperations/GitCommitRequirements";
 import type { GitCommitRange as WireCommitRange } from "../../ipc/generated/gitOperations/GitCommitRange";
 import type { GitComparison as WireComparison } from "../../ipc/generated/gitOperations/GitComparison";
@@ -87,6 +88,7 @@ function fixture() {
     changes: vi.fn<typeof gitOperations.changes>(),
     compareCommit: vi.fn<typeof gitOperations.compareCommit>(),
     file: vi.fn<typeof gitOperations.file>(),
+    commit: vi.fn<typeof gitOperations.commit>(),
     commitRequirements: vi.fn<typeof gitOperations.commitRequirements>(),
     prepareIndex: vi.fn(), decideIndex: vi.fn(),
     compareLocal: vi.fn<typeof gitOperations.compareLocal>(),
@@ -136,6 +138,12 @@ describe("Git activation and scope", () => {
       expect(ipc.prepareIndex).not.toHaveBeenCalled();
       expect(ipc.decideIndex).not.toHaveBeenCalled();
       expect(publishing).not.toHaveBeenCalled();
+      button.dataset.gitCommit = "";
+      let commit: ReturnType<typeof service.commit> | undefined;
+      button.onclick = event => { commit = service.commit("first", "v", "Save changes", event); };
+      button.click();
+      expect(await commit).toEqual(revoked);
+      expect(ipc.commit).not.toHaveBeenCalled();
     } finally {
       button.remove();
     }
@@ -206,6 +214,7 @@ describe("Git activation and scope", () => {
 
   it("passes only the host's stamps, activation key and ordered selections across IPC", async () => {
     expectTypeOf<GitNotice>().toEqualTypeOf<WireNotice>();
+    expectTypeOf<GitCommitResult>().toEqualTypeOf<WireCommitResult>();
     expectTypeOf<GitCommitRequirements>().toEqualTypeOf<WireRequirements>();
     expectTypeOf<GitSnapshot>().toEqualTypeOf<WireSnapshot>();
     expectTypeOf<GitGraphPage>().toEqualTypeOf<WirePage>();

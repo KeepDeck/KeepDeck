@@ -73,6 +73,16 @@
   color: var(--kd-text-2);
 }
 
+.kdg-actions { display: flex; justify-content: flex-end; gap: 6px; }
+.kdg-summary {
+  flex: none;
+  padding: 8px;
+  max-height: 32%;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border-top: 1px solid var(--kd-seam);
+}
 .kdg-draft label { display: grid; gap: 6px; min-width: 0; }
 .kdg-requirements { display: flex; align-items: center; gap: 6px; }
 .kdg-requirements:empty { display: none; }

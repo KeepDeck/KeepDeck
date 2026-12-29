@@ -22,7 +22,7 @@ async function fixture(lost = true) {
   const git = {
     discover: vi.fn<GitOperations["discover"]>().mockResolvedValue(ok({ head, scope: "repo", linked: false, extent: "checkout" })),
     snapshot: vi.fn<GitOperations["snapshot"]>().mockResolvedValueOnce(ok(snapshot("a"))).mockResolvedValue(ok(snapshot("b"))),
-    commitRequirements: vi.fn(), waitForChange: vi.fn<GitOperations["waitForChange"]>().mockResolvedValue(ok("lost")),
+    commit: vi.fn(), commitRequirements: vi.fn(), waitForChange: vi.fn<GitOperations["waitForChange"]>().mockResolvedValue(ok("lost")),
     graph: vi.fn<GitOperations["graph"]>().mockImplementation(async (scope, version) =>
       ok({ scope, version, rows: [{ ...hit, oid: head.oid }], next: null })),
     search: vi.fn<GitOperations["search"]>().mockImplementation(async (scope, version) =>

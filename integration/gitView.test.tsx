@@ -81,7 +81,7 @@ it("keeps the Git draft through a document move but drops it when the workspace 
     })),
     tree: vi.fn(), file: vi.fn(),
     compareCommit: vi.fn(async (_key: string, scope: string) => comparison(scope, "v", "committed.txt")),
-    commitRequirements: vi.fn(), prepareIndex: vi.fn(), decideIndex: vi.fn(),
+    commit: vi.fn(), commitRequirements: vi.fn(), prepareIndex: vi.fn(), decideIndex: vi.fn(),
     compareLocal: vi.fn(async (_key: string, scope: string, request: { version: string; index: number }) =>
       comparison(scope, request.version, request.index === 1 ? "other.txt" : path)),
   };

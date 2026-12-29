@@ -27,7 +27,7 @@ function fixture() {
   return {
     discover: vi.fn<GitOperations["discover"]>().mockResolvedValue(ok(scope("root"))),
     snapshot: vi.fn<GitOperations["snapshot"]>().mockImplementation(async (id) => ok(snapshot(id, "v1"))),
-    commitRequirements: vi.fn<GitOperations["commitRequirements"]>(),
+    commit: vi.fn<GitOperations["commit"]>(), commitRequirements: vi.fn<GitOperations["commitRequirements"]>(),
     waitForChange: vi.fn<GitOperations["waitForChange"]>().mockImplementation(() => new Promise(() => {})),
     close: vi.fn<GitOperations["close"]>(),
     graph: vi.fn(), search: vi.fn(), tree: vi.fn(), changes: vi.fn(), file: vi.fn(), compareCommit: vi.fn(), compareLocal: vi.fn(),
@@ -280,7 +280,7 @@ it("preserves input across window moves and coalesces changes while a manual rea
   session.dispose();
 });
 
-it("drops a pending hook check on hide and checks the restored draft on the new scope", async () => {
+function staged() {
   const git = fixture();
   const file = { mode: 0o100644, oid: "c".repeat(40) };
   git.snapshot.mockImplementation(async id => ok<GitSnapshot>({
@@ -290,6 +290,98 @@ it("drops a pending hook check on hide and checks the restored draft on the new 
     } }],
     repository: { graphVersion: "g", ahead: null, behind: null, refs: [], upstream: null, operation: { kind: "none" } },
   }));
+  return git;
+}
+
+it("keeps an uncertain commit visible even if the watch fails before the reply", async () => {
+  const git = staged();
+  const result = deferred<GitResult<{ kind: "unknown" }>>();
+  const notice = deferred<GitResult<"changed">>();
+  const allowed = { hooks: false, signing: false };
+  git.waitForChange.mockReturnValueOnce(notice.promise);
+  git.commitRequirements.mockResolvedValue(ok(allowed));
+  git.commit.mockReturnValueOnce(result.promise);
+  const session = createSession(git, panel);
+  await until(session, s => !!s.snapshot);
+  session.setDraft("Keep my draft");
+  await until(session, s => s.requirements === allowed);
+  const initial = session.getSnapshot().snapshot;
+  if (!initial) throw new Error("Missing snapshot");
+  const pending = session.commit(initial, new MouseEvent("click"));
+  notice.resolve({ ok: false, error: "unavailable" });
+  await until(session, s => !!s.failure);
+  result.resolve(ok({ kind: "unknown" }));
+  await pending;
+  expect(session.getSnapshot().recent?.[0]).toMatchObject({ action: "commit", outcome: "unknown" });
+  session.refresh();
+  await until(session, s => !!s.snapshot);
+  expect(session.getSnapshot().draft).toBe("Keep my draft");
+  expect(git.commit).toHaveBeenCalledOnce();
+  session.dispose();
+});
+
+it("lets another checkout work independently while a commit is pending", async () => {
+  const git = staged();
+  const result = deferred<GitResult<{ kind: "committed"; oid: string }>>();
+  const allowed = { hooks: false, signing: false };
+  git.commitRequirements.mockResolvedValue(ok(allowed));
+  git.commit.mockReturnValueOnce(result.promise);
+  const session = createSession(git, panel);
+  await until(session, s => !!s.snapshot);
+  session.setDraft("Root");
+  await until(session, s => s.requirements === allowed);
+  const initial = session.getSnapshot().snapshot;
+  if (!initial) throw new Error("Missing snapshot");
+  const pending = session.commit(initial, new MouseEvent("click"));
+  git.discover.mockResolvedValueOnce(ok(scope("team")));
+  session.select("review");
+  await until(session, s => s.snapshot?.scope === "team");
+  session.setDraft("Team draft");
+  expect(session.getSnapshot()).toMatchObject({ committing: false, draft: "Team draft" });
+  result.resolve(ok({ kind: "committed", oid: "c".repeat(40) }));
+  await pending;
+  expect(session.getSnapshot()).toMatchObject({ draft: "Team draft", recent: [] });
+  session.dispose();
+});
+
+it("does not submit twice or erase another branch's draft on a late commit reply", async () => {
+  const git = staged();
+  const result = deferred<GitResult<{ kind: "committed"; oid: string }>>();
+  const allowed = { hooks: false, signing: false };
+  git.commitRequirements.mockResolvedValue(ok(allowed));
+  git.commit.mockReturnValueOnce(result.promise);
+  const session = createSession(git, panel);
+  await until(session, s => !!s.snapshot);
+  const initial = session.getSnapshot().snapshot;
+  if (!initial) throw new Error("Missing snapshot");
+  const other: GitSnapshot = { ...initial, version: "second", head: { kind: "unborn", branch: "other" } };
+  git.snapshot.mockResolvedValueOnce(ok(other)).mockResolvedValueOnce(ok(initial));
+  session.refresh();
+  await until(session, s => s.snapshot === other);
+  session.setDraft("Other branch");
+  await until(session, s => s.requirements === allowed);
+  session.refresh();
+  await until(session, s => s.snapshot === initial);
+  session.setDraft("First commit");
+  await until(session, s => s.requirements === allowed);
+  const pending = session.commit(initial, new MouseEvent("click"));
+  await session.commit(initial, new MouseEvent("click"));
+  expect(git.commit).toHaveBeenCalledOnce();
+  git.snapshot.mockResolvedValueOnce(ok(other)).mockResolvedValueOnce(ok(other));
+  session.refresh();
+  await until(session, s => s.snapshot === other);
+  result.resolve(ok({ kind: "committed", oid: "c".repeat(40) }));
+  await pending;
+  await until(session, s => !s.loading);
+  expect(session.getSnapshot()).toMatchObject({ draft: "Other branch", snapshot: other, committing: false });
+  session.refresh();
+  await until(session, s => s.snapshot?.version === "version");
+  expect(session.getSnapshot().draft).toBe("");
+  session.dispose();
+});
+
+it("drops a pending hook check on hide and checks the restored draft on the new scope", async () => {
+  const git = staged();
   const old = deferred<GitResult<{ hooks: boolean; signing: boolean }>>();
   const fresh = { hooks: false, signing: true };
   git.commitRequirements.mockReturnValueOnce(old.promise).mockResolvedValueOnce(ok(fresh));

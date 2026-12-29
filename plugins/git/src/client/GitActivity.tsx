@@ -1,12 +1,13 @@
 import { Button, ChevronDownIcon, ChevronUpIcon } from "@keepdeck/ui-kit";
 import { useId, useRef, useState } from "react";
-import { indexRefusals, type Entry } from "./activity";
+import { commitRefusals, indexRefusals, type Entry } from "./activity";
 import { headUnavailable } from "./names";
 import type { SessionState } from "./session";
 import "./activity.css";
 
 const reasons = {
   ...indexRefusals,
+  ...commitRefusals,
   busy: "The index is busy. Wait for Git to finish, then refresh.",
   changed: "The checkout changed. Refresh before trying again.",
   stale: "Changes are out of date. Check the refreshed file list.",
@@ -24,7 +25,14 @@ const recoveryText = {
   unknown: "Couldn’t verify the index on open.",
 };
 
-function describe({ action, count, unit, outcome, recovered }: Entry) {
+function describe(entry: Entry) {
+  if (entry.action === "commit") {
+    if (entry.outcome === "applied") return "Committed " + entry.oid?.slice(0, 10);
+    if (entry.outcome === "unknown") return "Commit result unknown. Check history before trying again.";
+    if (entry.outcome === "unavailable") return "Couldn’t create the commit. Check your Git settings.";
+    return "Commit · " + reasons[entry.outcome];
+  }
+  const { action, count, unit, outcome, recovered } = entry;
   const amount = count + (unit === "lines" ? " line" : " file") + (count === 1 ? "" : "s");
   if (outcome === "applied") return (recovered ? "Previous operation · " : "") + (action === "stage" ? "Staged " : "Unstaged ") + amount;
   const name = (action === "stage" ? "Stage " : "Unstage ") + amount;

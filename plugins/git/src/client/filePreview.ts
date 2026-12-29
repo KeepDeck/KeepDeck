@@ -109,7 +109,7 @@ export function createFilePreview(git: GitOperations, session: Session, history:
     if (!action && !draft) return;
     const previous = draft && draft.comparison !== comparison;
     const showPrevious = previous && !file.reviewing;
-    const disabled = !!index || loading || !!file.loading || !facts.interactive;
+    const disabled = !!session.getSnapshot().committing || !!index || loading || !!file.loading || !facts.interactive;
     return {
       action: showPrevious ? undefined : action,
       draft: previous && !showPrevious ? undefined : draft,

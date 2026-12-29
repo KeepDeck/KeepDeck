@@ -9,7 +9,13 @@ export const indexRefusals = {
 type Receipt = Extract<GitIndexRecovery, { kind: "receipt" }>;
 type Outcome = GitIndexResult | GitFailure;
 
-export interface Entry {
+export const commitRefusals = {
+  commitUnsupported: "Commit blocked. Check hooks, signing and operations in progress.",
+  commitIdentity: "Set your Git user.name and user.email before committing.",
+  commitMessage: "Enter a commit message of up to 64 KiB without NUL characters.",
+};
+
+interface IndexEntry {
   id: number;
   at: number;
   action: GitIndexAction;
@@ -19,6 +25,16 @@ export interface Entry {
   receiptId?: string;
   recovered?: Receipt["status"];
 }
+
+export type Entry = IndexEntry | {
+  id: number;
+  at: number;
+  action: "commit";
+  outcome: "applied" | "unknown" | GitFailure;
+  oid?: string;
+  recovered?: never;
+  receiptId?: never;
+};
 
 // One budget across every checkout visited by the view. Never retain a
 // snapshot, command line, error text or list of paths in a receipt.
@@ -40,7 +56,10 @@ export function createActivity() {
     if (recent.length > 50) recent.pop();
   }
   return {
-    add(target: string, action: GitIndexAction, count: number, outcome: Outcome, unit: Entry["unit"] = "files", receiptId?: string) {
+    commit(target: string, outcome: "applied" | "unknown" | GitFailure, oid?: string) {
+      record(target, { id: ++serial, at: Date.now(), action: "commit", outcome, oid });
+    },
+    add(target: string, action: GitIndexAction, count: number, outcome: Outcome, unit: IndexEntry["unit"] = "files", receiptId?: string) {
       record(target, { id: ++serial, at: Date.now(), action, count, outcome, unit, receiptId });
     },
     restore(target: string, recovery?: GitIndexRecovery) {

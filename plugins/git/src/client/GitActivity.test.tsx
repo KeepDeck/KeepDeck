@@ -12,7 +12,10 @@ it("bounds receipts across checkouts and only exposes the requested checkout", (
   for (let i = 1; i <= 50; i++) activity.add(i % 2 ? "one" : "two", "stage", i, "applied");
   expect(activity.forTarget("old")).toEqual([]);
   expect(activity.forTarget("one")).toHaveLength(25);
-  expect(activity.forTarget("two").map(entry => entry.count)).toEqual(Array.from({ length: 25 }, (_, i) => 50 - i * 2));
+  expect(activity.forTarget("two")).toMatchObject(Array.from({ length: 25 }, (_, i) => ({ count: 50 - i * 2 })));
+  activity.commit("two", "applied", "d".repeat(40));
+  expect(activity.forTarget("one")).toHaveLength(24);
+  expect(activity.forTarget("two")[0]).toMatchObject({ action: "commit", oid: "d".repeat(40) });
   activity.clear();
   expect(activity.forTarget("one")).toEqual([]);
   expect(activity.forTarget("two")).toEqual([]);

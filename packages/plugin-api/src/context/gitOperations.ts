@@ -244,9 +244,12 @@ export type GitIndexSelection =
 
 export type GitIndexResult = "applied" | "cancelled" | "unknown";
 
+export type GitCommitResult = { kind: "committed"; oid: string } | { kind: "unknown" };
+
 export type GitNotice = "changed" | "lost";
 export type GitFailure = "unavailable" | "revoked" | "changed" | "notCheckout" | "headUnavailable"
-  | "busy" | "stale" | "indexTooLarge" | "indexUnsupported" | "indexJournal";
+  | "busy" | "stale" | "indexTooLarge" | "indexUnsupported" | "indexJournal"
+  | "commitMessage" | "commitUnsupported" | "commitIdentity";
 export type GitResult<T> = { ok: true; value: T } | { ok: false; error: GitFailure };
 
 /** Available to the shipped Git plugin after activation. Each started discovery
@@ -261,6 +264,9 @@ export interface GitOperations {
   /** Check the selected checkout without invoking hooks or a signing program.
    * Recheck at write time. An unsuccessful read leaves the requirements unknown. */
   commitRequirements(scope: string): Promise<GitResult<GitCommitRequirements>>;
+  /** Publish the staged tree of the current checkout from a native Commit click.
+   * A lost reply is unknown. Refresh and inspect history, never retry automatically. */
+  commit(scope: string, version: string, message: string, click: MouseEvent): Promise<GitResult<GitCommitResult>>;
   /** Start at the latest snapshot's repository.graphVersion. Omit next to
    * restart. On stale, refresh the snapshot and start a new walk. */
   graph(scope: string, version: string, next?: string): Promise<GitResult<GitGraphPage>>;

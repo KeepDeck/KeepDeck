@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { GitCommitRequirements, GitFailure, GitHead, GitOperations, PluginClipboard, ViewContribution } from "@keepdeck/plugin-api";
-import { Button, ContextMenu, GitBranchIcon, noAutoCorrect, RefreshIcon } from "@keepdeck/ui-kit";
+import { BackIcon, Button, ContextMenu, GitBranchIcon, noAutoCorrect, RefreshIcon } from "@keepdeck/ui-kit";
 import type { StepChange } from "@keepdeck/ui-kit/DiffView";
 import { isEventNode } from "@keepdeck/ui-kit/useAwayClose";
 import { Navigation } from "./Navigation";
@@ -14,16 +14,17 @@ import { commitDate, Graph } from "./Graph";
 import { createGraphModel, type GraphModel } from "./graphModel";
 import type { FirstPages } from "./history";
 import { gitName, headUnavailable } from "./names";
-import { createSession, targetOf, type Session } from "./session";
-import { indexRefusals } from "./activity";
+import { canCommit, createSession, targetOf, type Session } from "./session";
+import { commitRefusals, indexRefusals } from "./activity";
 import { GitActivity } from "./GitActivity";
-import { WorkingTree } from "./WorkingTree";
+import { firstStaged, WorkingTree } from "./WorkingTree";
 import "./view.css";
 
 const Changes = memo(WorkingTree);
 
 const problems: Record<GitFailure, string> = {
   ...indexRefusals,
+  ...commitRefusals,
   unavailable: "Couldn’t read this repository.",
   revoked: "This working directory is no longer available.",
   changed: "The repository changed while Git was reading it.",
@@ -49,8 +50,8 @@ function commitNotice(requirements: GitCommitRequirements | "checking" | "unavai
   if (requirements === "checking") return "Checking commit requirements…";
   if (requirements === "unavailable") return "Couldn’t check commit hooks or signing.";
   if (requirements.hooks && requirements.signing) return "Commit hooks detected. This checkout also requires signed commits.";
-  if (requirements.hooks) return "Commit hooks detected. KeepDeck won’t run them automatically.";
-  if (requirements.signing) return "This checkout requires signed commits.";
+  if (requirements.hooks) return "Commit hooks detected. Use Git in a terminal to run them.";
+  if (requirements.signing) return "This checkout requires signed commits. Use Git in a terminal to sign.";
   return null;
 }
 
@@ -78,7 +79,13 @@ function Panel({ session, graph, git, preview, clipboard }: {
   const [copyFailed, setCopyFailed] = useState(false);
   const version = snapshot?.repository?.graphVersion;
   const interactive = facts.place !== "hidden" && facts.interactive;
-  const visible = wide ? !state.sidebarCollapsed : drawer && interactive;
+  const [review, setReview] = useState<{ scope: string; version: string }>();
+  const reviewing = !!review && review.scope === snapshot?.scope && review.version === snapshot.version &&
+    file?.source.kind === "local" && file.source.view.kind === "staged" && !selected;
+  useLayoutEffect(() => {
+    if (review && !reviewing) setReview(undefined);
+  }, [review, reviewing]);
+  const visible = !reviewing && (wide ? !state.sidebarCollapsed : drawer && interactive);
   useLayoutEffect(() => {
     const node = panel.current;
     if (!node) return;
@@ -114,7 +121,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
     }
   }
   const source = file?.source;
-  const lines = file && preview.lineControls(file);
+  const lines = file && !reviewing ? preview.lineControls(file) : undefined;
   const openWorkingFile = useCallback((file: FileSource) => {
     // A pending reference lookup must not replace the file's inspector.
     graph.workingTree();
@@ -151,6 +158,16 @@ function Panel({ session, graph, git, preview, clipboard }: {
   const head = snapshot?.head ?? scope?.head;
   const name = head && branchLabel(head);
   const directory = teamId === undefined ? workspace : workspace.teams.find(team => team.id === teamId);
+  const commitButton = snapshot && (
+    <button type="button" className="kd-btn kd-btn--sm kd-btn--primary" data-git-commit=""
+      disabled={!canCommit(state) || (reviewing && (!file.comparison || !!file.failure))}
+      onClick={event => {
+        void session.commit(snapshot, event.nativeEvent);
+        if (reviewing) preview.close();
+      }}>
+      {state.committing ? "Committing…" : "Commit"}
+    </button>
+  );
   return (
     <section ref={panel} className="kdg-panel" aria-label="Git" inert={!interactive}
       onKeyDown={event => {
@@ -163,13 +180,15 @@ function Panel({ session, graph, git, preview, clipboard }: {
         }
       }}>
       <header className="kdg-toolbar">
-        <Button ref={toggle} size="sm" variant="ghost" label="Git navigation" expanded={visible}
+        {reviewing ? (
+          <Button size="sm" variant="ghost" title="Back to changes" onClick={preview.close}><BackIcon /></Button>
+        ) : <Button ref={toggle} size="sm" variant="ghost" label="Git navigation" expanded={visible}
           title={visible ? "Hide navigation" : "Show navigation"}
           onClick={() => wide ? session.toggleSidebar() : setDrawer(!drawer)}>
           <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true">
             <rect x="1.5" y="2.5" width="13" height="11" rx="1" /><path d="M6 3v10" />
           </svg>
-        </Button>
+        </Button>}
         <strong className="kdg-target" title={directory?.cwd}>{directory?.name ?? "Removed team"}</strong>
         {name && (
           <div className="kdg-branch">
@@ -181,9 +200,10 @@ function Panel({ session, graph, git, preview, clipboard }: {
             {scope?.extent === "folder" && <span>Folder only</span>}
           </div>
         )}
+        {reviewing ? <><strong>Commit preview</strong>{commitButton}</> :
         <Button size="sm" variant="ghost" title="Refresh Git" disabled={!interactive || loading} onClick={session.refresh}>
           <RefreshIcon />
-        </Button>
+        </Button>}
       </header>
       {failure ? <p className="kdg-note" role="status">{problems[failure]}</p>
         : watchLost && <p className="kdg-note" role="status">Automatic updates stopped. Refresh to reconnect.</p>}
@@ -258,9 +278,10 @@ function Panel({ session, graph, git, preview, clipboard }: {
               ) : (
                 <>
                   <Changes key={snapshot.scope} snapshot={snapshot} open={openWorkingFile} tipJump={graph.jump()}
-                    changeIndex={session.changeIndex} indexDisabled={!interactive || loading || !!state.index}
+                    stagedOnly={reviewing}
+                    changeIndex={session.changeIndex} indexDisabled={!interactive || loading || !!state.index || !!state.committing}
                     navigation={navigation} />
-                  {repo && (
+                  {reviewing ? <div className="kdg-summary kd-selectable">{state.draft}</div> : repo && (
                     <div className="kdg-draft">
                       {state.requirements && (
                         <div role="status" className="kdg-requirements">
@@ -272,9 +293,19 @@ function Panel({ session, graph, git, preview, clipboard }: {
                       )}
                       <label>
                         Commit message
-                        <textarea rows={2} {...noAutoCorrect} disabled={!interactive} value={state.draft}
+                        <textarea rows={2} {...noAutoCorrect} disabled={!interactive || state.committing} value={state.draft}
                           placeholder="Describe the staged changes" onChange={event => session.setDraft(event.currentTarget.value)} />
                       </label>
+                      <div className="kdg-actions">
+                        <Button size="sm" disabled={!canCommit(state)} onClick={() => {
+                          const first = firstStaged(snapshot);
+                          if (!first) return;
+                          preview.close();
+                          setReview({ scope: snapshot.scope, version: snapshot.version });
+                          openWorkingFile(first);
+                        }}>Preview</Button>
+                        {commitButton}
+                      </div>
                     </div>
                   )}
                 </>

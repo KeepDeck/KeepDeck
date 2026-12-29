@@ -1,4 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { GitCommitResult } from "./generated/gitOperations/GitCommitResult";
+import type { GitLocalCommitRequest } from "./generated/gitOperations/GitLocalCommitRequest";
 import type { GitCommitPage } from "./generated/gitOperations/GitCommitPage";
 import type { GitCommitRange } from "./generated/gitOperations/GitCommitRange";
 import type { GitCommitRequest } from "./generated/gitOperations/GitCommitRequest";
@@ -31,6 +33,8 @@ export const gitOperations = {
     invoke<GitNotice>("git_operations_wait", { owner, scope }),
   snapshot: (owner: string, scope: string) =>
     invoke<GitSnapshot>("git_operations_snapshot", { owner, scope }),
+  commit: (owner: string, scope: string, request: GitLocalCommitRequest) =>
+    invoke<GitCommitResult>("git_operations_commit", { owner, scope, request }),
   commitRequirements: (owner: string, scope: string) =>
     invoke<GitCommitRequirements>("git_operations_commit_requirements", { owner, scope }),
   graph: (owner: string, scope: string, request: GitGraphRequest) =>
