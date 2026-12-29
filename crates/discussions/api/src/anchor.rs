@@ -109,16 +109,7 @@ impl Anchor {
         source
             && !anchor.lines.is_empty()
             && anchor.excerpt.valid()
-            && anchor.lines.start <= anchor.excerpt.start
-            && (anchor.excerpt.prefix.is_empty() || anchor.excerpt.prefix.ends_with('\n'))
-            && anchor
-                .excerpt
-                .prefix
-                .bytes()
-                .filter(|b| *b == b'\n')
-                .count()
-                <= anchor.lines.start as usize
-            && (anchor.excerpt.suffix.is_empty() || anchor.excerpt.quote.ends_with('\n'))
+            && anchor.excerpt.fits_lines(anchor.lines.start)
             && file.context.is_none()
             && anchor.excerpt.quote.split_inclusive('\n').count() == anchor.lines.len()
             && [anchor.before.as_ref(), anchor.after.as_ref()]
@@ -193,6 +184,18 @@ impl Excerpt {
             quote: quote.into(),
             suffix: suffix[..right].into(),
         })
+    }
+
+    // The part before a truncated prefix must have room for the rest
+    // of the preceding lines, even if each was a single LF.
+    fn fits_lines(&self, first: u32) -> bool {
+        let units = self.prefix.encode_utf16().count() as u32;
+        let breaks = self.prefix.bytes().filter(|b| *b == b'\n').count() as u32;
+        (self.prefix.is_empty() || self.prefix.ends_with('\n'))
+            && first
+                .checked_sub(breaks)
+                .is_some_and(|earlier| earlier <= self.start.saturating_sub(units))
+            && (self.suffix.is_empty() || self.quote.ends_with('\n'))
     }
 
     pub fn valid(&self) -> bool {

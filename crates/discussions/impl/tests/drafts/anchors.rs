@@ -107,7 +107,9 @@ pub(super) fn selection(path: &[u8], line: u32) -> Anchor {
         content: [7; 32],
         context: None,
     };
-    let text = "before\r\nselected\r\nafter";
+    let prefix = "before\r\n".repeat(line as usize);
+    let text = format!("{prefix}selected\r\nafter");
+    let start = prefix.len();
     Anchor::GitV1(Box::new(GitAnchor {
         comparison: [0xab; 32],
         source: Comparison::Working { head: None },
@@ -122,7 +124,12 @@ pub(super) fn selection(path: &[u8], line: u32) -> Anchor {
         after: Some(file),
         side: Side::After,
         lines: line..line + 1,
-        excerpt: Excerpt::capture(text, 8..18, 0..text.len()).unwrap(),
+        excerpt: Excerpt::capture(
+            &text,
+            start..start + 10,
+            start.saturating_sub(24)..text.len(),
+        )
+        .unwrap(),
     }))
 }
 
@@ -297,7 +304,7 @@ fn rejects_impossible_context_or_substituted_source_when_reading_a_stored_anchor
     let saved = draft(owner.run(&mut store, agent(FIRST), add));
     let db = Connection::open(&path).unwrap();
     let get = on(&git(), read(&saved.message, None));
-    for corrupt in 0..5 {
+    for corrupt in 0..6 {
         let mut damaged = original.clone();
         let Anchor::GitV1(ref mut anchor) = damaged else {
             unreachable!()
@@ -310,6 +317,7 @@ fn rejects_impossible_context_or_substituted_source_when_reading_a_stored_anchor
             1 => anchor.comparison[0] ^= 1,
             2 => anchor.source = Comparison::Staged { head: None },
             3 => anchor.excerpt.prefix = "no break".into(),
+            4 => anchor.lines = 3..4,
             _ => {
                 anchor
                     .before
