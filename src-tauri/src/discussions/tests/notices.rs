@@ -225,15 +225,19 @@ fn a_restarted_agent_collects_the_original_link_without_a_diff_and_only_a_receiv
     assert_eq!(packet["session"], 42);
     assert_eq!(packet["items"][0]["id"], notice.id);
     assert!(packet["items"][0].get("body").is_none());
+    let check = || read(Action::Check { route: key.clone() });
     assert!(receipt().is_err());
+    assert!(matches!(check(), Ok(Response::Delivered(ids)) if ids.is_empty()));
     allow_ack.store(true, Ordering::Release);
     assert!(matches!(receipt(), Ok(Response::Receipt)));
+    assert!(matches!(check(), Ok(Response::Delivered(ids)) if ids == [notice.id.clone()]));
     assert!(matches!(pending(), Ok(Response::Inbox { items, .. }) if items.is_empty()));
     *cell.lock().unwrap() = Some(ResourceGrant {
         generation: 2,
         ..registered
     });
     assert!(pending().is_err());
+    assert!(check().is_err());
     drop(registration);
     assert!(matches!(read(Action::Routes), Ok(Response::Routes(ids)) if ids.is_empty()));
     let Reply::Delivery(accepted) = collect(deliver.clone(), Some(unexpected())).unwrap() else {

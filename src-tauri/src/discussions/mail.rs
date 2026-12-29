@@ -97,6 +97,9 @@ impl Discussions {
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) enum Action {
     Routes,
+    Check {
+        route: String,
+    },
     Inbox {
         route: String,
     },
@@ -112,6 +115,7 @@ pub(crate) enum Action {
 #[serde(untagged, rename_all_fields = "camelCase")]
 pub(crate) enum Response {
     Routes(Vec<String>),
+    Delivered(Vec<String>),
     Inbox {
         pane: String,
         assignment_uuid: String,
@@ -129,6 +133,7 @@ pub(super) fn collect(
     action: Action,
     deadline: Instant,
 ) -> Result<Response, ()> {
+    let checking = matches!(&action, Action::Check { .. });
     let (key, request, receipt) = match action {
         Action::Routes => {
             return Ok(Response::Routes(
@@ -142,7 +147,7 @@ pub(super) fn collect(
                     .collect(),
             ));
         }
-        Action::Inbox { route } => (route, Request::Inbox, None),
+        Action::Check { route } | Action::Inbox { route } => (route, Request::Inbox, None),
         Action::Receipt {
             route,
             id,
@@ -206,6 +211,19 @@ pub(super) fn collect(
     let mut result = Err(());
     service
         .execute_notices(ticket, route.checkout.clone(), receiver, |reply| {
+            if checking {
+                if let Ok(Reply::Deliveries(rows)) = reply {
+                    result = Ok(Response::Delivered(
+                        rows.into_iter()
+                            .filter(|row| {
+                                row.status == keepdeck_discussions_api::DeliveryStatus::Delivered
+                            })
+                            .map(|row| row.notice.id)
+                            .collect(),
+                    ));
+                }
+                return;
+            }
             result = match reply.map_err(|_| ()).and_then(answer) {
                 Ok(Answer::Inbox(items)) => Ok(Response::Inbox {
                     pane: grant.pane.clone(),
