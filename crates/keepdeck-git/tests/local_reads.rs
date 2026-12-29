@@ -165,6 +165,34 @@ fn index_and_range_reads_skip_fsmonitor_and_diff_drivers() {
 
 #[test]
 fn stored_diffs_require_a_complete_bounded_filter_probe() {
+    // The test consumes all 128 filter slots. Inherit no system or user
+    // drivers, and leave the environment of parallel tests alone.
+    const CHILD: &str = "KEEPDECK_TEST_FILTER_PROBE";
+    let Some(done) = std::env::var_os(CHILD) else {
+        let home = tempfile::tempdir().unwrap();
+        let marker = home.path().join("done");
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "stored_diffs_require_a_complete_bounded_filter_probe",
+            ])
+            .env_clear()
+            .env("HOME", home.path())
+            .env("TMPDIR", home.path())
+            .env("PATH", keepdeck_env::augmented_path())
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env(CHILD, &marker)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success() && marker.is_file(),
+            "{}{}",
+            String::from_utf8_lossy(&result.stdout),
+            String::from_utf8_lossy(&result.stderr)
+        );
+        return;
+    };
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     init(dir);
@@ -207,6 +235,7 @@ fn stored_diffs_require_a_complete_bounded_filter_probe() {
     assert!(!dir.join(".git/ran").exists());
     git(dir, &["hash-object", "--path=file", "--stdin"], b"check");
     assert!(dir.join(".git/ran").exists());
+    fs::File::create_new(done).unwrap();
 }
 
 #[test]
