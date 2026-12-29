@@ -247,15 +247,20 @@ function BranchHistory({ plan, disabled, start, reviewForce }: {
   const h = plan.history;
   if (!h) return null;
   const expected = plan.before;
+  const partialOutgoing = h.outgoing.length < h.outgoingTotal;
+  const partialLoss = h.lost.length < h.lostTotal;
   return <>
     <strong>Outgoing commits · {h.outgoingTotal}</strong>
-    {h.outgoing.length < h.outgoingTotal && <p>Showing the latest {h.outgoing.length} commits.</p>}
+    {partialOutgoing && <p>This preview read the latest {h.outgoing.length} of {h.outgoingTotal} outgoing commits counted by Git.</p>}
+    {(partialOutgoing || partialLoss) && <p role="status">Git can count commits from its commit graph even when objects are missing.
+      This preview did not verify the availability of older commits outside the lists.</p>}
     <div className="kdg-plan-source kd-selectable">
       {h.outgoing.map(row => <div key={row.oid}><code title={row.oid}>{row.oid.slice(0, 10)}</code> <bdi>{row.subject}</bdi></div>)}
     </div>
     {h.lostTotal > 0 && <>
-      <p role="alert">Replacing this branch would remove {h.lostTotal} commits from its history.
-        Integrate the remote changes first, or review a force push.</p>
+      <p role="alert">Git counted {h.lostTotal} commits that the remote branch would lose.
+        {partialLoss && <> This preview read only the latest {h.lost.length} of them.</>}
+        {h.mode === "diverged" && <> Integrate the remote changes first.</>}</p>
       <div className="kdg-plan-source kd-selectable">
         {h.lost.map(row => <div key={row.oid}><code title={row.oid}>{row.oid.slice(0, 10)}</code> <bdi>{row.subject}</bdi></div>)}
       </div>

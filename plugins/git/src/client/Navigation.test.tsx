@@ -953,6 +953,29 @@ it("reviews outgoing commits and offers tracking only after a successful branch 
   expect(startPlan).toHaveBeenCalledTimes(1);
 });
 
+it("distinguishes Git counts from the preview window and prevents force with unreviewed losses", async () => {
+  const { inspectContact, startPlan } = await client([], [origin]);
+  await act(async () => fetchButton("Push").click());
+  const commits = (side: string) => Array.from({ length: 256 }, (_, i) => ({
+    oid: i === 255 ? side.repeat(40) : side + (i + 1).toString(16).padStart(39, "0"), subject: "commit",
+  }));
+  inspectContact.mockResolvedValueOnce({ ok: true, value: {
+    scope: "scope", version: "status", name: "origin", token: "comparison", reference: "refs/heads/topic",
+    before: "a".repeat(40), after: "c".repeat(40),
+    history: { branch: "topic", mode: "diverged", outgoing: commits("c"), outgoingTotal: 260, lost: commits("a"), lostTotal: 258 },
+  } });
+  await act(async () => contactButton("Inspect destination").click());
+  const form = present(host.querySelector(".kdg-contact-form"), "push review");
+  expect(form.textContent).toContain("latest 256 of 260 outgoing");
+  expect(form.textContent).toContain("Git counted 258");
+  expect(form.textContent).toContain("read only the latest 256");
+  expect(form.textContent).toContain("even when objects are missing");
+  expect(form.textContent).toContain("Force push unavailable");
+  expect(form.textContent).not.toContain("Review force push");
+  expect(form.querySelector("[data-git-plan]")).toBeNull();
+  expect(startPlan).not.toHaveBeenCalled();
+});
+
 it.each([true, false])("requires a fresh inspection and matching lease to force push (changed tip %s)", async changed => {
   const { planContact, inspectContact, startPlan } = await client([], [origin]);
   await act(async () => fetchButton("Push").click());

@@ -50,6 +50,9 @@ impl From<control::Error> for Error {
     }
 }
 
+/// Totals come from rev-list, which can use the commit graph. Only the
+/// two windows are read by log. Counts do not establish that older commit
+/// objects are present, and a partial lost window cannot permit a rewrite.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct History {
     pub before: Option<String>,
