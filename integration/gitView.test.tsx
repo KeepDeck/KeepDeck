@@ -149,6 +149,14 @@ it("keeps the Git draft through a document move but drops it when the workspace 
     await act(async () => closeDiff().click());
     expect(document.activeElement).toBe(change());
     expect(field().value).toBe("A draft");
+    let finish!: (value: GitComparison) => void;
+    ipc.compareLocal.mockReturnValueOnce(new Promise<GitComparison>(resolve => { finish = resolve; }));
+    await act(async () => change().click());
+    const other = present(host.querySelector<HTMLElement>('[data-change-index="1"]'), "second file");
+    other.focus();
+    await act(async () => { finish(comparison("scope-1", "scope-1", path)); });
+    expect(document.activeElement).toBe(other);
+    await key(other, "Escape");
     const first = () => present(host.querySelector<HTMLButtonElement>(".kdg-commit"), "commit");
     expect(first().textContent).toContain("HEAD · topic · ↑ origin/topic");
     expect(first().querySelector("svg")).not.toBeNull();

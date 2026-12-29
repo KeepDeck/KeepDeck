@@ -68,14 +68,15 @@ function Panel({ session, graph, git, preview }: {
     previous.current = source ?? null;
     if (source) {
       const doc = closeDiff.current?.ownerDocument;
-      if (!old || (doc && (doc.activeElement === doc.body || doc.activeElement?.matches(".kdg-change, .kdg-file-steps :disabled")))) {
+      // A file can finish loading after the user has tabbed back to the
+      // list. Only a new selection should take focus away from a row.
+      const active = doc?.activeElement;
+      if (!old || active === doc?.body || active?.matches(".kdg-file-steps :disabled") ||
+          (old !== source && active?.matches(".kdg-change"))) {
         closeDiff.current?.focus({ preventScroll: true });
       }
-    } else if (old?.kind === "commit" && snapshot?.scope === old.scope && snapshot.repository?.graphVersion === old.version) {
-      panel.current?.querySelector<HTMLElement>('[data-change-index="' + old.index + '"]')
-        ?.focus({ preventScroll: true });
     }
-  }, [file, source, snapshot?.scope, snapshot?.repository?.graphVersion]);
+  }, [file, source]);
   useEffect(() => {
     const owner = panel.current?.ownerDocument.defaultView;
     if (!owner) return;
