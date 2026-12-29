@@ -3,12 +3,12 @@
 use crate::domain::client::{update, Effect, Event, State};
 use keepdeck_lifecycle_api::{PaneId, SessionId};
 use std::sync::Mutex;
-use tokio::sync::Notify;
+use tokio::sync::watch;
 
 pub struct Activation {
     pub pane: PaneId,
     state: Mutex<State>,
-    ready: Notify,
+    ready: watch::Sender<()>,
     owner: Box<dyn Fn(SessionId) -> Option<PaneId> + Send + Sync>,
 }
 
@@ -20,7 +20,7 @@ impl Activation {
         Self {
             pane,
             state: Mutex::new(State::Pending),
-            ready: Notify::new(),
+            ready: watch::channel(()).0,
             owner: Box::new(owner),
         }
     }
@@ -28,7 +28,7 @@ impl Activation {
     fn send(&self, event: Event) {
         let effects = keepdeck_fsm_runtime::step(&mut *self.state.lock().unwrap(), event, update);
         for Effect::Wake in effects {
-            self.ready.notify_one();
+            self.ready.send_replace(());
         }
     }
 
@@ -64,10 +64,15 @@ impl Activation {
         self.state.lock().unwrap().live(self.pane, id, owner).then_some(id)
     }
 
-    /// The launch socket has exactly one waiter.
+    /// Subscribers re-read live_session. No subscriber consumes the launch wakeup.
+    pub fn changes(&self) -> watch::Receiver<()> {
+        self.ready.subscribe()
+    }
+
     pub async fn admitted(&self) -> bool {
+        let mut ready = self.changes();
         if self.pending() {
-            self.ready.notified().await;
+            let _ = ready.changed().await;
         }
         self.live()
     }

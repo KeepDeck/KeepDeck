@@ -22,6 +22,7 @@ pub(crate) struct Request<'a> {
 }
 
 pub(crate) struct McpAdmission {
+    pub activation: std::sync::Weak<Activation>,
     pub pane: PaneId,
     /// Discovery can precede PTY registration. It grants no session-bound tools.
     pub session: Option<SessionId>,

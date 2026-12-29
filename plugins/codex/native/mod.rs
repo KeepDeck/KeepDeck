@@ -135,6 +135,7 @@ fn mcp(
         _ => return None,
     };
     (!grant.activation.revoked()).then(|| McpAdmission {
+        activation: Arc::downgrade(&grant.activation),
         pane: grant.activation.pane,
         session,
         library: grant.library.clone(),

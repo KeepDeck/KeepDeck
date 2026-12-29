@@ -21,11 +21,17 @@ use std::sync::{Arc, Mutex};
 
 use crate::unix_door::{Serve, UnixDoor};
 
+/// One invalidation on this exact connection. The weak writer cannot
+/// prolong its lifetime or send a notification to a subsequent client.
+pub(crate) type Notify = Box<dyn FnOnce(&'static str) + Send>;
+
 /// What one line gets: AT MOST one reply line.
 pub(crate) enum Reply {
     /// A JSON-RPC notification, which must never be answered.
     Nothing,
     Line(String),
+    /// Install only after the list has gone out on the same writer.
+    Observe(String, Box<dyn FnOnce(Notify) + Send>),
     /// Work on a thread of its own, answered when it is done: the lines after
     /// this one are served meanwhile, so one slow answer holds up no other.
     Later(Box<dyn FnOnce() -> Option<String> + Send>),
@@ -89,6 +95,7 @@ impl McpServer {
 fn lines(handler: LineHandler) -> Serve {
     Arc::new(move |stream: UnixStream, peer| {
         let Ok(writer) = stream.try_clone().map(Mutex::new) else { return };
+        let writer = Arc::new(writer);
         let send = |reply: String| {
             let mut writer = writer.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             writeln!(writer, "{reply}")
@@ -105,6 +112,15 @@ fn lines(handler: LineHandler) -> Serve {
                 let sent = match answer(&line) {
                     Reply::Nothing => Ok(()),
                     Reply::Line(reply) => send(reply),
+                    Reply::Observe(reply, arm) => send(reply).map(|()| {
+                        let socket = Arc::downgrade(&writer);
+                        arm(Box::new(move |line| {
+                            if let Some(writer) = socket.upgrade() {
+                                let mut stream = writer.lock().unwrap_or_else(|e| e.into_inner());
+                                let _ = writeln!(stream, "{line}");
+                            }
+                        }));
+                    }),
                     Reply::Later(work) => std::thread::Builder::new()
                         .name("keepdeck mcp reply".into())
                         .spawn_scoped(scope, || {
@@ -124,7 +140,7 @@ fn lines(handler: LineHandler) -> Serve {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::unix_door::test_support::temp_sock;
 
@@ -144,7 +160,7 @@ mod tests {
 
     /// Serve one connection of `handler` on a socketpair, as the door would,
     /// with no peer; the client end comes back.
-    fn connected(handler: LineHandler) -> UnixStream {
+    pub(crate) fn connected(handler: LineHandler) -> UnixStream {
         let (client, served) = UnixStream::pair().expect("socketpair");
         let serve = lines(handler);
         std::thread::spawn(move || serve(served, None));

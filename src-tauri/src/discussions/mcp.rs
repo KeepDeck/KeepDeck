@@ -227,6 +227,7 @@ impl Registry {
 pub(crate) struct Owner {
     service: OnceLock<Discussions>,
     registry: Mutex<Registry>,
+    versions: watch::Sender<BTreeMap<String, (u64, String)>>,
 }
 
 impl Owner {
@@ -272,10 +273,19 @@ impl Owner {
             lease.revoke();
             false
         });
+        self.versions.send_replace(
+            next.iter()
+                .map(|(pane, seat)| (pane.clone(), (seat.session, seat.epoch.clone())))
+                .collect(),
+        );
         registry.seats = next;
         registry.page = page;
         registry.sequence = sequence;
         true
+    }
+
+    pub(crate) fn versions(&self) -> watch::Receiver<BTreeMap<String, (u64, String)>> {
+        self.versions.subscribe()
     }
 
     pub(crate) fn refresh(&self) {

@@ -11,6 +11,7 @@
 //! answer (closed, reloading, wedged) turns into a bounded JSON-RPC error
 //! instead of a hang.
 
+mod catalog;
 mod native;
 
 use std::collections::{HashMap, HashSet};
@@ -311,9 +312,11 @@ pub(crate) fn webview_handler<R: Runtime>(app: AppHandle<R>) -> LineHandler {
         let app = app.clone();
         let mut client: Option<Secret> = None;
         let mut library = None;
+        let mut discovery = catalog::Discovery::default();
         let mut refused: HashSet<CallerRefusal> = HashSet::new();
         Box::new(move |line: &str| {
         if let Some((token, server)) = client_preamble(line) {
+            discovery = catalog::Discovery::default();
             library = server;
             client = Some(Secret::new(token));
             return Reply::Nothing;
@@ -347,6 +350,9 @@ pub(crate) fn webview_handler<R: Runtime>(app: AppHandle<R>) -> LineHandler {
             }));
         }
         let bridge = app.state::<McpBridge>();
+        let listing = service.as_ref().and_then(|grant| {
+            discovery.begin(line, &grant.activation, session, bridge.native.owner.versions())
+        });
         let mut request = McpRequest {
             id: NOTIFICATION_ID,
             line: line.to_string(),
@@ -383,7 +389,7 @@ pub(crate) fn webview_handler<R: Runtime>(app: AppHandle<R>) -> LineHandler {
         }
         bridge.notify_owner(id);
         match reply.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
-            Ok(reply) => Reply::Line(reply),
+            Ok(reply) => discovery.reply(listing, reply),
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) if Instant::now() < deadline => denied(),
             Err(_) => {
                 bridge.abandon(id);
