@@ -49,6 +49,8 @@ pub(crate) enum Operation {
     Submodule {
         submodule: bool,
         oid: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        path: Option<String>,
     },
     Discard {
         discard: super::wire::GitDiscardKind,
@@ -329,11 +331,12 @@ impl Record {
                 at: self.at,
                 status,
             },
-            Operation::Submodule { submodule, oid } => GitIndexRecovery::Submodule {
+            Operation::Submodule { submodule, oid, path } => GitIndexRecovery::Submodule {
                 id: self.id,
                 at: self.at,
                 init: submodule,
                 oid,
+                path,
                 status,
             },
             Operation::Discard { discard, point } => GitIndexRecovery::Discard {

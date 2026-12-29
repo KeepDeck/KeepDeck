@@ -340,7 +340,7 @@ export interface GitRemotePlan {
 }
 
 export type GitIndexRecovery =
-  | { kind: "submodule"; id: string; at: number; init: boolean; oid: string; status: PublicationStatus }
+  | { kind: "submodule"; id: string; at: number; init: boolean; oid: string; path?: string; status: PublicationStatus }
   | { kind: "discard"; id: string; at: number; operation: GitDiscardPlan["operation"]; point: string; status: PublicationStatus }
   | { kind: "reset"; id: string; at: number; operation: GitResetPlan["operation"]; mode: GitResetMode;
     before: string; after: string; point: string; status: PublicationStatus }

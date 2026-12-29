@@ -1793,8 +1793,8 @@ async fn submodule_contacts_and_writes_are_distinct_single_use_grants() {
     assert_eq!(start(local.token.clone()).await, Err(GitFailure::Stale));
     let reopened = ops.discover(owner, target(), 2).await.unwrap();
     assert!(matches!(reopened.recovery, Some(GitIndexRecovery::Submodule {
-        status: GitIndexStatus::Applied, init: false, ..
-    })));
+        status: GitIndexStatus::Applied, init: false, path: Some(path), oid: target_oid, ..
+    }) if path == "lib" && target_oid == oid));
 }
 
 #[tokio::test]

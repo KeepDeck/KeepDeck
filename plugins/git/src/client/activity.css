@@ -43,6 +43,8 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+.kdg-receipts li > span { overflow-wrap: anywhere; }
+.kdg-receipts bdi { white-space: pre-wrap; }
 .kdg-activity [data-result] { color: var(--kd-warn-strong); }
 .kdg-activity [data-result="applied"] { color: var(--kd-ok-strong); }
 .kdg-activity [data-result="cancelled"] { color: var(--kd-text-2); }

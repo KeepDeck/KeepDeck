@@ -2,7 +2,7 @@ import { Button, ChevronDownIcon, ChevronUpIcon } from "@keepdeck/ui-kit";
 import { useId, useRef, useState } from "react";
 import { stashLabels, tagRefusals, rangeProblems, branchLabels, branchRefusals, commitRefusals, indexRefusals, remoteLabels, remoteRefusals, resolutionRefusals,
   worktreeLabels, worktreeRefusals, type Entry } from "./activity";
-import { headUnavailable } from "./names";
+import { gitName, headUnavailable } from "./names";
 import type { SessionState } from "./session";
 import "./activity.css";
 
@@ -69,7 +69,7 @@ function describe(entry: Entry) {
       if (entry.outcome === "unknown") return name + " · Server update not confirmed. Inspect the push destination before trying again.";
     }
     if ((entry.command === "initSubmodule" || entry.command === "updateSubmodule") && entry.outcome === "unknown") {
-      return name + " · Check the submodule checkout and registration before trying again.";
+      return name + " · Unconfirmed. Open Activity for the target commit. Check the checkout and registration before trying again.";
     }
     if ((entry.command === "discard" || entry.command === "restoreDiscard") && entry.outcome === "unknown") {
       return name + " · Unconfirmed. Check working files and saved copies before trying again.";
@@ -164,6 +164,10 @@ export function GitActivity({ index, recent = [], cancel, refresh, loading, show
               <time dateTime={new Date(entry.at).toISOString()} title={new Date(entry.at).toLocaleString()}>{time.format(entry.at)}</time>
               <span>{describe(entry)}{entry.action === "operation" && entry.previousHead &&
                 <> · Previous HEAD <code className="kd-selectable">{entry.previousHead}</code></>}
+                {entry.action === "operation" && entry.submodule &&
+                  <> · {entry.submodule.path === undefined ? "Submodule path unavailable"
+                    : <bdi dir="ltr" className="kd-selectable">{gitName(entry.submodule.path)}</bdi>}
+                    {" · Target "}<code className="kd-selectable">{entry.submodule.oid}</code></>}
                 {entry.action === "operation" && entry.outcome === "unknown" && entry.stashOid &&
                   (entry.command === "dropStash" || entry.command === "popStash") &&
                   /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(entry.stashOid) &&

@@ -134,6 +134,7 @@ interface OperationEntry {
   command: Operation;
   previousHead?: string;
   stashOid?: string;
+  submodule?: { path?: string; oid: string };
   observation?: Pick<Extract<GitIndexRecovery, { kind: "integration" }>, "observed" | "index">;
   outcome: GitConflictOutcome | GitFailure | "failed";
   receiptId?: string;
@@ -178,8 +179,8 @@ export function createActivity() {
   }
   return {
     operation(target: string, command: Operation, outcome: OperationEntry["outcome"], receiptId?: string,
-      previousHead?: string, stashOid?: string) {
-      record(target, { id: ++serial, at: Date.now(), action: "operation", command, outcome, receiptId, previousHead, stashOid });
+      details: Pick<OperationEntry, "previousHead" | "stashOid" | "submodule"> = {}) {
+      record(target, { id: ++serial, at: Date.now(), action: "operation", command, outcome, receiptId, ...details });
     },
     commit(target: string, outcome: "applied" | "unknown" | GitFailure, oid?: string, receiptId?: string) {
       record(target, { id: ++serial, at: Date.now(), action: "commit", outcome, oid, receiptId });
@@ -205,6 +206,7 @@ export function createActivity() {
           outcome: outcome === "applied" ? "completed" : outcome });
       } else if (recovery.kind === "submodule") {
         record(target, { ...receipt, action: "operation", command: recovery.init ? "initSubmodule" : "updateSubmodule",
+          submodule: { path: recovery.path, oid: recovery.oid },
           outcome: outcome === "applied" ? "completed" : outcome });
       } else if (recovery.kind === "tag") {
         record(target, { ...receipt, action: "operation", command: recovery.deleting ? "deleteTag" : "createTag",

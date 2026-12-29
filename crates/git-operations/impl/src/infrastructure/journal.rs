@@ -304,6 +304,7 @@ impl Journal {
         let operation = Operation::Submodule {
             submodule: plan.current.is_none(),
             oid: plan.index.clone(),
+            path: Some(plan.path.clone()),
         };
         self.start(checkout, evidence, id, operation)
     }
@@ -1317,14 +1318,13 @@ mod tests {
         assert_eq!(fs::read_to_string(path).unwrap(), receipt);
     }
 
-    #[test]
-    fn version_one_index_records_keep_their_original_checksum() {
+    fn recover_version_one(operation: &str) -> Option<GitIndexRecovery> {
         let (_home, checkout, path) = fixture();
         let key = serde_json::to_string(&identity(&checkout).unwrap()).unwrap();
         let context = serde_json::to_string(&[3u8; 32]).unwrap();
         // Encode the previous field order independently of the current Record.
         let records = format!(
-            r#"[{{"id":"ed0ce223-62ec-4eb6-831b-d65e52a5ed64","at":1,"action":"stage","count":2,"lines":false,"checkout":{key},"context":{context},"original":null,"phase":{{"Finished":true}}}}]"#
+            r#"[{{"id":"ed0ce223-62ec-4eb6-831b-d65e52a5ed64","at":1,{operation},"checkout":{key},"context":{context},"original":null,"phase":{{"Finished":true}}}}]"#
         );
         let digest: Digest = Sha256::digest(records.as_bytes()).into();
         let checksum = serde_json::to_string(&digest).unwrap();
@@ -1334,14 +1334,30 @@ mod tests {
             format!(r#"{{"version":1,"records":{records},"checksum":{checksum}}}"#),
         )
         .unwrap();
+        recover(&checkout, &Journal::new(path))
+    }
+
+    #[test]
+    fn version_one_index_records_keep_their_original_checksum() {
         assert!(matches!(
-            recover(&checkout, &Journal::new(path)),
+            recover_version_one(r#""action":"stage","count":2,"lines":false"#),
             Some(GitIndexRecovery::Receipt {
                 action: GitIndexAction::Stage,
                 count: 2,
                 status: GitIndexStatus::Applied,
                 ..
             })
+        ));
+    }
+
+    #[test]
+    fn a_submodule_record_without_a_path_keeps_its_checksum_and_target() {
+        let target = "a".repeat(40);
+        assert!(matches!(
+            recover_version_one(&format!(r#""submodule":true,"oid":"{target}""#)),
+            Some(GitIndexRecovery::Submodule {
+                path: None, oid, init: true, status: GitIndexStatus::Applied, ..
+            }) if oid == target
         ));
     }
 

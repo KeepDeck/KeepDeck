@@ -150,6 +150,9 @@ pub enum GitIndexRecovery {
         at: u64,
         init: bool,
         oid: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        path: Option<String>,
         status: GitIndexStatus,
     },
     Discard {

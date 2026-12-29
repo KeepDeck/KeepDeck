@@ -429,9 +429,11 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     if (result.ok && result.value === "completed" && action.kind === "branch") {
       renameDraft(target, snapshot.head, action);
     }
-    activity.operation(target, operation, result.ok ? result.value : result.error, result.receiptId,
-      "head" in action && action.kind !== "worktree" && operation !== "clearRewrite" ? action.head ?? undefined : undefined,
-      action.kind === "stash" ? action.oid : undefined);
+    activity.operation(target, operation, result.ok ? result.value : result.error, result.receiptId, {
+      previousHead: "head" in action && action.kind !== "worktree" && operation !== "clearRewrite" ? action.head ?? undefined : undefined,
+      stashOid: action.kind === "stash" ? action.oid : undefined,
+      submodule: action.kind === "submodule" ? { path: action.path, oid: action.index } : undefined,
+    });
     if (state.facts.place === "hidden" || targetOf(state.facts, state.teamId) !== target) return;
     publish({ applying: undefined, recent: activity.forTarget(target, state.scope?.recovery, state.scope?.earlierRecovery),
       settingsRevision: (state.settingsRevision ?? 0) + 1 });

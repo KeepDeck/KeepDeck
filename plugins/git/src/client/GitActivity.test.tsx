@@ -62,6 +62,36 @@ it("keeps an earlier interruption separate from a later confirmed restore", () =
   expect(activity.forTarget("checkout")).toEqual([]);
 });
 
+it("identifies each recovered submodule at the same commit and leaves legacy paths unknown", () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const activity = createActivity();
+  const oid = "a".repeat(40);
+  const legacy = { kind: "submodule", id: "old", at: 1, init: true, oid, status: "unknown" } as const;
+  const earlier = { ...legacy, id: "first", path: "libs/a\nb" };
+  const latest = { ...legacy, id: "second", path: "libs/a\\nb", init: false, at: 2 };
+  const show = (receipt: GitIndexRecovery) => {
+    activity.restore("checkout", receipt);
+    act(() => root.render(<GitActivity cancel={vi.fn()} refresh={vi.fn()} loading={false}
+      index={undefined} recent={activity.forTarget("checkout", receipt, earlier)} />));
+  };
+  try {
+    activity.restore("checkout", earlier);
+    show(latest);
+    act(() => host.querySelector<HTMLButtonElement>('[aria-label="Activity"]')?.click());
+    const rows = host.querySelectorAll("li");
+    expect(rows[0]?.querySelector("bdi")?.textContent).toBe("libs/a\\\\nb");
+    expect(rows[1]?.querySelector("bdi")?.textContent).toBe("libs/a\\nb");
+    for (const row of rows) expect(row.querySelector("code")?.textContent).toBe(oid);
+    show(legacy);
+    expect(host.querySelector("li")?.textContent).toContain("Submodule path unavailable");
+    expect(host.querySelector("li code")?.textContent).toBe(oid);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});
+
 it("keeps a recovered commit confirmation when a late reply has been lost", () => {
   const activity = createActivity();
   const receipt = { kind: "commit", id: "same", oid: "f".repeat(40), status: "applied", index: "unknown", at: 1 } as const;
