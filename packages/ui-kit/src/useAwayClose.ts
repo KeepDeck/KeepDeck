@@ -64,6 +64,8 @@ export function useAwayClose(
   rootRef: RefObject<Node | null>,
   /** The portaled layer, which the root no longer contains. */
   layerRef: RefObject<Node | null>,
+  /** A point anchor is portaled too. Its owner still moves with the view. */
+  dismissRoot?: HTMLElement,
 ): void {
   // Held in a ref so a caller may pass a fresh closure each render without
   // tearing the listeners down and putting them back up between presses.
@@ -80,7 +82,7 @@ export function useAwayClose(
     const doc = rootRef.current?.ownerDocument ?? view.document;
     const dismiss = (event: Event) => {
       const owner = "detail" in event ? event.detail : null;
-      if (isEventNode(owner) && rootRef.current && owner.contains(rootRef.current)) {
+      if (isEventNode(owner) && owner.contains(dismissRoot ?? rootRef.current)) {
         closeRef.current();
       }
     };
@@ -94,5 +96,5 @@ export function useAwayClose(
       view.removeEventListener("pointerdown", pressed, true);
       view.removeEventListener("focusin", focused, true);
     };
-  }, [open, rootRef, layerRef]);
+  }, [open, rootRef, layerRef, dismissRoot]);
 }
