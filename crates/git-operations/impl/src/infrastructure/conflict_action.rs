@@ -159,14 +159,7 @@ fn recorded(
         OperationWrite::Start {
             plan: Approval::Remote(plan),
             ..
-        } => keepdeck_git::operation::remote::run(
-            checkout,
-            &plan.version,
-            &(&plan.action).into(),
-            &plan.evidence,
-        )
-        .map(to_outcome)
-        .map_err(super::remote::failure),
+        } => super::remote::run(checkout, &plan).map(to_outcome),
         OperationWrite::Start {
             plan: Approval::Branch(plan),
             ..

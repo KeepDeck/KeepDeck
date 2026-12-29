@@ -32,6 +32,18 @@ pub enum GitRemoteAction {
     Remove {
         name: String,
     },
+    SetUpstream {
+        branch: String,
+        remote: String,
+        merge: String,
+    },
+    UnsetUpstream {
+        branch: String,
+    },
+    ForgetTracking {
+        remote: String,
+        merge: String,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
@@ -42,6 +54,9 @@ pub enum GitRemoteKind {
     SetUrl,
     Rename,
     Remove,
+    SetUpstream,
+    UnsetUpstream,
+    ForgetTracking,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, TS)]
@@ -55,6 +70,22 @@ pub struct GitRemoteRequest {
 }
 
 #[derive(Clone, Eq, PartialEq, Serialize, TS)]
+#[ts(export, export_to = "gitOperations/")]
+pub struct GitTrackingTip {
+    pub reference: String,
+    pub oid: Option<String>,
+}
+
+#[derive(Clone, Eq, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "gitOperations/")]
+pub struct GitTrackingPlan {
+    pub local_oid: Option<String>,
+    pub before: Option<GitTrackingTip>,
+    pub after: Option<GitTrackingTip>,
+}
+
+#[derive(Clone, Eq, PartialEq, Serialize, TS)]
 #[serde(tag = "kind", rename = "remote", rename_all = "camelCase")]
 #[ts(export, export_to = "gitOperations/")]
 pub struct GitRemotePlan {
@@ -62,6 +93,9 @@ pub struct GitRemotePlan {
     pub token: String,
     pub version: String,
     pub action: GitRemoteAction,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub tracking: Option<GitTrackingPlan>,
     pub old_url: Option<String>,
     pub old_push: Option<String>,
     pub branches: Vec<String>,
@@ -77,6 +111,9 @@ impl GitRemoteAction {
             Self::SetUrl { .. } => GitRemoteKind::SetUrl,
             Self::Rename { .. } => GitRemoteKind::Rename,
             Self::Remove { .. } => GitRemoteKind::Remove,
+            Self::SetUpstream { .. } => GitRemoteKind::SetUpstream,
+            Self::UnsetUpstream { .. } => GitRemoteKind::UnsetUpstream,
+            Self::ForgetTracking { .. } => GitRemoteKind::ForgetTracking,
         }
     }
 }

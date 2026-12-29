@@ -1564,6 +1564,74 @@ async fn local_remote_settings_do_not_require_refs_or_leave_addresses_in_the_jou
 }
 
 #[tokio::test]
+async fn tracking_settings_and_local_ref_removal_use_separate_one_shot_approvals() {
+    use keepdeck_git_operations::domain::wire::{
+        GitConflictOutcome, GitRemoteAction, GitRemoteRequest, GitStartRequest,
+    };
+    use keepdeck_git_operations::infrastructure::Write;
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    git(dir, &["init", "-q", "-b", "main"]);
+    git(dir, &["commit", "--allow-empty", "-m", "root"]);
+    git(dir, &["remote", "add", "origin", "https://example.invalid/repo"]);
+    git(dir, &["update-ref", "refs/remotes/origin/topic", "HEAD"]);
+    let state = roots(dir);
+    let home = tempfile::tempdir().unwrap();
+    let ops = GitOperations::start(
+        |_, _, _| unreachable!(),
+        home.path().join("git-index.json"),
+        move |_, _, write, publish| {
+            assert!(matches!(write, Write::Shared(_, _)));
+            publish()
+        },
+        move || state.clone(),
+        |_, _| None,
+    );
+    let owner = ops.bind().unwrap();
+    let scope = ops.discover(owner.clone(), target(), 1).await.unwrap().scope;
+    let snapshot = || ops.snapshot(owner.clone(), scope.clone());
+    let remote = String::from("origin");
+    let merge = String::from("refs/heads/topic");
+    let branch = String::from("main");
+    let commands = [
+        GitRemoteAction::SetUpstream {
+            branch: branch.clone(),
+            remote: remote.clone(),
+            merge: merge.clone(),
+        },
+        GitRemoteAction::ForgetTracking { remote, merge },
+        GitRemoteAction::UnsetUpstream { branch },
+    ];
+    for (i, action) in commands.into_iter().enumerate() {
+        let version = snapshot().await.unwrap().version;
+        let plan = ops.plan_remote(
+            owner.clone(), scope.clone(),
+            GitRemoteRequest { version, action, attempt: i as u64 + 1 },
+        ).await.unwrap();
+        let tracking = plan.tracking.as_ref().unwrap();
+        assert_eq!(tracking.local_oid.is_some(), i != 1);
+        assert_eq!(tracking.after.is_some(), i == 0);
+        if i == 1 {
+            assert_eq!(plan.branches, ["main"]);
+            assert!(tracking.before.as_ref().unwrap().oid.is_some());
+        }
+        if i == 2 {
+            assert!(tracking.before.as_ref().unwrap().oid.is_none());
+        }
+        let apply = || ops.start_plan(owner.clone(), scope.clone(), GitStartRequest {
+            id: uuid::Uuid::new_v4().to_string(),
+            token: plan.token.clone(),
+        });
+        assert_eq!(apply().await, Ok(GitConflictOutcome::Completed));
+        assert!(apply().await.is_err());
+        let refs = snapshot().await.unwrap().repository.unwrap().refs;
+        let local = refs.iter().find(|r| r.name == GitName::Text("refs/heads/main".into())).unwrap();
+        assert_eq!(local.upstream.is_some(), i != 2);
+        assert_eq!(refs.iter().any(|r| r.name == GitName::Text("refs/remotes/origin/topic".into())), i == 0);
+    }
+}
+
+#[tokio::test]
 async fn a_branch_claim_requires_the_latest_preview_and_reopens_as_a_receipt() {
     use keepdeck_git_operations::domain::wire::{
         GitBranchAction, GitBranchKind, GitBranchRequest, GitConflictOutcome, GitIndexRecovery,

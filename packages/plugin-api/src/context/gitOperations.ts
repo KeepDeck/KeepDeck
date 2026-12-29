@@ -126,7 +126,10 @@ export type GitRemoteAction =
   | { kind: "add"; name: string; url: string; push: string | null }
   | { kind: "setUrl"; name: string; url: string; push: string | null }
   | { kind: "rename"; name: string; newName: string }
-  | { kind: "remove"; name: string };
+  | { kind: "remove"; name: string }
+  | { kind: "setUpstream"; branch: string; remote: string; merge: string }
+  | { kind: "unsetUpstream"; branch: string }
+  | { kind: "forgetTracking"; remote: string; merge: string };
 
 export interface GitRemotePlan {
   kind: "remote";
@@ -134,6 +137,11 @@ export interface GitRemotePlan {
   version: string;
   token: string;
   action: GitRemoteAction;
+  tracking?: {
+    localOid: string | null;
+    before: { reference: string; oid: string | null } | null;
+    after: { reference: string; oid: string | null } | null;
+  };
   oldUrl: string | null;
   oldPush: string | null;
   branches: string[];
