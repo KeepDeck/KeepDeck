@@ -40,12 +40,12 @@ function describe(entry: Entry) {
       "worktree.lock": worktreeLabels.lock, "worktree.unlock": worktreeLabels.unlock,
       resolve: "Resolve file", continue: "Continue", skip: "Skip", abort: "Abort",
       createTag: "Create tag", deleteTag: "Delete local tag",
-      publishTag: "Publish tag", deleteRemoteTag: "Delete remote tag",
+      publishTag: "Publish tag", deleteRemoteTag: "Delete remote tag", deleteRemoteBranch: "Delete remote branch",
       fetch: "Fetch", merge: "Merge", rebase: "Rebase" }[entry.command];
     if (entry.outcome === "completed") return name + (entry.recovered ? " · Previously applied" : " · Applied");
     if (entry.outcome === "conflict") return name + " · Git stopped at a conflict.";
     if (entry.outcome === "partial") return name + " · Partially applied. Check the directory and branch before retrying.";
-    if ((entry.command === "publishTag" || entry.command === "deleteRemoteTag") && entry.outcome === "unknown") {
+    if ((entry.command === "publishTag" || entry.command === "deleteRemoteTag" || entry.command === "deleteRemoteBranch") && entry.outcome === "unknown") {
       return name + " · Server update not confirmed. Inspect the push destination before trying again.";
     }
     if (entry.command === "fetch" && entry.outcome === "unknown") {

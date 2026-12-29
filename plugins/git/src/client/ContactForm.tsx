@@ -13,12 +13,16 @@ type Inspection = GitAdvertisement | GitFetchPlan | GitPushPlan;
 
 function samePurpose(asked: GitContactPurpose, received: GitContactPurpose) {
   if (typeof asked === "string" || typeof received === "string") return asked === received;
+  if ("deleteBranch" in asked) return "deleteBranch" in received &&
+    received.deleteBranch.reference === asked.deleteBranch.reference && received.deleteBranch.oid === asked.deleteBranch.oid;
   if ("publishTag" in asked) return "publishTag" in received &&
     received.publishTag.name === asked.publishTag.name && received.publishTag.oid === asked.publishTag.oid;
   return "deleteTag" in received && received.deleteTag.name === asked.deleteTag.name && received.deleteTag.oid === asked.deleteTag.oid;
 }
 
 function matchesPush(plan: GitPushPlan, purpose: PushPurpose) {
+  if ("deleteBranch" in purpose) return plan.reference === purpose.deleteBranch.reference &&
+    plan.before === purpose.deleteBranch.oid && plan.after === null;
   const publish = "publishTag" in purpose;
   const tag = publish ? purpose.publishTag : purpose.deleteTag;
   return plan.reference === "refs/tags/" + tag.name &&
@@ -154,7 +158,9 @@ export function ContactForm({ git, snapshot, remote, busy, leaving, close, fetch
           <span>Current</span><code>{send.before ?? "Not advertised"}</code>
           <span>Requested</span><code>{send.after ?? "Delete"}</code>
         </div>
-        <p>{send.after ? "Publish the tag and its reachable objects." : "Delete the tag on the server. Your local tag stays intact."}</p>
+        <p>{"deleteBranch" in upload.purpose
+          ? "Delete the branch on the server. Local branches, tracking references and upstream settings stay intact."
+          : send.after ? "Publish the tag and its reachable objects." : "Delete the tag on the server. Your local tag stays intact."}</p>
         <ConfirmPlan key={send.token} plan={send} disabled={disabled} label={upload.label} start={upload.start} />
       </>}
       {download && fetch && (download.changes.length

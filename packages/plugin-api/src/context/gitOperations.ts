@@ -170,7 +170,7 @@ export interface GitRemotePlan {
 
 export type GitIndexRecovery =
   | { kind: "tag"; id: string; at: number; deleting: boolean; status: PublicationStatus }
-  | { kind: "push"; id: string; at: number; deleting: boolean; status: PublicationStatus }
+  | { kind: "push"; id: string; at: number; operation: "publishTag" | "deleteRemoteTag" | "deleteRemoteBranch"; status: PublicationStatus }
   | { kind: "fetch"; id: string; at: number; status: PublicationStatus }
   | { kind: "remote"; id: string; at: number; operation: GitRemoteAction["kind"]; status: PublicationStatus }
   | { kind: "branch"; id: string; at: number; operation: GitBranchAction["kind"]; head: string | null;
@@ -456,6 +456,7 @@ export type GitAccess = "anonymous" | "systemCredentials" | "sshAgent";
 
 export type GitContactPurpose = "check" | "fetch" | "prune"
   | { publishTag: { name: string; oid: string } }
+  | { deleteBranch: { reference: string; oid: string } }
   | { deleteTag: { name: string; oid: string } };
 
 export interface GitPushPlan {

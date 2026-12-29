@@ -152,19 +152,31 @@ pub(super) fn inspect(pin: &Pin, plan: &GitContact, cancelled: &AtomicBool, slot
         .ok_or(GitFailure::Stale)?;
     // No index or tree content is sent. Contact revalidates the effective
     // destination and credentials on both sides of the read.
-    if let GitContactPurpose::PublishTag { name, oid }
-    | GitContactPurpose::DeleteTag { name, oid } = &plan.purpose
-    {
-        let action = if matches!(plan.purpose, GitContactPurpose::PublishTag { .. }) {
-            push::TagAction::Publish
-        } else {
-            push::TagAction::Delete
-        };
+    if plan.direction == GitDirection::Push && plan.purpose != GitContactPurpose::Check {
         let send = content::checked(checkout, cancelled, || {
-            prepared
-                .contact
-                .prepare_tag(checkout, &plan.version, name, oid, action, cancelled)
-                .map_err(push_failure)
+            let contact = prepared.contact;
+            match &plan.purpose {
+                GitContactPurpose::PublishTag { name, oid } => contact.prepare_tag(
+                    checkout,
+                    &plan.version,
+                    name,
+                    oid,
+                    push::TagAction::Publish,
+                    cancelled,
+                ),
+                GitContactPurpose::DeleteTag { name, oid } => contact.prepare_tag(
+                    checkout,
+                    &plan.version,
+                    name,
+                    oid,
+                    push::TagAction::Delete,
+                    cancelled,
+                ),
+                GitContactPurpose::DeleteBranch { reference, oid } => contact
+                    .prepare_branch_delete(checkout, &plan.version, reference, oid, cancelled),
+                _ => return Err(GitFailure::RemoteUnsupported),
+            }
+            .map_err(push_failure)
         })?;
         let receipt = send.receipt();
         let approval = GitPushPlan {

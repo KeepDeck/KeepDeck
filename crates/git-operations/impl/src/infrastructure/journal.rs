@@ -537,7 +537,7 @@ mod tests {
                 git(dir, &["tag", "-d", "release"], b"");
             }
             assert!(matches!(recover(&checkout, &Journal::new(path.clone())),
-                Some(GitIndexRecovery::Push { id: seen, deleting: true, status: GitIndexStatus::Unknown, .. }) if seen == id));
+                Some(GitIndexRecovery::Push { id: seen, operation: crate::domain::wire::GitPushKind::DeleteRemoteTag, status: GitIndexStatus::Unknown, .. }) if seen == id));
             assert_eq!(fs::read_to_string(&path).unwrap(), disk);
         }
     }

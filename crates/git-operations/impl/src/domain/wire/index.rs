@@ -125,7 +125,7 @@ pub enum GitIndexRecovery {
         id: String,
         #[ts(type = "number")]
         at: u64,
-        deleting: bool,
+        operation: super::GitPushKind,
         status: GitIndexStatus,
     },
     Fetch {

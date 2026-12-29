@@ -120,7 +120,8 @@ impl Operation {
                     .all(|d| d.len() == 64 && d.bytes().all(|b| b.is_ascii_hexdigit()))
                     && reference.len() <= 4096
                     && !reference.chars().any(char::is_control)
-                    && reference.starts_with("refs/tags/")
+                    && (reference.starts_with("refs/tags/")
+                        || (reference.starts_with("refs/heads/") && after.is_none()))
                     && before.is_some() != after.is_some()
                     && before.iter().chain(after).all(|oid| {
                         matches!(oid.len(), 40 | 64) && oid.bytes().all(|b| b.is_ascii_hexdigit())
@@ -219,10 +220,18 @@ impl Record {
             },
         };
         match self.operation {
-            Operation::Push { after, .. } => GitIndexRecovery::Push {
+            Operation::Push {
+                after, reference, ..
+            } => GitIndexRecovery::Push {
+                operation: if reference.starts_with("refs/heads/") {
+                    super::wire::GitPushKind::DeleteRemoteBranch
+                } else if after.is_none() {
+                    super::wire::GitPushKind::DeleteRemoteTag
+                } else {
+                    super::wire::GitPushKind::PublishTag
+                },
                 id: self.id,
                 at: self.at,
-                deleting: after.is_none(),
                 status,
             },
             Operation::Fetch { .. } => GitIndexRecovery::Fetch {

@@ -12,7 +12,8 @@ export type BranchTarget = { kind: GitBranchAction["kind"]; oid: string | null; 
 export type TagTarget =
   | { kind: "create"; commit: string }
   | { kind: "show" | "delete"; name: string; oid: string; commit: string };
-export type PushTarget = { kind: "publishTag" | "deleteTag"; name: string; oid: string };
+export type PushTarget = { kind: "deleteBranch"; tracking: string; oid: string }
+  | { kind: "publishTag" | "deleteTag"; name: string; oid: string };
 export type TrackingTarget =
   | { kind: "setUpstream" | "unsetUpstream"; branch: string; upstream: string | null }
   | { kind: "forgetTracking"; reference: string };
@@ -119,6 +120,8 @@ export function actionsFor(item: GitItem, workspace: WorkspaceSnapshot, graph: G
       actions.push({ id: "reflog", label: "Show branch reflog…", onSelect: () => branches.reflog(name) });
     }
     if (branches?.track && name?.startsWith("refs/remotes/") && !item.symbolic && item.commit) {
+      if (branches.push) actions.push({ id: "deleteRemoteBranch", label: "Delete remote branch…",
+        onSelect: () => branches.push?.({ kind: "deleteBranch", tracking: name, oid: item.oid }) });
       actions.push({ id: "forgetTracking", label: "Delete local tracking ref…",
         onSelect: () => branches.track?.({ kind: "forgetTracking", reference: name }) });
     }

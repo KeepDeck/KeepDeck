@@ -65,6 +65,15 @@ pub struct GitAdvertisement {
     pub tags: u32,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "gitOperations/")]
+pub enum GitPushKind {
+    PublishTag,
+    DeleteRemoteTag,
+    DeleteRemoteBranch,
+}
+
 #[derive(Clone, Default, Eq, PartialEq, Deserialize, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "gitOperations/")]
@@ -75,6 +84,10 @@ pub enum GitContactPurpose {
     Prune,
     PublishTag {
         name: String,
+        oid: String,
+    },
+    DeleteBranch {
+        reference: String,
         oid: String,
     },
     DeleteTag {
@@ -91,6 +104,7 @@ impl std::fmt::Debug for GitContactPurpose {
             Self::Prune => "Prune",
             Self::PublishTag { .. } => "PublishTag",
             Self::DeleteTag { .. } => "DeleteTag",
+            Self::DeleteBranch { .. } => "DeleteBranch",
         })
     }
 }
@@ -100,7 +114,9 @@ impl GitContactPurpose {
         match self {
             Self::Check => true,
             Self::Fetch | Self::Prune => direction == GitDirection::Fetch,
-            Self::PublishTag { .. } | Self::DeleteTag { .. } => direction == GitDirection::Push,
+            Self::PublishTag { .. } | Self::DeleteTag { .. } | Self::DeleteBranch { .. } => {
+                direction == GitDirection::Push
+            }
         }
     }
 }

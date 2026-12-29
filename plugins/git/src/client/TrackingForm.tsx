@@ -8,15 +8,7 @@ import { ConfirmPlan } from "./NavigationForm";
 import type { TrackingTarget } from "./objectMenu";
 import type { Session } from "./session";
 
-const prefix = "refs/remotes/";
-
-// A remote name can itself contain a slash. Never split the ref at the first slash.
-function resolve(reference: string, remotes: GitRemote[]) {
-  const matches = remotes.filter(r => reference.startsWith(prefix + r.name + "/"));
-  if (matches.length !== 1 || !matches[0].url) return;
-  const remote = matches[0].name;
-  return { remote, merge: "refs/heads/" + reference.slice(prefix.length + remote.length + 1) };
-}
+import { prefix, resolveTracking } from "./tracking";
 
 function matches(target: TrackingTarget, action: GitRemoteAction, plan: GitRemotePlan, snapshot: GitSnapshot) {
   const actual = plan.action;
@@ -82,7 +74,7 @@ export function TrackingForm({ target, git, session, snapshot, busy, leaving, cl
   }, [review, target, git, snapshot, scope, version, leaving, revision]);
 
   const reference = kind === "forgetTracking" ? target.reference : options.get(choice);
-  const remote = reference && list?.ok ? resolve(reference, list.value) : undefined;
+  const remote = reference && list?.ok ? resolveTracking(reference, list.value) : undefined;
   function action(): GitRemoteAction | undefined {
     if (kind === "unsetUpstream") return { kind, branch: target.branch };
     if (!remote) return;

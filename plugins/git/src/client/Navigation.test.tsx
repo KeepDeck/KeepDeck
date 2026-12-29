@@ -577,6 +577,38 @@ it("unsets a gone upstream without deleting a branch or contacting its remote", 
   expect(planContact).not.toHaveBeenCalled();
 });
 
+it("checks the exact push destination before removing a server branch without changing tracking", async () => {
+  const name = "team/fork";
+  const { menu, planRemote, startPlan, planContact, inspectContact } = await client([
+    ref("refs/remotes/team/fork/fix/ui"),
+  ], [{ ...origin, name }, origin]);
+  const remove = menu("team/fork/fix/ui")("Delete remote branch");
+  await act(async () => remove.click());
+  const reference = "refs/heads/fix/ui";
+  const oid = "c".repeat(40);
+  expect(planContact).toHaveBeenCalledWith("scope", "status", name, "push", "sshAgent",
+    { deleteBranch: { reference, oid } });
+  expect(inspectContact).not.toHaveBeenCalled();
+  inspectContact.mockResolvedValueOnce({ ok: true, value: {
+    scope: "scope", version: "status", name, token: "remove", reference, before: oid, after: null,
+  } });
+  await act(async () => contactButton("Inspect destination").click());
+  expect(host.querySelector(".kdg-contact-form")?.textContent).toContain(reference);
+  expect(startPlan).not.toHaveBeenCalled();
+  await act(async () => contactButton("Delete remote branch").click());
+  expect(startPlan).toHaveBeenCalledExactlyOnceWith("scope", "remove", expect.any(MouseEvent));
+  expect(planRemote).not.toHaveBeenCalled();
+});
+
+it("refuses ambiguous remote branch deletion before contacting either server", async () => {
+  const { menu, planContact } = await client([ref("refs/remotes/team/fork/fix/ui")],
+    [{ ...origin, name: "team" }, { ...origin, name: "team/fork" }]);
+  const remove = menu("team/fork/fix/ui")("Delete remote branch");
+  await act(async () => remove.click());
+  expect(host.querySelector(".kdg-plan-form [role=alert]")).not.toBeNull();
+  expect(planContact).not.toHaveBeenCalled();
+});
+
 it("separates local tracking ref deletion from server actions and shows affected branches", async () => {
   const { menu, planRemote, startPlan, confirm, planContact } = await client([
     ref("refs/remotes/origin/topic"),
