@@ -31,6 +31,21 @@ it("restores a stop as a conflict even when the previous command succeeded", () 
   expect(activity.forTarget("checkout", receipt)).toMatchObject([{ outcome: "conflict" }]);
 });
 
+it("distinguishes empty picks, reverts and continuations from earlier completed receipts", () => {
+  const operation = { kind: "integration", id: "pick", at: 1, operation: "cherryPick", head: "a".repeat(40),
+    target: "b".repeat(40), stopped: false, status: "applied", observed: "original", index: "unknown" } as const;
+  const restored = (receipt: GitIndexRecovery) => {
+    const activity = createActivity();
+    activity.restore("checkout", receipt);
+    return activity.forTarget("checkout", receipt)[0]?.outcome;
+  };
+  expect(restored(operation)).toBe("completed");
+  expect(restored({ ...operation, empty: true })).toBe("empty");
+  expect(restored({ ...operation, operation: "revert", empty: true })).toBe("empty");
+  expect(restored({ kind: "conflict", id: "continue", at: 2, stopped: false,
+    action: { kind: "continue" }, status: "applied", empty: true })).toBe("empty");
+});
+
 it("keeps a recovered commit confirmation when a late reply has been lost", () => {
   const activity = createActivity();
   const receipt = { kind: "commit", id: "same", oid: "f".repeat(40), status: "applied", index: "unknown", at: 1 } as const;

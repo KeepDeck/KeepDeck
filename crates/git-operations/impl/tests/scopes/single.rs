@@ -1,6 +1,6 @@
 use super::{command, git, roots, target, GitOperations};
 use keepdeck_git_operations::domain::wire::{
-    GitConflictOutcome as Outcome, GitFailure, GitIntegrationKind as Kind, GitIntegrationPlan,
+    GitConflictOutcome as Outcome, GitFailure, GitIndexRecovery, GitIntegrationKind as Kind, GitIntegrationPlan,
     GitPlanRequest, GitRelation, GitStartRequest,
 };
 use keepdeck_git_operations::infrastructure::Write;
@@ -33,6 +33,7 @@ struct Session {
     ops: GitOperations,
     owner: String,
     scope: String,
+    recovery: Option<GitIndexRecovery>,
 }
 
 impl Session {
@@ -49,12 +50,13 @@ impl Session {
             |_, _| None,
         );
         let owner = ops.bind().unwrap();
-        let scope = ops
-            .discover(owner.clone(), target(), 1)
-            .await
-            .unwrap()
-            .scope;
-        Self { ops, owner, scope }
+        let found = ops.discover(owner.clone(), target(), 1).await.unwrap();
+        Self {
+            ops,
+            owner,
+            scope: found.scope,
+            recovery: found.recovery,
+        }
     }
 
     async fn preview(
@@ -110,7 +112,6 @@ async fn picks_and_reverts_one_commit_and_cleans_up_both_empty_results() {
     let source = commit(root, "file", "applied");
     git(root, &["checkout", "-q", "main"]);
     let dest = commit(root, "other", "stay");
-    let session = Session::open(root).await;
     for (index, (kind, expected, body)) in [
         (Kind::CherryPick, Outcome::Completed, "applied"),
         (Kind::CherryPick, Outcome::Empty, "applied"),
@@ -120,6 +121,7 @@ async fn picks_and_reverts_one_commit_and_cleans_up_both_empty_results() {
     .into_iter()
     .enumerate()
     {
+        let session = Session::open(root).await;
         let plan = session
             .preview(kind, &source, None, index as u64 + 1)
             .await
@@ -129,6 +131,16 @@ async fn picks_and_reverts_one_commit_and_cleans_up_both_empty_results() {
         assert_eq!(plan.commits[0].oid, source);
         assert_eq!(session.start(&plan).await, Ok(expected));
         assert_eq!(session.start(&plan).await, Err(GitFailure::Stale));
+        drop(session);
+        assert!(matches!(
+            Session::open(root).await.recovery,
+            Some(GitIndexRecovery::Integration {
+                operation,
+                empty,
+                stopped: false,
+                ..
+            }) if operation == kind && empty == (expected == Outcome::Empty).then_some(true)
+        ));
         assert_eq!(read(root, &["show", "main:file"]), body);
         let reference = if expected == Outcome::Completed {
             "main^"
@@ -461,6 +473,16 @@ async fn resolving_to_ours_drops_the_empty_pick_without_a_commit() {
     );
     assert_eq!(read(root, &["rev-parse", "HEAD"]), original);
     assert!(!root.join(".git/CHERRY_PICK_HEAD").exists());
+    drop(session);
+    assert!(matches!(
+        Session::open(root).await.recovery,
+        Some(GitIndexRecovery::Conflict {
+            action: Action::Continue,
+            empty: Some(true),
+            stopped: false,
+            ..
+        })
+    ));
 }
 
 #[tokio::test]

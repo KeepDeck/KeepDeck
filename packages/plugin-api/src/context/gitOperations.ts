@@ -319,10 +319,10 @@ export type GitIndexRecovery =
   | { kind: "remote"; id: string; at: number; operation: GitRemoteAction["kind"]; status: PublicationStatus }
   | { kind: "branch"; id: string; at: number; operation: GitBranchAction["kind"]; head: string | null;
     target: string; status: PublicationStatus }
-  | { kind: "integration"; rewrite?: string; id: string; at: number; stopped: boolean; operation: GitIntegrationKind; head: string;
+  | { kind: "integration"; rewrite?: string; empty?: boolean; id: string; at: number; stopped: boolean; operation: GitIntegrationKind; head: string;
     target: string; status: PublicationStatus; observed: "original" | "target" | "other" | "unknown";
     index: "same" | "changed" | "unknown" }
-  | { kind: "conflict"; id: string; at: number; stopped: boolean; action: GitConflictAction; status: PublicationStatus }
+  | { kind: "conflict"; empty?: boolean; id: string; at: number; stopped: boolean; action: GitConflictAction; status: PublicationStatus }
   | { kind: "unavailable" }
   | {
     kind: "commit";

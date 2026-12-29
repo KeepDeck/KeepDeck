@@ -693,6 +693,12 @@ impl Pending<'_> {
             .persist(&self.journal.path, Event::Stopped(&self.id, marker))
     }
 
+    pub(super) fn empty(self) -> io::Result<()> {
+        self.journal
+            .lock()?
+            .persist(&self.journal.path, Event::Empty(&self.id))
+    }
+
     pub(super) fn finish(self, applied: bool) -> io::Result<()> {
         let mut store = self.journal.lock()?;
         store.persist(&self.journal.path, Event::Finished(&self.id, applied))

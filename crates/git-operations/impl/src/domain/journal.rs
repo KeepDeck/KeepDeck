@@ -191,6 +191,7 @@ enum Phase {
     Started,
     Prepared(Digest),
     Finished(bool),
+    Empty,
     Stopped(Option<Digest>),
 }
 
@@ -221,7 +222,7 @@ impl Record {
     pub(crate) fn outcome(&self) -> Option<bool> {
         match self.phase {
             Phase::Finished(applied) => Some(applied),
-            Phase::Stopped(_) => Some(true),
+            Phase::Stopped(_) | Phase::Empty => Some(true),
             _ => None,
         }
     }
@@ -259,6 +260,7 @@ impl Record {
             Some((_, index)) if index == self.original => GitCommitIndexStatus::Same,
             Some(_) => GitCommitIndexStatus::Changed,
         };
+        let empty = matches!(self.phase, Phase::Empty).then_some(true);
         use GitIndexStatus::*;
         let status = match (self.outcome(), observed) {
             (Some(true), _) => Applied,
@@ -370,6 +372,7 @@ impl Record {
                 rewrite,
             } => GitIndexRecovery::Integration {
                 rewrite,
+                empty,
                 observed: match current {
                     Some(oid) if oid == head => GitIntegrationHead::Original,
                     Some(oid) if oid == target => GitIntegrationHead::Target,
@@ -386,6 +389,7 @@ impl Record {
                 status,
             },
             Operation::Conflict { conflict } => GitIndexRecovery::Conflict {
+                empty,
                 stopped: matches!(self.phase, Phase::Stopped(_)),
                 id: self.id,
                 at: self.at,
@@ -441,7 +445,7 @@ impl Ledger {
     pub(crate) fn rewrite(&self, checkout: Digest) -> Option<(&str, Option<Digest>)> {
         let (record, id) = self.last_rewrite(checkout)?;
         match record.phase {
-            Phase::Finished(_) => None,
+            Phase::Finished(_) | Phase::Empty => None,
             Phase::Stopped(marker) => Some((id, marker)),
             _ => Some((id, None)),
         }
@@ -513,6 +517,7 @@ pub(crate) enum Event<'a> {
     },
     Prepared(&'a str, Digest),
     Finished(&'a str, bool),
+    Empty(&'a str),
     Stopped(&'a str, Option<Digest>),
     AcknowledgeRewrite {
         id: &'a str,
@@ -634,6 +639,28 @@ pub(crate) fn update(ledger: &Ledger, event: Event<'_>) -> Next<Ledger, ()> {
                 return stay();
             }
             r.phase = Phase::Stopped(marker);
+        }
+        Event::Empty(id) => {
+            use super::wire::GitIntegrationKind::{CherryPick, Revert};
+            let Some(r) = records.iter_mut().find(|r| r.id == id) else {
+                return stay();
+            };
+            if !matches!(r.phase, Phase::Started)
+                || !matches!(
+                    r.operation,
+                    Operation::Integration {
+                        integration: CherryPick | Revert,
+                        rewrite: None,
+                        ..
+                    } | Operation::Conflict {
+                        conflict: super::wire::GitConflictAction::Continue
+                    }
+                )
+            {
+                return stay();
+            }
+            // No ref was published. Do not settle any older unknown write.
+            r.phase = Phase::Empty;
         }
         Event::Finished(id, applied) => {
             let Some(r) = records.iter_mut().find(|r| r.id == id) else {

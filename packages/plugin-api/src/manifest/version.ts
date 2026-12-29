@@ -9,7 +9,8 @@
  * Revision history:
  *   104 — Git reports worktreePathUnresolved and worktreeArchived,
  *        distinguishes blocked replay steps and supports acknowledging an
- *        interrupted interactive rebase after external recovery.
+ *        interrupted interactive rebase after external recovery. Empty picks
+ *        and reverts remain distinguishable after reopening a checkout.
  *   103 — Request individual PDF pages in a file preview.
  *   102 — Built-ins with fs can render a versioned workspace file through
  *        the host's revocable preview service.

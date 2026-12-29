@@ -308,6 +308,7 @@ fn recorded(
     let persisted = match result {
         Ok(Outcome::Unknown) => return result,
         Ok(Outcome::Conflict) => pending.stopped(stop),
+        Ok(Outcome::Empty) => pending.empty(),
         _ => pending.finish(result.is_ok()),
     };
     if persisted.is_err() {

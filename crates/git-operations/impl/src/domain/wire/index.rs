@@ -198,6 +198,9 @@ pub enum GitIndexRecovery {
         #[serde(skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         rewrite: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        empty: Option<bool>,
         stopped: bool,
         observed: GitIntegrationHead,
         index: GitCommitIndexStatus,
@@ -210,6 +213,9 @@ pub enum GitIndexRecovery {
         status: GitIndexStatus,
     },
     Conflict {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        empty: Option<bool>,
         stopped: bool,
         id: String,
         #[ts(type = "number")]
