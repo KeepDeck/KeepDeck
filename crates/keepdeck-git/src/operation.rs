@@ -117,7 +117,7 @@ fn marker(dir: &File, name: &str, limit: u64) -> Result<Option<Vec<u8>>, GitErro
     Ok(Some(bytes))
 }
 
-fn git(path: &Path, args: &[&str]) -> Result<Vec<u8>, GitError> {
+pub(crate) fn git(path: &Path, args: &[&str]) -> Result<Vec<u8>, GitError> {
     let output = guard::read(path, args, 4096).map_err(|_| unavailable())?;
     if output.truncated {
         return Err(unavailable());
@@ -268,7 +268,7 @@ fn residual_rebase(dir: &File, path: &Path, commit: &str) -> Result<bool, GitErr
         && git(path, &["ls-files", "-u", "-z"]).is_ok_and(|bytes| bytes.is_empty()))
 }
 
-fn storage(path: &Path) -> Result<(bool, usize), GitError> {
+pub(crate) fn storage(path: &Path) -> Result<(bool, usize), GitError> {
     format(&git(
         path,
         &[

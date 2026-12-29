@@ -89,7 +89,7 @@ fn author(raw: &[u8]) -> Option<String> {
     .then(|| name.to_owned())
 }
 
-fn parse(line: &[u8], width: usize) -> Option<Entry> {
+pub(crate) fn parse(line: &[u8], width: usize) -> Option<Entry> {
     let mut fields = line.splitn(3, |b| *b == b' ');
     let old = fields.next()?;
     let previous = if old.len() == width && old.iter().all(|&b| b == b'0') {
