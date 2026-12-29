@@ -125,23 +125,40 @@ pub(super) fn inspect(
             messages,
         });
     }
-    let (publisher, batch) = match request {
-        Request::Deliveries { publication_id } => (true, Some(publication_id)),
-        Request::Deliver { publication_id, .. } => (false, Some(publication_id)),
-        Request::Inbox => (false, None),
+    // Separate the recipient scan from both publication lookups. A single
+    // OR across caller, author and publication lets SQLite start at every
+    // review in the workspace, even for an empty inbox.
+    let (from, filter, batch) = match request {
+        Request::Inbox => (
+            "notices n INDEXED BY notices_by_recipient CROSS JOIN publications p",
+            "n.recipient=?3",
+            None,
+        ),
+        Request::Deliver { publication_id, .. } => (
+            "notices n JOIN publications p",
+            "n.recipient=?3 AND n.publication=?4",
+            Some(publication_id),
+        ),
+        Request::Deliveries { publication_id } => (
+            "notices n JOIN publications p",
+            "p.author=?3 AND p.id=?4",
+            Some(publication_id),
+        ),
         _ => return Err(rusqlite::Error::InvalidQuery),
     };
-    let mut query = tx.prepare(
+    let mut query = tx.prepare(&format!(
         "SELECT n.id,p.review,p.id,a.number,p.round,n.recipient,n.status,s.presentation
-         FROM notices n JOIN publications p ON n.publication=p.id
+         FROM {from} ON n.publication=p.id
          JOIN public_reviews a ON a.review=p.review
          JOIN reviews r ON r.uid=p.review
          JOIN rounds s ON s.review=p.review AND s.number=p.round
-         WHERE r.workspace=?1 AND r.source=?2 AND (?3 IS NULL OR p.id=?3)
-           AND ((?4 AND p.author=?5) OR (NOT ?4 AND n.recipient=?5))
-         ORDER BY n.rowid",
-    )?;
-    let mut rows = query.query(params![workspace, source, batch, publisher, caller])?;
+         WHERE r.workspace=?1 AND r.source=?2 AND {filter}
+         ORDER BY n.rowid"
+    ))?;
+    let mut rows = match batch {
+        Some(id) => query.query(params![workspace, source, caller, id])?,
+        None => query.query(params![workspace, source, caller])?,
+    };
     let mut items = Vec::new();
     while let Some(row) = rows.next()? {
         let status = match row.get::<_, String>(6)?.as_str() {
@@ -166,6 +183,18 @@ pub(super) fn inspect(
             status,
             changed: row.get::<_, String>(7)? != presentation,
         });
+    }
+    if let Request::Deliveries { publication_id } = request {
+        if items.is_empty()
+            && !tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM publications p JOIN reviews r ON r.uid=p.review
+                WHERE p.id=?1 AND p.author=?2 AND r.workspace=?3 AND r.source=?4)",
+                params![publication_id, caller, workspace, source],
+                |row| row.get::<_, bool>(0),
+            )?
+        {
+            return Ok(Facts::Missing);
+        }
     }
     Ok(Facts::Deliveries(items))
 }

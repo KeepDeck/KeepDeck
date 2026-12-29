@@ -178,6 +178,41 @@ fn the_recipient_set_commits_with_the_publication_and_reopens_only_its_original_
 }
 
 #[test]
+fn only_the_author_can_distinguish_an_empty_recipient_list_from_a_missing_publication() {
+    let dir = tempdir().unwrap();
+    let owner = Owner::default();
+    let mut store = Store::open(&dir.path().join("db"), owner.clone()).unwrap();
+    let mut run = |who, req| owner.run(&mut store, who, on(&target(), req));
+    let first = draft(run(Subject::User, create(None, "draft", "visible")));
+    let Reply::Publication(batch) = run(Subject::User, send(&first, vec![])).unwrap() else {
+        panic!()
+    };
+    let report = Request::Deliveries {
+        publication_id: batch.id,
+    };
+    assert_eq!(
+        run(Subject::User, report.clone()),
+        Ok(Reply::Deliveries(vec![]))
+    );
+    assert_eq!(run(agent(FIRST), report.clone()), Err(Failure::Missing));
+    assert_eq!(
+        run(
+            Subject::User,
+            Request::Deliveries {
+                publication_id: "missing".into()
+            }
+        ),
+        Err(Failure::Missing)
+    );
+    let mut other = target();
+    other.resource.workspace = "other".into();
+    assert_eq!(
+        owner.run(&mut store, Subject::User, on(&other, report)),
+        Err(Failure::Missing)
+    );
+}
+
+#[test]
 fn refusal_is_retryable_and_lost_acknowledgement_reuses_the_receiving_channels_key() {
     let dir = tempdir().unwrap();
     let path = dir.path().join("db");

@@ -670,8 +670,7 @@ fn decide(request: &Request, facts: Facts) -> Effect {
         (_, Facts::Message(None)) => Answer(Err(Failure::Missing)),
         (Request::List, Facts::List(drafts)) => Answer(Ok(Reply::Drafts(drafts))),
         (Request::Edit { .. }, Facts::AlreadyPublished) => Answer(Err(Failure::Conflict)),
-        (Request::Inbox, Facts::Deliveries(rows)) => Answer(Ok(Reply::Deliveries(rows))),
-        (Request::Deliveries { .. }, Facts::Deliveries(rows)) if !rows.is_empty() => {
+        (Request::Inbox | Request::Deliveries { .. }, Facts::Deliveries(rows)) => {
             Answer(Ok(Reply::Deliveries(rows)))
         }
         (Request::Deliver { notice_id, .. }, Facts::Deliveries(mut rows))
