@@ -50,11 +50,13 @@ pub(super) fn activate(state: &mut State, ask: AskId, page: u64, fx: &mut Fx) {
     state.assignments.page_changed(state.saved);
     for sent in state.ops.values_mut().flat_map(|op| &mut op.sent) {
         if sent.cmd.owner() == Owner::Deck && sent.answered() && !sent.settled(state.saved) {
-            // Row removals have no effects until settled. Ask again through
-            // their normal validation and refusal/retry path. Other commands
-            // may already have handed a seat or a plan to a start.
-            if rows::row_write(&sent.cmd) {
+            // A removal and a conversation clear both hold their next step
+            // until saved. The restored pane can now be parked: its stale
+            // answer has no receipt and must go through start validation.
+            // Other commands may already have handed a seat or plan to a start.
+            if rows::row_write(&sent.cmd) || sent.clears_conversation() {
                 sent.outcome = None;
+                sent.needs_receipt = false;
             } else {
                 sent.needs_receipt = true;
             }

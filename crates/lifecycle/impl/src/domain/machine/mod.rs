@@ -118,6 +118,10 @@ impl Sent {
         Sent { cmd, outcome: None, needs_receipt: false, lapsed: false, retries: 0 }
     }
 
+    fn clears_conversation(&self) -> bool {
+        matches!(self.cmd, Cmd::SetWake { edit: WakeEdit::ClearConversation, .. })
+    }
+
     /// No answer is awaited for it any more: its owner's came, or it lapsed
     /// with its launch and none will come.
     pub fn answered(&self) -> bool {
@@ -791,7 +795,7 @@ fn advance(state: &mut State, id: OpId, fx: &mut Fx) {
         // conversation cleared is the one write kept until the deck is saved:
         // carried on from disk, the old one would come back.
         Kind::Start { .. } => {
-            let clears = op.sent.iter().any(|sent| matches!(sent.cmd, Cmd::SetWake { edit: WakeEdit::ClearConversation, .. }));
+            let clears = op.sent.iter().any(Sent::clears_conversation);
             let over = if clears { op.all_settled(state.saved) } else { op.sent.iter().all(Sent::answered) };
             if over {
                 finish(state, id);

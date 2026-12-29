@@ -46,6 +46,69 @@ fn applied(page: u64, id: CommandId, revision: u64) -> Event {
 }
 
 #[test]
+fn an_unsaved_conversation_clear_rechecks_the_restored_pane_instead_of_waiting_for_a_receipt() {
+    for stale_first in [true, false] {
+        let (mut sim, _) = restarting_bound(RestartMode::Fresh);
+        let old = sim.steps(1)[0].clone();
+        assert!(matches!(old.cmd, Cmd::SetWake {
+            edit: WakeEdit::ClearConversation, expected: StartIdle::Ready, conversation: Some(_), ..
+        }));
+        let mut disk = sim.state.starts.facts.clone().unwrap();
+        sim.apply(|cmd| is_wake(cmd) && for_pane(cmd, 1));
+        sim.pane_facts(1, |pane| pane.conversation = None);
+        // The atomic write failed. The new page hydrates the old conversation
+        // and parks it. Neither a late save nor an answer from page A counts.
+        let base = activate(&mut sim, 1);
+        sim.send(saved(0, base + 10));
+        sim.send(applied(0, old.id, base + 10));
+        disk.seq += 2;
+        disk.deck_rev = Revision(base + 1);
+        disk.panes.get_mut(&PaneId(1)).unwrap().idle = StartIdle::Parked;
+        let stale = || answer(1, old.id, Outcome::Start { result: StartResult::Stale { seq: disk.seq } });
+        if stale_first {
+            sim.send(stale());
+            assert!(sim.steps(1).iter().all(|due| !is_plan(&due.cmd)));
+        }
+        sim.send(Event::Page { page: 1, event: PageEvent::StartFacts { facts: disk.clone() } });
+        sim.send(saved(1, base + 1));
+        if !stale_first {
+            sim.send(stale());
+        }
+        assert!(!sim.state.ops.contains_key(&old.id.op), "the old write is no longer deliverable");
+        let next = sim.steps(1);
+        assert!(matches!(&next[..], [due] if matches!(due.cmd, Cmd::SetWake {
+            expected: StartIdle::Parked, edit: WakeEdit::BeginManual, ..
+        })), "validate the current wake marker first: {next:?}");
+        sim.send(applied(1, next[0].id, base + 2));
+        disk.seq += 1;
+        disk.deck_rev = Revision(base + 2);
+        disk.panes.get_mut(&PaneId(1)).unwrap().idle = StartIdle::Waking {
+            origin: WakeOrigin::Manual, from: Some(WakeFrom::Parked),
+        };
+        sim.send(Event::Page { page: 1, event: PageEvent::StartFacts { facts: disk.clone() } });
+        let clear = sim.steps(1);
+        assert!(matches!(&clear[..], [due] if matches!(due.cmd, Cmd::SetWake {
+            edit: WakeEdit::ClearConversation, conversation: Some(_), ..
+        })), "clear the restored conversation: {clear:?}");
+        sim.send(applied(1, clear[0].id, base + 3));
+        disk.seq += 1;
+        disk.deck_rev = Revision(base + 3);
+        disk.panes.get_mut(&PaneId(1)).unwrap().conversation = None;
+        sim.send(Event::Page { page: 1, event: PageEvent::StartFacts { facts: disk } });
+        assert!(sim.steps(1).iter().all(|due| !is_plan(&due.cmd)));
+        sim.send(saved(1, base + 3));
+        assert!(!sim.state.ops.contains_key(&clear[0].id.op));
+        let probes = sim.steps(1);
+        assert!(matches!(&probes[..], [due] if is_probe(&due.cmd)), "{probes:?}");
+        sim.send(answer(1, probes[0].id, Outcome::Start {
+            result: StartResult::Probed { result: ProbeResult::Present },
+        }));
+        let plans = sim.steps(1);
+        assert!(matches!(&plans[..], [due] if matches!(due.cmd, Cmd::PreparePlan { mode: PlanMode::Fresh, .. })), "{plans:?}");
+    }
+}
+
+#[test]
 fn a_workspace_removal_waits_for_the_reloaded_deck_to_apply_and_save_it() {
     for answered_before_reload in [false, true] {
         let mut sim = Sim::booted();
