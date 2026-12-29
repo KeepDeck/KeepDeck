@@ -1,11 +1,14 @@
 import type { GitChange, GitLocalView, GitSnapshot } from "@keepdeck/plugin-api";
+import { PlusIcon } from "@keepdeck/ui-kit";
 import { VirtualList } from "@keepdeck/ui-kit/VirtualList";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { OpenFile } from "./filePreview";
 import { ChangeRow } from "./ChangeRow";
 import { FileSteps, type FileNavigation } from "./FileSteps";
 import { gitName } from "./names";
+import type { Session } from "./session";
 import { workingRows, type Group, type Row } from "./workingRows";
+import "./workingTree.css";
 
 const titles = { conflict: "Conflicts", unstaged: "Unstaged", staged: "Staged" };
 
@@ -32,30 +35,16 @@ function adjacent(rows: Row[], index: number, step: 1 | -1) {
 
 type FileRow = Extract<Row, { kind: "file" }>;
 
-function renderRow(row: Row, tabIndex: number | undefined, current: boolean, show: (file: FileRow) => void) {
-  const group = titles[row.group];
-  if (row.kind === "heading") {
-    return (
-      <h3 className="kdg-working-group" tabIndex={tabIndex}>
-        {group} <span className="kdg-working-count">{row.count}</span>
-      </h3>
-    );
-  }
-  const path = displayPath(row.change, row.code);
-  return (
-    <ChangeRow group={row.group} label={group} index={row.index} code={row.code} path={path} tabIndex={tabIndex}
-      current={current} onOpen={() => show(row)} />
-  );
-}
-
 interface Props {
   snapshot: GitSnapshot;
   open: OpenFile;
   navigation?: FileNavigation;
   tipJump: number;
+  changeIndex: Session["changeIndex"];
+  indexDisabled: boolean;
 }
 
-export function WorkingTree({ snapshot, open, navigation, tipJump }: Props) {
+export function WorkingTree({ snapshot, open, navigation, tipJump, changeIndex, indexDisabled }: Props) {
   const rows = workingRows(snapshot.changes);
   const previewKey = navigation?.source.kind === "local" ? navigation.source.key : undefined;
   const selected = useMemo(() => previewKey ? rows.findIndex(row => row.key === previewKey) : -1, [rows, previewKey]);
@@ -67,8 +56,47 @@ export function WorkingTree({ snapshot, open, navigation, tipJump }: Props) {
     const file = adjacent(rows, selected, direction);
     return file && (() => show(file));
   }
-  // One Tab stop at the current reading position, even after scrolling
-  // far enough for the first row to leave the mounted window.
+  function renderRow(row: Row, current: boolean) {
+    const tabIndex = row.key === top ? 0 : undefined;
+    const group = titles[row.group];
+    const action = !snapshot.repository || row.group === "conflict" ? undefined
+      : row.group === "staged" ? "unstage" : "stage";
+    const path = row.kind === "file" ? displayPath(row.change, row.code) : "all";
+    const label = (action === "unstage" ? "Unstage " : "Stage ") + path;
+    return (
+      <>
+        {row.kind === "heading" ? (
+          <h3 className="kdg-working-group" tabIndex={action && !indexDisabled ? undefined : tabIndex}>
+            {group} <span className="kdg-working-count">{row.count}</span>
+          </h3>
+        ) : (
+          <ChangeRow group={row.group} label={group} index={row.index} code={row.code} path={path} tabIndex={tabIndex}
+            current={current} onOpen={() => show(row)} />
+        )}
+        {action && (
+          <button type="button" className="kdg-index-action" data-git-index={action}
+            title={label} aria-label={label} disabled={indexDisabled}
+            tabIndex={row.kind === "heading" && !indexDisabled ? tabIndex : undefined}
+            onClick={event => {
+              const indices: number[] = [];
+              if (row.kind === "file") indices.push(row.index);
+              else for (const item of rows) {
+                if (item.kind === "file" && item.group === row.group) indices.push(item.index);
+              }
+              void changeIndex(snapshot, action, indices, event.nativeEvent);
+            }}>
+            {row.kind === "heading" ? label : action === "stage" ? <PlusIcon /> : (
+              <svg width="13" height="13" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M5 12h14" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+              </svg>
+            )}
+          </button>
+        )}
+      </>
+    );
+  }
+  // Keep a keyboard entry at the reading position even when the first
+  // group heading has scrolled out of the mounted window.
   const [top, setTop] = useState<string | null>(null);
   const [focus, setFocus] = useState<{ key: string; how: { focusVisible: true } } | null>(null);
   const previous = useRef({ previewKey, tipJump });
@@ -103,7 +131,7 @@ export function WorkingTree({ snapshot, open, navigation, tipJump }: Props) {
         focusItem={focus}
         onItemFocused={() => setFocus(null)}
         render={(row, index) => (
-          <div onKeyDown={event => {
+          <div className="kdg-working-row" onKeyDown={event => {
             if (event.defaultPrevented || event.nativeEvent.isComposing || event.altKey ||
                 event.ctrlKey || event.metaKey || event.shiftKey) return;
             if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
@@ -113,7 +141,7 @@ export function WorkingTree({ snapshot, open, navigation, tipJump }: Props) {
               setFocus({ key: next.key, how: { focusVisible: true } });
             }
           }}>
-            {renderRow(row, row.key === top ? 0 : undefined, index === selected, show)}
+            {renderRow(row, index === selected)}
           </div>
         )}
       />

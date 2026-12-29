@@ -1,0 +1,30 @@
+.kdg-working-row { position: relative; }
+.kdg-working-row:has(.kdg-index-action) .kdg-change { padding-inline-end: 32px; }
+.kdg-working-row:has(.kdg-index-action) .kdg-working-group { padding-inline-end: 88px; }
+
+.kdg-index-action {
+  position: absolute;
+  inset-inline-end: 5px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: grid;
+  place-items: center;
+  height: 22px;
+  min-width: 22px;
+  padding: 0 5px;
+  border: 0;
+  border-radius: var(--kd-radius-control);
+  color: var(--kd-text-2);
+  background: transparent;
+  font: inherit;
+  white-space: nowrap;
+}
+
+.kdg-index-action:enabled:hover { background: var(--kd-hover); color: var(--kd-text); }
+.kdg-index-action:focus-visible { outline: 1px solid var(--kd-focus); }
+.kdg-index-action:disabled { opacity: 0.5; }
+
+/* Tab reaches the action of the file reached with the arrow keys. */
+@media (hover: hover) {
+  .kdg-working-row:not(:hover, :focus-within) .kdg-change + .kdg-index-action { visibility: hidden; }
+}

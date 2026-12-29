@@ -7,6 +7,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { FileSource, OpenFile } from "./filePreview";
 import { gitName } from "./names";
+import type { Session } from "./session";
 import { WorkingTree } from "./WorkingTree";
 
 const stage = { mode: 0o100644, oid: "a".repeat(40) };
@@ -17,8 +18,10 @@ const tracked = {
 let root: Root;
 let host: HTMLDivElement;
 let restore: () => void;
+const changeIndex = vi.fn<Session["changeIndex"]>();
 
 beforeEach(() => {
+  changeIndex.mockClear();
   installResizeObserver();
   restore = pinListViewport("kdg-working", 300, 360, 28);
   host = document.createElement("div");
@@ -43,7 +46,8 @@ function show(changes: GitChange[], folder = false, source?: FileSource, tipJump
   };
   const open = vi.fn<OpenFile>();
   const navigation = source && { source, close: vi.fn(), steps: { current: null } };
-  act(() => root.render(<WorkingTree snapshot={snapshot} open={open} navigation={navigation} tipJump={tipJump} />));
+  act(() => root.render(<WorkingTree snapshot={snapshot} open={open} navigation={navigation} tipJump={tipJump}
+    changeIndex={changeIndex} indexDisabled={false} />));
   return open;
 }
 
@@ -70,6 +74,33 @@ it("keeps the snapshot index on both sides of MM and shows an unmerged file only
     ["2", "Unstaged, Untracked, new"],
     ["0", "Staged, Modified, both"],
   ]);
+});
+
+it("submits only the clicked side of a file or group with its original native event", () => {
+  const changes: GitChange[] = [
+    { path: "conflict", staged: "U", unstaged: "U",
+      detail: { kind: "unmerged", sub: "N...", base: stage, ours: stage, theirs: stage, worktreeMode: stage.mode } },
+    { path: "renamed", staged: "R", unstaged: "M", detail: { ...tracked, movement: { code: "R", from: "old", score: 100 } } },
+    { path: "removed", staged: "D", unstaged: ".", detail: tracked },
+    { path: "added", staged: "?", unstaged: "?", detail: { kind: "untracked" } },
+  ];
+  const open = show(changes);
+  const click = (name: string, action: string, indices: number[]) => {
+    const button = present(host.querySelector<HTMLButtonElement>(`[aria-label="${name}"]`), name);
+    expect(button.dataset.gitIndex).toBe(action);
+    const event = new MouseEvent("click", { bubbles: true });
+    button.dispatchEvent(event);
+    expect(changeIndex).toHaveBeenLastCalledWith(expect.objectContaining({ changes }), action, indices, event);
+    expect(changeIndex.mock.lastCall?.[3]).toBe(event);
+  };
+  expect(host.querySelector('[data-group="conflict"] + button')).toBeNull();
+  click("Stage renamed", "stage", [1]);
+  click("Unstage old → renamed", "unstage", [1]);
+  click("Stage all", "stage", [1, 3]);
+  click("Unstage all", "unstage", [1, 2]);
+  expect(open).not.toHaveBeenCalled();
+  show(changes, true);
+  expect(host.querySelector("[data-git-index]")).toBeNull();
 });
 
 it("steps across the heading between the two sides of MM and returns focus to the last side", () => {
@@ -146,6 +177,8 @@ it("keeps one keyboard entry in the visible window and discards old rows on a cl
   present(list.querySelector<HTMLElement>('[data-change-index="0"]'), "first file").click();
   expect(list.querySelectorAll("li").length).toBeLessThan(500);
   expect(list.querySelector('[data-change-index="499"]')).toBeNull();
+  present(list.querySelector<HTMLButtonElement>('[aria-label="Stage all"]'), "whole group").click();
+  expect(changeIndex.mock.calls[0][2]).toEqual(changes.map((_, index) => index));
   act(() => {
     list.scrollTop = list.scrollHeight - list.clientHeight;
     list.dispatchEvent(new Event("scroll"));
