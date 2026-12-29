@@ -121,6 +121,7 @@ pub(crate) struct Candidate {
 
 pub(crate) enum Facts {
     Storage(storage::Usage),
+    History(keepdeck_discussions_api::Review),
     Thread(thread::Current),
     Recorded(Option<keepdeck_discussions_api::Decision>),
     Presentation {
@@ -300,6 +301,7 @@ fn valid(operation: &Operation) -> bool {
                         | Request::Inbox
                         | Request::Deliver { .. }
                         | Request::Open { .. }
+                        | Request::Review { .. }
                 )
         }
         (
@@ -358,6 +360,9 @@ fn valid(operation: &Operation) -> bool {
                     && !link.review_uid.is_empty()
                     && !link.publication_id.is_empty()
             }
+            Request::Review { review_uid, page } => {
+                !review_uid.is_empty() && thread::valid_page(page)
+            }
             Request::Published { review_uid } => !review_uid.is_empty(),
             Request::Publish {
                 review_uid,
@@ -396,6 +401,7 @@ fn decide(request: &Request, facts: Facts) -> Effect {
             },
             facts,
         ) => thread::decide(current, thread_id, *expected_version, action, facts),
+        (Request::Review { .. }, Facts::History(review)) => Answer(Ok(Reply::Review(review))),
         (_, Facts::Missing) => Answer(Err(Failure::Missing)),
         (Request::Present { current, .. }, Facts::Presented(receipt)) => {
             if let Some(number) =

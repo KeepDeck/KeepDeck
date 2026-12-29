@@ -18,7 +18,7 @@ pub enum Source {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
 pub enum Presentation {
-    /// An authorized work with no open comparison. Limited to notice routes.
+    /// An authorized work with no open comparison. Only public history and notice routes.
     Unavailable,
     Git {
         snapshot: String,
@@ -72,7 +72,54 @@ pub struct Decision {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ReviewPage {
+    Threads { after: i64 },
+    Replies { thread_id: String, after: i64 },
+    Decisions { thread_id: String, after: u32 },
+    Rounds { after: u32 },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ThreadStatus {
+    Open,
+    Ready,
+    Closed,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Thread {
+    pub root: PublishedMessage,
+    pub status: ThreadStatus,
+    pub version: u32,
+    pub can_mark_ready: bool,
+    pub can_decide: bool,
+    pub can_reopen: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ReviewItems {
+    Threads(Vec<Thread>),
+    Replies(Vec<PublishedMessage>),
+    Decisions(Vec<Decision>),
+    Rounds(Vec<(u32, Presentation)>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Review {
+    pub number: u32,
+    pub current: ReviewRound,
+    pub presentation: Presentation,
+    pub items: ReviewItems,
+    pub next: Option<ReviewPage>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Request {
+    /// Public history across snapshots of this authorized work.
+    Review {
+        review_uid: String,
+        page: ReviewPage,
+    },
     Transition {
         current: ReviewRound,
         thread_id: String,
@@ -227,6 +274,7 @@ pub struct Draft {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Reply {
+    Review(Review),
     Storage(StorageReport),
     Decision(Decision),
     Round(ReviewRound),

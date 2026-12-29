@@ -162,7 +162,17 @@ pub(super) fn publish(
     )?;
     let mut insert =
         tx.prepare("INSERT INTO published_versions(publication,message,version) VALUES(?1,?2,?3)")?;
+    let mut position:i64=tx.query_row("SELECT coalesce(max(visible_at),0) FROM messages WHERE review=?1 AND visible_at IS NOT NULL",[review],|row| row.get(0))?;
+    let mut expose = tx.prepare(
+        "UPDATE messages SET visible_at=?1 WHERE id=?2 AND review=?3 AND visible_at IS NULL",
+    )?;
     for item in selected {
+        position = position
+            .checked_add(1)
+            .ok_or(rusqlite::Error::InvalidQuery)?;
+        if expose.execute(params![position, item.message_id, review])? != 1 {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
         insert.execute(params![id, item.message_id, item.version])?;
     }
     Ok(Publication {
@@ -170,6 +180,15 @@ pub(super) fn publish(
         review_uid: review.into(),
         round,
         number,
+    })
+}
+
+pub(super) fn published(row: &rusqlite::Row<'_>) -> Result<PublishedMessage> {
+    let stored: String = row.get(10)?;
+    Ok(PublishedMessage {
+        publication_id: row.get(9)?,
+        author: notices::author(&stored).ok_or_else(|| damaged(10))?,
+        revision: draft(row)?,
     })
 }
 
@@ -203,13 +222,7 @@ pub(in crate::infrastructure) fn read(
     let mut number = None;
     while let Some(row) = rows.next()? {
         number = Some(row.get(11)?);
-        let stored: String = row.get(10)?;
-        let author = notices::author(&stored).ok_or_else(|| damaged(10))?;
-        messages.push(PublishedMessage {
-            publication_id: row.get(9)?,
-            author,
-            revision: draft(row)?,
-        });
+        messages.push(published(row)?);
     }
     Ok(Facts::Published(messages, number))
 }

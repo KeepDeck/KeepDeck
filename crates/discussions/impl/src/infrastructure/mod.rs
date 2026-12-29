@@ -54,7 +54,7 @@ impl<A: Authority> Store<A> {
                 tx.execute("INSERT INTO profile VALUES (1, ?1)", [uuid()])
                     .map_err(unavailable)?;
             }
-            1..=7 => {}
+            1..=8 => {}
             _ => return Err(Failure::Unavailable),
         }
         if version < 2 {
@@ -77,9 +77,13 @@ impl<A: Authority> Store<A> {
             tx.execute_batch(include_str!("decisions.sql"))
                 .map_err(unavailable)?;
         }
+        if version < 8 {
+            tx.execute_batch(include_str!("history.sql"))
+                .map_err(unavailable)?;
+        }
         storage::install(&tx, version < 5).map_err(unavailable)?;
-        if version < 7 {
-            tx.pragma_update(None, "user_version", 7)
+        if version < 8 {
+            tx.pragma_update(None, "user_version", 8)
                 .map_err(unavailable)?;
         }
         let profile: String = tx
@@ -137,7 +141,17 @@ impl<A: Authority> Store<A> {
                     .transaction_with_behavior(TransactionBehavior::Immediate)
                     .map_err(unavailable)
                     .and_then(|tx| {
-                        let facts = rows::inspect(&tx, operation, &author)?;
+                        let can_present = match operation {
+                            Operation::Draft {
+                                target,
+                                request:
+                                    keepdeck_discussions_api::Request::Review { review_uid, .. },
+                            } => self
+                                .authority
+                                .can_present(grant, &guard, target, review_uid),
+                            _ => false,
+                        };
+                        let facts = rows::inspect(&tx, operation, &author, can_present)?;
                         let plan = step(&mut state, Event::Loaded(operation, facts), update).pop();
                         let publishing = matches!(plan, Some(Effect::Publish));
                         let result = if let Some(Effect::Notify(item)) = plan {

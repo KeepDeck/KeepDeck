@@ -1,5 +1,43 @@
 use super::{Effect, Facts};
-use keepdeck_discussions_api::{Author, Decision, Failure, Reply, ReviewRound, ThreadAction};
+use keepdeck_discussions_api::{
+    Author, Decision, Failure, PublishedMessage, Reply, ReviewPage, ReviewRound, Thread,
+    ThreadAction, ThreadStatus,
+};
+
+pub(crate) fn valid_page(page: &ReviewPage) -> bool {
+    match page {
+        ReviewPage::Threads { after } => *after >= 0,
+        ReviewPage::Replies { thread_id, after } => !thread_id.is_empty() && *after >= 0,
+        ReviewPage::Decisions { thread_id, .. } => !thread_id.is_empty(),
+        ReviewPage::Rounds { .. } => true,
+    }
+}
+
+fn status(previous: Option<&Decision>, current: &ReviewRound) -> ThreadStatus {
+    match previous {
+        Some(d) if d.action == ThreadAction::Accept => ThreadStatus::Closed,
+        Some(d) if d.action == ThreadAction::Ready && d.current == *current => ThreadStatus::Ready,
+        _ => ThreadStatus::Open,
+    }
+}
+
+pub(crate) fn describe(
+    root: PublishedMessage,
+    current: &ReviewRound,
+    last: Option<Decision>,
+    owns: bool,
+    presenter: bool,
+) -> Thread {
+    let status = status(last.as_ref(), current);
+    Thread {
+        root,
+        status,
+        version: last.map_or(0, |d| d.version),
+        can_mark_ready: presenter && status == ThreadStatus::Open,
+        can_decide: owns && status == ThreadStatus::Ready,
+        can_reopen: owns && status == ThreadStatus::Closed,
+    }
+}
 
 pub(crate) struct Current {
     pub actor: Author,
@@ -49,13 +87,12 @@ pub(super) fn decide(
     {
         return Answer(Err(Failure::Conflict));
     }
-    let closed = previous.is_some_and(|d| d.action == Accept);
-    let ready = previous.is_some_and(|d| d.action == Ready && d.current == *current);
-    let allowed = match action {
-        Ready => !closed && !ready,
-        Accept | Return { .. } => ready,
-        Reopen => closed,
-    };
+    let allowed = status(previous, current)
+        == match action {
+            Ready => ThreadStatus::Open,
+            Accept | Return { .. } => ThreadStatus::Ready,
+            Reopen => ThreadStatus::Closed,
+        };
     if !allowed {
         return Answer(Err(Failure::Conflict));
     }

@@ -562,6 +562,7 @@ impl Discussions {
                         | Request::Deliveries { .. }
                         | Request::Deliver { .. }
                         | Request::Open { .. }
+                        | Request::Review { .. }
                 )
             {
                 return None;

@@ -4,6 +4,7 @@ use keepdeck_discussions_api::anchor::{Anchor, Comparison};
 use keepdeck_discussions_api::{Draft, Failure, Message, Operation, Presentation, Reply, Request};
 use rusqlite::{params, OptionalExtension, Row, Transaction};
 
+mod history;
 pub(super) mod publication;
 mod thread;
 
@@ -65,6 +66,7 @@ pub(super) fn inspect(
     tx: &Transaction<'_>,
     operation: &Operation,
     author: &str,
+    can_present: bool,
 ) -> Result<Facts, Failure> {
     if matches!(operation, Operation::Storage(_)) {
         return super::storage::inspect(tx)
@@ -101,6 +103,9 @@ pub(super) fn inspect(
         }
     }
     match request {
+        Request::Review{review_uid,page}=> history::read(tx,&publication::Scope {
+            target, source:&source, presentation:&presentation, author
+        },review_uid,page,can_present).map_err(unavailable),
         Request::Transition {current,thread_id,key,..} => thread::inspect(tx, &publication::Scope {
             target, source:&source, presentation:&presentation, author
         },&current.review_uid,thread_id,key).map_err(unavailable),

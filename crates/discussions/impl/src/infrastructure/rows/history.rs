@@ -1,0 +1,147 @@
+use super::publication::{published, Scope};
+use super::thread::decision;
+use super::{damaged, Facts};
+use crate::domain::thread::describe;
+use keepdeck_discussions_api::{Presentation, Review, ReviewItems, ReviewPage, ReviewRound};
+use rusqlite::{params, OptionalExtension, Result, Transaction};
+
+// Cap the number of bodies and original selections materialized in a read.
+// The first undisplayed row is only stepped, never decoded.
+const PAGE: i64 = 16;
+
+fn presentation(row: &rusqlite::Row<'_>) -> Result<Presentation> {
+    serde_json::from_str(&row.get::<_, String>("presentation")?).map_err(|_| damaged(1))
+}
+
+pub(super) fn read(
+    tx: &Transaction<'_>,
+    scope: &Scope<'_>,
+    uid: &str,
+    page: &ReviewPage,
+    can_present: bool,
+) -> Result<Facts> {
+    let header = tx
+        .query_row(
+            "SELECT n.number,p.presentation,p.number FROM public_reviews n
+           JOIN reviews r ON r.uid=n.review JOIN rounds p ON p.review=r.uid
+          WHERE r.workspace=?1 AND r.source=?2 AND r.uid=?3
+          ORDER BY p.number DESC LIMIT 1",
+            params![scope.target.resource.workspace, scope.source, uid],
+            |row| Ok((row.get(0)?, presentation(row)?, row.get(2)?)),
+        )
+        .optional()?;
+    let Some((number, snapshot, latest)) = header else {
+        return Ok(Facts::Missing);
+    };
+    let current = ReviewRound {
+        review_uid: uid.into(),
+        number: latest,
+    };
+    let mut next = None;
+    let items = match page {
+        ReviewPage::Rounds { after } => {
+            let mut query=tx.prepare(
+                "SELECT number, presentation FROM rounds WHERE review=?1 AND number>?2 ORDER BY number LIMIT ?3"
+            )?;
+            let mut rows = query.query(params![uid, after, PAGE + 1])?;
+            let mut list: Vec<(u32, Presentation)> = Vec::new();
+            while let Some(row) = rows.next()? {
+                if list.len() == PAGE as usize {
+                    next = Some(ReviewPage::Rounds {
+                        after: list[PAGE as usize - 1].0,
+                    });
+                    break;
+                }
+                list.push((row.get(0)?, presentation(row)?));
+            }
+            ReviewItems::Rounds(list)
+        }
+        ReviewPage::Decisions { thread_id, after } => {
+            let mut query=tx.prepare(
+                "SELECT * FROM decisions WHERE review=?1 AND thread=?2 AND version>?3 ORDER BY version LIMIT ?4"
+            )?;
+            let mut rows = query.query(params![uid, thread_id, after, PAGE + 1])?;
+            let mut list: Vec<keepdeck_discussions_api::Decision> = Vec::new();
+            while let Some(row) = rows.next()? {
+                if list.len() == PAGE as usize {
+                    next = Some(ReviewPage::Decisions {
+                        thread_id: thread_id.clone(),
+                        after: list[PAGE as usize - 1].version,
+                    });
+                    break;
+                }
+                list.push(decision(row)?);
+            }
+            ReviewItems::Decisions(list)
+        }
+        ReviewPage::Threads { after } | ReviewPage::Replies { after, .. } => {
+            let thread = match page {
+                ReviewPage::Replies { thread_id, .. } => Some(thread_id),
+                _ => None,
+            };
+            let filter = if thread.is_some() {
+                "m.is_reply=1 AND m.thread=?4"
+            } else {
+                "m.is_reply=0 AND ?4 IS NULL"
+            };
+            let mut query=tx.prepare(&format!(
+                "SELECT d.review,d.message,d.thread,d.round,d.version,d.body,d.opened_review,
+                        d.git_source,d.payload,v.publication,d.author,m.visible_at,d.original_presentation
+                   FROM messages m
+                   JOIN published_versions v ON v.message=m.id
+                   JOIN anchored_drafts d ON d.message=m.id AND d.version=v.version
+                  WHERE m.review=?1 AND m.visible_at>?2 AND {filter}
+                  ORDER BY m.visible_at LIMIT ?3"
+            ))?;
+            let mut rows = query.query(params![uid, after, PAGE + 1, thread])?;
+            let mut last=tx.prepare(
+                "SELECT * FROM decisions WHERE review=?1 AND thread=?2 ORDER BY version DESC LIMIT 1"
+            )?;
+            let mut roots = Vec::new();
+            let mut replies = Vec::new();
+            let mut seen = *after;
+            while let Some(row) = rows.next()? {
+                if roots.len() + replies.len() == PAGE as usize {
+                    next = Some(match thread {
+                        Some(id) => ReviewPage::Replies {
+                            thread_id: id.clone(),
+                            after: seen,
+                        },
+                        None => ReviewPage::Threads { after: seen },
+                    });
+                    break;
+                }
+                seen = row.get("visible_at")?;
+                let message = published(row)?;
+                if thread.is_some() {
+                    replies.push(message);
+                } else {
+                    let latest = last
+                        .query_row(params![uid, message.revision.thread_id], decision)
+                        .optional()?;
+                    let exact = scope.target.presentation == snapshot;
+                    let owns = row.get::<_, String>("author")? == scope.author;
+                    roots.push(describe(
+                        message,
+                        &current,
+                        latest,
+                        owns && exact,
+                        can_present && exact,
+                    ));
+                }
+            }
+            if thread.is_some() {
+                ReviewItems::Replies(replies)
+            } else {
+                ReviewItems::Threads(roots)
+            }
+        }
+    };
+    Ok(Facts::History(Review {
+        number,
+        current,
+        presentation: snapshot,
+        items,
+        next,
+    }))
+}
