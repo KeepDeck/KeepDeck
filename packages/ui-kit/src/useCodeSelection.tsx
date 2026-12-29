@@ -1,9 +1,12 @@
 import { useLayoutEffect, useRef, useState, type MouseEvent, type RefObject } from "react";
 import type { SourceFile } from "@keepdeck/code-kit";
-import { findText, moveCaret, rowFor, selectedText, selectWord, type SourceSelection } from "./sourceSelection";
+import { clusterStart, findText, moveCaret, rowFor, selectedText, selectWord, type SourceSelection } from "./sourceSelection";
 import { noAutoCorrect } from "./inputProps";
+import { LINE_HEIGHT } from "./useCodeLayout";
+import { codeCell, firstVisible, paintCaret, vertical, type Caret } from "./visualCaret";
 
 type Side = SourceSelection["side"];
+type ViewSelection = SourceSelection & Caret & { extend?: boolean };
 interface Options {
   scrollRef: RefObject<HTMLElement | null>;
   controlsRef?: RefObject<HTMLElement | null>;
@@ -28,13 +31,13 @@ function position(cell: HTMLElement, x: number, y: number, source: SourceFile) {
   const prefix = document.createRange();
   prefix.selectNodeContents(cell);
   prefix.setEnd(node, range?.startOffset ?? caret?.offset ?? 0);
-  return Math.min(source.end(index), start + prefix.toString().length);
+  return start + clusterStart(source.line(index), prefix.toString().length);
 }
 
-/** Keep coordinates in one immutable side of the file, never in the
- * recycled DOM. Only a pointer hit needs a browser caret measurement. */
+/** Keep offsets in one immutable side. Use the mounted text only for geometry. */
 export function useCodeSelection({ scrollRef, controlsRef, after, before, reveal, firstLine, active = "after", onSide }: Options) {
-  const [range, setRange] = useState<SourceSelection | null>(null);
+  const [range, setRange] = useState<ViewSelection | null>(null);
+  const revealCaret = useRef<ViewSelection | null>(null);
   const [missed, setMissed] = useState(false);
   const [query, setQuery] = useState<string | null>(null);
   const pendingMatch = useRef<SourceSelection | null>(null);
@@ -43,6 +46,48 @@ export function useCodeSelection({ scrollRef, controlsRef, after, before, reveal
   const selection = range && range.source === (range.side === "before" ? before : after) ? range : null;
   const side = active === "before" && before ? "before" : "after";
   const source = side === "before" && before ? before : after;
+
+  // Diff rows omit the empty line after a terminal newline. Preserve the
+  // actual EOF selection but paint it at the end of the last rendered line.
+  function lastLine(file: SourceFile) {
+    const last = file.starts.length - 1;
+    return before && last > 0 && file.starts[last] === file.text.length ? last - 1 : last;
+  }
+
+  function move(next: ViewSelection) {
+    revealCaret.current = next;
+    setRange(next);
+    const line = Math.min(rowFor(next.source, next.focus), lastLine(next.source));
+    const panel = scrollRef.current;
+    if (panel && !codeCell(panel, next.side, line)) reveal(next.side, line);
+  }
+
+  useLayoutEffect(() => {
+    const panel = scrollRef.current;
+    if (!panel || !selection || (query !== null && document.activeElement !== panel)) return;
+    const { source, side, focus } = selection;
+    const last = lastLine(source);
+    const line = Math.min(rowFor(source, focus), last);
+    const cell = codeCell(panel, side, line);
+    if (!cell) return;
+    if (selection.pending) {
+      const next = vertical(panel, side, source, selection, 0, last);
+      if (next) {
+        move({ source, side, ...next, extend: selection.extend, anchor: selection.extend ? selection.anchor : next.focus });
+        return;
+      }
+    }
+    paintCaret(panel, cell, source, line, selection, revealCaret.current === selection);
+    revealCaret.current = null;
+    const observer = new ResizeObserver(() => paintCaret(panel, cell, source, line, selection, false));
+    observer.observe(cell);
+    return () => {
+      observer.disconnect();
+      delete cell.dataset.caret;
+      cell.style.removeProperty("--kd-caret-x");
+      cell.style.removeProperty("--kd-caret-y");
+    };
+  });
 
   function find(value: string, backwards = false, initial = false) {
     setQuery(value);
@@ -100,6 +145,7 @@ export function useCodeSelection({ scrollRef, controlsRef, after, before, reveal
     setQuery(null);
     setMissed(false);
     pendingMatch.current = null;
+    revealCaret.current = null;
     return () => drag.current?.();
   }, [before, after]);
 
@@ -131,14 +177,18 @@ export function useCodeSelection({ scrollRef, controlsRef, after, before, reveal
       } else if (event.key === "Escape" && query !== null) {
         event.stopPropagation();
         closeFind();
-      } else if (event.target === panel && (event.shiftKey || selection)) {
+      } else if (event.target === panel && (event.shiftKey || selection || event.key.startsWith("Arrow"))) {
         const start = selection ? null : firstLine(side);
         if (!selection && !start) return;
         const revision = start?.side ?? side;
         const file = revision === "before" && before ? before : after;
-        const at = selection?.focus ?? file.starts[start?.line ?? 0];
-        const page = Math.max(1, Math.floor(panel.clientHeight / 20) - 1);
-        let focus = moveCaret(file, at, event.key, page, command);
+        const at = selection?.focus ?? firstVisible(panel, revision, file, start?.line ?? 0);
+        const page = Math.max(1, Math.floor(panel.clientHeight / LINE_HEIGHT) - 1);
+        const steps = event.key === "ArrowUp" ? -1 : event.key === "ArrowDown" ? 1
+          : event.key === "PageUp" ? -page : event.key === "PageDown" ? page : 0;
+        const next = steps && !command
+          ? vertical(panel, revision, file, selection ?? { focus: at }, steps, lastLine(file)) : null;
+        let focus = next?.focus ?? moveCaret(file, at, event.key, page, command);
         if (!event.shiftKey && !command && selection && selection.anchor !== selection.focus) {
           if (event.key === "ArrowLeft") focus = Math.min(selection.anchor, selection.focus);
           if (event.key === "ArrowRight") focus = Math.max(selection.anchor, selection.focus);
@@ -147,8 +197,7 @@ export function useCodeSelection({ scrollRef, controlsRef, after, before, reveal
         event.preventDefault();
         const anchor = event.shiftKey ? selection?.anchor ?? at : focus;
         onSide?.(revision);
-        setRange({ source: file, side: revision, anchor, focus });
-        reveal(revision, rowFor(file, focus));
+        move({ source: file, side: revision, ...next, anchor, focus, extend: event.shiftKey });
       }
     }
     panel.addEventListener("copy", copy);

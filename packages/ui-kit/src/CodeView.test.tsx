@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { installTokenWorker } from "@keepdeck/code-kit/testing";
 import { CodeView } from "./CodeView";
 import { installResizeObserver, pinListViewport } from "./virtualGeometry.test-support";
+import { glyphRects } from "./codeGeometry.test-support";
 
 describe("CodeView", () => {
   let panel: HTMLDivElement;
@@ -74,6 +75,33 @@ describe("CodeView", () => {
     expect(copy()).toBe(text);
     expect(panel.querySelector('[data-index="0"]')).toBeNull();
     expect(panel.querySelector("mark")?.textContent).toBe("more");
+  });
+
+  it("moves by visual pages within one tall line, then across CRLF and back", async () => {
+    const line = "abcd".repeat(21);
+    await show(line + "\r\nend", true);
+    for (const cell of panel.querySelectorAll<HTMLElement>("[data-line]")) {
+      const top = cell.dataset.line === "0" ? 0 : 420;
+      cell.getBoundingClientRect = () => new DOMRect(0, top - panel.scrollTop, 40, top ? 20 : 420);
+    }
+    const rects = glyphRects((row, col) => new DOMRect(col % 4 * 10,
+      (row ? 420 : Math.floor(col / 4) * 20) - panel.scrollTop, 10, 20));
+    try {
+      key("ArrowRight");
+      key("PageDown", { shiftKey: true });
+      expect(copy()).toBe(line.slice(1, 77));
+      key("ArrowDown", { shiftKey: true });
+      expect(copy()).toBe(line.slice(1, 81));
+      expect(panel.scrollTop).toBe(20);
+      key("ArrowDown", { shiftKey: true });
+      expect(copy()).toBe(line.slice(1) + "\r\ne");
+      key("ArrowUp", { shiftKey: true });
+      expect(copy()).toBe(line.slice(1, 81));
+      await show("replacement", true);
+      expect(panel.querySelector("[data-caret]")).toBeNull();
+    } finally {
+      rects.mockRestore();
+    }
   });
 
   it("keeps a mouse selection when its start scrolls out of the window", async () => {

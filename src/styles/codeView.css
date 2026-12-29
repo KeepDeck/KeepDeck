@@ -28,11 +28,23 @@
 }
 
 .kd-code__text {
+  position: relative;
   flex: 1 1 auto;
   min-width: 0;
   color: var(--kd-text-2);
   white-space: pre;
   padding-right: 16px;
+}
+
+.kd-code__text[data-caret]::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  left: var(--kd-caret-x);
+  top: var(--kd-caret-y);
+  height: 1lh;
+  width: 2px;
+  background: var(--kd-text);
 }
 
 .kd-code--wrap .kd-code__row {

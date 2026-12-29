@@ -25,6 +25,11 @@ export function rowFor(source: SourceFile, offset: number) {
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 const words = new Intl.Segmenter(undefined, { granularity: "word" });
 
+/** DOM ranges use UTF-16 offsets, including positions inside a cluster. */
+export function clusterStart(text: string, offset: number) {
+  return graphemes.segment(text).containing(offset)?.index ?? text.length;
+}
+
 export function selectWord(source: SourceFile, offset: number) {
   const row = rowFor(source, offset);
   const start = source.starts[row];
@@ -58,8 +63,7 @@ export function moveCaret(source: SourceFile, offset: number, key: string, page:
   const to = row + (up ? -step : step);
   if (to < 0) return 0;
   if (to > last) return source.text.length;
-  const target = graphemes.segment(source.line(to)).containing(column);
-  return target ? source.starts[to] + target.index : source.end(to);
+  return source.starts[to] + clusterStart(source.line(to), column);
 }
 
 export function findText(source: SourceFile, query: string, from: number, backwards: boolean) {

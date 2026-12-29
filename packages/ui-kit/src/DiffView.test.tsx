@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { DiffView, type DiffMode, type LineChange, type StepChange } from "./DiffView";
 import { installResizeObserver, pinListViewport } from "./virtualGeometry.test-support";
+import { glyphRects } from "./codeGeometry.test-support";
 
 describe("DiffView", () => {
   let panel: HTMLDivElement;
@@ -223,6 +224,75 @@ describe("DiffView", () => {
     await show("split", "a\n" + suffix, "b\n" + suffix);
     act(() => { panel.dispatchEvent(new Event("scroll")); });
     expect(panel.querySelector("mark")?.textContent).toBe("needle");
+  });
+
+  it.each(["before", "after"] as const)("keeps the visual goal and command shortcuts on %s", async (side) => {
+    // Four fragments, with a tab, emoji, combining accent and short third line.
+    const tail = "\t😀éfXghij\r\n";
+    await show("split", "ab" + tail, "12" + tail, changes, true);
+    const rects = glyphRects((_, col) => {
+      const positions = [0, 10, 20, 0, 0, 20, 20, 30, 0, 0, 10, 20, 30];
+      const row = col < 3 ? 0 : col < 8 ? 1 : col < 9 ? 2 : 3;
+      return new DOMRect(positions[col], row * 20, col >= 2 && col <= 4 ? 20 : 10, 20);
+    });
+    const press = (key: string, options: KeyboardEventInit = {}) => act(() => {
+      panel.dispatchEvent(new KeyboardEvent("keydown", { key, ...options }));
+    });
+    try {
+      const cell = panel.querySelector<HTMLElement>('[data-side="' + side + '"][data-line="0"]');
+      if (!cell) throw new Error("Missing side");
+      act(() => {
+        cell.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+        window.dispatchEvent(new MouseEvent("mouseup"));
+      });
+      press("ArrowRight");
+      press("ArrowRight");
+      expect(panel.querySelector("[data-caret]")).toBe(cell);
+      expect(cell.style.getPropertyValue("--kd-caret-x")).toBe("20px");
+      press("ArrowDown", { shiftKey: true });
+      expect(copy()).toBe("\t😀");
+      expect(cell.style.getPropertyValue("--kd-caret-y")).toBe("20px");
+      press("ArrowDown", { shiftKey: true });
+      expect(copy()).toBe("\t😀éfX");
+      expect(cell.style.getPropertyValue("--kd-caret-x")).toBe("10px");
+      expect(cell.style.getPropertyValue("--kd-caret-y")).toBe("40px");
+      press("ArrowDown", { shiftKey: true });
+      expect(copy()).toBe("\t😀éfXgh");
+      expect(cell.style.getPropertyValue("--kd-caret-x")).toBe("20px");
+      press("ArrowUp", { shiftKey: true });
+      press("ArrowUp", { shiftKey: true });
+      expect(copy()).toBe("\t😀");
+      for (const command of [{ ctrlKey: true }, { metaKey: true }]) {
+        press("ArrowDown", { ...command, shiftKey: true });
+        expect(copy()).toBe(tail);
+        expect(cell.style.getPropertyValue("--kd-caret-y")).toBe("60px");
+        press("ArrowUp", { ...command, shiftKey: true });
+        expect(copy()).toBe(side === "before" ? "ab" : "12");
+        expect(panel.querySelectorAll("[data-caret]")).toHaveLength(1);
+      }
+    } finally {
+      rects.mockRestore();
+    }
+  });
+
+  it("continues at the same x when the next line is folded", async () => {
+    const suffix = "context\n".repeat(12);
+    await show("hunks", "old\n" + suffix, "new\n" + suffix, changes, true);
+    const rects = glyphRects((_, col) => new DOMRect(col * 8, 0, 8, 20));
+    try {
+      const cell = panel.querySelector<HTMLElement>('[data-line="3"]');
+      if (!cell) throw new Error("Missing context");
+      act(() => {
+        cell.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+        window.dispatchEvent(new MouseEvent("mouseup"));
+      });
+      act(() => { panel.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight" })); });
+      act(() => { panel.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", shiftKey: true })); });
+      expect(copy()).toBe("ontext\nc");
+      expect(panel.querySelector<HTMLElement>("[data-caret]")?.dataset.line).toBe("4");
+    } finally {
+      rects.mockRestore();
+    }
   });
 
   it("starts keyboard selection on a visible deletion, not at the top of the other side", async () => {
