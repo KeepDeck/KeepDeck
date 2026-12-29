@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { GitReflog } from "./generated/gitOperations/GitReflog";
 import type { GitContact } from "./generated/gitOperations/GitContact";
 import type { GitContactRequest } from "./generated/gitOperations/GitContactRequest";
 import type { GitAdvertisement } from "./generated/gitOperations/GitAdvertisement";
@@ -59,6 +60,8 @@ export const gitOperations = {
     invoke<GitNotice>("git_operations_wait", { owner, scope }),
   snapshot: (owner: string, scope: string) =>
     invoke<GitSnapshot>("git_operations_snapshot", { owner, scope }),
+  reflog: (owner: string, scope: string, reference: string | null) =>
+    invoke<GitReflog>("git_operations_reflog", { owner, scope, reference }),
   planContact: (owner: string, scope: string, request: GitContactRequest) =>
     invoke<GitContact>("git_operations_plan_contact", { owner, scope, request }),
   inspectContact: (owner: string, scope: string, token: string) =>

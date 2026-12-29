@@ -222,6 +222,7 @@ export type {
 export type {
   GitChange, GitCommitChange, GitCommitKind, GitCommitPage, GitCommitRange, GitRangeChoice, GitCommitRequirements, GitCommitResult, GitCommitSide,
   GitConflictAction, GitConflictChoice, GitConflictOutcome, GitIntegrationKind, GitIntegrationPlan, GitBranchAction, GitBranchPlan,
+  GitReflog, GitReflogReason, GitReflogEntry,
   GitAccess, GitDirection, GitContact, GitAdvertisement,
   GitAmend, GitCommitPlan, GitRemote, GitRemoteAction, GitRemotePlan, GitWorktree, GitWorktreeAction, GitWorktreePlan,
   GitComparison, GitConflictBlock, GitConflictFile, GitConflictSide, GitContent, GitDetail, GitExtent, GitFailure, GitFile, GitFileVersion,

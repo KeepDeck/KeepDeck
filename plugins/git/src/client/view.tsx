@@ -9,6 +9,7 @@ import { actionsFor, type BranchTarget, type GitItem, type OpenMenu, type Remote
 import { WorktreeForm } from "./WorktreeForm";
 import { ContactForm } from "./ContactForm";
 import { RemoteForm } from "./RemoteForm";
+import { ReflogForm } from "./ReflogForm";
 import { BranchForm } from "./BranchForm";
 import { NavigationForm } from "./NavigationForm";
 import { ConflictEditor } from "./ConflictEditor";
@@ -77,6 +78,7 @@ function commitNotice(requirements: GitCommitRequirements | "checking" | "unavai
 
 type Clipboard = Pick<PluginClipboard, "writeText">;
 type FormTarget = { type: "branch"; action: BranchTarget } | { type: "remote"; action: RemoteSelection }
+  | { type: "reflog"; reference: string | null }
   | { type: "worktree"; action: WorktreeTarget };
 
 function Panel({ session, graph, git, preview, clipboard }: {
@@ -398,6 +400,10 @@ function Panel({ session, graph, git, preview, clipboard }: {
                   busy={actions.busy} leaving={leaving} close={closeForm} />
               : <RemoteForm git={git} snapshot={snapshot} target={target.action} busy={actions.busy}
                   leaving={leaving} revision={state.settingsRevision ?? 0} close={closeForm} start={startPlan} />
+            : target.type === "reflog"
+            ? <ReflogForm git={git} scope={snapshot.scope} reference={target.reference} leaving={leaving}
+                busy={actions.busy} close={closeForm} restore={oid => openForm({ type: "branch",
+                  action: { kind: "restore", reference: target.reference, oid } })} />
             : <BranchForm git={git} snapshot={snapshot} target={target.action} busy={actions.busy}
                 workspace={workspace} teamId={teamId} leaving={leaving} close={closeForm} visit={id => activate({ teamId: id })}
                 start={startPlan} />}
@@ -550,7 +556,8 @@ function Panel({ session, graph, git, preview, clipboard }: {
         actions={actionsFor(menu.item, workspace, graph, activate, copy,
           repo?.operation.kind === "none" && head?.kind === "branch" && !actions.busy && !preview.hasDrafts()
             ? target => { enterBody(); integration.open(target); } : undefined,
-          canPlan && !actions.busy ? { current, open: action => openForm({ type: "branch", action }) } : undefined,
+          canPlan && !actions.busy ? { current, open: action => openForm({ type: "branch", action }),
+            reflog: reference => openForm({ type: "reflog", reference }) } : undefined,
           canBrowse && !actions.busy ? { writable: canPlan, open: action => openForm({ type: "remote", action }) } : undefined,
           canBrowse && !actions.busy ? { cwd: directory?.cwd, writable: canPlan,
             open: action => openForm({ type: "worktree", action }) } : undefined,

@@ -275,8 +275,9 @@ async function client(refs: GitReference[] = [], configured: GitRemote[] = [], r
   }));
   const inspectContact = vi.fn<GitOperations["inspectContact"]>();
   const cancelContact = vi.fn<GitOperations["cancelContact"]>().mockResolvedValue(undefined);
+  const reflog = vi.fn<GitOperations["reflog"]>();
   const git: GitOperations = {
-    worktrees, openWorktree, pickWorktreeParent, planWorktree,
+    reflog, worktrees, openWorktree, pickWorktreeParent, planWorktree,
     remotes, planRemote, planContact, inspectContact, cancelContact,
     planBranch, startPlan, discover, snapshot: vi.fn<GitOperations["snapshot"]>().mockResolvedValue({ ok: true, value: state }),
     graph: async () => ({ ok: true, value: { scope: state.scope, version: "v", rows: [], next: null } }),
@@ -312,7 +313,7 @@ async function client(refs: GitReference[] = [], configured: GitRemote[] = [], r
     const button = present([...host.querySelectorAll("button")].find(b => b.textContent === "Review"), "review");
     await act(async () => button.click());
   }
-  return { add, confirm, menu, review, open, panel, view, planBranch, startPlan, discover, remotes, planRemote,
+  return { add, confirm, menu, review, open, panel, view, reflog, planBranch, startPlan, discover, remotes, planRemote,
     worktrees, openWorktree, pickWorktreeParent, planWorktree, git, writeText, planContact, inspectContact, cancelContact };
 }
 
@@ -337,6 +338,29 @@ it("creates from HEAD with no listed branches, discards edited plans and consume
   await act(async () => { button.dispatchEvent(click); button.click(); });
   expect(startPlan).toHaveBeenCalledExactlyOnceWith("scope", "fresh", click);
   expect(confirm()).toBeNull();
+});
+
+it("saves the old side of a reset on a new branch and disables missing objects", async () => {
+  const { menu, reflog, planBranch, review, confirm, startPlan } = await client([ref("refs/heads/topic")]);
+  const previous = "d".repeat(40);
+  reflog.mockResolvedValue({ ok: true, value: {
+    truncated: true, entries: [{ previous, previousAvailable: true, oid: "c".repeat(40), available: false,
+      timestamp: 1234567890, author: "Example", reason: "reset" }],
+  } });
+  const show = menu("topic")("Show branch reflog");
+  await act(async () => show.click());
+  expect(reflog).toHaveBeenCalledWith("scope", "refs/heads/topic");
+  expect(host.textContent).toContain("Only recent entries");
+  const missing = present(host.querySelector<HTMLButtonElement>('[aria-label^="After "]'), "missing");
+  expect(missing.disabled).toBe(true);
+  const old = present(host.querySelector<HTMLButtonElement>('[aria-label^="Before "]'), "old tip");
+  await act(async () => old.click());
+  await review("rescued");
+  expect(planBranch).toHaveBeenCalledWith("scope", "status", { kind: "restore", name: "rescued" },
+    previous, "refs/heads/topic");
+  expect(startPlan).not.toHaveBeenCalled();
+  await act(async () => present(confirm(), "save").click());
+  expect(startPlan).toHaveBeenCalledTimes(1);
 });
 
 it("protects the current branch and opens only a matching assigned worktree on refusal", async () => {

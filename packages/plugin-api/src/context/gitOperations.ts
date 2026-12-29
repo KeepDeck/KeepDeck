@@ -47,8 +47,28 @@ export interface GitIntegrationPlan {
   published: boolean;
 }
 
+export type GitReflogReason = "commit" | "amend" | "checkout" | "reset" | "rebase" | "merge"
+  | "cherryPick" | "revert" | "pull" | "fetch" | "branch" | "other";
+
+export interface GitReflogEntry {
+  previous: string | null;
+  previousAvailable: boolean;
+  oid: string;
+  available: boolean;
+  author: string | null;
+  /** Time of the movement, in Unix seconds. */
+  timestamp: number;
+  reason: GitReflogReason;
+}
+
+export interface GitReflog {
+  entries: GitReflogEntry[];
+  truncated: boolean;
+}
+
 export type GitBranchAction =
   | { kind: "create"; name: string }
+  | { kind: "restore"; name: string }
   | { kind: "rename"; name: string }
   | { kind: "switch" }
   | { kind: "delete" }
@@ -506,7 +526,9 @@ export interface GitOperations {
   /** Preview a full commit ID, optionally pinned to a branch reference. */
   planIntegration(scope: string, version: string, kind: GitIntegrationKind, target: string, reference: string | null):
     Promise<GitResult<GitIntegrationPlan>>;
-  /** Use a full commit ID and a full reference when acting on a named ref. */
+  /** Recent local movements, newest first. Null selects this working directory's HEAD. */
+  reflog(scope: string, reference: string | null): Promise<GitResult<GitReflog>>;
+  /** For restore, supply one complete OID from the local reflog and its source reference. */
   planBranch(scope: string, version: string, action: GitBranchAction, target: string, reference: string | null):
     Promise<GitResult<GitBranchPlan>>;
   /** Read configured names even before the first fetch. Local only. */

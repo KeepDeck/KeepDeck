@@ -40,6 +40,7 @@ type Selection = {
   reading?: boolean;
   checkingCommit?: boolean;
   checkingRemotes?: boolean;
+  checkingReflog?: boolean;
   checkingWorktrees?: boolean;
   openingWorktree?: boolean;
   pickingParent?: boolean;
@@ -441,7 +442,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
       }
     }
 
-    async function inspect<T>(scope: string, field: "checkingCommit" | "checkingRemotes" | "checkingWorktrees",
+    async function inspect<T>(scope: string, field: "checkingCommit" | "checkingReflog" | "checkingRemotes" | "checkingWorktrees",
       read: (owner: string, scope: string) => Promise<T>): Promise<GitResult<T>> {
       const selection = selected;
       if (!owner || !selection || !current(selection) || typeof scope !== "string" || selection.scope !== scope) {
@@ -566,6 +567,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
         return versioned({ stream: "plan" }, scope, version,
           (key, attempt) => ipc.planWorktree(key, scope, { version, action, attempt }));
       },
+      reflog: (scope, reference) => inspect(scope, "checkingReflog", (key, id) => ipc.reflog(key, id, reference)),
       remotes: scope => inspect(scope, "checkingRemotes", ipc.remotes),
       graph: (scope, version, next) => page("history", scope, version, next, ipc.graph),
       search: (scope, version, query, next) => page("search", scope, version, next,

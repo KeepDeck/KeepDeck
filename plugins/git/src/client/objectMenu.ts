@@ -17,7 +17,7 @@ export type WorktreeTarget = { kind: "create"; commit: string; branch: string | 
 export function actionsFor(item: GitItem, workspace: WorkspaceSnapshot, graph: GraphModel,
   activate: (item: NavigationItem) => void, copy: (value: string) => void,
   plan?: (target: PlanTarget) => void,
-  branches?: { current: string | null; open(target: BranchTarget): void },
+  branches?: { current: string | null; open(target: BranchTarget): void; reflog(reference: string | null): void },
   remotes?: { writable: boolean; open(target: RemoteSelection): void },
   worktrees?: { cwd?: string; writable: boolean; open(target: WorktreeTarget): void },
   ranges?: { left?: string; version: string; pin(oid: string): void; show(choice: GitRangeChoice): void }): MenuAction[] {
@@ -85,6 +85,9 @@ export function actionsFor(item: GitItem, workspace: WorkspaceSnapshot, graph: G
       if (name.startsWith("refs/heads/")) actions.push(...createWorktree(item.commit, name.slice("refs/heads/".length)));
       if (!tag) actions.push(...integrate(item.commit, name));
     }
+    if (branches && name?.startsWith("refs/heads/") && !item.symbolic) {
+      actions.push({ id: "reflog", label: "Show branch reflog…", onSelect: () => branches.reflog(name) });
+    }
     // Escaped display names cannot round-trip through the text clipboard.
     if (name) actions.push({
       id: "copy", label: tag ? "Copy tag name" : "Copy branch name",
@@ -118,6 +121,9 @@ export function actionsFor(item: GitItem, workspace: WorkspaceSnapshot, graph: G
   if (!cwd) return [];
   const actions: MenuAction[] = [];
   if (!item.standalone) actions.push({ id: "open", label: "Open working directory", onSelect: () => activate(item) });
+  if (branches && worktrees?.cwd === cwd) {
+    actions.push({ id: "reflog", label: "Show HEAD reflog…", onSelect: () => branches.reflog(null) });
+  }
   if (worktrees && tree) {
     if (item.standalone && canOpenWorktree(tree, worktrees.cwd)) actions.push({
       id: "workspace", label: "Open as workspace…", onSelect: () => worktrees.open({ kind: "open", tree }),

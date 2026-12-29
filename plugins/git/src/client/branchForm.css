@@ -57,6 +57,17 @@
 .kdg-plan-form p { margin: 0; line-height: 1.5; }
 .kdg-plan-form [role="alert"] { color: var(--kd-warn-strong); }
 .kdg-plan-form > button { justify-self: start; max-width: 100%; white-space: normal; }
+.kdg-reflog > .kdg-plan-source {
+  padding-block-start: 10px;
+  border-block-start: 1px solid var(--kd-seam-strong);
+}
+.kdg-reflog-tips {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+  align-items: center;
+  font-family: var(--kd-font-mono);
+}
 .kdg-remote-list {
   margin-block-start: 4px;
   white-space: pre-wrap;

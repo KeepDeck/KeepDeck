@@ -10,6 +10,7 @@ import "./branchForm.css";
 
 function consequence(plan: GitBranchPlan) {
   switch (plan.action.kind) {
+    case "restore": return "Save this reflog position on a new branch. The current branch, index and working tree stay unchanged.";
     case "create": return "Create the branch at this commit and stay on the current checkout.";
     case "rename": return "Rename the local branch and its tracking configuration.";
     case "switch": return "Update the working tree and switch to this local branch.";
@@ -38,7 +39,7 @@ export function BranchForm({ git, snapshot, target, busy, leaving, workspace, te
 }) {
   const { kind, reference, oid } = target;
   const local = reference?.startsWith("refs/heads/") ? reference.slice("refs/heads/".length) : null;
-  const named = kind === "create" || kind === "rename";
+  const named = kind === "create" || kind === "restore" || kind === "rename";
   const [name, setName] = useState(kind === "rename" ? local ?? "" : "");
   const [review, setReview] = useState(!named);
   const [result, setResult] = useState<GitResult<GitBranchPlan>>();
@@ -75,8 +76,8 @@ export function BranchForm({ git, snapshot, target, busy, leaving, workspace, te
       <header><strong>{label}</strong><Button size="sm" ref={cancel} onClick={close}>Cancel</Button></header>
       {!oid ? <p role="status">Make a first commit or choose a reference with a local commit.</p> : <>
         <div className="kdg-plan-source">
-          <span>{kind === "create" ? "Start from" : "Target"}</span>
-          {reference && <bdi>{gitName(reference)}</bdi>}
+          <span>{kind === "restore" ? "Reflog position" : kind === "create" ? "Start from" : "Target"}</span>
+          {reference ? <bdi>{gitName(reference)}</bdi> : kind === "restore" && <bdi>HEAD</bdi>}
           <code className="kd-selectable">{oid}</code>
         </div>
         {named && <label>{kind === "rename" ? "New branch name" : "Branch name"}

@@ -115,6 +115,7 @@ function fixture(doors?: Parameters<typeof createGitOperations>[3]) {
     compareCommit: vi.fn<typeof gitOperations.compareCommit>(),
     file: vi.fn<typeof gitOperations.file>(),
     fileTrace: vi.fn<typeof gitOperations.fileTrace>(),
+    reflog: vi.fn<typeof gitOperations.reflog>(),
     planContact: vi.fn<typeof gitOperations.planContact>(),
     inspectContact: vi.fn<typeof gitOperations.inspectContact>(),
     cancelContact: vi.fn<typeof gitOperations.cancelContact>(),

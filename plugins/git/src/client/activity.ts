@@ -57,7 +57,7 @@ export const branchRefusals = {
 };
 
 export const branchLabels = {
-  create: "Create branch", rename: "Rename branch", switch: "Switch branch",
+  create: "Create branch", restore: "Save as new branch", rename: "Rename branch", switch: "Switch branch",
   delete: "Delete branch", detach: "Detach HEAD",
 } satisfies Record<GitBranchAction["kind"], string>;
 
