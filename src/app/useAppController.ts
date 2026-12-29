@@ -111,7 +111,7 @@ export function useAppController(runtime: AppRuntime) {
     [installedPlugins],
   );
   const settings = useSettings();
-  const { restoring, frozen } = usePersistence(runtime.deckPersistence);
+  const { restoring, waitingForHost, frozen } = usePersistence(runtime.deckPersistence);
   const [frozenAck, setFrozenAck] = useState(false);
   const spawnCtx = useSpawnContext(runtime.spawnContext);
   const orchestrator = runtime.orchestrator;
@@ -455,8 +455,8 @@ export function useAppController(runtime: AppRuntime) {
     onUp: openTeam ? () => void runtime.stageActions.leaveTeam(shownWs.id) : null,
   };
 
-  if (restoring || !spawnCtx || !settings) {
-    return { ready: false as const };
+  if (restoring || waitingForHost || !spawnCtx || !settings) {
+    return { ready: false as const, waitingForHost };
   }
   /** The open team's shape, as the arrangement's snapshot says it. */
   const openShape = openTeam ? teamShapeOf(arrangement, openTeam.id) : null;

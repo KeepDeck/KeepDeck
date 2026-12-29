@@ -77,7 +77,17 @@ function App({ runtime }: { runtime: AppRuntime }) {
     (agent: string) => liveOutsideSessions(spawnPlugins, agent),
     [spawnPlugins],
   );
-  if (!controller.ready) return <div className="deck" />;
+  if (!controller.ready) {
+    return (
+      <div className="deck">
+        {controller.waitingForHost && (
+          <div className="deck__overlay deck__waiting" role="status">
+            Waiting for KeepDeck to enable saving. If this continues, restart KeepDeck.
+          </div>
+        )}
+      </div>
+    );
+  }
   const {
     active,
     activeView,

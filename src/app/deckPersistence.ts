@@ -17,6 +17,8 @@ const SAVE_MAX_WAIT_MS = 2_000;
 
 export interface DeckPersistenceSnapshot {
   restoring: boolean;
+  /** A usable deck is loaded but this page cannot save it yet. */
+  waitingForHost: boolean;
   frozen: DeckPark | null;
   /** How the deck loaded; null while it is still loading. With the deck as
    * hydrated, this is the boot snapshot the lifecycle's handshake reads. */
@@ -49,7 +51,7 @@ export function createDeckPersistence(
 ): DeckPersistence {
   const actions = createDeckActions(deck);
   const listeners = new Set<() => void>();
-  let snapshot: DeckPersistenceSnapshot = { restoring: true, frozen: null, load: null };
+  let snapshot: DeckPersistenceSnapshot = { restoring: true, waitingForHost: false, frozen: null, load: null };
   let load: DeckLoad = "loaded";
   let loaded = false;
   let connected = false;
@@ -70,6 +72,7 @@ export function createDeckPersistence(
   function emit(next: DeckPersistenceSnapshot): void {
     if (
       next.restoring === snapshot.restoring &&
+      next.waitingForHost === snapshot.waitingForHost &&
       next.frozen === snapshot.frozen &&
       next.load === snapshot.load
     ) {
@@ -197,6 +200,7 @@ export function createDeckPersistence(
         load = "newer";
         emit({
           restoring: true,
+          waitingForHost: false,
           frozen: {
             kind: "newer-build",
             version: result.version,
@@ -231,7 +235,7 @@ export function createDeckPersistence(
               "web:persist",
               `quarantine itself failed: ${errorMessage(error)}`,
             );
-            emit({ restoring: true, frozen: { kind: "unreadable" }, load: null });
+            emit({ restoring: true, waitingForHost: false, frozen: { kind: "unreadable" }, load: null });
           },
         );
       }
@@ -247,13 +251,13 @@ export function createDeckPersistence(
       );
       frozen = true;
       load = "readFailed";
-      emit({ restoring: true, frozen: { kind: "unreadable" }, load: null });
+      emit({ restoring: true, waitingForHost: false, frozen: { kind: "unreadable" }, load: null });
     })
     .finally(() => {
       if (disposed) return;
       loaded = true;
       deckChanged();
-      emit({ restoring: false, frozen: snapshot.frozen, load });
+      emit({ restoring: false, waitingForHost: !connected && !frozen, frozen: snapshot.frozen, load });
     });
 
   return {
@@ -265,6 +269,7 @@ export function createDeckPersistence(
     connected() {
       if (connected || disposed) return;
       connected = true;
+      if (snapshot.waitingForHost) emit({ ...snapshot, waitingForHost: false });
       reconcileSave();
     },
     dispose() {

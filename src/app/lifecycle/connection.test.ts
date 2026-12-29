@@ -285,6 +285,45 @@ describe("connectLifecycle", () => {
     r.connection.dispose();
   });
 
+  it.each(["loaded", "quarantined"] as const)("unlocks %s once on the exact delayed acknowledgement after a lost reply", async load => {
+    const r = rig();
+    r.ports.handshake.mockRejectedValueOnce(new Error("reply lost"));
+    r.load(load);
+    await settled();
+    r.hear(1, STARTS.seq, true, [remove], PAGE - 1);
+    r.hear(2, STARTS.seq, false, [remove]);
+    r.hear(3, STARTS.seq - 1, true, [remove]);
+    await settled();
+    expect(r.connection.failed()).toBe(false);
+    expect(r.connection.taken()).toBeNull();
+    expect(r.booted).not.toHaveBeenCalled();
+    expect(r.carry).not.toHaveBeenCalled();
+    expect(r.ports.sendStartFacts).not.toHaveBeenCalled();
+    r.hear(4, STARTS.seq, true, [remove]);
+    await settled();
+    r.hear(5, STARTS.seq);
+    expect(r.connection.taken()).toBe(STARTS.seq);
+    expect(r.ports.handshake).toHaveBeenCalledOnce();
+    expect(r.booted).toHaveBeenCalledOnce();
+    expect(r.carry).toHaveBeenCalledExactlyOnceWith(remove);
+    expect(r.resumeStarts).not.toHaveBeenCalled();
+    r.connection.dispose();
+  });
+
+  it("releases a lost handshake on replacement without starting the old page", async () => {
+    const r = rig();
+    r.ports.handshake.mockRejectedValueOnce(new Error("reply lost"));
+    r.load("loaded");
+    await settled();
+    r.hear(1, STARTS.seq, true, [remove], PAGE + 1, PAGE + 1);
+    r.hear(2, STARTS.seq, true, [remove]);
+    await settled();
+    expect(r.connection.failed()).toBe(true);
+    expect(r.booted).not.toHaveBeenCalled();
+    expect(r.carry).not.toHaveBeenCalled();
+    expect(r.ports.sendStartFacts).not.toHaveBeenCalled();
+  });
+
   it.each(["cold", "resume"])("retries the first %s facts until its own page confirms them", async mode => {
     vi.useFakeTimers();
     const r = rig();

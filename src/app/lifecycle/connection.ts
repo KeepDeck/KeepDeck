@@ -71,6 +71,16 @@ export function connectLifecycle(deps: LifecycleConnectionDeps): LifecycleConnec
     return snapshot.starts.seq;
   }
 
+  /** Busy needs the existing machine. A lost reply needs proof of this
+   * particular request. Disposal releases either wait without a timer. */
+  async function waitForBoot(ready: () => boolean) {
+    if (ended || ready()) return;
+    await new Promise<void>((resolve) => {
+      confirmBoot = () => { if (ended || ready()) resolve(); };
+    });
+    confirmBoot = undefined;
+  }
+
   function acknowledge() {
     if (firstSeq === null || ended) return;
     const seq = confirmed();
@@ -142,7 +152,7 @@ export function connectLifecycle(deps: LifecycleConnectionDeps): LifecycleConnec
       if (page > deps.page) return dispose();
       if (page !== deps.page) return;
       deps.snapshot.receive(heard.versioned);
-      if (confirmBoot && hasBoot()) confirmBoot();
+      confirmBoot?.();
       acknowledge();
     });
     if (ended) return;
@@ -151,10 +161,14 @@ export function connectLifecycle(deps: LifecycleConnectionDeps): LifecycleConnec
     let handshakeSeq: number | null = null;
     if (!hasBoot()) {
       const facts = deps.starts.current();
-      const reply = await deps.ports.handshake(deckFactsOf(workspaces), load, facts).catch((error: unknown) => {
-        // A transport failure can follow the snapshot proving this exact
-        // handshake landed. An explicit refusal still wins below.
-        if (confirmed() !== facts.seq) throw error;
+      const reply = await deps.ports.handshake(deckFactsOf(workspaces), load, facts).catch(async (error: unknown) => {
+        if (load !== "loaded" && load !== "quarantined") throw error;
+        // A transport failure can precede the snapshot proving the write
+        // landed. No second handshake, and no new facts until that proof.
+        if (!ended && confirmed() !== facts.seq) {
+          deps.warn("lifecycle: waiting for the boot snapshot after a lost reply");
+          await waitForBoot(() => confirmed() === facts.seq);
+        }
         return null;
       });
       if (ended) return;
@@ -173,10 +187,7 @@ export function connectLifecycle(deps: LifecycleConnectionDeps): LifecycleConnec
       // Busy can beat the subscription's first snapshot. An earlier
       // closed barrier is not evidence that the machine took any facts.
       if (load !== "loaded") return fail(`lifecycle: cannot resume with deck load ${load}`);
-      if (!hasBoot()) {
-        await new Promise<void>(resolve => { confirmBoot = resolve; });
-        confirmBoot = undefined;
-      }
+      await waitForBoot(hasBoot);
       if (ended) return;
       const snapshot = deps.snapshot.current();
       if (!snapshot?.open || !snapshot.starts) return fail("lifecycle: no active start facts to resume");

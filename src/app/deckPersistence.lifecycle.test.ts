@@ -83,8 +83,10 @@ describe("the deck's boot snapshot and saved revisions", () => {
     await vi.runAllTimersAsync();
     expect(persistence.getSnapshot().load).toBe("loaded");
     expect(store.revision()).toBeGreaterThan(81);
+    expect(persistence.getSnapshot().waitingForHost).toBe(true);
     expect(ipc.saveDeckState).not.toHaveBeenCalled();
     persistence.connected();
+    expect(persistence.getSnapshot().waitingForHost).toBe(false);
     await vi.runAllTimersAsync();
     expect(ipc.saveDeckState).toHaveBeenCalledExactlyOnceWith(expect.any(String), 2, store.revision(), [
       { workspace: "ws-1", team: "team-1", pane: "pane-1", uuid: null },
@@ -169,7 +171,7 @@ describe("the deck's boot snapshot and saved revisions", () => {
     persistence = createDeckPersistence(store, 1);
     persistence.connected();
     await vi.runAllTimersAsync();
-    expect(persistence.getSnapshot()).toEqual({ restoring: false, frozen: { kind: "unreadable" }, load: "quarantineFailed" });
+    expect(persistence.getSnapshot()).toEqual({ restoring: false, waitingForHost: false, frozen: { kind: "unreadable" }, load: "quarantineFailed" });
 
     store.dispatch({
       type: "createWorkspace",
