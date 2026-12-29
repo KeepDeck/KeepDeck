@@ -141,20 +141,27 @@ function answerTo(host: Pick<Host, "tape">, id: unknown): object | null {
   return null;
 }
 
-/** The arguments of every call of `cmd` from `mark` on that the app has
- * answered. */
+type SettledCall = { args: unknown; ok: unknown } | { args: unknown; error: unknown };
+
+/** Match each answered request with its outcome by pipe id, in call order. */
+export function settledCalls(host: Pick<Host, "tape">, cmd: string, mark = 0): SettledCall[] {
+  return asked(host, cmd, mark).flatMap<SettledCall>(({ id, args }) => {
+    const reply = answerTo(host, id);
+    if (reply === null) return [];
+    return "error" in reply ? [{ args, error: reply.error }] : [{ args, ok: field(reply, "ok") }];
+  });
+}
+
+/** Arguments of all answered calls, including those the app rejected. */
 export function repliedTo(host: Pick<Host, "tape">, cmd: string, mark = 0): unknown[] {
-  return asked(host, cmd, mark).filter(({ id }) => answerTo(host, id) !== null).map(({ args }) => args);
+  return settledCalls(host, cmd, mark).map(({ args }) => args);
 }
 
 /** What the app carried out each call of `cmd` from `mark` on with, in the
  * order they were made — the value of each it has answered, and not
  * failed. */
 export function answersTo(host: Pick<Host, "tape">, cmd: string, mark = 0): unknown[] {
-  return asked(host, cmd, mark).flatMap(({ id }) => {
-    const answer = answerTo(host, id);
-    return answer !== null && "ok" in answer ? [field(answer, "ok")] : [];
-  });
+  return settledCalls(host, cmd, mark).flatMap(reply => "ok" in reply ? [reply.ok] : []);
 }
 
 /** The id of the first machine command of `kind` the page heard, as the
