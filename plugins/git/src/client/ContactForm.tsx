@@ -216,7 +216,8 @@ export function ContactForm({ git, snapshot, remote, busy, leaving, close, fetch
         ? <p role="alert">The server did not advertise this upstream branch. Check the upstream settings.</p>
         : download && fetch && (download.changes.length
         ? <TrackingChanges plan={download} disabled={disabled} start={fetch.start} />
-        : <p role="status">Already up to date · {download.heads} remote branches</p>)}
+        : <p role="status">{pull ? "Tracking refs unchanged. Compare to check your branch." : "Already up to date"}
+            {" · "}{download.heads} remote branches</p>)}
       {result?.ok && "branches" in result.value && <p role="status">Connected. Branches {result.value.branches} · Tags {result.value.tags}.
         {" "}Write access was not checked.</p>}
       {review?.ok && !checking && !result && <>

@@ -835,6 +835,9 @@ it("fast-forwards only the requested upstream after publication and a fresh snap
 
 it.each(["merge", "rebase"] as const)("refuses divergent FF-only then reviews %s without another fetch", async kind => {
   const { git, startPlan, inspectContact } = await pull("diverged", false);
+  expect(host.textContent).toContain("Tracking refs unchanged");
+  expect(host.textContent).not.toContain("Already up to date");
+  expect(git.planIntegration).not.toHaveBeenCalled();
   await act(async () => contactButton("Continue").click());
   await act(async () => fetchButton("Compare before pull").click());
   expect(host.textContent).toContain("Branches have diverged");
