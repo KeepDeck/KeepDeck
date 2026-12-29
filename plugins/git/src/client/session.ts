@@ -40,6 +40,7 @@ interface CommitOptions {
 
 interface Selection {
   target: string;
+  draftKey?: string;
   discovery?: AbortController;
   setup?: AbortController;
   write?: AbortController;
@@ -171,7 +172,8 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     }
     const scope = result.value;
     activity.restore(selection.target, scope.recovery);
-    publish({ scope, recent: activity.forTarget(selection.target, scope.recovery), draft: drafts.get(draftKey(selection.target, scope.head)) ?? "" });
+    selection.draftKey = draftKey(selection.target, scope.head);
+    publish({ scope, recent: activity.forTarget(selection.target, scope.recovery), draft: drafts.get(selection.draftKey) ?? "" });
     void read(selection, scope);
   }
 
@@ -220,6 +222,7 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     const again = selection.queued;
     selection.queued = false;
     const key = draftKey(selection.target, snapshot.head);
+    selection.draftKey = key;
     const keepCheck = state.requirements && state.snapshot && key === draftKey(selection.target, state.snapshot.head)
       && (hasStaged(snapshot.changes) || options.get(key)?.amend);
     publish({
@@ -249,8 +252,8 @@ export function createSession(git: GitOperations, initial: VisibleView) {
 
   function setCommitOptions(next: CommitOptions) {
     const snapshot = state.snapshot;
-    if (!active || !snapshot || state.committing || (next.amend && snapshot.head.kind === "unborn")) return;
-    const key = draftKey(active.target, snapshot.head);
+    if (!active?.draftKey || !snapshot || state.committing || (next.amend && snapshot.head.kind === "unborn")) return;
+    const key = active.draftKey;
     if (next.amend || next.sign) options.set(key, next);
     else options.delete(key);
     publish({ options: options.get(key), commitReview: undefined,
@@ -341,6 +344,24 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     void read(current, scope);
   }
 
+  function renameDraft(target: string, head: GitHead, plan: GitBranchPlan) {
+    if (plan.action.kind !== "rename" || head.kind !== "branch" || typeof head.branch !== "string"
+      || plan.branch !== head.branch || plan.reference !== "refs/heads/" + head.branch
+      || plan.head !== head.oid || plan.target !== head.oid) return;
+    const from = draftKey(target, head);
+    const to = draftKey(target, { ...head, branch: plan.action.name });
+    // A reopened panel may already have edits on the destination branch.
+    if (drafts.has(to) || options.has(to)) return;
+    const message = drafts.get(from);
+    const choice = options.get(from);
+    if (message) drafts.set(to, message);
+    if (choice) options.set(to, choice);
+    drafts.delete(from);
+    options.delete(from);
+    // The editor stays live until the replacement snapshot arrives.
+    if (active?.draftKey === from) active.draftKey = to;
+  }
+
   type Plan = (GitPushPlan & { kind: "push" }) | (GitFetchPlan & { kind: "fetch" }) | GitIntegrationPlan | GitBranchPlan | GitSubmodulePlan | GitResetPlan | GitStashPlan | GitTagPlan | GitRemotePlan | GitWorktreePlan;
   async function runOperation(snapshot: GitSnapshot, action: GitConflictAction | Plan,
     token: string | null, click: MouseEvent) {
@@ -377,6 +398,9 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     pendingActions.delete(target);
     if (disposed) return;
     selection.write = undefined;
+    if (result.ok && result.value === "completed" && action.kind === "branch") {
+      renameDraft(target, snapshot.head, action);
+    }
     activity.operation(target, operation, result.ok ? result.value : result.error, result.receiptId,
       "head" in action && action.kind !== "worktree" && operation !== "clearRewrite" ? action.head ?? undefined : undefined);
     if (state.facts.place === "hidden" || targetOf(state.facts, state.teamId) !== target) return;
@@ -565,8 +589,8 @@ export function createSession(git: GitOperations, initial: VisibleView) {
       if (active && !active.write) void checkDraft(active, true);
     },
     setDraft(text: string) {
-      if (!active || state.committing || !state.scope || text === state.draft) return;
-      const key = draftKey(active.target, state.snapshot?.head ?? state.scope.head);
+      if (!active?.draftKey || state.committing || !state.scope || text === state.draft) return;
+      const key = active.draftKey;
       if (text) drafts.set(key, text);
       else drafts.delete(key);
       const writing = !!text.trim();

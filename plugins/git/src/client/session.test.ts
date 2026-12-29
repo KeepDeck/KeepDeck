@@ -88,6 +88,41 @@ it("publishes a current branch plan once and reconciles a lost reply on reopenin
   session.dispose();
 });
 
+it.each([
+  ["completed", "main", true], ["unknown", "main", false], ["partial", "main", false], ["completed", "other", false],
+] as const)("moves drafts only for a confirmed current branch rename (%s, %s)", async (outcome, branch, moved) => {
+  const git = fixture();
+  const oid = "a".repeat(40);
+  const initial: GitSnapshot = {
+    ...snapshot("root", "first", { kind: "branch", branch: "main", oid }),
+    repository: { graphVersion: "g", ahead: null, behind: null, refs: [], upstream: null, resolved: [], operation: { kind: "none" } },
+  };
+  const plan = {
+    scope: initial.scope, version: initial.version, token: "rename", kind: "branch", head: oid,
+    action: { kind: "rename", name: "next" }, target: oid, branch: "main", reference: "refs/heads/" + branch,
+  } as const;
+  const after = deferred<GitResult<GitSnapshot>>();
+  git.snapshot.mockResolvedValueOnce(ok(initial)).mockReturnValueOnce(after.promise);
+  git.startPlan.mockResolvedValueOnce(ok(outcome));
+  const session = createSession(git, panel);
+  await until(session, s => s.snapshot === initial);
+  session.setDraft("start");
+  session.setCommitOptions({ amend: false, sign: true });
+  const done = session.startPlan(initial, plan, new MouseEvent("click"));
+  await until(session, s => s.loading);
+  session.setDraft("edited during refresh");
+  after.resolve(ok(snapshot("root", "renamed", { kind: "branch", branch: "next", oid })));
+  await done;
+  expect(session.getSnapshot().draft).toBe(moved ? "edited during refresh" : "");
+  expect(session.getSnapshot().options?.sign).toBe(moved ? true : undefined);
+  git.snapshot.mockResolvedValueOnce(ok({ ...initial, version: "again" }));
+  session.refresh();
+  await until(session, s => s.snapshot?.version === "again");
+  expect(session.getSnapshot().draft).toBe(moved ? "" : "edited during refresh");
+  expect(session.getSnapshot().options?.sign).toBe(moved ? undefined : true);
+  session.dispose();
+});
+
 it("refreshes the reminder after a clear without reporting a successful rebase", async () => {
   const git = fixture();
   const head = "b".repeat(40);
