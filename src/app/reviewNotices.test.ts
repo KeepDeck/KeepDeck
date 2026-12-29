@@ -1,0 +1,72 @@
+import { expect, it, vi } from "vitest";
+import { DEFAULT_SETTINGS } from "../domain/settings";
+import { createWorkspaceInstance } from "../domain/workspaceInstance";
+import { createNotificationCenter } from "./notificationCenter";
+import { createReviewNotices } from "./reviewNotices";
+
+const settings = vi.hoisted(() => ({ enabled: true }));
+vi.mock("./settingsManager", () => ({
+  getSettings: () => ({ notifications: { ...DEFAULT_SETTINGS.notifications, enabled: settings.enabled } }),
+  subscribeSettings: () => () => {},
+}));
+const banner = vi.hoisted(() => vi.fn());
+vi.mock("../ipc/notify", () => ({ sendSystemNotification: banner }));
+vi.mock("./windowFocus", () => ({ isWindowFocused: () => false }));
+
+const notice = { id: "unique", review: "r", publication: "p", number: 7 };
+
+function setup() {
+  let active = true;
+  let wake = () => {};
+  const scope = {
+    owner: "owner", key: "key", current: () => active,
+    target: { workspace: "ws-1", instance: createWorkspaceInstance(), team: null, assignedAt: 1 },
+  };
+  const center = createNotificationCenter();
+  const port = {
+    pending: vi.fn(async () => [notice]),
+    received: vi.fn(async () => {}),
+    open: vi.fn(async () => [{ body: "comment", quote: "original" }]),
+    changed: async (cb: () => void) => {
+      wake = cb;
+      return () => {};
+    },
+  };
+  const carrier = createReviewNotices(center.notify, port);
+  carrier.select(scope);
+  carrier.start();
+  return { carrier, scope, center, port, refresh: () => wake(), revoke: () => { active = false; } };
+}
+
+it("reports refusal and retries a lost receipt without bringing a dismissed review back", async () => {
+  settings.enabled = false;
+  const { carrier, scope, center, port, refresh } = setup();
+  await vi.waitFor(() => expect(port.received).toHaveBeenCalledWith(scope, notice, false));
+  expect(center.getNotifications()).toHaveLength(0);
+  settings.enabled = true;
+  port.received.mockRejectedValueOnce(new Error());
+  refresh();
+  await vi.waitFor(() => expect(port.received).toHaveBeenCalledWith(scope, notice, true));
+  expect(center.getNotifications()).toMatchObject([{ tag: "review:unique", source: { publication: "p" } }]);
+  center.clearAllNotifications();
+  refresh();
+  await vi.waitFor(() => expect(port.received).toHaveBeenCalledTimes(3));
+  expect(center.getNotifications()).toHaveLength(0);
+  expect(banner).not.toHaveBeenCalled();
+  carrier.dispose();
+});
+
+it("resolves the stored link on click and discards late content on revocation", async () => {
+  const { carrier, center, revoke } = setup();
+  await vi.waitFor(() => expect(center.getNotifications()).toHaveLength(1));
+  const { source } = center.getNotifications()[0];
+  if (source.type !== "review") throw new Error();
+  const show = vi.fn();
+  await carrier.open(source, show);
+  expect(show).toHaveBeenCalledWith("Review 7", expect.stringContaining("> original\ncomment"));
+  const late = carrier.open(source, show);
+  revoke();
+  await late;
+  expect(show).toHaveBeenCalledTimes(1);
+  carrier.dispose();
+});

@@ -168,7 +168,7 @@ export function createNotificationCenter(): NotificationCenter {
       emit();
       delivered = true;
     }
-    if (prefs.mode !== "app" && weight !== "history") {
+    if (input.source.type !== "review" && prefs.mode !== "app" && weight !== "history") {
       const pause = input.pause ?? bannerPause(notification, weight);
       const verdict = bannerVerdict({
         ...bannerCtx,

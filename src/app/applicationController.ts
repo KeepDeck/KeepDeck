@@ -137,6 +137,7 @@ const UI_UNAVAILABLE_MESSAGE = "The application UI is not available";
  * transposes silently at a call site the compiler cannot help.
  */
 export interface ApplicationControllerDeps {
+  openReview?(source: Extract<Notification["source"], { type: "review" }>, show: (title: string, text: string) => void): void;
   deck: DeckStore;
   plugins: ApplicationPlugins;
   orchestrator: ApplicationOrchestrator;
@@ -162,6 +163,7 @@ export interface ApplicationControllerDeps {
 }
 
 export function createApplicationController({
+  openReview,
   deck,
   plugins,
   orchestrator,
@@ -289,6 +291,14 @@ export function createApplicationController({
               workspace,
             ) !== null,
         );
+        return;
+      }
+      case "review": {
+        const source = notification.source;
+        const current = () => workspaceForNotification(deck.getSnapshot().workspaces, source.workspace);
+        if (current()) openReview?.(source, (title, text) => {
+          if (!disposed && ui?.canOpenDialog() && current()) ui.pushAlert(title, text);
+        });
         return;
       }
       case "tasks": {

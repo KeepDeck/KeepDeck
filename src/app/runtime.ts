@@ -136,6 +136,7 @@ import {
   replyToBridgeHook,
 } from "../ipc/status";
 import { createSessionBinding, type AcceptedBinding } from "./sessionBinding";
+import { createReviewNotices } from "./reviewNotices";
 import { notificationCenter, notify } from "./notificationCenter";
 import { createAgentStatusTracker } from "./agentStatusTracker";
 import { createSessionIndexManager } from "./sessionIndexManager";
@@ -217,6 +218,7 @@ export function createAppRuntime(
   registry: CommandRegistry = commands,
   builtins?: BuiltinPlugins,
 ) {
+  const reviews = createReviewNotices(notify);
   const downloads = new DownloadManager(downloadBackend);
   // A plugin's own process belongs to the workspace on screen when it is
   // started; the deck store is built below, and read only at a launch. A
@@ -240,6 +242,7 @@ export function createAppRuntime(
       failed: (): boolean => lifecycleConnection.failed(),
       subscribe: listener => lifecycleConnection.subscribe(listener),
     }, {
+      onReviewScope: reviews.select,
       pickParent: () => pickFolder("Choose a parent folder for the working directory"),
       async open(cwd): Promise<boolean> {
         const existing = deckStore.getSnapshot().workspaces.find(ws => ws.cwd === cwd);
@@ -780,6 +783,7 @@ export function createAppRuntime(
    * "+ Team" question and `team.create`'s refusal name. */
   const teamsIn = async (path: string) => claimingTeams(await claimsOn(path));
   const application = createApplicationController({
+    openReview: reviews.open,
     registry,
     deck: deckStore,
     plugins,
@@ -949,12 +953,14 @@ export function createAppRuntime(
       usageRepair.start();
       usageReadings.start();
       bannerClicks ??= listenBannerClicks(notificationCenter, application);
+      reviews.start();
       application.start();
     },
     dispose() {
       if (disposed) return;
       disposed = true;
       bannerClicks?.dispose();
+      reviews.dispose();
       application.dispose();
       terminals.dispose();
       deckWrites.dispose();
