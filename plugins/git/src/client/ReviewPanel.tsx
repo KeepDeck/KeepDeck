@@ -122,12 +122,27 @@ export function ReviewPanel({ model, panes, copy, close }: PanelProps) {
   function message(text: string) {
     return <Markdown className="kd-md" text={text} mode="message" onCopyCode={copy} onOpenUrl={url => void copy(url)} />;
   }
-  function post({ revision, author }: ReviewPost) {
+  function report() {
+    return <div className="kdg-review-row" role="status">
+      {state.deliveryFailure && <span>Delivery status unavailable</span>}
+      {state.receipts?.map(row => <span key={row.recipient.kind === "user" ? "user" : row.recipient.assignmentUuid}>
+        {name(row.recipient)} · {delivery[row.status]}
+      </span>)}
+      {state.receipts?.length === 0 && <span>No notifications requested</span>}
+      <Button size="sm" variant="ghost" disabled={loading} onClick={() => void model.check()}>Check delivery</Button>
+    </div>;
+  }
+  function post(item: ReviewPost) {
+    const { revision, author, publicationId } = item;
+    const active = state.delivery?.messageId === revision.message.messageId;
     return (
       <div className="kdg-post" key={revision.message.messageId}>
         <strong>{name(author)}</strong> · Round {revision.round}
         <Button size="sm" variant="ghost" onClick={() => void copy(revision.body)}>Copy</Button>
+        {publicationId && publicationId !== state.delivery?.publicationId &&
+          <Button size="sm" variant="ghost" disabled={loading} onClick={() => void model.check(item)}>Check delivery</Button>}
         {message(revision.body)}
+        {active && report()}
       </div>
     );
   }
@@ -230,10 +245,7 @@ export function ReviewPanel({ model, panes, copy, close }: PanelProps) {
             <span>KeepDeck only</span>
           </div>
         </fieldset>}
-        {state.receipts && state.receipts.length > 0 && <div className="kdg-review-row">
-          {state.receipts.map(row => <span key={name(row.recipient)}>{name(row.recipient)} · {delivery[row.status]}</span>)}
-          <Button size="sm" variant="ghost" disabled={loading} onClick={() => void model.check()}>Check delivery</Button>
-        </div>}
+        {state.delivery && !state.delivery.messageId && report()}
         {!thread && state.threads.map(item => (
           <article key={item.root.revision.threadId}>
             <Location model={model} anchor={item.root.revision.anchor} />

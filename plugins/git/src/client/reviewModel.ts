@@ -1,11 +1,11 @@
 import { sourceFile, type SourceFile } from "@keepdeck/code-kit";
 import type {
-  GitComparison, GitOperations, GitReviewAction, GitReviewFailure, GitReviewResult, ReviewAnchor, ReviewAssignment, ReviewDecision,
+  GitComparison, GitOperations, GitReviewAction, GitReviewFailure, ReviewAnchor, ReviewAssignment, ReviewDecision,
   ReviewDraft, ReviewPage, ReviewPost, ReviewReceipt, ReviewRecipient, ReviewRound, ReviewSummary, ReviewThread, ReviewTransition,
 } from "@keepdeck/plugin-api";
 
 type Span = { side: ReviewAnchor["side"]; first: number; end: number; origin: number };
-type Published = Extract<GitReviewResult, { kind: "publication" }>["publication"];
+type Delivery = { publicationId: string; messageId?: string };
 type Pages = Partial<Record<ReviewPage["kind"], ReviewPage | null>>;
 type State = {
   open: boolean;
@@ -20,8 +20,9 @@ type State = {
   assignment?: ReviewAssignment | null;
   selected: string[];
   recipients: string[];
-  publication?: Published;
+  delivery?: Delivery;
   receipts?: ReviewReceipt[];
+  deliveryFailure?: GitReviewFailure;
   threads: ReviewThread[];
   thread?: ReviewThread;
   replies: ReviewPost[];
@@ -89,12 +90,9 @@ export function createReview(git: Pick<GitOperations, "review">, file: GitCompar
     const answer = await git.review(file, state.snapshot ?? null, action)
       .catch(() => ({ ok: false, error: "unavailable" } as const));
     if (id !== attempt) return;
-    if (!answer.ok) {
-      set({ failure: answer.error });
-      return;
-    }
-    if (state.snapshot && state.snapshot !== answer.snapshot) {
-      set({ failure: "conflict" });
+    if (!answer.ok || (state.snapshot && state.snapshot !== answer.snapshot)) {
+      const reason = answer.ok ? "conflict" : answer.error;
+      set(action.kind === "deliveries" ? { deliveryFailure: reason } : { failure: reason });
       return;
     }
     if ("key" in action) previous = undefined;
@@ -172,7 +170,12 @@ export function createReview(git: Pick<GitOperations, "review">, file: GitCompar
         set({ ...emptyThread, next: {} });
         await page(id, current.reviewUid, { kind: "threads", after: 0 });
       } else if (current && !reviewDrafts(state).length) {
-        set({ ...emptyReview, current: undefined, publication: undefined, receipts: undefined });
+        set({ ...emptyReview, current: undefined, delivery: undefined, receipts: undefined });
+      }
+      if (state.delivery && !state.failure) {
+        // Refresh closes a thread, so show the report in the review even if
+        // the reply from which it was requested is now off the page.
+        await receipts(id, { publicationId: state.delivery.publicationId });
       }
     });
   }
@@ -184,7 +187,7 @@ export function createReview(git: Pick<GitOperations, "review">, file: GitCompar
 
   function select(current?: ReviewRound, published = true) {
     if (state.loading || state.body.trim()) return;
-    set({ ...emptyReview, current, publication: undefined, receipts: undefined, failure: undefined, notice: undefined });
+    set({ ...emptyReview, current, delivery: undefined, receipts: undefined, failure: undefined, notice: undefined });
     if (current && published) return run(id => page(id, current.reviewUid, { kind: "threads", after: 0 }));
   }
 
@@ -200,7 +203,10 @@ export function createReview(git: Pick<GitOperations, "review">, file: GitCompar
 
   function openThread(thread?: ReviewThread) {
     if (state.loading || state.body.trim()) return;
-    set({ ...emptyThread, thread, span: undefined, edit: undefined, next: { threads: state.next.threads } });
+    set({
+      ...emptyThread, thread, span: undefined, edit: undefined, next: { threads: state.next.threads },
+      ...(state.delivery?.messageId ? { delivery: undefined, receipts: undefined } : {}),
+    });
     if (thread) return run(async id => {
       const { threadId, message } = thread.root.revision;
       await page(id, message.reviewUid, { kind: "replies", threadId, after: 0 });
@@ -229,8 +235,9 @@ export function createReview(git: Pick<GitOperations, "review">, file: GitCompar
     });
   }
 
-  async function receipts(id: number, publication: Published) {
-    const answer = await request(id, { kind: "deliveries", publicationId: publication.id });
+  async function receipts(id: number, delivery: Delivery) {
+    set({ delivery, receipts: undefined, deliveryFailure: undefined });
+    const answer = await request(id, { kind: "deliveries", publicationId: delivery.publicationId });
     if (answer?.kind === "deliveries") set({ receipts: answer.items });
   }
 
@@ -246,13 +253,14 @@ export function createReview(git: Pick<GitOperations, "review">, file: GitCompar
     return run(async id => {
       const result = await request(id, { ...command, key: key(command) });
       if (result?.kind !== "publication") return;
+      const delivery = recipients.length ? { publicationId: result.publication.id } : undefined;
       set({
         ...emptyThread, notice: "published", selected: [], recipients: [], edit: undefined,
-        publication: result.publication, receipts: undefined, next: {},
+        delivery, receipts: undefined, deliveryFailure: undefined, next: {},
         drafts: state.drafts.filter(d => !selected.some(item => d.message.messageId === item.messageId)),
       });
       await page(id, current.reviewUid, { kind: "threads", after: 0 });
-      if (recipients.length && !state.failure) await receipts(id, result.publication);
+      if (delivery && !state.failure) await receipts(id, delivery);
     });
   }
 
@@ -278,7 +286,10 @@ export function createReview(git: Pick<GitOperations, "review">, file: GitCompar
     return run(async id => {
       const result = await request(id, { ...command, key: key(command) });
       if (result?.kind !== "decision" && result?.kind !== "round") return;
-      set({ ...emptyThread, next: {}, notice: "submitted", selected: [] });
+      set({
+        ...emptyThread, next: {}, notice: "submitted", selected: [],
+        ...(state.delivery?.messageId ? { delivery: undefined, receipts: undefined } : {}),
+      });
       await page(id, current.reviewUid, { kind: "threads", after: 0 });
     });
   }
@@ -301,7 +312,12 @@ export function createReview(git: Pick<GitOperations, "review">, file: GitCompar
       if (current) return run(id => page(id, current.reviewUid, cursor));
     },
     earlier() { if (state.before) return run(id => catalog(id, state.before ?? undefined)); },
-    check() { const target = state.publication; if (target) return run(id => receipts(id, target)); },
+    check(post?: ReviewPost) {
+      const target = post ? post.publicationId && {
+        publicationId: post.publicationId, messageId: post.revision.message.messageId,
+      } : state.delivery;
+      if (target) return run(id => receipts(id, target));
+    },
   };
 }
 

@@ -251,6 +251,45 @@ it("keeps the staged draft across a failed check and a retry without probing on 
   expect(field.value).toBe("Update notes");
 });
 
+it("checks a past publication in place and keeps retry available if the first request fails", async () => {
+  const { host, click, git } = await mount();
+  const review = vi.mocked(git.review);
+  const scope = { snapshot: "s", recipients: [], ok: true as const };
+  const summary = { current: { reviewUid: "uid", number: 2 }, number: 7, snapshot: "s" };
+  const revision = {
+    message: { reviewUid: "uid", messageId: "m" }, body: "Check this", threadId: "thread",
+    round: 1, version: 1, anchor: null,
+  };
+  review.mockResolvedValueOnce({ ...scope, result: { kind: "drafts", items: [] } })
+    .mockResolvedValueOnce({ ...scope, result: { kind: "reviews", items: [summary], before: null } })
+    .mockResolvedValueOnce({ ...scope, result: {
+      kind: "review", review: summary, assignment: null, next: null,
+      items: { kind: "threads", rows: [{
+        root: { author: { kind: "user" }, publicationId: "past", revision }, status: "open", version: 0,
+        canMarkReady: false, canDecide: false, canReopen: false,
+      }] },
+    } })
+    .mockResolvedValueOnce({ ok: false, error: "unavailable" })
+    .mockResolvedValueOnce({ ...scope, result: {
+      kind: "deliveries", items: [{ recipient: { kind: "user" }, status: "delivered" }],
+    } });
+  await click("Unstaged, Modified, notes");
+  await click("Code review");
+  const field = present(host.querySelector<HTMLSelectElement>('select[aria-label="Review"]'), "review");
+  await act(async () => {
+    field.value = "uid";
+    field.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await click("Check delivery");
+  const report = () => host.querySelector(".kdg-post [role=status]")?.textContent;
+  expect(report()).toContain("Delivery status unavailable");
+  await click("Check delivery");
+  expect(report()).toContain("Delivered");
+  expect(report()).not.toContain("unavailable");
+  expect(review.mock.calls.slice(3).map(([, , action]) => action))
+    .toEqual(Array(2).fill({ kind: "deliveries", publicationId: "past" }));
+});
+
 it("keeps revocation available when the assigned agent is no longer in the checkout", async () => {
   const { host, click, button, git, pairs } = await mount();
   const review = vi.mocked(git.review);

@@ -161,3 +161,36 @@ it("keeps an earlier selection in the picker and refreshes the exact round a new
   await model.save();
   expect(review.mock.calls.at(-1)?.[2]).toMatchObject({ kind: "create", review: current });
 });
+
+it("retries a failed receipt check with the same publication, including on Refresh, without republishing", async () => {
+  const review = vi.fn<GitOperations["review"]>()
+    .mockResolvedValueOnce(reply({ kind: "drafts", items: [draft] }))
+    .mockResolvedValueOnce(reply({ kind: "reviews", items: [], before: null }))
+    .mockResolvedValueOnce(reply({ kind: "publication", publication: { id: "batch", reviewUid: "uid", number: 78, round: 2 } }))
+    .mockResolvedValueOnce(history)
+    .mockRejectedValueOnce(new Error("network"))
+    .mockResolvedValueOnce(reply({ kind: "deliveries", items: [{ recipient: { kind: "user" }, status: "pending" }] }))
+    .mockResolvedValueOnce(reply({ kind: "drafts", items: [] }))
+    .mockResolvedValueOnce(reply({ kind: "reviews", items: [summary], before: null }))
+    .mockResolvedValueOnce(history)
+    .mockResolvedValueOnce(reply({ kind: "deliveries", items: [{ recipient: { kind: "user" }, status: "delivered" }] }));
+  const model = createReview({ review }, file);
+  await model.refresh();
+  model.select(current, false);
+  model.toggleDraft("draft");
+  model.toggleRecipient("seat");
+  await model.publish();
+  expect(model.getSnapshot()).toMatchObject({
+    notice: "published", delivery: { publicationId: "batch" }, deliveryFailure: "unavailable", failure: undefined,
+  });
+  await model.check();
+  expect(model.getSnapshot().receipts?.[0].status).toBe("pending");
+  expect(model.getSnapshot().deliveryFailure).toBeUndefined();
+  await model.refresh();
+  expect(model.getSnapshot().receipts?.[0].status).toBe("delivered");
+  const actions = review.mock.calls.map(([, , action]) => action);
+  expect(actions.filter(a => a.kind === "publish")).toHaveLength(1);
+  expect(actions.filter(a => a.kind === "deliveries")).toEqual(
+    Array(3).fill({ kind: "deliveries", publicationId: "batch" }),
+  );
+});
