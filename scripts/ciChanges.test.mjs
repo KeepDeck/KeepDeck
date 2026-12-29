@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, syml
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
+import ts from "typescript";
 import { afterEach, describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import { changedFiles, covers, levelOf, levelOfAll, needsOf } from "./ci-changes.mjs";
@@ -175,11 +176,21 @@ describe("the pipeline's own files", () => {
     for (let path = pending.pop(); path; path = pending.pop()) {
       if (run.has(path)) continue;
       run.add(path);
-      for (const [, name] of read(path).matchAll(/from "(\.\.?\/[^"]+)"/g)) pending.push(join(dirname(path), name));
-      for (const [, script] of read(path).matchAll(/"(scripts\/[\w./-]+\.(?:mjs|sh))"/g)) pending.push(script);
+      const source = read(path);
+      // Some scripts bundle virtual entry points with their own relative imports.
+      if (/\.[cm]?js$/.test(path)) {
+        const file = ts.createSourceFile(path, source, ts.ScriptTarget.Latest);
+        for (const statement of file.statements) {
+          if (!ts.isImportDeclaration(statement) && !ts.isExportDeclaration(statement)) continue;
+          const name = statement.moduleSpecifier;
+          if (name && ts.isStringLiteral(name) && /^\.\.?\//.test(name.text)) pending.push(join(dirname(path), name.text));
+        }
+      }
+      for (const [, script] of source.matchAll(/"(scripts\/[\w./-]+\.(?:mjs|sh))"/g)) pending.push(script);
     }
     expect([...run]).toEqual(expect.arrayContaining([
       "scripts/ci-archive.sh", "scripts/regen-task-store.sh", "scripts/build-plugins.mjs", "scripts/lib/entry.mjs",
+      "plugins/opencode-common/resources/keepdeck-plugin/deck-tools.js",
     ]));
     expect([...run].filter((file) => !covers(levelOf(file), "web"))).toEqual([]);
   });
