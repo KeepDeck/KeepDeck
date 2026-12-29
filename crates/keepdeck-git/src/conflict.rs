@@ -1,6 +1,7 @@
-//! Text conflicts in a full checkout. The caller owns checkout access and
-//! serializes writes. Saving changes only the working file, never its stages.
+//! Unmerged paths in a full checkout. Saving edits only the working file.
+//! Resolving publishes stage zero or a deletion under Git's locks.
 mod blocks;
+mod resolve;
 mod save;
 
 use crate::{
@@ -14,6 +15,7 @@ use sha2::{Digest, Sha256};
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+pub use resolve::{resolve, Choice};
 pub use save::save;
 pub const MAX_BYTES: usize = blob::BLOB_MAX_BYTES;
 

@@ -13,7 +13,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 use std::process::Stdio;
 
-pub(super) struct Edit<'a> {
+pub(crate) struct Edit<'a> {
     base: &'a Base,
     inputs: &'a mut Inputs,
     scratch: tempfile::TempDir,
@@ -42,7 +42,12 @@ impl<'a> Edit<'a> {
         })
     }
 
-    fn git(&self, args: &[&str], paths: &[Vec<u8>], cap: usize) -> Result<Vec<u8>, Error> {
+    pub(crate) fn git(
+        &self,
+        args: &[&str],
+        paths: &[Vec<u8>],
+        cap: usize,
+    ) -> Result<Vec<u8>, Error> {
         let ignore = args.first() == Some(&"check-ignore");
         let stdin = if paths.is_empty() {
             Stdio::null()
@@ -110,7 +115,7 @@ impl<'a> Edit<'a> {
         }
     }
 
-    fn attributes(&mut self, paths: &[Vec<u8>]) -> Result<(), Error> {
+    pub(crate) fn attributes(&mut self, paths: &[Vec<u8>]) -> Result<(), Error> {
         let attrs = self.git(
             &["check-attr", "--all", "-z", "--stdin"],
             paths,
@@ -139,7 +144,7 @@ impl<'a> Edit<'a> {
     // Even *reading* a split index freshens sharedindex.*. Probe the copy
     // with an isolated private Git directory. A required shared base cannot
     // be opened there, regardless of the current core.splitIndex setting.
-    fn standalone(&self) -> Result<(), Error> {
+    pub(crate) fn standalone(&self) -> Result<(), Error> {
         let layout = &self.base.layout;
         fs::write(
             self.scratch.path().join("HEAD"),

@@ -23,7 +23,7 @@ use crate::{
 use std::collections::HashSet;
 use std::io;
 
-pub(crate) use edit::{parse_oid, write_tree};
+pub(crate) use edit::{parse_oid, write_tree, Edit};
 pub(crate) use inputs::Inputs;
 pub(crate) use lock::{Head, Index};
 use Error::{Changed, Invalid, TooLarge, Unavailable, Unsupported};
@@ -33,7 +33,7 @@ pub const MAX_PATHS: usize = 4096;
 const NAME_BYTES: usize = 1024 * 1024;
 // A large checkout's index can be much larger than its working delta.
 // Bound scratch disk, Git output and the time spent copying under index.lock.
-const INDEX_BYTES: usize = 64 * 1024 * 1024;
+pub(crate) const INDEX_BYTES: usize = 64 * 1024 * 1024;
 const WORK_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

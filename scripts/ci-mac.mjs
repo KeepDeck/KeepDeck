@@ -28,6 +28,23 @@ export const MAC_CODE = [
       "a_window_s_frame_dropped_hears_the_displays_no_more_and_its_machine_ends",
     ],
   },
+  {
+    home: "crates/keepdeck-git/", crate: "keepdeck-git",
+    tests: [
+      "conflict::save::", "conflict::resolve::",
+      "three_blocks_keep_literal_markers_crlf_and_no_final_lf_after_a_manual_save",
+      "external_edits_replacements_and_staging_make_the_old_save_stale",
+      "neither_leaf_nor_ancestor_links_can_redirect_saves",
+      "refuse_binary_oversized_and_cancelled_input_without_exposing_a_partial_document",
+      "working_rejects_remaining_markers_even_after_edits",
+      "binary_add_mode_and_delete_conflicts_publish_only_the_chosen_path",
+      "external_working_edits_require_a_refresh_and_preserve_unrelated_index_data",
+      "protected_metadata_and_symlinks_refuse_replacement_but_working_keeps_attributes",
+      "gitlink_choice_updates_only_the_index_and_leaves_the_directory_alone",
+      "configured_clean_filters_cannot_run_or_resolve_the_path",
+      "custom_acl_is_not_removed_by_either_save_or_resolution",
+    ],
+  },
   // Who is at the other end of a socket, asked by the app's doors, and who
   // started a process, asked by the sessions.
   { home: "crates/keepdeck-pty/", crate: "keepdeck", tests: ["bridge::http::", "unix_door::"] },
