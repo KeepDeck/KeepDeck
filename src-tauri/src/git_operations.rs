@@ -5,8 +5,9 @@ use crate::window_frame::MAIN;
 use keepdeck_fsm_runtime::At;
 use keepdeck_git_operations::domain::wire::{
     GitCommitPage, GitCommitRange, GitCommitRequest, GitComparison, GitFailure, GitFile,
-    GitFileRequest, GitGraphPage, GitGraphRequest, GitLocalRequest, GitNotice, GitScope, GitSearch,
-    GitSnapshot, GitTarget, GitTreeDirectory, GitTreePage,
+    GitFileRequest, GitGraphPage, GitGraphRequest, GitIndexDecision, GitIndexOutcome, GitIndexPlan,
+    GitIndexRequest, GitLocalRequest, GitNotice, GitScope, GitSearch, GitSnapshot, GitTarget,
+    GitTreeDirectory, GitTreePage,
 };
 use keepdeck_git_operations::domain::Roots;
 use keepdeck_git_operations::infrastructure::GitOperations;
@@ -30,9 +31,16 @@ fn latest(states: &Lifecycle) -> Roots {
     }
 }
 
-pub fn start(mut states: Lifecycle) -> GitOperations {
+pub fn start(
+    machine: keepdeck_lifecycle::infrastructure::requester::Requester,
+    locks: crate::worktree::RepoLocks,
+) -> GitOperations {
+    let mut states = machine.machine().state();
     let source = states.clone();
     let service = GitOperations::start(
+        move |target, generation, layout, publish| {
+            locks.with_index(&machine, target, generation, layout, publish)
+        },
         move || latest(&source),
         |checkout, signal| {
             let layout = checkout.layout();
@@ -127,6 +135,31 @@ pub async fn git_operations_snapshot<R: Runtime>(
 ) -> Result<GitSnapshot, GitFailure> {
     main_page(&webview)?;
     git.snapshot(owner, scope).await
+}
+
+#[tauri::command]
+pub async fn git_operations_prepare_index<R: Runtime>(
+    webview: Webview<R>,
+    git: tauri::State<'_, GitOperations>,
+    owner: String,
+    scope: String,
+    request: GitIndexRequest,
+) -> Result<GitIndexPlan, GitFailure> {
+    main_page(&webview)?;
+    git.prepare_index(owner, scope, request).await
+}
+
+#[tauri::command]
+pub async fn git_operations_decide_index<R: Runtime>(
+    webview: Webview<R>,
+    git: tauri::State<'_, GitOperations>,
+    owner: String,
+    scope: String,
+    id: String,
+    decision: GitIndexDecision,
+) -> Result<GitIndexOutcome, GitFailure> {
+    main_page(&webview)?;
+    git.decide_index(owner, scope, id, decision).await
 }
 
 #[tauri::command]
@@ -359,11 +392,28 @@ mod tests {
                     .status()
                     .unwrap()
                     .success());
-                assert!(git()
-                    .args(["add", "--", "test.txt"])
-                    .status()
-                    .unwrap()
-                    .success());
+                // APFS cannot create a lock for the non-UTF-8 branch above.
+                let current = call("git_operations_snapshot", check.clone()).unwrap();
+                // Exercise both commands through the real lifecycle and repo locks.
+                let plan = call("git_operations_prepare_index", json!({
+                    "owner":owner, "scope": opened["scope"],
+                    "request":{"version":current["version"], "attempt":1, "indices":[0], "action":"stage"}
+                })).unwrap();
+                assert_eq!(plan["changes"][0]["path"], "test.txt");
+                let apply = json!({"owner":owner, "scope": opened["scope"], "id":plan["id"], "decision":"apply"});
+                assert_eq!(
+                    call("git_operations_decide_index", apply.clone()),
+                    Ok(json!("applied"))
+                );
+                assert_eq!(
+                    git().args(["show", ":test.txt"]).output().unwrap().stdout,
+                    b"first"
+                );
+                assert_eq!(
+                    call("git_operations_decide_index", apply),
+                    Ok(json!("applied"))
+                );
+
                 assert!(git()
                     .args([
                         "-c",

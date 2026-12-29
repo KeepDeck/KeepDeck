@@ -3,6 +3,7 @@
 
 pub(crate) mod comparison;
 mod graph;
+pub(crate) mod index;
 pub(crate) use graph::{Listing, Revision, Stream};
 pub mod wire;
 
@@ -48,6 +49,7 @@ struct Selection {
     notice: Notice,
     graph: graph::Graph,
     comparison: comparison::Comparison,
+    index: index::Index,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -98,6 +100,8 @@ pub(crate) struct State {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Observed {
     Selected(GitScope),
+    Plan(wire::GitIndexPlan),
+    Outcome(wire::GitIndexOutcome),
     Notice(GitNotice),
     Snapshot(Box<GitSnapshot>),
     Page(GitGraphPage),
@@ -115,6 +119,33 @@ pub(crate) enum Read {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Event {
+    PrepareIndex {
+        ask: u64,
+        owner: String,
+        key: String,
+        roots: Roots,
+        request: wire::GitIndexRequest,
+    },
+    Prepared {
+        ask: u64,
+        key: String,
+        roots: Roots,
+        result: Result<wire::GitIndexPlan, GitFailure>,
+    },
+    DecideIndex {
+        ask: u64,
+        owner: String,
+        key: String,
+        roots: Roots,
+        id: String,
+        decision: wire::GitIndexDecision,
+    },
+    Applied {
+        ask: u64,
+        key: String,
+        result: Result<wire::GitIndexOutcome, GitFailure>,
+    },
+    ExpireIndex(String),
     Bound(String),
     Revoke(Option<String>),
     Roots(Roots),
@@ -202,6 +233,18 @@ pub(crate) type Reply = Result<Observed, GitFailure>;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Effect {
+    PrepareIndex {
+        ask: u64,
+        key: String,
+        request: wire::GitIndexRequest,
+    },
+    DropIndex,
+    ApplyIndex {
+        ask: u64,
+        key: String,
+        target: GitTarget,
+        generation: u64,
+    },
     AcceptGraph(String),
     AcceptLocal(String),
     StopComparison,
@@ -280,6 +323,7 @@ impl State {
             } else {
                 GitFailure::Revoked
             };
+            old.index.invalidate(graph_cause, effects);
             old.graph.stop(graph_cause, effects);
             old.comparison.stop(graph_cause, effects);
             for ask in [old.pending, old.waiting].into_iter().flatten() {
@@ -305,6 +349,52 @@ impl State {
 
     fn step(&mut self, event: Event, effects: &mut Vec<Effect>) {
         match event {
+            Event::PrepareIndex {
+                ask,
+                owner,
+                key,
+                roots,
+                request,
+            } => {
+                if let Some(selected) = self.reader(roots, &owner, &key, ask, true, effects) {
+                    selected.prepare_index(ask, request, effects);
+                }
+            }
+            Event::Prepared {
+                ask,
+                key,
+                roots,
+                result,
+            } => {
+                self.observe(roots, effects);
+                if let Some(selected) = self.selected.as_mut().filter(|s| s.key == key) {
+                    selected.index.ready(ask, result, effects);
+                }
+            }
+            Event::ExpireIndex(id) => {
+                if let Some(selected) = &mut self.selected {
+                    selected.index.expire(id, effects);
+                }
+            }
+            Event::DecideIndex {
+                ask,
+                owner,
+                key,
+                roots,
+                id,
+                decision,
+            } => {
+                if let Some(selected) = self.reader(roots, &owner, &key, ask, true, effects) {
+                    selected.decide_index(ask, id, decision, effects);
+                }
+            }
+            Event::Applied { ask, key, result } => {
+                // Publication can finish after the initiating view has gone.
+                if let Some(selected) = self.selected.as_mut().filter(|s| s.key == key) {
+                    selected.index.finish(ask, result);
+                }
+                effects.push(Effect::Answer(ask, result.map(Observed::Outcome)));
+            }
             Event::Bound(owner) => {
                 self.clear(GitFailure::Revoked, effects);
                 self.owner = Some(owner);
@@ -354,6 +444,7 @@ impl State {
                     notice: Notice::Quiet,
                     graph: graph::Graph::default(),
                     comparison: comparison::Comparison::default(),
+                    index: index::Index::default(),
                 });
                 effects.push(Effect::Probe {
                     ask,
@@ -543,6 +634,9 @@ impl State {
                     current.extent = Some(scope.extent);
                 }
                 if let Ok(Observed::Snapshot(snapshot)) = &result {
+                    if !current.comparison.matches(&snapshot.version) {
+                        current.index.invalidate(GitFailure::Stale, effects);
+                    }
                     current.comparison.accept(&key, &snapshot.version, effects);
                     if let Some(repo) = &snapshot.repository {
                         current.graph.accept(&key, &repo.graph_version, effects);
@@ -580,12 +674,13 @@ pub(crate) fn work(state: &State) -> Owed<Effect, Event> {
     } else {
         owed
     };
-    s.graph.work(&s.key, owed)
+    s.graph.work(&s.key, s.index.work(owed))
 }
 
 #[cfg(test)]
 mod tests {
     mod graph;
+    mod index;
     use super::*;
     use keepdeck_lifecycle_api::{LiveWorkspace, WorkspaceId};
     use std::collections::BTreeMap;

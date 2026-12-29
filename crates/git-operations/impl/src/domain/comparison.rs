@@ -107,8 +107,12 @@ pub(super) struct Comparison {
 }
 
 impl Comparison {
+    pub(super) fn matches(&self, version: &str) -> bool {
+        self.version.as_deref() == Some(version)
+    }
+
     pub(super) fn accept(&mut self, key: &str, version: &str, effects: &mut Vec<Effect>) {
-        if self.version.as_deref() != Some(version) {
+        if !self.matches(version) {
             self.stop(GitFailure::Stale, effects);
             self.version = Some(version.to_owned());
         }
@@ -122,7 +126,7 @@ impl Comparison {
         request: GitLocalRequest,
         effects: &mut Vec<Effect>,
     ) {
-        if self.version.as_ref() != Some(&request.version) || request.attempt <= self.attempt {
+        if !self.matches(&request.version) || request.attempt <= self.attempt {
             effects.push(Effect::Answer(ask, Err(GitFailure::Stale)));
             return;
         }

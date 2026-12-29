@@ -1,4 +1,6 @@
 mod comparison;
+mod index;
+pub use index::*;
 mod revision;
 pub use comparison::*;
 use keepdeck_lifecycle_api::{TeamId, WorkspaceId};

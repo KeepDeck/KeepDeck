@@ -400,7 +400,7 @@ fn compose<R: tauri::Runtime>(
             let sessions = tauri::async_runtime::block_on(async move { session_machine::SessionMachine::start(waits.stop_grace) });
             let locks = app.state::<worktree::RepoLocks>().inner().clone();
             let stores = std::sync::Arc::new(lifecycle::AppStores::new(app.handle().clone()));
-            let doors = std::sync::Arc::new(lifecycle::AppDoors::new(sessions.clone(), locks, stores));
+            let doors = std::sync::Arc::new(lifecycle::AppDoors::new(sessions.clone(), locks.clone(), stores));
             let lifecycle = tauri::async_runtime::block_on(async move { lifecycle::Lifecycle::start(doors, home) });
             // The sessions' watcher and the stores' commit gate hold the
             // machine's requester rather than look it up in the managed
@@ -414,8 +414,8 @@ fn compose<R: tauri::Runtime>(
             // The tasks' boards follow the machine's facts of their
             // workspaces, and write through the same gate.
             let states = lifecycle.requester().machine().state();
-            let git_states = states.clone();
-            app.manage(tauri::async_runtime::block_on(async move { git_operations::start(git_states) }));
+            let git_machine = lifecycle.requester();
+            app.manage(tauri::async_runtime::block_on(async move { git_operations::start(git_machine, locks) }));
             let tasks_gate = gate.clone();
             let carried_from = lifecycle.requester();
             let answer: tasks::Answer = std::sync::Arc::new(move |id, outcome| {
@@ -472,6 +472,8 @@ fn compose<R: tauri::Runtime>(
             git_operations::git_operations_revoke,
             git_operations::git_operations_discover,
             git_operations::git_operations_snapshot,
+            git_operations::git_operations_prepare_index,
+            git_operations::git_operations_decide_index,
             git_operations::git_operations_graph,
             git_operations::git_operations_search,
             git_operations::git_operations_tree,

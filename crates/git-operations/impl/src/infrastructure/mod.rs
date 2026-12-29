@@ -4,6 +4,7 @@
 mod comparison;
 mod content;
 mod graph;
+mod index;
 mod revision;
 mod snapshot;
 mod tree;
@@ -66,6 +67,15 @@ impl GitOperations {
     /// The link also supplies a fresh snapshot at admission and completion
     /// so a delayed watch task cannot extend a directory's lifetime.
     pub fn start(
+        with_index: impl Fn(
+                &GitTarget,
+                u64,
+                &keepdeck_git::layout::Layout,
+                Box<dyn FnOnce() -> Result<(), GitFailure> + '_>,
+            ) -> Result<(), GitFailure>
+            + Send
+            + Sync
+            + 'static,
         latest: impl Fn() -> Roots + Send + Sync + 'static,
         watch: impl Fn(&Checkout, Signal) -> Option<Subscription> + Send + Sync + 'static,
     ) -> Self {
@@ -75,6 +85,8 @@ impl GitOperations {
             latest: latest.clone(),
             pending: pending.clone(),
             pin: None,
+            index: None,
+            with_index: Arc::new(with_index),
             tips: None,
             walk: None,
             search: None,
@@ -346,6 +358,8 @@ struct Handler {
     latest: Source,
     pending: PendingReplies<u64, Reply>,
     watch: Watch,
+    with_index: index::WithIndex,
+    index: Option<index::Slot>,
     pin: Option<(String, Arc<Pin>)>,
     tips: Option<Arc<graph::Tips>>,
     walk: Option<graph::Walk>,
@@ -398,6 +412,16 @@ impl Handler {
 impl Effects<Effect, Event> for Handler {
     fn run(&mut self, effect: Effect, events: &Events<Event>) {
         match effect {
+            Effect::PrepareIndex { ask, key, request } => {
+                self.prepare_index(events, key, ask, request)
+            }
+            Effect::ApplyIndex {
+                ask,
+                key,
+                target,
+                generation,
+            } => self.apply_index(events, key, ask, target, generation),
+            Effect::DropIndex => self.index = None,
             Effect::AcceptLocal(key) => {
                 self.local = self
                     .pin

@@ -65,7 +65,11 @@ async fn an_existing_scope_observes_commits_but_never_follows_a_replacement_inde
     let dir = tmp.path();
     git(dir, &["init", "-q", "-b", "main"]);
     let state = roots(dir);
-    let git_ops = GitOperations::start(move || state.clone(), |_, _| None);
+    let git_ops = GitOperations::start(
+        |_, _, _, publish| publish(),
+        move || state.clone(),
+        |_, _| None,
+    );
     let owner = git_ops.bind().unwrap();
     let scope = git_ops.discover(owner.clone(), target(), 1).await.unwrap();
     assert_eq!(
@@ -124,7 +128,11 @@ async fn a_team_has_its_own_detached_checkout_and_never_uses_a_workspace_fallbac
         );
     let shared = Arc::new(Mutex::new(state));
     let current = shared.clone();
-    let service = GitOperations::start(move || current.lock().unwrap().clone(), |_, _| None);
+    let service = GitOperations::start(
+        |_, _, _, publish| publish(),
+        move || current.lock().unwrap().clone(),
+        |_, _| None,
+    );
     let owner = service.bind().unwrap();
     let selection = GitTarget {
         team: Some(GitTeam {
@@ -245,7 +253,11 @@ async fn delayed_revocation_cannot_displace_a_new_owner() {
     let tmp = tempfile::tempdir().unwrap();
     git(tmp.path(), &["init", "-q", "-b", "main"]);
     let state = roots(tmp.path());
-    let service = GitOperations::start(move || state.clone(), |_, _| None);
+    let service = GitOperations::start(
+        |_, _, _, publish| publish(),
+        move || state.clone(),
+        |_, _| None,
+    );
     let old = service.bind().unwrap();
     let owner = service.bind().unwrap();
     service.revoke(old.clone());
@@ -268,7 +280,11 @@ async fn distinct_non_utf8_head_names_survive_discovery_and_refresh() {
     let dir = tmp.path();
     git(dir, &["init", "-q", "-b", "main"]);
     let state = roots(dir);
-    let service = GitOperations::start(move || state.clone(), |_, _| None);
+    let service = GitOperations::start(
+        |_, _, _, publish| publish(),
+        move || state.clone(),
+        |_, _| None,
+    );
     let owner = service.bind().unwrap();
     let point_at = |byte: u8| {
         let name = [b"refs/heads/topic/".as_slice(), &[byte]].concat();
@@ -304,7 +320,11 @@ async fn refresh_preserves_both_sides_of_a_staged_rename_with_worktree_edits() {
     git(dir, &["mv", "old", "new"]);
     std::fs::write(dir.join("new"), "edited\n").unwrap();
     let state = roots(dir);
-    let git_ops = GitOperations::start(move || state.clone(), |_, _| None);
+    let git_ops = GitOperations::start(
+        |_, _, _, publish| publish(),
+        move || state.clone(),
+        |_, _| None,
+    );
     let owner = git_ops.bind().unwrap();
     let scope = git_ops.discover(owner.clone(), target(), 1).await.unwrap();
     let current = git_ops
@@ -384,6 +404,7 @@ async fn notices_survive_a_gap_between_waiters_and_stop_when_the_owner_leaves() 
     let saved = Arc::new(Mutex::new(None::<Signal>));
     let watch = saved.clone();
     let service = GitOperations::start(
+        |_, _, _, publish| publish(),
         move || state.clone(),
         move |_, signal| {
             *watch.lock().unwrap() = Some(signal);
@@ -448,7 +469,11 @@ async fn one_shot_pages_survive_wip_but_not_new_tips_or_a_replaced_checkout() {
     let dir = tmp.path();
     history(dir);
     let state = roots(dir);
-    let ops = GitOperations::start(move || state.clone(), |_, _| None);
+    let ops = GitOperations::start(
+        |_, _, _, publish| publish(),
+        move || state.clone(),
+        |_, _| None,
+    );
     let owner = ops.bind().unwrap();
     let key = ops
         .discover(owner.clone(), target(), 1)
@@ -525,7 +550,11 @@ async fn linked_checkout_checks_common_shallow_before_open_and_between_pages() {
     );
     git(dir, &["worktree", "add", "-q", "--detach", "linked"]);
     let state = roots(&dir.join("linked"));
-    let ops = GitOperations::start(move || state.clone(), |_, _| None);
+    let ops = GitOperations::start(
+        |_, _, _, publish| publish(),
+        move || state.clone(),
+        |_, _| None,
+    );
     let owner = ops.bind().unwrap();
     let key = ops
         .discover(owner.clone(), target(), 1)
@@ -566,7 +595,11 @@ async fn linked_checkout_checks_common_shallow_before_open_and_between_pages() {
 
 async fn open_history(dir: &Path) -> (GitOperations, String, GitGraphPage) {
     let state = roots(dir);
-    let ops = GitOperations::start(move || state.clone(), |_, _| None);
+    let ops = GitOperations::start(
+        |_, _, _, publish| publish(),
+        move || state.clone(),
+        |_, _| None,
+    );
     let owner = ops.bind().unwrap();
     let key = ops
         .discover(owner.clone(), target(), 1)
@@ -729,7 +762,11 @@ async fn separate_rows_for_the_same_path_distinguish_deletion_from_empty_text() 
     git(dir, &["commit", "-qm", "root"]);
     git(dir, &["rm", "--cached", "-q", "empty"]);
     let state = roots(dir);
-    let ops = GitOperations::start(move || state.clone(), |_, _| None);
+    let ops = GitOperations::start(
+        |_, _, _, publish| publish(),
+        move || state.clone(),
+        |_, _| None,
+    );
     let owner = ops.bind().unwrap();
     let scope = ops
         .discover(owner.clone(), target(), 1)
@@ -802,7 +839,11 @@ async fn conflict_compares_selected_stages_and_distinguishes_a_missing_base() {
     let dir = tmp.path();
     conflicting_merge(dir);
     let state = roots(dir);
-    let ops = GitOperations::start(move || state.clone(), |_, _| None);
+    let ops = GitOperations::start(
+        |_, _, _, publish| publish(),
+        move || state.clone(),
+        |_, _| None,
+    );
     let owner = ops.bind().unwrap();
     let scope = ops
         .discover(owner.clone(), target(), 1)
@@ -844,4 +885,107 @@ async fn conflict_compares_selected_stages_and_distinguishes_a_missing_base() {
         }
     );
     assert_eq!(read(3, Theirs, Theirs).await, Err(GitFailure::Stale));
+}
+
+#[tokio::test]
+async fn index_actions_use_the_selected_axis_and_preserve_unselected_changes() {
+    use keepdeck_git_operations::domain::wire::{
+        GitIndexAction::*, GitIndexDecision::*, GitIndexOutcome, GitIndexRequest,
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    git(dir, &["init", "-q", "-b", "main"]);
+    let state = roots(dir);
+    let service = GitOperations::start(
+        |target_ref, generation, _, publish| {
+            assert_eq!(target_ref, &target());
+            assert_eq!(generation, 1);
+            publish()
+        },
+        move || state.clone(),
+        |_, _| None,
+    );
+    let owner = service.bind().unwrap();
+    let key = service
+        .discover(owner.clone(), target(), 1)
+        .await
+        .unwrap()
+        .scope;
+    let read = || service.snapshot(owner.clone(), key.clone());
+    let prepare = |version, attempt, action, indices| {
+        service.prepare_index(
+            owner.clone(),
+            key.clone(),
+            GitIndexRequest {
+                version,
+                attempt,
+                action,
+                indices,
+            },
+        )
+    };
+    let decide = |id, decision| service.decide_index(owner.clone(), key.clone(), id, decision);
+    for file in ["a", "b", "c"] {
+        std::fs::write(dir.join(file), file).unwrap();
+    }
+    let snapshot = read().await.unwrap();
+    let plan = prepare(snapshot.version, 1, Stage, vec![2, 0])
+        .await
+        .unwrap();
+    assert_eq!(plan.changes.len(), 2);
+    assert!(!dir.join(".git/index").exists());
+    std::fs::write(dir.join("c"), "changed").unwrap();
+    assert_eq!(decide(plan.id, Apply).await, Err(GitFailure::Stale));
+    assert!(!dir.join(".git/index").exists());
+    let snapshot = read().await.unwrap();
+    let plan = prepare(snapshot.version, 2, Stage, vec![2, 0])
+        .await
+        .unwrap();
+    assert_eq!(
+        decide(plan.id.clone(), Apply).await,
+        Ok(GitIndexOutcome::Applied)
+    );
+    assert_eq!(decide(plan.id, Status).await, Ok(GitIndexOutcome::Applied));
+    assert_eq!(
+        command(dir).arg("ls-files").output().unwrap().stdout,
+        b"a\nc\n"
+    );
+    std::fs::write(dir.join("a"), "working").unwrap();
+    let snapshot = read().await.unwrap();
+    let plan = prepare(snapshot.version, 3, Unstage, vec![0])
+        .await
+        .unwrap();
+    assert_eq!(decide(plan.id, Apply).await, Ok(GitIndexOutcome::Applied));
+    assert_eq!(
+        command(dir).arg("ls-files").output().unwrap().stdout,
+        b"c\n"
+    );
+    assert_eq!(std::fs::read(dir.join("a")).unwrap(), b"working");
+    git(dir, &["commit", "-qm", "initial"]);
+    git(dir, &["mv", "c", "renamed"]);
+    std::fs::write(dir.join("renamed"), "second").unwrap();
+    let snapshot = read().await.unwrap();
+    let row = snapshot
+        .changes
+        .iter()
+        .position(|row| row.staged == 'R')
+        .unwrap() as u32;
+    let plan = prepare(snapshot.version.clone(), 4, Stage, vec![row])
+        .await
+        .unwrap();
+    assert_eq!(plan.changes.len(), 1);
+    assert_eq!(
+        decide(plan.id, Cancel).await,
+        Ok(GitIndexOutcome::Cancelled)
+    );
+    let plan = prepare(snapshot.version, 5, Unstage, vec![row])
+        .await
+        .unwrap();
+    assert_eq!(plan.changes.len(), 2);
+    assert_eq!(decide(plan.id, Apply).await, Ok(GitIndexOutcome::Applied));
+    assert_eq!(
+        command(dir).arg("ls-files").output().unwrap().stdout,
+        b"c\n"
+    );
+    assert_eq!(std::fs::read(dir.join("renamed")).unwrap(), b"second");
 }
