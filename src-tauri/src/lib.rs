@@ -479,6 +479,7 @@ fn compose<R: tauri::Runtime>(
         .invoke_handler(tauri::generate_handler![
             app_info,
             discussions::bridge::review_notices,
+            discussions::mail::review_mail,
             git_operations::git_operations_bind,
             git_operations::git_operations_revoke,
             git_operations::git_operations_discover,

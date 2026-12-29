@@ -21,6 +21,7 @@ use std::time::Instant;
 use tokio::sync::watch;
 
 pub(crate) mod bridge;
+pub mod mail;
 #[cfg(test)]
 mod tests;
 
@@ -349,6 +350,7 @@ impl Authority for Access {
 
 #[derive(Clone)]
 pub struct Discussions {
+    mail: mail::Registry,
     wake: Arc<dyn Fn() + Send + Sync>,
     access: Access,
     store: Arc<Mutex<Result<Store<Access>, Failure>>>,
@@ -374,6 +376,7 @@ impl Discussions {
         Self {
             access,
             store: Arc::new(Mutex::new(store)),
+            mail: mail::Registry::default(),
             wake: Arc::new(|| {}),
         }
     }
@@ -494,10 +497,11 @@ impl Discussions {
     pub fn execute_notices(
         &self,
         ticket: Ticket,
-        checkout: Checkout,
+        checkout: impl Into<Arc<Checkout>>,
         receiver: Option<Receiver>,
         deliver: impl FnOnce(Result<Reply, Failure>),
     ) -> Result<(), Failure> {
+        let checkout = checkout.into();
         let verify = move |target: &Target, request: &Request, _: &AtomicBool| {
             if target.presentation != Presentation::Unavailable
                 || !matches!(

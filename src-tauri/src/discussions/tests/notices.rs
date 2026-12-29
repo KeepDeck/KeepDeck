@@ -182,26 +182,61 @@ fn a_restarted_agent_collects_the_original_link_without_a_diff_and_only_a_receiv
         panic!()
     };
     assert_eq!(refused.status, DeliveryStatus::Refused);
-    let Reply::Delivery(accepted) = collect(
-        deliver.clone(),
-        Some(Box::new(|to, item| {
-            let Destination::Mail {
-                pane,
-                session,
-                assignment_uuid,
-            } = to
-            else {
-                panic!()
-            };
-            assert_eq!(pane, "pane-1");
-            assert_eq!(session, 42);
-            assert_eq!(assignment_uuid, FIRST);
-            Ack::Accepted {
-                notice_id: item.id.clone(),
-            }
-        })),
-    )
-    .unwrap() else {
+    // The main page can neither mint a route nor switch it to the next
+    // grant. The owner approves inbox and receipt independently.
+    use mail::{Action, Response};
+    let read = |action| mail::collect(&host.db, action, deadline());
+    assert!(matches!(read(Action::Routes), Ok(Response::Routes(ids)) if ids.is_empty()));
+    let registered = ResourceGrant {
+        session: 42,
+        ..grant()
+    };
+    let cell = Arc::new(Mutex::new(Some(registered.clone())));
+    let allow_ack = Arc::new(AtomicBool::new(false));
+    let accept = allow_ack.clone();
+    let expected = work.clone();
+    let registration = host
+        .db
+        .register_mail(
+            registered.clone(),
+            cell.clone(),
+            Checkout::open(&repo).unwrap(),
+            move |_, target, request| {
+                target == &expected
+                    && (matches!(request, Request::Inbox) || accept.load(Ordering::Acquire))
+            },
+        )
+        .unwrap();
+    let Response::Routes(keys) = read(Action::Routes).unwrap() else {
+        panic!()
+    };
+    let key = keys[0].clone();
+    let pending = || read(Action::Inbox { route: key.clone() });
+    let receipt = || {
+        read(Action::Receipt {
+            route: key.clone(),
+            id: notice.id.clone(),
+            publication: batch.id.clone(),
+            accepted: true,
+        })
+    };
+    let packet = serde_json::to_value(pending().unwrap()).unwrap();
+    assert_eq!(packet["assignmentUuid"], FIRST);
+    assert_eq!(packet["session"], 42);
+    assert_eq!(packet["items"][0]["id"], notice.id);
+    assert!(packet["items"][0].get("body").is_none());
+    assert!(receipt().is_err());
+    allow_ack.store(true, Ordering::Release);
+    assert!(matches!(receipt(), Ok(Response::Receipt)));
+    assert!(matches!(pending(), Ok(Response::Inbox { items, .. }) if items.is_empty()));
+    *cell.lock().unwrap() = Some(ResourceGrant {
+        generation: 2,
+        ..registered
+    });
+    assert!(pending().is_err());
+    drop(registration);
+    assert!(matches!(read(Action::Routes), Ok(Response::Routes(ids)) if ids.is_empty()));
+    let Reply::Delivery(accepted) = collect(deliver.clone(), Some(unexpected())).unwrap() else {
         panic!()
     };
     assert_eq!(accepted.status, DeliveryStatus::Delivered);
