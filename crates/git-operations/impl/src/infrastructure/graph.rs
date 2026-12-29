@@ -4,6 +4,7 @@ use crate::domain::GRAPH_PAGE_SIZE;
 use keepdeck_git::checkout::Checkout;
 use keepdeck_git::graph::{Cancel, Cursor, Error, Filter, Row};
 use keepdeck_git::snapshot::{Shallow, Snapshot};
+use keepdeck_git::GitError;
 
 fn starts(snapshot: &Snapshot) -> impl Iterator<Item = &str> {
     snapshot
@@ -72,6 +73,7 @@ impl Shared {
                 *slot = Slot::Live {
                     cancel: cursor.cancel_handle(),
                     idle: Some(cursor),
+                    preloaded: true,
                 };
             }
         }
@@ -85,6 +87,7 @@ enum Slot {
     Live {
         cancel: Cancel,
         idle: Option<Cursor>,
+        preloaded: bool,
     },
     Closed,
 }
@@ -101,10 +104,15 @@ impl Drop for Walk {
 }
 
 impl Slot {
-    fn take(&mut self) -> Result<Option<Cursor>, GitFailure> {
+    fn take(&mut self) -> Result<Option<(Cursor, bool)>, GitFailure> {
         match self {
             Self::Opening => Ok(None),
-            Self::Live { idle, .. } => idle.take().map(Some).ok_or(GitFailure::Stale),
+            Self::Live {
+                idle, preloaded, ..
+            } => {
+                let cursor = idle.take().ok_or(GitFailure::Stale)?;
+                Ok(Some((cursor, std::mem::take(preloaded))))
+            }
             Self::Closed => Err(GitFailure::Stale),
         }
     }
@@ -117,6 +125,7 @@ impl Slot {
         *self = Self::Live {
             cancel: cursor.cancel_handle(),
             idle: None,
+            preloaded: false,
         };
         Ok(())
     }
@@ -139,11 +148,23 @@ fn failure(error: Error) -> GitFailure {
 fn consume(
     checkout: &Checkout,
     tips: &Tips,
-    slot: &Mutex<Slot>,
+    shared: &Shared,
     query: Option<GitSearch>,
 ) -> Result<keepdeck_git::graph::Page, GitFailure> {
+    let slot = &shared.slot;
+    let open = |filter: Option<&Filter>| -> Result<Cursor, GitFailure> {
+        let cursor = Cursor::open(
+            checkout.selected(),
+            tips.starts.iter().map(String::as_str),
+            filter,
+        )
+        .map_err(failure)?;
+        // Release may have arrived during open, before we had a handle.
+        slot.lock().unwrap().publish(&cursor)?;
+        Ok(cursor)
+    };
     let ready = slot.lock().unwrap().take()?;
-    let mut cursor = match ready {
+    let (mut cursor, preloaded) = match ready {
         Some(cursor) => cursor,
         None => {
             let filter = match query {
@@ -158,18 +179,27 @@ fn consume(
                 })),
                 Some(GitSearch::Clear) => return Err(GitFailure::Stale),
             };
-            let cursor = Cursor::open(
-                checkout.selected(),
-                tips.starts.iter().map(String::as_str),
-                filter.as_ref(),
-            )
-            .map_err(failure)?;
-            // Release may have arrived during open, before we had a handle.
-            slot.lock().unwrap().publish(&cursor)?;
-            cursor
+            (open(filter.as_ref())?, false)
         }
     };
-    let page = cursor.next_page(GRAPH_PAGE_SIZE).map_err(failure)?;
+    let page = match cursor.next_page(GRAPH_PAGE_SIZE) {
+        // A speculative log can exit after open. Only its first page may
+        // restart from the pinned tips, before any rows have been published.
+        Err(Error::Git(GitError::Command { .. })) if preloaded => {
+            drop(cursor);
+            verify(checkout, tips, &shared.cancelled)?;
+            {
+                let mut state = slot.lock().unwrap();
+                if !matches!(*state, Slot::Live { .. }) {
+                    return Err(GitFailure::Stale);
+                }
+                *state = Slot::Opening;
+            }
+            cursor = open(None)?;
+            cursor.next_page(GRAPH_PAGE_SIZE).map_err(failure)?
+        }
+        result => result.map_err(failure)?,
+    };
     if page.has_more {
         let mut state = slot.lock().unwrap();
         let Slot::Live { idle, .. } = &mut *state else {
@@ -192,7 +222,7 @@ pub(super) fn read(
     }
     let checkout = pin.checkout.get().ok_or(GitFailure::Revoked)?;
     verify(checkout, tips, &shared.cancelled)?;
-    let result = consume(checkout, tips, &shared.slot, query);
+    let result = consume(checkout, tips, shared, query);
     verify(checkout, tips, &shared.cancelled)?;
     let page = result?;
     Ok(GitGraphPage {
@@ -304,6 +334,42 @@ mod tests {
         assert_eq!(early, page(&Shared::default()));
         assert_eq!(early.rows.len(), 2);
         assert!(early.rows.iter().all(|row| row.parents.is_empty()));
+    }
+
+    #[test]
+    fn only_a_failed_preload_restarts_from_the_accepted_tips() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        git(dir, &["init", "-q", "-b", "main"], b"");
+        let tree = git(dir, &["mktree"], b"");
+        let tip = git(dir, &["commit-tree", &tree], b"tip");
+        git(dir, &["update-ref", "HEAD", &tip], b"");
+        std::fs::write(dir.join(".git/shallow"), format!("{tip}\n")).unwrap();
+        let pin = Pin::default();
+        pin.checkout.set(Checkout::open(dir).unwrap()).unwrap();
+        snapshot::read(&pin, None, "scope".into(), true, None).unwrap();
+        let tips = pin.prepared.lock().unwrap().clone().unwrap();
+
+        // A well-formed missing object makes log exit after a successful open.
+        let missing = "f".repeat(tip.len());
+        let failed = |preloaded| {
+            let walk = Walk::default();
+            let cursor = Cursor::open(dir, [missing.as_str()], None).unwrap();
+            *walk.shared.slot.lock().unwrap() = Slot::Live {
+                cancel: cursor.cancel_handle(),
+                idle: Some(cursor),
+                preloaded,
+            };
+            walk
+        };
+        let page = |walk: &Walk| read(&pin, &tips, &walk.shared, "scope".into(), None);
+        assert_eq!(page(&failed(false)), Err(GitFailure::Unavailable));
+        let recovered = page(&failed(true)).unwrap();
+        assert_eq!(recovered.rows.len(), 1);
+        assert_eq!(recovered.rows[0].oid, tip);
+        let expired = failed(true);
+        std::fs::remove_file(dir.join(".git/shallow")).unwrap();
+        assert_eq!(page(&expired), Err(GitFailure::Stale));
     }
 
     #[test]
