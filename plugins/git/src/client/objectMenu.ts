@@ -18,7 +18,7 @@ export function actionsFor(item: GitItem, workspace: WorkspaceSnapshot, graph: G
     const name = typeof item.name === "string" ? item.name : undefined;
     const tag = name?.startsWith("refs/tags/");
     const actions: MenuAction[] = [
-      { id: "open", label: "Show target commit", onSelect: () => activate(item) },
+      { id: "open", label: "Show target commit", disabled: !item.commit, onSelect: () => activate(item) },
     ];
     // Escaped display names cannot round-trip through the text clipboard.
     if (name) actions.push({

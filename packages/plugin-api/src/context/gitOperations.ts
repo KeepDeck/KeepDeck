@@ -75,7 +75,10 @@ export interface GitRepository {
 
 export interface GitReference {
   name: GitName;
+  /** Direct object ID, including the tag object for annotated tags. */
   oid: string;
+  /** Target for commit navigation. Null when a tag has no known local commit. */
+  commit: string | null;
   symbolic: GitName | null;
   upstream: GitName | null;
 }
@@ -84,7 +87,7 @@ export type GitSearch =
   | { kind: "message"; text: string }
   | { kind: "author"; text: string }
   | { kind: "sha"; text: string }
-  /** Full direct OID from a snapshot ref or HEAD. Returns the target commit, if any. */
+  /** Full commit ID from GitReference.commit or HEAD in the current snapshot. */
   | { kind: "tip"; oid: string }
   | { kind: "path"; path: GitName }
   | { kind: "clear" };

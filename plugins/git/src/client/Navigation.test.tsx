@@ -14,7 +14,7 @@ const workspace: WorkspaceSnapshot = {
   panes: [{ id: "other", name: "Other", agentType: "test", cwd: "/unassigned" }],
 };
 const ref = (name: GitReference["name"]): GitReference => ({
-  name, oid: "c".repeat(40), symbolic: null, upstream: null,
+  name, oid: "c".repeat(40), commit: "c".repeat(40), symbolic: null, upstream: null,
 });
 const snapshot = (refs: GitReference[]): GitSnapshot => ({
   submodulesUnchecked: false,
@@ -97,6 +97,24 @@ it.each(["click", "contextmenu"])("moves Enter from the filter to the second res
   expect(onReference).not.toHaveBeenCalled();
   key(present(document.activeElement, "keyboard target"), "Enter");
   expect(onReference).toHaveBeenCalledExactlyOnceWith(second);
+});
+
+it("groups nested tags at the commit and keeps tags without a local commit available to copy", () => {
+  const inner = { ...ref("refs/tags/inner"), oid: "a".repeat(40) };
+  const outer = { ...ref("refs/tags/outer"), oid: "b".repeat(40) };
+  const tree = { ...ref("refs/tags/tree"), oid: "d".repeat(40), commit: null };
+  const state = snapshot([inner, outer, tree]);
+  const { labels } = referenceIndex(state);
+  expect([...labels]).toEqual([["c".repeat(40), ["HEAD", "tag inner", "tag outer"]]]);
+  const { onReference, onMenu } = show(state);
+  key(item("outer"), "Enter");
+  expect(onReference).toHaveBeenCalledExactlyOnceWith(outer);
+  const target = item("tree");
+  expect(target.textContent).toContain("No local commit");
+  key(target, "Enter");
+  expect(onReference).toHaveBeenCalledTimes(1);
+  key(target, "ContextMenu");
+  expect(onMenu).toHaveBeenCalledWith(expect.anything(), tree);
 });
 
 it("indexes each raw name once for both the graph badges and the sidebar", () => {

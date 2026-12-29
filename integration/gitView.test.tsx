@@ -60,8 +60,8 @@ it("keeps the Git draft through a document move but drops it when the workspace 
       submodulesUnchecked: true,
       repository: { graphVersion: "v", refs: [
         ...["refs/heads/topic", "refs/remotes/origin/topic"].map(name =>
-          ({ get name() { return refName(name); }, oid: head.oid, symbolic: null, upstream: null })),
-        { name: "refs/tags/release", oid: match.oid, symbolic: null, upstream: null },
+          ({ get name() { return refName(name); }, oid: head.oid, commit: head.oid, symbolic: null, upstream: null })),
+        { name: "refs/tags/release", oid: "d".repeat(40), commit: match.oid, symbolic: null, upstream: null },
       ], upstream: "origin/topic", ahead: 1, behind: 0, resolved: [], operation: conflict
         ? { kind: "rebase", backend: "merge", onto: "d".repeat(40), head: "e".repeat(40), step: 2, total: 3 }
         : { kind: "none" } },
@@ -293,8 +293,13 @@ it("keeps the Git draft through a document move but drops it when the workspace 
     const nav = present(host.querySelector<HTMLButtonElement>('[aria-label="Git navigation"]'), "navigation");
     await act(async () => nav.click());
     const tag = present(host.querySelector<HTMLButtonElement>('.kdg-nav-item[aria-label="release"]'), "tag");
+    await act(async () => { tag.dispatchEvent(new secondWindow.MouseEvent("contextmenu", { bubbles: true })); });
+    const copyTag = [...menuItems()].find(node => node.textContent === "Copy object ID");
+    await act(async () => present(copyTag, "copy tag ID").click());
+    expect(writeText).toHaveBeenLastCalledWith("d".repeat(40));
     tag.focus();
     await key(tag, "Enter");
+    expect(ipc.search.mock.calls.some(([, , , query]) => query.kind === "tip" && query.oid === match.oid)).toBe(true);
     expect(host.querySelector(".kdg-meta code")?.textContent).toBe(match.oid);
     expect(detached.activeElement).toBe(nav);
     await key(nav, "Escape");

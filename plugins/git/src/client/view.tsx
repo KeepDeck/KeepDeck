@@ -111,7 +111,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
     if (!wide) dismissDrawer();
     if ("oid" in item) {
       preview.close();
-      graph.openTip(item.oid);
+      if (item.commit) graph.openTip(item.commit);
     } else session.select(item.teamId);
   }
   async function copy(value: string) {

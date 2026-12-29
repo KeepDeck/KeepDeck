@@ -50,12 +50,14 @@ export function referenceIndex(snapshot?: GitSnapshot) {
     const prefix = /^refs\/(heads|remotes|tags)\//.exec(full);
     const label = prefix ? full.slice(prefix[0].length) : full;
     const badge = full === upstream ? "↑ " + label : prefix?.[1] === "tags" ? "tag " + label : label;
-    const tips = labels.get(ref.oid);
-    if (tips) tips.push(badge);
-    else labels.set(ref.oid, [badge]);
+    if (ref.commit) {
+      const tips = labels.get(ref.commit);
+      if (tips) tips.push(badge);
+      else labels.set(ref.commit, [badge]);
+    }
     if (!prefix) continue;
     const group = prefix[1] === "heads" ? "branches" : prefix[1] === "remotes" ? "remotes" : "tags";
-    const detail = ref.symbolic ? "→ " + gitName(ref.symbolic).replace(/^refs\/remotes\//, "") : undefined;
+    const detail = !ref.commit ? "No local commit" : ref.symbolic ? "→ " + gitName(ref.symbolic).replace(/^refs\/remotes\//, "") : undefined;
     groups[group].push({
       key: typeof name === "string" ? name : "bytes/" + name.bytes.join(","),
       group, label, detail, title: full,

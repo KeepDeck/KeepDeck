@@ -184,7 +184,7 @@ On `stale`, discard the obsolete response. If the view still needs that history,
 
 Call `search(scope, repository.graphVersion, query, next?)` to search the same tips independently of the visible pages. Choose `{ kind: "message", text }` for a literal match in the commit message, `{ kind: "author", text }` for author name or email, or `{ kind: "sha", text }` for a hexadecimal ID prefix. Use `{ kind: "path", path }` with a literal checkout-relative `GitName` for path history. This follows the path across merges without following renames. Results retain original parents, which may be absent from the matches.
 
-Use `{ kind: "tip", oid }` to open a branch or tag outside the loaded pages. Pass the direct object ID from the current snapshot's refs or HEAD. Git resolves nested tags to their commit without walking ancestors. A tag on a tree or blob returns no rows. A SHA search still matches commit IDs only.
+Use `{ kind: "tip", oid }` to open a branch or tag outside the loaded pages. Use `GitReference.commit` for the graph badge and navigation, including nested tags. It is null for a tag without a known local commit. Keep `GitReference.oid` for the direct object ID, such as when copying the ID of an annotated tag. Only the current HEAD and commit targets from this snapshot are valid starting points. Tags on trees or blobs stay visible in the sidebar without a graph destination. A SHA search still matches commit IDs only.
 
 Repeat the query with its single-use continuation. A new search or `{ kind: "clear" }` without a continuation cancels the last search. Clearing returns an empty page. The same 60-second inactivity limit and graph version rules apply to both walks.
 

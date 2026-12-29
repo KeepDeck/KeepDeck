@@ -49,8 +49,9 @@ export function Navigation({ workspace, teamId, referenceGroups, initialFolded, 
 
   function activate({ item, key }: Entry) {
     setSelected(key);
-    if ("oid" in item) onReference(item);
-    else onTarget(item.teamId);
+    if ("oid" in item) {
+      if (item.commit) onReference(item);
+    } else onTarget(item.teamId);
   }
 
   function select(button: HTMLButtonElement, row: Entry) {
@@ -151,6 +152,7 @@ export function Navigation({ workspace, teamId, referenceGroups, initialFolded, 
             </button>
           ) : (
             <button type="button" className="kdg-nav-item" title={row.title} aria-label={row.label}
+              aria-description={"oid" in row.item && !row.item.commit ? row.detail : undefined}
               aria-pressed={selected === row.key} aria-current={row.current || undefined}
               tabIndex={row.key === top ? 0 : -1}
               onClick={event => select(event.currentTarget, row)} onDoubleClick={() => activate(row)}
