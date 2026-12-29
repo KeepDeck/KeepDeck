@@ -446,6 +446,34 @@ describe("Git activation and scope", () => {
     expect(createWorkspace).not.toHaveBeenCalled();
   });
 
+  it("supersedes HEAD and remounted branch reflog reads without losing the latest reply", async () => {
+    const { ipc, service } = fixture();
+    ipc.snapshot.mockResolvedValue(checkout("first"));
+    await service.discover(workspace);
+    await service.snapshot("first");
+    const head = deferred<Awaited<ReturnType<typeof ipc.reflog>>>();
+    const branch = deferred<Awaited<ReturnType<typeof ipc.reflog>>>();
+    const latest = deferred<Awaited<ReturnType<typeof ipc.reflog>>>();
+    ipc.reflog.mockReturnValueOnce(head.promise).mockReturnValueOnce(branch.promise).mockReturnValueOnce(latest.promise);
+    const reference = "refs/heads/topic";
+    const old = service.reflog("first", null);
+    const first = service.reflog("first", reference);
+    const remount = service.reflog("first", reference);
+    expect(ipc.reflog.mock.calls).toEqual([
+      ["owner", "first", null], ["owner", "first", reference], ["owner", "first", reference],
+    ]);
+    branch.reject("stale");
+    expect(await first).toEqual(stale);
+    const page = { entries: [], truncated: false };
+    latest.resolve(page);
+    expect(await remount).toEqual({ ok: true, value: page });
+    head.resolve({ entries: [], truncated: true });
+    expect(await old).toEqual(stale);
+    ipc.reflog.mockRejectedValueOnce("unavailable").mockResolvedValueOnce(page);
+    expect(await service.reflog("first", reference)).toEqual({ ok: false, error: "unavailable" });
+    expect(await service.reflog("first", reference)).toEqual({ ok: true, value: page });
+  });
+
   it("discards remote settings and plans when the checkout assignment changes", async () => {
     const { ipc, service, root } = fixture();
     ipc.snapshot.mockResolvedValue(checkout("first"));

@@ -800,7 +800,8 @@ export interface GitOperations {
   stashes(scope: string, version: string): Promise<GitResult<GitStashEntry[]>>;
   /** Save uses exact snapshot rows, including only explicitly selected untracked files. */
   planStash(scope: string, version: string, action: GitStashAction): Promise<GitResult<GitStashPlan>>;
-  /** Recent local movements, newest first. Null selects this working directory's HEAD. */
+  /** Recent local movements, newest first. Null selects this working directory's HEAD.
+   * A new read supersedes any pending reflog read in this scope, even for another source. */
   reflog(scope: string, reference: string | null): Promise<GitResult<GitReflog>>;
   /** For restore, supply one complete OID from the local reflog and its source reference. */
   planBranch(scope: string, version: string, action: GitBranchAction, target: string, reference: string | null):

@@ -360,6 +360,20 @@ it("creates from HEAD with no listed branches, discards edited plans and consume
   expect(confirm()).toBeNull();
 });
 
+it("retries the selected reflog source after a failed read without opening a branch plan", async () => {
+  const { menu, reflog, planBranch } = await client([ref("refs/heads/topic")]);
+  reflog.mockResolvedValueOnce({ ok: false, error: "unavailable" })
+    .mockResolvedValueOnce({ ok: true, value: { truncated: false, entries: [] } });
+  const show = menu("topic")("Show branch reflog");
+  await act(async () => show.click());
+  const retry = present([...host.querySelectorAll<HTMLButtonElement>(".kdg-reflog button")]
+    .find(node => node.textContent === "Retry"), "retry");
+  await act(async () => retry.click());
+  expect(reflog.mock.calls).toEqual([["scope", "refs/heads/topic"], ["scope", "refs/heads/topic"]]);
+  expect(host.textContent).toContain("No reflog entries available.");
+  expect(planBranch).not.toHaveBeenCalled();
+});
+
 it("saves the old side of a reset on a new branch and disables missing objects", async () => {
   const { menu, reflog, planBranch, review, confirm, startPlan } = await client([ref("refs/heads/topic")]);
   const previous = "d".repeat(40);

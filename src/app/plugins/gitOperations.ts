@@ -42,14 +42,14 @@ type Selection = {
   releaseReview?: () => void;
   scope?: string;
   reading?: boolean;
-  checkingCommit?: boolean;
-  checkingRemotes?: boolean;
-  checkingSubmodules?: boolean;
-  checkingResetPoints?: boolean;
-  checkingStashes?: boolean;
-  checkingTag?: boolean;
-  checkingReflog?: boolean;
-  checkingWorktrees?: boolean;
+  checkingCommit?: symbol;
+  checkingRemotes?: symbol;
+  checkingSubmodules?: symbol;
+  checkingResetPoints?: symbol;
+  checkingStashes?: symbol;
+  checkingTag?: symbol;
+  checkingReflog?: symbol;
+  checkingWorktrees?: symbol;
   openingWorktree?: boolean;
   pickingParent?: boolean;
   parent?: string;
@@ -521,19 +521,24 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
         return failure("revoked");
       }
       if (selection.graphVersion === null && field !== "checkingSubmodules") return failure("notCheckout");
-      if (selection[field]) return failure("busy");
-      selection[field] = true;
+      // All reflog sources share one native catalog slot. Let a new read
+      // cancel the old one there, even on a remount of the same source.
+      if (selection[field] && field !== "checkingReflog") return failure("busy");
+      const request = Symbol();
+      selection[field] = request;
       try {
         const value = await read(owner, scope);
         if (!current(selection)) return failure("revoked");
+        if (selection[field] !== request) return failure("stale");
         return { ok: true, value };
       } catch (error) {
         if (!current(selection)) return failure("revoked");
+        if (selection[field] !== request) return failure("stale");
         const result = failure(error);
         if (result.error === "revoked" || result.error === "changed") invalidate(selection, result.error);
         return result;
       } finally {
-        selection[field] = false;
+        if (selection[field] === request) selection[field] = undefined;
       }
     }
 
