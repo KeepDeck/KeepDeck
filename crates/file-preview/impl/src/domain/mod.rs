@@ -1,0 +1,182 @@
+//! One short-lived machine per request. A later attachment to the same
+//! directory cannot finish a read admitted by the old one.
+pub mod text;
+
+use keepdeck_fsm::{stay, to, Next};
+use keepdeck_lifecycle_api::{LiveDirectory, LiveRoots};
+use serde::Serialize;
+use text::{decode_text, FsFile};
+use ts_rs::TS;
+
+pub const TEXT_LIMIT: u64 = 1024 * 1024;
+pub const IMAGE_LIMIT: u64 = 8 * TEXT_LIMIT;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[ts(export, export_to = "filePreview/")]
+#[serde(rename_all = "camelCase")]
+pub enum PreviewFailure {
+    Denied,
+    Changed,
+    Unavailable,
+    Unsupported,
+    TooLarge,
+    Invalid,
+    Cancelled,
+    Busy,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[ts(export, export_to = "filePreview/")]
+#[serde(rename_all = "camelCase")]
+pub enum PreviewKind {
+    Text,
+    Binary,
+    Image,
+    Pdf,
+}
+
+#[derive(Debug, Serialize, TS)]
+#[ts(export, export_to = "filePreview/")]
+pub struct PreviewOpen {
+    pub file: FsFile,
+    pub kind: PreviewKind,
+    pub version: String,
+}
+
+pub struct Raster {
+    pub src: String,
+    pub width: u32,
+    pub height: u32,
+}
+
+pub(crate) fn kind(bytes: &[u8]) -> Option<PreviewKind> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n")
+        || bytes.starts_with(b"\xff\xd8\xff")
+        || bytes.starts_with(b"GIF87a")
+        || bytes.starts_with(b"GIF89a")
+        || (bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP"))
+    {
+        Some(PreviewKind::Image)
+    } else if bytes.starts_with(b"%PDF-") {
+        Some(PreviewKind::Pdf)
+    } else {
+        None
+    }
+}
+
+pub(crate) fn opened(path: String, bytes: Vec<u8>, size: u64, version: String) -> PreviewOpen {
+    let truncated = size > bytes.len() as u64;
+    let (kind, text, read_bytes) = match kind(&bytes) {
+        Some(kind) => (kind, None, bytes.len() as u64),
+        None => {
+            let decoded = decode_text(bytes, truncated);
+            (
+                if decoded.is_binary {
+                    PreviewKind::Binary
+                } else {
+                    PreviewKind::Text
+                },
+                decoded.text,
+                decoded.read_bytes,
+            )
+        }
+    };
+    PreviewOpen {
+        file: FsFile {
+            path,
+            is_binary: text.is_none(),
+            text,
+            size,
+            truncated,
+            read_bytes,
+        },
+        kind,
+        version,
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Binding {
+    pub workspace: String,
+    pub instance: String,
+    pub team: Option<String>,
+    pub directory: LiveDirectory,
+}
+
+// Input paths are absolute and normalized by the descriptor adapter.
+// A workspace and its teams can intentionally share the workspace directory.
+// A separate worktree, even a nested one, owns its own dependencies.
+pub(crate) fn select(roots: &LiveRoots, path: &str) -> Result<Binding, PreviewFailure> {
+    let mut best = None;
+    let mut depth = 0;
+    for (id, ws) in roots.0.iter() {
+        let home = ws.directory.cwd.trim_end_matches('/');
+        let teams = ws
+            .teams
+            .iter()
+            .filter(|(_, dir)| dir.cwd.trim_end_matches('/') != home)
+            .map(|(team, dir)| (Some(team.0.clone()), dir));
+        for (team, directory) in std::iter::once((None, &ws.directory)).chain(teams) {
+            let root = directory.cwd.trim_end_matches('/');
+            if root.is_empty()
+                || root.len() < depth
+                || !path
+                    .strip_prefix(root)
+                    .is_some_and(|tail| tail.starts_with('/'))
+            {
+                continue;
+            }
+            if root.len() == depth {
+                best = None;
+                continue;
+            }
+            depth = root.len();
+            best = Some(Binding {
+                workspace: id.0.clone(),
+                instance: ws.instance.clone(),
+                team,
+                directory: directory.clone(),
+            });
+        }
+    }
+    best.ok_or(PreviewFailure::Denied)
+}
+
+pub(crate) enum State {
+    New,
+    Reading(Binding),
+    Done,
+}
+pub(crate) enum Event<'a> {
+    Start(&'a LiveRoots, &'a str),
+    Finish(&'a LiveRoots, &'a str, bool),
+    Cancel,
+}
+pub(crate) enum Effect {
+    Read,
+    Publish,
+    Reject(PreviewFailure),
+}
+
+pub(crate) fn update(state: &State, event: Event<'_>) -> Next<State, Effect> {
+    use PreviewFailure::*;
+    let reject = |reason| to(State::Done).run(Effect::Reject(reason));
+    match (state, event) {
+        (State::New, Event::Start(roots, path)) => match select(roots, path) {
+            Ok(binding) => to(State::Reading(binding)).run(Effect::Read),
+            Err(error) => reject(error),
+        },
+        (State::Reading(binding), Event::Finish(roots, path, unchanged)) => {
+            if select(roots, path).as_ref() != Ok(binding) {
+                reject(Denied)
+            } else if !unchanged {
+                reject(Changed)
+            } else {
+                to(State::Done).run(Effect::Publish)
+            }
+        }
+        (State::Done, _) => stay(),
+        (_, Event::Cancel) => reject(Cancelled),
+        _ => reject(Invalid),
+    }
+}

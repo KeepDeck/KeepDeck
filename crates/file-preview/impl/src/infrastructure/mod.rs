@@ -1,0 +1,247 @@
+//! Single worker at a time, with admission before entering the blocking pool.
+//! Hold no lifecycle borrow while waiting for the worker or reading files.
+use crate::domain::{
+    self, Binding, Effect, Event, PreviewFailure as Error, PreviewOpen, State, TEXT_LIMIT,
+};
+use keepdeck_fs::beneath::{open_beneath, open_dir, stat_beneath, stat_of, Kind, Stat};
+use keepdeck_lifecycle_api::LiveRoots;
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::fs::File;
+use std::io::Read;
+use std::path::{Component, Path, PathBuf};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Mutex,
+};
+use uuid::Uuid;
+
+type Result<T> = std::result::Result<T, Error>;
+
+pub struct Previews {
+    roots: Box<dyn Fn() -> LiveRoots + Send + Sync>,
+    requests: Mutex<BTreeMap<String, Arc<AtomicBool>>>,
+    worker: Mutex<()>,
+    launch: Uuid,
+}
+
+impl Previews {
+    pub fn new(roots: impl Fn() -> LiveRoots + Send + Sync + 'static) -> Self {
+        Self {
+            roots: Box::new(roots),
+            requests: Mutex::default(),
+            worker: Mutex::new(()),
+            launch: Uuid::new_v4(),
+        }
+    }
+
+    pub fn begin(self: &Arc<Self>, id: String, path: String) -> Result<Request> {
+        if id.is_empty() || id.len() > 128 || path.len() > 4096 || !normal(&path) {
+            return Err(Error::Invalid);
+        }
+        let state = advance(&State::New, Event::Start(&(self.roots)(), &path))?;
+        let mut requests = self.requests.lock().map_err(|_| Error::Unavailable)?;
+        if requests.len() >= 4 || requests.contains_key(&id) {
+            return Err(Error::Busy);
+        }
+        let cancelled = Arc::new(AtomicBool::new(false));
+        requests.insert(id.clone(), cancelled.clone());
+        Ok(Request {
+            owner: self.clone(),
+            id,
+            cancelled,
+            path,
+            state,
+        })
+    }
+
+    pub fn cancel(&self, id: &str) {
+        if let Some(flag) = self
+            .requests
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(id)
+        {
+            flag.store(true, Ordering::Release);
+        }
+    }
+}
+
+fn advance(state: &State, event: Event<'_>) -> Result<State> {
+    let next = domain::update(state, event);
+    match next.effects.as_slice() {
+        [Effect::Read | Effect::Publish] => next.state.ok_or(Error::Invalid),
+        [Effect::Reject(error)] => Err(*error),
+        _ => Err(Error::Invalid),
+    }
+}
+
+pub struct Request {
+    owner: Arc<Previews>,
+    id: String,
+    cancelled: Arc<AtomicBool>,
+    path: String,
+    state: State,
+}
+
+impl Drop for Request {
+    fn drop(&mut self) {
+        self.owner
+            .requests
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.id);
+    }
+}
+
+impl Request {
+    fn check(&self) -> Result<()> {
+        if self.cancelled.load(Ordering::Acquire) {
+            advance(&self.state, Event::Cancel)?;
+        }
+        Ok(())
+    }
+
+    pub fn open(self) -> Result<PreviewOpen> {
+        self.read(|doc, bytes, version| {
+            Ok(domain::opened(
+                self.path.clone(),
+                bytes,
+                doc.stat.len,
+                version,
+            ))
+        })
+    }
+
+    fn read<T>(&self, build: impl FnOnce(&Document, Vec<u8>, String) -> Result<T>) -> Result<T> {
+        let _worker = self.owner.worker.lock().map_err(|_| Error::Unavailable)?;
+        self.check()?;
+        let State::Reading(binding) = &self.state else {
+            return Err(Error::Invalid);
+        };
+        let current = (self.owner.roots)();
+        if domain::select(&current, &self.path).as_ref() != Ok(binding) {
+            return Err(Error::Denied);
+        }
+        let doc = Document::open(binding, &self.path)?;
+        let bytes = doc.prefix()?;
+        let version = doc.version(self.owner.launch, binding, &bytes)?;
+        self.check()?;
+        let answer = build(&doc, bytes, version)?;
+        let unchanged = doc.unchanged(binding, &self.path);
+        self.check()?;
+        advance(
+            &self.state,
+            Event::Finish(&(self.owner.roots)(), &self.path, unchanged),
+        )?;
+        Ok(answer)
+    }
+}
+
+fn normal(path: &str) -> bool {
+    path.starts_with('/')
+        && !path.contains('\0')
+        && path[1..].split('/').all(|c| !matches!(c, "" | "." | ".."))
+}
+
+// Walk even the ancestors of the granted directory without following a
+// user-controlled symlink. Darwin's shared temporary paths are OS aliases.
+fn root_dir(cwd: &str) -> Result<File> {
+    let cwd = cwd.trim_end_matches('/');
+    if !normal(cwd) {
+        return Err(Error::Denied);
+    }
+    let mut path = PathBuf::from(cwd);
+    if cfg!(target_os = "macos")
+        && ["/tmp", "/var", "/etc"]
+            .iter()
+            .any(|alias| path.starts_with(alias))
+    {
+        path = Path::new("/private").join(&cwd[1..]);
+    }
+    let base = open_dir(Path::new("/")).map_err(|_| Error::Denied)?;
+    let dir = open_beneath(&base, path.strip_prefix("/").map_err(|_| Error::Denied)?)
+        .map_err(|_| Error::Denied)?;
+    if stat_of(&dir).map_err(|_| Error::Denied)?.kind != Kind::Dir {
+        return Err(Error::Denied);
+    }
+    Ok(dir)
+}
+
+struct Document {
+    dir: File,
+    relative: PathBuf,
+    file: File,
+    stat: Stat,
+}
+
+fn regular(dir: &File, rel: &Path) -> Result<(File, Stat)> {
+    let expected = stat_beneath(dir, rel).map_err(|_| Error::Unavailable)?;
+    if expected.kind != Kind::File {
+        return Err(Error::Denied);
+    }
+    let file = open_beneath(dir, rel).map_err(|_| Error::Denied)?;
+    if stat_of(&file).ok() != Some(expected) {
+        return Err(Error::Changed);
+    }
+    Ok((file, expected))
+}
+
+impl Document {
+    fn open(binding: &Binding, path: &str) -> Result<Self> {
+        let cwd = &binding.directory.cwd;
+        let dir = root_dir(cwd)?;
+        let relative = Path::new(path)
+            .strip_prefix(cwd)
+            .map_err(|_| Error::Denied)?
+            .to_owned();
+        if !relative
+            .components()
+            .all(|c| matches!(c, Component::Normal(_)))
+        {
+            return Err(Error::Denied);
+        }
+        let (file, stat) = regular(&dir, &relative)?;
+        Ok(Self {
+            dir,
+            relative,
+            file,
+            stat,
+        })
+    }
+
+    fn prefix(&self) -> Result<Vec<u8>> {
+        let count = self.stat.len.min(TEXT_LIMIT) as usize;
+        let mut bytes = vec![0; count];
+        (&self.file)
+            .read_exact(&mut bytes)
+            .map_err(|_| Error::Changed)?;
+        Ok(bytes)
+    }
+
+    fn version(&self, launch: Uuid, binding: &Binding, bytes: &[u8]) -> Result<String> {
+        let mut hash = Sha256::new();
+        hash.update(launch.as_bytes());
+        let root = stat_of(&self.dir).map_err(|_| Error::Changed)?;
+        hash.update(root.dev.to_le_bytes());
+        hash.update(root.ino.to_le_bytes());
+        hash.update(format!("{binding:?} {:?} {:?}", self.relative, self.stat));
+        hash.update(bytes);
+        Ok(format!("{:x}", hash.finalize()))
+    }
+
+    fn unchanged(&self, binding: &Binding, path: &str) -> bool {
+        let Ok(current) = Self::open(binding, path) else {
+            return false;
+        };
+        let (Ok(before), Ok(after)) = (stat_of(&self.dir), stat_of(&current.dir)) else {
+            return false;
+        };
+        (before.dev, before.ino) == (after.dev, after.ino)
+            && current.stat == self.stat
+            && stat_of(&self.file).ok() == Some(self.stat)
+    }
+}
+
+#[cfg(test)]
+mod tests;

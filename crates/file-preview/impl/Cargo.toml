@@ -1,0 +1,20 @@
+[package]
+name = "keepdeck-file-preview"
+version = "0.1.0"
+edition = "2021"
+description = "Bounded file previews attached to the live workspace that owns the document."
+
+[dependencies]
+base64 = "0.22"
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+keepdeck-fs = { path = "../../keepdeck-fs" }
+keepdeck-fsm = { path = "../../keepdeck-fsm" }
+keepdeck-lifecycle-api = { path = "../../lifecycle/api" }
+serde = { version = "1", features = ["derive"] }
+sha2 = "0.10"
+ts-rs = "12"
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+keepdeck-purity = { path = "../../keepdeck-purity" }
+tempfile = "3"

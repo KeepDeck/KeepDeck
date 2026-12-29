@@ -1,0 +1,36 @@
+import { invoke } from "@tauri-apps/api/core";
+import type { PreviewFailure } from "./generated/filePreview/PreviewFailure";
+import type { PreviewOpen } from "./generated/filePreview/PreviewOpen";
+
+export type { PreviewFailure, PreviewOpen };
+
+function failure(reason: unknown): PreviewFailure {
+  switch (reason) {
+    case "busy": case "cancelled": case "changed": case "denied":
+    case "invalid": case "tooLarge": case "unsupported": return reason;
+    default: return "unavailable";
+  }
+}
+
+/** Cancel the host work when possible and always discard a late answer. */
+async function request<T>(command: string, args: Record<string, string>, signal?: AbortSignal): Promise<T> {
+  if (signal?.aborted) throw "cancelled";
+  const requestId = crypto.randomUUID();
+  const cancel = () => {
+    void invoke("project_preview_cancel", { requestId }).catch(() => {});
+  };
+  signal?.addEventListener("abort", cancel, { once: true });
+  try {
+    const value = await invoke<T>(command, { ...args, requestId });
+    if (signal?.aborted) throw "cancelled";
+    return value;
+  } catch (reason) {
+    throw signal?.aborted ? "cancelled" : failure(reason);
+  } finally {
+    signal?.removeEventListener("abort", cancel);
+  }
+}
+
+export function projectPreviewOpen(path: string, signal?: AbortSignal): Promise<PreviewOpen> {
+  return request("project_preview_open", { path }, signal);
+}

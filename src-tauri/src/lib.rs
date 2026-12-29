@@ -38,6 +38,7 @@ mod plugins_sqlite;
 mod pointer;
 mod ports;
 mod project_fs;
+mod file_preview;
 mod project_git;
 #[cfg(target_os = "macos")]
 mod quit_signal;
@@ -427,6 +428,7 @@ fn compose<R: tauri::Runtime>(
             app.state::<mcp::bridge::McpBridge>().native.owner.connect(
                 app.state::<discussions::Discussions>().inner().clone(),
             );
+            app.manage(file_preview::FilePreviews::new(lifecycle.requester()));
             let git_machine = lifecycle.requester();
             app.manage(tauri::async_runtime::block_on(async move { git_operations::start(git_machine, locks, git_journal) }));
             let tasks_gate = gate.clone();
@@ -715,6 +717,8 @@ fn compose<R: tauri::Runtime>(
             plugins_fs::plugins_scan,
             plugins_fs::plugin_resource_path,
             plugins_fs::plugin_external_resource_path,
+            file_preview::project_preview_open,
+            file_preview::project_preview_cancel,
             project_fs::read::project_fs_read_dir,
             project_fs::read::project_fs_read_file,
             project_fs::images::project_fs_read_image,
@@ -1144,6 +1148,7 @@ mod tests {
         "GateRegistry",
         "Discussions",
         "GitOperations",
+        "FilePreviews",
         // `let lifecycle = … Lifecycle::start(doors, home) …; app.manage(lifecycle);`
         "Lifecycle",
         // `let sessions = … SessionMachine::start(waits.stop_grace) …; app.manage(sessions);`
