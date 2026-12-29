@@ -294,6 +294,39 @@ fn an_anchor_is_private_and_rolls_back_and_disappears_with_its_workspace() {
 }
 
 #[test]
+fn older_rows_replay_only_the_same_selection_without_inventing_a_uniqueness_proof() {
+    let home = tempdir().unwrap();
+    let path = home.path().join("db");
+    let owner = Owner::default();
+    let mut store = Store::open(&path, owner.clone()).unwrap();
+    let add = on(&git(), anchored(None, "k", selection(b"a", 1)));
+    let saved = draft(owner.run(&mut store, agent(FIRST), add.clone()));
+    drop(store);
+    Connection::open(&path)
+        .unwrap()
+        .execute(
+            "UPDATE anchors SET payload = json_remove(payload,'$.GitV1.excerpt.unique_at_capture')",
+            [],
+        )
+        .unwrap();
+    let mut store = Store::open(&path, owner.clone()).unwrap();
+    let legacy = draft(owner.run(&mut store, agent(FIRST), add));
+    assert_eq!(legacy.message, saved.message);
+    let Some(Anchor::GitV1(anchor)) = legacy.anchor else {
+        panic!()
+    };
+    assert_eq!(
+        anchor.excerpt.locate(Some("before\r\nselected\r\nafter")),
+        Location::Ambiguous
+    );
+    let wrong = on(&git(), anchored(None, "k", selection(b"b", 1)));
+    assert_eq!(
+        owner.run(&mut store, agent(FIRST), wrong),
+        Err(Failure::Conflict)
+    );
+}
+
+#[test]
 fn rejects_impossible_context_or_substituted_source_when_reading_a_stored_anchor() {
     let home = tempdir().unwrap();
     let path = home.path().join("db");

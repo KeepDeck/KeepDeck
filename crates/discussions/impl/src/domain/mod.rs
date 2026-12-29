@@ -570,7 +570,11 @@ fn decide(request: &Request, facts: Facts) -> Effect {
                 } => {
                     !is_reply
                         && draft.version == 1
-                        && *anchor == draft.anchor
+                        && match (anchor, &draft.anchor) {
+                            (Some(input), Some(recorded)) => input.matches_recorded(recorded),
+                            (None, None) => true,
+                            _ => false,
+                        }
                         && *body == draft.body
                         && opened_review == review.is_none()
                         && review.as_ref().is_none_or(|r| {

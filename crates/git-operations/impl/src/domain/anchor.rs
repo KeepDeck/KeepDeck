@@ -173,8 +173,14 @@ pub(crate) fn locate(
     if !same && renamed_from.map(bytes) != Some(original.path.as_slice()) {
         return Position::Unavailable;
     }
-    if same && digest(body) == original.content {
-        return Position::Exact(anchor.lines.clone());
+    // Identical bytes preserve the exact line even when two blocks are
+    // indistinguishable as text. A confirmed rename changes only its path.
+    if digest(body) == original.content {
+        return if same {
+            Position::Exact(anchor.lines.clone())
+        } else {
+            Position::Moved(anchor.lines.clone())
+        };
     }
     let offset = match anchor.excerpt.locate(Some(body)) {
         Location::Unique(span) => span.start,

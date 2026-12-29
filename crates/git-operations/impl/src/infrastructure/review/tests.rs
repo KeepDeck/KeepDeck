@@ -275,6 +275,35 @@ fn a_committed_rename_can_move_a_thread_but_a_copy_or_another_checkout_cannot() 
 }
 
 #[test]
+fn a_unique_survivor_of_two_original_blocks_is_ambiguous_unless_only_the_name_changed() {
+    let temp = repo();
+    let dir = temp.path();
+    let block = "one\ntwo\nthree\nselected\nfive\nsix\nseven\n";
+    let both = format!("alpha\n{block}beta\n{block}");
+    fs::write(dir.join("a"), &both).unwrap();
+    let initial = local(dir, 0, GitLocalView::Working);
+    let note = initial
+        .capture(&initial.presentation(), Side::After, 4..5)
+        .unwrap();
+    fs::write(dir.join("a"), format!("beta\n{block}")).unwrap();
+    let after = local(dir, 0, GitLocalView::Working);
+    assert_eq!(
+        after.locate(initial.source(), &note, Side::After),
+        Position::Ambiguous
+    );
+
+    fs::write(dir.join("a"), both).unwrap();
+    git(dir, &["commit", "-qam", "reviewed"], b"");
+    git(dir, &["mv", "a", "b"], b"");
+    git(dir, &["commit", "-qm", "rename"], b"");
+    let renamed = commit(dir);
+    assert_eq!(
+        renamed.locate(initial.source(), &note, Side::After),
+        Position::Moved(4..5)
+    );
+}
+
+#[test]
 fn a_deleted_line_remains_readable_and_a_second_context_match_is_ambiguous() {
     let temp = repo();
     let dir = temp.path();

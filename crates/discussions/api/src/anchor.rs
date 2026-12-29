@@ -17,6 +17,10 @@ pub struct Excerpt {
     pub prefix: String,
     pub quote: String,
     pub suffix: String,
+    /// Absent on earlier rows. A single surviving copy cannot establish
+    /// which occurrence was selected in the original presentation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    unique_at_capture: Option<bool>,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -83,6 +87,28 @@ pub struct Context {
 }
 
 impl Anchor {
+    /// A retry of a pre-upgrade creation can add the new derived proof.
+    /// Its original coordinates, text, file and comparison must still match.
+    pub fn matches_recorded(&self, recorded: &Self) -> bool {
+        if self == recorded {
+            return true;
+        }
+        let excerpt = match recorded {
+            Self::GitV1(anchor) => &anchor.excerpt,
+            Self::ArtifactV1(excerpt) => excerpt,
+        };
+        if excerpt.unique_at_capture.is_some() {
+            return false;
+        }
+        let mut legacy = self.clone();
+        let selection = match &mut legacy {
+            Self::GitV1(anchor) => &mut anchor.excerpt,
+            Self::ArtifactV1(excerpt) => excerpt,
+        };
+        selection.unique_at_capture = None;
+        &legacy == recorded
+    }
+
     /// Bound both serialized data and the work of loading a list of drafts.
     pub fn valid(&self) -> bool {
         let Self::GitV1(anchor) = self else {
@@ -177,7 +203,9 @@ impl Excerpt {
         while !suffix.is_char_boundary(right) {
             right -= 1;
         }
+        let block = &text[context.start + left..span.end + right];
         Some(Self {
+            unique_at_capture: Some(text.find(block) == text.rfind(block)),
             start,
             end,
             prefix: prefix[left..].into(),
@@ -225,7 +253,7 @@ impl Excerpt {
             return Location::Missing;
         };
         let next = first + block.chars().next().unwrap().len_utf8();
-        if text[next..].contains(&block) {
+        if self.unique_at_capture != Some(true) || text[next..].contains(&block) {
             return Location::Ambiguous;
         }
         let offset = first + self.prefix.len();
@@ -269,6 +297,19 @@ mod tests {
             Location::Missing
         );
         assert_eq!(unique.quote, "Срок & цена");
+    }
+
+    #[test]
+    fn one_surviving_artifact_block_cannot_identify_the_selected_duplicate() {
+        let v1 = "🚀 Goal.\n🚀 Goal.";
+        let quote = Excerpt::capture(v1, 5..9, 0..10).unwrap();
+        assert_eq!(quote.locate(Some("🚀 Goal.")), Location::Ambiguous);
+        assert_eq!(quote.locate(Some("other")), Location::Missing);
+        let overlap = Excerpt::capture("aaaa", 0..3, 0..3).unwrap();
+        assert_eq!(overlap.locate(Some("aaa")), Location::Ambiguous);
+        let mut legacy = Excerpt::capture("unique", 0..6, 0..6).unwrap();
+        legacy.unique_at_capture = None;
+        assert_eq!(legacy.locate(Some("unique")), Location::Ambiguous);
     }
 
     #[test]
