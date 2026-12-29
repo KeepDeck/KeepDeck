@@ -104,7 +104,7 @@ The [library](../../src/app/mcpLibrary.ts) resolves Global and Workspace definit
 
 Agents can use `mcp.list` and `mcp.read` to see the name, transport, sharing setting and sign-in state. The commands omit launch arguments, URLs, headers, environment variables and credential references. A malformed entry has a name and a diagnostic.
 
-To change sharing, pass just `{"shareConnection":true}` or `{"shareConnection":false}` as the JSON string in `mcp.update`'s `spec`. KeepDeck preserves the other fields and rejects an edit if the file changed during the operation. A full spec replaces the definition and keeps the existing sharing setting when omitted. Agents cannot edit entries that use browser sign-in.
+To change sharing, pass just `{"shareConnection":true}` or `{"shareConnection":false}` as the JSON string in `mcp.update`'s `spec`. KeepDeck preserves the other fields and rejects an edit if the file changed during the operation. A full spec replaces the definition and keeps the existing sharing setting when omitted. `mcp.update` refuses entries that use browser sign-in when called by an agent.
 
 - A local CLI using its own MCP client keeps its native transport for private entries unless they use browser sign-in. For shared entries it starts the existing KeepDeck shim with a library selector. Each pane has its own shim, but compatible shims use one upstream connection.
 - Codex receives one stdio shim per selected entry for each conversation. Each shim names the library entry and uses the scoped client credential. The library retains the upstream credentials and decides whether to share a connection.
