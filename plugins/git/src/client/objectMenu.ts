@@ -1,4 +1,4 @@
-import type { GitGraphRow, WorkspaceSnapshot } from "@keepdeck/plugin-api";
+import type { GitIntegrationKind, GitGraphRow, WorkspaceSnapshot } from "@keepdeck/plugin-api";
 import type { MenuAction } from "@keepdeck/ui-kit";
 import type { NavigationItem } from "./navigationModel";
 import type { GraphModel } from "./graphModel";
@@ -6,10 +6,18 @@ import type { GraphModel } from "./graphModel";
 export type GitItem = NavigationItem | GitGraphRow;
 export type OpenMenu = (point: { x: number; y: number }, item: GitItem) => void;
 
+export type PlanTarget = { kind: GitIntegrationKind; oid: string; reference: string | null };
+
 export function actionsFor(item: GitItem, workspace: WorkspaceSnapshot, graph: GraphModel,
-  activate: (item: NavigationItem) => void, copy: (value: string) => void): MenuAction[] {
+  activate: (item: NavigationItem) => void, copy: (value: string) => void,
+  plan?: (target: PlanTarget) => void): MenuAction[] {
+  const integrate = (oid: string, reference: string | null = null): MenuAction[] => !plan ? [] : [
+    { id: "merge", label: "Merge into current branch…", onSelect: () => plan({ kind: "merge", oid, reference }) },
+    { id: "rebase", label: "Rebase current branch onto this…", onSelect: () => plan({ kind: "rebase", oid, reference }) },
+  ];
   if ("parents" in item) return [
     { id: "inspect", label: "Show commit details", onSelect: () => graph.history.select(item) },
+    ...integrate(item.oid),
     { id: "sha", label: "Copy commit SHA", onSelect: () => copy(item.oid) },
     { id: "subject", label: "Copy commit subject", disabled: !item.subject || item.subjectTruncated,
       onSelect: () => copy(item.subject) },
@@ -20,6 +28,7 @@ export function actionsFor(item: GitItem, workspace: WorkspaceSnapshot, graph: G
     const actions: MenuAction[] = [
       { id: "open", label: "Show target commit", disabled: !item.commit, onSelect: () => activate(item) },
     ];
+    if (!tag && name && item.commit && !item.symbolic) actions.push(...integrate(item.commit, name));
     // Escaped display names cannot round-trip through the text clipboard.
     if (name) actions.push({
       id: "copy", label: tag ? "Copy tag name" : "Copy branch name",

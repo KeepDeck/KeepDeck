@@ -5,7 +5,7 @@ use crate::window_frame::MAIN;
 use keepdeck_fsm_runtime::At;
 use keepdeck_git_operations::domain::wire::{
     GitCommitPage, GitCommitRange, GitCommitRequest, GitCommitRequirements, GitCommitResult,
-    GitConflictActionRequest, GitConflictOutcome,
+    GitConflictActionRequest, GitConflictOutcome, GitIntegrationPlan, GitPlanRequest, GitStartRequest,
     GitComparison, GitConflictFile, GitConflictRequest, GitFailure, GitFile, GitFileRequest,
     GitGraphPage, GitGraphRequest, GitIndexDecision, GitIndexOutcome, GitIndexPlan,
     GitIndexRequest, GitLocalCommitRequest, GitLocalRequest, GitNotice, GitResolutionOutcome,
@@ -175,6 +175,30 @@ pub async fn git_operations_conflict<R: Runtime>(
 ) -> Result<GitConflictFile, GitFailure> {
     main_page(&webview)?;
     git.conflict(owner, scope, request).await
+}
+
+#[tauri::command]
+pub async fn git_operations_plan_integration<R: Runtime>(
+    webview: Webview<R>,
+    git: tauri::State<'_, GitOperations>,
+    owner: String,
+    scope: String,
+    request: GitPlanRequest,
+) -> Result<std::sync::Arc<GitIntegrationPlan>, GitFailure> {
+    main_page(&webview)?;
+    git.plan_integration(owner, scope, request).await
+}
+
+#[tauri::command]
+pub async fn git_operations_start_integration<R: Runtime>(
+    webview: Webview<R>,
+    git: tauri::State<'_, GitOperations>,
+    owner: String,
+    scope: String,
+    request: GitStartRequest,
+) -> Result<GitConflictOutcome, GitFailure> {
+    main_page(&webview)?;
+    git.start_integration(owner, scope, request).await
 }
 
 #[tauri::command]

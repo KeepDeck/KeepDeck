@@ -8,6 +8,7 @@ mod conflict_action;
 mod content;
 mod graph;
 mod index;
+mod integration;
 mod journal;
 mod revision;
 mod snapshot;
@@ -127,6 +128,7 @@ impl GitOperations {
             local: None,
             comparison: None,
             conflict: None,
+            plan: None,
             requirements: None,
             table: Default::default(),
             changes: None,
@@ -436,6 +438,7 @@ struct Handler {
     local: Option<Arc<comparison::Local>>,
     comparison: Option<comparison::Pending>,
     conflict: Option<comparison::Pending>,
+    plan: Option<comparison::Pending>,
     requirements: Option<comparison::Pending>,
     table: Arc<revision::Table>,
     changes: Option<comparison::Pending>,
@@ -494,14 +497,23 @@ impl Effects<Effect, Event> for Handler {
                 ));
             }
             Effect::StopConflict => self.conflict = None,
-            Effect::ApplyConflict {
+            Effect::ReadPlan { ask, key, request } => {
+                self.plan =
+                    Some(
+                        self.read_selected(events, ask, key, move |pin, scope, cancelled| {
+                            integration::preview(pin, scope, request, cancelled)
+                        }),
+                    );
+            }
+            Effect::StopPlan => self.plan = None,
+            Effect::RunOperation {
                 ask,
                 key,
                 target,
                 generation,
                 request,
             } => {
-                self.apply_conflict(events, key, ask, target, generation, request);
+                self.run_operation(events, key, ask, target, generation, request);
             }
             Effect::SaveResolution {
                 ask,

@@ -34,6 +34,11 @@ pub(crate) enum Operation {
         count: u32,
         lines: bool,
     },
+    Integration {
+        integration: super::wire::GitIntegrationKind,
+        head: String,
+        target: String,
+    },
     Conflict {
         conflict: super::wire::GitConflictAction,
     },
@@ -47,6 +52,7 @@ pub(crate) enum Operation {
 impl Operation {
     fn supersedes(&self, earlier: &Self) -> bool {
         match (self, earlier) {
+            (Self::Integration { .. }, _) => false,
             // A second resolution can refer to an entirely different file,
             // even when the old status index has been reused.
             (
@@ -66,7 +72,12 @@ impl Operation {
         match self {
             Self::Conflict { .. } => true,
             Self::Index { count, .. } => *count > 0,
-            Self::Commit { oid, tree, .. } => {
+            Self::Commit { oid, tree, .. }
+            | Self::Integration {
+                head: oid,
+                target: tree,
+                ..
+            } => {
                 matches!(oid.len(), 40 | 64)
                     && oid.len() == tree.len()
                     && oid
@@ -135,6 +146,18 @@ impl Record {
             },
         };
         match self.operation {
+            Operation::Integration {
+                integration,
+                head,
+                target,
+            } => GitIndexRecovery::Integration {
+                id: self.id,
+                at: self.at,
+                operation: integration,
+                head,
+                target,
+                status,
+            },
             Operation::Conflict { conflict } => GitIndexRecovery::Conflict {
                 id: self.id,
                 at: self.at,

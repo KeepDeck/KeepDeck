@@ -211,6 +211,25 @@ impl Journal {
         )
     }
 
+    pub(super) fn begin_integration(
+        &self,
+        checkout: &Checkout,
+        id: String,
+        plan: &crate::domain::wire::GitIntegrationPlan,
+    ) -> io::Result<Pending<'_>> {
+        let evidence = index::evidence(checkout).map_err(|_| invalid())?;
+        self.start(
+            checkout,
+            evidence,
+            id,
+            Operation::Integration {
+                integration: plan.kind,
+                head: plan.head.clone(),
+                target: plan.target.clone(),
+            },
+        )
+    }
+
     pub(super) fn begin_conflict(
         &self,
         checkout: &Checkout,

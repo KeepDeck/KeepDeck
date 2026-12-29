@@ -112,12 +112,12 @@ impl Selection {
             return;
         }
         self.conflict.stop(GitFailure::Stale, effects);
-        effects.push(Effect::ApplyConflict {
+        effects.push(Effect::RunOperation {
             ask,
             key: self.key.clone(),
             target: self.target.clone(),
             generation: self.generation,
-            request,
+            request: super::OperationWrite::Conflict(request),
         });
     }
 

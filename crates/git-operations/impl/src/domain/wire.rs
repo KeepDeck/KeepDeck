@@ -1,4 +1,6 @@
 mod comparison;
+mod integration;
+pub use integration::*;
 mod conflict;
 pub use conflict::*;
 mod index;

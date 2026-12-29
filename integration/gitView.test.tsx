@@ -83,7 +83,7 @@ it("keeps the Git draft through a document move but drops it when the workspace 
     })),
     tree: vi.fn(), file: vi.fn(),
     compareCommit: vi.fn(async (_key: string, scope: string) => comparison(scope, "v", "committed.txt")),
-    conflict: vi.fn().mockRejectedValue("resolutionUnsupported"), applyConflict: vi.fn(), saveResolution: vi.fn(), commit: vi.fn(), commitRequirements: vi.fn(), prepareIndex: vi.fn(), decideIndex: vi.fn(),
+    conflict: vi.fn().mockRejectedValue("resolutionUnsupported"), applyConflict: vi.fn(), planIntegration: vi.fn(), startIntegration: vi.fn(), saveResolution: vi.fn(), commit: vi.fn(), commitRequirements: vi.fn(), prepareIndex: vi.fn(), decideIndex: vi.fn(),
     compareLocal: vi.fn(async (_key: string, scope: string, request: { version: string; index: number }) =>
       comparison(scope, request.version, request.index === 1 ? "other.txt" : path)),
   };
@@ -246,7 +246,7 @@ it("keeps the Git draft through a document move but drops it when the workspace 
     const clicked = first().title.split("\n").pop();
     await context();
     const menuItems = () => detached.querySelectorAll<HTMLButtonElement>('[role="menuitem"]');
-    await act(async () => present(menuItems()[1], "copy SHA").click());
+    await act(async () => present([...menuItems()].find(item => item.textContent === "Copy commit SHA"), "copy SHA").click());
     expect(writeText).toHaveBeenCalledWith(clicked);
     await context();
     await show("window", false);

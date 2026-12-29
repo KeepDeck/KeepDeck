@@ -3,12 +3,12 @@ use crate::domain::wire::{
     GitConflictAction, GitConflictActionRequest, GitConflictChoice, GitConflictOutcome as Outcome,
     GitFailure as Failure, GitTarget,
 };
-use crate::domain::{Event, Observed};
+use crate::domain::{wire::GitStartRequest, Event, Observed, OperationWrite};
 use keepdeck_fsm_runtime::{supervised, Events};
 use keepdeck_git::{
     checkout::Checkout,
     conflict::{self as file, Choice},
-    operation::control,
+    operation::{control, start},
 };
 
 impl GitOperations {
@@ -18,18 +18,35 @@ impl GitOperations {
         key: String,
         request: GitConflictActionRequest,
     ) -> Result<Outcome, Failure> {
-        match self
-            .requests
-            .request(|ask| Event::ApplyConflict {
-                ask,
-                owner,
-                key,
-                request,
-                roots: (self.latest)(),
-            })
-            .await
-        {
-            Response::Replied(Ok(Observed::ConflictResult(result))) => Ok(result),
+        self.operation(|ask| Event::ApplyConflict {
+            ask,
+            owner,
+            key,
+            request,
+            roots: (self.latest)(),
+        })
+        .await
+    }
+
+    pub async fn start_integration(
+        &self,
+        owner: String,
+        key: String,
+        request: GitStartRequest,
+    ) -> Result<Outcome, Failure> {
+        self.operation(|ask| Event::StartIntegration {
+            ask,
+            owner,
+            key,
+            request,
+            roots: (self.latest)(),
+        })
+        .await
+    }
+
+    async fn operation(&self, event: impl FnOnce(u64) -> Event) -> Result<Outcome, Failure> {
+        match self.requests.request(event).await {
+            Response::Replied(Ok(Observed::OperationResult(result))) => Ok(result),
             Response::Replied(Err(error)) => Err(error),
             Response::NotSent => Err(Failure::Unavailable),
             Response::Unanswered | Response::Replied(Ok(_)) => Ok(Outcome::Unknown),
@@ -38,7 +55,7 @@ impl GitOperations {
 }
 
 fn perform(checkout: &Checkout, request: &GitConflictActionRequest) -> Result<Outcome, Failure> {
-    use control::{Action, Error};
+    use control::Action;
     let action = match request.action {
         GitConflictAction::Resolve { index, choice } => {
             let choice = match choice {
@@ -63,28 +80,53 @@ fn perform(checkout: &Checkout, request: &GitConflictActionRequest) -> Result<Ou
         GitConflictAction::Skip => Action::Skip,
         GitConflictAction::Abort => Action::Abort,
     };
-    match control::run(checkout, &request.version, action) {
+    outcome(control::run(checkout, &request.version, action))
+}
+
+fn outcome(result: Result<control::Outcome, control::Error>) -> Result<Outcome, Failure> {
+    match result {
         Ok(control::Outcome::Completed) => Ok(Outcome::Completed),
         Ok(control::Outcome::Conflict) => Ok(Outcome::Conflict),
         Ok(control::Outcome::Unknown) => Ok(Outcome::Unknown),
-        Err(Error::Changed) => Err(Failure::Stale),
-        Err(Error::Dirty) => Err(Failure::OperationDirty),
-        Err(Error::Unresolved) => Err(Failure::OperationUnresolved),
-        Err(Error::Unsupported) => Err(Failure::OperationUnsupported),
-        Err(Error::Unavailable) => Err(Failure::Unavailable),
-        Err(Error::Busy) => Err(Failure::Busy),
+        Err(error) => Err(failure(error)),
+    }
+}
+
+pub(super) fn failure(error: control::Error) -> Failure {
+    use control::Error;
+    match error {
+        Error::Changed => Failure::Stale,
+        Error::Dirty => Failure::OperationDirty,
+        Error::Unresolved => Failure::OperationUnresolved,
+        Error::Unsupported => Failure::OperationUnsupported,
+        Error::Unavailable => Failure::Unavailable,
+        Error::Busy => Failure::Busy,
     }
 }
 
 fn recorded(
     journal: &Journal,
     checkout: &Checkout,
-    request: GitConflictActionRequest,
+    request: OperationWrite,
 ) -> Result<Outcome, Failure> {
-    let pending = journal
-        .begin_conflict(checkout, request.id.clone(), request.action)
-        .map_err(|_| Failure::IndexJournal)?;
-    let result = perform(checkout, &request);
+    let pending = match &request {
+        OperationWrite::Start { id, plan } => journal.begin_integration(checkout, id.clone(), plan),
+        OperationWrite::Conflict(request) => {
+            journal.begin_conflict(checkout, request.id.clone(), request.action)
+        }
+    }
+    .map_err(|_| Failure::IndexJournal)?;
+    let result = match request {
+        OperationWrite::Conflict(request) => perform(checkout, &request),
+        OperationWrite::Start { plan, .. } => outcome(start::run(
+            checkout,
+            &plan.version,
+            plan.kind.into(),
+            &plan.target,
+            plan.reference.as_deref(),
+            &plan.as_ref().into(),
+        )),
+    };
     // Reaching the next conflict proves the operation advanced. A lost
     // acknowledgement leaves a Started receipt for discovery, never a retry.
     if result != Ok(Outcome::Unknown) && pending.finish(result.is_ok()).is_err() {
@@ -94,14 +136,14 @@ fn recorded(
 }
 
 impl Handler {
-    pub(super) fn apply_conflict(
+    pub(super) fn run_operation(
         &self,
         events: &Events<Event>,
         key: String,
         ask: u64,
         target: GitTarget,
         generation: u64,
-        request: GitConflictActionRequest,
+        request: OperationWrite,
     ) {
         let pin = self.checkout_pin(&key);
         let with_write = self.with_write.clone();
@@ -112,8 +154,11 @@ impl Handler {
                     return Ok(Err(Failure::Revoked));
                 };
                 // Continuing or aborting can move shared refs as well as HEAD.
-                let write = match request.action {
-                    GitConflictAction::Resolve { .. } => Write::Resolution(checkout.layout()),
+                let write = match &request {
+                    OperationWrite::Conflict(GitConflictActionRequest {
+                        action: GitConflictAction::Resolve { .. },
+                        ..
+                    }) => Write::Resolution(checkout.layout()),
                     _ => Write::Commit(checkout.layout()),
                 };
                 Ok(guarded(&with_write, &target, generation, write, || {
@@ -122,7 +167,7 @@ impl Handler {
             })
             .await
             .unwrap_or(Ok(Outcome::Unknown));
-            Some(Event::ConflictApplied { key, ask, result })
+            Some(Event::OperationApplied { key, ask, result })
         });
     }
 }

@@ -5,6 +5,7 @@ pub(crate) mod comparison;
 mod conflict;
 mod graph;
 pub(crate) mod index;
+mod integration;
 pub(crate) mod journal;
 pub(crate) use graph::{Listing, Revision, Stream};
 pub mod wire;
@@ -54,6 +55,7 @@ struct Selection {
     graph: graph::Graph,
     comparison: comparison::Comparison,
     conflict: conflict::Conflict,
+    planner: integration::Planner,
     index: index::Index,
 }
 
@@ -109,7 +111,8 @@ pub(crate) enum Observed {
         stamp: String,
     },
     Resolution(wire::GitResolutionOutcome),
-    ConflictResult(wire::GitConflictOutcome),
+    OperationResult(wire::GitConflictOutcome),
+    Integration(Arc<wire::GitIntegrationPlan>),
     Selected(GitScope),
     Plan(wire::GitIndexPlan),
     Outcome(wire::GitIndexOutcome),
@@ -132,7 +135,30 @@ pub(crate) enum Read {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum OperationWrite {
+    Conflict(wire::GitConflictActionRequest),
+    Start {
+        id: String,
+        plan: Arc<wire::GitIntegrationPlan>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Event {
+    PlanIntegration {
+        ask: u64,
+        owner: String,
+        key: String,
+        roots: Roots,
+        request: wire::GitPlanRequest,
+    },
+    StartIntegration {
+        ask: u64,
+        owner: String,
+        key: String,
+        roots: Roots,
+        request: wire::GitStartRequest,
+    },
     Conflict {
         ask: u64,
         owner: String,
@@ -154,7 +180,7 @@ pub(crate) enum Event {
         roots: Roots,
         request: wire::GitConflictActionRequest,
     },
-    ConflictApplied {
+    OperationApplied {
         ask: u64,
         key: String,
         result: Result<wire::GitConflictOutcome, GitFailure>,
@@ -296,18 +322,24 @@ pub(crate) type Reply = Result<Observed, GitFailure>;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Effect {
+    ReadPlan {
+        ask: u64,
+        key: String,
+        request: wire::GitPlanRequest,
+    },
+    StopPlan,
     ReadConflict {
         ask: u64,
         key: String,
         request: wire::GitConflictRequest,
     },
     StopConflict,
-    ApplyConflict {
+    RunOperation {
         ask: u64,
         key: String,
         target: GitTarget,
         generation: u64,
-        request: wire::GitConflictActionRequest,
+        request: OperationWrite,
     },
     SaveResolution {
         ask: u64,
@@ -423,6 +455,7 @@ impl State {
             old.graph.stop(scope_cause, effects);
             old.comparison.stop(scope_cause, effects);
             old.conflict.stop(scope_cause, effects);
+            old.planner.stop(scope_cause, effects);
             if let Some(ask) = old.requirements {
                 effects.push(Effect::StopRequirements);
                 effects.push(Effect::Answer(ask, Err(scope_cause)));
@@ -450,6 +483,28 @@ impl State {
 
     fn step(&mut self, event: Event, effects: &mut Vec<Effect>) {
         match event {
+            Event::PlanIntegration {
+                ask,
+                owner,
+                key,
+                roots,
+                request,
+            } => {
+                if let Some(selected) = self.reader(roots, &owner, &key, ask, true, effects) {
+                    selected.plan(ask, request, effects);
+                }
+            }
+            Event::StartIntegration {
+                ask,
+                owner,
+                key,
+                roots,
+                request,
+            } => {
+                if let Some(selected) = self.reader(roots, &owner, &key, ask, true, effects) {
+                    selected.start_integration(ask, request, effects);
+                }
+            }
             Event::Conflict {
                 ask,
                 owner,
@@ -472,11 +527,11 @@ impl State {
                     selected.apply_conflict(ask, request, effects);
                 }
             }
-            Event::ConflictApplied { ask, key, result } => {
+            Event::OperationApplied { ask, key, result } => {
                 if let Some(selected) = self.selected.as_mut().filter(|s| s.key == key) {
                     selected.index.finish_write(ask);
                 }
-                effects.push(Effect::Answer(ask, result.map(Observed::ConflictResult)));
+                effects.push(Effect::Answer(ask, result.map(Observed::OperationResult)));
             }
             Event::SaveResolution {
                 ask,
@@ -610,6 +665,7 @@ impl State {
                     graph: graph::Graph::default(),
                     comparison: comparison::Comparison::default(),
                     conflict: conflict::Conflict::default(),
+                    planner: integration::Planner::default(),
                     index: index::Index::default(),
                 });
                 effects.push(Effect::Probe {
@@ -709,6 +765,8 @@ impl State {
                 if current.requirements == Some(ask) {
                     current.requirements = None;
                     effects.push(Effect::StopRequirements);
+                } else if current.planner.finish(ask, &result) {
+                    effects.push(Effect::StopPlan);
                 } else if current.conflict.finish(ask, &result) {
                     effects.push(Effect::StopConflict);
                 } else if current.comparison.finish(ask, &result) {
@@ -824,6 +882,7 @@ impl State {
                     if !current.comparison.matches(&snapshot.version) {
                         current.index.invalidate(GitFailure::Stale, effects);
                         current.conflict.stop(GitFailure::Stale, effects);
+                        current.planner.stop(GitFailure::Stale, effects);
                     }
                     current.comparison.accept(&key, &snapshot.version, effects);
                     if let Some(repo) = &snapshot.repository {

@@ -1,5 +1,5 @@
 import type {
-  GitConflictAction, GitCommitRequirements, GitFailure, GitHead, GitIndexAction, GitIndexResult, GitIndexSelection, GitOperations, GitResult, GitScope, GitSnapshot,
+  GitIntegrationPlan, GitIntegrationKind, GitConflictAction, GitCommitRequirements, GitFailure, GitHead, GitIndexAction, GitIndexResult, GitIndexSelection, GitOperations, GitResult, GitScope, GitSnapshot,
   ViewFacts, VisibleView,
 } from "@keepdeck/plugin-api";
 import { createActivity, type Entry } from "./activity";
@@ -15,7 +15,7 @@ export interface SessionState {
   snapshot?: GitSnapshot;
   draft: string;
   committing?: boolean;
-  applying?: GitConflictAction["kind"];
+  applying?: GitConflictAction["kind"] | GitIntegrationKind;
   requirements?: GitCommitRequirements | "checking" | "unavailable";
   loading: boolean;
   failure?: GitFailure;
@@ -64,7 +64,7 @@ export function canCommit(state: SessionState) {
 export function createSession(git: GitOperations, initial: VisibleView) {
   const listeners = new Set<() => void>();
   const drafts = new Map<string, string>();
-  const pendingActions = new Map<string, GitConflictAction["kind"]>();
+  const pendingActions = new Map<string, GitConflictAction["kind"] | GitIntegrationKind>();
   const pendingCommits = new Set<string>();
   const activity = createActivity();
   let state: SessionState = { facts: initial, loading: false, watchLost: false, draft: "" };
@@ -238,7 +238,8 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     void read(current, scope);
   }
 
-  async function applyConflict(snapshot: GitSnapshot, action: GitConflictAction, token: string | null, click: MouseEvent) {
+  async function runOperation(snapshot: GitSnapshot, action: GitConflictAction | GitIntegrationPlan,
+    token: string | null, click: MouseEvent) {
     const selection = active;
     const { scope, facts } = state;
     if (!selection || selection.write || state.committing || state.applying || state.loading ||
@@ -251,7 +252,9 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     selection.write = new AbortController();
     let result: Awaited<ReturnType<GitOperations["applyConflict"]>>;
     try {
-      const pending = git.applyConflict(scope.scope, snapshot.version, action, token, click);
+      const pending = "commits" in action
+        ? git.startIntegration(scope.scope, action.token, click)
+        : git.applyConflict(scope.scope, snapshot.version, action, token, click);
       publish({ applying: action.kind });
       result = await pending;
     } catch {
@@ -260,7 +263,8 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     pendingActions.delete(target);
     if (disposed) return;
     selection.write = undefined;
-    activity.conflict(target, action.kind, result.ok ? result.value : result.error, result.receiptId);
+    activity.operation(target, action.kind, result.ok ? result.value : result.error, result.receiptId,
+      "commits" in action ? action.head : undefined);
     if (state.facts.place === "hidden" || targetOf(state.facts, state.teamId) !== target) return;
     publish({ applying: undefined, recent: activity.forTarget(target, state.scope?.recovery) });
     if (active && state.scope) await read(active, state.scope);
@@ -321,7 +325,14 @@ export function createSession(git: GitOperations, initial: VisibleView) {
   start(initial);
   return {
     commit,
-    applyConflict,
+    applyConflict(snapshot: GitSnapshot, action: GitConflictAction, token: string | null, click: MouseEvent) {
+      return runOperation(snapshot, action, token, click);
+    },
+    startIntegration(snapshot: GitSnapshot, plan: GitIntegrationPlan, click: MouseEvent) {
+      if (plan.scope === snapshot.scope && plan.version === snapshot.version) {
+        return runOperation(snapshot, plan, null, click);
+      }
+    },
     changeIndex,
     cancelIndex,
     getSnapshot: () => state,

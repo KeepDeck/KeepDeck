@@ -3,5 +3,6 @@ import type { GitCommitIndexStatus } from "./GitCommitIndexStatus";
 import type { GitConflictAction } from "./GitConflictAction";
 import type { GitIndexAction } from "./GitIndexAction";
 import type { GitIndexStatus } from "./GitIndexStatus";
+import type { GitIntegrationKind } from "./GitIntegrationKind";
 
-export type GitIndexRecovery = { "kind": "unavailable" } | { "kind": "conflict", id: string, at: number, action: GitConflictAction, status: GitIndexStatus, } | { "kind": "commit", id: string, at: number, oid: string, status: GitIndexStatus, index: GitCommitIndexStatus, } | { "kind": "receipt", id: string, at: number, action: GitIndexAction, count: number, lines: boolean, status: GitIndexStatus, };
+export type GitIndexRecovery = { "kind": "unavailable" } | { "kind": "integration", id: string, at: number, operation: GitIntegrationKind, head: string, target: string, status: GitIndexStatus, } | { "kind": "conflict", id: string, at: number, action: GitConflictAction, status: GitIndexStatus, } | { "kind": "commit", id: string, at: number, oid: string, status: GitIndexStatus, index: GitCommitIndexStatus, } | { "kind": "receipt", id: string, at: number, action: GitIndexAction, count: number, lines: boolean, status: GitIndexStatus, };

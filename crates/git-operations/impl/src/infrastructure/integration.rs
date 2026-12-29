@@ -1,0 +1,110 @@
+use super::{content, GitOperations, Pin, Reply};
+use crate::domain::{
+    wire::{
+        GitFailure, GitIntegrationKind, GitIntegrationPlan, GitPlanEntry, GitPlanRequest,
+        GitRelation,
+    },
+    Event, Observed,
+};
+use keepdeck_git::operation::plan;
+use std::sync::{atomic::AtomicBool, Arc};
+use uuid::Uuid;
+
+impl GitOperations {
+    pub async fn plan_integration(
+        &self,
+        owner: String,
+        key: String,
+        request: GitPlanRequest,
+    ) -> Result<Arc<GitIntegrationPlan>, GitFailure> {
+        match self
+            .request(|ask| Event::PlanIntegration {
+                ask,
+                owner,
+                key,
+                request,
+                roots: (self.latest)(),
+            })
+            .await?
+        {
+            Observed::Integration(plan) => Ok(plan),
+            _ => Err(GitFailure::Unavailable),
+        }
+    }
+}
+
+impl From<GitIntegrationKind> for plan::Kind {
+    fn from(kind: GitIntegrationKind) -> Self {
+        match kind {
+            GitIntegrationKind::Merge => Self::Merge,
+            GitIntegrationKind::Rebase => Self::Rebase,
+        }
+    }
+}
+
+pub(super) fn preview(
+    pin: &Pin,
+    scope: String,
+    request: GitPlanRequest,
+    cancelled: &AtomicBool,
+) -> Reply {
+    let checkout = pin.checkout.get().ok_or(GitFailure::Revoked)?;
+    let plan = content::checked(checkout, cancelled, || {
+        plan::preview(
+            checkout,
+            &request.version,
+            request.kind.into(),
+            &request.target,
+            request.reference.as_deref(),
+        )
+        .map_err(super::conflict_action::failure)
+    })?;
+    Ok(Observed::Integration(Arc::new(GitIntegrationPlan {
+        scope,
+        token: Uuid::new_v4().to_string(),
+        version: request.version,
+        kind: request.kind,
+        reference: request.reference,
+        head: plan.head,
+        target: plan.target,
+        branch: plan.branch,
+        published: plan.published,
+        relation: match plan.relation {
+            plan::Relation::Current => GitRelation::Current,
+            plan::Relation::FastForward => GitRelation::FastForward,
+            plan::Relation::Diverged => GitRelation::Diverged,
+        },
+        commits: plan
+            .commits
+            .into_iter()
+            .map(|e| GitPlanEntry {
+                oid: e.oid,
+                subject: e.subject,
+            })
+            .collect(),
+    })))
+}
+
+impl From<&GitIntegrationPlan> for plan::Plan {
+    fn from(value: &GitIntegrationPlan) -> Self {
+        Self {
+            head: value.head.clone(),
+            target: value.target.clone(),
+            branch: value.branch.clone(),
+            published: value.published,
+            relation: match value.relation {
+                GitRelation::Current => plan::Relation::Current,
+                GitRelation::FastForward => plan::Relation::FastForward,
+                GitRelation::Diverged => plan::Relation::Diverged,
+            },
+            commits: value
+                .commits
+                .iter()
+                .map(|e| plan::Entry {
+                    oid: e.oid.clone(),
+                    subject: e.subject.clone(),
+                })
+                .collect(),
+        }
+    }
+}

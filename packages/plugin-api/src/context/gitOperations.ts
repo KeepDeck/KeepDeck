@@ -31,7 +31,25 @@ export type GitConflictAction =
   | { kind: "abort" };
 export type GitConflictOutcome = "completed" | "conflict" | "unknown";
 
+export type GitIntegrationKind = "merge" | "rebase";
+
+export interface GitIntegrationPlan {
+  scope: string;
+  version: string;
+  token: string;
+  kind: GitIntegrationKind;
+  head: string;
+  branch: string;
+  reference: string | null;
+  target: string;
+  relation: "current" | "fastForward" | "diverged";
+  commits: { oid: string; subject: string }[];
+  published: boolean;
+}
+
 export type GitIndexRecovery =
+  | { kind: "integration"; id: string; at: number; operation: GitIntegrationKind; head: string;
+    target: string; status: PublicationStatus }
   | { kind: "conflict"; id: string; at: number; action: GitConflictAction; status: PublicationStatus }
   | { kind: "unavailable" }
   | {
@@ -328,6 +346,12 @@ export interface GitOperations {
    * Pass the latest file token when resolving from a text editor. Refresh
    * after every attempt. A conflict result means Git reached another stop. */
   applyConflict(scope: string, version: string, action: GitConflictAction, token: string | null, click: MouseEvent):
+    Promise<GitResult<GitConflictOutcome> & { receiptId?: string }>;
+  /** Preview a full commit ID, optionally pinned to a branch reference. */
+  planIntegration(scope: string, version: string, kind: GitIntegrationKind, target: string, reference: string | null):
+    Promise<GitResult<GitIntegrationPlan>>;
+  /** Start exactly the plan returned by this scope. Never retry a lost response. */
+  startIntegration(scope: string, token: string, click: MouseEvent):
     Promise<GitResult<GitConflictOutcome> & { receiptId?: string }>;
   /** Read an unmerged text file at the checkout root. Replaces the previous save token. */
   conflict(scope: string, version: string, index: number): Promise<GitResult<GitConflictFile>>;

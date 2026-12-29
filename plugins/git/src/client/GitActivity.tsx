@@ -5,7 +5,7 @@ import { headUnavailable } from "./names";
 import type { SessionState } from "./session";
 import "./activity.css";
 
-const reasons = {
+export const reasons = {
   ...indexRefusals,
   ...commitRefusals,
   ...resolutionRefusals,
@@ -28,9 +28,10 @@ const recoveryText = {
 
 function describe(entry: Entry) {
   if (entry.action === "conflict") {
-    const name = { resolve: "Resolve file", continue: "Continue", skip: "Skip", abort: "Abort" }[entry.command];
+    const name = { resolve: "Resolve file", continue: "Continue", skip: "Skip", abort: "Abort",
+      merge: "Merge", rebase: "Rebase" }[entry.command];
     if (entry.outcome === "completed") return name + (entry.recovered ? " · Previously applied" : " · Applied");
-    if (entry.outcome === "conflict") return name + " · Git stopped at another conflict.";
+    if (entry.outcome === "conflict") return name + " · Git stopped at a conflict.";
     if (entry.outcome === "unknown") return name + " · Not confirmed. Check the files and operation before retrying.";
     if (entry.outcome === "failed") return name + " · Previous attempt failed.";
     if (entry.outcome === "resolutionUnsupported") return "This choice can’t be applied safely. Resolve the file in a terminal.";
@@ -100,7 +101,8 @@ export function GitActivity({ index, recent = [], cancel, refresh, loading, show
           {recent.map(entry => (
             <li key={entry.id} data-result={entry.outcome}>
               <time dateTime={new Date(entry.at).toISOString()} title={new Date(entry.at).toLocaleString()}>{time.format(entry.at)}</time>
-              <span>{describe(entry)}</span>
+              <span>{describe(entry)}{entry.action === "conflict" && entry.previousHead &&
+                <> · Previous HEAD <code className="kd-selectable">{entry.previousHead}</code></>}</span>
             </li>
           ))}
         </ol>

@@ -1,4 +1,4 @@
-import type { GitConflictAction, GitConflictOutcome, GitFailure, GitIndexAction, GitIndexRecovery, GitIndexResult, GitIndexSelection } from "@keepdeck/plugin-api";
+import type { GitIntegrationKind, GitConflictAction, GitConflictOutcome, GitFailure, GitIndexAction, GitIndexRecovery, GitIndexResult, GitIndexSelection } from "@keepdeck/plugin-api";
 
 export const resolutionRefusals = {
   operationDirty: "Local edits could be overwritten. Inspect the working tree before proceeding.",
@@ -38,7 +38,8 @@ interface ConflictEntry {
   id: number;
   at: number;
   action: "conflict";
-  command: GitConflictAction["kind"];
+  command: GitConflictAction["kind"] | GitIntegrationKind;
+  previousHead?: string;
   outcome: GitConflictOutcome | GitFailure | "failed";
   receiptId?: string;
   recovered?: Receipt["status"];
@@ -75,8 +76,8 @@ export function createActivity() {
     if (recent.length > 50) recent.pop();
   }
   return {
-    conflict(target: string, command: ConflictEntry["command"], outcome: ConflictEntry["outcome"], receiptId?: string) {
-      record(target, { id: ++serial, at: Date.now(), action: "conflict", command, outcome, receiptId });
+    operation(target: string, command: ConflictEntry["command"], outcome: ConflictEntry["outcome"], receiptId?: string, previousHead?: string) {
+      record(target, { id: ++serial, at: Date.now(), action: "conflict", command, outcome, receiptId, previousHead });
     },
     commit(target: string, outcome: "applied" | "unknown" | GitFailure, oid?: string, receiptId?: string) {
       record(target, { id: ++serial, at: Date.now(), action: "commit", outcome, oid, receiptId });
@@ -89,7 +90,10 @@ export function createActivity() {
       const { id, at, status } = recovery;
       const outcome = status === "applied" || status === "failed" ? status : "unknown";
       const receipt = { id: ++serial, receiptId: id, at, recovered: status };
-      if (recovery.kind === "conflict") {
+      if (recovery.kind === "integration") {
+        record(target, { ...receipt, action: "conflict", command: recovery.operation, previousHead: recovery.head,
+          outcome: outcome === "applied" ? "completed" : outcome });
+      } else if (recovery.kind === "conflict") {
         record(target, { ...receipt, action: "conflict", command: recovery.action.kind,
           outcome: outcome === "applied" ? "completed" : outcome });
       } else if (recovery.kind === "commit") {

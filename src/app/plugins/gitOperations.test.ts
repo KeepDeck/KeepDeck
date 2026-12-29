@@ -98,6 +98,8 @@ function fixture() {
     prepareIndex: vi.fn(), decideIndex: vi.fn(),
     compareLocal: vi.fn<typeof gitOperations.compareLocal>(),
     conflict: vi.fn<typeof gitOperations.conflict>(),
+    planIntegration: vi.fn<typeof gitOperations.planIntegration>(),
+    startIntegration: vi.fn<typeof gitOperations.startIntegration>(),
     applyConflict: vi.fn<typeof gitOperations.applyConflict>(),
     saveResolution: vi.fn<typeof gitOperations.saveResolution>(),
   };

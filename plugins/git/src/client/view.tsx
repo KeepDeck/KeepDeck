@@ -19,6 +19,7 @@ import { canCommit, createSession, targetOf, type Session } from "./session";
 import { commitRefusals, indexRefusals, resolutionRefusals } from "./activity";
 import { hasMarkers } from "./resolutionOptions";
 import { FileResolution, type ActionControls } from "./ConflictActions";
+import { IntegrationPreview, useIntegration } from "./IntegrationPreview";
 import { OperationStatus } from "./OperationStatus";
 import { workingRows } from "./workingRows";
 import { GitActivity } from "./GitActivity";
@@ -85,6 +86,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
   const [copyFailed, setCopyFailed] = useState(false);
   const version = snapshot?.repository?.graphVersion;
   const interactive = facts.place !== "hidden" && facts.interactive;
+  const integration = useIntegration(git, snapshot, interactive);
   const [review, setReview] = useState<{ scope: string; version: string }>();
   const reviewing = !!review && review.scope === snapshot?.scope && review.version === snapshot.version &&
     file?.source.kind === "local" && file.source.view.kind === "staged" && !selected;
@@ -111,6 +113,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
     toggle.current?.focus({ preventScroll: true });
   }
   function activate(item: NavigationItem) {
+    integration.close();
     if (!interactive) return;
     if (!wide) dismissDrawer();
     if ("oid" in item) {
@@ -198,6 +201,11 @@ function Panel({ session, graph, git, preview, clipboard }: {
     <section ref={panel} className="kdg-panel" aria-label="Git" inert={!interactive}
       onKeyDown={event => {
         if (event.key === "Escape" && !event.defaultPrevented && !event.nativeEvent.isComposing) {
+          if (integration.preview && !menu) {
+            event.stopPropagation();
+            integration.close();
+            return;
+          }
           if (!drawer && !file && !selected && graph.getSnapshot()?.mode !== "tip") return;
           event.stopPropagation();
           if (drawer) dismissDrawer();
@@ -241,6 +249,14 @@ function Panel({ session, graph, git, preview, clipboard }: {
       </div>}
       {snapshot && repo && <OperationStatus key={snapshot.scope + snapshot.version} snapshot={snapshot}
         controls={actions} conflicts={conflicts} drafts={preview.hasDrafts()} />}
+      {snapshot && integration.preview && <IntegrationPreview preview={integration.preview}
+        busy={actions.busy || preview.hasDrafts()} close={integration.close}
+        start={(plan, click) => {
+          void session.startIntegration(snapshot, plan, click);
+          integration.close();
+          preview.close();
+          graph.workingTree();
+        }} />}
       {state.applying && <p className="kdg-note" role="status">Applying Git operation…</p>}
       <div className="kdg-workspace">
         {visible && <Navigation workspace={workspace} teamId={teamId} referenceGroups={graph.referenceGroups()}
@@ -365,7 +381,9 @@ function Panel({ session, graph, git, preview, clipboard }: {
       <GitActivity key={targetOf(facts, teamId)} index={state.index} recent={state.recent} loading={loading}
         cancel={session.cancelIndex} refresh={session.refresh} showCommit={showCommit} />
       {interactive && menu && <ContextMenu owner={menu.owner} at={menu.point} ariaLabel="Git actions"
-        actions={actionsFor(menu.item, workspace, graph, activate, copy)} onClose={() => setMenu(undefined)} />}
+        actions={actionsFor(menu.item, workspace, graph, activate, copy,
+          repo?.operation.kind === "none" && head?.kind === "branch" && !actions.busy && !preview.hasDrafts()
+            ? target => { setDrawer(false); integration.open(target); } : undefined)} onClose={() => setMenu(undefined)} />}
     </section>
   );
 }

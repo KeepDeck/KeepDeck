@@ -1,6 +1,6 @@
 import type {
   GitIndexAction, GitCommitPage, GitComparison, GitFile, GitGraphPage, GitTreePage, GitNotice, GitOperations, GitResult,
-  GitConflictAction, GitConflictFile, GitScope, GitSnapshot, WorkspaceRef,
+  GitIntegrationPlan, GitConflictOutcome, GitConflictAction, GitConflictFile, GitScope, GitSnapshot, WorkspaceRef,
 } from "@keepdeck/plugin-api";
 import type { GitFailure } from "../../ipc/generated/gitOperations/GitFailure";
 import type { GitIndexSelection as WireSelection } from "../../ipc/generated/gitOperations/GitIndexSelection";
@@ -22,13 +22,14 @@ type Attempt = {
   attempt: number;
   next?: string;
   rows?: { selection: string; count: number };
+  integration?: string;
   resolution?: { index: number; token: string };
 };
 type Source =
   | { stream: PageStream; next: string | undefined }
   | { stream: "local" | "conflict"; index: number }
   | { stream: "compareCommit"; selection: string; index: number }
-  | { stream: "file" };
+  | { stream: "integration" | "file" };
 type Selection = {
   target: GitTarget;
   stopWaiting?: () => void;
@@ -49,6 +50,7 @@ type Selection = {
   file?: Attempt;
   local?: Attempt;
   conflict?: Attempt;
+  integration?: Attempt;
 };
 
 const maxResolutionBytes = 1_048_576;
@@ -56,14 +58,16 @@ const maxResolutionBytes = 1_048_576;
 // A real mouse or keyboard activation of a mounted button. The event path
 // disappears after dispatch. Use the DOM method across adopted windows.
 const consumed = new WeakSet<Event>();
-function takeClick(click: MouseEvent, action: GitIndexAction | "commit" | "resolution" | GitConflictAction) {
+function takeClick(click: MouseEvent, action: GitIndexAction | "commit" | "resolution" | GitConflictAction | { token: string }) {
   if (!click?.isTrusted || click.type !== "click" || click.defaultPrevented || consumed.has(click)) return false;
   try {
     const path = Event.prototype.composedPath.call(click);
     const button = path.find((node): node is HTMLButtonElement =>
       "localName" in node && node.localName === "button" && "dataset" in node);
     if (!button?.isConnected || button.matches(":disabled") || button.closest("[inert], [aria-disabled=true]")) return false;
-    if (typeof action === "object") {
+    if (typeof action === "object" && "token" in action) {
+      if (button.dataset.gitIntegration !== action.token) return false;
+    } else if (typeof action === "object") {
       const expected = action.kind === "resolve" ? action.choice + "-" + action.index : action.kind;
       if (button.dataset.gitConflict !== expected) return false;
     } else switch (action) {
@@ -147,7 +151,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
     let sequence = 0;
     // Do not retain file text after the plugin releases a comparison.
     const compared = new WeakMap<GitComparison, Attempt>();
-    const attempts = { history: 0, search: 0, tree: 0, changes: 0, file: 0, local: 0, conflict: 0 };
+    const attempts = { history: 0, search: 0, tree: 0, changes: 0, file: 0, local: 0, conflict: 0, integration: 0 };
     let revoked = false;
 
     function current(selection: Selection) {
@@ -220,10 +224,12 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
             if (value.version !== selection.snapshot?.version) {
               selection.local = undefined;
               selection.conflict = undefined;
+              selection.integration = undefined;
             }
             selection.snapshot = { version: value.version, count: value.changes.length };
             const version = value.repository?.graphVersion ?? null;
             if (version !== selection.graphVersion) {
+              selection.integration = undefined;
               selection.history = undefined;
               selection.search = undefined;
               selection.tree = undefined;
@@ -264,7 +270,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
       }
     }
 
-    async function versioned<T extends Page | GitComparison | GitFile | GitConflictFile>(
+    async function versioned<T extends Page | GitComparison | GitFile | GitConflictFile | GitIntegrationPlan>(
       source: Source,
       scope: string,
       version: string,
@@ -274,7 +280,10 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
       if (!owner || !selection || !current(selection) || typeof scope !== "string" || selection.scope !== scope) {
         return failure("revoked");
       }
-      if (source.stream === "local" || source.stream === "conflict") {
+      if (source.stream === "integration") {
+        if (selection.graphVersion == null) return failure("notCheckout");
+        if (selection.snapshot?.version !== version) return failure("stale");
+      } else if (source.stream === "local" || source.stream === "conflict") {
         if (source.stream === "conflict" && selection.graphVersion === null) return failure("notCheckout");
         const { snapshot } = selection;
         if (!snapshot || snapshot.version !== version || !validIndex(source.index, snapshot.count)) return failure("stale");
@@ -302,8 +311,12 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
         if (!latest() || value.scope !== scope || value.version !== version) return failure("stale");
         if (source.stream === "local" && "edits" in value) compared.set(value, pending);
         if (source.stream === "conflict") {
-          if (!("token" in value) || value.index !== source.index || !value.token) return failure("stale");
+          if (!("index" in value) || !("token" in value) || value.index !== source.index || !value.token) return failure("stale");
           pending.resolution = { index: value.index, token: value.token };
+        }
+        if (source.stream === "integration") {
+          if (!("token" in value) || !value.token || !("relation" in value)) return failure("stale");
+          if (value.relation !== "current") pending.integration = value.token;
         }
         if ("selection" in value) {
           if (pending.rows && pending.rows.selection !== value.selection) return failure("stale");
@@ -334,6 +347,23 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
     ) {
       return versioned({ stream, next }, scope, version,
         (key, attempt) => execute(key, scope, { attempt, version, next: next ?? null }));
+    }
+
+    async function runOperation(selection: Selection, receiptId: string, run: () => Promise<GitConflictOutcome>):
+      Promise<GitResult<GitConflictOutcome> & { receiptId: string }> {
+      selection.writing = true;
+      try {
+        const value = await run();
+        return { ok: true, value, receiptId };
+      } catch (error) {
+        const result = failure(error);
+        if (result.error === "unavailable" && error !== "unavailable") {
+          return { ok: true, value: "unknown", receiptId };
+        }
+        return { ...result, receiptId };
+      } finally {
+        selection.writing = false;
+      }
     }
 
     let writeAttempt = 0;
@@ -408,6 +438,21 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
         (key, attempt) => ipc.compareLocal(key, scope, { version, index, view, attempt })),
       conflict: (scope, version, index) => versioned({ stream: "conflict", index }, scope, version,
         (key, attempt) => ipc.conflict(key, scope, { version, index, attempt })),
+      planIntegration: (scope, version, kind, target, reference) =>
+        versioned({ stream: "integration" }, scope, version,
+          (key, attempt) => ipc.planIntegration(key, scope, { version, kind, target, reference, attempt })),
+      async startIntegration(scope, token, click) {
+        const selection = selected;
+        const key = owner;
+        if (!key || !selection || !current(selection) || selection.scope !== scope || !takeClick(click, { token })) {
+          return failure("revoked");
+        }
+        if (selection.writing) return failure("busy");
+        if (!token || selection.integration?.integration !== token) return failure("stale");
+        selection.integration = undefined;
+        const id = crypto.randomUUID();
+        return runOperation(selection, id, () => ipc.startIntegration(key, scope, { id, token }));
+      },
       async applyConflict(scope, version, action, token, click) {
         const selection = selected;
         const key = owner;
@@ -426,19 +471,8 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
         const receiptId = crypto.randomUUID();
         const attempt = selection.conflictAttempt = (selection.conflictAttempt ?? 0) + 1;
         selection.conflict = undefined;
-        selection.writing = true;
-        try {
-          const value = await ipc.applyConflict(key, scope, { id: receiptId, version, action, token, attempt });
-          return { ok: true, value, receiptId };
-        } catch (error) {
-          const result = failure(error);
-          if (result.error === "unavailable" && error !== "unavailable") {
-            return { ok: true, value: "unknown", receiptId };
-          }
-          return { ...result, receiptId };
-        } finally {
-          selection.writing = false;
-        }
+        return runOperation(selection, receiptId, () =>
+          ipc.applyConflict(key, scope, { id: receiptId, version, action, token, attempt }));
       },
       async saveResolution(scope, version, index, token, text, click) {
         const selection = selected;

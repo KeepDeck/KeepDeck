@@ -1,0 +1,81 @@
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "gitOperations/")]
+pub enum GitIntegrationKind {
+    Merge,
+    Rebase,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "gitOperations/")]
+pub enum GitRelation {
+    Current,
+    FastForward,
+    Diverged,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export, export_to = "gitOperations/")]
+pub struct GitPlanRequest {
+    pub version: String,
+    pub kind: GitIntegrationKind,
+    pub target: String,
+    pub reference: Option<String>,
+    #[ts(type = "number")]
+    pub attempt: u64,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "gitOperations/")]
+pub struct GitPlanEntry {
+    pub oid: String,
+    pub subject: String,
+}
+
+#[derive(Clone, Eq, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "gitOperations/")]
+pub struct GitIntegrationPlan {
+    pub scope: String,
+    pub token: String,
+    pub version: String,
+    pub kind: GitIntegrationKind,
+    pub head: String,
+    pub target: String,
+    pub reference: Option<String>,
+    pub branch: String,
+    pub relation: GitRelation,
+    pub commits: Vec<GitPlanEntry>,
+    pub published: bool,
+}
+
+impl std::fmt::Debug for GitIntegrationPlan {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GitIntegrationPlan")
+            .field("kind", &self.kind)
+            .field("relation", &self.relation)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export, export_to = "gitOperations/")]
+pub struct GitStartRequest {
+    pub id: String,
+    pub token: String,
+}
+
+impl std::fmt::Debug for GitStartRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GitStartRequest")
+            .field("id", &self.id)
+            .finish()
+    }
+}

@@ -1138,7 +1138,8 @@ async fn rebase_snapshot_keeps_resolved_paths_outside_status_and_inside_checkout
 async fn resolving_a_file_and_finishing_its_merge_are_separate_one_shot_writes() {
     use keepdeck_git_operations::domain::wire::{
         GitConflictAction as Action, GitConflictActionRequest, GitConflictChoice,
-        GitConflictOutcome, GitConflictRequest, GitIndexRecovery, GitIndexStatus, GitOperation,
+        GitConflictOutcome, GitConflictRequest, GitIndexRecovery, GitIndexStatus,
+        GitIntegrationKind, GitOperation, GitPlanRequest, GitStartRequest,
     };
     use keepdeck_git_operations::infrastructure::Write;
     let tmp = tempfile::tempdir().unwrap();
@@ -1182,6 +1183,47 @@ async fn resolving_a_file_and_finishing_its_merge_are_separate_one_shot_writes()
             },
         )
     };
+    git(dir, &["merge", "--abort"]);
+    let clean = snapshot().await.unwrap();
+    let topic = String::from_utf8(
+        command(dir)
+            .args(["rev-parse", "topic"])
+            .output()
+            .unwrap()
+            .stdout,
+    )
+    .unwrap();
+    let plan = |attempt, kind| {
+        ops.plan_integration(
+            owner.clone(),
+            scope.clone(),
+            GitPlanRequest {
+                version: clean.version.clone(),
+                kind,
+                target: topic.trim().into(),
+                reference: Some("refs/heads/topic".into()),
+                attempt,
+            },
+        )
+    };
+    let start = |token| {
+        ops.start_integration(
+            owner.clone(),
+            scope.clone(),
+            GitStartRequest {
+                id: uuid::Uuid::new_v4().to_string(),
+                token,
+            },
+        )
+    };
+    let old = plan(1, GitIntegrationKind::Rebase).await.unwrap();
+    let approved = plan(2, GitIntegrationKind::Merge).await.unwrap();
+    assert_eq!(start(old.token.clone()).await, Err(GitFailure::Stale));
+    assert_eq!(
+        start(approved.token.clone()).await,
+        Ok(GitConflictOutcome::Conflict)
+    );
+    assert_eq!(start(approved.token.clone()).await, Err(GitFailure::Stale));
     let version = snapshot().await.unwrap().version;
     let read = ops
         .conflict(
@@ -1222,7 +1264,7 @@ async fn resolving_a_file_and_finishing_its_merge_are_separate_one_shot_writes()
         apply(&ready.version, Action::Continue, None, 3).await,
         Err(GitFailure::Stale)
     );
-    assert_eq!(*published.lock().unwrap(), vec![false, true]);
+    assert_eq!(*published.lock().unwrap(), vec![true, false, true]);
     assert!(matches!(
         snapshot().await.unwrap().repository.unwrap().operation,
         GitOperation::None

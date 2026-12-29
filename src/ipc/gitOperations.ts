@@ -5,6 +5,9 @@ import type { GitCommitPage } from "./generated/gitOperations/GitCommitPage";
 import type { GitCommitRange } from "./generated/gitOperations/GitCommitRange";
 import type { GitCommitRequest } from "./generated/gitOperations/GitCommitRequest";
 import type { GitComparison } from "./generated/gitOperations/GitComparison";
+import type { GitIntegrationPlan } from "./generated/gitOperations/GitIntegrationPlan";
+import type { GitPlanRequest } from "./generated/gitOperations/GitPlanRequest";
+import type { GitStartRequest } from "./generated/gitOperations/GitStartRequest";
 import type { GitConflictActionRequest } from "./generated/gitOperations/GitConflictActionRequest";
 import type { GitConflictOutcome } from "./generated/gitOperations/GitConflictOutcome";
 import type { GitConflictFile } from "./generated/gitOperations/GitConflictFile";
@@ -63,6 +66,10 @@ export const gitOperations = {
     invoke<GitComparison>("git_operations_compare_local", { owner, scope, request }),
   conflict: (owner: string, scope: string, request: GitConflictRequest) =>
     invoke<GitConflictFile>("git_operations_conflict", { owner, scope, request }),
+  planIntegration: (owner: string, scope: string, request: GitPlanRequest) =>
+    invoke<GitIntegrationPlan>("git_operations_plan_integration", { owner, scope, request }),
+  startIntegration: (owner: string, scope: string, request: GitStartRequest) =>
+    invoke<GitConflictOutcome>("git_operations_start_integration", { owner, scope, request }),
   applyConflict: (owner: string, scope: string, request: GitConflictActionRequest) =>
     invoke<GitConflictOutcome>("git_operations_apply_conflict", { owner, scope, request }),
   saveResolution: (owner: string, scope: string, request: GitResolutionRequest) =>
