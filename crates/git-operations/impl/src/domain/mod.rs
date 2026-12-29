@@ -1,6 +1,7 @@
 //! One selected checkout per activation. The lifecycle link supplies whole
 //! snapshots, including at the two ends of every disk request.
 
+pub(crate) mod comparison;
 mod graph;
 pub(crate) use graph::Stream;
 pub mod wire;
@@ -10,8 +11,8 @@ pub(crate) const GRAPH_PAGE_SIZE: usize = 128;
 use keepdeck_fsm::{stay, to, Next, Owed};
 use keepdeck_lifecycle_api::{LiveDirectory, LiveRoots};
 use wire::{
-    GitExtent, GitFailure, GitGraphPage, GitGraphRequest, GitNotice, GitScope, GitSnapshot,
-    GitTarget, GitTreeDirectory, GitTreePage,
+    GitComparison, GitExtent, GitFailure, GitGraphPage, GitGraphRequest, GitLocalRequest,
+    GitNotice, GitScope, GitSnapshot, GitTarget, GitTreeDirectory, GitTreePage,
 };
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -46,6 +47,7 @@ struct Selection {
     waiting: Option<u64>,
     notice: Notice,
     graph: graph::Graph,
+    comparison: comparison::Comparison,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -100,6 +102,7 @@ pub(crate) enum Observed {
     Snapshot(Box<GitSnapshot>),
     Page(GitGraphPage),
     Tree(GitTreePage),
+    Comparison(Box<GitComparison>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -126,6 +129,19 @@ pub(crate) enum Event {
         owner: String,
         key: String,
         roots: Roots,
+    },
+    Compare {
+        ask: u64,
+        owner: String,
+        key: String,
+        request: GitLocalRequest,
+        roots: Roots,
+    },
+    Compared {
+        ask: u64,
+        key: String,
+        roots: Roots,
+        result: Reply,
     },
     Graph {
         ask: u64,
@@ -178,6 +194,13 @@ pub(crate) type Reply = Result<Observed, GitFailure>;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Effect {
     AcceptGraph(String),
+    AcceptLocal(String),
+    StopComparison,
+    ReadComparison {
+        ask: u64,
+        key: String,
+        request: GitLocalRequest,
+    },
     ReadPage {
         ask: u64,
         key: String,
@@ -218,6 +241,7 @@ impl State {
                 GitFailure::Revoked
             };
             old.graph.stop(graph_cause, effects);
+            old.comparison.stop(graph_cause, effects);
             for ask in [old.pending, old.waiting].into_iter().flatten() {
                 effects.push(Effect::Answer(ask, Err(cause)));
             }
@@ -289,6 +313,7 @@ impl State {
                     waiting: None,
                     notice: Notice::Quiet,
                     graph: graph::Graph::default(),
+                    comparison: comparison::Comparison::default(),
                 });
                 effects.push(Effect::Probe {
                     ask,
@@ -345,6 +370,43 @@ impl State {
                 }
                 selected.waiting = Some(ask);
                 selected.deliver(effects);
+            }
+            Event::Compare {
+                ask,
+                owner,
+                key,
+                request,
+                roots,
+            } => {
+                self.observe(roots, effects);
+                let Some(current) = self
+                    .selected
+                    .as_mut()
+                    .filter(|s| s.key == key && self.owner.as_ref() == Some(&owner))
+                else {
+                    effects.push(Effect::Answer(ask, Err(GitFailure::Revoked)));
+                    return;
+                };
+                current.comparison.request(key, ask, request, effects);
+            }
+            Event::Compared {
+                ask,
+                key,
+                roots,
+                result,
+            } => {
+                self.observe(roots, effects);
+                let Some(current) = self.selected.as_mut().filter(|s| s.key == key) else {
+                    return;
+                };
+                if !current.comparison.finish(ask) {
+                    return;
+                }
+                effects.push(Effect::StopComparison);
+                if let Err(cause @ (GitFailure::Changed | GitFailure::Revoked)) = &result {
+                    self.clear(*cause, effects);
+                }
+                effects.push(Effect::Answer(ask, result));
             }
             Event::Graph {
                 ask,
@@ -448,6 +510,7 @@ impl State {
                     current.extent = Some(scope.extent);
                 }
                 if let Ok(Observed::Snapshot(snapshot)) = &result {
+                    current.comparison.accept(&key, &snapshot.version, effects);
                     if let Some(repo) = &snapshot.repository {
                         current.graph.accept(&key, &repo.graph_version, effects);
                     }

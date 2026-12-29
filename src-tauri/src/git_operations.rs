@@ -4,8 +4,8 @@
 use crate::window_frame::MAIN;
 use keepdeck_fsm_runtime::At;
 use keepdeck_git_operations::domain::wire::{
-    GitFailure, GitGraphPage, GitGraphRequest, GitNotice, GitScope, GitSnapshot, GitTarget,
-    GitTreeDirectory, GitTreePage,
+    GitComparison, GitFailure, GitGraphPage, GitGraphRequest, GitLocalRequest, GitNotice, GitScope,
+    GitSnapshot, GitTarget, GitTreeDirectory, GitTreePage,
 };
 use keepdeck_git_operations::domain::Roots;
 use keepdeck_git_operations::infrastructure::GitOperations;
@@ -154,6 +154,18 @@ pub async fn git_operations_tree<R: Runtime>(
 }
 
 #[tauri::command]
+pub async fn git_operations_compare_local<R: Runtime>(
+    webview: Webview<R>,
+    git: tauri::State<'_, GitOperations>,
+    owner: String,
+    scope: String,
+    request: GitLocalRequest,
+) -> Result<GitComparison, GitFailure> {
+    main_page(&webview)?;
+    git.compare_local(owner, scope, request).await
+}
+
+#[tauri::command]
 pub async fn git_operations_wait<R: Runtime>(
     webview: Webview<R>,
     git: tauri::State<'_, GitOperations>,
@@ -268,6 +280,17 @@ mod tests {
                 assert_eq!(snapshot["repository"]["operation"], json!({"kind":"none"}));
                 assert!(snapshot["version"].is_string());
 
+                let mut local = json!({
+                    "owner":owner, "scope":opened["scope"],
+                    "request":{"version":snapshot["version"],"attempt":1,"index":0,"view":{"kind":"working"}}
+                });
+                let diff = call("git_operations_compare_local", local.clone()).unwrap();
+                assert_eq!(diff["before"], Value::Null);
+                assert_eq!(
+                    diff["after"]["content"],
+                    json!({"kind":"text","text":"first"})
+                );
+
                 let graph = |state: &Value, attempt: u64| {
                     call(
                         "git_operations_graph",
@@ -306,6 +329,11 @@ mod tests {
                     .unwrap()
                     .success());
                 let fresh = call("git_operations_snapshot", check.clone()).unwrap();
+                local["request"]["attempt"] = json!(2);
+                assert_eq!(
+                    call("git_operations_compare_local", local),
+                    Err(json!("stale"))
+                );
                 assert_eq!(graph(&snapshot, 1), Err(json!("stale")));
                 let page = graph(&fresh, 2).unwrap();
                 assert_eq!(page["scope"], opened["scope"]);

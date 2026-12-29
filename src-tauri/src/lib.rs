@@ -474,6 +474,7 @@ fn compose<R: tauri::Runtime>(
             git_operations::git_operations_snapshot,
             git_operations::git_operations_graph,
             git_operations::git_operations_tree,
+            git_operations::git_operations_compare_local,
             git_operations::git_operations_wait,
             banners::banner_show,
             banners::banner_permission,

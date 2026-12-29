@@ -9,7 +9,7 @@ keepdeck-fsm = { path = "../../keepdeck-fsm" }
 keepdeck-fsm-runtime = { path = "../../keepdeck-fsm-runtime" }
 keepdeck-git = { path = "../../keepdeck-git" }
 keepdeck-lifecycle-api = { path = "../../lifecycle/api" }
-serde = { version = "1", features = ["derive"] }
+serde = { version = "1", features = ["derive", "rc"] }
 ts-rs = "12"
 uuid = { version = "1", features = ["v4"] }
 

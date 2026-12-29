@@ -1,5 +1,6 @@
 use keepdeck_git_operations::domain::wire::{
-    GitExtent, GitFailure, GitGraphRequest, GitHead, GitName, GitTarget, GitTeam, GitTreeDirectory,
+    GitContent, GitExtent, GitFailure, GitGraphRequest, GitHead, GitLocalRequest, GitLocalView,
+    GitName, GitTarget, GitTeam, GitTreeDirectory,
 };
 use keepdeck_git_operations::domain::Roots;
 use keepdeck_git_operations::infrastructure::GitOperations;
@@ -281,10 +282,41 @@ async fn refresh_preserves_both_sides_of_a_staged_rename_with_worktree_edits() {
     };
     assert_eq!(movement.from, GitName::Text("old".into()));
     assert_eq!(index.oid.len(), 64);
+    let read = |attempt, view| {
+        git_ops.compare_local(
+            owner.clone(),
+            scope.scope.clone(),
+            GitLocalRequest {
+                attempt,
+                version: current.version.clone(),
+                index: 0,
+                view,
+            },
+        )
+    };
+    let staged = read(1, GitLocalView::Staged).await.unwrap();
+    assert_eq!(staged.before.unwrap().path, movement.from);
+    assert_eq!(staged.after.as_ref().unwrap().path, change.path);
+    let work = read(2, GitLocalView::Working).await.unwrap();
+    assert_eq!(work.before, staged.after);
+    assert_eq!(work.after.as_ref().unwrap().path, change.path);
+    assert_eq!(
+        work.after.unwrap().content,
+        GitContent::Text {
+            text: "edited\n".into()
+        }
+    );
+    std::fs::write(dir.join("other"), "second\n").unwrap();
+    std::fs::rename(dir.join("other"), dir.join("new")).unwrap();
+    assert_eq!(read(3, GitLocalView::Working).await, Err(GitFailure::Stale));
     std::fs::write(dir.join("new"), "a second edit\n").unwrap();
-    let next = git_ops.snapshot(owner, scope.scope).await.unwrap();
+    let next = git_ops
+        .snapshot(owner.clone(), scope.scope.clone())
+        .await
+        .unwrap();
     assert_eq!(current.changes, next.changes);
     assert_ne!(current.version, next.version);
+    assert_eq!(read(4, GitLocalView::Staged).await, Err(GitFailure::Stale));
 }
 
 #[tokio::test]
@@ -476,4 +508,125 @@ async fn linked_checkout_checks_common_shallow_before_open_and_between_pages() {
             .len(),
         4
     );
+}
+
+#[tokio::test]
+async fn separate_rows_for_the_same_path_distinguish_deletion_from_empty_text() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    git(dir, &["init", "-q", "-b", "main"]);
+    std::fs::write(dir.join("empty"), "").unwrap();
+    git(dir, &["add", "empty"]);
+    git(dir, &["commit", "-qm", "root"]);
+    git(dir, &["rm", "--cached", "-q", "empty"]);
+    let state = roots(dir);
+    let ops = GitOperations::start(move || state.clone(), |_, _| None);
+    let owner = ops.bind().unwrap();
+    let scope = ops
+        .discover(owner.clone(), target(), 1)
+        .await
+        .unwrap()
+        .scope;
+    let snapshot = ops.snapshot(owner.clone(), scope.clone()).await.unwrap();
+    assert_eq!(snapshot.changes.len(), 2);
+    let read = |attempt, index, view| {
+        ops.compare_local(
+            owner.clone(),
+            scope.clone(),
+            GitLocalRequest {
+                version: snapshot.version.clone(),
+                attempt,
+                index,
+                view,
+            },
+        )
+    };
+    let deleted = read(1, 0, GitLocalView::Staged).await.unwrap();
+    let new = read(2, 1, GitLocalView::Working).await.unwrap();
+    assert_eq!(deleted.after, None);
+    assert_eq!(new.before, None);
+    for side in [deleted.before.unwrap(), new.after.unwrap()] {
+        assert_eq!(
+            side.content,
+            GitContent::Text {
+                text: String::new()
+            }
+        );
+    }
+    assert_eq!(
+        read(3, 0, GitLocalView::Working).await,
+        Err(GitFailure::Stale)
+    );
+    assert_eq!(
+        read(4, 1, GitLocalView::Staged).await,
+        Err(GitFailure::Stale)
+    );
+}
+
+#[tokio::test]
+async fn conflict_compares_selected_stages_and_distinguishes_a_missing_base() {
+    use keepdeck_git_operations::domain::wire::GitConflictSide::{Base, Ours, Theirs, Working};
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    git(dir, &["init", "-q", "-b", "main"]);
+    git(dir, &["commit", "--allow-empty", "-qm", "root"]);
+    git(dir, &["branch", "topic"]);
+    for (branch, text) in [("topic", "theirs\n"), ("main", "ours\n")] {
+        git(dir, &["checkout", "-q", branch]);
+        std::fs::write(dir.join("file"), text).unwrap();
+        git(dir, &["add", "file"]);
+        git(dir, &["commit", "-qm", branch]);
+    }
+    assert_eq!(
+        command(dir)
+            .args(["merge", "topic"])
+            .output()
+            .unwrap()
+            .status
+            .code(),
+        Some(1)
+    );
+    let state = roots(dir);
+    let ops = GitOperations::start(move || state.clone(), |_, _| None);
+    let owner = ops.bind().unwrap();
+    let scope = ops
+        .discover(owner.clone(), target(), 1)
+        .await
+        .unwrap()
+        .scope;
+    let snapshot = ops.snapshot(owner.clone(), scope.clone()).await.unwrap();
+    let read = |attempt, before, after| {
+        ops.compare_local(
+            owner.clone(),
+            scope.clone(),
+            GitLocalRequest {
+                version: snapshot.version.clone(),
+                attempt,
+                index: 0,
+                view: GitLocalView::Conflict { before, after },
+            },
+        )
+    };
+    let pair = read(1, Ours, Theirs).await.unwrap();
+    assert_eq!(
+        pair.before.unwrap().content,
+        GitContent::Text {
+            text: "ours\n".into()
+        }
+    );
+    assert_eq!(
+        pair.after.unwrap().content,
+        GitContent::Text {
+            text: "theirs\n".into()
+        }
+    );
+    let pair = read(2, Base, Working).await.unwrap();
+    assert!(pair.before.is_none());
+    assert_eq!(
+        pair.after.unwrap().content,
+        GitContent::Text {
+            text: std::fs::read_to_string(dir.join("file")).unwrap()
+        }
+    );
+    assert_eq!(read(3, Theirs, Theirs).await, Err(GitFailure::Stale));
 }

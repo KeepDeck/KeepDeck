@@ -114,6 +114,16 @@ Conflicts can persist without an operation marker. Staging a resolution can clea
 
 Within one scope, compare `repository.graphVersion` to detect changes to HEAD, visible refs or the shallow history boundary. Editing and staging files leave this token stable. Discard it when changing scopes.
 
+### Comparing local changes
+
+Call `compareLocal(scope, snapshot.version, index, view)` with the original zero-based index in `snapshot.changes`, including for folder selections. Retain the index when filtering or sorting. A deletion from the index and an untracked file can share a path.
+
+- `{ kind: "staged" }` compares HEAD with the index.
+- `{ kind: "working" }` compares the index with the working file.
+- `{ kind: "conflict", before: "ours", after: "theirs" }` compares two distinct sides of an unmerged row. Choose from `base`, `ours`, `theirs` and `working`.
+
+A missing side is null. An empty file has empty text. Each present side carries its own path, mode when known, object ID for stored versions and content. Files over 1 MiB return a size. Binary data, symlinks and gitlinks have distinct markers. A newer comparison supersedes the pending one. On `stale`, check the selection and refresh the snapshot before selecting a row again.
+
 ### Reading history
 
 After a checkout snapshot, call `graph(scope, repository.graphVersion)`. The host walks the snapshot's HEAD, local and remote-tracking branches and tags together in topological order. It reads original commit objects, ignoring replacement refs. Each row has a full object ID, ordered parent IDs, author, Unix timestamp in seconds and subject. Check the truncation flags before using the displayed text.
@@ -124,9 +134,9 @@ On `stale`, discard the obsolete response. If the view still needs that history,
 
 ### Browsing a commit
 
-Call `tree(scope, repository.graphVersion, { commit, path })` on a checkout. Use a full commit ID or the full ID of a tag that resolves to a commit. An empty path selects the root. To descend, pass the directory entry's original `GitName`. Each page identifies the resolved commit and tree. Entries carry checkout-relative paths, modes, object IDs, kinds and blob sizes. A gitlink has kind `commit` and belongs to a different repository.
+Call `tree(scope, repository.graphVersion, { commit, path })` on a checkout. Use a full commit ID or the full ID of a tag that resolves to a commit. An empty path selects the root. To descend, pass the directory entry's original `GitName`. Each page identifies the resolved commit and tree. Entries carry checkout-relative paths, modes, object IDs, kinds and blob sizes when available locally. A partial clone may return null sizes for one entry or the entire directory. Browsing does not download missing blobs. A gitlink has kind `commit` and belongs to a different repository.
 
-Continue the same directory with its `next` token as the fourth argument. A new directory replaces only the previous directory walk. History keeps its own continuation. Both walks expire independently after 60 seconds of inactivity and restart on a new graph version. Each directory page holds at most 128 entries. A level exceeding 16 MiB of raw listing returns `unavailable` so a partial listing cannot appear complete.
+Continue the same directory with its `next` token as the fourth argument. A new directory replaces only the previous directory walk. History keeps its own continuation. Both walks expire independently after 60 seconds of inactivity. Restart them on a new graph version. Each directory page holds at most 128 entries. A level exceeding 16 MiB of raw listing returns `unavailable` so a partial listing cannot appear complete.
 
 ### Refreshing a selection
 

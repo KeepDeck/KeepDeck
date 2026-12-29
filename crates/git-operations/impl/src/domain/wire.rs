@@ -1,5 +1,8 @@
+mod comparison;
+pub use comparison::*;
 use keepdeck_lifecycle_api::{TeamId, WorkspaceId};
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 use ts_rs::TS;
 
 /// The host stamps the selection before its first await. No path is accepted.
@@ -168,7 +171,7 @@ pub struct GitSnapshot {
     pub scope: String,
     pub version: String,
     pub head: GitHead,
-    pub changes: Vec<GitChange>,
+    pub changes: Arc<Vec<GitChange>>,
     pub repository: Option<GitRepository>,
 }
 

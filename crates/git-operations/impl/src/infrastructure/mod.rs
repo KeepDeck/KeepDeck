@@ -1,13 +1,15 @@
 //! One local service per host. Only its handler holds directory descriptors.
 //! A late open cannot overwrite the descriptor of a newer selection.
 
+mod comparison;
+mod content;
 mod graph;
 mod snapshot;
 mod tree;
 
 use crate::domain::wire::{
-    GitExtent, GitFailure, GitGraphPage, GitGraphRequest, GitHead, GitName, GitNotice, GitScope,
-    GitSnapshot, GitTarget, GitTreeDirectory, GitTreePage,
+    GitComparison, GitExtent, GitFailure, GitGraphPage, GitGraphRequest, GitHead, GitLocalRequest,
+    GitName, GitNotice, GitScope, GitSnapshot, GitTarget, GitTreeDirectory, GitTreePage,
 };
 use crate::domain::{update, work, Effect, Event, Observed, Read, Reply, Roots, State, Stream};
 use keepdeck_fsm_runtime::request::{PendingReplies, Requester, Response};
@@ -30,6 +32,7 @@ type Watch = Arc<dyn Fn(&Checkout, Signal) -> Option<Subscription> + Send + Sync
 struct Pin {
     checkout: OnceLock<Checkout>,
     prepared: Mutex<Option<Arc<graph::Tips>>>,
+    local: Mutex<Option<Arc<comparison::Local>>>,
     subscription: Mutex<Option<Subscription>>,
     gate: Arc<Gate>,
 }
@@ -71,6 +74,8 @@ impl GitOperations {
             tips: None,
             walk: None,
             tree: None,
+            local: None,
+            comparison: None,
             watch: Arc::new(watch),
         };
         let machine = Runtime::start(State::new(latest()), update, work, handler);
@@ -133,6 +138,27 @@ impl GitOperations {
             .await?
         {
             Observed::Snapshot(snapshot) => Ok(*snapshot),
+            _ => Err(GitFailure::Unavailable),
+        }
+    }
+
+    pub async fn compare_local(
+        &self,
+        owner: String,
+        key: String,
+        request: GitLocalRequest,
+    ) -> Result<GitComparison, GitFailure> {
+        match self
+            .request(|ask| Event::Compare {
+                ask,
+                owner,
+                key,
+                request,
+                roots: (self.latest)(),
+            })
+            .await?
+        {
+            Observed::Comparison(result) => Ok(*result),
             _ => Err(GitFailure::Unavailable),
         }
     }
@@ -240,11 +266,52 @@ struct Handler {
     tips: Option<Arc<graph::Tips>>,
     walk: Option<graph::Walk>,
     tree: Option<tree::Walk>,
+    local: Option<Arc<comparison::Local>>,
+    comparison: Option<comparison::Pending>,
 }
 
 impl Effects<Effect, Event> for Handler {
     fn run(&mut self, effect: Effect, events: &Events<Event>) {
         match effect {
+            Effect::AcceptLocal(key) => {
+                self.local = self
+                    .pin
+                    .as_ref()
+                    .filter(|(active, _)| *active == key)
+                    .and_then(|(_, pin)| pin.local.lock().unwrap().take());
+            }
+            Effect::StopComparison => self.comparison = None,
+            Effect::ReadComparison { ask, key, request } => {
+                let pending = comparison::Pending::default();
+                let cancelled = pending.0.clone();
+                self.comparison = Some(pending);
+                let pin = self
+                    .pin
+                    .as_ref()
+                    .filter(|(active, _)| *active == key)
+                    .map(|(_, pin)| Arc::downgrade(pin));
+                let local = self.local.clone();
+                let latest = self.latest.clone();
+                events.spawn(async move {
+                    let scope = key.clone();
+                    let result = supervised(move || {
+                        Ok(match (pin.and_then(|p| p.upgrade()), local) {
+                            (Some(pin), Some(local)) => local
+                                .read(&pin, scope, request, &cancelled)
+                                .map(|pair| Observed::Comparison(Box::new(pair))),
+                            _ => Err(GitFailure::Stale),
+                        })
+                    })
+                    .await
+                    .unwrap_or(Err(GitFailure::Unavailable));
+                    Some(Event::Compared {
+                        ask,
+                        key,
+                        result,
+                        roots: latest(),
+                    })
+                });
+            }
             Effect::AcceptGraph(key) => {
                 self.tips = self
                     .pin
@@ -329,6 +396,8 @@ impl Effects<Effect, Event> for Handler {
                     self.walk = None;
                     self.tree = None;
                     self.tips = None;
+                    self.comparison = None;
+                    self.local = None;
                     // A native watcher can join a thread on drop.
                     let old = self.pin.take();
                     events.spawn(async move {

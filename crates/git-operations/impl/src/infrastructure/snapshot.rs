@@ -8,6 +8,7 @@ use crate::domain::wire::{
 use keepdeck_git::operation::{Operation, RebaseBackend};
 use keepdeck_git::snapshot::{self, SnapshotError};
 use keepdeck_git::status::{Stage, StatusEntry, StatusKind, Tracked};
+use std::sync::Arc;
 
 pub(super) fn read(
     pin: &super::Pin,
@@ -49,17 +50,24 @@ pub(super) fn read(
         scope,
         head: super::git_head(status.branch, status.oid)?,
         version: observation.version,
-        changes: status
-            .entries
-            .into_iter()
-            .map(change)
-            .collect::<Result<_, _>>()?,
+        changes: Arc::new(
+            status
+                .entries
+                .into_iter()
+                .map(change)
+                .collect::<Result<_, _>>()?,
+        ),
         repository,
     };
     if let Some(repo) = &result.repository {
         let boundary = observation.shallow.ok_or(GitFailure::Changed)?;
         super::graph::prepare(pin, repo, &result.head, boundary);
     }
+    *pin.local.lock().unwrap() = Some(Arc::new(super::comparison::Local {
+        version: result.version.clone(),
+        changes: result.changes.clone(),
+        files: observation.worktree,
+    }));
     Ok(result)
 }
 
