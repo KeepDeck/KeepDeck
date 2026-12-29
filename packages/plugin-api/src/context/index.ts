@@ -222,7 +222,7 @@ export type {
 export type {
   GitChange, GitCommitChange, GitCommitKind, GitCommitPage, GitCommitRange, GitRangeChoice, GitCommitRequirements, GitCommitResult, GitCommitSide,
   GitConflictAction, GitConflictChoice, GitConflictOutcome, GitIntegrationKind, GitIntegrationPlan, GitBranchAction, GitBranchPlan,
-  GitRemote, GitRemoteAction, GitRemotePlan, GitWorktree, GitWorktreeAction, GitWorktreePlan,
+  GitAmend, GitCommitPlan, GitRemote, GitRemoteAction, GitRemotePlan, GitWorktree, GitWorktreeAction, GitWorktreePlan,
   GitComparison, GitConflictBlock, GitConflictFile, GitConflictSide, GitContent, GitDetail, GitExtent, GitFailure, GitFile, GitFileVersion,
   GitGraphPage, GitGraphRow, GitHead, GitIndexAction, GitIndexRecovery, GitIndexResult, GitIndexSelection, GitLineEdit, GitLineRange, GitLocalView, GitMovement, GitName, GitNotice,
   GitOperation, GitOperations, GitRebaseBackend, GitReference, GitRepository,

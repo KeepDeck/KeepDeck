@@ -1,5 +1,5 @@
 import type {
-  GitTracePage, GitWorktreePlan,
+  GitTracePage, GitWorktreePlan, GitCommitPlan, GitCommitResult,
   GitIndexAction, GitCommitPage, GitComparison, GitFile, GitGraphPage, GitTreePage, GitNotice, GitOperations, GitResult,
   GitRemotePlan, GitBranchPlan, GitIntegrationPlan, GitConflictOutcome, GitConflictAction, GitConflictFile, GitScope, GitSnapshot, WorkspaceRef,
 } from "@keepdeck/plugin-api";
@@ -24,6 +24,7 @@ type Attempt = {
   next?: string;
   rows?: { selection: string; count: number };
   planToken?: string;
+  commitPlan?: boolean;
   resolution?: { index: number; token: string };
 };
 type Source =
@@ -44,6 +45,7 @@ type Selection = {
   parent?: string;
   worktrees?: Map<string, string>;
   commitAttempt?: number;
+  publishing?: string;
   conflictAttempt?: number;
   writing?: boolean;
   waiting?: boolean;
@@ -109,6 +111,8 @@ function failure(error: unknown): { ok: false; error: GitFailure } {
     case "indexTooLarge":
     case "indexJournal":
     case "commitIdentity":
+    case "commitCancelled":
+    case "commitSigning":
     case "commitUnsupported":
     case "commitMessage":
     case "resolutionUnsupported":
@@ -315,7 +319,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
       }
     }
 
-    async function versioned<T extends Page | GitComparison | GitFile | GitTracePage | GitConflictFile | GitIntegrationPlan | GitBranchPlan | GitRemotePlan | GitWorktreePlan>(
+    async function versioned<T extends Page | GitComparison | GitFile | GitTracePage | GitConflictFile | GitIntegrationPlan | GitBranchPlan | GitRemotePlan | GitWorktreePlan | GitCommitPlan>(
       source: Source,
       scope: string,
       version: string,
@@ -361,6 +365,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
         }
         if (source.stream === "plan") {
           if (!("token" in value) || !value.token) return failure("stale");
+          pending.commitPlan = "amend" in value;
           if (!("relation" in value) || value.relation !== "current") pending.planToken = value.token;
         }
         if ("selection" in value) {
@@ -392,6 +397,25 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
     ) {
       return versioned({ stream, next }, scope, version,
         (key, attempt) => execute(key, scope, { attempt, version, next: next ?? null }));
+    }
+
+    async function runCommit(selection: Selection, run: (id: string) => Promise<GitCommitResult>):
+      Promise<GitResult<GitCommitResult> & { receiptId: string }> {
+      const receiptId = crypto.randomUUID();
+      selection.writing = true;
+      try {
+        const value = await run(receiptId);
+        return { ok: true, value, receiptId };
+      } catch (error) {
+        // A transport failure can follow an already published ref.
+        const result = failure(error);
+        if (result.error === "unavailable" && error !== "unavailable") {
+          return { ok: true, value: { kind: "unknown" }, receiptId };
+        }
+        return { ...result, receiptId };
+      } finally {
+        selection.writing = false;
+      }
     }
 
     async function runOperation(selection: Selection, receiptId: string, run: () => Promise<GitConflictOutcome>):
@@ -588,7 +612,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
           return failure("revoked");
         }
         if (selection.writing) return failure("busy");
-        if (!token || selection.plan?.planToken !== token) return failure("stale");
+        if (!token || selection.plan?.planToken !== token || selection.plan.commitPlan) return failure("stale");
         selection.plan = undefined;
         selection.parent = undefined;
         const id = crypto.randomUUID();
@@ -644,6 +668,34 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
           selection.writing = false;
         }
       },
+      planCommit(scope, version, message, amend, publicKey) {
+        if (publicKey !== null && (typeof publicKey !== "string" ||
+            !/^ssh-ed25519 [a-zA-Z0-9+/]{68}$/.test(publicKey))) return Promise.resolve(failure("commitSigning"));
+        return versioned({ stream: "plan" }, scope, version,
+          (key, attempt) => ipc.planCommit(key, scope, { version, message, amend, publicKey, attempt }));
+      },
+      async publishCommit(scope, token, click) {
+        const selection = selected;
+        const key = owner;
+        if (!key || !selection || !current(selection) || selection.scope !== scope || !takeClick(click, { token })) {
+          return failure("revoked");
+        }
+        if (selection.writing) return failure("busy");
+        if (!token || !selection.plan?.commitPlan || selection.plan.planToken !== token) return failure("stale");
+        selection.plan = undefined;
+        selection.publishing = token;
+        try {
+          return await runCommit(selection, id => ipc.publishCommit(key, scope, { id, token }));
+        } finally {
+          selection.publishing = undefined;
+        }
+      },
+      async cancelCommit(scope, token) {
+        const selection = selected;
+        if (token && owner && selection && current(selection) && selection.scope === scope && selection.publishing === token) {
+          await ipc.cancelCommit(owner, scope, token);
+        }
+      },
       async commit(scope, version, message, click) {
         const selection = selected;
         const key = owner;
@@ -655,22 +707,8 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
         if (!selection.snapshot || selection.snapshot.version !== version) return failure("stale");
         if (typeof message !== "string" || !message.trim() || message.includes("\0") ||
             new TextEncoder().encode(message).length > 65536) return failure("commitMessage");
-        const receiptId = crypto.randomUUID();
-        selection.writing = true;
         const attempt = selection.commitAttempt = (selection.commitAttempt ?? 0) + 1;
-        try {
-          const value = await ipc.commit(key, scope, { id: receiptId, version, message, attempt });
-          return { ok: true, value, receiptId };
-        } catch (error) {
-          // A transport failure can follow an already published ref.
-          const result = failure(error);
-          if (result.error === "unavailable" && error !== "unavailable") {
-            return { ok: true, value: { kind: "unknown" }, receiptId };
-          }
-          return { ...result, receiptId };
-        } finally {
-          selection.writing = false;
-        }
+        return runCommit(selection, id => ipc.commit(key, scope, { id, version, message, attempt }));
       },
       async changeIndex(scope, version, action, choice, click, signal, publishing) {
         const selection = selected;

@@ -115,6 +115,9 @@ function fixture(doors?: Parameters<typeof createGitOperations>[3]) {
     compareCommit: vi.fn<typeof gitOperations.compareCommit>(),
     file: vi.fn<typeof gitOperations.file>(),
     fileTrace: vi.fn<typeof gitOperations.fileTrace>(),
+    planCommit: vi.fn<typeof gitOperations.planCommit>(),
+    publishCommit: vi.fn<typeof gitOperations.publishCommit>(),
+    cancelCommit: vi.fn<typeof gitOperations.cancelCommit>(),
     commit: vi.fn<typeof gitOperations.commit>(),
     commitRequirements: vi.fn<typeof gitOperations.commitRequirements>(),
     prepareIndex: vi.fn(), decideIndex: vi.fn(),
@@ -156,6 +159,31 @@ describe("Git activation and scope", () => {
     await service.changes("first", "refs", range);
     expect(await activate("gitExport", "pair", save)).toEqual(stale);
     expect(ipc.exportPatch).toHaveBeenCalledTimes(1);
+  });
+
+  it("binds an amend to its own single click and cancels only the active publication", async () => {
+    const { ipc, service } = fixture();
+    ipc.snapshot.mockResolvedValue(checkout("first"));
+    await service.discover(workspace);
+    await service.snapshot("first");
+    const plan = { scope: "first", token: "amend", version: "v", tree: "tree", fingerprint: null,
+      amend: { replaced: "old", parents: [], published: false } };
+    ipc.planCommit.mockResolvedValue(plan);
+    expect(await service.planCommit("first", "v", "New subject", true, null)).toEqual({ ok: true, value: plan });
+    expect(await activate("gitPlan", "amend", e => service.startPlan("first", "amend", e))).toEqual(stale);
+    const submit = (click: MouseEvent) => service.publishCommit("first", "amend", click);
+    expect(await submit(new MouseEvent("click"))).toEqual(revoked);
+    const publication = deferred<{ kind: "committed"; oid: string }>();
+    ipc.publishCommit.mockReturnValue(publication.promise);
+    const pending = activate("gitPlan", "amend", submit);
+    await service.cancelCommit("first", "other");
+    await service.cancelCommit("first", "amend");
+    expect(ipc.cancelCommit).toHaveBeenCalledExactlyOnceWith("owner", "first", "amend");
+    publication.resolve({ kind: "committed", oid: "new" });
+    expect(await pending).toMatchObject({ ok: true, value: { kind: "committed", oid: "new" } });
+    expect(await activate("gitPlan", "amend", submit)).toEqual(stale);
+    expect(ipc.publishCommit).toHaveBeenCalledExactlyOnceWith("owner", "first", { id: expect.any(String), token: "amend" });
+    expect(ipc.startPlan).not.toHaveBeenCalled();
   });
 
   it("confines worktree plans to one child of the freshly picked parent and retires old grants", async () => {

@@ -393,6 +393,22 @@ export type GitIndexSelection =
 
 export type GitIndexResult = "applied" | "cancelled" | "unknown";
 
+export interface GitAmend {
+  replaced: string;
+  parents: string[];
+  /** A local remote-tracking ref contains this commit. Absence is inconclusive. */
+  published: boolean;
+}
+
+export interface GitCommitPlan {
+  scope: string;
+  token: string;
+  version: string;
+  tree: string;
+  amend: GitAmend | null;
+  fingerprint: string | null;
+}
+
 export type GitCommitResult = { kind: "committed"; oid: string } | { kind: "unknown" };
 
 export type GitNotice = "changed" | "lost";
@@ -402,7 +418,7 @@ export type GitFailure = "unavailable" | "revoked" | "changed" | "notCheckout" |
   | "branchInvalid" | "branchExists" | "branchActive" | "branchUnmerged" | "branchOccupied" | "branchReserved"
   | "rangeNoBase" | "rangeMultipleBases" | "rangeUnsupported" | "rangeTooLarge" | "patchDestination"
   | "busy" | "stale" | "indexTooLarge" | "indexUnsupported" | "indexJournal"
-  | "commitMessage" | "commitUnsupported" | "commitIdentity"
+  | "commitMessage" | "commitUnsupported" | "commitIdentity" | "commitSigning" | "commitCancelled"
   | "resolutionUnsupported" | "resolutionTooLarge" | "operationDirty" | "operationUnresolved" | "operationUnsupported";
 export type GitResult<T> = { ok: true; value: T } | { ok: false; error: GitFailure };
 
@@ -423,6 +439,13 @@ export interface GitOperations {
    * Refresh and inspect history on an unknown result. Never retry automatically. */
   commit(scope: string, version: string, message: string, click: MouseEvent):
     Promise<GitResult<GitCommitResult> & { receiptId?: string }>;
+  /** Prepare an amend or SSH-signed commit. The agent is contacted only on confirmation. */
+  planCommit(scope: string, version: string, message: string, amend: boolean, publicKey: string | null):
+    Promise<GitResult<GitCommitPlan>>;
+  publishCommit(scope: string, token: string, click: MouseEvent):
+    Promise<GitResult<GitCommitResult> & { receiptId?: string }>;
+  /** Request cancellation before publication. Await publishCommit for the actual outcome. */
+  cancelCommit(scope: string, token: string): Promise<void>;
   /** Start at the latest snapshot's repository.graphVersion. Omit next to
    * restart. On stale, refresh the snapshot and start a new walk. */
   graph(scope: string, version: string, next?: string): Promise<GitResult<GitGraphPage>>;

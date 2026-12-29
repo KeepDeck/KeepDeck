@@ -1,4 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { GitCommitPlan } from "./generated/gitOperations/GitCommitPlan";
+import type { GitCommitPlanRequest } from "./generated/gitOperations/GitCommitPlanRequest";
 import type { GitCommitResult } from "./generated/gitOperations/GitCommitResult";
 import type { GitLocalCommitRequest } from "./generated/gitOperations/GitLocalCommitRequest";
 import type { GitRangeChoice } from "./generated/gitOperations/GitRangeChoice";
@@ -54,6 +56,12 @@ export const gitOperations = {
     invoke<GitNotice>("git_operations_wait", { owner, scope }),
   snapshot: (owner: string, scope: string) =>
     invoke<GitSnapshot>("git_operations_snapshot", { owner, scope }),
+  planCommit: (owner: string, scope: string, request: GitCommitPlanRequest) =>
+    invoke<GitCommitPlan>("git_operations_plan_commit", { owner, scope, request }),
+  publishCommit: (owner: string, scope: string, request: GitStartRequest) =>
+    invoke<GitCommitResult>("git_operations_publish_commit", { owner, scope, request }),
+  cancelCommit: (owner: string, scope: string, token: string) =>
+    invoke<void>("git_operations_cancel_commit", { owner, scope, token }),
   commit: (owner: string, scope: string, request: GitLocalCommitRequest) =>
     invoke<GitCommitResult>("git_operations_commit", { owner, scope, request }),
   commitRequirements: (owner: string, scope: string) =>
