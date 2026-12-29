@@ -1,0 +1,181 @@
+import type {
+  GitFailure, GitHead, GitOperations, GitScope, GitSnapshot, ViewFacts, VisibleView,
+} from "@keepdeck/plugin-api";
+
+export interface SessionState {
+  facts: ViewFacts;
+  teamId?: string;
+  scope?: GitScope;
+  snapshot?: GitSnapshot;
+  draft: string;
+  loading: boolean;
+  failure?: GitFailure;
+  watchLost: boolean;
+}
+
+export type Session = ReturnType<typeof createSession>;
+
+interface Selection {
+  target: string;
+  retryChange: boolean;
+  reading: boolean;
+  queued: boolean;
+  waiting: boolean;
+}
+
+function targetOf({ workspace }: VisibleView, teamId?: string) {
+  const cwd = teamId === undefined ? workspace.cwd : workspace.teams.find((team) => team.id === teamId)?.cwd;
+  return cwd ? JSON.stringify([workspace.id, workspace.instance, teamId, cwd]) : undefined;
+}
+
+function draftKey(target: string, head: GitHead) {
+  // A branch keeps its draft across commits, including its first one.
+  return head.kind === "detached"
+    ? JSON.stringify([target, "detached", head.oid])
+    : JSON.stringify([target, "branch", head.branch]);
+}
+
+function unavailable() {
+  return { ok: false, error: "unavailable" } as const;
+}
+
+export function createSession(git: GitOperations, initial: VisibleView) {
+  const listeners = new Set<() => void>();
+  const drafts = new Map<string, string>();
+  let state: SessionState = { facts: initial, loading: false, watchLost: false, draft: "" };
+  let instance = initial.workspace.instance;
+  let active: Selection | undefined;
+  let disposed = false;
+
+  function publish(patch: Partial<SessionState>) {
+    state = { ...state, ...patch };
+    for (const listener of listeners) listener();
+  }
+
+  function release() {
+    active = undefined;
+    if (state.scope) git.close(state.scope.scope);
+  }
+
+  function start(facts: ViewFacts, teamId?: string, retryChange = true) {
+    release();
+    const target = facts.place === "hidden" ? undefined : targetOf(facts, teamId);
+    const selection = target ? { target, retryChange, reading: false, queued: false, waiting: false } : undefined;
+    active = selection;
+    publish({
+      facts, teamId, scope: undefined, snapshot: undefined, draft: "", loading: !!selection,
+      failure: !selection && facts.place !== "hidden" ? "revoked" : undefined, watchLost: false,
+    });
+    if (selection && active === selection && facts.place !== "hidden") {
+      void discover(selection, facts, teamId);
+    }
+  }
+
+  function fail(selection: Selection, failure: GitFailure) {
+    // A revoked selection may already belong to another workspace. Only
+    // checkout replacement permits one automatic rediscovery.
+    if (failure === "changed" && selection.retryChange) {
+      start(state.facts, state.teamId, false);
+      return;
+    }
+    release();
+    publish({ scope: undefined, snapshot: undefined, draft: "", loading: false, failure, watchLost: false });
+  }
+
+  async function discover(selection: Selection, { workspace }: VisibleView, teamId?: string) {
+    const { id, instance } = workspace;
+    const result = await git.discover({ id, instance }, teamId).catch(unavailable);
+    if (active !== selection) {
+      if (result.ok) git.close(result.value.scope);
+      return;
+    }
+    if (!result.ok) return fail(selection, result.error);
+    const scope = result.value;
+    publish({ scope, draft: drafts.get(draftKey(selection.target, scope.head)) ?? "" });
+    void read(selection, scope);
+  }
+
+  async function read(selection: Selection, scope: GitScope) {
+    if (active !== selection) return;
+    if (selection.reading) {
+      selection.queued = true;
+      return;
+    }
+    selection.reading = true;
+    if (!state.loading) publish({ loading: true });
+    if (active !== selection) return;
+    const result = await git.snapshot(scope.scope).catch(unavailable);
+    if (active !== selection) return;
+    if (!result.ok) return fail(selection, result.error);
+    const snapshot = result.value;
+    selection.reading = false;
+    const again = selection.queued;
+    selection.queued = false;
+    publish({
+      snapshot, loading: again,
+      draft: drafts.get(draftKey(selection.target, snapshot.head)) ?? "",
+    });
+    if (again) void read(selection, scope);
+    else if (active === selection && !selection.waiting && !state.watchLost) void wait(selection, scope);
+  }
+
+  async function wait(selection: Selection, scope: GitScope) {
+    selection.waiting = true;
+    const result = await git.waitForChange(scope.scope).catch(unavailable);
+    if (active !== selection) return;
+    selection.waiting = false;
+    if (!result.ok) return fail(selection, result.error);
+    if (result.value === "lost") publish({ watchLost: true });
+    else void read(selection, scope);
+  }
+
+  start(initial);
+  return {
+    getSnapshot: () => state,
+    subscribe(listener: () => void) {
+      if (!disposed) listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    update(facts: ViewFacts) {
+      if (disposed) return;
+      if (facts.place === "hidden") {
+        if (state.facts.place !== "hidden") start(facts, state.teamId);
+        return;
+      }
+      const teamId = instance === facts.workspace.instance ? state.teamId : undefined;
+      instance = facts.workspace.instance;
+      if (state.facts.place === "hidden" || state.teamId !== teamId
+        || targetOf(state.facts, teamId) !== targetOf(facts, teamId)) {
+        start(facts, teamId);
+      } else {
+        publish({ facts });
+      }
+    },
+    select(teamId?: string) {
+      if (!disposed && state.facts.place !== "hidden" && teamId !== state.teamId) start(state.facts, teamId);
+    },
+    refresh() {
+      if (disposed || state.facts.place === "hidden") return;
+      if (!active || state.watchLost) start(state.facts, state.teamId);
+      else if (state.scope) {
+        active.retryChange = true;
+        void read(active, state.scope);
+      }
+    },
+    setDraft(text: string) {
+      if (!active || !state.scope || text === state.draft) return;
+      const key = draftKey(active.target, state.snapshot?.head ?? state.scope.head);
+      if (text) drafts.set(key, text);
+      else drafts.delete(key);
+      publish({ draft: text });
+    },
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      release();
+      drafts.clear();
+      listeners.clear();
+      state = { facts: { place: "hidden" }, draft: "", loading: false, watchLost: false };
+    },
+  };
+}

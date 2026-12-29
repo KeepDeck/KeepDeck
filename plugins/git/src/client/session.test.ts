@@ -1,0 +1,167 @@
+import { expect, it, vi } from "vitest";
+import type { GitHead, GitOperations, GitResult, GitScope, GitSnapshot, VisibleView } from "@keepdeck/plugin-api";
+import { createSession, type Session, type SessionState } from "./session";
+
+const panel: VisibleView = {
+  place: "panel", interactive: true, selectedPaneId: null,
+  workspace: {
+    id: "ws", instance: "one", name: "Example", cwd: "/repo", panes: [],
+    teams: [{ id: "review", name: "Review", cwd: "/review" }],
+  },
+};
+const main: GitHead = { kind: "unborn", branch: "main" };
+const ok = <T>(value: T) => ({ ok: true, value } as const);
+const scope = (id: string): GitScope => ({ scope: id, head: main, linked: false, extent: "checkout" });
+const snapshot = (id: string, version: string, head: GitHead = main): GitSnapshot => ({
+  scope: id, version, head, changes: [], repository: null,
+});
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => { resolve = done; });
+  return { promise, resolve };
+}
+
+function fixture() {
+  return {
+    discover: vi.fn<GitOperations["discover"]>().mockResolvedValue(ok(scope("root"))),
+    snapshot: vi.fn<GitOperations["snapshot"]>().mockImplementation(async (id) => ok(snapshot(id, "v1"))),
+    waitForChange: vi.fn<GitOperations["waitForChange"]>().mockImplementation(() => new Promise(() => {})),
+    close: vi.fn<GitOperations["close"]>(),
+    graph: vi.fn(), tree: vi.fn(), changes: vi.fn(), file: vi.fn(), compareCommit: vi.fn(), compareLocal: vi.fn(),
+  } satisfies GitOperations;
+}
+
+async function until(session: Session, ready: (state: SessionState) => boolean) {
+  if (ready(session.getSnapshot())) return;
+  await new Promise<void>((resolve) => {
+    const unsubscribe = session.subscribe(() => {
+      if (!ready(session.getSnapshot())) return;
+      unsubscribe();
+      resolve();
+    });
+  });
+}
+
+it("releases a late discovery without starting work or displacing the new workspace", async () => {
+  const git = fixture();
+  const old = deferred<GitResult<GitScope>>();
+  git.discover.mockReturnValueOnce(old.promise).mockResolvedValueOnce(ok(scope("next")));
+  const first = createSession(git, panel);
+  first.update({ place: "hidden" });
+  const workspace = { ...panel.workspace, id: "two", instance: "second" };
+  const second = createSession(git, { ...panel, workspace });
+  old.resolve(ok(scope("old")));
+  await until(second, (s) => !!s.snapshot);
+  expect(git.close.mock.calls).toEqual([["old"]]);
+  expect(git.snapshot.mock.calls).toEqual([["next"]]);
+  expect(git.waitForChange.mock.calls).toEqual([["next"]]);
+  first.dispose();
+  second.dispose();
+  second.dispose();
+  expect(git.close.mock.calls).toEqual([["old"], ["next"]]);
+});
+
+it("preserves input across window moves and coalesces changes while a manual read is pending", async () => {
+  const git = fixture();
+  const changed = deferred<GitResult<"changed">>();
+  git.waitForChange.mockReturnValueOnce(changed.promise);
+  const session = createSession(git, panel);
+  await until(session, (s) => !!s.snapshot);
+  session.setDraft("message");
+  const pending = deferred<GitResult<GitSnapshot>>();
+  git.snapshot.mockReturnValueOnce(pending.promise).mockResolvedValueOnce(ok(snapshot("root", "latest")));
+  session.refresh();
+  session.update({ ...panel, place: "window", interactive: false });
+  session.update(panel);
+  expect(session.getSnapshot()).toMatchObject({ draft: "message", loading: true });
+  expect(git.discover).toHaveBeenCalledOnce();
+  expect(git.waitForChange).toHaveBeenCalledOnce();
+  changed.resolve(ok("changed"));
+  session.refresh();
+  expect(git.snapshot).toHaveBeenCalledTimes(2);
+  pending.resolve(ok(snapshot("root", "before")));
+  await until(session, (s) => s.snapshot?.version === "latest");
+  expect(git.snapshot).toHaveBeenCalledTimes(3);
+  expect(git.waitForChange).toHaveBeenCalledTimes(2);
+  expect(session.getSnapshot()).toMatchObject({ draft: "message", loading: false });
+  session.dispose();
+});
+
+it("reopens from fresh facts after hiding and keeps drafts with the selected directory and branch", async () => {
+  const git = fixture();
+  const notice = deferred<GitResult<"changed">>();
+  git.waitForChange.mockReturnValueOnce(notice.promise);
+  const session = createSession(git, panel);
+  await until(session, (s) => !!s.snapshot);
+  session.setDraft("workspace");
+  git.discover.mockResolvedValueOnce(ok(scope("team")));
+  session.select("review");
+  notice.resolve(ok("changed"));
+  await until(session, (s) => s.snapshot?.scope === "team");
+  expect(session.getSnapshot().draft).toBe("");
+  session.setDraft("review draft");
+  session.update({ place: "hidden" });
+  expect(session.getSnapshot()).toMatchObject({ teamId: "review", loading: false });
+  expect(session.getSnapshot().snapshot).toBeUndefined();
+  expect(session.getSnapshot().scope).toBeUndefined();
+  expect(git.close.mock.calls).toEqual([["root"], ["team"]]);
+  session.refresh();
+  session.update({ ...panel, workspace: { ...panel.workspace, teams: [] } });
+  expect(session.getSnapshot().failure).toBe("revoked");
+  expect(git.discover).toHaveBeenCalledTimes(2);
+  git.discover.mockResolvedValueOnce(ok(scope("moved")));
+  session.update({ ...panel, workspace: { ...panel.workspace, teams: [{ ...panel.workspace.teams[0], cwd: "/new" }] } });
+  await until(session, (s) => s.snapshot?.scope === "moved");
+  expect(session.getSnapshot().draft).toBe("");
+  expect(git.discover).toHaveBeenLastCalledWith({ id: "ws", instance: "one" }, "review");
+  git.discover.mockResolvedValueOnce(ok(scope("back")));
+  session.update(panel);
+  await until(session, (s) => s.snapshot?.scope === "back");
+  expect(session.getSnapshot().draft).toBe("review draft");
+  git.snapshot.mockResolvedValueOnce(ok(snapshot("back", "other", { kind: "branch", branch: "other", oid: "a" })));
+  session.refresh();
+  await until(session, (s) => s.snapshot?.version === "other");
+  expect(session.getSnapshot().draft).toBe("");
+  session.select();
+  await until(session, (s) => s.snapshot?.scope === "root");
+  expect(session.getSnapshot().draft).toBe("workspace");
+  session.dispose();
+});
+
+it("stops a lost watch until explicit refresh and ignores a late snapshot after hiding", async () => {
+  const git = fixture();
+  git.waitForChange.mockResolvedValueOnce(ok("lost"));
+  const session = createSession(git, panel);
+  await until(session, (s) => s.watchLost);
+  expect(git.waitForChange).toHaveBeenCalledOnce();
+  const pending = deferred<GitResult<GitSnapshot>>();
+  git.discover.mockResolvedValueOnce(ok(scope("reopened")));
+  git.snapshot.mockReturnValueOnce(pending.promise);
+  session.refresh();
+  await until(session, (s) => s.scope?.scope === "reopened");
+  session.update({ place: "hidden" });
+  pending.resolve(ok(snapshot("reopened", "stale")));
+  git.discover.mockResolvedValueOnce(ok(scope("fresh")));
+  session.update(panel);
+  await until(session, (s) => s.snapshot?.scope === "fresh");
+  expect(git.waitForChange.mock.calls).toEqual([["root"], ["fresh"]]);
+  expect(session.getSnapshot().watchLost).toBe(false);
+  session.dispose();
+});
+
+it("retries a checkout replacement once and never reclaims a revoked scope", async () => {
+  const git = fixture();
+  git.discover.mockResolvedValueOnce(ok(scope("old"))).mockResolvedValueOnce(ok(scope("again")));
+  git.snapshot.mockResolvedValue({ ok: false, error: "changed" });
+  const session = createSession(git, panel);
+  await until(session, (s) => s.failure === "changed");
+  expect(git.close.mock.calls).toEqual([["old"], ["again"]]);
+  git.snapshot.mockResolvedValueOnce(ok(snapshot("root", "manual")));
+  git.waitForChange.mockResolvedValueOnce({ ok: false, error: "revoked" });
+  session.refresh();
+  await until(session, (s) => s.failure === "revoked");
+  expect(git.discover).toHaveBeenCalledTimes(3);
+  expect(session.getSnapshot().scope).toBeUndefined();
+  session.dispose();
+});
