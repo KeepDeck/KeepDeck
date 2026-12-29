@@ -113,17 +113,8 @@ impl Operation {
                 | Self::Branch { .. },
                 _,
             ) => false,
-            // A second resolution can refer to an entirely different file,
-            // even when the old status index has been reused.
-            (
-                Self::Conflict {
-                    conflict: super::wire::GitConflictAction::Resolve { .. },
-                },
-                _,
-            ) => false,
-            (Self::Conflict { conflict }, Self::Conflict { conflict: previous }) => {
-                conflict == previous
-            }
+            // The same action can refer to another file or a later stop.
+            (Self::Conflict { .. }, _) => false,
             _ => std::mem::discriminant(self) == std::mem::discriminant(earlier),
         }
     }
@@ -565,6 +556,27 @@ impl Ledger {
         self.0.iter().rev().find(|r| r.checkout == checkout)
     }
 
+    // When no slot can be reclaimed, try one additional local namespace
+    // per opening. All its pending records can share one observation.
+    pub(crate) fn pressure_fetches(&self, checkout: Digest, cursor: usize) -> Vec<Record> {
+        if self.0.len() < LIMIT || self.0.iter().any(Record::reclaimable) {
+            return Vec::new();
+        }
+        let mut groups = std::collections::BTreeMap::new();
+        for r in &self.0 {
+            if r.checkout == checkout && r.pending() {
+                if let Operation::Fetch { fetch, destination, .. } = &r.operation {
+                    groups.entry((fetch, destination)).or_insert_with(Vec::new).push(r);
+                }
+            }
+        }
+        if groups.is_empty() {
+            return Vec::new();
+        }
+        let index = cursor % groups.len();
+        groups.into_values().nth(index).unwrap().into_iter().cloned().collect()
+    }
+
     // A later result cannot settle an unrelated interrupted publication.
     pub(crate) fn earlier_interruption(&self, checkout: Digest) -> Option<&Record> {
         self.0
@@ -842,6 +854,23 @@ mod tests {
         assert_eq!(ledger.latest([2; 32]).unwrap().id, "3");
         assert!(update(&ledger, Event::Finished("4", false)).state.is_none());
         assert!(!ledger.0.iter().any(|r| r.id == "1"));
+    }
+
+    #[test]
+    fn a_confirmed_continue_does_not_settle_a_lost_reply_for_another_step() {
+        let start = |id| {
+            let mut event = begin(id, 1);
+            if let Event::Begin { operation, .. } = &mut event {
+                *operation = Operation::Conflict {
+                    conflict: super::super::wire::GitConflictAction::Continue,
+                };
+            }
+            event
+        };
+        let ledger = step(&Ledger::default(), start(1));
+        let ledger = step(&step(&ledger, start(2)), Event::Finished("2", true));
+        assert_eq!(ledger.latest([1; 32]).unwrap().id, "2");
+        assert_eq!(ledger.earlier_interruption([1; 32]).unwrap().id, "1");
     }
 
     #[test]

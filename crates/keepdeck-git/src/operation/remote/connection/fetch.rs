@@ -13,7 +13,7 @@ mod publish;
 mod receive;
 mod state;
 pub(in crate::operation::remote) use publish::{check_removal, write_refs};
-pub use state::{observe, Receipt};
+pub use state::{observe, Observations, Receipt};
 #[cfg(test)]
 mod tests;
 

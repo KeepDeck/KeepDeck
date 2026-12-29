@@ -83,6 +83,7 @@ pub(super) struct Journal {
 #[derive(Default)]
 struct Store {
     active: BTreeSet<Digest>,
+    fetch_cursor: std::collections::BTreeMap<Digest, usize>,
     stamp: Option<Stat>,
     records: Ledger,
 }
@@ -147,6 +148,9 @@ impl Store {
             if bytes.len() as u64 + reserve <= MAX_BYTES {
                 self.stamp = Some(persist_bytes(path, &bytes)?);
                 self.records = disk.records;
+                if begin {
+                    self.fetch_cursor.clear();
+                }
                 break;
             }
             if !begin {
@@ -631,16 +635,23 @@ impl Journal {
         store.persist(&self.path, Event::ObserveFetch { checkout: key, id, tracking })
     }
 
-    fn latest(&self, checkout: &Checkout) -> io::Result<Option<(Record, Option<Record>)>> {
+    fn latest(&self, checkout: &Checkout) -> io::Result<Option<(Record, Option<Record>, Vec<Record>)>> {
         let checkout = identity(checkout)?;
         let mut store = self.lock()?;
         if store.active.contains(&checkout) {
             return Ok(None);
         }
         store.refresh(&self.path)?;
-        Ok(store.records.latest(checkout).map(|latest| {
-            (latest.clone(), store.records.earlier_interruption(checkout).cloned())
-        }))
+        let Some(latest) = store.records.latest(checkout).cloned() else {
+            return Ok(None);
+        };
+        let earlier = store.records.earlier_interruption(checkout).cloned();
+        let cursor = store.fetch_cursor.get(&checkout).copied().unwrap_or_default();
+        let candidates = store.records.pressure_fetches(checkout, cursor);
+        if !candidates.is_empty() {
+            store.fetch_cursor.insert(checkout, cursor.wrapping_add(1));
+        }
+        Ok(Some((latest, earlier, candidates)))
     }
 }
 
@@ -696,7 +707,7 @@ pub(super) fn recover(
     branch: Option<&[u8]>,
     current: Option<&str>,
 ) -> Result<(Option<GitIndexRecovery>, Option<GitIndexRecovery>), GitFailure> {
-    let (latest, earlier) = match journal.latest(checkout) {
+    let (latest, earlier, candidates) = match journal.latest(checkout) {
         Ok(Some(pair)) => pair,
         Ok(None) => return Ok((None, None)),
         Err(_) => return Ok((Some(GitIndexRecovery::Unavailable), None)),
@@ -714,9 +725,24 @@ pub(super) fn recover(
     } else {
         None
     };
+    let mut tracking = fetch::Observations::new(checkout);
+    // No repository or journal lock spans the ref scan. Settle at most
+    // one extra receipt, and only through the usual checked transition.
+    for record in candidates {
+        if record.id == latest.id || earlier.as_ref().is_some_and(|r| r.id == record.id) {
+            continue;
+        }
+        if let Operation::Fetch { fetch, destination, .. } = &record.operation {
+            let Ok(now) = tracking.observe(fetch, destination) else { break };
+            if record.compare(now, None) != crate::domain::journal::Comparison::Diverged {
+                let _ = journal.observe_fetch(checkout, &record.id, now);
+                break;
+            }
+        }
+    }
     Ok((
-        Some(observe(checkout, journal, latest, current, local)),
-        earlier.map(|r| observe(checkout, journal, r, current, local)),
+        Some(observe(checkout, journal, latest, current, local, &mut tracking)),
+        earlier.map(|r| observe(checkout, journal, r, current, local, &mut tracking)),
     ))
 }
 
@@ -735,6 +761,7 @@ fn observe(
     record: Record,
     current: Option<&str>,
     local: Option<(Digest, Option<Digest>)>,
+    tracking: &mut fetch::Observations<'_>,
 ) -> GitIndexRecovery {
     // Opening the dock cannot authorize a remote inspection. Local state
     // provides no evidence of whether a server accepted the update.
@@ -748,7 +775,7 @@ fn observe(
             ..
         } = &record.operation
         {
-            fetch::observe(checkout, remote, destination).ok().map(|now| {
+            tracking.observe(remote, destination).ok().map(|now| {
                 // A failed save keeps the old interruption protected.
                 // Still report what we could observe in this checkout.
                 let _ = journal.observe_fetch(checkout, &record.id, now);
@@ -1284,6 +1311,51 @@ mod tests {
     }
 
     #[test]
+    fn a_full_journal_can_observe_a_fetch_behind_two_unrelated_interruptions() {
+        use keepdeck_git::operation::remote::connection::{Access, Contact, Direction};
+        let (_home, checkout, path) = fixture();
+        let dir = checkout.selected();
+        git(dir, &["remote", "add", "origin", "https://example.invalid/repo"], b"");
+        git(dir, &["commit", "-qm", "root", "--allow-empty"], b"");
+        let remote = remote_hash("origin");
+        let destination = Contact::plan(&checkout, "origin", Direction::Fetch, Access::Anonymous)
+            .unwrap().evidence();
+        let tracking = fetch::observe(&checkout, &remote, &destination).unwrap();
+        let key = identity(&checkout).unwrap();
+        let mut records = Ledger::default();
+        for n in 1..=128 {
+            let operation = if n <= 2 {
+                Operation::Fetch {
+                    fetch: remote.clone(), destination: destination.clone(), after: [2; 32],
+                }
+            } else {
+                Operation::Index { action: GitIndexAction::Stage, count: 1, lines: false }
+            };
+            let event = Event::Begin {
+                id: Uuid::from_u128(n).to_string(),
+                at: 1,
+                checkout: key,
+                stop: None,
+                operation,
+                context: if n == 2 { tracking } else { [3; 32] },
+                original: None,
+            };
+            records = update(&records, event).state.unwrap();
+        }
+        let disk = Disk { version: VERSION, checksum: checksum(&records).unwrap(), records };
+        persist_bytes(&path, &serde_json::to_vec(&disk).unwrap()).unwrap();
+        let journal = Journal::new(path.clone());
+        assert!(begin(&journal, &checkout).is_err());
+        let current = git(dir, &["rev-parse", "HEAD"], b"");
+        let (last, earlier) = super::recover(&checkout, &journal, Some(b"main"), Some(&current)).unwrap();
+        assert!(matches!(last, Some(GitIndexRecovery::Receipt { id, .. }) if id == Uuid::from_u128(128).to_string()));
+        assert!(matches!(earlier, Some(GitIndexRecovery::Receipt { id, .. }) if id == Uuid::from_u128(127).to_string()));
+        let reopened = Journal::new(path);
+        begin(&reopened, &checkout).unwrap().finish(false).unwrap();
+        assert!(begin(&reopened, &checkout).is_ok());
+    }
+
+    #[test]
     fn reopening_an_interrupted_fetch_observes_refs_without_credentials_or_replaying() {
         use keepdeck_git::operation::remote::connection::{Access, Contact, Direction};
         let (_home, checkout, path) = fixture();
@@ -1680,7 +1752,7 @@ mod tests {
             journal.latest(&other).unwrap().unwrap().0.outcome(),
             Some(false)
         );
-        let (receipt, _) = journal.latest(&checkout).unwrap().unwrap();
+        let (receipt, ..) = journal.latest(&checkout).unwrap().unwrap();
         assert_eq!(receipt.outcome(), Some(true));
         assert!(matches!(
             receipt.operation,
@@ -1715,7 +1787,7 @@ mod tests {
         fs::create_dir(&tmp).unwrap();
         assert!(pending.prepared([2; 32]).is_err());
         drop(pending);
-        let (receipt, _) = journal.latest(&checkout).unwrap().unwrap();
+        let (receipt, ..) = journal.latest(&checkout).unwrap().unwrap();
         assert_eq!(
             receipt.compare([1; 32], Some([2; 32])),
             Comparison::Diverged
@@ -1727,7 +1799,7 @@ mod tests {
         assert!(pending.finish(true).is_err());
         fs::remove_dir(&tmp).unwrap();
         let journal = Journal::new(path.clone());
-        let (receipt, _) = journal.latest(&checkout).unwrap().unwrap();
+        let (receipt, ..) = journal.latest(&checkout).unwrap().unwrap();
         assert_eq!(receipt.outcome(), None);
         assert_eq!(receipt.compare([1; 32], Some([2; 32])), Comparison::After);
 
