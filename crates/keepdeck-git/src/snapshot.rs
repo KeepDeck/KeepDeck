@@ -87,18 +87,20 @@ pub fn read(checkout: &Checkout, include_shared: bool) -> Result<Snapshot, Snaps
     checkout.verify().map_err(|_| Changed)?;
     let private = open_dir(&checkout.layout().private).map_err(|_| Unavailable)?;
     let mut modes: Option<(Stat, bool)> = None;
+    let references = (include_shared && checkout.selected() == checkout.layout().root)
+        .then(|| refs::Reader::new(checkout.selected()));
     let result = open_dir(checkout.selected())
         .map_err(|_| Unavailable)
         .and_then(|dir| {
             twice(|files| {
-                // Share only the mode scan between these two observations.
+                // Share the mode scan only for an unchanged index.
                 // Neither the status nor its filter configuration is cached.
                 let stamp = || status::index_stamp(&private).map_err(|_| Unavailable);
                 let before = stamp()?;
                 let cached = modes
                     .filter(|(stat, _)| Some(*stat) == before)
                     .map(|(_, value)| value);
-                let item = observe(checkout, &dir, include_shared, cached, files)?;
+                let item = observe(checkout, &dir, references.as_ref(), cached, files)?;
                 if before != stamp()? {
                     return Err(Changed);
                 }
@@ -128,12 +130,11 @@ fn twice(
 fn observe(
     checkout: &Checkout,
     dir: &File,
-    include_shared: bool,
+    references: Option<&refs::Reader<'_>>,
     cached_modes: Option<bool>,
     files: Option<&mut Vec<WorktreeFile>>,
 ) -> Result<Snapshot, SnapshotError> {
     let path = checkout.selected();
-    let root = path == checkout.layout().root;
     let status =
         status::read(path, Some(&checkout.layout().root), cached_modes).map_err(|_| Unavailable)?;
     // A ref alone doesn't guarantee its commit still exists. None is valid
@@ -141,8 +142,8 @@ fn observe(
     if repo::head_commit(path).map_err(|_| Unavailable)? != status.oid {
         return Err(Changed);
     }
-    let (refs, operation) = if root && include_shared {
-        let refs = refs::read(path).map_err(|_| Unavailable)?;
+    let (refs, operation) = if let Some(reader) = references {
+        let refs = reader.read().map_err(|_| Unavailable)?;
         if let Some(branch) = status.branch.as_deref() {
             let current = refs
                 .iter()
@@ -290,7 +291,7 @@ mod tests {
         let file = path.join("new");
         fs::write(&file, "first").unwrap();
         let result = twice(|files| {
-            let item = observe(&checkout, &dir, false, None, files)?;
+            let item = observe(&checkout, &dir, None, None, files)?;
             fs::write(&file, "longer").unwrap();
             Ok(item)
         });

@@ -1,9 +1,10 @@
 //! Local snapshots of branches, tracking references and tags. Names remain
 //! bytes until a consumer chooses how to display or encode them.
 
-use crate::guard;
-use crate::head::is_commit_sha;
-use crate::GitError;
+use crate::{cmd, guard, head::is_commit_sha, GitError};
+use std::cell::OnceCell;
+use std::collections::{HashMap, HashSet};
+use std::io::{BufWriter, Seek, Write};
 use std::path::Path;
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
@@ -12,6 +13,8 @@ pub struct Reference {
     pub name: Vec<u8>,
     /// Direct target. For an annotated tag this identifies the tag object.
     pub oid: String,
+    /// Branch tip, or the locally available commit behind all tag layers.
+    pub commit: Option<String>,
     /// Where a symbolic reference such as refs/remotes/origin/HEAD points.
     pub symbolic: Option<Vec<u8>>,
     /// The full tracking name, including when its last known ref is gone.
@@ -33,18 +36,108 @@ fn records(repo: &Path, args: &[&str]) -> Result<Vec<u8>, GitError> {
 /// Snapshot the names, identities and links together. One incomplete result
 /// would make the missing refs look deleted, so never return a partial list.
 pub fn read(repo: &Path) -> Result<Vec<Reference>, GitError> {
-    let raw = records(
+    Reader::new(repo).read()
+}
+
+/// One snapshot reads the names and direct targets twice. Reuse only the
+/// immutable object lookup by OID, never names or results across refreshes.
+pub(crate) struct Reader<'a> {
+    repo: &'a Path,
+    commits: OnceCell<HashMap<String, String>>,
+}
+
+impl<'a> Reader<'a> {
+    pub(crate) fn new(repo: &'a Path) -> Self {
+        Self {
+            repo,
+            commits: OnceCell::new(),
+        }
+    }
+
+    pub(crate) fn read(&self) -> Result<Vec<Reference>, GitError> {
+        let raw = records(
+            self.repo,
+            &[
+                "for-each-ref",
+                "--sort=refname",
+                "--format=%(refname)%00%(objectname)%00%(symref)%00%(upstream)",
+                "refs/heads/",
+                "refs/remotes/",
+                "refs/tags/",
+            ],
+        )?;
+        let mut refs = parse(&raw)?;
+        let commits = self
+            .commits
+            .get_or_init(|| peel(self.repo, &refs).unwrap_or_default());
+        for r in &mut refs {
+            if r.commit.is_none() {
+                r.commit = commits.get(&r.oid).cloned();
+            }
+        }
+        Ok(refs)
+    }
+}
+
+// Asking for objecttype in for-each-ref can fail the entire listing on
+// a missing object. Keep direct references even when peeling fails.
+fn peel(repo: &Path, refs: &[Reference]) -> Option<HashMap<String, String>> {
+    let mut seen = HashSet::new();
+    let unique: Vec<_> = refs
+        .iter()
+        .filter(|r| r.commit.is_none() && seen.insert(&r.oid))
+        .map(|r| r.oid.as_str())
+        .collect();
+    if unique.is_empty() {
+        return None;
+    }
+    // Both the requests and replies are shorter than the source ref records.
+    // The full hex OIDs come from Git, never from revision or ref names.
+    let mut input = tempfile::tempfile().ok()?;
+    {
+        let mut writer = BufWriter::new(&mut input);
+        for oid in &unique {
+            writeln!(writer, "{oid}^{{}}").ok()?;
+        }
+        writer.flush().ok()?;
+    }
+    input.rewind().ok()?;
+    let (git, shown) = guard::command(
         repo,
         &[
-            "for-each-ref",
-            "--sort=refname",
-            "--format=%(refname)%00%(objectname)%00%(symref)%00%(upstream)",
-            "refs/heads/",
-            "refs/remotes/",
-            "refs/tags/",
+            "cat-file",
+            "--buffer",
+            "--batch-check=%(objectname) %(objecttype)",
         ],
-    )?;
-    parse(&raw)
+    );
+    let output = cmd::run_interruptible(
+        git,
+        input.into(),
+        shown,
+        Some(MAX_BYTES),
+        Some(cmd::GIT_TIMEOUT),
+        None,
+    )
+    .ok()?;
+    if output.truncated {
+        return None;
+    }
+    let mut rows = std::str::from_utf8(output.bytes.strip_suffix(b"\n")?)
+        .ok()?
+        .split('\n');
+    let mut commits = HashMap::new();
+    for oid in unique {
+        let row = rows.next()?;
+        if let Some(target) = row.strip_suffix(" commit") {
+            if target.len() == oid.len()
+                && is_commit_sha(target)
+                && !target.bytes().all(|b| b == b'0')
+            {
+                commits.insert(oid.to_owned(), target.to_owned());
+            }
+        }
+    }
+    rows.next().is_none().then_some(commits)
 }
 
 /// The picker sends these strings back as revisions, just like a typed
@@ -106,6 +199,7 @@ fn parse(raw: &[u8]) -> Result<Vec<Reference>, GitError> {
             Ok(Reference {
                 name: name.to_vec(),
                 oid: oid.to_owned(),
+                commit: (!name.starts_with(b"refs/tags/")).then(|| oid.to_owned()),
                 symbolic: optional(symbolic),
                 upstream: optional(upstream),
             })

@@ -201,6 +201,7 @@ fn the_reference_snapshot_distinguishes_same_named_tags_tracking_and_local_heads
         assert_eq!(refs[0].oid.len(), if format == "sha1" { 40 } else { 64 });
         assert_eq!(refs[3].name, b"refs/tags/main");
         assert_ne!(refs[3].oid, refs[0].oid);
+        assert!(refs.iter().all(|r| r.commit.as_ref() == Some(&refs[0].oid)));
         git(dir, &["commit", "-q", "--allow-empty", "-m", "branch advanced"]);
         let tip = repo::resolve_commit(dir, "HEAD").unwrap();
         git(dir, &["checkout", "-q", "--detach", "refs/tags/main"]);
@@ -217,4 +218,128 @@ fn the_reference_snapshot_distinguishes_same_named_tags_tracking_and_local_heads
         let removed = keepdeck_git::refs::read(dir).unwrap();
         assert_eq!(removed[0].upstream, refs[0].upstream);
     }
+}
+
+#[test]
+fn tags_keep_direct_targets_but_only_local_commits_decorate_history() {
+    use keepdeck_git::refs::read;
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    git(dir, &["init", "-q", "-b", "main"]);
+    commit_readme(dir);
+    let head = repo::resolve_commit(dir, "HEAD").unwrap();
+    git(dir, &["tag", "light"]);
+    git(dir, &["tag", "-a", "inner", "-m", "inside"]);
+    git(dir, &["tag", "-a", "outer", "inner", "-m", "outside"]);
+    git(
+        dir,
+        &["tag", "-a", "tree", "HEAD^{tree}", "-m", "directory"],
+    );
+    git(dir, &["tag", "blob", "HEAD:README.md"]);
+    let outer = support::git(dir, &["rev-parse", "refs/tags/outer"], b"");
+    let other = support::git(dir, &["commit-tree", "HEAD^{tree}"], b"other");
+    git(dir, &["tag", "-a", "unavailable", &other, "-m", "missing"]);
+    git(dir, &["tag", "direct", &other]);
+
+    // The local promisor can supply this commit. Snapshotting must not ask it.
+    let origin = tempfile::tempdir().unwrap();
+    git(
+        dir,
+        &[
+            "clone",
+            "-q",
+            "--bare",
+            "--no-local",
+            ".",
+            origin.path().to_str().unwrap(),
+        ],
+    );
+    git(
+        dir,
+        &["remote", "add", "origin", origin.path().to_str().unwrap()],
+    );
+    git(dir, &["config", "core.repositoryFormatVersion", "1"]);
+    git(dir, &["config", "extensions.partialClone", "origin"]);
+    git(dir, &["config", "remote.origin.promisor", "true"]);
+    let object = dir.join(".git/objects").join(&other[..2]).join(&other[2..]);
+    let hidden = dir.join(".git/hidden");
+    fs::rename(&object, &hidden).unwrap();
+
+    let refs = read(dir).unwrap();
+    let find = |name: &str| refs.iter().find(|r| r.name == name.as_bytes()).unwrap();
+    for name in [
+        "refs/heads/main",
+        "refs/tags/light",
+        "refs/tags/inner",
+        "refs/tags/outer",
+    ] {
+        assert_eq!(find(name).commit.as_deref(), Some(head.as_str()));
+    }
+    assert_eq!(find("refs/tags/outer").oid, outer);
+    assert_ne!(outer, head);
+    for name in [
+        "refs/tags/blob",
+        "refs/tags/tree",
+        "refs/tags/unavailable",
+        "refs/tags/direct",
+    ] {
+        assert!(find(name).commit.is_none());
+    }
+    assert_eq!(find("refs/tags/direct").oid, other);
+    let local = support::git(
+        dir,
+        &[
+            "cat-file",
+            "--batch-all-objects",
+            "--batch-check=%(objectname)",
+        ],
+        b"",
+    );
+    assert!(!local.lines().any(|id| id == other));
+    fs::rename(hidden, object).unwrap();
+    let restored = read(dir).unwrap();
+    let tag = restored
+        .iter()
+        .find(|r| r.name == b"refs/tags/unavailable")
+        .unwrap();
+    assert_eq!(tag.commit, Some(other));
+}
+
+#[cfg(unix)]
+#[test]
+fn thousands_of_tag_targets_share_one_batch_across_both_snapshot_passes() {
+    use keepdeck_git::{checkout::Checkout, snapshot, spawns};
+    use std::fmt::Write;
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    git(dir, &["init", "-q", "-b", "main"]);
+    let mut commits = String::new();
+    for n in 0..2048 {
+        writeln!(
+            commits,
+            "commit refs/heads/history\ncommitter Test <test@example.invalid> {} +0000\ndata 0\n",
+            1_700_000_000 + n
+        )
+        .unwrap();
+    }
+    support::git(dir, &["fast-import", "--quiet"], commits.as_bytes());
+    let checkout = Checkout::open(dir).unwrap();
+    let start = spawns();
+    let plain = snapshot::read(&checkout, true).unwrap();
+    let baseline = spawns() - start;
+    assert_eq!(plain.refs.unwrap().len(), 1);
+    let history = support::git(dir, &["rev-list", "history"], b"");
+    let mut packed = String::new();
+    for (n, oid) in history.lines().enumerate() {
+        for alias in 0..5 {
+            writeln!(packed, "{oid} refs/tags/v{n:04}-{alias}").unwrap();
+        }
+    }
+    fs::write(dir.join(".git/packed-refs"), packed).unwrap();
+    let start = spawns();
+    let tagged = snapshot::read(&checkout, true).unwrap();
+    assert_eq!(spawns() - start, baseline + 1);
+    let refs = tagged.refs.unwrap();
+    assert_eq!(refs.len(), 10_241);
+    assert!(refs.iter().all(|r| r.commit.as_ref() == Some(&r.oid)));
 }
