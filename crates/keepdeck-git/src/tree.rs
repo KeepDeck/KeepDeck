@@ -82,10 +82,11 @@ pub(crate) fn file_commit(
     path: &[u8],
     cancelled: &AtomicBool,
 ) -> Result<String, GitError> {
-    if path.len() > PATH_BYTES || !path.split(|b| *b == b'/').all(component) {
+    let (commit, entry) = lookup(dir, oid, path, cancelled)?;
+    if entry.is_some_and(|e| e.kind == Kind::Tree) {
         return Err(invalid());
     }
-    peel(dir, oid, "commit", cancelled)
+    Ok(commit)
 }
 
 // Read the entry from its parent without opening the object it names.
@@ -94,8 +95,11 @@ fn lookup(
     oid: &str,
     path: &[u8],
     cancelled: &AtomicBool,
-) -> Result<(String, Entry), GitError> {
-    let commit = file_commit(dir, oid, path, cancelled)?;
+) -> Result<(String, Option<Entry>), GitError> {
+    if path.len() > PATH_BYTES || !path.split(|b| *b == b'/').all(component) {
+        return Err(invalid());
+    }
+    let commit = peel(dir, oid, "commit", cancelled)?;
     let record = read(
         dir,
         &[
@@ -109,17 +113,21 @@ fn lookup(
         PATH_BYTES + 128,
         cancelled,
     )?;
+    if record.is_empty() {
+        return Ok((commit, None));
+    }
     let entry = parse(record.strip_suffix(&[0]).ok_or_else(invalid)?, commit.len())?;
     if entry.name != path {
         return Err(invalid());
     }
-    Ok((commit, entry))
+    Ok((commit, Some(entry)))
 }
 
 /// Return a blob, symlink or gitlink without following it. The entry carries
 /// the full repository-relative path. No blob size or content is requested.
 pub fn file(dir: &Path, oid: &str, path: &[u8], cancelled: &AtomicBool) -> Result<Entry, GitError> {
     let (_, entry) = lookup(dir, oid, path, cancelled)?;
+    let entry = entry.ok_or_else(invalid)?;
     match entry.kind {
         Kind::Blob | Kind::Commit => Ok(entry),
         Kind::Tree => Err(invalid()),
@@ -140,6 +148,7 @@ pub fn open(
         (commit, tree)
     } else {
         let (commit, entry) = lookup(dir, oid, path, cancelled)?;
+        let entry = entry.ok_or_else(invalid)?;
         if entry.kind != Kind::Tree {
             return Err(invalid());
         }

@@ -16,6 +16,10 @@ fn the_selected_revision_survives_rename_deletion_and_worktree_edits() {
     run(&["add", "old"]);
     run(&["commit", "-qm", "root"]);
     let first = run(&["rev-parse", "HEAD"]);
+    fs::create_dir(root.join("dir")).unwrap();
+    fs::write(root.join("dir/a"), "one").unwrap();
+    fs::write(root.join("dir/b"), "two").unwrap();
+    run(&["add", "dir"]);
     run(&["mv", "old", "new"]);
     run(&["commit", "-qm", "move"]);
     let moved = run(&["rev-parse", "HEAD"]);
@@ -56,6 +60,11 @@ fn the_selected_revision_survives_rename_deletion_and_worktree_edits() {
     assert_eq!(blame.rows[1].parents, [moved]);
     assert!(blame.rows.iter().all(|row| row.commit.author == "Test"));
     assert!(!marker.exists());
+    // At the selected commit this is a directory, even if a worktree
+    // file now occupies its name. A missing entry above remains traceable.
+    fs::remove_dir_all(root.join("dir")).unwrap();
+    fs::write(root.join("dir"), "now a file").unwrap();
+    assert!(trace::history(&repo, &deleted, b"dir", 0, &stop).is_err());
     assert!(trace::blame(&repo, &deleted, b"new", 0, &stop).is_err());
     assert!(trace::history(&repo, "HEAD", b"new", 0, &stop).is_err());
     assert!(trace::history(&repo, &edited, b"../new", 0, &stop).is_err());
