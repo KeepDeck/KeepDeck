@@ -441,7 +441,7 @@ impl Handler {
                     OperationWrite::Start {
                         plan: Approval::Integration(plan),
                         ..
-                    } if plan.rewrite.is_some() => Write::Shared(
+                    } if plan.rewrite.as_ref().is_some_and(|r| r.acknowledge.is_none()) => Write::Shared(
                         checkout.layout(),
                         keepdeck_lifecycle_api::BranchClaim {
                             changes_attachment: true,

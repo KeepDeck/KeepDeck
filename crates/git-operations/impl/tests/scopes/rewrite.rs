@@ -50,14 +50,24 @@ struct Session {
 
 impl Session {
     async fn open(root: &Path) -> Self {
+        Self::with_attachment_change(root, true).await
+    }
+
+    async fn with_attachment_change(root: &Path, changes_attachment: bool) -> Self {
         let state = roots(root);
         let ops = GitOperations::start(
             |_, _, _| unreachable!(),
             root.parent().unwrap().join("journal"),
-            |_, _, write, publish| {
-                assert!(
-                    matches!(write,Write::Shared(_,claim) if claim.changes_attachment && claim.names==["main"])
-                );
+            move |_, _, write, publish| {
+                let Write::Shared(_, claim) = write else {
+                    panic!("Expected a shared repository write permit");
+                };
+                assert_eq!(claim.changes_attachment, changes_attachment);
+                if changes_attachment {
+                    assert_eq!(claim.names, ["main"]);
+                } else {
+                    assert!(claim.names.is_empty());
+                }
                 publish()
             },
             move || state.clone(),
@@ -551,7 +561,8 @@ async fn interrupted_replay_needs_an_explicit_clear_on_a_clean_attached_branch()
     fs::remove_file(root.join("local")).unwrap();
     drop(session);
 
-    let session = Session::open(root).await;
+    // A team may hold the branch attachment during journal-only recovery.
+    let session = Session::with_attachment_change(root, false).await;
     assert_eq!(
         session.status().await,
         GitOperation::Rewrite {
