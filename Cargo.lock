@@ -3248,6 +3248,8 @@ name = "keepdeck-file-preview"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "cssparser",
+ "html5ever",
  "image",
  "keepdeck-fs",
  "keepdeck-fsm",
@@ -3257,6 +3259,7 @@ dependencies = [
  "sha2",
  "tempfile",
  "ts-rs",
+ "url",
  "uuid",
 ]
 

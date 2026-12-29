@@ -32,7 +32,7 @@ fn request(service: &Arc<Previews>, path: &Path) -> Request {
 }
 fn service(root: &Path) -> Arc<Previews> {
     let roots = roots(root);
-    Arc::new(Previews::new(move || roots.clone()))
+    Arc::new(Previews::new(|_| false, move || roots.clone()))
 }
 
 #[test]
@@ -73,7 +73,10 @@ fn owner_and_file_must_still_match_when_publishing() {
     fs::write(&path, "same").unwrap();
     let current = Arc::new(Mutex::new(roots(dir.path())));
     let latest = current.clone();
-    let service = Arc::new(Previews::new(move || latest.lock().unwrap().clone()));
+    let service = Arc::new(Previews::new(
+        |_| false,
+        move || latest.lock().unwrap().clone(),
+    ));
     let first = request(&service, &path).open().unwrap();
     let reading = request(&service, &path);
     let result = reading.read(|_, _, _| {
@@ -161,7 +164,10 @@ fn rendering_needs_the_original_owner_file_and_verified_pixels() {
     let path = dir.path().join("photo.txt");
     let current = Arc::new(Mutex::new(roots(dir.path())));
     let latest = current.clone();
-    let service = Arc::new(Previews::new(move || latest.lock().unwrap().clone()));
+    let service = Arc::new(Previews::new(
+        |_| false,
+        move || latest.lock().unwrap().clone(),
+    ));
     image::DynamicImage::new_rgb8(5, 3)
         .save_with_format(&path, image::ImageFormat::Png)
         .unwrap();
@@ -193,4 +199,158 @@ fn rendering_needs_the_original_owner_file_and_verified_pixels() {
             .unwrap_err(),
         Error::Invalid
     );
+}
+
+fn render_html(service: &Arc<Previews>, path: &Path) -> Result<String> {
+    let opened = request(service, path).open()?;
+    match request(service, path).render(&opened.version, PreviewMode::Html)? {
+        PreviewRender::Html { html } => Ok(html),
+        _ => panic!("expected a page"),
+    }
+}
+
+#[test]
+fn the_page_is_built_from_display_content_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("page.HTM");
+    fs::write(&path,r#"<!DOCTYPE html><html><head>
+        <meta http-equiv=refresh content="0;url=https://remote">
+        <base href="https://remote/">
+        <style>@import 'https://remote/style'; p {color: #196; background:url(https://remote/track)}
+        @font-face { src: url(font.woff) }</style></head>
+        <body onload="event"><script>window.__TAURI__</script>
+        <p style="font-size: 15px; background: image-set('https://remote'); color: red">A &amp; B</p>
+        <a href="javascript:action()" target="_top">Link</a>
+        <iframe srcdoc="nested">nested</iframe><svg><script>hidden</script></svg>
+        <img src="data:image/svg+xml,test" onerror="event" srcset="https://remote" alt="image">
+        <form action="https://remote"><input autofocus></form>
+        <span title="&quot;&gt;&lt;script&gt;">&lt;img&gt;</span></body></html>"#).unwrap();
+    let html = render_html(&service(dir.path()), &path).unwrap();
+    let safe = html.strip_prefix(domain::page::HEAD).unwrap();
+    assert!(safe.contains("<style>p{color:#196;}</style>"), "{safe}");
+    assert!(
+        safe.contains("<p style=\"font-size:15px;color:red;\">A &amp; B</p>"),
+        "{safe}"
+    );
+    assert!(safe.contains("<img alt=\"image\">"));
+    assert!(safe.contains("&quot;&gt;&lt;script&gt;"));
+    for forbidden in [
+        "<script",
+        "<svg",
+        "<iframe",
+        "<form",
+        "<input",
+        "<meta",
+        "<base",
+        "src=",
+        "srcset",
+        "onload",
+        "onerror",
+        "href=",
+        "target=",
+        "remote",
+        "javascript:",
+        "__TAURI__",
+        "@import",
+        "font-face",
+        "image-set",
+        "url(",
+    ] {
+        assert!(!safe.contains(forbidden), "{forbidden}: {safe}");
+    }
+}
+
+#[test]
+fn relative_styles_images_and_css_urls_share_the_nearest_document_root() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path();
+    let site = base.join("site");
+    fs::create_dir_all(site.join("doc")).unwrap();
+    fs::create_dir_all(site.join("theme")).unwrap();
+    let image = site.join("a b.png");
+    image::DynamicImage::new_rgb8(2, 2).save(&image).unwrap();
+    fs::copy(&image, base.join("outside.png")).unwrap();
+    symlink(base.join("outside.png"), site.join("linked.png")).unwrap();
+    fs::write(
+        site.join("theme/site.css"),
+        r#".ok { background-image: url('../a%20b.png'); padding: 4px; }"#,
+    )
+    .unwrap();
+    let path = site.join("doc/page.html");
+    fs::write(
+        &path,
+        r#"<link rel="stylesheet" href="../theme/site.css">
+        <div class="ok"><img src="../a%20b.png?cache=1#test">
+        <img src="../linked.png" alt="link"><img src="../../outside.png" alt="parent">
+        <img src="%2e%2e/%2e%2e/outside.png" alt="encoded">
+        <img src="file:///outside.png"><img src="//remote/track"></div>"#,
+    )
+    .unwrap();
+    let mut live = roots(base);
+    ws(&mut live)
+        .teams
+        .insert(TeamId("other".into()), attachment(&site, 2));
+    let service = Arc::new(Previews::new(|_| false, move || live.clone()));
+    let html = render_html(&service, &path).unwrap();
+    assert!(html.contains(".ok{background-image:url(data:image/png;base64,"));
+    assert!(html.contains(");padding:4px;}"));
+    assert!(html.contains("<img src=\"data:image/png;base64,"));
+    assert_eq!(html.matches("data:image/png;base64,").count(), 2);
+    assert!(html.contains("<img alt=\"link\"><img alt=\"parent\">"));
+    assert!(!html.contains("outside.png"));
+}
+
+#[test]
+fn only_complete_html_is_renderable_and_limits_are_enforced() {
+    let dir = tempfile::tempdir().unwrap();
+    let service = service(dir.path());
+    let path = dir.path().join("file.html");
+    fs::write(&path, "a".repeat(TEXT_LIMIT as usize)).unwrap();
+    assert!(render_html(&service, &path).is_ok());
+    fs::write(&path, "a".repeat(TEXT_LIMIT as usize + 1)).unwrap();
+    assert_eq!(render_html(&service, &path), Err(Error::TooLarge));
+    fs::write(&path, "<div>".repeat(65)).unwrap();
+    assert_eq!(render_html(&service, &path), Err(Error::TooLarge));
+    fs::write(&path, "<br>".repeat(10_001)).unwrap();
+    assert_eq!(render_html(&service, &path), Err(Error::TooLarge));
+    let other = dir.path().join("drawing.svg");
+    fs::write(&other, "<svg/>").unwrap();
+    assert_eq!(render_html(&service, &other), Err(Error::Unsupported));
+}
+
+#[test]
+fn the_tokenizer_bounds_pending_tags_and_keeps_split_utf8_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let service = service(dir.path());
+    let path = dir.path().join("page.html");
+    let text = "€".repeat(4096);
+    fs::write(&path, format!("<p>{text}</p>")).unwrap();
+    assert!(render_html(&service, &path).unwrap().contains(&text));
+    fs::write(&path, format!("<div title=\"{}\">", "x".repeat(16384))).unwrap();
+    assert_eq!(render_html(&service, &path), Err(Error::TooLarge));
+}
+
+#[test]
+fn the_document_and_styles_share_one_budget_and_images_have_a_request_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let service = service(dir.path());
+    let path = dir.path().join("page.html");
+    let style = dir.path().join("site.css");
+    let document = format!(
+        "<link rel=stylesheet href=site.css>{}",
+        "<img src=leaf.png>".repeat(25)
+    );
+    fs::write(&path, &document).unwrap();
+    image::DynamicImage::new_rgb8(1, 1)
+        .save(dir.path().join("leaf.png"))
+        .unwrap();
+    let mut css = "p{color:teal}".to_string();
+    css.push_str(&" ".repeat(TEXT_LIMIT as usize - document.len() - css.len()));
+    fs::write(&style, &css).unwrap();
+    let html = render_html(&service, &path).unwrap();
+    assert!(html.contains("p{color:teal;}"));
+    assert_eq!(html.matches("data:image/png;base64,").count(), 23);
+    css.push(' ');
+    fs::write(&style, css).unwrap();
+    assert!(!render_html(&service, &path).unwrap().contains("color:teal"));
 }

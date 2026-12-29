@@ -17,7 +17,11 @@ use std::sync::{
 };
 use uuid::Uuid;
 
+mod css;
+mod html;
 mod raster;
+mod resources;
+pub use resources::local_target;
 
 type Result<T> = std::result::Result<T, Error>;
 
@@ -26,12 +30,17 @@ pub struct Previews {
     requests: Mutex<BTreeMap<String, Arc<AtomicBool>>>,
     worker: Mutex<()>,
     launch: Uuid,
+    unbounded: fn(&Path) -> bool,
 }
 
 impl Previews {
-    pub fn new(roots: impl Fn() -> LiveRoots + Send + Sync + 'static) -> Self {
+    pub fn new(
+        unbounded: fn(&Path) -> bool,
+        roots: impl Fn() -> LiveRoots + Send + Sync + 'static,
+    ) -> Self {
         Self {
             roots: Box::new(roots),
+            unbounded,
             requests: Mutex::default(),
             worker: Mutex::new(()),
             launch: Uuid::new_v4(),
@@ -137,6 +146,12 @@ impl Request {
                         src: image.src,
                         width: image.width,
                         height: image.height,
+                    })
+                }
+                (PreviewMode::Html, None) => {
+                    let text = domain::page::document(&self.path, doc.stat.len, bytes)?;
+                    Ok(PreviewRender::Html {
+                        html: html::render(&self, doc, text)?,
                     })
                 }
                 _ => Err(Error::Unsupported),

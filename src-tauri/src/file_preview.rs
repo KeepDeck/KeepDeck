@@ -12,12 +12,15 @@ pub struct FilePreviews(Arc<Previews>);
 impl FilePreviews {
     pub fn new(machine: keepdeck_lifecycle::infrastructure::requester::Requester) -> Self {
         let states = machine.machine().state();
-        Self(Arc::new(Previews::new(move || {
-            if states.has_changed().is_err() {
-                return Default::default();
-            }
-            states.borrow().value.live_roots().clone()
-        })))
+        Self(Arc::new(Previews::new(
+            crate::containment::is_unbounded_root,
+            move || {
+                if states.has_changed().is_err() {
+                    return Default::default();
+                }
+                states.borrow().value.live_roots().clone()
+            },
+        )))
     }
 }
 

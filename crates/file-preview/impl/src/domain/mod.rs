@@ -1,5 +1,6 @@
 //! One short-lived machine per request. A later attachment to the same
 //! directory cannot finish a read admitted by the old one.
+pub(crate) mod page;
 pub mod text;
 
 use keepdeck_fsm::{stay, to, Next};

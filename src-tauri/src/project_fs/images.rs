@@ -6,7 +6,7 @@ use std::{fs, io::Read, path::Path};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use image::ImageFormat;
 use keepdeck_fs::beneath::{open_beneath, open_dir};
-use url::Url;
+use keepdeck_file_preview::infrastructure::local_target;
 
 use super::read::MAX_FILE_BYTES;
 use crate::containment::document_root;
@@ -17,14 +17,7 @@ pub fn project_fs_read_image(
     source: String,
     roots: Vec<String>,
 ) -> Result<String, ()> {
-    let source = source.trim();
-    if source.is_empty()
-        || source.starts_with(['/', '?', '#'])
-        || source.contains('\\')
-        || source.chars().any(|c| c.is_ascii_control())
-        || Url::parse(source) != Err(url::ParseError::RelativeUrlWithoutBase)
-        || !Path::new(&document_path).is_absolute()
-    {
+    if !Path::new(&document_path).is_absolute() {
         return Err(());
     }
 
@@ -34,12 +27,7 @@ pub fn project_fs_read_image(
         return Err(());
     }
 
-    // URL joining handles ../, query strings, fragments and percent encoding.
-    // Only the decoded path goes through the no-symlink descriptor walk.
-    let target = Url::from_file_path(&document)?
-        .join(source)
-        .map_err(|_| ())?
-        .to_file_path()?;
+    let target = local_target(&document, &source).ok_or(())?;
     let relative = target.strip_prefix(&root).map_err(|_| ())?;
     let dir = open_dir(&root).map_err(|_| ())?;
     let file = open_beneath(&dir, relative).map_err(|_| ())?;
@@ -75,6 +63,7 @@ fn encode_raster(bytes: &[u8]) -> Result<String, ()> {
 mod tests {
     use super::*;
     use std::os::unix::fs::symlink;
+    use url::Url;
 
     #[test]
     fn resolves_relative_to_the_document_and_uses_the_file_signature() {
