@@ -325,6 +325,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
           selection.scope = value.scope;
           if ("repository" in value) {
             if (value.version !== selection.snapshot?.version) {
+              selection.checkingSubmodules = undefined;
               selection.recoveryPoints = undefined;
               selection.local = undefined;
               selection.conflict = undefined;
@@ -531,7 +532,8 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
       if (selection.graphVersion === null && field !== "checkingSubmodules") return failure("notCheckout");
       // A reopened panel replaces its own native catalog request. Only
       // the new read may deliver a result or invalidate this selection.
-      if (selection[field] && field !== "checkingReflog" && field !== "checkingStashes") return failure("busy");
+      if (selection[field] && field !== "checkingReflog" && field !== "checkingStashes" &&
+          field !== "checkingSubmodules") return failure("busy");
       const request = Symbol();
       selection[field] = request;
       try {
@@ -822,7 +824,11 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
       planRemote: (scope, version, action) =>
         versioned({ stream: "plan" }, scope, version,
           (key, attempt) => ipc.planRemote(key, scope, { version, action, attempt })),
-      submodules: (scope, version) => inspect(scope, "checkingSubmodules", (key, id) => ipc.submodules(key, id, version)),
+      submodules: async (scope, version) => {
+        if (!selected || !current(selected) || selected.scope !== scope) return failure("revoked");
+        if (selected.snapshot?.version !== version) return failure("stale");
+        return inspect(scope, "checkingSubmodules", (key, id) => ipc.submodules(key, id, version));
+      },
       planSubmodule: (scope, version, { path, index, current, access }) =>
         versioned({ stream: "plan" }, scope, version,
           (key, attempt) => ipc.planSubmodule(key, scope, { version, path, index, current, access, attempt })),

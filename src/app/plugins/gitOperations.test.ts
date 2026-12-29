@@ -466,6 +466,27 @@ describe("Git activation and scope", () => {
     expect(createWorkspace).not.toHaveBeenCalled();
   });
 
+  it("supersedes a pending submodule list and retires it on snapshot replacement", async () => {
+    const { ipc, service } = fixture();
+    ipc.snapshot.mockResolvedValue(checkout("first"));
+    await service.discover(workspace);
+    await service.snapshot("first");
+    const first = deferred<Awaited<ReturnType<typeof ipc.submodules>>>();
+    const latest = deferred<Awaited<ReturnType<typeof ipc.submodules>>>();
+    ipc.submodules.mockReturnValueOnce(first.promise).mockReturnValueOnce(latest.promise);
+    const old = service.submodules("first", "v");
+    const reopened = service.submodules("first", "v");
+    expect(ipc.submodules).toHaveBeenCalledTimes(2);
+    first.reject("changed");
+    expect(await old).toEqual(stale);
+    ipc.snapshot.mockResolvedValue({ ...checkout("first"), version: "next" });
+    await service.snapshot("first");
+    latest.resolve([]);
+    expect(await reopened).toEqual(stale);
+    expect(await service.submodules("first", "v")).toEqual(stale);
+    expect(ipc.submodules).toHaveBeenCalledTimes(2);
+  });
+
   it("reopens Stash while the old list is pending and ignores a late failure", async () => {
     const { ipc, service } = fixture();
     ipc.snapshot.mockResolvedValue(checkout("first"));

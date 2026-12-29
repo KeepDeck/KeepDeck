@@ -508,6 +508,21 @@ it("replaces a pending form during exit and lets cancellation win before the nex
 
 const origin = { name: "origin", url: "https://example.test/team", push: "ssh://example.test/publish" };
 
+it("replaces a late submodule list after a watcher change with the same parent version", async () => {
+  const { git, changed } = await client();
+  vi.mocked(git.snapshot).mockResolvedValue({ ok: true, value: { ...snapshot([]), submodulesUnchecked: true } });
+  await act(async () => { window.dispatchEvent(new Event("focus")); });
+  let finish!: (value: Awaited<ReturnType<GitOperations["submodules"]>>) => void;
+  const row = { path: "lib", head: null, index: "a".repeat(40), state: { kind: "uninitialized" } as const };
+  vi.mocked(git.submodules).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+    .mockResolvedValue({ ok: true, value: [row] });
+  await act(async () => fetchButton("Submodules").click());
+  await act(async () => changed());
+  expect(git.submodules).toHaveBeenCalledTimes(2);
+  await act(async () => finish({ ok: true, value: [{ ...row, path: "late" }] }));
+  expect(host.querySelector(".kdg-submodules strong bdi")?.textContent).toBe("lib");
+});
+
 it("reviews a clean index gitlink, requests contact once and confirms its checkout separately", async () => {
   const { git, startPlan, confirm } = await client();
   const index = "a".repeat(40);

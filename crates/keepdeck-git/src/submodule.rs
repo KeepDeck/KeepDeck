@@ -249,5 +249,77 @@ pub fn list(c: &Checkout, version: &str, cancelled: &AtomicBool) -> Result<Vec<M
         return Err(Changed);
     }
     current(c, version)?;
+    verify_heads(c, &modules, cancelled)?;
     Ok(modules)
+}
+
+// The parent can report the same modified gitlink for two different
+// commits. Check the actual child after the last parent snapshot.
+fn verify_heads(c: &Checkout, modules: &[Module], cancelled: &AtomicBool) -> Result<(), Error> {
+    for module in modules {
+        if cancelled.load(Ordering::Acquire) {
+            return Err(Cancelled);
+        }
+        let expected = match &module.state {
+            State::Unknown => continue,
+            State::Uninitialized => None,
+            State::Checkout { oid, .. } => Some(oid),
+        };
+        let observed = child(c, &module.path).map_err(|_| Changed)?;
+        match (&observed, expected) {
+            (None, None) => (),
+            (Some(current), Some(oid)) => {
+                let actual = crate::repo::head_commit(current.selected()).map_err(|_| Changed)?;
+                if actual.as_ref() != Some(oid) {
+                    return Err(Changed);
+                }
+                current.verify_with_cancel(Some(cancelled)).map_err(|_| {
+                    if cancelled.load(Ordering::Acquire) {
+                        Cancelled
+                    } else {
+                        Changed
+                    }
+                })?;
+            }
+            _ => return Err(Changed),
+        }
+    }
+    if cancelled.load(Ordering::Acquire) {
+        return Err(Cancelled);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::support::git;
+
+    #[test]
+    fn final_catalog_check_rejects_a_second_dirty_tip_and_late_cancellation() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        git(root, &["init", "-qb", "main"], b"");
+        git(root, &["init", "-qb", "main", "lib"], b"");
+        let lib = root.join("lib");
+        let advance = || git(&lib, &["commit", "--allow-empty", "-qm", "advance"], b"");
+        advance();
+        let oid = git(&lib, &["rev-parse", "HEAD"], b"");
+        git(
+            root,
+            &["update-index", "--add", "--cacheinfo", &format!("160000,{oid},lib")],
+            b"",
+        );
+        git(root, &["commit", "-qm", "pin"], b"");
+        let parent = Checkout::open(root).unwrap();
+        advance();
+        let version = snapshot::read(&parent, true).unwrap().version;
+        let cancelled = AtomicBool::new(false);
+        let rows = list(&parent, &version, &cancelled).unwrap();
+        advance();
+        current(&parent, &version).unwrap();
+        assert_eq!(verify_heads(&parent, &rows, &cancelled), Err(Changed));
+        cancelled.store(true, Ordering::Release);
+        assert_eq!(verify_heads(&parent, &[], &cancelled), Err(Cancelled));
+    }
 }

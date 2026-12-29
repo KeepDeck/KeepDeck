@@ -517,7 +517,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
             ? <PushForm git={git} snapshot={snapshot} session={session} target={target.action}
                 busy={actions.busy} leaving={leaving} close={closeForm} />
             : target.type === "submodule"
-            ? <SubmoduleForm git={git} snapshot={snapshot} writable={canPlan} busy={actions.busy}
+            ? <SubmoduleForm key={worktreeRevision} git={git} snapshot={snapshot} writable={canPlan} busy={actions.busy}
                 leaving={leaving} close={closeForm} start={startPlan} />
             : target.type === "discard"
             ? <DiscardForm copies={copies} git={git} snapshot={snapshot} restore={target.restore} writable={canDiscard}
