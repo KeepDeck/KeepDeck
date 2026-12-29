@@ -104,7 +104,10 @@ export function BranchPushForm({ git, snapshot, session, branch, oid, busy, leav
     <label>Remote branch<input {...noAutoCorrect} disabled={disabled} value={destination}
       onChange={event => rename(event.currentTarget.value)} /></label>
   </>;
-  return <ContactForm git={git} snapshot={snapshot} remote={remote} busy={busy || !destination}
+  // Authentication consent and a consumed force comparison belong to
+  // one visit to this destination, even when switching back to it.
+  return <ContactForm key={JSON.stringify([snapshot.version, remote.name, remote.push ?? remote.url])}
+    git={git} snapshot={snapshot} remote={remote} busy={busy || !destination}
     leaving={leaving} close={close} upload={{ label: "Push branch", purpose, start: push }}>
     {fields}
   </ContactForm>;

@@ -864,6 +864,45 @@ it("stops after Fetch if the tracking ref no longer matches the observation", as
   expect(startPlan).toHaveBeenCalledOnce();
 });
 
+async function choosePushDestination(name: string) {
+  const dropdown = present(host.querySelector<HTMLButtonElement>('.kdg-contact-form [aria-haspopup="listbox"]'), "remote");
+  await act(async () => dropdown.click());
+  const option = present([...document.querySelectorAll<HTMLElement>('[role="option"]')]
+    .find(o => o.textContent?.includes(name)), name);
+  await act(async () => option.click());
+}
+
+it("requires new credentials and a new comparison on returning to a push destination", async () => {
+  const { planContact, inspectContact, startPlan } = await client([], [
+    { ...origin, push: null }, { name: "backup", url: "https://backup.test/project", push: null },
+  ]);
+  await act(async () => fetchButton("Push").click());
+  await act(async () => contactButton("System credentials").click());
+  const before = "a".repeat(40);
+  const after = "c".repeat(40);
+  const reference = "refs/heads/topic";
+  const branch = { branch: "topic", oid: after, reference };
+  expect(planContact).toHaveBeenLastCalledWith("scope", "status", "origin", "push", "systemCredentials",
+    { publishBranch: branch });
+  inspectContact.mockResolvedValueOnce({ ok: true, value: {
+    scope: "scope", version: "status", name: "origin", token: "comparison", reference, before, after,
+    history: { branch: "topic", outgoing: [], outgoingTotal: 0, mode: "diverged",
+      lost: [{ oid: before, subject: "Remote only" }], lostTotal: 1 },
+  } });
+  await act(async () => contactButton("Inspect destination").click());
+  await act(async () => contactButton("Review force push").click());
+  expect(planContact).toHaveBeenLastCalledWith("scope", "status", "origin", "push", "systemCredentials",
+    { publishBranch: { ...branch, force: { token: "comparison", expected: before } } });
+  for (const name of ["backup", "origin"]) {
+    await choosePushDestination(name);
+    expect(planContact).toHaveBeenLastCalledWith("scope", "status", name, "push", "anonymous", { publishBranch: branch });
+    expect(contactButton("Inspect destination")).toBeTruthy();
+    expect(host.textContent).not.toContain("Recheck for force push");
+  }
+  expect(inspectContact).toHaveBeenCalledOnce();
+  expect(startPlan).not.toHaveBeenCalled();
+});
+
 it("reviews outgoing commits and offers tracking only after a successful branch push", async () => {
   const { planContact, inspectContact, startPlan, planRemote } = await client([
     ref("refs/heads/topic"), ref("refs/remotes/origin/topic"),
