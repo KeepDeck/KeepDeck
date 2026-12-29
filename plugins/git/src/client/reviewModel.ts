@@ -6,6 +6,10 @@ import type {
 
 type Span = { side: ReviewAnchor["side"]; first: number; end: number; origin: number };
 type Delivery = { publicationId: string; messageId?: string };
+// A checkout may retain unfinished text while its comparison and grant are
+// discarded. Never retain a GitComparison, a target range or a review key here.
+type Unsent = { id: string; path: ReviewAnchor["path"]; body: string };
+export type ReviewInputs = Map<string, Unsent>;
 type Pages = Partial<Record<ReviewPage["kind"], ReviewPage | null>>;
 type State = {
   open: boolean;
@@ -31,13 +35,15 @@ type State = {
   span?: Span;
   edit?: ReviewDraft;
   body: string;
+  recovered: Unsent[];
+  inputLimit?: "length" | "count";
   notice?: "saved" | "published" | "submitted";
 };
 
 const emptyThread = { thread: undefined, replies: [], decisions: [] };
 const emptyReview = { ...emptyThread, assignment: undefined, threads: [], next: {}, selected: [], recipients: [], edit: undefined };
 const initial: State = {
-  ...emptyReview, open: false, seats: [], drafts: [], catalog: [], body: "",
+  ...emptyReview, open: false, seats: [], drafts: [], catalog: [], body: "", recovered: [],
 };
 
 export function currentSummary(state: State) {
@@ -53,8 +59,9 @@ function toggle(items: string[], id: string) {
 }
 
 /** One controller per comparison. Never load a snapshot in response to scrolling or focus. */
-export function createReview(git: Pick<GitOperations, "review">, file: GitComparison) {
-  let state = initial;
+export function createReview(git: Pick<GitOperations, "review">, file: GitComparison, inputs: ReviewInputs = new Map()) {
+  let state: State = { ...initial, recovered: [...inputs.values()] };
+  let inputId: string | undefined;
   const listeners = new Set<() => void>();
   let attempt = 0;
   const files: Partial<Record<Span["side"], SourceFile>> = {};
@@ -76,6 +83,25 @@ export function createReview(git: Pick<GitOperations, "review">, file: GitCompar
   function set(patch: Partial<State>) {
     state = { ...state, ...patch };
     for (const listener of listeners) listener();
+  }
+
+  function forgetInput() {
+    if (inputId) inputs.delete(inputId);
+    inputId = undefined;
+  }
+
+  function body(text: string) {
+    // Opening a saved draft doesn't need a slot. Only retain actual edits.
+    if (!text || text === state.edit?.body) {
+      forgetInput();
+    } else {
+      if (text.length > 64 * 1024) return set({ inputLimit: "length" });
+      if (!inputId && inputs.size >= 8) return set({ inputLimit: "count" });
+      inputId ??= crypto.randomUUID();
+      const path = file[state.span?.side ?? "after"]?.path ?? file.before?.path ?? "";
+      inputs.set(inputId, { id: inputId, path, body: text });
+    }
+    set({ body: text, inputLimit: undefined });
   }
 
   // A retry after a lost receipt must use the exact operation key.
@@ -226,8 +252,9 @@ export function createReview(git: Pick<GitOperations, "review">, file: GitCompar
       const result = await request(id, { ...change, key: key(change) });
       if (result?.kind !== "draft") return;
       const { draft } = result;
+      forgetInput();
       set({
-        current: { reviewUid: draft.message.reviewUid, number: draft.round },
+        inputLimit: undefined, current: { reviewUid: draft.message.reviewUid, number: draft.round },
         body: "", span: undefined, edit: undefined, notice: "saved",
         drafts: [draft, ...state.drafts.filter(d => d.message.messageId !== draft.message.messageId)],
         selected: [...new Set([...state.selected, draft.message.messageId])],
@@ -299,8 +326,16 @@ export function createReview(git: Pick<GitOperations, "review">, file: GitCompar
     getSnapshot: () => state,
     pick, show, save, openThread, select, publish, assign, submit, refresh, currentExcerpt,
     close() { set({ open: false }); },
-    body(text: string) { set({ body: text }); },
-    edit(edit?: ReviewDraft) { set({ span: undefined, edit, body: edit?.body ?? "" }); },
+    body,
+    discardRecovered(id: string) {
+      if (!state.recovered.some(item => item.id === id)) return;
+      inputs.delete(id);
+      set({ recovered: state.recovered.filter(item => item.id !== id), inputLimit: undefined });
+    },
+    edit(edit?: ReviewDraft) {
+      forgetInput();
+      set({ span: undefined, edit, body: edit?.body ?? "", inputLimit: undefined });
+    },
     toggleDraft(id: string) { set({ selected: toggle(state.selected, id) }); },
     toggleRecipient(id: string) {
       if (!state.loading && state.seats.some(seat => seat.assignmentUuid === id)) {

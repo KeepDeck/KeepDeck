@@ -1,6 +1,7 @@
 import { startMerge, type MergeDraft } from "./mergeDraft";
 import type { GitConflictFile, GitComparison, GitFailure, GitLocalView, GitOperations } from "@keepdeck/plugin-api";
 import { workingRows } from "./workingRows";
+import type { ReviewInputs } from "./reviewModel";
 import { lineAction, lineRanges, pickLines, sameLines, type LineDraft, type PickLines } from "./lineSelection";
 import type { History } from "./history";
 import { targetOf, type Session } from "./session";
@@ -44,6 +45,7 @@ export function createFilePreview(git: GitOperations, session: Session, history:
   // Bound unsaved files per checkout, never evict a user's work to make room.
   type Local = Extract<FileSource, { kind: "local" }>;
   const edits = new Map<string, MergeEditor & { source: Local }>();
+  let reviewInputs: ReviewInputs = new Map();
   let editTarget: string | undefined;
 
   function publish(value: Preview | null) {
@@ -72,7 +74,11 @@ export function createFilePreview(git: GitOperations, session: Session, history:
     const { facts, teamId } = session.getSnapshot();
     if (facts.place !== "hidden") {
       const target = targetOf(facts, teamId);
-      if (editTarget !== target) edits.clear();
+      if (editTarget !== target) {
+        edits.clear();
+        // Detach late results for the previous checkout, even at the same path.
+        reviewInputs = new Map();
+      }
       editTarget = target;
     }
     if (!state || current(state.source)) return;
@@ -270,6 +276,7 @@ export function createFilePreview(git: GitOperations, session: Session, history:
 
   return {
     lineControls, mergeControls, detachedDrafts,
+    get reviewInputs() { return reviewInputs; },
     hasDrafts: () => edits.size > 0,
     async applyConflict(...args: Parameters<Session["applyConflict"]>) {
       const before = state;
@@ -288,6 +295,7 @@ export function createFilePreview(git: GitOperations, session: Session, history:
     dispose() {
       state = null;
       edits.clear();
+      reviewInputs.clear();
       editTarget = undefined;
       offHistory();
       unsubscribe();

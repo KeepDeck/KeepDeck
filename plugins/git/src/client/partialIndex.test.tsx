@@ -67,7 +67,11 @@ async function mount(panes: PaneSnapshot[] = []) {
     place: "panel", interactive: true, selectedPaneId: null,
     workspace: { id: "ws", name: "Workspace", instance: "one", cwd: "/repo", teams: [], panes },
   };
-  const instance = gitView(git, { writeText: vi.fn() }).create(panel);
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  const instance = gitView(git, { writeText }).create(panel);
+  const switchWorkspace = () => act(async () => {
+    instance.update({ ...panel, workspace: { ...panel.workspace, instance: "two" } });
+  });
   const reopen = async () => {
     await act(async () => { instance.update({ place: "hidden" }); });
     await act(async () => { instance.update(panel); });
@@ -103,7 +107,7 @@ async function mount(panes: PaneSnapshot[] = []) {
   const rename = (next: PaneSnapshot[]) => act(async () => {
     instance.update({ ...panel, workspace: { ...panel.workspace, panes: next } });
   });
-  return { host, button, click, render, reopen, rename, git, conflict, applyConflict, saveResolution, changeIndex, commit, commitRequirements, typeDraft, pairs, update, refresh };
+  return { host, button, click, render, reopen, rename, writeText, switchWorkspace, git, conflict, applyConflict, saveResolution, changeIndex, commit, commitRequirements, typeDraft, pairs, update, refresh };
 }
 
 it("makes deletion explicit and invalidates confirmation if the file row changes", async () => {
@@ -387,6 +391,47 @@ it("distinguishes equally named implementers across assignment, title change, re
     { kind: "assign", current, assignmentUuid: "agent-0", expectedEpoch: "0" },
     { kind: "assign", current, assignmentUuid: null, expectedEpoch: "1" },
   ]);
+});
+
+it("keeps only the unsent text when the diff refreshes, moves to staged or hides", async () => {
+  const { host, click, button, git, update, refresh, reopen, writeText, switchWorkspace } = await mount();
+  const review = vi.mocked(git.review);
+  review.mockImplementation(async (file, _, action) => ({
+    ok: true as const, snapshot: file.version, recipients: [],
+    result: action.kind === "list" ? { kind: "drafts" as const, items: [] }
+      : { kind: "reviews" as const, items: [], before: null },
+  }));
+  await click("Unstaged, Modified, notes");
+  await click("Split");
+  await click("Comment on before line 1");
+  const input = "Consider `trim()`\nfor both cases";
+  await act(async () => {
+    const field = present(host.querySelector("textarea[aria-label=Comment]"), "editor");
+    const set = present(Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set, "value setter");
+    set.call(field, input);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  update("next", [row, { ...row, path: "other" }]);
+  await refresh();
+  await click("Code review");
+  const recovered = () => host.querySelector(".kdg-review .kdg-quote pre")?.textContent;
+  expect(recovered()).toBe(input);
+  expect(host.querySelector("textarea[aria-label=Comment]")).toBeNull();
+  expect(button("Comment on before line 1").getAttribute("aria-pressed")).toBe("false");
+  await click("Staged, Modified, notes");
+  await click("Code review");
+  expect(recovered()).toBe(input);
+  await reopen();
+  await click("Unstaged, Modified, notes");
+  await click("Code review");
+  await click("Copy text");
+  expect(writeText).toHaveBeenCalledExactlyOnceWith(input);
+  expect(recovered()).toBe(input);
+  expect(review.mock.calls.every(([, , a]) => a.kind === "list" || a.kind === "reviews")).toBe(true);
+  await switchWorkspace();
+  await click("Unstaged, Modified, notes");
+  await click("Code review");
+  expect(recovered()).toBeUndefined();
 });
 
 it("comments on either split side without staging lines or moving the diff", async () => {

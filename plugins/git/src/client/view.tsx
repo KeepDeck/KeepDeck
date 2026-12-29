@@ -574,7 +574,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
                     {file.unsupported && <p className="kdg-note" role="status">{problems[file.unsupported]}</p>}
                     <Comparison comparison={lines?.draft?.comparison ?? file.comparison} controls={lines ?? undefined}
                       discussion={repo && !reviewing && !file.unsupported && !lines?.status && file.comparison
-                        ? { git, panes: workspace.panes, copy } : undefined}
+                        ? { git, panes: workspace.panes, copy, inputs: preview.reviewInputs } : undefined}
                       path={file.source.path} versionLabel={choice ? direction(choice) : fileLabel(file.source)}
                       closeRef={closeDiff} stepRef={stepChange} onClose={preview.close} />
                     {file.failure ? (

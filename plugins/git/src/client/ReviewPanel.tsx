@@ -202,10 +202,23 @@ export function ReviewPanel({ model, panes, copy, close }: PanelProps) {
             </>}
           </div>}
         </>}
+        {state.recovered.map(item => (
+          <div className="kdg-quote" key={item.id}>
+            <strong>Unsent input</strong> · <bdi dir="ltr">{gitName(item.path)}</bdi>
+            <pre>{item.body}</pre>
+            <div className="kdg-review-row">
+              <Button size="sm" onClick={() => void copy(item.body)}>Copy text</Button>
+              <Button size="sm" variant="ghost" onClick={() => model.discardRecovered(item.id)}>Discard text</Button>
+            </div>
+          </div>
+        ))}
         {(span || edit || thread) && !anotherSnapshot && (
           <fieldset disabled={loading} className="kdg-compose">
             {edit ? <Location model={model} anchor={edit.anchor} /> : span &&
               <span>{span.side === "before" ? "Before" : "After"} {lines(span.first, span.end)} · Shift-click to extend</span>}
+            {state.inputLimit && <span role="alert">{state.inputLimit === "count"
+              ? "Copy and discard an earlier input to make room before typing."
+              : "Input too long. Split it into shorter comments."}</span>}
             <MarkdownEditor field={field} label={edit ? "Edit draft" : thread ? "Reply" : "Comment"}
               value={body} onChange={model.body} placeholder="Write a private draft…" preview={message(body)} />
             <div className="kdg-review-row">
