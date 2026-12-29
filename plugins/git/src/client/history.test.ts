@@ -2,7 +2,7 @@ import { expect, it, vi } from "vitest";
 import type {
   GitGraphPage, GitGraphRow, GitHead, GitOperations, GitResult, GitSnapshot, VisibleView,
 } from "@keepdeck/plugin-api";
-import { createHistory } from "./history";
+import { createHistory, type History } from "./history";
 import { createSession } from "./session";
 
 const panel: VisibleView = {
@@ -52,11 +52,16 @@ async function until<T>(
   });
 }
 
+function loaded(history: History) {
+  const { rows } = history.getSnapshot();
+  return Array.from({ length: rows.length }, (_, i) => rows.at(i));
+}
+
 it("keeps the walk, cursor and selection through WIP, draft edits and moves between windows", async () => {
   const { git, session, history } = fixture();
   git.graph.mockResolvedValueOnce(page(["first"], "cursor")).mockResolvedValueOnce(page(["second"]));
   await until(history, (s) => s.more);
-  history.select("first");
+  history.select(row("first"));
   const initial = history.getSnapshot();
   session.setDraft("draft");
   session.update({ ...panel, place: "window", interactive: false });
@@ -69,9 +74,11 @@ it("keeps the walk, cursor and selection through WIP, draft edits and moves betw
   history.more();
   await until(history, (s) => !s.loading);
   history.more();
-  expect(history.getSnapshot()).toEqual({
-    rows: [row("first"), row("second")], loading: false, more: false, selected: row("first"),
-  });
+  expect(initial.rows.length).toBe(1);
+  expect(initial.rows.at(1)).toBeUndefined();
+  expect(initial.rows.at(0)).toBe(history.getSnapshot().rows.at(0));
+  expect(loaded(history)).toEqual([row("first"), row("second")]);
+  expect(history.getSnapshot()).toMatchObject({ loading: false, more: false, selected: row("first") });
   expect(git.graph.mock.calls).toEqual([["root", "g1"], ["root", "g1", "cursor"]]);
 });
 
@@ -81,15 +88,16 @@ it("drops a late page on team switch and restores the original selection only on
   git.graph.mockResolvedValueOnce(page(["first"], "cursor"))
     .mockReturnValueOnce(new Promise((done) => { resolve = done; }));
   await until(history, (s) => s.more);
-  history.select("first");
+  history.select(row("first"));
   history.more();
   session.select("review");
-  expect(history.getSnapshot().rows).toEqual([]);
+  expect(loaded(history)).toEqual([]);
   resolve(page(["wrong"]));
   await until(history, (s) => !!s.rows.length);
-  expect(history.getSnapshot()).toMatchObject({ rows: [row("first")], selected: null });
+  expect(loaded(history)).toEqual([row("first")]);
+  expect(history.getSnapshot().selected).toBeNull();
   session.update({ place: "hidden" });
-  expect(history.getSnapshot()).toEqual({ rows: [], selected: null, loading: false, more: false });
+  expect(history.getSnapshot()).toMatchObject({ rows: { length: 0 }, selected: null, loading: false, more: false });
   git.graph.mockResolvedValueOnce(page(["new"], "older")).mockResolvedValueOnce(page(["first"]));
   session.update(panel);
   session.select();
@@ -105,9 +113,10 @@ it("selects search hits outside the loaded graph and clears them without changin
   git.graph.mockResolvedValueOnce(page([], "continue")).mockResolvedValueOnce(page(["recent"]));
   await until(history, (s) => s.more);
   history.more();
-  history.selectRow(row("older"));
+  history.select(row("older"));
   await until(history, (s) => !s.loading);
-  expect(history.getSnapshot()).toMatchObject({ rows: [row("recent")], selected: row("older") });
+  expect(loaded(history)).toEqual([row("recent")]);
+  expect(history.getSnapshot().selected).toEqual(row("older"));
   history.select(null);
   expect(history.getSnapshot().selected).toBeNull();
 });
@@ -120,7 +129,7 @@ it("refreshes an expired walk at the latest graph version and bounds automatic r
   git.snapshot.mockResolvedValue(ok(snapshot("root", "g2")));
   history.more();
   await until(history, (s) => !s.loading);
-  expect(history.getSnapshot().rows).toEqual([row("latest")]);
+  expect(loaded(history)).toEqual([row("latest")]);
   history.more();
   await until(history, (s) => !s.loading);
   expect(history.getSnapshot().failure).toBe("stale");
@@ -130,23 +139,47 @@ it("refreshes an expired walk at the latest graph version and bounds automatic r
   history.retry();
   await until(history, (s) => !s.loading && !s.failure);
   expect(session.getSnapshot().snapshot?.repository?.graphVersion).toBe("g2");
-  expect(history.getSnapshot().rows).toEqual([row("first")]);
+  expect(loaded(history)).toEqual([row("first")]);
 });
 
 it("restarts a failed graph independently and detaches without closing the session", async () => {
   const { git, session, history } = fixture();
-  git.graph.mockResolvedValueOnce({ ok: false, error: "unavailable" });
+  git.graph.mockResolvedValueOnce(page(["old"], "expired")).mockResolvedValueOnce({ ok: false, error: "unavailable" });
+  await until(history, (s) => s.more);
+  history.more();
   await until(history, (s) => !!s.failure);
   history.more();
   expect(history.getSnapshot().failure).toBe("unavailable");
   history.retry();
   await until(history, (s) => !s.loading);
-  expect(history.getSnapshot().rows).toEqual([row("first")]);
+  expect(loaded(history)).toEqual([row("first")]);
   expect(git.snapshot).toHaveBeenCalledOnce();
   history.dispose();
   git.snapshot.mockResolvedValueOnce(ok(snapshot("root", "g2")));
   session.refresh();
   await until(session, (s) => s.snapshot?.repository?.graphVersion === "g2");
-  expect(git.graph).toHaveBeenCalledTimes(2);
+  expect(git.graph).toHaveBeenCalledTimes(3);
   expect(git.close).not.toHaveBeenCalled();
+});
+
+it.each(["changed", "revoked"] as const)("retires a %s checkout even after its watcher was lost", async (error) => {
+  const { git, session, history } = fixture();
+  git.waitForChange.mockResolvedValueOnce(ok("lost" as const));
+  git.graph.mockResolvedValueOnce(page(["old"], "next")).mockResolvedValueOnce({ ok: false, error });
+  await until(history, (s) => s.more);
+  await until(session, (s) => s.watchLost);
+  history.select(row("old"));
+  history.more();
+  await until(history, (s) => !s.loading);
+  expect(git.close).toHaveBeenCalledWith("root");
+  expect(history.getSnapshot().selected).toBeNull();
+  if (error === "changed") {
+    await until(history, (s) => !!s.rows.length);
+    expect(loaded(history)).toEqual([row("first")]);
+    expect(git.discover).toHaveBeenCalledTimes(2);
+  } else {
+    expect(session.getSnapshot().failure).toBe("revoked");
+    expect(loaded(history)).toEqual([]);
+    expect(git.discover).toHaveBeenCalledOnce();
+  }
 });

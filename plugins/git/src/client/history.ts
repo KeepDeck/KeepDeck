@@ -1,8 +1,9 @@
 import type { GitFailure, GitGraphRow, GitOperations } from "@keepdeck/plugin-api";
+import { createRows, emptyRows, type Rows } from "./rows";
 import { targetOf, type Session } from "./session";
 
 export interface HistoryState {
-  rows: readonly GitGraphRow[];
+  rows: Rows<GitGraphRow>;
   loading: boolean;
   more: boolean;
   failure?: GitFailure;
@@ -15,19 +16,20 @@ interface Walk {
   target: string;
   scope: string;
   version: string;
+  rows: ReturnType<typeof createRows<GitGraphRow>>;
   next?: string;
   pages: number;
   restartAfter: number;
 }
 
-const empty: HistoryState = { rows: [], loading: false, more: false, selected: null };
+const empty: HistoryState = { rows: emptyRows(), loading: false, more: false, selected: null };
 
 export function createHistory(git: GitOperations, session: Session) {
   const listeners = new Set<() => void>();
   const selections = new Map<string, string>();
   let state = empty;
   let active: Walk | undefined;
-  let refreshing: Walk | undefined;
+  let refreshing: Pick<Walk, "target" | "pages"> | undefined;
   let disposed = false;
 
   function publish(value: HistoryState) {
@@ -36,7 +38,7 @@ export function createHistory(git: GitOperations, session: Session) {
   }
 
   function refresh(walk: Walk) {
-    refreshing = walk;
+    refreshing = { target: walk.target, pages: walk.pages };
     session.refresh();
   }
 
@@ -49,6 +51,7 @@ export function createHistory(git: GitOperations, session: Session) {
     const result = await request.catch(() => ({ ok: false, error: "unavailable" } as const));
     if (active !== walk) return;
     if (!result.ok) {
+      if (result.error === "changed" || result.error === "revoked") return session.invalidate(scope, result.error);
       if (result.error === "stale" && walk.pages > walk.restartAfter) return refresh(walk);
       publish({ ...state, loading: false, failure: result.error });
       return;
@@ -57,8 +60,8 @@ export function createHistory(git: GitOperations, session: Session) {
     walk.next = page.next ?? undefined;
     walk.pages++;
     const oid = selections.get(walk.target);
-    const selected = state.selected ?? page.rows.find((row) => row.oid === oid) ?? null;
-    publish({ rows: state.rows.concat(page.rows), selected, loading: false, more: page.next !== null });
+    const selected = state.selected ?? (oid ? page.rows.find((row) => row.oid === oid) ?? null : null);
+    publish({ rows: walk.rows.append(page.rows), selected, loading: false, more: page.next !== null });
   }
 
   function sync() {
@@ -75,12 +78,12 @@ export function createHistory(git: GitOperations, session: Session) {
     if (!refreshing && active?.scope === scope.scope && active.version === version) return;
     // Scrolling can immediately request the same pages after a restart.
     // Only recover automatically again once we get past the failed page.
-    active = { target, scope: scope.scope, version, pages: 0, restartAfter: refreshing?.pages ?? -1 };
+    active = { target, scope: scope.scope, version, rows: createRows(), pages: 0, restartAfter: refreshing?.pages ?? -1 };
     refreshing = undefined;
     void read(active);
   }
 
-  function choose(row: GitGraphRow | null) {
+  function select(row: GitGraphRow | null) {
     if (!active) return;
     if (row) selections.set(active.target, row.oid);
     else selections.delete(active.target);
@@ -100,20 +103,14 @@ export function createHistory(git: GitOperations, session: Session) {
     },
     retry() {
       if (!active || !state.failure || refreshing) return;
-      if (state.failure === "stale" || state.failure === "changed" || state.failure === "revoked") {
+      if (state.failure === "stale") {
         refresh(active);
       } else {
-        active.pages = 0;
-        active.restartAfter = -1;
+        active = { ...active, rows: createRows(), pages: 0, restartAfter: -1 };
         void read(active);
       }
     },
-    select(oid: string | null) {
-      choose(oid === null ? null : state.rows.find((row) => row.oid === oid) ?? null);
-    },
-    selectRow(row: GitGraphRow) {
-      choose(row);
-    },
+    select,
     dispose() {
       disposed = true;
       unsubscribe();

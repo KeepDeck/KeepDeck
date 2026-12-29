@@ -159,6 +159,9 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     select(teamId?: string) {
       if (!disposed && state.facts.place !== "hidden" && teamId !== state.teamId) start(state.facts, teamId);
     },
+    invalidate(scope: string, cause: "changed" | "revoked") {
+      if (active && state.scope?.scope === scope) fail(active, cause);
+    },
     refresh() {
       if (disposed || state.facts.place === "hidden") return;
       if (!active || state.watchLost) start(state.facts, state.teamId);
