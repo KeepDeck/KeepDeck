@@ -11,8 +11,8 @@ use std::process::Command;
 use std::time::{Duration, SystemTime};
 use tempfile::{tempdir, TempDir};
 
-fn git(dir: &Path, args: &[&str]) -> String {
-    let output = Command::new("git")
+fn run_git(dir: &Path, args: &[&str]) -> std::process::Output {
+    Command::new("git")
         .current_dir(dir)
         .env_clear()
         .env("PATH", keepdeck_env::augmented_path())
@@ -28,7 +28,11 @@ fn git(dir: &Path, args: &[&str]) -> String {
         ])
         .args(args)
         .output()
-        .unwrap();
+        .unwrap()
+}
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let output = run_git(dir, args);
     assert!(
         output.status.success(),
         "{args:?}: {}",
@@ -472,6 +476,32 @@ done
         assert_eq!(git(&app, &["ls-files", "lib"]), "");
         assert_eq!(held.verify().is_ok(), change == "index", "{change}");
         assert!(result.success(), "{change}");
+    }
+}
+
+#[test]
+fn status_reads_both_checkouts_with_relative_worktree_links() {
+    let dir = committed();
+    let dest = tempdir().unwrap();
+    let linked = dest.path().join("linked");
+    let result = run_git(
+        dir.path(),
+        &["worktree", "add", "--relative-paths", "-qb", "linked", linked.to_str().unwrap()],
+    );
+    // Git before relative worktree links reports an unknown option.
+    if result.status.code() == Some(129)
+        && String::from_utf8_lossy(&result.stderr).contains("unknown option 'relative-paths'")
+    {
+        return;
+    }
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    for root in [dir.path(), linked.as_path()] {
+        assert_eq!(git(root, &["config", "--bool", "extensions.relativeWorktrees"]), "true");
+        fs::write(root.join("app/file"), "edit\n").unwrap();
+        let status = keepdeck_git::status::status(root).unwrap();
+        assert_eq!(status.entries.len(), 1);
+        assert_eq!(status.entries[0].path.as_ref(), b"app/file");
+        assert_eq!(status.entries[0].unstaged, 'M');
     }
 }
 

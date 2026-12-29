@@ -250,7 +250,7 @@ fn project(
                 continue;
             }
             (b"extensions", None, b"worktreeconfig" | b"partialclone") => continue,
-            (b"extensions", None, b"objectformat")
+            (b"extensions", None, b"objectformat" | b"relativeworktrees")
             | (b"core", None, b"repositoryformatversion")
                 if scope == b"local" => {}
             (b"extensions", None, b"refstorage") if value == Some(b"files") => continue,
