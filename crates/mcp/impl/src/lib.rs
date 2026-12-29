@@ -8,5 +8,5 @@ pub use domain::request::Grant as ResourceGrant;
 pub use domain::{Definition, Failure};
 pub use infrastructure::accounts::{directory, Access, Accounts, McpAccountState};
 pub use infrastructure::login::{Logins, McpLoginRequest, McpLoginResult};
-pub use infrastructure::request::{ProtectedTools, Request as BridgeRequest};
+pub use infrastructure::request::{Execute, ProtectedCall, ProtectedTools, Request as BridgeRequest};
 pub use infrastructure::{oauth, Connections, Lease};

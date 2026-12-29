@@ -163,6 +163,16 @@ impl McpBridge {
         Some((id, rx))
     }
 
+    /// Hand off only after successful emission. Never hold the table lock
+    /// while calling an owner, even one that completes synchronously.
+    fn notify_owner(&self, id: u64) {
+        let notify = self.pending.lock().expect("mcp bridge poisoned")
+            .get_mut(&id).and_then(|pending| pending.request.take_owner(id));
+        if let Some(notify) = notify {
+            notify();
+        }
+    }
+
     /// Consume the slot before checking access. A refusal, like a timeout,
     /// leaves no slot for a subsequent reply to reuse.
     pub(crate) fn resolve(&self, id: u64, reply: String) -> bool {
@@ -359,6 +369,7 @@ pub(crate) fn webview_handler<R: Runtime>(app: AppHandle<R>) -> LineHandler {
                 "the deck could not receive the request",
             ));
         }
+        bridge.notify_owner(id);
         match reply.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
             Ok(reply) => Reply::Line(reply),
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) if Instant::now() < deadline => denied(),
@@ -546,21 +557,66 @@ mod tests {
         };
         let owner = Arc::new(Mutex::new(Some(grant.clone())));
         let access = owner.clone();
+        let (ready, actions) = std::sync::mpsc::channel();
+        let calls = Arc::new(AtomicU64::new(0));
+        let counter = calls.clone();
         bridge.protected.insert("read".into(), Box::new(move |pane, service, args| {
-            (pane == "caller" && !service && args["target"] == "file").then(|| access.clone())
+            let target = args["target"].as_str()?.to_owned();
+            let ready = ready.clone();
+            let counter = counter.clone();
+            (pane == "caller" && !service && target == "file").then(|| keepdeck_mcp_connections::ProtectedCall {
+                authority: access.clone(),
+                action: Box::new(move |subject| {
+                    assert_eq!(subject.resource, target);
+                    assert_eq!(subject.session, 4);
+                    counter.fetch_add(1, Ordering::Relaxed);
+                }),
+                ready: Box::new(move |id, execute| ready.send((id, execute)).unwrap()),
+            })
         }));
         let request = frame(r#"{"id":2,"method":"tools/call","params":{"name":"read","arguments":{"target":"file"}}}"#);
         let begin = || bridge.begin(&request, Instant::now() + REPLY_TIMEOUT);
+        let trigger = |id| {
+            bridge.notify_owner(id);
+            let (original, execute) = actions.try_recv().unwrap();
+            assert_eq!(original, id);
+            execute
+        };
+        let (early, _) = begin().unwrap();
+        let unused = trigger(early);
+        assert!(!bridge.resolve(early, "premature".into()));
+        assert!(!unused());
+        let (cancelled, _) = begin().unwrap();
+        let abandoned = trigger(cancelled);
+        bridge.abandon(cancelled);
+        assert!(!abandoned());
+
         let (old, pending) = begin().unwrap();
+        let stale = trigger(old);
         *owner.lock().unwrap() = None;
         assert!(begin().is_none());
         grant.generation += 1;
-        *owner.lock().unwrap() = Some(grant);
+        *owner.lock().unwrap() = Some(grant.clone());
+        assert!(!stale());
+        assert_eq!(calls.load(Ordering::Relaxed), 0);
         assert!(!bridge.resolve(old, "protected".into()));
         assert!(matches!(pending.try_recv(), Err(std::sync::mpsc::TryRecvError::Disconnected)));
         assert!(!bridge.resolve(old, "retry".into()));
 
+        let (read, blocked) = begin().unwrap();
+        assert!(trigger(read)());
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+        *owner.lock().unwrap() = None;
+        assert!(!bridge.resolve(read, "revoked".into()));
+        assert!(blocked.try_recv().is_err());
+
+        grant.generation += 1;
+        *owner.lock().unwrap() = Some(grant);
         let (new, reply) = begin().unwrap();
+        assert!(trigger(new)());
+        bridge.notify_owner(new);
+        assert!(actions.try_recv().is_err());
+        assert_eq!(calls.load(Ordering::Relaxed), 2);
         assert!(bridge.resolve(new, "fresh".into()));
         assert_eq!(reply.try_recv().unwrap(), "fresh");
         assert!(!bridge.resolve(new, "duplicate".into()));

@@ -1,6 +1,6 @@
 //! No resource lock during the webview round trip. Take the same owner's
-//! lock again across the domain decision and the nonblocking effect.
-use crate::domain::request::{update, Effect, Event, Grant, State};
+//! lock for the owner action, then independently for reply delivery.
+use crate::domain::request::{update, Effect, Event, Grant, State, Step};
 use crate::domain::{Method, Operation};
 use keepdeck_fsm_runtime::step;
 use serde_json::Value;
@@ -13,15 +13,36 @@ use std::time::Instant;
 /// A cached copy periodically refreshed from a watch is not sufficient.
 pub type Authority = Arc<Mutex<Option<Grant>>>;
 
+/// Only the trusted owner receives this single-use trigger. The bridge id
+/// is for correlation only. Neither arguments nor code can be supplied later.
+pub type Execute = Box<dyn FnOnce() -> bool + Send>;
+type Action = Box<dyn FnOnce(&Grant) + Send>;
+type Ready = Box<dyn FnOnce(u64, Execute) + Send>;
+
+/// Bind the action and its validated arguments when resolving the route.
+/// Queue preparation outside the lock. The action itself must perform the
+/// immediate read or commit and must not wait for the page or the bridge.
+pub struct ProtectedCall {
+    pub authority: Authority,
+    pub action: Action,
+    pub ready: Ready,
+}
+
 /// Static Rust routing by MCP wire name. A resolver selects the owner's
 /// cell for this tool, the admitted pane and the service path. Arguments
 /// can identify the target, never the caller or their permissions. A missing
 /// grant on a protected route must never fall back to ordinary dispatch.
 pub type ProtectedTools =
-    BTreeMap<String, Box<dyn Fn(&str, bool, &Value) -> Option<Authority> + Send + Sync>>;
+    BTreeMap<String, Box<dyn Fn(&str, bool, &Value) -> Option<ProtectedCall> + Send + Sync>>;
+
+struct Slot {
+    state: State,
+    action: Option<Action>,
+}
 
 pub struct Request {
-    state: State,
+    slot: Arc<Mutex<Slot>>,
+    ready: Option<Ready>,
     authority: Option<Authority>,
     deadline: Instant,
 }
@@ -35,7 +56,7 @@ impl Request {
         via_service: bool,
         deadline: Instant,
     ) -> Option<Self> {
-        let authority = if tools.is_empty() {
+        let call = if tools.is_empty() {
             None
         } else {
             let frame: Value = serde_json::from_str(line).ok()?;
@@ -50,8 +71,12 @@ impl Request {
                 _ => None,
             }
         };
+        let (authority, action, ready) = match call {
+            Some(call) => (Some(call.authority), Some(call.action), Some(call.ready)),
+            None => (None, None, None),
+        };
         let grant = match &authority {
-            Some(owner) => owner.try_lock().ok()?.clone().map(Box::new),
+            Some(owner) => owner.try_lock().ok()?.clone().map(Arc::new),
             None => None,
         };
         let mut state = State::New;
@@ -66,10 +91,52 @@ impl Request {
             return None;
         }
         Some(Self {
-            state,
+            slot: Arc::new(Mutex::new(Slot { state, action })),
+            ready,
             authority,
             deadline,
         })
+    }
+
+    /// Take under the pending-table lock, invoke after releasing it. Only
+    /// the pending request owns the slot. An abandoned trigger retains
+    /// neither the action nor the grant, even if the owner queues it forever.
+    pub fn take_owner(&mut self, id: u64) -> Option<impl FnOnce() + Send + 'static> {
+        let ready = self.ready.take()?;
+        let owner = Arc::downgrade(self.authority.as_ref()?);
+        let pending = Arc::downgrade(&self.slot);
+        let deadline = self.deadline;
+        let execute = move || {
+            let Some(owner) = owner.upgrade() else {
+                return false;
+            };
+            let Ok(locked) = owner.try_lock() else {
+                return false;
+            };
+            let Some(grant) = locked.as_ref() else {
+                return false;
+            };
+            let Some(slot) = pending.upgrade() else {
+                return false;
+            };
+            let Ok(mut slot) = slot.try_lock() else {
+                return false;
+            };
+            let event = Event::Check {
+                step: Step::Execute,
+                current: Some(grant),
+                remaining: deadline.saturating_duration_since(Instant::now()),
+            };
+            if step(&mut slot.state, event, update) != [Effect::Run(Step::Execute)] {
+                return false;
+            }
+            let Some(action) = slot.action.take() else {
+                return false;
+            };
+            action(grant);
+            true
+        };
+        Some(move || ready(id, Box::new(execute)))
     }
 
     /// The request is consumed even on denial. Only an immediate effect
@@ -78,7 +145,14 @@ impl Request {
         self.finish_at(Instant::now, deliver)
     }
 
-    fn finish_at(mut self, now: impl FnOnce() -> Instant, deliver: impl FnOnce() -> bool) -> bool {
+    fn finish_at(self, now: impl FnOnce() -> Instant, deliver: impl FnOnce() -> bool) -> bool {
+        // Never wait behind a running owner or deliver its premature reply.
+        let Ok(slot) = Arc::try_unwrap(self.slot) else {
+            return false;
+        };
+        let Ok(mut slot) = slot.into_inner() else {
+            return false;
+        };
         let locked = match &self.authority {
             Some(owner) => match owner.try_lock() {
                 Ok(guard) => Some(guard),
@@ -86,11 +160,13 @@ impl Request {
             },
             None => None,
         };
-        let complete = Event::Complete {
+        let complete = Event::Check {
+            step: Step::Deliver,
             current: locked.as_deref().and_then(Option::as_ref),
             remaining: self.deadline.saturating_duration_since(now()),
         };
-        let delivered = step(&mut self.state, complete, update) == [Effect::Deliver] && deliver();
+        let delivered =
+            step(&mut slot.state, complete, update) == [Effect::Run(Step::Deliver)] && deliver();
         drop(locked);
         delivered
     }
@@ -99,6 +175,7 @@ impl Request {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
 
     const CALL: &str = r#"{"id":1,"method":"tools/call","params":{"name":"read","arguments":{"role":"lead","team":"other","generation":7}}}"#;
@@ -117,14 +194,30 @@ mod tests {
         }
     }
 
-    fn tools(owner: &Authority) -> ProtectedTools {
+    fn tools(owner: &Authority) -> (ProtectedTools, Arc<AtomicUsize>) {
         let owner = owner.clone();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counter = calls.clone();
         let mut tools = ProtectedTools::new();
         tools.insert(
             "read".into(),
-            Box::new(move |_, service, _| (!service).then(|| owner.clone())),
+            Box::new(move |_, service, _| {
+                let check = owner.clone();
+                let count = counter.clone();
+                (!service).then(|| ProtectedCall {
+                    authority: owner.clone(),
+                    action: Box::new(move |subject| {
+                        assert!(check.try_lock().is_err());
+                        assert_eq!(subject, &grant());
+                        count.fetch_add(1, Ordering::Relaxed);
+                    }),
+                    ready: Box::new(|_, execute| {
+                        execute();
+                    }),
+                })
+            }),
         );
-        tools
+        (tools, calls)
     }
 
     fn deadline() -> Instant {
@@ -134,7 +227,7 @@ mod tests {
     #[test]
     fn protected_route_requires_the_owners_grant_for_this_terminal() {
         let owner = Arc::new(Mutex::new(None));
-        let tools = tools(&owner);
+        let (tools, _) = tools(&owner);
         let begin = |pane, session, service| {
             Request::begin(&tools, CALL, pane, session, service, deadline())
         };
@@ -189,9 +282,13 @@ mod tests {
             }),
         ] {
             let owner = Arc::new(Mutex::new(Some(grant())));
-            let request =
-                Request::begin(&tools(&owner), CALL, "pane", Some(8), false, deadline()).unwrap();
+            let (tools, calls) = tools(&owner);
+            let mut request =
+                Request::begin(&tools, CALL, "pane", Some(8), false, deadline()).unwrap();
+            let execute = request.take_owner(1).unwrap();
             *owner.lock().unwrap() = change;
+            execute();
+            assert_eq!(calls.load(Ordering::Relaxed), 0);
             assert!(!request.finish(|| panic!("stale grant delivered")));
         }
     }
@@ -199,27 +296,44 @@ mod tests {
     #[test]
     fn effect_runs_under_the_owners_lock_or_not_at_all() {
         let owner = Arc::new(Mutex::new(Some(grant())));
-        let tools = tools(&owner);
+        let (tools, calls) = tools(&owner);
         let begin = || Request::begin(&tools, CALL, "pane", Some(8), false, deadline());
-        let request = begin().unwrap();
+        let mut request = begin().unwrap();
+        request.take_owner(1).unwrap()();
         assert!(request.finish(|| owner.try_lock().is_err()));
-        let request = begin().unwrap();
+        let mut request = begin().unwrap();
         let _held = owner.lock().unwrap();
         assert!(begin().is_none());
+        request.take_owner(2).unwrap()();
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
         assert!(!request.finish(|| panic!("owner busy")));
     }
 
     #[test]
     fn deadline_applies_at_admission_and_at_the_effect_even_before_abandon() {
         let owner = Arc::new(Mutex::new(Some(grant())));
-        let tools = tools(&owner);
+        let (tools, calls) = tools(&owner);
         let end = deadline();
         let begin = |at| Request::begin(&tools, CALL, "pane", Some(8), false, at);
         assert!(begin(Instant::now()).is_none());
+        let mut expired = begin(end).unwrap();
+        expired.deadline = Instant::now();
+        expired.take_owner(1).unwrap()();
+        assert_eq!(calls.load(Ordering::Relaxed), 0);
         let tick = Duration::from_nanos(1);
-        assert!(begin(end).unwrap().finish_at(|| end - tick, || true));
-        for now in [end, end + tick] {
-            assert!(!begin(end).unwrap().finish_at(|| now, || panic!("expired")));
+        for now in [end - tick, end, end + tick] {
+            let mut request = begin(end).unwrap();
+            request.take_owner(2).unwrap()();
+            assert_eq!(
+                request.finish_at(
+                    || now,
+                    || {
+                        assert!(now < end);
+                        true
+                    }
+                ),
+                now < end
+            );
         }
     }
 }
