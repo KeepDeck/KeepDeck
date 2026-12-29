@@ -4,7 +4,7 @@ use imara_diff::{Algorithm, Diff, Interner, Token};
 pub(super) const MAX_LINES: usize = 50_000;
 const MAX_EDITS: usize = 4096;
 // Myers has no cancellation callback. Bound each call and charge the
-// worst-case search area of every gap against one budget for the file.
+// search area and both frequency tables against one budget for the file.
 const MAX_GAP: usize = 1024;
 const MAX_AREA: usize = 1_048_576;
 const POLL: usize = 512;
@@ -63,12 +63,7 @@ fn edits(
         return Some(Vec::new());
     }
     drop(tokens);
-    let mut result = Script {
-        edits: Vec::new(),
-        budget: MAX_AREA,
-        kinds,
-        seen: Vec::new(),
-    };
+    let mut result = Script::new(kinds);
     let mut old = 0;
     let mut new = 0;
     let mut anchors = Vec::new();
@@ -150,6 +145,15 @@ struct Script {
 }
 
 impl Script {
+    fn new(kinds: u32) -> Self {
+        Self {
+            edits: Vec::new(),
+            budget: MAX_AREA,
+            kinds,
+            seen: Vec::new(),
+        }
+    }
+
     fn push(&mut self, x: usize, removed: usize, y: usize, added: usize) -> Option<()> {
         if self.edits.len() == MAX_EDITS {
             return None;
@@ -190,8 +194,22 @@ impl Script {
         if !keep_going() {
             return None;
         }
-        let area = a.len() * b.len();
-        if a.len() + b.len() > MAX_GAP || area > self.budget {
+        // One file-sized membership table, clearing only this gap's keys.
+        // Disjoint gaps never need Myers, even when they are tiny.
+        self.seen.resize(self.kinds as usize, false);
+        for t in a {
+            self.seen[t.0 as usize] = true;
+        }
+        let overlap = b.iter().any(|t| self.seen[t.0 as usize]);
+        for t in a {
+            self.seen[t.0 as usize] = false;
+        }
+        if !overlap {
+            return self.push(x, a.len(), y, b.len());
+        }
+        let lines = a.len() + b.len();
+        let cost = a.len() * b.len() + 2 * lines;
+        if lines > MAX_GAP || cost > self.budget {
             // Generated files can repeat the same lines thousands of times,
             // with just a few substitutions and no unique anchor. Keep the
             // common lines at their exact offsets in that case.
@@ -212,23 +230,20 @@ impl Script {
                 // The equal suffix was trimmed above.
                 return self.push(x + start, a.len() - start, y + start, b.len() - start);
             }
-            // Completely disjoint blocks need no alignment. An unresolved
-            // gap invalidates the entire script, including earlier edits.
-            self.seen.resize(self.kinds as usize, false);
-            for t in a {
-                self.seen[t.0 as usize] = true;
-            }
-            if b.iter().any(|t| self.seen[t.0 as usize]) {
-                return None;
-            }
-            for t in a {
-                self.seen[t.0 as usize] = false;
-            }
-            return self.push(x, a.len(), y, b.len());
+            // An unresolved gap invalidates the entire script.
+            return None;
         }
-        self.budget -= area;
+        self.budget -= cost;
+        // Myers initializes two arrays indexed by token. Dense local IDs
+        // keep their total size linear in the lines across all gaps.
+        let mut local = Interner::new(0);
+        let mut remap = |lines: &[Token]| -> Vec<Token> {
+            lines.iter().map(|t| local.intern(t.0)).collect()
+        };
+        let left = remap(a);
+        let right = remap(b);
         let mut diff = Diff::default();
-        diff.compute_with(Algorithm::Myers, a, b, self.kinds);
+        diff.compute_with(Algorithm::Myers, &left, &right, local.num_tokens());
         for hunk in diff.hunks() {
             self.push(
                 x + hunk.before.start as usize,
@@ -327,6 +342,27 @@ mod tests {
         }
         assert_eq!(alternating(MAX_EDITS + 1), None);
         assert_eq!(alternating(MAX_LINES / 4), None);
+    }
+
+    #[test]
+    fn thousands_of_short_gaps_do_not_pay_for_the_whole_dictionary() {
+        // 12712 unique common lines followed by 4096 triples with
+        // two replacements and a unique anchor on each side.
+        let mut script = Script::new(12712 + 5 * MAX_EDITS as u32);
+        for i in 0..MAX_EDITS {
+            let line = 12712 + 3 * i;
+            let old = line as u32;
+            let new = 25000 + 2 * i as u32;
+            script.gap(
+                &[Token(old), Token(old + 1)],
+                &[Token(new), Token(new + 1)],
+                line,
+                line,
+                &mut || true,
+            ).unwrap();
+            assert_eq!(script.edits[i], edit(old, 2, old, 2));
+        }
+        assert_eq!(script.budget, MAX_AREA);
     }
 
     #[test]
