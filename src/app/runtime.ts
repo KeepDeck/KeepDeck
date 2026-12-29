@@ -42,6 +42,8 @@ import { commands } from "./commandRegistry";
 import { createReviewMail } from "./mail/reviewMail";
 import { createMailService, wakePaneForMail } from "./mail";
 import { createMcp } from "./mcp";
+import { reviewSeats } from "./mcp/reviewSeats";
+import type { BuiltinAccess } from "./mcp/builtinAccess";
 import { ipcMcpStorage } from "../ipc/mcpLibraryStorage";
 import { createPaneIdentity } from "./mcp/paneIdentity";
 import { peekPaneSpawnSpec, planReports, spawnPluginAccess } from "./spawnSpecs";
@@ -344,16 +346,18 @@ export function createAppRuntime(
   });
   // The MCP feature: the transport service and the user's library, wired to
   // each other once behind one door.
+  const builtinAccess: BuiltinAccess = {
+    workspaces: () => deckStore.getSnapshot().workspaces,
+    liveSession: livePaneSession,
+    shared: paneUsesSharedService,
+    reachOf: pane => orchestrator.reachOf(pane),
+    activation: id => plugins.pluginHost.builtinActivation(id),
+  };
+  const seats = reviewSeats(page, builtinAccess);
   const mcp = createMcp({
     storage: ipcMcpStorage,
     registry,
-    builtinAccess: {
-      workspaces: () => deckStore.getSnapshot().workspaces,
-      liveSession: livePaneSession,
-      shared: paneUsesSharedService,
-      reachOf: (pane) => orchestrator.reachOf(pane),
-      activation: (id) => plugins.pluginHost.builtinActivation(id),
-    },
+    builtinAccess: { ...builtinAccess, epoch: seats.epoch },
     identify: createPaneIdentity({
       workspaces: () => deckStore.getSnapshot().workspaces,
       agents: agentLabels,
@@ -768,6 +772,11 @@ export function createAppRuntime(
     stopped: () => standing.stopped(),
     warn: (message) => log.warn("web:lifecycle", message),
   });
+  const stopSeats = [
+    deckStore.subscribe(seats.refresh), lifecycleSnapshot.subscribe(seats.refresh),
+    plugins.pluginHost.subscribe(seats.refresh), plugins.pluginHost.onBuiltinRevoked(seats.refresh),
+  ];
+  seats.refresh();
   const stopStanding = lifecycleSnapshot.subscribe(() => {
     const snapshot = lifecycleSnapshot.current();
     if (snapshot) standing.heard(snapshot);
@@ -986,6 +995,8 @@ export function createAppRuntime(
       companionDeclines?.dispose();
       paneUnbinds?.dispose();
       pluginDeckBridge.dispose();
+      for (const stop of stopSeats) stop();
+      seats.dispose();
       stopStanding();
       stopStandingWords();
       lifecycleConnection.dispose();

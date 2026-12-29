@@ -77,6 +77,13 @@ export class PluginHost {
   // derived on demand via `orderBySource`, never by mutating this map.
   private readonly entries = new Map<string, HostEntry>();
   private readonly listeners = new Set<() => void>();
+  private readonly revocations = new Set<() => void>();
+
+  /** Native grants end before a plugin's asynchronous deactivate hook. */
+  onBuiltinRevoked(listener: () => void): () => void {
+    this.revocations.add(listener);
+    return () => { this.revocations.delete(listener); };
+  }
   // Stable snapshot for `useSyncExternalStore`; rebuilt only on real change.
   private snapshot: readonly InstalledPlugin[] = [];
 
@@ -365,7 +372,9 @@ export class PluginHost {
    * leak the plugin's contributions. Clears the live handles either way. */
   private async teardown(entry: HostEntry): Promise<void> {
     const { plugin, disposeAll } = entry;
+    const wasBuiltin = entry.activation !== undefined;
     delete entry.activation;
+    if (wasBuiltin) for (const revoke of this.revocations) revoke();
     entry.plugin = null;
     entry.disposeAll = null;
     this.revokeContext(entry);

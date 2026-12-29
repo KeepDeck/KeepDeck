@@ -5,6 +5,7 @@ import { commandFailed, CommandRefusal, toolAccessDenied } from "../../presentat
 import { checkedArgs, validateArgs } from "../commands/args";
 import { agentCaller } from "../tasks/boardCaller";
 import type { BuiltinCaller, BuiltinTool } from "./builtinToolCatalog";
+import { nativeGit } from "./gitTools";
 import { builtinTools } from "./builtinTools";
 import type { McpPaneIdentity } from "./paneIdentity";
 
@@ -14,11 +15,12 @@ export interface BuiltinAccess {
   shared(pane: string): boolean;
   reachOf(pane: string): AgentLifecycle | null;
   activation(owner: string): symbol | undefined;
+  epoch?(caller: BuiltinCaller): string | undefined;
 }
 
 // A shared server can publish one terminal's catalog to every other terminal.
 // Only a service adapter attesting this particular session can use that path.
-function placement(access: BuiltinAccess, admitted: McpCaller) {
+export function placement(access: BuiltinAccess, admitted: McpCaller) {
   const { pane: paneId, session } = admitted;
   if (session == null || access.liveSession(paneId) !== session ||
       access.reachOf(paneId)?.kind !== "running" ||
@@ -27,6 +29,7 @@ function placement(access: BuiltinAccess, admitted: McpCaller) {
   if (!placed || placed.workspace.archived) return null;
   const { workspace, pane, team } = placed;
   const caller: BuiltinCaller = Object.freeze({
+    assignmentUuid: pane.team.assignmentUuid,
     paneId, session, conversation: pane.session?.id ?? null, agentType: pane.agentType,
     workspaceId: workspace.id, workspaceInstance: workspace.instance,
     teamId: team.id, role: pane.team.role, roleId: pane.team.roleId,
@@ -53,6 +56,7 @@ async function invoke(
   raw: RawArgs,
   caller: BuiltinCaller,
   current: () => boolean,
+  native: () => boolean,
 ): Promise<McpOutcome> {
   const problems = validateArgs([...tool.args], raw);
   if (problems.length) return { ok: false, error: { code: "invalid-args", message: problems.join("; ") } };
@@ -74,6 +78,9 @@ async function invoke(
   return () => {
     try {
       assertCurrent();
+      if (outcome.ok && outcome.value === nativeGit) {
+        return native() ? { ok: true, value: null } : denied();
+      }
       return outcome;
     } catch {
       return denied();
@@ -124,7 +131,12 @@ export function bindCommands(
         };
         const info: CommandInfo = { id: tool.id, title: tool.title, args: [...tool.args] };
         list.push(info);
-        offered.set(tool.id, (raw) => invoke(tool, raw, caller, current));
+        const epoch = access.epoch?.(caller);
+        offered.set(tool.id, (raw) => invoke(tool, raw, caller, current, () => {
+          if (!admitted.admitNative || !epoch || access.epoch?.(caller) !== epoch) return false;
+          admitted.admitNative(name, epoch);
+          return true;
+        }));
       }
       return list;
     },

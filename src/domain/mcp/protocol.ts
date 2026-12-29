@@ -40,6 +40,8 @@ export interface McpCaller {
   session?: number | null;
   /** A service adapter attested this line for one pane. */
   viaService?: boolean;
+  /** Installed only by the page pump for an already parked native call. */
+  admitNative?: (wireName: string, epoch: string) => void;
 }
 
 /** The one refusal the page makes itself: the door admitted the caller, and

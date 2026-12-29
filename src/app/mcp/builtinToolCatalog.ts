@@ -19,6 +19,7 @@ export interface BuiltinCaller {
   readonly teamId: string;
   readonly role: string;
   readonly roleId: string | null;
+  readonly assignmentUuid?: string;
 }
 
 /** Host-only declarations. Visibility grants no resource access. The owner
