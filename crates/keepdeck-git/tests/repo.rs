@@ -88,6 +88,8 @@ fn build_batches_keep_forced_files_and_recheck_ignores_for_each_worktree() {
     let temp = tempfile::tempdir().unwrap();
     let main = temp.path().canonicalize().unwrap();
     git(&main, &["init", "-qb", "main"]);
+    // Both workers inherit the process configuration outside support::git.
+    git(&main, &["config", "core.excludesFile", ""]);
     fs::write(main.join(".gitignore"), "target/\n").unwrap();
     commit_readme(&main);
     let other = tempfile::tempdir().unwrap();
@@ -156,7 +158,7 @@ fn build_batches_keep_forced_files_and_recheck_ignores_for_each_worktree() {
     assert!(!visible());
     batch(&a, &main, &primary, [noise, "target/rules"]);
     assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), (1, false));
-    git(&main, &["config", "--unset", "core.excludesFile"]);
+    git(&main, &["config", "core.excludesFile", ""]);
     fs::write(side.join(".gitignore"), "").unwrap();
     batch(&b, &side, &linked, [kept, noise]);
     assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), (2, false));
