@@ -8,6 +8,7 @@ use crate::{
 use std::{
     fs,
     io::ErrorKind,
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::atomic::{AtomicBool, Ordering},
@@ -92,9 +93,29 @@ impl Destination {
         Ok(())
     }
 
+    // Keep staging outside the assigned root until the writer has its
+    // lease. NOREPLACE cannot move even one entry across devices.
+    fn scratch(&self, temporary_device: Option<u64>) -> Result<Scratch, Error> {
+        let device = self.held.file.metadata().map_err(|_| Error::Unavailable)?.dev();
+        let scratch = if temporary_device == Some(device) {
+            Scratch::empty()?
+        } else {
+            let parent = self.path().parent().ok_or(Error::Unavailable)?;
+            if parent.metadata().map_err(|_| Error::Unavailable)?.dev() != device {
+                return Err(Error::Unavailable);
+            }
+            Scratch::empty_in(parent)?
+        };
+        let meta = scratch.root().symlink_metadata().map_err(|_| Error::Unavailable)?;
+        if !meta.is_dir() || meta.dev() != device || meta.mode() & 0o077 != 0 {
+            return Err(Error::Unavailable);
+        }
+        Ok(scratch)
+    }
+
     pub fn prepare(&self, address: Option<&str>, stop: &AtomicBool) -> Result<Prepared, Error> {
         self.check(address.is_some())?;
-        let scratch = Scratch::empty()?;
+        let scratch = self.scratch(std::env::temp_dir().metadata().ok().map(|m| m.dev()))?;
         let command = match address {
             Some(url) => connection::public_clone(&scratch, url).ok_or(Error::InvalidUrl)?,
             None => scratch.git(),
@@ -110,8 +131,12 @@ impl Destination {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub fn publish(&self, staged: Prepared, stop: &AtomicBool) -> Result<(), Error> {
         use rustix::fs::{renameat_with, RenameFlags};
-        let incoming = staged.scratch.root().join("tree");
-        let from = fs::File::open(&incoming).map_err(|_| Error::Unavailable)?;
+        if !staged.held.current() {
+            return Err(Error::Changed);
+        }
+        let incoming = staged.held.path.join("tree");
+        let from = keepdeck_fs::beneath::open_beneath(&staged.held.file, Path::new("tree"))
+            .map_err(|_| Error::Unavailable)?;
         let mut names = Vec::new();
         if staged.clone {
             for entry in fs::read_dir(&incoming).map_err(|_| Error::Unavailable)? {
@@ -152,7 +177,18 @@ impl Destination {
 
 pub struct Prepared {
     scratch: Scratch,
+    held: Directory,
     clone: bool,
+}
+
+impl Drop for Prepared {
+    fn drop(&mut self) {
+        // A sibling may have been renamed while Git was running. Never
+        // remove an unrelated directory now occupying the temporary name.
+        if !self.held.current() {
+            self.scratch.preserve();
+        }
+    }
 }
 
 fn stage(
@@ -161,6 +197,14 @@ fn stage(
     address: Option<&str>,
     stop: &AtomicBool,
 ) -> Result<Prepared, Error> {
+    let prepared = Prepared {
+        held: Directory {
+            path: scratch.root().to_owned(),
+            file: keepdeck_fs::beneath::open_dir(scratch.root()).map_err(|_| Error::Unavailable)?,
+        },
+        scratch,
+        clone: address.is_some(),
+    };
     git.env_remove("GIT_DIR");
     match address {
         Some(url) => {
@@ -187,7 +231,11 @@ fn stage(
         stop,
         Instant::now() + Duration::from_secs(300),
     )?;
-    if !scratch
+    if !prepared.held.current() {
+        return Err(Error::Changed);
+    }
+    if !prepared
+        .scratch
         .root()
         .join("tree/.git")
         .symlink_metadata()
@@ -195,10 +243,7 @@ fn stage(
     {
         return Err(Error::Failed);
     }
-    Ok(Prepared {
-        scratch,
-        clone: address.is_some(),
-    })
+    Ok(prepared)
 }
 
 #[cfg(test)]

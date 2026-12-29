@@ -31,6 +31,36 @@ fn init_keeps_files_and_rejects_replaced_roots_and_markers() {
 }
 
 #[test]
+fn setup_on_another_device_uses_a_private_sibling_and_keeps_a_replacement() {
+    let volume = tempdir().unwrap();
+    let path = volume.path().join("chosen");
+    fs::create_dir(&path).unwrap();
+    let at = Destination::inspect(&path).unwrap();
+    let stop = AtomicBool::new(false);
+    let device = path.metadata().unwrap().dev();
+    let prepare = || {
+        let scratch = at.scratch(Some(device.wrapping_add(1))).unwrap();
+        assert_eq!(scratch.root().parent(), at.path().parent());
+        assert_eq!(scratch.root().metadata().unwrap().mode() & 0o077, 0);
+        let command = scratch.git();
+        stage(scratch, command, None, &stop).unwrap()
+    };
+    let first = prepare();
+    assert!(path.read_dir().unwrap().next().is_none());
+    let sibling = first.scratch.root().to_owned();
+    fs::rename(&sibling, volume.path().join("moved")).unwrap();
+    fs::create_dir(&sibling).unwrap();
+    fs::write(sibling.join("note"), b"mine").unwrap();
+    assert_eq!(at.publish(first, &stop), Err(Error::Changed));
+    assert_eq!(fs::read(sibling.join("note")).unwrap(), b"mine");
+    let second = prepare();
+    let temporary = second.scratch.root().to_owned();
+    at.publish(second, &stop).unwrap();
+    assert!(!temporary.exists());
+    assert!(Checkout::open(&path).is_ok());
+}
+
+#[test]
 fn clone_rejects_untrusted_addresses_before_running_git() {
     let home = tempdir().unwrap();
     let at = Destination::inspect(home.path()).unwrap();

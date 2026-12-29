@@ -124,11 +124,19 @@ pub(crate) struct Scratch(TempDir);
 
 impl Scratch {
     pub(crate) fn empty() -> Result<Self, Error> {
+        Self::empty_in(&std::env::temp_dir())
+    }
+
+    pub(crate) fn empty_in(parent: &Path) -> Result<Self, Error> {
         tempfile::Builder::new()
             .permissions(std::fs::Permissions::from_mode(0o700))
-            .tempdir()
+            .tempdir_in(parent)
             .map(Self)
             .map_err(|_| Error::Unavailable)
+    }
+
+    pub(crate) fn preserve(&mut self) {
+        self.0.disable_cleanup(true);
     }
 
     pub(crate) fn new(oid_len: usize, cancelled: &AtomicBool) -> Result<Self, Error> {
