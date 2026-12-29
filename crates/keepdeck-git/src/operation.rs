@@ -2,7 +2,7 @@
 //! nor their absence identify an operation or say whether it can continue.
 
 use crate::checkout::Checkout;
-use crate::cmd::run_git_capped_bytes;
+use crate::guard;
 use crate::head::is_commit_sha;
 use crate::GitError;
 use keepdeck_fs::beneath::{open_beneath, open_dir, stat_beneath, Kind};
@@ -98,7 +98,7 @@ fn marker(dir: &File, name: &str, limit: u64) -> Result<Option<Vec<u8>>, GitErro
 }
 
 fn git(path: &Path, args: &[&str]) -> Result<Vec<u8>, GitError> {
-    let output = run_git_capped_bytes(path, args, 4096).map_err(|_| unavailable())?;
+    let output = guard::read(path, args, 4096).map_err(|_| unavailable())?;
     if output.truncated {
         return Err(unavailable());
     }
@@ -152,7 +152,6 @@ fn heads(dir: &File, path: &Path, table: bool) -> Result<Heads, GitError> {
     let raw = git(
         path,
         &[
-            "--no-optional-locks",
             "for-each-ref",
             "--include-root-refs",
             "--format=%(refname)%00%(objectname)",
@@ -234,7 +233,6 @@ fn inspect(dir: &File, path: &Path) -> Result<Operation, GitError> {
     let (table, width) = format(&git(
         path,
         &[
-            "--no-optional-locks",
             "rev-parse",
             "--show-ref-format",
             "--show-object-format=storage",

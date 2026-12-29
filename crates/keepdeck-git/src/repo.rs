@@ -2,6 +2,7 @@ use std::path::Path;
 
 use crate::cmd::{run_git, run_git_provisioning};
 use crate::error::GitError;
+use crate::guard;
 
 /// Whether `path` is inside a git work tree.
 ///
@@ -181,7 +182,7 @@ pub fn current_branch(repo: &Path) -> Result<Option<String>, GitError> {
 pub fn current_branch_bytes(repo: &Path) -> Result<Option<Box<[u8]>>, GitError> {
     // --short disambiguates a branch from a tag with the same name by
     // returning "heads/name". Only strip the branch namespace ourselves.
-    match crate::cmd::run_git_capped_bytes(repo, ["symbolic-ref", "-q", "HEAD"], 64 * 1024) {
+    match guard::read(repo, &["symbolic-ref", "-q", "HEAD"], 64 * 1024) {
         Ok(out) => {
             let name = out.bytes.strip_suffix(b"\n")
                 .and_then(|line| line.strip_prefix(b"refs/heads/"))
@@ -202,11 +203,17 @@ pub fn current_branch_bytes(repo: &Path) -> Result<Option<Box<[u8]>>, GitError> 
 /// an error: a caller asking for HEAD's history wants "no commits yet" as an
 /// answer, not a failure.
 pub fn head_commit(repo: &Path) -> Result<Option<String>, GitError> {
-    match run_git(
-        repo,
-        ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
-    ) {
-        Ok(out) => Ok(Some(out.trim().to_string())),
+    let args = ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"];
+    match guard::read(repo, &args, 65) {
+        Ok(out) => {
+            let oid = out
+                .bytes
+                .strip_suffix(b"\n")
+                .and_then(|line| std::str::from_utf8(line).ok())
+                .filter(|oid| !out.truncated && crate::head::is_commit_sha(oid))
+                .ok_or_else(|| GitError::InvalidInput("invalid HEAD commit".into()))?;
+            Ok(Some(oid.to_owned()))
+        }
         // A missing object behind an existing ref also fails to peel.
         // Only a missing ref means that there has been no first commit.
         Err(GitError::Command {
@@ -273,7 +280,7 @@ pub fn branch_exists(repo: &Path, name: &str) -> Result<bool, GitError> {
 }
 
 fn ref_exists(repo: &Path, reference: &str) -> Result<bool, GitError> {
-    match run_git(repo, ["show-ref", "--verify", "--quiet", reference]) {
+    match guard::read(repo, &["show-ref", "--verify", "--quiet", reference], 0) {
         Ok(_) => Ok(true),
         Err(GitError::Command { status: Some(1), .. }) => Ok(false),
         Err(other) => Err(other),

@@ -109,6 +109,45 @@ fn ignore_rules_are_read_the_way_status_reads_them() {
 }
 
 #[test]
+fn reading_head_does_not_fetch_a_promised_commit() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    git(dir, &["init", "-q", "-b", "main", "origin"]);
+    let origin = dir.join("origin");
+    git(
+        &origin,
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=t@example.invalid",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "seed",
+        ],
+    );
+    git(&origin, &["config", "uploadpack.allowFilter", "true"]);
+    git(dir, &["clone", "-q", "--no-local", "origin", "copy"]);
+    let copy = dir.join("copy");
+    git(&copy, &["config", "core.repositoryFormatVersion", "1"]);
+    git(&copy, &["config", "extensions.partialClone", "origin"]);
+    git(&copy, &["config", "remote.origin.promisor", "true"]);
+    git(
+        &copy,
+        &["config", "remote.origin.partialCloneFilter", "blob:none"],
+    );
+    // Keep the ref and a reachable local remote, but remove the local objects.
+    let objects = copy.join(".git/objects");
+    fs::rename(&objects, dir.join("held")).unwrap();
+    fs::create_dir(&objects).unwrap();
+
+    assert!(repo::head_commit(&copy).is_err());
+    assert!(fs::read_dir(objects).unwrap().next().is_none());
+}
+
+#[test]
 fn a_missing_commit_object_does_not_make_the_repository_unborn() {
     let dir = init_unborn();
     commit_readme(&dir);

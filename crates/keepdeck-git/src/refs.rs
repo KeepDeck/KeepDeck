@@ -1,7 +1,7 @@
 //! Local snapshots of branches, tracking references and tags. Names remain
 //! bytes until a consumer chooses how to display or encode them.
 
-use crate::cmd::run_git_capped_bytes;
+use crate::guard;
 use crate::head::is_commit_sha;
 use crate::GitError;
 use std::path::Path;
@@ -21,7 +21,7 @@ pub struct Reference {
 const MAX_BYTES: usize = 16 * 1024 * 1024;
 
 fn records(repo: &Path, args: &[&str]) -> Result<Vec<u8>, GitError> {
-    let output = run_git_capped_bytes(repo, args, MAX_BYTES)?;
+    let output = guard::read(repo, args, MAX_BYTES)?;
     if output.truncated {
         return Err(GitError::InvalidInput(
             "reference list exceeds the byte limit".into(),
