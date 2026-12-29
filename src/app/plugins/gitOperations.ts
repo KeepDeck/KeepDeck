@@ -529,9 +529,9 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
         return failure("revoked");
       }
       if (selection.graphVersion === null && field !== "checkingSubmodules") return failure("notCheckout");
-      // All reflog sources share one native catalog slot. Let a new read
-      // cancel the old one there, even on a remount of the same source.
-      if (selection[field] && field !== "checkingReflog") return failure("busy");
+      // A reopened panel replaces its own native catalog request. Only
+      // the new read may deliver a result or invalidate this selection.
+      if (selection[field] && field !== "checkingReflog" && field !== "checkingStashes") return failure("busy");
       const request = Symbol();
       selection[field] = request;
       try {

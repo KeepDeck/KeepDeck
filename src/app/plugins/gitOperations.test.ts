@@ -466,6 +466,23 @@ describe("Git activation and scope", () => {
     expect(createWorkspace).not.toHaveBeenCalled();
   });
 
+  it("reopens Stash while the old list is pending and ignores a late failure", async () => {
+    const { ipc, service } = fixture();
+    ipc.snapshot.mockResolvedValue(checkout("first"));
+    await service.discover(workspace);
+    await service.snapshot("first");
+    const first = deferred<Awaited<ReturnType<typeof ipc.stashes>>>();
+    const latest = deferred<Awaited<ReturnType<typeof ipc.stashes>>>();
+    ipc.stashes.mockReturnValueOnce(first.promise).mockReturnValueOnce(latest.promise);
+    const old = service.stashes("first", "status");
+    const reopened = service.stashes("first", "status");
+    expect(ipc.stashes).toHaveBeenCalledTimes(2);
+    first.reject("changed");
+    expect(await old).toEqual(stale);
+    latest.resolve([]);
+    expect(await reopened).toEqual({ ok: true, value: [] });
+  });
+
   it("supersedes HEAD and remounted branch reflog reads without losing the latest reply", async () => {
     const { ipc, service } = fixture();
     ipc.snapshot.mockResolvedValue(checkout("first"));
