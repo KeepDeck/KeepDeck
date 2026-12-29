@@ -67,6 +67,40 @@ fn objects(dir: &Path) -> String {
 }
 
 #[test]
+fn delete_sends_the_selected_decomposed_name_even_with_a_packed_composed_neighbor() {
+    let server = tempfile::tempdir().unwrap();
+    let dir = server.path();
+    git(dir, &["init", "--bare", "-qb", "main"], b"");
+    let tree = support::tree(dir, &[]);
+    let oid = git(dir, &["commit-tree", &tree, "-m", "shared"], b"");
+    let scratch = Scratch::new(oid.len(), &ACTIVE).unwrap();
+    for namespace in ["refs/heads", "refs/tags"] {
+        let nfd = format!("{namespace}/cafe\u{301}");
+        let nfc = format!("{namespace}/café");
+        // Exercise send directly. A fresh preview can already see the
+        // collision, but it can also appear after approval.
+        fs::write(
+            dir.join("packed-refs"),
+            format!("# pack-refs with: sorted \n{oid} {nfd}\n{oid} {nfc}\n"),
+        )
+        .unwrap();
+        let receipt = Receipt {
+            destination: String::new(),
+            before: Some(oid.clone()),
+            after: None,
+            reference: nfd,
+        };
+        let mut command = peer(&scratch, dir);
+        command.args(["-c", "core.precomposeunicode=true"]);
+        assert_eq!(send(command, &receipt, &ACTIVE), Outcome::Completed);
+        assert_eq!(
+            git(dir, &["-c", "core.precomposeunicode=false", "for-each-ref", "--format=%(refname)"], b""),
+            nfc
+        );
+    }
+}
+
+#[test]
 fn push_only_the_approved_tag_closure_and_delete_only_the_exact_tag() {
     for format in ["--object-format=sha1", "--object-format=sha256"] {
         let local = tempfile::tempdir().unwrap();

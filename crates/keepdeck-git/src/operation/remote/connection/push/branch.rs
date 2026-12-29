@@ -155,6 +155,7 @@ fn stage(
         trusted::run(git, Stdio::null(), 128, cancelled)?;
     }
     let mut git = scratch.git();
+    git.args(super::EXACT_NAMES);
     git.args([
         "update-ref",
         "--no-deref",
@@ -176,6 +177,7 @@ pub(super) fn verify(
     // Check Git's spelling byte for byte, including any macOS Unicode
     // normalization. A second ref must never be expanded by the pattern.
     let mut git = scratch.git();
+    git.args(super::EXACT_NAMES);
     git.args([
         "for-each-ref",
         "--format=%(refname)%09%(objectname)%09%(symref)",

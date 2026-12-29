@@ -285,6 +285,10 @@ impl Prepared {
     }
 }
 
+// Do not let macOS Git rewrite a lease or refspec in argv, or recompose
+// a scratch ref while iterating the outgoing projection.
+const EXACT_NAMES: [&str; 2] = ["-c", "core.precomposeunicode=false"];
+
 // One fully-qualified destination and one explicit old OID (empty for
 // creation). A lease permits rewriting history, so a branch planner must
 // establish fast-forward or separate force consent before calling this.
@@ -297,6 +301,7 @@ fn send(mut git: Command, receipt: &Receipt, cancelled: &AtomicBool) -> Outcome 
     } else {
         format!("{new}:{reference}")
     };
+    git.args(EXACT_NAMES);
     git.args([
         "-c",
         "pack.threads=1",
