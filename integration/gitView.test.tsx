@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
-import type { GitCommitRange, GitComparison, GitHead, GitSearch, GitSnapshot, ViewContribution, VisibleView } from "@keepdeck/plugin-api";
+import type { GitCommitRange, GitComparison, GitGraphPage, GitHead, GitSearch, GitSnapshot, ViewContribution, VisibleView } from "@keepdeck/plugin-api";
 import { present } from "@keepdeck/plugin-api/testing";
 import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtualGeometry.test-support";
 import { gitView } from "../plugins/git/src/client/view";
@@ -64,7 +64,7 @@ it("keeps the Git draft through a document move but drops it when the workspace 
         ({ path, staged: "?", unstaged: "?", detail: { kind: "untracked" } })),
     })),
     wait: vi.fn(() => new Promise<never>(() => {})),
-    graph: vi.fn(async (_key: string, scope: string) => ({ scope, version: "v", rows: commits, next: null })),
+    graph: vi.fn(async (_key: string, scope: string): Promise<GitGraphPage> => ({ scope, version: "v", rows: commits, next: null })),
     search: vi.fn(async (_key: string, scope: string, _request: unknown, query: GitSearch) => ({
       scope, version: "v", rows: query.kind === "clear" ? [] : [match], next: null,
     })),
@@ -225,8 +225,22 @@ it("keeps the Git draft through a document move but drops it when the workspace 
     expect(ipc.revoke).toHaveBeenCalledWith("owner-1");
     await move(document);
     path = "second.txt";
+    // Reach the bottom of the cached page before Git hands us the new cursor.
+    let resume!: (page: GitGraphPage) => void;
+    ipc.graph.mockReturnValueOnce(new Promise<GitGraphPage>(resolve => { resume = resolve; }))
+      .mockResolvedValueOnce({ scope: "scope-2", version: "v", rows: [match], next: null });
     await show("panel");
     expect(host.textContent).toContain("second.txt");
+    const reopened = present(host.querySelector<HTMLElement>(".kdg-commits"), "reopened graph");
+    expect(reopened.textContent).toContain(commits[0].subject);
+    await act(async () => {
+      reopened.scrollTop = reopened.scrollHeight - reopened.clientHeight;
+      reopened.dispatchEvent(new Event("scroll"));
+    });
+    expect(ipc.graph).toHaveBeenCalledTimes(2);
+    await act(async () => { resume({ scope: "scope-2", version: "v", rows: commits, next: "new-cursor" }); });
+    expect(ipc.graph).toHaveBeenCalledTimes(3);
+    expect(reopened.textContent).toContain(match.subject);
     await act(async () => change().click());
     const neighbor = present(host.querySelector<HTMLElement>('[data-change-index="1"]'), "neighbor");
     neighbor.focus();
