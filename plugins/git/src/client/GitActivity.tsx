@@ -46,8 +46,9 @@ function describe(entry: Entry) {
       initSubmodule: "Initialize submodule", updateSubmodule: "Update submodule",
       createTag: "Create tag", deleteTag: "Delete local tag",
       publishBranch: "Push branch", forceBranch: "Force push with lease", publishTag: "Publish tag", deleteRemoteTag: "Delete remote tag", deleteRemoteBranch: "Delete remote branch",
-      fetch: "Fetch", merge: "Merge", rebase: "Rebase" }[entry.command];
+      fetch: "Fetch", merge: "Merge", rebase: "Rebase", cherryPick: "Cherry-pick", revert: "Revert" }[entry.command];
     if (entry.outcome === "completed") return name + (entry.recovered ? " · Previously applied" : " · Applied");
+    if (entry.outcome === "empty") return name + " · No changes to apply. No commit was created.";
     if (entry.outcome === "paused") return name + " · Interactive rebase paused.";
     if (entry.outcome === "conflict") return name + " · Git stopped at a conflict.";
     if (entry.outcome === "partial") return name + " · Partially applied. Check the directory and branch before retrying.";

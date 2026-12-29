@@ -31,9 +31,9 @@ export type GitConflictAction =
   | { kind: "continue" }
   | { kind: "skip" }
   | { kind: "abort" };
-export type GitConflictOutcome = "completed" | "paused" | "conflict" | "partial" | "unknown";
+export type GitConflictOutcome = "completed" | "empty" | "paused" | "conflict" | "partial" | "unknown";
 
-export type GitIntegrationKind = "merge" | "rebase";
+export type GitIntegrationKind = "merge" | "rebase" | "cherryPick" | "revert";
 
 export interface GitRewriteStep {
   oid: string;
@@ -66,7 +66,8 @@ export interface GitIntegrationPlan {
   branch: string;
   reference: string | null;
   target: string;
-  relation: "current" | "fastForward" | "diverged";
+  relation: "current" | "fastForward" | "diverged" | "single";
+  mainline?: string;
   commits: { oid: string; subject: string }[];
   published: boolean;
 }
@@ -736,7 +737,7 @@ export interface GitOperations {
     Promise<GitResult<GitConflictOutcome> & { receiptId?: string }>;
   /** Preview a full commit ID, optionally pinned to a branch reference. */
   planIntegration(scope: string, version: string, kind: GitIntegrationKind, target: string, reference: string | null,
-    rewrite?: GitRewriteRequest):
+    rewrite?: GitRewriteRequest, mainline?: string):
     Promise<GitResult<GitIntegrationPlan>>;
   tag(scope: string, version: string, name: string): Promise<GitResult<GitTag>>;
   planTag(scope: string, version: string, action: GitTagAction): Promise<GitResult<GitTagPlan>>;

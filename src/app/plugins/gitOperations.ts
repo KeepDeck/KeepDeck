@@ -418,7 +418,8 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
           // New rewrites stay preview-only until an interrupted replay can
           // be reconciled. A verified pause has its own one-shot approval.
           const actionable = !("relation" in value) ||
-            (value.rewrite ? !!value.rewrite.resume : value.relation !== "current");
+            (!(value.kind === "cherryPick" && value.mainline !== undefined) &&
+              (value.rewrite ? !!value.rewrite.resume : value.relation !== "current"));
           if (actionable && (!("conflicts" in value) || !value.conflicts.length)) pending.planToken = value.token;
         }
         if ("selection" in value) {
@@ -698,9 +699,10 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
         (key, attempt) => ipc.compareLocal(key, scope, { version, index, view, attempt })),
       conflict: (scope, version, index) => versioned({ stream: "conflict", index }, scope, version,
         (key, attempt) => ipc.conflict(key, scope, { version, index, attempt })),
-      planIntegration: (scope, version, kind, target, reference, rewrite) =>
+      planIntegration: (scope, version, kind, target, reference, rewrite, mainline) =>
         versioned({ stream: "plan" }, scope, version,
-          (key, attempt) => ipc.planIntegration(key, scope, { version, kind, target, reference, attempt, ...rewrite && { rewrite } })),
+          (key, attempt) => ipc.planIntegration(key, scope, { version, kind, target, reference, attempt,
+            ...rewrite && { rewrite }, ...mainline !== undefined && { mainline } })),
       planContact: (scope, version, name, direction, access, purpose) =>
         versioned({ stream: "plan" }, scope, version,
           (key, attempt) => ipc.planContact(key, scope, { version, name, direction, access, purpose, attempt })),

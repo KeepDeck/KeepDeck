@@ -6,6 +6,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Navigation } from "./Navigation";
+import { operationOptions } from "./resolutionOptions";
 import { referenceIndex } from "./navigationModel";
 import { gitView } from "./view";
 import { NavigationForm } from "./NavigationForm";
@@ -237,7 +238,7 @@ it("moves focus beyond the rendered window and finds refs inside a folded group"
 });
 
 async function client(refs: GitReference[] = [], configured: GitRemote[] = [], registered: GitWorktree[] = [],
-  pendingPushes?: GitPendingPush[], setup?: GitSetupAccess) {
+  pendingPushes?: GitPendingPush[], setup?: GitSetupAccess, parents?: string[]) {
   const panel: VisibleView = { place: "panel", interactive: true, selectedPaneId: null,
     workspace: { ...workspace, teams: [{ ...workspace.teams[0], branch: "feature" }, { id: "two", name: "Pending", branch: "other" }] } };
   const state = snapshot(refs);
@@ -294,7 +295,9 @@ async function client(refs: GitReference[] = [], configured: GitRemote[] = [], r
     tag: vi.fn(), planTag: vi.fn(), submodules: vi.fn(), planSubmodule: vi.fn(), stashes: vi.fn(), planStash: vi.fn(), reflog, worktrees, openWorktree, pickWorktreeParent, planWorktree,
     remotes, planRemote, planContact, inspectContact, cancelContact, acknowledgePush: vi.fn(),
     planBranch, startPlan, discover, snapshot: vi.fn<GitOperations["snapshot"]>().mockResolvedValue({ ok: true, value: state }),
-    graph: async () => ({ ok: true, value: { scope: state.scope, version: "v", rows: [], next: null } }),
+    graph: async () => ({ ok: true, value: { scope: state.scope, version: "v", rows: parents ? [{
+      oid: "d".repeat(40), parents, subject: "Selected change", subjectTruncated: false, author: "Test", authorTruncated: false, timestamp: 1,
+    }] : [], next: null } }),
     waitForChange: () => new Promise(() => {}), close: vi.fn(), planIntegration: vi.fn(), commit: vi.fn(),
     commitRequirements: vi.fn(), applyConflict: vi.fn(), conflict: vi.fn(), saveResolution: vi.fn(),
     changeIndex: vi.fn(), search: vi.fn(), tree: vi.fn(), changes: vi.fn(), file: vi.fn(), fileTrace: vi.fn(), planCommit: vi.fn(), publishCommit: vi.fn(), cancelCommit: vi.fn(),
@@ -1384,4 +1387,83 @@ it("withholds setup if the displayed path differs from the accepted directory", 
   expect(host.querySelector(".kdg-setup")).toBeNull();
   expect(setup.close).toHaveBeenCalledOnce();
   expect(setup.run).not.toHaveBeenCalled();
+});
+
+async function commitAction(label: string, parents: string[]) {
+  const restoreGraph = pinListViewport("kdg-commits", 204, 640, 34);
+  try {
+    const actions = await client([], [], [], undefined, undefined, parents);
+    const toggle = present(host.querySelector<HTMLButtonElement>('[aria-label="Git navigation"]'), "navigation");
+    await act(async () => toggle.click());
+    const plan = vi.mocked(actions.git.planIntegration);
+    plan.mockImplementation(async (scope, version, kind, target, reference, _rewrite, mainline) => ({
+      ok: true, value: { scope, version, kind, target, reference, mainline, branch: "topic", head: "c".repeat(40),
+        relation: "single", token: "approved-" + kind, published: false, commits: [{ oid: target, subject: "Selected change" }] },
+    }));
+    const open = async () => {
+      const row = present(host.querySelector(".kdg-commit"), "commit");
+      act(() => { row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
+      const action = present([...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
+        .find(b => b.textContent?.startsWith(label)), label);
+      await act(async () => action.click());
+    };
+    return { ...actions, openCommit: open, plan };
+  } finally { restoreGraph(); }
+}
+
+it.each(["Cherry-pick", "Revert"])("selects the exact merge parent before previewing %s", async label => {
+  const parent = "b".repeat(40);
+  const { openCommit, confirm, plan, startPlan } = await commitAction(label, ["a".repeat(40), parent]);
+  await openCommit();
+  expect(plan).not.toHaveBeenCalled();
+  expect(confirm()).toBeNull();
+  const select = present(host.querySelector<HTMLSelectElement>('[aria-label="Mainline parent"]'), "mainline");
+  await act(async () => { select.value = parent; select.dispatchEvent(new Event("change", { bubbles: true })); });
+  const kind = label === "Revert" ? "revert" : "cherryPick";
+  expect(plan).toHaveBeenCalledExactlyOnceWith("scope", "status", kind, "d".repeat(40), null, undefined, parent);
+  expect(host.querySelector(".kdg-integration")?.textContent).toContain("topic cccccccccc");
+  if (kind === "revert") {
+    await act(async () => present(confirm(), "confirmation").click());
+    expect(startPlan).toHaveBeenCalledExactlyOnceWith("scope", "approved-revert", expect.any(MouseEvent));
+  } else {
+    expect(confirm()).toBeNull();
+    expect(host.textContent).toContain("overwrite ignored files");
+  }
+});
+
+it("offers a new worktree from the current HEAD on dirty cherry-pick without starting the pick", async () => {
+  const { openCommit, plan, confirm, startPlan } = await commitAction("Cherry-pick", ["a".repeat(40)]);
+  plan.mockResolvedValueOnce({ ok: false, error: "operationDirty" });
+  await openCommit();
+  expect(confirm()).toBeNull();
+  await act(async () => fetchButton("Create separate worktree…").click());
+  expect(host.textContent).toContain("New branch");
+  expect(host.textContent).toContain("c".repeat(40));
+  expect(startPlan).not.toHaveBeenCalled();
+});
+
+it("confirms one cherry-pick and displays an empty result without offering another write", async () => {
+  const { openCommit, startPlan, confirm } = await commitAction("Cherry-pick", []);
+  startPlan.mockResolvedValueOnce({ ok: true, value: "empty" });
+  await openCommit();
+  await act(async () => present(confirm(), "pick").click());
+  expect(startPlan).toHaveBeenCalledExactlyOnceWith("scope", "approved-cherryPick", expect.any(MouseEvent));
+  expect(host.textContent).toContain("No commit was created");
+  expect(confirm()).toBeNull();
+});
+it.each(["cherryPick", "revert"] as const)("limits %s conflict controls to the matching single commit", kind => {
+  const snapshotFor = (sequenced: boolean, recorded: boolean, resolved: boolean) => {
+    const state = snapshot([]);
+    const repository = present(state.repository, "repository");
+    repository.operation = { kind, head: "a".repeat(40), sequenced };
+    if (recorded) repository.stopMatch = "start";
+    if (resolved) repository.resolved = ["file"];
+    return state;
+  };
+  expect(operationOptions(snapshotFor(false, false, false), 1)).toEqual([]);
+  expect(operationOptions(snapshotFor(true, true, true), 0)).toEqual([]);
+  expect(operationOptions(snapshotFor(false, true, false), 1)).toMatchObject([
+    { label: "Continue", disabled: true }, { label: "Abort" },
+  ]);
+  expect(operationOptions(snapshotFor(false, true, true), 0)[0]).toMatchObject({ label: "Continue", disabled: false });
 });

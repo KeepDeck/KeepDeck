@@ -29,6 +29,10 @@ export function useIntegration(git: Pick<GitOperations, "planIntegration">, snap
     open(target: PlanTarget) {
       if (!snapshot || !interactive) return;
       const { scope, version, head } = snapshot;
+      if (target.parents && target.parents.length > 1 && !target.mainline) {
+        setPreview({ target, pending: false });
+        return;
+      }
       const sameDraft = target === preview?.target;
       const request: Preview = { target, pending: true, original: sameDraft ? preview?.original : undefined };
       setPreview(request);
@@ -41,7 +45,9 @@ export function useIntegration(git: Pick<GitOperations, "planIntegration">, snap
             : head.kind === "branch" && plan.branch === head.branch && plan.head === head.oid && !plan.rewrite?.resume;
           if (!matches || plan.scope !== scope || plan.version !== version || plan.kind !== target.kind ||
               plan.target !== target.oid || plan.reference !== target.reference || !plan.token ||
-              !!plan.rewrite !== !!target.rewrite) {
+              plan.mainline !== target.mainline || !!plan.rewrite !== !!target.rewrite ||
+              ((target.kind === "cherryPick" || target.kind === "revert") &&
+                (plan.relation !== "single" || plan.commits.length !== 1 || plan.commits[0]?.oid !== target.oid))) {
             result = { ok: false, error: "stale" };
           }
         }
@@ -49,19 +55,23 @@ export function useIntegration(git: Pick<GitOperations, "planIntegration">, snap
         setPreview(current => current === request ? { target, original, result, pending: false } : current);
       }
       const args = [scope, version, target.kind, target.oid, target.reference] as const;
-      const pending = target.rewrite ? git.planIntegration(...args, target.rewrite) : git.planIntegration(...args);
+      const pending = target.mainline ? git.planIntegration(...args, undefined, target.mainline)
+        : target.rewrite ? git.planIntegration(...args, target.rewrite) : git.planIntegration(...args);
       void pending.then(accept, () => accept({ ok: false, error: "unavailable" }));
     },
   };
 }
 
 function consequence(plan: GitIntegrationPlan) {
+  if (plan.kind === "cherryPick") return "Apply the selected change as a new commit on this branch.";
+  if (plan.kind === "revert") return "Create a new commit that reverses this change. Existing commits stay in history.";
   if (plan.relation === "current") return "Already up to date.";
   if (plan.relation === "fastForward") return "Fast-forward · No commits will be rewritten.";
   return plan.kind === "merge" ? "Create a merge commit." : "Replay these commits with new IDs.";
 }
 
-export function IntegrationPreview({ preview, busy, close, start, replan, edit }: {
+export function IntegrationPreview({ preview, busy, close, start, replan, edit, copy }: {
+  copy?(): void;
   edit(request: GitRewriteRequest): void;
   preview: Preview;
   busy: boolean;
@@ -71,16 +81,20 @@ export function IntegrationPreview({ preview, busy, close, start, replan, edit }
 }) {
   const { target, result, original, pending } = preview;
   const plan = result?.ok ? result.value : undefined;
-  const name = target.rewrite?.kind === "resume" ? target.rewrite.abort ? "Abort rebase" : "Continue rebase"
+  const single = target.kind === "cherryPick" || target.kind === "revert";
+  const name = single ? target.kind === "cherryPick" ? "Cherry-pick" : "Revert"
+    : target.rewrite?.kind === "resume" ? target.rewrite.abort ? "Abort rebase" : "Continue rebase"
     : target.rewrite ? "Interactive rebase" : target.ffOnly ? "Fast-forward" : target.kind === "merge" ? "Merge" : "Rebase";
-  const refused = target.ffOnly && plan?.relation !== "fastForward";
+  const unsafePick = target.kind === "cherryPick" && !!target.mainline;
+  const refused = unsafePick || target.ffOnly && plan?.relation !== "fastForward";
   const ref = target.reference?.replace(/^refs\/(heads|remotes)\//, "");
   const source = <bdi title={target.oid}>{ref && gitName(ref) + " "}{target.oid.slice(0, 10)}</bdi>;
   const branch = plan && <bdi title={plan.head}>{gitName(plan.branch)} {plan.head.slice(0, 10)}</bdi>;
   return (
     <section className="kdg-integration" aria-label={name + " preview"}>
       <header>
-        <strong>{target.rewrite ? <>Interactive rebase after {source} · {branch ?? "current branch"}</>
+        <strong>{single ? <>{name} {source} on {branch ?? "current branch"}</>
+          : target.rewrite ? <>Interactive rebase after {source} · {branch ?? "current branch"}</>
           : target.kind === "merge" ? <>{name} {source} into {branch ?? "current branch"}</>
           : <>Rebase {branch ?? "current branch"} onto {source}</>}</strong>
         <Button size="sm" onClick={close}>Cancel</Button>
@@ -90,6 +104,23 @@ export function IntegrationPreview({ preview, busy, close, start, replan, edit }
           <button type="button" className="kd-btn kd-btn--sm kd-btn--primary" disabled={busy}
             data-git-plan={plan.token} onClick={event => start(plan, event.nativeEvent)}>{name}</button>}
       </header>
+      {single && target.parents && target.parents.length > 1 && (
+        <label>Mainline parent · compare the merge against
+          <select className="kdg-mainline" aria-label="Mainline parent" disabled={busy} value={target.mainline ?? ""}
+            onChange={event => replan({ ...target, mainline: event.target.value })}>
+            <option value="" disabled>Choose a parent</option>
+            {target.parents.map((oid, i) => <option key={oid} value={oid} title={oid}>{i + 1} · {oid.slice(0, 12)}</option>)}
+          </select>
+        </label>
+      )}
+      {single && result && !result.ok && result.error === "operationDirty" && copy && (
+        <div>
+          <p>Keep your local edits here. Create a separate worktree from the current HEAD on a new branch,
+            open it and choose {name} there.</p>
+          <Button size="sm" disabled={busy} onClick={copy}>Create separate worktree…</Button>
+        </div>
+      )}
+      {unsafePick && <strong role="alert">Preview only. Cherry-picking a merge commit could overwrite ignored files.</strong>}
       {target.rewrite?.kind === "plan" && <span role="status">
         Preview only. Starting an interactive rebase is unavailable while recovery after interruption is under review.
       </span>}

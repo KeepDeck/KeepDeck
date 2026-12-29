@@ -412,6 +412,8 @@ function Panel({ session, graph, git, preview, clipboard }: {
       {snapshot && repo && <OperationStatus key={snapshot.scope + snapshot.version} snapshot={snapshot}
         controls={actions} conflicts={conflicts} drafts={preview.hasDrafts()} review={integration.open} />}
       {snapshot && integration.preview && <IntegrationPreview preview={integration.preview}
+        copy={canPlan && head?.kind === "branch" ? () => openForm({ type: "worktree",
+          action: { kind: "create", commit: head.oid, branch: null } }) : undefined}
         busy={actions.busy || preview.hasDrafts()} close={integration.close} replan={integration.open} edit={integration.edit}
         start={(plan, click) => {
           void session.startPlan(snapshot, plan, click);

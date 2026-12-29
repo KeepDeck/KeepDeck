@@ -448,6 +448,29 @@ describe("Git activation and scope", () => {
     expect(ipc.startPlan).toHaveBeenCalledExactlyOnceWith("owner", "first", { id: expect.any(String), token: "continue" });
   });
 
+  it("forwards the exact mainline but refuses to start a merge cherry-pick through v2", async () => {
+    const { ipc, service } = fixture();
+    ipc.snapshot.mockResolvedValue(checkout("first"));
+    await service.discover(workspace);
+    await service.snapshot("first");
+    const parent = "b".repeat(40);
+    const target = "a".repeat(40);
+    const common = { scope: "first", version: "v", target, head: "head", branch: "main", reference: null,
+      published: false, relation: "single" as const, commits: [{ oid: target, subject: "Merge" }], mainline: parent };
+    ipc.planIntegration.mockResolvedValueOnce({ ...common, kind: "cherryPick", token: "pick" })
+      .mockResolvedValueOnce({ ...common, kind: "revert", token: "revert" });
+    const confirm = (token: string) => activate("gitPlan", token, click => service.startPlan("first", token, click));
+    await service.planIntegration("first", "v", "cherryPick", target, null, undefined, parent);
+    expect(await confirm("pick")).toEqual(stale);
+    expect(ipc.startPlan).not.toHaveBeenCalled();
+    await service.planIntegration("first", "v", "revert", target, null, undefined, parent);
+    expect(ipc.planIntegration).toHaveBeenLastCalledWith("owner", "first",
+      { version: "v", kind: "revert", target, reference: null, attempt: 2, mainline: parent });
+    ipc.startPlan.mockResolvedValue("empty");
+    expect(await confirm("revert")).toMatchObject({ ok: true, value: "empty" });
+    expect(ipc.startPlan).toHaveBeenCalledExactlyOnceWith("owner", "first", { id: expect.any(String), token: "revert" });
+  });
+
   it("shares one confirmation between branch and integration plans and checks the button token", async () => {
     const { ipc, service } = fixture();
     ipc.snapshot.mockResolvedValue(checkout("first"));

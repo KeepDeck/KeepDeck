@@ -7,7 +7,7 @@ import { branchLabels, remoteLabels, remoteRefusals, worktreeLabels, worktreeRef
 export type GitItem = NavigationItem | GitGraphRow;
 export type OpenMenu = (point: { x: number; y: number }, item: GitItem) => void;
 
-export type PlanTarget = { kind: GitIntegrationKind; oid: string; reference: string | null; ffOnly?: boolean; rewrite?: GitRewriteRequest };
+export type PlanTarget = { kind: GitIntegrationKind; oid: string; reference: string | null; ffOnly?: boolean; rewrite?: GitRewriteRequest; parents?: string[]; mainline?: string };
 export type BranchTarget = { kind: GitBranchAction["kind"]; oid: string | null; reference: string | null };
 export type TagTarget =
   | { kind: "create"; commit: string }
@@ -75,6 +75,12 @@ export function actionsFor(item: GitItem, workspace: WorkspaceSnapshot, graph: G
     ...createWorktree(item.oid, null),
     ...branches?.tag ? [{ id: "createTag", label: "Create tag here…",
       onSelect: () => branches.tag?.({ kind: "create", commit: item.oid }) }] : [],
+    ...plan ? [
+      { id: "cherryPick", label: "Cherry-pick into current branch…",
+        onSelect: () => plan({ kind: "cherryPick", oid: item.oid, reference: null, parents: item.parents }) },
+      { id: "revert", label: "Revert on current branch…",
+        onSelect: () => plan({ kind: "revert", oid: item.oid, reference: null, parents: item.parents }) },
+    ] : [],
     ...integrate(item.oid),
     ...plan ? [{ id: "interactiveRebase", label: "Interactive rebase after this commit…",
       onSelect: () => plan({ kind: "rebase", oid: item.oid, reference: null, rewrite: { kind: "plan", steps: null } }) }] : [],

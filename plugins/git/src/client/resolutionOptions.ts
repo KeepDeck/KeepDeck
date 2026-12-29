@@ -13,10 +13,13 @@ export function operationOptions(snapshot: GitSnapshot, conflicts: number): Opti
   const merge = operation?.kind === "merge" && operation.heads.length === 1;
   const rebase = operation?.kind === "rebase" && operation.backend === "merge" &&
     operation.head && operation.onto && snapshot.head.kind === "detached";
-  if ((!merge && !rebase) || snapshot.submodulesUnchecked) return [];
+  const single = (operation?.kind === "cherryPick" || operation?.kind === "revert")
+    && !operation.sequenced && operation.head && snapshot.repository?.stopMatch === "start" && snapshot.head.kind === "branch";
+  if ((!merge && !rebase && !single) || snapshot.submodulesUnchecked) return [];
   const options: Option[] = [{
     action: { kind: "continue" }, label: "Continue", disabled: conflicts > 0 || !snapshot.repository?.resolved.length,
-    effect: merge ? "Commit the staged result and finish this merge."
+    effect: single ? "Commit the staged resolution. An empty result finishes without a commit."
+      : merge ? "Commit the staged result and finish this merge."
       : "Use the staged result and replay the remaining commits.",
   }];
   if (rebase) options.push({
@@ -25,7 +28,8 @@ export function operationOptions(snapshot: GitSnapshot, conflicts: number): Opti
   });
   options.push({
     action: { kind: "abort" }, label: "Abort",
-    effect: merge ? "Discard the merge result and return to the pre-merge state."
+    effect: single ? "Discard the unchanged conflict and restore the original files."
+      : merge ? "Discard the merge result and return to the pre-merge state."
       : "Discard the rebase progress and return to the original branch.",
   });
   return options;
