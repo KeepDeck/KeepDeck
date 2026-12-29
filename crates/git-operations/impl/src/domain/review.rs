@@ -60,12 +60,19 @@ pub enum Action {
         body: String,
         key: String,
     },
+    Assign {
+        current: ReviewRound,
+        expected_epoch: Option<String>,
+        assignment_uuid: Option<String>,
+    },
     Present {
         current: ReviewRound,
+        assignment_epoch: Option<String>,
         key: String,
     },
     Transition {
         current: ReviewRound,
+        assignment_epoch: Option<String>,
         thread_id: String,
         expected_version: u32,
         action: ThreadAction,
@@ -135,15 +142,34 @@ impl Action {
                 body,
                 key,
             },
-            Self::Present { current, key } => Request::Present { current, key },
+            Self::Assign {
+                current,
+                expected_epoch,
+                assignment_uuid,
+            } => Request::Assign {
+                current,
+                expected_epoch,
+                assignment_uuid,
+            },
+            Self::Present {
+                current,
+                key,
+                assignment_epoch,
+            } => Request::Present {
+                current,
+                key,
+                assignment_epoch,
+            },
             Self::Transition {
                 current,
+                assignment_epoch,
                 thread_id,
                 expected_version,
                 action,
                 key,
             } => Request::Transition {
                 current,
+                assignment_epoch,
                 thread_id,
                 expected_version,
                 action,
@@ -186,7 +212,11 @@ enum Output {
         items: Vec<Summary>,
         before: Option<u32>,
     },
+    Assignment {
+        assignment: Assignment,
+    },
     Review {
+        assignment: Option<Assignment>,
         review: Summary,
         items: Page,
         next: Option<ReviewPage>,
@@ -329,7 +359,9 @@ impl Answer {
                     .collect::<Result<_, Failure>>()?,
                 before,
             },
+            Reply::Assignment(assignment) => Output::Assignment { assignment },
             Reply::Review(r) => Output::Review {
+                assignment: r.assignment,
                 review: Summary {
                     number: r.number,
                     current: r.current,
