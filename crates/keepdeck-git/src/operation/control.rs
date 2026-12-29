@@ -1,6 +1,7 @@
 //! Execute one explicit action on a stopped, ordinary two-head merge or
 //! linear pick rebase. The caller serializes the whole repository and pins
 //! the active workspace for the duration of this call.
+use super::plan::Kind as Integration;
 use super::{exists, marker, oid, Operation, Progress, RebaseBackend};
 use crate::checkout::Checkout;
 use crate::index::Inputs;
@@ -63,7 +64,10 @@ pub(super) fn object(dir: &File, name: &str, width: usize) -> Result<String, Err
 // checkout may additionally smudge, invoke a merge driver or change which
 // conditional config is active when HEAD is reattached. Refuse these before
 // any worktree comparison. The guard supplies core.hooksPath itself.
-pub(super) fn check_config(checkout: &Checkout) -> Result<(), Error> {
+pub(super) fn check_config_and_hooks(
+    checkout: &Checkout,
+    extra_hooks: &[&'static str],
+) -> Result<commit::Requirements, Error> {
     let keys = guard::read(
         checkout.selected(),
         &[
@@ -79,9 +83,46 @@ pub(super) fn check_config(checkout: &Checkout) -> Result<(), Error> {
     if keys.truncated || keys.bytes != b"core.hookspath\0" {
         return Err(Unsupported);
     }
-    let policy = commit::requirements(checkout, &AtomicBool::new(false))?;
-    if policy.hooks || policy.signing {
+    let policy = commit::requirements_with_hooks(checkout, &AtomicBool::new(false), extra_hooks)?;
+    if policy.hooks {
         return Err(Unsupported);
+    }
+    Ok(policy)
+}
+
+pub(super) fn check_config(checkout: &Checkout) -> Result<(), Error> {
+    if check_config_and_hooks(checkout, &[])?.signing {
+        return Err(Unsupported);
+    }
+    Ok(())
+}
+
+pub(super) fn check_integration(checkout: &Checkout, kind: Integration) -> Result<(), Error> {
+    let events: &[&str] = match kind {
+        Integration::Merge => &["pre-merge-commit", "post-merge"],
+        Integration::Rebase => &["pre-rebase", "post-checkout", "post-rewrite"],
+    };
+    if check_config_and_hooks(checkout, events)?.signing {
+        return Err(Unsupported);
+    }
+    // The guarded command disables repository-selected verifiers. Without a
+    // trusted verifier we cannot honor a required check, even on a fast-forward.
+    if kind == Integration::Merge {
+        let verify = super::git(
+            checkout.selected(),
+            &[
+                "config",
+                "--includes",
+                "--type=bool",
+                "--default=false",
+                "--get",
+                "merge.verifySignatures",
+            ],
+        )
+        .map_err(|_| Unsupported)?;
+        if verify != b"false\n" {
+            return Err(Unsupported);
+        }
     }
     Ok(())
 }
@@ -503,7 +544,19 @@ pub fn run(checkout: &Checkout, version: &str, action: Action) -> Result<Outcome
         exists(&private, "COMMIT_EDITMSG", Kind::File)?;
         required(&private, "MERGE_MSG", commit::MAX_MESSAGE_BYTES as u64)?;
     }
-    check_config(checkout)?;
+    let merge = matches!(snapshot.operation, Some(Operation::Merge { .. }));
+    if action == Action::Abort {
+        check_config(checkout)?;
+    } else {
+        check_integration(
+            checkout,
+            if merge {
+                Integration::Merge
+            } else {
+                Integration::Rebase
+            },
+        )?;
+    }
     let initial = plan(&private, &snapshot, action)?;
     check_edits(
         checkout,
@@ -513,11 +566,7 @@ pub fn run(checkout: &Checkout, version: &str, action: Action) -> Result<Outcome
         &initial.original,
         &initial.remaining,
     )?;
-    let verb = if matches!(snapshot.operation, Some(Operation::Merge { .. })) {
-        "merge"
-    } else {
-        "rebase"
-    };
+    let verb = if merge { "merge" } else { "rebase" };
     let flag = match action {
         Action::Continue => "--continue",
         Action::Skip => "--skip",

@@ -369,6 +369,9 @@ pub fn preview(
     } else {
         Relation::Diverged
     };
+    if relation != Relation::Current {
+        super::control::check_integration(checkout, kind)?;
+    }
     let (commits, published) = match (relation, kind) {
         (Relation::Current, _) => (Vec::new(), false),
         (Relation::Diverged, Kind::Rebase) => {

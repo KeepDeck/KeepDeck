@@ -141,7 +141,6 @@ pub fn run(
     let private = open_dir(&checkout.layout().private).map_err(|_| Changed)?;
     ready(&private, root)?;
     let before = status::index_stamp(&private).map_err(|_| Error::Unavailable)?;
-    control::check_config(checkout)?;
     let mut picks = Vec::new();
     if kind == Kind::Rebase && plan.relation == Relation::Diverged {
         picks.extend(plan.commits.iter().map(|entry| entry.oid.clone()));
@@ -195,6 +194,8 @@ pub fn run(
         )?,
     };
     control::current(checkout, version)?;
+    // Hooks and config are outside the status version.
+    control::check_integration(checkout, kind)?;
     if status::index_stamp(&private).map_err(|_| Error::Unavailable)? != before {
         return Err(Changed);
     }

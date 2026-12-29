@@ -68,6 +68,89 @@ const TOPIC: &str = "refs/heads/topic";
 const MAIN: &str = "refs/heads/main";
 
 #[test]
+fn pull_cannot_fast_forward_past_a_new_signature_requirement() {
+    let tmp = base();
+    let root = tmp.path();
+    commit(root, "one", "incoming\n");
+    let upstream = "refs/remotes/origin/main";
+    git(root, &["update-ref", upstream, "HEAD"]);
+    git(root, &["checkout", "-q", "main"]);
+    let checkout = Checkout::open(root).unwrap();
+    let (version, plan) = preview(&checkout, Kind::Merge, upstream);
+    let start = || {
+        start::run(
+            &checkout,
+            &version,
+            Kind::Merge,
+            &plan.target,
+            Some(upstream),
+            &plan,
+        )
+    };
+    let policy = root.join(".git/policy");
+    git(root, &["config", "include.path", "policy"]);
+    for value in ["true", "unknown"] {
+        fs::write(&policy, format!("[merge]\nverifySignatures = {value}\n")).unwrap();
+        assert_eq!(
+            plan::preview(
+                &checkout,
+                &version,
+                Kind::Merge,
+                &plan.target,
+                Some(upstream)
+            ),
+            Err(Error::Unsupported)
+        );
+        assert_eq!(start(), Err(Error::Unsupported));
+        assert_eq!(git(root, &["rev-parse", "HEAD"]), plan.head);
+        assert!(!root.join(".git/ORIG_HEAD").exists());
+        assert_eq!(fs::read(root.join("one")).unwrap(), b"base\n");
+    }
+    fs::write(policy, "[merge]\nverifySignatures = false\n").unwrap();
+    assert_eq!(start(), Ok(Outcome::Completed));
+    assert_eq!(git(root, &["rev-parse", "HEAD"]), plan.target);
+}
+
+#[test]
+fn new_operation_hooks_block_approved_integrations_without_running() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = base();
+    let root = tmp.path();
+    commit(root, "one", "topic\n");
+    git(root, &["checkout", "-q", "main"]);
+    commit(root, "two", "main\n");
+    let checkout = Checkout::open(root).unwrap();
+    let hooks = root.join(".git/hooks");
+    fs::create_dir_all(&hooks).unwrap();
+    for (kind, event) in [
+        (Kind::Merge, "pre-merge-commit"),
+        (Kind::Merge, "post-merge"),
+        (Kind::Rebase, "pre-rebase"),
+        (Kind::Rebase, "post-checkout"),
+        (Kind::Rebase, "post-rewrite"),
+    ] {
+        let hook = hooks.join(event);
+        fs::write(&hook, "#!/bin/sh\ntouch ran\nexit 1\n").unwrap();
+        let (version, plan) = preview(&checkout, kind, TOPIC);
+        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(
+            plan::preview(&checkout, &version, kind, &plan.target, None),
+            Err(Error::Unsupported),
+            "{event}"
+        );
+        assert_eq!(
+            start::run(&checkout, &version, kind, &plan.target, Some(TOPIC), &plan),
+            Err(Error::Unsupported),
+            "{event}"
+        );
+        assert!(!root.join("ran").exists());
+        assert_eq!(git(root, &["rev-parse", "HEAD"]), plan.head);
+        assert!(!root.join(".git/ORIG_HEAD").exists());
+        fs::remove_file(hook).unwrap();
+    }
+}
+
+#[test]
 fn current_preserves_the_previous_tip_and_fast_forward_requires_the_same_source() {
     for kind in [Kind::Merge, Kind::Rebase] {
         let tmp = base();
@@ -171,8 +254,16 @@ fn stopped_merge_can_be_resolved_and_continued() {
     );
     fs::write(root.join("one"), "resolved\n").unwrap();
     git(root, &["add", "one"]);
+    let resolved = version(&checkout);
+    git(root, &["config", "merge.verifySignatures", "true"]);
     assert_eq!(
-        control::run(&checkout, &version(&checkout), Action::Continue),
+        control::run(&checkout, &resolved, Action::Continue),
+        Err(Error::Unsupported)
+    );
+    assert_eq!(git(root, &["rev-parse", "HEAD"]), plan.head);
+    git(root, &["config", "--unset", "merge.verifySignatures"]);
+    assert_eq!(
+        control::run(&checkout, &resolved, Action::Continue),
         Ok(Outcome::Completed)
     );
     assert_eq!(

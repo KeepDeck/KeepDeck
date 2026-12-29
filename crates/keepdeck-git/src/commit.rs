@@ -42,17 +42,22 @@ pub fn requirements(checkout: &Checkout, cancelled: &AtomicBool) -> Result<Requi
     requirements_for(checkout, cancelled, false)
 }
 
-fn events(amend: bool) -> impl Iterator<Item = &'static str> {
-    EVENTS
-        .iter()
-        .copied()
-        .chain(amend.then_some("post-rewrite"))
-}
-
 fn requirements_for(
     checkout: &Checkout,
     cancelled: &AtomicBool,
     amend: bool,
+) -> Result<Requirements, GitError> {
+    requirements_with_hooks(
+        checkout,
+        cancelled,
+        if amend { &["post-rewrite"] } else { &[] },
+    )
+}
+
+pub(crate) fn requirements_with_hooks(
+    checkout: &Checkout,
+    cancelled: &AtomicBool,
+    extra: &[&'static str],
 ) -> Result<Requirements, GitError> {
     let read = || {
         checkout.verify_with_cancel(Some(cancelled))?;
@@ -75,8 +80,9 @@ fn requirements_for(
             Some(b"false\n") => false,
             _ => return Err(unavailable()),
         };
-        let files = file_hooks(root, cancelled, events(amend))?;
-        let named = configured_hooks(root, cancelled, events(amend))?;
+        let events = EVENTS.iter().chain(extra).copied();
+        let files = file_hooks(root, cancelled, events.clone())?;
+        let named = configured_hooks(root, cancelled, events)?;
         checkout.verify_with_cancel(Some(cancelled))?;
         Ok(Requirements {
             hooks: files || named,
