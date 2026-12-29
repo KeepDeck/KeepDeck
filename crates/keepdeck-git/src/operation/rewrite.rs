@@ -312,14 +312,20 @@ impl Replay<'_> {
         self.attach(&point.tip)
     }
 
-    /// Caller supplies the exact recorded pause proof, never the refreshed
-    /// one. An intervening edit must survive an attempted abort.
-    pub fn restore(&self, point: &Point, recorded: [u8; 32]) -> Result<(), Error> {
+    /// Ignored files can collide with restored paths without changing status.
+    /// Check them before issuing an abort plan and again before read-tree.
+    pub fn check_restore(&self, point: &Point, recorded: [u8; 32]) -> Result<(), Error> {
         if !point.reset_safe || point.proof != recorded {
             return Err(Changed);
         }
+        control::protect_untracked(self.checkout.selected(), Some(self.original), &[])
+    }
+
+    /// Caller supplies the exact recorded pause proof, never the refreshed
+    /// one. An intervening edit must survive an attempted abort.
+    pub fn restore(&self, point: &Point, recorded: [u8; 32]) -> Result<(), Error> {
         let root = self.checkout.selected();
-        control::protect_untracked(root, Some(self.original), &[])?;
+        self.check_restore(point, recorded)?;
         self.verify(point)?;
         run(
             control::command(root, &["read-tree", "--reset", "-u", self.original])?,

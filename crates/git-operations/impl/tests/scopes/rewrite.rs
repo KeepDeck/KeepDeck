@@ -330,6 +330,67 @@ async fn abort_discards_only_an_unchanged_stop_and_reattaches_the_original_branc
 }
 
 #[tokio::test]
+async fn ignored_collision_invalidates_abort_before_a_new_receipt() {
+    let home = tempfile::tempdir().unwrap();
+    let root = &home.path().join("repo");
+    fixture(root);
+    fs::write(root.join(".gitignore"), "notes.tmp\n").unwrap();
+    git(root, &["add", ".gitignore"]);
+    git(root, &["commit", "-qm", "ignore notes"]);
+    let base = read(root, &["rev-parse", "HEAD"]);
+    let notes = root.join("notes.tmp");
+    fs::write(&notes, "original").unwrap();
+    fs::write(root.join("one"), "first").unwrap();
+    git(root, &["add", "-f", "notes.tmp", "one"]);
+    git(root, &["commit", "-qm", "first"]);
+    let first = read(root, &["rev-parse", "HEAD"]);
+    fs::write(root.join("one"), "last").unwrap();
+    git(root, &["commit", "-qam", "last"]);
+    let tip = read(root, &["rev-parse", "HEAD"]);
+    let steps = [(first, Action::Drop), (tip.clone(), Action::Pick)]
+        .into_iter()
+        .map(|(oid, action)| GitRewriteStep {
+            oid,
+            action,
+            message: None,
+        })
+        .collect();
+    let session = Session::open(root).await;
+    let token = session
+        .preview(&base, 1, Request::Plan { steps: Some(steps) })
+        .await
+        .unwrap();
+    let start = id();
+    assert_eq!(session.start(&start, &token).await, Ok(Outcome::Conflict));
+    let abort = || Request::Resume {
+        id: start.clone(),
+        abort: true,
+        message: None,
+    };
+    let token = session.preview(&base, 2, abort()).await.unwrap();
+    let journal = home.path().join("journal");
+    let before = fs::read(&journal).unwrap();
+    fs::write(&notes, "local").unwrap();
+    assert_eq!(session.start(&id(), &token).await, Err(GitFailure::Stale));
+    assert!(matches!(
+        session.status().await,
+        GitOperation::Rewrite {
+            status: Status::Paused { can_abort: false, .. }
+        }
+    ));
+    assert_eq!(session.preview(&base, 3, abort()).await, Err(GitFailure::Stale));
+    assert_eq!(fs::read(&journal).unwrap(), before);
+    assert_eq!(fs::read(&notes).unwrap(), b"local");
+    fs::remove_file(&notes).unwrap();
+    drop(session);
+    let session = Session::open(root).await;
+    let token = session.preview(&base, 1, abort()).await.unwrap();
+    assert_eq!(session.start(&id(), &token).await, Ok(Outcome::Completed));
+    assert_eq!(read(root, &["rev-parse", "HEAD"]), tip);
+    assert_eq!(fs::read(&notes).unwrap(), b"original");
+}
+
+#[tokio::test]
 async fn lost_checkpoint_after_confirmation_is_unknown_and_never_resets() {
     let home = tempfile::tempdir().unwrap();
     let root = &home.path().join("repo");

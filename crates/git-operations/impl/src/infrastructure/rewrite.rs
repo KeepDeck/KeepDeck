@@ -75,7 +75,7 @@ impl Checkpoint {
         Ok(Some((saved, point, digest)))
     }
 
-    fn status(&self, point: &Point) -> Option<Status> {
+    fn status(&self, checkout: &Checkout, point: &Point) -> Option<Status> {
         let plan = self.plan.rewrite.as_ref()?;
         let cursor = self.cursor;
         let group = plan.groups.get(cursor.group)?;
@@ -88,7 +88,9 @@ impl Checkpoint {
             oid: group.members.get(cursor.member)?.clone(),
             message: group.message.clone(),
             conflict: cursor.phase == Phase::Conflict,
-            can_abort: point.proof == self.proof && point.reset_safe,
+            can_abort: replay(checkout, &self.plan)
+                .check_restore(point, self.proof)
+                .is_ok(),
             can_continue: point.staged_only(),
         })
     }
@@ -97,7 +99,9 @@ impl Checkpoint {
 pub(super) fn status(journal: &Journal, checkout: &Checkout, version: &str) -> Option<Status> {
     match Checkpoint::load(journal, checkout, version) {
         Ok(None) => None,
-        Ok(Some((saved, point, _))) => Some(saved.status(&point).unwrap_or(Status::Unknown)),
+        Ok(Some((saved, point, _))) => {
+            Some(saved.status(checkout, &point).unwrap_or(Status::Unknown))
+        }
         Err(_) => Some(Status::Unknown),
     }
 }
@@ -138,12 +142,16 @@ impl Resume {
         if self.id != saved.id || saved.plan.target != target {
             return Err(Failure::Stale);
         }
+        let can_abort = self.abort
+            && replay(checkout, &saved.plan)
+                .check_restore(&point, saved.proof)
+                .is_ok();
         let mut plan = saved.plan.rewrite.take().ok_or(Failure::Stale)?;
         saved.cursor.resume(
             &mut plan,
             self.abort,
             self.message,
-            saved.proof == point.proof && point.reset_safe,
+            can_abort,
             point.staged_only(),
         )?;
         let mut stamp = Sha256::new();
