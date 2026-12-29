@@ -66,6 +66,11 @@ function describe(entry: Entry) {
       if (entry.outcome === "indexJournal") return name + " · " + pushJournalFailure;
       if (entry.outcome === "unknown") return name + " · Server update not confirmed. Inspect the push destination before trying again.";
     }
+    // Older receipts recorded acceptance even when Git stopped at a conflict.
+    if (entry.outcome === "completed" && entry.recovered &&
+        (entry.command === "merge" || entry.command === "rebase" || entry.command === "continue" || entry.command === "skip")) {
+      return name + " · Git accepted the command.";
+    }
     if (entry.outcome === "completed") return name + (entry.recovered ? " · Previously applied" : " · Applied");
     if (entry.outcome === "empty") return name + " · No changes to apply. No commit was created.";
     if (entry.outcome === "paused") return name + " · Interactive rebase paused.";

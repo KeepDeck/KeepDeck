@@ -2259,6 +2259,64 @@ async fn saving_a_reflog_position_reserves_only_the_new_branch_and_records_its_t
 }
 
 #[tokio::test]
+async fn reopening_distinguishes_a_stopped_rebase_from_the_completed_skip() {
+    use keepdeck_git_operations::domain::wire::{
+        GitConflictAction, GitConflictActionRequest, GitConflictOutcome, GitIndexRecovery,
+        GitIndexStatus, GitIntegrationKind, GitPlanRequest, GitStartRequest,
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    conflicting_merge(dir);
+    git(dir, &["merge", "--abort"]);
+    git(dir, &["config", "user.name", "Test"]);
+    git(dir, &["config", "user.email", "test@example.invalid"]);
+    let state = roots(dir);
+    let home = tempfile::tempdir().unwrap();
+    let ops = GitOperations::start(
+        |_, _, _| unreachable!(),
+        home.path().join("git-index.json"),
+        |_, _, _, publish| publish(),
+        move || state.clone(),
+        |_, _| None,
+    );
+    let owner = ops.bind().unwrap();
+    let discover = |n| ops.discover(owner.clone(), target(), n);
+    let key = discover(1).await.unwrap().scope;
+    let clean = ops.snapshot(owner.clone(), key.clone()).await.unwrap();
+    let topic = command(dir).args(["rev-parse", "topic"]).output().unwrap();
+    let plan = ops.plan_integration(owner.clone(), key.clone(), GitPlanRequest {
+        kind: GitIntegrationKind::Rebase,
+        version: clean.version,
+        target: String::from_utf8(topic.stdout).unwrap().trim().into(),
+        reference: Some("refs/heads/topic".into()),
+        mainline: None,
+        rewrite: None,
+        attempt: 1,
+    }).await.unwrap();
+    let start = GitStartRequest {
+        id: uuid::Uuid::new_v4().to_string(),
+        token: plan.token.clone(),
+    };
+    assert_eq!(ops.start_plan(owner.clone(), key, start).await, Ok(GitConflictOutcome::Conflict));
+    let reopened = discover(2).await.unwrap();
+    assert!(matches!(reopened.recovery, Some(GitIndexRecovery::Integration {
+        operation: GitIntegrationKind::Rebase, stopped: true, status: GitIndexStatus::Applied, ..
+    })));
+    let paused = ops.snapshot(owner.clone(), reopened.scope.clone()).await.unwrap();
+    let skip = GitConflictActionRequest {
+        id: uuid::Uuid::new_v4().to_string(),
+        version: paused.version,
+        action: GitConflictAction::Skip,
+        token: None,
+        attempt: 1,
+    };
+    assert_eq!(ops.apply_conflict(owner.clone(), reopened.scope, skip).await, Ok(GitConflictOutcome::Completed));
+    assert!(matches!(discover(3).await.unwrap().recovery, Some(GitIndexRecovery::Conflict {
+        action: GitConflictAction::Skip, stopped: false, status: GitIndexStatus::Applied, ..
+    })));
+}
+
+#[tokio::test]
 async fn resolving_a_file_and_finishing_its_merge_are_separate_one_shot_writes() {
     use keepdeck_git_operations::domain::wire::{
         GitConflictAction as Action, GitConflictActionRequest, GitConflictChoice,

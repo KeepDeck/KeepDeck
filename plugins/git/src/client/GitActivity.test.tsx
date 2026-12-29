@@ -31,6 +31,31 @@ it("restores a stop as a conflict even when the previous command succeeded", () 
   expect(activity.forTarget("checkout", receipt)).toMatchObject([{ outcome: "conflict" }]);
 });
 
+it("distinguishes a recovered rebase stop from an accepted step after a lost reply", () => {
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const activity = createActivity();
+  function reopen(recovery: GitIndexRecovery) {
+    activity.restore("checkout", recovery);
+    act(() => root.render(<GitActivity cancel={vi.fn()} refresh={vi.fn()} loading={false}
+      index={undefined} recent={activity.forTarget("checkout", recovery)} />));
+    return host.querySelector('[role="status"]')?.textContent;
+  }
+  try {
+    activity.operation("checkout", "rebase", "unknown", "start");
+    expect(reopen({ kind: "integration", operation: "rebase", id: "start", at: 1, stopped: true,
+      status: "applied", head: "a".repeat(40), target: "b".repeat(40), observed: "other", index: "changed" }))
+      .toBe("Rebase · Git stopped at a conflict.");
+    const step = { kind: "conflict", at: 2, status: "applied" } as const;
+    expect(reopen({ ...step, id: "next", action: { kind: "continue" }, stopped: true }))
+      .toBe("Continue · Git stopped at a conflict.");
+    expect(reopen({ ...step, id: "final", action: { kind: "skip" }, stopped: false }))
+      .toBe("Skip · Git accepted the command.");
+  } finally {
+    act(() => root.unmount());
+  }
+});
+
 it("distinguishes empty picks, reverts and continuations from earlier completed receipts", () => {
   const operation = { kind: "integration", id: "pick", at: 1, operation: "cherryPick", head: "a".repeat(40),
     target: "b".repeat(40), stopped: false, status: "applied", observed: "original", index: "unknown" } as const;
