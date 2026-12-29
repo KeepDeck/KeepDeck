@@ -15,6 +15,7 @@ mod journal;
 mod reflog;
 mod remote;
 pub mod review;
+pub mod review_access;
 mod revision;
 mod snapshot;
 mod tag;
@@ -111,6 +112,7 @@ impl Gate {
 
 #[derive(Clone)]
 pub struct GitOperations {
+    reviews: review_access::Registry,
     requests: Requester<State, Event, u64, Reply>,
     latest: Source,
 }
@@ -137,7 +139,9 @@ impl GitOperations {
     ) -> Self {
         let latest: Source = Arc::new(latest);
         let pending = PendingReplies::default();
+        let reviews = review_access::Registry::default();
         let handler = Handler {
+            reviews: reviews.clone(),
             latest: latest.clone(),
             pending: pending.clone(),
             pin: None,
@@ -165,6 +169,7 @@ impl GitOperations {
         };
         let machine = Runtime::start(State::new(latest()), update, work, handler);
         Self {
+            reviews,
             requests: Requester::new(machine, pending, |id| id),
             latest,
         }
@@ -176,6 +181,7 @@ impl GitOperations {
 
     pub fn bind(&self) -> Result<String, GitFailure> {
         let owner = Uuid::new_v4().to_string();
+        self.reviews.bind(owner.clone());
         self.requests
             .send(Event::Bound(owner.clone()))
             .then_some(owner)
@@ -183,10 +189,12 @@ impl GitOperations {
     }
 
     pub fn revoke(&self, owner: String) {
+        self.reviews.revoke(Some(&owner));
         self.requests.send(Event::Revoke(Some(owner)));
     }
 
     pub fn page_gone(&self) {
+        self.reviews.revoke(None);
         self.requests.send(Event::Revoke(None));
     }
 
@@ -502,6 +510,7 @@ fn read_requirements(pin: &Pin, cancelled: &AtomicBool) -> Reply {
 }
 
 struct Handler {
+    reviews: review_access::Registry,
     latest: Source,
     pending: PendingReplies<u64, Reply>,
     watch: Watch,
@@ -836,6 +845,7 @@ impl Effects<Effect, Event> for Handler {
                     self.table = Default::default();
                     self.local = None;
                     // A native watcher can join a thread on drop.
+                    self.reviews.release(&key);
                     let old = self.pin.take();
                     events.spawn(async move {
                         let _ = supervised(move || {
@@ -849,7 +859,9 @@ impl Effects<Effect, Event> for Handler {
             }
             Effect::Probe { ask, key, read } => {
                 if matches!(read, Read::Open(_)) {
-                    self.pin = Some((key.clone(), Arc::new(Pin::default())));
+                    let pin = Arc::new(Pin::default());
+                    self.reviews.select(key.clone(), &pin);
+                    self.pin = Some((key.clone(), pin));
                 }
                 let pin = self
                     .pin

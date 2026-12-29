@@ -64,6 +64,45 @@ fn roots(dir: &Path) -> Roots {
 }
 
 #[tokio::test]
+async fn review_access_expires_with_the_original_worktree_and_activation() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    git(dir, &["init", "-q"]);
+    let mut state = roots(dir);
+    let mut selected = target();
+    let team = TeamId("team-a".into());
+    selected.team = Some(GitTeam { id: team.clone(), assigned_at: 4 });
+    let row = Arc::make_mut(Arc::make_mut(&mut state.live.0).get_mut(&selected.workspace).unwrap());
+    row.teams.insert(team.clone(), row.directory.clone());
+    let latest = state.clone();
+    let service = GitOperations::start(
+        |_, _, _| unreachable!(),
+        dir.join("index-journal"),
+        |_, _, _, publish| publish(),
+        move || latest.clone(),
+        |_, _| None,
+    );
+    let owner = service.bind().unwrap();
+    let key = service.discover(owner.clone(), selected.clone(), 1).await.unwrap().scope;
+    assert!(service.review_access("foreign".into(), key.clone()).await.is_err());
+    let permit = service.review_access(owner.clone(), key).await.unwrap();
+    assert!(permit.hold(&state.live).is_some());
+    assert!(permit.checkout().is_some());
+    let mut moved = state.live.clone();
+    let row = Arc::make_mut(Arc::make_mut(&mut moved.0).get_mut(&selected.workspace).unwrap());
+    row.teams.get_mut(&team).unwrap().generation += 1;
+    assert!(permit.hold(&moved).is_none());
+    let key = service.discover(owner.clone(), selected, 2).await.unwrap().scope;
+    assert!(permit.hold(&state.live).is_none());
+    let permit = service.review_access(owner.clone(), key).await.unwrap();
+    std::fs::rename(dir.join(".git"), dir.join("old.git")).unwrap();
+    git(dir, &["init", "-q"]);
+    assert!(permit.checkout().is_none());
+    service.revoke(owner);
+    assert!(permit.hold(&state.live).is_none());
+}
+
+#[tokio::test]
 async fn an_existing_scope_observes_commits_but_never_follows_a_replacement_index() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();

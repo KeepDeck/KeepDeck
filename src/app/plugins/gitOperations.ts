@@ -184,6 +184,8 @@ function targetOf(roots: Roots, ref: WorkspaceRef, teamId?: string): GitTarget |
 }
 
 interface WorktreeDoors {
+  // Host only. Never hand a plugin the activation key.
+  onReviewScope?(scope: { owner: string; key: string; target: GitTarget; current(): boolean }): void;
   pickParent(): Promise<string | null>;
   open(path: string): Promise<boolean>;
 }
@@ -508,6 +510,9 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
           if (signal?.aborted || (result.ok ? !current(selection) : result.error === "revoked")) {
             cancel();
             return failure("revoked");
+          }
+          if (result.ok && result.value.extent === "checkout" && owner) {
+            doors?.onReviewScope?.({ owner, key: result.value.scope, target, current: () => current(selection) });
           }
           return result;
         } finally {

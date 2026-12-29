@@ -31,7 +31,7 @@ pub struct Roots {
 }
 
 impl Roots {
-    fn resolve(&self, target: &GitTarget) -> Option<&LiveDirectory> {
+    pub(crate) fn resolve(&self, target: &GitTarget) -> Option<&LiveDirectory> {
         let ws = self.live.0.get(&target.workspace)?;
         if ws.instance != target.instance || ws.directory.assigned_at != target.assigned_at {
             return None;
@@ -139,6 +139,7 @@ pub(crate) struct State {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Observed {
+    Review(GitTarget, u64),
     Conflict {
         file: Box<wire::GitConflictFile>,
         stamp: String,
@@ -190,6 +191,12 @@ pub(crate) enum OperationWrite {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Event {
+    Review {
+        ask: u64,
+        owner: String,
+        key: String,
+        roots: Roots,
+    },
     Preview {
         ask: u64,
         owner: String,
@@ -577,6 +584,12 @@ impl State {
 
     fn step(&mut self, event: Event, effects: &mut Vec<Effect>) {
         match event {
+            Event::Review { ask, owner, key, roots } => {
+                if let Some(selected) = self.reader(roots, &owner, &key, ask, true, effects) {
+                    let review = Observed::Review(selected.target.clone(), selected.generation);
+                    effects.push(Effect::Answer(ask, Ok(review)));
+                }
+            }
             Event::Preview {
                 ask,
                 owner,
