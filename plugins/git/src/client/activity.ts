@@ -88,6 +88,7 @@ export const resolutionRefusals = {
 };
 
 export const indexRefusals = {
+  resetStorageFull: "Reset storage is full. Existing reset points are still available.",
   indexJournal: "Couldn’t save the recovery record. The index was left unchanged.",
   indexTooLarge: "Selection or index too large. Try fewer files or use Git in a terminal.",
   indexUnsupported: "Unsupported selection. Check the files and Git attributes.",
@@ -119,7 +120,7 @@ export const stashLabels = {
   saveStash: "Save stash", applyStash: "Apply stash", popStash: "Pop stash", dropStash: "Drop stash",
 } satisfies Record<GitStashKind, string>;
 
-export type Operation = "initSubmodule" | "updateSubmodule" | GitStashKind | "createTag" | "deleteTag" | "publishBranch" | "forceBranch" | "publishTag" | "deleteRemoteTag" | "deleteRemoteBranch" | "fetch" | GitConflictAction["kind"] | GitIntegrationKind | GitBranchAction["kind"]
+export type Operation = "reset" | "restoreReset" | "initSubmodule" | "updateSubmodule" | GitStashKind | "createTag" | "deleteTag" | "publishBranch" | "forceBranch" | "publishTag" | "deleteRemoteTag" | "deleteRemoteBranch" | "fetch" | GitConflictAction["kind"] | GitIntegrationKind | GitBranchAction["kind"]
   | ReturnType<typeof remoteOperation | typeof worktreeOperation>;
 
 interface OperationEntry {
@@ -185,7 +186,7 @@ export function createActivity() {
             ? { observed: recovery.observed, index: recovery.index } : undefined,
           outcome: recovery.kind === "integration" && recovery.stopped
             ? recovery.rewrite ? "paused" : "conflict" : outcome === "applied" ? "completed" : outcome });
-      } else if (recovery.kind === "push" || recovery.kind === "stash") {
+      } else if (recovery.kind === "push" || recovery.kind === "stash" || recovery.kind === "reset") {
         record(target, { ...receipt, action: "operation", command: recovery.operation,
           outcome: outcome === "applied" ? "completed" : outcome });
       } else if (recovery.kind === "submodule") {

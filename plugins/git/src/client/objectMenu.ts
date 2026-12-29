@@ -25,7 +25,7 @@ export type WorktreeTarget = { kind: "create"; commit: string; branch: string | 
 export function actionsFor(item: GitItem, workspace: WorkspaceSnapshot, graph: GraphModel,
   activate: (item: NavigationItem) => void, copy: (value: string) => void,
   plan?: (target: PlanTarget) => void,
-  branches?: { push?(target: PushTarget): void; tag?(target: TagTarget): void; track?(target: TrackingTarget): void; current: string | null; open(target: BranchTarget): void; reflog(reference: string | null): void },
+  branches?: { reset?(oid: string | null): void; push?(target: PushTarget): void; tag?(target: TagTarget): void; track?(target: TrackingTarget): void; current: string | null; open(target: BranchTarget): void; reflog(reference: string | null): void },
   remotes?: { writable: boolean; open(target: RemoteSelection): void },
   worktrees?: { cwd?: string; writable: boolean; open(target: WorktreeTarget): void },
   ranges?: { left?: string; version: string; pin(oid: string): void; show(choice: GitRangeChoice): void }): MenuAction[] {
@@ -80,6 +80,10 @@ export function actionsFor(item: GitItem, workspace: WorkspaceSnapshot, graph: G
         onSelect: () => plan({ kind: "cherryPick", oid: item.oid, reference: null, parents: item.parents }) },
       { id: "revert", label: "Revert on current branch…",
         onSelect: () => plan({ kind: "revert", oid: item.oid, reference: null, parents: item.parents }) },
+    ] : [],
+    ...branches?.reset ? [
+      { id: "reset", label: "Reset to this commit…", onSelect: () => branches.reset?.(item.oid) },
+      { id: "resetPoints", label: "Restore a reset point…", onSelect: () => branches.reset?.(null) },
     ] : [],
     ...integrate(item.oid),
     ...plan ? [{ id: "interactiveRebase", label: "Interactive rebase after this commit…",

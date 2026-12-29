@@ -178,6 +178,44 @@ export interface GitSubmodulePlan {
   address: string | null;
 }
 
+export type GitResetMode = "soft" | "mixed" | "hard";
+export type GitResetAction =
+  | { kind: "reset"; oid: string; mode: GitResetMode }
+  | { kind: "restore"; id: string };
+
+export interface GitResetPoint {
+  id: string;
+  before: string;
+  after: string;
+  mode: GitResetMode;
+  branch: GitName | null;
+  timestamp: number;
+}
+
+export interface GitResetFile {
+  path: GitName;
+  head: GitStage | null;
+  index: GitStage | null;
+  working: GitStage | null;
+  nextHead: GitStage | null;
+  nextIndex: GitStage | null;
+  nextWorking: GitStage | null;
+}
+
+export interface GitResetPlan {
+  kind: "reset";
+  scope: string;
+  version: string;
+  token: string;
+  operation: "reset" | "restoreReset";
+  mode: GitResetMode;
+  branch: GitName | null;
+  before: string;
+  after: string;
+  files: GitResetFile[];
+  changes: boolean;
+}
+
 export interface GitStashKey {
   position: number;
   oid: string;
@@ -268,6 +306,8 @@ export interface GitRemotePlan {
 
 export type GitIndexRecovery =
   | { kind: "submodule"; id: string; at: number; init: boolean; oid: string; status: PublicationStatus }
+  | { kind: "reset"; id: string; at: number; operation: GitResetPlan["operation"]; mode: GitResetMode;
+    before: string; after: string; point: string; status: PublicationStatus }
   | { kind: "stash"; id: string; at: number; operation: GitStashKind; oid: string; status: PublicationStatus }
   | { kind: "tag"; id: string; at: number; deleting: boolean; status: PublicationStatus }
   | { kind: "push"; id: string; at: number; operation: "publishBranch" | "publishTag" | "deleteRemoteTag" | "deleteRemoteBranch"; status: PublicationStatus }
@@ -657,7 +697,7 @@ export type GitFailure = "unavailable" | "revoked" | "changed" | "notCheckout" |
   | "tagInvalid" | "tagMessage" | "tagExists" | "tagUnsupported" | "tagIdentity" | "tagSigning"
   | "branchInvalid" | "branchExists" | "branchActive" | "branchUnmerged" | "branchOccupied" | "branchReserved"
   | "rangeNoBase" | "rangeMultipleBases" | "rangeUnsupported" | "rangeTooLarge" | "patchDestination"
-  | "busy" | "stale" | "indexTooLarge" | "indexUnsupported" | "indexJournal"
+  | "busy" | "stale" | "indexTooLarge" | "indexUnsupported" | "indexJournal" | "resetStorageFull"
   | "commitMessage" | "commitUnsupported" | "commitIdentity" | "commitSigning" | "commitCancelled"
   | "resolutionUnsupported" | "resolutionTooLarge" | "operationDirty" | "operationUnresolved" | "operationUnsupported";
 export type GitResult<T> = { ok: true; value: T } | { ok: false; error: GitFailure };
@@ -741,7 +781,9 @@ export interface GitOperations {
     Promise<GitResult<GitIntegrationPlan>>;
   tag(scope: string, version: string, name: string): Promise<GitResult<GitTag>>;
   planTag(scope: string, version: string, action: GitTagAction): Promise<GitResult<GitTagPlan>>;
-  /** Shared stack, newest first. */
+  /** A point identifies saved data. Only a fresh preview can authorize its restoration. */
+  resetPoints(scope: string, version: string): Promise<GitResult<GitResetPoint[]>>;
+  planReset(scope: string, version: string, action: GitResetAction): Promise<GitResult<GitResetPlan>>;
   submodules(scope: string, version: string): Promise<GitResult<GitSubmodule[]>>;
   planSubmodule(scope: string, version: string, selection: GitSubmoduleSelection): Promise<GitResult<GitSubmodulePlan | GitContact>>;
   stashes(scope: string, version: string): Promise<GitResult<GitStashEntry[]>>;

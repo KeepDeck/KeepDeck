@@ -1,6 +1,6 @@
 import type {
   GitBranchPlan, GitIntegrationPlan, GitConflictAction, GitCommitRequirements, GitFailure, GitHead, GitIndexAction, GitIndexResult, GitIndexSelection, GitOperations, GitSetupAccess, GitResult, GitScope, GitSnapshot,
-  GitCommitPlan, GitPushPlan, GitSubmodulePlan, GitStashPlan, GitTagPlan, GitFetchPlan, GitRemotePlan, GitWorktreePlan, ViewFacts, VisibleView,
+  GitCommitPlan, GitPushPlan, GitSubmodulePlan, GitResetPlan, GitStashPlan, GitTagPlan, GitFetchPlan, GitRemotePlan, GitWorktreePlan, ViewFacts, VisibleView,
 } from "@keepdeck/plugin-api";
 import { createActivity, remoteOperation, worktreeOperation, type Entry, type Operation } from "./activity";
 import { hasStaged, workingRows } from "./workingRows";
@@ -336,7 +336,7 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     void read(current, scope);
   }
 
-  type Plan = (GitPushPlan & { kind: "push" }) | (GitFetchPlan & { kind: "fetch" }) | GitIntegrationPlan | GitBranchPlan | GitSubmodulePlan | GitStashPlan | GitTagPlan | GitRemotePlan | GitWorktreePlan;
+  type Plan = (GitPushPlan & { kind: "push" }) | (GitFetchPlan & { kind: "fetch" }) | GitIntegrationPlan | GitBranchPlan | GitSubmodulePlan | GitResetPlan | GitStashPlan | GitTagPlan | GitRemotePlan | GitWorktreePlan;
   async function runOperation(snapshot: GitSnapshot, action: GitConflictAction | Plan,
     token: string | null, click: MouseEvent) {
     const selection = active;
@@ -350,7 +350,7 @@ export function createSession(git: GitOperations, initial: VisibleView) {
         : action.reference.startsWith("refs/heads/") ? "deleteRemoteBranch"
         : action.after === null ? "deleteRemoteTag" : "publishTag"
       : action.kind === "submodule" ? action.current ? "updateSubmodule" : "initSubmodule"
-      : action.kind === "stash" ? action.operation
+      : action.kind === "stash" || action.kind === "reset" ? action.operation
       : action.kind === "tag" ? action.deleting ? "deleteTag" : "createTag"
       : action.kind === "worktree" ? worktreeOperation(action.action.kind)
       : action.kind === "remote" ? remoteOperation(action.action.kind) : action.kind;

@@ -42,7 +42,7 @@ async function mount() {
     discover: async () => ({ ok: true, value: { scope: "scope", head, linked: false, extent: "checkout" } }),
     snapshot: async () => ({ ok: true, value: snapshot }),
     planIntegration: vi.fn(), planBranch: vi.fn(), worktrees: vi.fn(), pickWorktreeParent: vi.fn(), openWorktree: vi.fn(), planWorktree: vi.fn(),
-    remotes: vi.fn(), planRemote: vi.fn(), tag: vi.fn(), planTag: vi.fn(), submodules: vi.fn(), planSubmodule: vi.fn(), stashes: vi.fn(), planStash: vi.fn(), reflog: vi.fn(), planContact: vi.fn(), inspectContact: vi.fn(), acknowledgePush: vi.fn(), cancelContact: vi.fn(), startPlan: vi.fn(),
+    remotes: vi.fn(), planRemote: vi.fn(), tag: vi.fn(), planTag: vi.fn(), submodules: vi.fn(), planSubmodule: vi.fn(), stashes: vi.fn(), planStash: vi.fn(), resetPoints: vi.fn(), planReset: vi.fn(), reflog: vi.fn(), planContact: vi.fn(), inspectContact: vi.fn(), acknowledgePush: vi.fn(), cancelContact: vi.fn(), startPlan: vi.fn(),
     planCommit: vi.fn(), publishCommit: vi.fn(), cancelCommit: vi.fn().mockResolvedValue(undefined),
     conflict, applyConflict, saveResolution, commit, commitRequirements, waitForChange: () => new Promise(() => {}),
     graph: async () => ({ ok: true, value: { scope: "scope", version: "v", rows: [], next: null } }),

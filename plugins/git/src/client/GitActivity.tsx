@@ -44,6 +44,7 @@ function describe(entry: Entry) {
       "worktree.lock": worktreeLabels.lock, "worktree.unlock": worktreeLabels.unlock,
       resolve: "Resolve file", continue: "Continue", skip: "Skip", abort: "Abort",
       initSubmodule: "Initialize submodule", updateSubmodule: "Update submodule",
+      reset: "Reset", restoreReset: "Restore reset point",
       createTag: "Create tag", deleteTag: "Delete local tag",
       publishBranch: "Push branch", forceBranch: "Force push with lease", publishTag: "Publish tag", deleteRemoteTag: "Delete remote tag", deleteRemoteBranch: "Delete remote branch",
       fetch: "Fetch", merge: "Merge", rebase: "Rebase", cherryPick: "Cherry-pick", revert: "Revert" }[entry.command];

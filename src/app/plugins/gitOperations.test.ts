@@ -121,6 +121,8 @@ function fixture(doors?: Parameters<typeof createGitOperations>[3]) {
     submodules: vi.fn<typeof gitOperations.submodules>(),
     planSubmodule: vi.fn<typeof gitOperations.planSubmodule>(),
     stashes: vi.fn<typeof gitOperations.stashes>(),
+    resetPoints: vi.fn<typeof gitOperations.resetPoints>(),
+    planReset: vi.fn<typeof gitOperations.planReset>(),
     planStash: vi.fn<typeof gitOperations.planStash>(),
     planTag: vi.fn<typeof gitOperations.planTag>(),
     reflog: vi.fn<typeof gitOperations.reflog>(),
@@ -153,6 +155,27 @@ function fixture(doors?: Parameters<typeof createGitOperations>[3]) {
 }
 
 describe("Git activation and scope", () => {
+  it("invalidates an earlier reset approval even when the new mode leaves everything unchanged", async () => {
+    const { ipc, service } = fixture();
+    ipc.snapshot.mockResolvedValue(checkout("first"));
+    await service.discover(workspace);
+    await service.snapshot("first");
+    const oid = "a".repeat(40);
+    const plan = { kind: "reset", operation: "reset", scope: "first", version: "v",
+      branch: "topic", before: oid, after: oid } as const;
+    const index = { mode: 0o100644, oid: "c".repeat(40) };
+    ipc.planReset.mockResolvedValueOnce({ ...plan, token: "hard", changes: true, mode: "hard",
+      files: [{ path: "new", head: null, index, working: index, nextHead: null, nextIndex: null, nextWorking: null }] })
+      .mockResolvedValueOnce({ ...plan, token: "soft", changes: false, mode: "soft", files: [] });
+    for (const mode of ["hard", "soft"] as const) {
+      expect((await service.planReset("first", "v", { kind: "reset", oid, mode })).ok).toBe(true);
+    }
+    for (const token of ["hard", "soft"]) {
+      expect(await activate("gitPlan", token, e => service.startPlan("first", token, e))).toEqual(stale);
+    }
+    expect(ipc.startPlan).not.toHaveBeenCalled();
+  });
+
   it("exchanges a submodule contact for a separate, one-use application token", async () => {
     const { ipc, service } = fixture();
     ipc.snapshot.mockResolvedValue(checkout("first"));

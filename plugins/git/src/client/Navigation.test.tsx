@@ -292,7 +292,7 @@ async function client(refs: GitReference[] = [], configured: GitRemote[] = [], r
   const cancelContact = vi.fn<GitOperations["cancelContact"]>().mockResolvedValue(undefined);
   const reflog = vi.fn<GitOperations["reflog"]>();
   const git: GitOperations = {
-    tag: vi.fn(), planTag: vi.fn(), submodules: vi.fn(), planSubmodule: vi.fn(), stashes: vi.fn(), planStash: vi.fn(), reflog, worktrees, openWorktree, pickWorktreeParent, planWorktree,
+    tag: vi.fn(), planTag: vi.fn(), submodules: vi.fn(), planSubmodule: vi.fn(), stashes: vi.fn(), planStash: vi.fn(), resetPoints: vi.fn(), planReset: vi.fn(), reflog, worktrees, openWorktree, pickWorktreeParent, planWorktree,
     remotes, planRemote, planContact, inspectContact, cancelContact, acknowledgePush: vi.fn(),
     planBranch, startPlan, discover, snapshot: vi.fn<GitOperations["snapshot"]>().mockResolvedValue({ ok: true, value: state }),
     graph: async () => ({ ok: true, value: { scope: state.scope, version: "v", rows: parents ? [{
@@ -1410,6 +1410,55 @@ async function commitAction(label: string, parents: string[]) {
     return { ...actions, openCommit: open, plan };
   } finally { restoreGraph(); }
 }
+
+it("previews the selected commit and requires fresh consent after switching away from Hard", async () => {
+  const { openCommit, confirm, git, startPlan } = await commitAction("Reset to this commit", []);
+  const before = "c".repeat(40);
+  const after = "d".repeat(40);
+  const index = { mode: 0o100644, oid: "a".repeat(40) };
+  const working = { mode: 0o100644, oid: "b".repeat(40) };
+  vi.mocked(git.planReset).mockImplementation(async (scope, version, action) => {
+    if (action.kind !== "reset") throw new Error("expected reset");
+    const { mode } = action;
+    return { ok: true, value: {
+      kind: "reset", operation: "reset", scope, version, mode, before, after, branch: "topic", token: mode, changes: true,
+      files: [{ path: "local", head: null, index, working, nextHead: null,
+        nextIndex: mode === "soft" ? index : null, nextWorking: mode === "hard" ? null : working }],
+    } };
+  });
+  await openCommit();
+  expect(git.planReset).toHaveBeenCalledExactlyOnceWith("scope", "status", { kind: "reset", oid: after, mode: "soft" });
+  const button = (label: string) => present([...host.querySelectorAll(".kdg-plan-form button")]
+    .find((el): el is HTMLButtonElement => el instanceof HTMLButtonElement && el.textContent === label), label);
+  const agree = () => present(host.querySelector<HTMLInputElement>('.kdg-plan-form input[type="checkbox"]'), "loss");
+  await act(async () => button("Hard").click());
+  expect(present(confirm(), "hard").disabled).toBe(true);
+  expect(host.querySelector(".kdg-plan-form")?.textContent).toContain("bbbbbbbbb → absent");
+  act(() => agree().click());
+  await act(async () => button("Mixed").click());
+  expect(host.querySelector(".kdg-plan-form")?.textContent).toContain("bbbbbbbbb · kept");
+  await act(async () => button("Hard").click());
+  expect(agree().checked).toBe(false);
+  expect(startPlan).not.toHaveBeenCalled();
+  act(() => agree().click());
+  await act(async () => present(confirm(), "hard").click());
+  expect(startPlan).toHaveBeenCalledExactlyOnceWith("scope", "hard", expect.any(MouseEvent));
+});
+
+it("checks a saved point against the current checkout before offering to restore it", async () => {
+  const { openCommit, confirm, git, startPlan } = await commitAction("Restore a reset point", []);
+  const point = { id: "saved", mode: "hard" as const, before: "a".repeat(40), after: "c".repeat(40),
+    timestamp: 100, branch: "topic" };
+  vi.mocked(git.resetPoints).mockResolvedValue({ ok: true, value: [point] });
+  vi.mocked(git.planReset).mockResolvedValue({ ok: false, error: "stale" });
+  await openCommit();
+  expect(git.planReset).not.toHaveBeenCalled();
+  await act(async () => present(host.querySelector<HTMLButtonElement>(".kdg-stash-entry"), "point").click());
+  expect(git.planReset).toHaveBeenCalledExactlyOnceWith("scope", "status", { kind: "restore", id: point.id });
+  expect(host.querySelector('.kdg-plan-form [role="alert"]')).not.toBeNull();
+  expect(confirm()).toBeNull();
+  expect(startPlan).not.toHaveBeenCalled();
+});
 
 it.each(["Cherry-pick", "Revert"])("selects the exact merge parent before previewing %s", async label => {
   const parent = "b".repeat(40);

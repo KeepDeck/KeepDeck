@@ -1,7 +1,7 @@
 import type {
   GitLocalView, GitTracePage, GitWorktreePlan, GitContact, GitCommitPlan, GitCommitResult,
   GitIndexAction, GitCommitPage, GitComparison, GitFile, GitGraphPage, GitTreePage, GitNotice, GitOperations, GitSetupAccess, GitResult,
-  GitSubmodulePlan, GitStashPlan, GitTagPlan, GitRemotePlan, GitBranchPlan, GitIntegrationPlan, GitConflictOutcome, GitConflictAction, GitConflictFile, GitScope, GitSnapshot, WorkspaceRef,
+  GitSubmodulePlan, GitResetPlan, GitStashPlan, GitTagPlan, GitRemotePlan, GitBranchPlan, GitIntegrationPlan, GitConflictOutcome, GitConflictAction, GitConflictFile, GitScope, GitSnapshot, WorkspaceRef,
 } from "@keepdeck/plugin-api";
 import type { GitFailure } from "../../ipc/generated/gitOperations/GitFailure";
 import type { GitIndexSelection as WireSelection } from "../../ipc/generated/gitOperations/GitIndexSelection";
@@ -44,6 +44,7 @@ type Selection = {
   checkingCommit?: boolean;
   checkingRemotes?: boolean;
   checkingSubmodules?: boolean;
+  checkingResetPoints?: boolean;
   checkingStashes?: boolean;
   checkingTag?: boolean;
   checkingReflog?: boolean;
@@ -121,6 +122,7 @@ function failure(error: unknown): { ok: false; error: GitFailure } {
     case "busy":
     case "stale":
     case "indexTooLarge":
+    case "resetStorageFull":
     case "indexJournal":
     case "commitIdentity":
     case "commitCancelled":
@@ -361,7 +363,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
       }
     }
 
-    async function versioned<T extends Page | GitComparison | GitFile | GitTracePage | GitConflictFile | GitIntegrationPlan | GitBranchPlan | GitSubmodulePlan | GitStashPlan | GitTagPlan | GitRemotePlan | GitWorktreePlan | GitCommitPlan | GitContact>(
+    async function versioned<T extends Page | GitComparison | GitFile | GitTracePage | GitConflictFile | GitIntegrationPlan | GitBranchPlan | GitSubmodulePlan | GitResetPlan | GitStashPlan | GitTagPlan | GitRemotePlan | GitWorktreePlan | GitCommitPlan | GitContact>(
       source: Source,
       scope: string,
       version: string,
@@ -427,7 +429,8 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
           const actionable = !("relation" in value) ||
             (!(value.kind === "cherryPick" && value.mainline !== undefined) &&
               (value.rewrite ? !!value.rewrite.resume : value.relation !== "current"));
-          if (actionable && (!("conflicts" in value) || !value.conflicts.length)) pending.planToken = value.token;
+          const unchanged = "kind" in value && value.kind === "reset" && !value.changes;
+          if (!unchanged && actionable && (!("conflicts" in value) || !value.conflicts.length)) pending.planToken = value.token;
         }
         if ("selection" in value) {
           if (pending.rows && pending.rows.selection !== value.selection) return failure("stale");
@@ -499,7 +502,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
       }
     }
 
-    async function inspect<T>(scope: string, field: "checkingCommit" | "checkingSubmodules" | "checkingStashes" | "checkingTag" | "checkingReflog" | "checkingRemotes" | "checkingWorktrees",
+    async function inspect<T>(scope: string, field: "checkingCommit" | "checkingSubmodules" | "checkingResetPoints" | "checkingStashes" | "checkingTag" | "checkingReflog" | "checkingRemotes" | "checkingWorktrees",
       read: (owner: string, scope: string) => Promise<T>): Promise<GitResult<T>> {
       const selection = selected;
       if (!owner || !selection || !current(selection) || typeof scope !== "string" || selection.scope !== scope) {
@@ -775,6 +778,11 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
       planSubmodule: (scope, version, { path, index, current, access }) =>
         versioned({ stream: "plan" }, scope, version,
           (key, attempt) => ipc.planSubmodule(key, scope, { version, path, index, current, access, attempt })),
+      resetPoints: (scope, version) =>
+        inspect(scope, "checkingResetPoints", (key, id) => ipc.resetPoints(key, id, version)),
+      planReset: (scope, version, action) =>
+        versioned({ stream: "plan" }, scope, version,
+          (key, attempt) => ipc.planReset(key, scope, { version, action, attempt })),
       stashes: (scope, version) => inspect(scope, "checkingStashes", (key, id) => ipc.stashes(key, id, version)),
       planStash: (scope, version, action) =>
         versioned({ stream: "plan" }, scope, version,

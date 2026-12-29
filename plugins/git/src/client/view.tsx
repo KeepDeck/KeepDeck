@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import type { GitBranchPlan, GitCommitRequirements, GitFailure, GitGraphRow, GitHead, GitSubmodulePlan, GitStashPlan, GitTagPlan, GitOperations, GitRemotePlan, GitWorktreePlan, PluginClipboard, ViewContribution } from "@keepdeck/plugin-api";
+import type { GitBranchPlan, GitCommitRequirements, GitFailure, GitGraphRow, GitHead, GitSubmodulePlan, GitResetPlan, GitStashPlan, GitTagPlan, GitOperations, GitRemotePlan, GitWorktreePlan, PluginClipboard, ViewContribution } from "@keepdeck/plugin-api";
 import { BackIcon, Button, ContextMenu, GitBranchIcon, noAutoCorrect, RefreshIcon } from "@keepdeck/ui-kit";
 import type { StepChange } from "@keepdeck/ui-kit/DiffView";
 import { isEventNode } from "@keepdeck/ui-kit/useAwayClose";
@@ -13,6 +13,7 @@ import { FetchForm } from "./FetchForm";
 import { PullForm } from "./PullForm";
 import { ContactForm } from "./ContactForm";
 import { SubmoduleForm } from "./SubmoduleForm";
+import { ResetForm } from "./ResetForm";
 import { StashForm } from "./StashForm";
 import { TagForm } from "./TagForm";
 import { TrackingForm } from "./TrackingForm";
@@ -92,6 +93,7 @@ type FormTarget = { type: "publish" } | { type: "recovery" } | { type: "fetch" }
   | { type: "push"; action: PushTarget }
   | { type: "pull" }
   | { type: "submodule" }
+  | { type: "reset"; oid: string | null }
   | { type: "stash" }
   | { type: "tag"; action: TagTarget }
   | { type: "tracking"; action: TrackingTarget }
@@ -296,7 +298,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
       toggle: () => expanded ? closeForm() : openForm(target, true),
     };
   }
-  function startPlan(plan: GitSubmodulePlan | GitStashPlan | GitTagPlan | GitBranchPlan | GitRemotePlan | GitWorktreePlan, click: MouseEvent) {
+  function startPlan(plan: GitSubmodulePlan | GitResetPlan | GitStashPlan | GitTagPlan | GitBranchPlan | GitRemotePlan | GitWorktreePlan, click: MouseEvent) {
     if (!snapshot) return;
     void session.startPlan(snapshot, plan, click);
     closeForm();
@@ -481,6 +483,9 @@ function Panel({ session, graph, git, preview, clipboard }: {
             : target.type === "submodule"
             ? <SubmoduleForm git={git} snapshot={snapshot} writable={canPlan} busy={actions.busy}
                 leaving={leaving} close={closeForm} start={startPlan} />
+            : target.type === "reset"
+            ? <ResetForm git={git} snapshot={snapshot} oid={target.oid} busy={actions.busy}
+                leaving={leaving} close={closeForm} start={startPlan} />
             : target.type === "stash"
             ? <StashForm git={git} snapshot={snapshot} busy={actions.busy} leaving={leaving} close={closeForm} start={startPlan} />
             : target.type === "tag"
@@ -657,6 +662,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
           repo?.operation.kind === "none" && head?.kind === "branch" && !actions.busy && !preview.hasDrafts()
             ? target => { enterBody(); integration.open(target); } : undefined,
           canPlan && !actions.busy ? { current, open: action => openForm({ type: "branch", action }),
+            reset: head && head.kind !== "unborn" ? oid => openForm({ type: "reset", oid }) : undefined,
             push: action => openForm({ type: "push", action }),
             tag: action => openForm({ type: "tag", action }),
             track: action => openForm({ type: "tracking", action }),
