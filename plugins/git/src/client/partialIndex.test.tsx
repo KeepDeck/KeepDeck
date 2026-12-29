@@ -230,6 +230,14 @@ it("previews only staged sides and commits the same snapshot from the header", a
   expect(host.textContent).toContain("user.email");
 });
 
+it("explains how to commit with OpenPGP when signing is required", async () => {
+  const { host, button, typeDraft, commitRequirements } = await mount();
+  commitRequirements.mockResolvedValue({ ok: true, value: { hooks: false, signing: true } });
+  await typeDraft("Sign this");
+  expect(host.querySelector(".kdg-requirements")?.textContent).toMatch(/if Git is configured for SSH.*OpenPGP.*terminal/i);
+  expect(button("Commit").disabled).toBe(true);
+});
+
 it("keeps the staged draft across a failed check and a retry without probing on every edit", async () => {
   const { host, commitRequirements, click, update, refresh, typeDraft: type, button } = await mount();
   const field = present(host.querySelector("textarea"), "draft");
