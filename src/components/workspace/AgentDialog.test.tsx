@@ -822,7 +822,7 @@ describe("AgentDialog start-from session picker", () => {
   it("opens a preset as its source ran, and a fresh start from it returns to the preference", async () => {
     await mount({
       defaultYolo: false,
-      preset: { mode: "fork", handle: { ...SESSIONS[0].handle, yolo: true } },
+      preset: { mode: "fork", handle: SESSIONS[0].handle, ranYolo: true },
     });
     expect(yoloBox().checked).toBe(true);
     act(() => modeBtn("New session").click());

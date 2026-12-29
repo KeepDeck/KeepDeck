@@ -1,8 +1,25 @@
 import type { ResumeBlock, SessionPickRow } from "../domain/agents";
 import { baseName } from "../domain/deck";
+import type { SessionHandle } from "../domain/journal";
 import { rowKeyOf } from "../domain/journal/sessionRow";
 import { formatAge } from "./format";
 import { resumeBlockReason } from "./sessionResumeView";
+
+/** A session the member dialog opens with, already picked to fork — a busy
+ * or stalled card's own, or one from an empty team's sessions list. */
+export interface SessionPreset {
+  mode: "fork";
+  handle: SessionHandle;
+  /** Whether it ran in YOLO, undefined when KeepDeck never ran it. Always
+   * stated: the handle's sparse `yolo` cannot tell "ran without" from
+   * "never heard of". */
+  ranYolo: boolean | undefined;
+}
+
+/** The pick a dialog opened with a preset starts on. */
+export function presetPick({ handle, ranYolo }: SessionPreset): SessionPickRow {
+  return { handle, mtime: 0, ranYolo };
+}
 
 /** One item of the "Start from" picker's list: a session, the loading tail
  * while the next page rides, or the line saying nothing matched. One list

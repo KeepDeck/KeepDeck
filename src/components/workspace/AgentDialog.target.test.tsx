@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AgentDialog } from "./AgentDialog";
 import { ROLE_WORDS, roleChoiceView } from "../../presentation/roleChoiceView";
 import { forkPickLine } from "../../presentation/sessionResumeView";
+import type { SessionPreset } from "../../presentation/sessionPickView";
 import { shipped } from "../../ipc/generated/roles/catalogExamples";
 import type { OpenRole } from "../../ipc/generated/roles/OpenRole";
 
@@ -15,7 +16,7 @@ const LED: OpenRole[] = [
   { role: "tester", address: "tester-1" },
   { role: "analyst", address: "analyst-1" },
 ];
-import type { AgentDialogResult, AgentDialogTarget, PathProbe, SessionPreset } from "../../domain/agents";
+import type { AgentDialogResult, AgentDialogTarget, PathProbe } from "../../domain/agents";
 import { roleById } from "../../domain/mail";
 import { NO_AGENT_MESSAGE } from "../../domain/deck";
 import { present } from "@keepdeck/plugin-api/testing";
@@ -94,12 +95,14 @@ describe("AgentDialog targets", () => {
     repo: { cwd: string; branch: string | null } | null,
     open: readonly OpenRole[] = shipped.openToNew,
     preset?: SessionPreset,
+    role?: string,
   ) =>
     act(async () =>
       root.render(
         createElement(AgentDialog, {
           target,
           ...(preset && { preset }),
+          ...(role !== undefined && { role }),
           roles: roleChoiceView(open, shipped.roles),
           defaultAgentType,
           remoteEnabled: false,
@@ -269,12 +272,21 @@ describe("AgentDialog targets", () => {
 
   it("opens on a card's own session, picked to fork — and still asks for the role", async () => {
     const handle = { agent: "claude" as const, sessionId: "s-9", cwd: "/repo/wt", title: "auth bug" };
-    await mount(member(), null, LED, { mode: "fork", handle });
+    await mount(member(), null, LED, { mode: "fork", handle, ranYolo: false });
     expect(text()).toContain(forkPickLine(handle));
     expect(createBtn().disabled).toBe(true);
     pickRole(present(roleById("impl"), "roleById \"impl\"").label);
     submit();
     expect(confirmed[0]).toMatchObject({ role: "impl", session: { mode: "fork", handle } });
+  });
+
+  it("opens on a session and role picked in the empty team's list — an agent with no YOLO shows no toggle and sends it off, however the session ran", async () => {
+    const handle = { agent: "claude" as const, sessionId: "s-9", cwd: "/elsewhere", title: "auth bug" };
+    await mount(member(), null, shipped.openToNew, { mode: "fork", handle, ranYolo: true }, "peer");
+    expect(roleAddress()).toBe("peer-1");
+    expect(document.querySelector(".form__yolo")).toBeNull();
+    submit();
+    expect(confirmed).toMatchObject([{ role: "peer", yolo: false, session: { mode: "fork", handle } }]);
   });
 
   it("offers no continuation while the team's directory is still being created", async () => {

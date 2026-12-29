@@ -17,14 +17,13 @@ import {
   useSyncExternalStore,
 } from "react";
 import {
-  presetPick,
   type AgentType,
   type ResumeBlock,
   type SessionPickRow,
-  type SessionPreset,
   type SessionStartMode,
 } from "../../domain/agents";
 import { resumeBlock, type SessionClaimKey } from "../../domain/deck";
+import { presetPick, type SessionPreset } from "../../presentation/sessionPickView";
 import { dirPresent, useDirPresence } from "../history/useDirPresence";
 import { usePagedSessionSearch, type Page } from "../../app/usePagedSessionSearch";
 import { useRuntimePart } from "../../app/runtimeContext";

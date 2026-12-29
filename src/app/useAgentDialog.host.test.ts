@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { act } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import { dialogHeld, type useAgentDialog as UseAgentDialog } from "./useAgentDialog";
-import { presetPick } from "../domain/agents";
 import { rosterDoors } from "../ipc/roles";
 import { callsOf, pageLogged, useHost } from "../testing/host/host";
 import { quitAfter, startDeck, type Deck } from "../testing/host/deck";
@@ -326,7 +325,7 @@ describe("the agent dialog, on the host", () => {
       expect(member).not.toHaveProperty("name");
     });
 
-    it("tells the picker how each found session ran, as the journal recorded it — the dialog's own workspace first", async () => {
+    it("tells the picker, and an empty team's Fork, how each found session ran, as the journal recorded it — the dialog's own workspace first", async () => {
       // The index knows sessions, not modes: what a continuation's YOLO
       // starts from is the journal's, in any workspace — the dialog's own
       // answering first, whichever is active — and a session no journal
@@ -351,6 +350,8 @@ describe("the agent dialog, on the host", () => {
       const resumed = await d.runtime.orchestrator.resumeSession(two.id, { agent: STUB_AGENT, sessionId: twice, cwd: host().work }, { team: there, role: "lead", yolo: true, asker: "agent" });
       expect(resumed.kind).toBe("accepted");
       await until("it ran there in YOLO", () => (d.runtime.deckStore.getSnapshot().journal.records[two.id] ?? []).some((record) => record.sessionId === twice && record.yolo === true));
+      // A team with nobody on it, in a folder none of them ran in.
+      const empty = await d.teamUp("empty", { kind: "root" }, two);
       // One the agent's store holds that never ran on this deck.
       writeFileSync(join(d.stub.storeDir, "never-here.jsonl"), `${JSON.stringify({ type: "turn", role: "user", text: "never on a deck" })}\n`);
       // The journal lists the first workspace first, and it is the active one.
@@ -372,6 +373,30 @@ describe("the agent dialog, on the host", () => {
         [twice]: true,
         "never-here": "unknown",
       });
+
+      // The empty team's list forks the same finds: each opens the dialog on
+      // that session and the role picked there, and launches nothing itself.
+      act(() => flow().cancel());
+      const from = d.intents().length;
+      const opened: Record<string, boolean | "unknown"> = {};
+      for (const { handle: found } of page.rows) {
+        await act(async () => flow().continueSession(dialogWs, empty, "fork", found, "lead"));
+        const dialog = flow().dialog;
+        expect(dialog).toMatchObject({ workspace: { id: two.id }, target: { kind: "member", teamId: empty }, role: "lead", preset: { mode: "fork", handle: found } });
+        expect(dialog && dialogHeld(dialog, [dialogWs])).toEqual([]);
+        opened[found.sessionId] = dialog?.preset?.ranYolo ?? "unknown";
+        act(() => flow().cancel());
+      }
+      expect(opened).toEqual({ [inYolo]: true, [without]: false, [twice]: true, "never-here": "unknown" });
+      expect(continued(d, from)).toEqual([]);
+
+      // Resume asks nothing more: it goes to the team in the session's folder.
+      const resumable = page.rows.find((row) => row.handle.sessionId === without);
+      if (!resumable) throw new Error("the session is not in the list");
+      await act(async () => flow().continueSession(dialogWs, there, "resume", { ...resumable.handle, cwd: host().work }, "impl"));
+      expect(flow().dialog).toBeNull();
+      await until("the resume is asked for", () => continued(d, from).length === 1);
+      expect(continued(d, from)).toEqual([expect.objectContaining({ how: "resume", landing: { kind: "team", team: there }, source: { agent: "stub", session: without } })]);
     });
 
     it("forks into the team's own directory, whatever location was left in the form, each with the YOLO picked for it", async () => {
@@ -528,7 +553,7 @@ describe("the agent dialog, on the host", () => {
         const dialog = flow().dialog;
         if (!dialog?.preset) throw new Error("no fork dialog");
         expect(dialog.defaultYolo).toBe(false);
-        return presetPick(dialog.preset).ranYolo;
+        return dialog.preset.ranYolo;
       };
       await act(async () => flow().forkPaneSession(d.workspace().id, lead));
       expect(opensOn()).toBe(true);

@@ -18,7 +18,6 @@ import {
   type PathProbe,
   type SessionPickRow,
   type SessionStartMode,
-  type SessionPreset,
 } from "../../domain/agents";
 import { NO_ROLE, ROLE_WORDS, type RoleChoice } from "../../presentation/roleChoiceView";
 import { useAgents } from "../../app/useAgents";
@@ -40,6 +39,7 @@ import {
   SESSION_PICK_LIST_LABEL,
   sessionPickItems,
   sessionPickKey,
+  type SessionPreset,
 } from "../../presentation/sessionPickView";
 import { VirtualList } from "@keepdeck/ui-kit/VirtualList";
 import { Segmented } from "@keepdeck/ui-kit/Segmented";
@@ -61,6 +61,9 @@ export interface AgentDialogProps {
   defaultAgentType: AgentType | null;
   /** A session the dialog opens with, already picked. */
   preset?: SessionPreset;
+  /** The role the picker opens on, when the person picked one before the
+   * dialog opened. */
+  role?: string;
   /** The global YOLO preference: where the toggle starts for a fresh session.
    * A continued one starts as it ran ([`dialogStartingYolo`]). The toggle is
    * shown only while the selected agent's plugin declares YOLO support. */
@@ -147,6 +150,7 @@ export function AgentDialog({
   roles,
   defaultAgentType,
   preset,
+  role,
   defaultYolo,
   remoteEnabled,
   repo,
@@ -177,7 +181,7 @@ export function AgentDialog({
   // what the member is FOR. Which roles the team is open to and which
   // ADDRESS a pick takes (`impl-2` past a held `impl-1`) are the domain's
   // answers, handed in as `roles`; the form only shows them.
-  const [roleId, setRoleId] = useState(NO_ROLE);
+  const [roleId, setRoleId] = useState(role ?? NO_ROLE);
   const roleAddress = roles.addressFor(roleId);
   const roleAsk = roles.askFor(roleId);
   // The person's own flip of the YOLO toggle, once there is one: it then

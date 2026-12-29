@@ -2,14 +2,12 @@ import { useCallback, useRef, useState } from "react";
 import {
   agentSupportsYolo,
   dialogStartingYolo,
-  presetPick,
   type AgentDialogResult,
   type AgentDialogTarget,
   type AgentInfo,
   type AgentType,
   type DirectoryState,
   type SessionPickRow,
-  type SessionPreset,
 } from "../domain/agents";
 import { log } from "../ipc/log";
 import {
@@ -25,8 +23,9 @@ import {
   type SessionClaimKey,
   type Workspace,
 } from "../domain/deck";
-import { handleFromHit, recordedYolo } from "../domain/journal";
+import { handleFromHit, recordedYolo, type SessionHandle } from "../domain/journal";
 import { directoryStateOf } from "../presentation/agentLocationView";
+import { presetPick, type SessionPreset } from "../presentation/sessionPickView";
 import { seatsOnTeam, type TeamSeat } from "../domain/mail";
 
 import { indexSearch } from "../ipc/history";
@@ -38,7 +37,6 @@ import { getSettings } from "./settingsManager";
 import { nextAgentType, nextYolo } from "./newAgentDefaults";
 import type {
   AgentDoors,
-  ContinueRequest,
   DoorName,
   DoorOutcome,
 } from "./agentDoors";
@@ -91,9 +89,9 @@ export type AgentDialogDeck = Pick<Deck, "workspaces"> & {
  * member of the team `teamId`. */
 export type AgentDialogOpening =
   | { kind: "new-team" }
-  /** `session`: a recorded session the dialog opens already picked — a
-   * busy or stalled card forking its own, the role still to choose. */
-  | { kind: "member"; teamId: string; session?: SessionPreset };
+  /** `session`: a recorded session the dialog opens already picked.
+   * `role`: a role picked before it opened, where one was. */
+  | { kind: "member"; teamId: string; session?: SessionPreset; role?: string };
 
 
 /** Everything the agent dialog ("+ Team" / "Add member") needs to render,
@@ -117,6 +115,8 @@ export interface AgentDialogSpec {
   defaultAgentType: AgentType | null;
   /** A session the dialog opens with, already picked. */
   preset?: SessionPreset;
+  /** The role the picker opens on — none unless the person picked it. */
+  role?: string;
   /** The global YOLO preference ([F6]): where the toggle starts for a fresh
    * session; a continued one starts as it ran ([`dialogStartingYolo`]). */
   defaultYolo: boolean;
@@ -198,6 +198,7 @@ export function useAgentDialog(
         // A preset session is one agent's: the dialog opens on that agent.
         defaultAgentType: opening.session?.handle.agent ?? defaultType,
         ...(opening.session && { preset: opening.session }),
+        ...(opening.role !== undefined && { role: opening.role }),
         defaultYolo: nextYolo(),
         remoteEnabled: getSettings()?.remoteAgents === true,
         repo: null,
@@ -438,21 +439,29 @@ export function useAgentDialog(
     if (!ws || !pane) return;
     const handle = paneSessionHandle(ws, pane);
     if (!handle) return;
-    void openFor(ws, { kind: "member", teamId: pane.team.teamId, session: { mode: "fork", handle } });
+    // A pane's own session: how it ran is known, absent YOLO meaning off.
+    void openFor(ws, { kind: "member", teamId: pane.team.teamId, session: { mode: "fork", handle, ranYolo: handle.yolo === true } });
   };
 
   /** The empty team's sessions list: a recorded session continued onto the
-   * team under the role picked there — the member door without its dialog,
-   * its answer shown the same way. */
+   * team under the role picked there. A resume goes straight to its door,
+   * its answer shown the same way. A fork opens the member dialog on that
+   * session and role, so the YOLO it starts with is seen before it runs. */
   const continueSession = (
     ws: Workspace,
     teamId: string,
-    session: ContinueRequest["session"],
+    mode: "resume" | "fork",
+    handle: SessionHandle,
     role: string,
   ) => {
+    if (mode === "fork") {
+      const ranYolo = recordedYolo(deckRef.current.journal.records, handle, ws.id);
+      void openFor(ws, { kind: "member", teamId, role, session: { mode, handle, ranYolo } });
+      return;
+    }
     void agentDoors
-      .continueSession({ workspace: { id: ws.id, instance: ws.instance }, teamId, session, role })
-      .then(show, (error: unknown) => notice(session.mode, errorMessage(error)));
+      .resumeSession({ workspace: { id: ws.id, instance: ws.instance }, teamId, handle, role })
+      .then(show, (error: unknown) => notice("resume", errorMessage(error)));
   };
 
   return {
