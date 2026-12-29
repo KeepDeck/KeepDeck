@@ -51,6 +51,36 @@ export const explanation: Record<GitAccess, string> = {
   sshAgent: "Use your SSH agent to authenticate. The host key must already be trusted.",
 };
 
+export function useContactStop(git: Pick<GitOperations, "cancelContact">, close: () => void) {
+  const [request, setRequest] = useState<{
+    scope: string; token: string; status: "sending" | "requested" | "failed";
+  }>();
+  async function send({ scope, token }: Pick<GitContact, "scope" | "token">) {
+    setRequest({ scope, token, status: "sending" });
+    try {
+      await git.cancelContact(scope, token);
+      setRequest({ scope, token, status: "requested" });
+    } catch {
+      setRequest({ scope, token, status: "failed" });
+    }
+  }
+  function stop(active: { current: GitContact | null }) {
+    const plan = active.current;
+    if (!plan) return;
+    active.current = null;
+    void send(plan);
+  }
+  const notice = request && <section className="kdg-plan-form" aria-label="Stop remote operation">
+    <header><strong>Approval withdrawn</strong><Button size="sm" onClick={close}>Close</Button></header>
+    {request.status === "failed" ? <>
+      <p role="alert">Couldn’t confirm the stop request. The remote operation may still be running.</p>
+      <Button size="sm" onClick={() => void send(request)}>Retry stop request</Button>
+    </> : <p role="status">{request.status === "sending" ? "Requesting cancellation…"
+      : "Stop requested. The operation and cleanup may still be running."}</p>}
+  </section>;
+  return { stop, notice };
+}
+
 export function ConnectionForm({ name, list, ...props }: {
   name: string;
   list?: GitResult<GitRemote[]>;
@@ -117,13 +147,15 @@ export function ContactForm({ git, snapshot, remote, busy, leaving, close, fetch
   const [checking, setChecking] = useState(false);
   const [result, setResult] = useState<GitResult<Inspection>>();
   const active = useRef<GitContact | null>(null);
+  const { stop, notice } = useContactStop(git, close);
+  const stopping = !!notice;
   const form = useRef<HTMLElement>(null);
 
   useLayoutEffect(() => {
     form.current?.querySelector<HTMLButtonElement>('[aria-checked="true"]')?.focus({ preventScroll: true });
   }, []);
   useLayoutEffect(() => {
-    if (leaving) return;
+    if (leaving || stopping) return;
     setReview(undefined);
     setResult(undefined);
     setChecking(false);
@@ -156,7 +188,7 @@ export function ContactForm({ git, snapshot, remote, busy, leaving, close, fetch
       active.current = null;
       if (request) release(request);
     };
-  }, [git, scope, version, name, direction, access, purpose, attempt, leaving]);
+  }, [git, scope, version, name, direction, access, purpose, attempt, leaving, stopping]);
 
   function check(plan: GitContact, click: MouseEvent) {
     if (active.current !== plan || leaving || busy) return;
@@ -186,6 +218,7 @@ export function ContactForm({ git, snapshot, remote, busy, leaving, close, fetch
       }, () => finish({ ok: false, error: "remoteFailed" }));
   }
 
+  if (notice) return notice;
   const failure = review && !review.ok ? review.error : result && !result.ok ? result.error : undefined;
   const disabled = busy || leaving || checking;
   const download = result?.ok && "changes" in result.value ? result.value : undefined;
@@ -195,7 +228,9 @@ export function ContactForm({ git, snapshot, remote, busy, leaving, close, fetch
   return (
     <section ref={form} className="kdg-plan-form kdg-contact-form" aria-label={title}>
       <header><strong>{title}</strong>
-        <Button size="sm" onClick={close}>{result?.ok && !fetch && !upload ? "Close" : "Cancel"}</Button>
+        <Button size="sm" onClick={checking ? () => stop(active) : close}>
+          {result?.ok && !fetch && !upload ? "Close" : "Cancel"}
+        </Button>
       </header>
       {children}
       <strong><bdi>{gitName(name)}</bdi></strong>

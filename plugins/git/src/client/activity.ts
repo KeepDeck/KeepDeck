@@ -41,7 +41,7 @@ export const tagRefusals = {
 
 export const remoteRefusals = {
   remoteCredentials: "Couldn’t authenticate. Check the credentials or keys available for this address.",
-  remoteCancelled: "Connection check cancelled.",
+  remoteCancelled: "Connection approval withdrawn. Cleanup may still be in progress.",
   remoteTooLarge: "The remote returned too many references to check.",
   remoteTimeout: "The remote didn’t respond in time.",
   remoteFailed: "Couldn’t read references. Check the address, network and access permissions.",

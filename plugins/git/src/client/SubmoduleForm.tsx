@@ -2,7 +2,7 @@ import type { GitAccess, GitContact, GitOperations, GitResult, GitSnapshot, GitS
   GitSubmoduleSelection } from "@keepdeck/plugin-api";
 import { Button, Segmented } from "@keepdeck/ui-kit";
 import { useLayoutEffect, useRef, useState } from "react";
-import { explanation } from "./ContactForm";
+import { explanation, useContactStop } from "./ContactForm";
 import { reasons } from "./GitActivity";
 import { gitName } from "./names";
 import { ConfirmPlan } from "./NavigationForm";
@@ -37,6 +37,8 @@ export function SubmoduleForm({ git, snapshot, writable, busy, leaving, close, s
   const [review, show] = useState<GitResult<GitSubmodulePlan | GitContact>>();
   const [loading, setLoading] = useState(false);
   const active = useRef<GitContact | null>(null);
+  const { stop, notice } = useContactStop(git, close);
+  const stopping = !!notice;
   const cancel = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => { cancel.current?.focus({ preventScroll: true }); }, []);
   useLayoutEffect(() => {
@@ -52,7 +54,7 @@ export function SubmoduleForm({ git, snapshot, writable, busy, leaving, close, s
   useLayoutEffect(() => {
     show(undefined);
     setLoading(false);
-    if (!selected || !writable || leaving) return;
+    if (!selected || !writable || leaving || stopping) return;
     let current = true;
     function release(contact: GitContact) {
       void git.cancelContact(contact.scope, contact.token).catch(() => undefined);
@@ -78,7 +80,7 @@ export function SubmoduleForm({ git, snapshot, writable, busy, leaving, close, s
       if (active.current) release(active.current);
       active.current = null;
     };
-  }, [scope, version, selected, git, leaving, writable]);
+  }, [scope, version, selected, git, leaving, writable, stopping]);
 
   const disabled = busy || leaving || loading;
   function download(contact: GitContact, click: MouseEvent) {
@@ -100,9 +102,10 @@ export function SubmoduleForm({ git, snapshot, writable, busy, leaving, close, s
     });
   }
 
+  if (notice) return notice;
   const plan = review?.ok ? review.value : undefined;
   return <section className="kdg-plan-form kdg-submodules" aria-label="Submodules">
-    <header><strong>Submodules</strong><Button size="sm" ref={cancel} onClick={close}>{loading ? "Cancel download" : "Close"}</Button></header>
+    <header><strong>Submodules</strong><Button size="sm" ref={cancel} onClick={loading ? () => stop(active) : close}>{loading ? "Cancel download" : "Close"}</Button></header>
     {!writable && <p>Read only. Open the full checkout and finish any pending operation to make changes.</p>}
     {!selected ? <>
       <Button size="sm" disabled={disabled || !list} onClick={() => reload(revision + 1)}>Reload list</Button>
@@ -150,7 +153,7 @@ export function SubmoduleForm({ git, snapshot, writable, busy, leaving, close, s
           label={selected.current ? "Update submodule" : "Initialize submodule"}
           start={(approved, click) => { active.current = null; start(approved, click); }} />
       </>)}
-      <Button size="sm" onClick={() => select(undefined)}>Back to list</Button>
+      <Button size="sm" disabled={loading} onClick={() => select(undefined)}>Back to list</Button>
     </>}
   </section>;
 }

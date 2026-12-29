@@ -1153,6 +1153,41 @@ async function connection() {
   return ui;
 }
 
+it.each(["remote", "submodule"])("retries only the stop request for a pending %s inspection", async kind => {
+  const ui = kind === "remote" ? await connection() : await client();
+  const { git, cancelContact, inspectContact, startPlan } = ui;
+  if (kind === "submodule") {
+    const index = "a".repeat(40);
+    vi.mocked(git.snapshot).mockResolvedValue({ ok: true, value: { ...snapshot([]), submodulesUnchecked: true } });
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    vi.mocked(git.submodules).mockResolvedValue({ ok: true, value: [
+      { path: "lib", index, head: index, state: { kind: "uninitialized" } },
+    ] });
+    vi.mocked(git.planSubmodule).mockResolvedValue({ ok: true, value: {
+      scope: "scope", version: "status", purpose: "submodule", direction: "fetch", name: "lib",
+      address: "https://example.test/lib", access: "anonymous", token: "contact",
+    } });
+    await act(async () => fetchButton("Submodules").click());
+    await act(async () => fetchButton("Review initialization").click());
+  }
+  let finish!: (value: GitResult<GitAdvertisement>) => void;
+  inspectContact.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  cancelContact.mockRejectedValueOnce(new Error("not delivered"));
+  await act(async () => fetchButton(kind === "remote" ? "Check remote" : "Download for review").click());
+  await act(async () => (kind === "remote" ? contactButton("Cancel") : fetchButton("Cancel download")).click());
+  expect(host.textContent).toContain("Approval withdrawn");
+  expect(host.textContent).toContain("may still be running");
+  expect(cancelContact).toHaveBeenCalledOnce();
+  await act(async () => fetchButton("Retry stop request").click());
+  const token = kind === "remote" ? "check-1" : "contact";
+  expect(cancelContact.mock.calls).toEqual([["scope", token], ["scope", token]]);
+  await act(async () => finish({ ok: true, value: { scope: "scope", version: "status", branches: 37, tags: 1 } }));
+  expect(host.textContent).toContain("Stop requested");
+  expect(host.textContent).not.toContain("Branches 37");
+  expect(inspectContact).toHaveBeenCalledOnce();
+  expect(startPlan).not.toHaveBeenCalled();
+});
+
 it("reloads the connection transport on focus and retires a removed remote on change", async () => {
   const { remotes, planContact, cancelContact, inspectContact, changed, confirm } = await connection();
   await act(async () => contactButton("System credentials").click());
