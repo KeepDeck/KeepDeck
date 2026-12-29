@@ -87,6 +87,14 @@ it("offers cancellation before publication and refresh after uncertainty without
   try {
     show();
     expect(host.querySelector("footer")).toBeNull();
+    activity.operation(target, "publishTag", "indexJournal");
+    show();
+    expect(host.textContent).toContain("Nothing was pushed");
+    activity.operation(target, "publishTag", "unknown");
+    show();
+    expect(host.textContent).toContain("Server update not confirmed");
+    expect(host.textContent).not.toContain("Nothing was pushed");
+    activity.clear();
     recovery = { kind: "stash", id: "kept", operation: "applyStash", oid: "a".repeat(40), at: 1, status: "applied" };
     activity.restore(target, recovery);
     show();

@@ -25,6 +25,8 @@ export const reasons = {
   unknown: "Result unknown. Check the index before trying again.",
 };
 
+export const pushJournalFailure = "Couldn’t save the recovery record. Nothing was pushed.";
+
 const recoveryText = {
   before: "The index matched its original state on open.",
   after: "The index matched the prepared changes on open.",
@@ -61,8 +63,10 @@ function describe(entry: Entry) {
     if (entry.outcome === "paused") return name + " · Interactive rebase paused.";
     if (entry.outcome === "conflict") return name + " · Git stopped at a conflict.";
     if (entry.outcome === "partial") return name + " · Partially applied. Check the directory and branch before retrying.";
-    if ((entry.command === "publishBranch" || entry.command === "forceBranch" || entry.command === "publishTag" || entry.command === "deleteRemoteTag" || entry.command === "deleteRemoteBranch") && entry.outcome === "unknown") {
-      return name + " · Server update not confirmed. Inspect the push destination before trying again.";
+    if (entry.command === "publishBranch" || entry.command === "forceBranch" || entry.command === "publishTag" ||
+        entry.command === "deleteRemoteTag" || entry.command === "deleteRemoteBranch") {
+      if (entry.outcome === "indexJournal") return name + " · " + pushJournalFailure;
+      if (entry.outcome === "unknown") return name + " · Server update not confirmed. Inspect the push destination before trying again.";
     }
     if ((entry.command === "initSubmodule" || entry.command === "updateSubmodule") && entry.outcome === "unknown") {
       return name + " · Check the submodule checkout and registration before trying again.";

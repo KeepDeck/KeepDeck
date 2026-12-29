@@ -2,7 +2,7 @@ import type { GitFetchPlan, GitOperations, GitPushPlan, GitSnapshot } from "@kee
 import { Button, Dropdown, noAutoCorrect } from "@keepdeck/ui-kit";
 import { useMemo, useState } from "react";
 import { ContactForm } from "./ContactForm";
-import { reasons } from "./GitActivity";
+import { pushJournalFailure, reasons } from "./GitActivity";
 import { gitName } from "./names";
 import { prefix, resolveTracking } from "./tracking";
 import type { Session } from "./session";
@@ -46,7 +46,7 @@ export function BranchPushForm({ git, snapshot, session, branch, oid, busy, leav
     const result = await session.startPlan(snapshot, { ...plan, kind: "push" }, click);
     setWriting(false);
     if (result?.ok && result.value === "completed") setPublished(plan);
-    else setFailure(!result ? reasons.stale : !result.ok ? reasons[result.error]
+    else setFailure(!result ? reasons.stale : !result.ok ? result.error === "indexJournal" ? pushJournalFailure : reasons[result.error]
       : "Push not confirmed. Check the destination before trying again.");
   }
 
