@@ -75,7 +75,11 @@ fn restore_uses_only_the_selected_log_and_preserves_a_dirty_checkout_after_reset
         preview(&checkout, &v, &restore("topic"), &lost, Some(MAIN)),
         Err(Error::Exists)
     );
+    let head_log = fs::read(root.join(".git/logs/HEAD")).unwrap();
+    let main_log = fs::read(root.join(".git/logs/refs/heads/main")).unwrap();
     apply(&checkout, restore("found"), &lost, Some(MAIN));
+    assert_eq!(fs::read(root.join(".git/logs/HEAD")).unwrap(), head_log);
+    assert_eq!(fs::read(root.join(".git/logs/refs/heads/main")).unwrap(), main_log);
     assert_eq!(git(root, &["rev-parse", "found"], b""), lost);
     assert_eq!(git(root, &["symbolic-ref", "HEAD"], b""), MAIN);
     assert_eq!(git(root, &["rev-parse", "HEAD"], b""), base);
@@ -150,7 +154,9 @@ fn an_unborn_head_stays_unborn_until_switch_and_uses_the_repository_object_width
         preview(&checkout, &version(&checkout), &create("empty"), &tip, None),
         Err(Error::Exists)
     );
+    let head_log = fs::read(root.join(".git/logs/HEAD")).unwrap();
     apply(&checkout, restore("from-head"), &tip, None);
+    assert_eq!(fs::read(root.join(".git/logs/HEAD")).unwrap(), head_log);
     assert_eq!(git(root, &["rev-parse", "from-head"], b""), tip);
     apply(&checkout, create("topic"), &tip, Some(MAIN));
     assert_eq!(

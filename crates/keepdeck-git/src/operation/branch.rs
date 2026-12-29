@@ -464,7 +464,13 @@ fn create(
     // branch at the peeled commit. Neither ref may be silently dereferenced.
     let mut edits = String::new();
     if let (Some(reference), Some(oid)) = (reference, &plan.source) {
-        edits.push_str(&format!("verify {reference} {oid}\n"));
+        // Verifying the checked-out branch by name can append a spurious
+        // deletion to logs/HEAD in Git's files backend. For recovery the
+        // direct attachment was checked in inspect and is watched by Frozen.
+        let active = plan.recovery.is_some()
+            && local(Some(reference)).is_ok_and(|name| Some(name) == plan.branch.as_deref());
+        let source = if active { "HEAD" } else { reference };
+        edits.push_str(&format!("verify {source} {oid}\n"));
     } else if plan.recovery.is_some() {
         if let Some(head) = &plan.head {
             edits.push_str(&format!("verify HEAD {head}\n"));
