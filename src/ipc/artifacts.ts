@@ -11,7 +11,7 @@ export type { ArtifactMetaRow, ArtifactVersionRow, ArtifactsEnabling };
  * store claim and the display server ride together) and the artifact_*
  * command handlers (§D1: the workspace is host fact in the payload,
  * never an agent argument). Throws on failure — callers decide how loudly to
- * react; a store refusal sentence is designed to be agent-readable.
+ * react. Read and publish reject with generated ArtifactFailure tags.
  */
 
 /** Claim the artifacts store root and start the display server

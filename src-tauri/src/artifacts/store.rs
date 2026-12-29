@@ -142,14 +142,42 @@ pub struct PublishRequest<'a> {
     pub cwd: Option<&'a str>,
 }
 
-/// The store's error: a sentence the agent can act on (the command layer
-/// surfaces it via isError:true — never a protocol error).
+/// Only these tags cross the read and publish boundary. Store diagnostics
+/// can include file names and operating system errors.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, ts_rs::TS)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+#[ts(export, export_to = "artifacts/")]
+pub enum ArtifactFailure {
+    ArtifactMissing,
+    VersionMissing,
+    VersionFileMissing,
+    SourceMissing,
+    SourceOutside,
+    SourceNotFile,
+    Format,
+    Storage,
+}
+
 #[derive(Debug)]
-pub struct StoreError(pub String);
+pub struct StoreError {
+    pub detail: String,
+    pub code: ArtifactFailure,
+}
 
 impl StoreError {
     fn new(message: impl Into<String>) -> Self {
-        StoreError(message.into())
+        Self { detail: message.into(), code: ArtifactFailure::Storage }
+    }
+
+    fn refused(code: ArtifactFailure) -> Self {
+        Self { detail: format!("{code:?}"), code }
+    }
+
+    fn file(error: std::io::Error, missing: ArtifactFailure) -> Self {
+        match error.kind() {
+            ErrorKind::NotFound => Self::refused(missing),
+            _ => Self::new(error.to_string()),
+        }
     }
 }
 
@@ -373,7 +401,7 @@ impl ArtifactsStore {
     ) -> StoreResult<ReadResult> {
         self.with_enabled(|root, _data| {
             let manifest = load_manifest(root, workspace_id, slug)?
-                .ok_or_else(|| StoreError::new(format!("no artifact called {slug:?}")))?;
+                .ok_or_else(|| StoreError::refused(ArtifactFailure::ArtifactMissing))?;
             let n = version.unwrap_or_else(|| {
                 manifest.versions.last().map(|v| v.n).unwrap_or(1)
             });
@@ -381,18 +409,14 @@ impl ArtifactsStore {
                 .versions
                 .iter()
                 .find(|v| v.n == n)
-                .ok_or_else(|| StoreError::new(format!("{slug} has no version {n}")))?;
+                .ok_or_else(|| StoreError::refused(ArtifactFailure::VersionMissing))?;
             let path = artifact_dir(root, workspace_id, slug)
                 .join(format!("v{}.{ext}", n, ext = manifest.format.extension()));
             // Size BEFORE read: a planted multi-GB version file would
             // allocate its whole body before the cap check — metadata is
             // one stat, the read only happens for a legal size.
-            let size = fs::metadata(&path).map_err(|e| match e.kind() {
-                ErrorKind::NotFound => StoreError::new(format!(
-                    "version {n} of {slug} is unavailable — its file is absent"
-                )),
-                e => StoreError::new(format!("stat version {n} of {slug} failed: {e}")),
-            })?;
+            let size = fs::metadata(&path)
+                .map_err(|e| StoreError::file(e, ArtifactFailure::VersionFileMissing))?;
             if !size.is_file() {
                 return Err(StoreError::new(format!(
                     "version {n} of {slug} is not a file"
@@ -407,12 +431,8 @@ impl ArtifactsStore {
                     note: "this version exceeds the inline cap — open it in the browser or export it".into(),
                 });
             }
-            let bytes = fs::read(&path).map_err(|e| match e.kind() {
-                ErrorKind::NotFound => StoreError::new(format!(
-                    "version {n} of {slug} is unavailable — its file is absent"
-                )),
-                e => StoreError::new(format!("reading version {n} of {slug} failed: {e}")),
-            })?;
+            let bytes = fs::read(&path)
+                .map_err(|e| StoreError::file(e, ArtifactFailure::VersionFileMissing))?;
             Ok(ReadResult::Inline {
                 slug: slug.to_string(),
                 version: n,
@@ -541,7 +561,7 @@ const MANIFEST_FILE: &str = "manifest.json";
 /// One artifact's manifest by (workspace, slug) — the router's and the
 /// keepalive tick's lookup. Absent/broken → None.
 pub fn manifest_for(root: &Path, ws: &str, slug: &str) -> Result<Option<Manifest>, String> {
-    manifest_for_inner(root, ws, slug).map_err(|e| e.0)
+    manifest_for_inner(root, ws, slug).map_err(|e| e.detail)
 }
 
 /// Is this artifact still there — one stat, no read, no parse.
@@ -573,7 +593,7 @@ pub fn artifact_exists(root: &Path, ws: &str, slug: &str) -> bool {
 /// token-resolving an incoming request. O(workspaces) — a stated design.
 pub fn scan_workspaces(root: &Path, slug: &str) -> Result<Vec<(String, Manifest)>, String> {
     let mut out = Vec::new();
-    for ws_dir in sorted_dirs(&workspaces_root(root)).map_err(|e| e.0)? {
+    for ws_dir in sorted_dirs(&workspaces_root(root)).map_err(|e| e.detail)? {
         let ws = ws_dir.file_name().unwrap_or_default().to_string_lossy().into_owned();
         // Per-workspace tolerance: one broken workspace skips (logged),
         // the scan continues — a single bad directory must not 404
@@ -581,7 +601,7 @@ pub fn scan_workspaces(root: &Path, slug: &str) -> Result<Vec<(String, Manifest)
         match manifest_for_inner(root, &ws, slug) {
             Ok(Some(manifest)) => out.push((ws, manifest)),
             Ok(None) => {}
-            Err(e) => log::warn!("artifacts: scanning {ws:?} for {slug:?} skipped: {}", e.0),
+            Err(e) => log::warn!("artifacts: scanning {ws:?} for {slug:?} skipped: {}", e.detail),
         }
     }
     Ok(out)
@@ -934,12 +954,7 @@ fn enforce_and_read(
     let declared = Path::new(path);
     match declared.extension().and_then(|e| e.to_str()) {
         Some(ext) if ext.eq_ignore_ascii_case(format.extension()) => {}
-        other => {
-            return Err(StoreError::new(format!(
-                "path extension {:?} does not match the declared format {:?}",
-                other, format
-            )))
-        }
+        _ => return Err(StoreError::refused(ArtifactFailure::Format)),
     }
     let Some(boundary) = boundary else {
         return Err(StoreError::new(
@@ -957,14 +972,11 @@ fn enforce_and_read(
         boundary.join(declared)
     };
     let canonical = fs::canonicalize(&resolved)
-        .map_err(|e| StoreError::new(format!("resolving {path:?} failed: {e}")))?;
+        .map_err(|e| StoreError::file(e, ArtifactFailure::SourceMissing))?;
     let boundary_canonical = fs::canonicalize(boundary)
         .map_err(|e| StoreError::new(format!("resolving the pane cwd failed: {e}")))?;
     if !canonical.starts_with(&boundary_canonical) {
-        return Err(StoreError::new(format!(
-            "publish path must stay inside the pane's cwd ({} resolves outside)",
-            path
-        )));
+        return Err(StoreError::refused(ArtifactFailure::SourceOutside));
     }
     let root_canonical = fs::canonicalize(root)
         .map_err(|e| StoreError::new(format!("resolving the store root failed: {e}")))?;
@@ -974,11 +986,11 @@ fn enforce_and_read(
         ));
     }
     let metadata = fs::metadata(&canonical)
-        .map_err(|e| StoreError::new(format!("stat {path:?} failed: {e}")))?;
+        .map_err(|e| StoreError::file(e, ArtifactFailure::SourceMissing))?;
     if !metadata.is_file() {
-        return Err(StoreError::new(format!("{path:?} is not a file")));
+        return Err(StoreError::refused(ArtifactFailure::SourceNotFile));
     }
-    fs::read(&canonical).map_err(|e| StoreError::new(format!("reading {path:?} failed: {e}")))
+    fs::read(&canonical).map_err(|e| StoreError::file(e, ArtifactFailure::SourceMissing))
 }
 
 #[cfg(test)]
@@ -1025,7 +1037,7 @@ mod tests {
         store.publish(pane("pane-1"), content_request(Some("kept"), b"<p/>"), 1000).unwrap();
         forget.forget("pane-1");
         let refused = store.publish(pane("pane-1"), content_request(Some("late"), b"<p/>"), 2000).unwrap_err();
-        assert!(refused.0.contains("closed"), "{}", refused.0);
+        assert!(refused.detail.contains("closed"), "{}", refused.detail);
         assert!(store.delete(pane("pane-1"), "kept", None).is_err());
         assert!(!root.join("ws/ws-1/late").exists(), "nothing of the refused write");
         assert!(store.publish(pane("pane-2"), content_request(Some("other"), b"<p/>"), 3000).is_ok(), "a teammate writes on");
@@ -1188,7 +1200,7 @@ mod tests {
         for title in ["", over.as_str()] {
             let request = PublishRequest { title, ..content_request(None, b"<p/>") };
             let err = store.publish(WS, request, 1000).expect_err("refused");
-            assert!(err.0.contains("title"), "{title:?}: {err:?}");
+            assert!(err.detail.contains("title"), "{title:?}: {err:?}");
         }
         assert!(store.list(WS).unwrap().is_empty(), "nothing was written");
 
@@ -1369,9 +1381,30 @@ mod tests {
     }
 
     #[test]
+    fn missing_artifact_version_and_version_file_have_distinct_public_codes() {
+        let (store, _dir, root) = store_with_root("read-codes");
+        let read = |version| store.read(WS, "private-slug", version).unwrap_err().code;
+        assert_eq!(read(Some(2)), ArtifactFailure::ArtifactMissing);
+        store.publish(WS, content_request(Some("private-slug"), b"<p/>"), 1000).unwrap();
+        assert_eq!(read(Some(2)), ArtifactFailure::VersionMissing);
+        fs::remove_file(artifact_dir(&root, WS, "private-slug").join("v1.html")).unwrap();
+        assert_eq!(read(None), ArtifactFailure::VersionFileMissing);
+        assert_eq!(
+            serde_json::to_value(read(Some(1))).unwrap(),
+            serde_json::json!({ "kind": "version-file-missing" })
+        );
+    }
+
+    #[test]
     fn path_publish_enforced_containment_extension_and_caps() {
-        let (store, dir, _root) = store_with_root("enforce");
+        let (store, dir, root) = store_with_root("enforce");
         let boundary = dir.path();
+        let path_error = |path| enforce_and_read(
+            &root, Some(boundary), path, ArtifactFormat::Html,
+        ).unwrap_err().code;
+        assert_eq!(path_error("missing.html"), ArtifactFailure::SourceMissing);
+        fs::create_dir(boundary.join("directory.html")).unwrap();
+        assert_eq!(path_error("directory.html"), ArtifactFailure::SourceNotFile);
         // Inside cwd, right extension: OK.
         let good = dir.path().join("page.html");
         std::fs::write(&good, b"<p>ok</p>").unwrap();
@@ -1403,7 +1436,7 @@ mod tests {
             cwd: Some(boundary.to_str().unwrap()),
         };
         let err = store.publish(WS, escape_request, 2000).unwrap_err();
-        assert!(err.0.contains("inside the pane's cwd"), "symlink escape: {}", err.0);
+        assert_eq!(err.code, ArtifactFailure::SourceOutside);
 
         // No boundary + the path arm = refusal with the remedy (the
         // provisioning/remote pane case — content stays allowed).
@@ -1417,7 +1450,7 @@ mod tests {
             cwd: None,
         };
         let err = store.publish(WS, no_cwd_request, 3000).unwrap_err();
-        assert!(err.0.contains("needs a pane cwd"), "no-boundary refusal: {}", err.0);
+        assert!(err.detail.contains("needs a pane cwd"), "no-boundary refusal: {}", err.detail);
 
         // Wrong extension vs declared format: refused.
         let wrong = dir.path().join("page.md");
@@ -1432,11 +1465,11 @@ mod tests {
             cwd: Some(boundary.to_str().unwrap()),
         };
         let err = store.publish(WS, wrong_request, 4000).unwrap_err();
-        assert!(err.0.contains("does not match"), "extension gate: {}", err.0);
+        assert_eq!(err.code, ArtifactFailure::Format);
 
         // The store's own root is not a publishable source.
-        std::fs::create_dir_all(_root.join("ws/ws-1")).unwrap();
-        let planted = _root.join("ws/ws-1/planted.html");
+        std::fs::create_dir_all(root.join("ws/ws-1")).unwrap();
+        let planted = root.join("ws/ws-1/planted.html");
         std::fs::write(&planted, b"<p>inside store</p>").unwrap();
         let self_request = PublishRequest {
             slug: Some("self"),
@@ -1445,10 +1478,10 @@ mod tests {
             path: Some(planted.to_str().unwrap()),
             content: None,
             message: None,
-            cwd: Some(_root.to_str().unwrap()),
+            cwd: Some(root.to_str().unwrap()),
         };
         let err = store.publish(WS, self_request, 5000).unwrap_err();
-        assert!(err.0.contains("not a publishable source"), "store wall: {}", err.0);
+        assert!(err.detail.contains("not a publishable source"), "store wall: {}", err.detail);
 
         // Oversized file: refused.
         let big = dir.path().join("big.html");
@@ -1463,7 +1496,7 @@ mod tests {
             cwd: Some(boundary.to_str().unwrap()),
         };
         let err = store.publish(WS, big_request, 6000).unwrap_err();
-        assert!(err.0.contains("cap"), "file cap: {}", err.0);
+        assert!(err.detail.contains("cap"), "file cap: {}", err.detail);
     }
 
     #[test]
@@ -1639,7 +1672,7 @@ mod tests {
                 "error" => {
                     let err = result.expect_err("golden case");
                     if let Some(needle) = &case.expect.error_contains {
-                        assert!(err.0.contains(needle), "{case:?}: {err:?}");
+                        assert!(err.detail.contains(needle), "{case:?}: {err:?}");
                     }
                 }
                 _ => {
@@ -1678,7 +1711,7 @@ mod tests {
         let over_cap = vec![b'x'; CONTENT_CAP_BYTES + 1];
         let over = content_request(Some("cap2"), &over_cap);
         let err = store.publish(WS, over, 2000).unwrap_err();
-        assert!(err.0.contains("cap"), "content cap: {}", err.0);
+        assert!(err.detail.contains("cap"), "content cap: {}", err.detail);
     }
 
     #[test]
@@ -1710,6 +1743,6 @@ mod tests {
     fn disabled_store_refuses_every_operation() {
         let store = ArtifactsStore::default();
         let err = store.list("ws-1").unwrap_err();
-        assert!(err.0.contains("off"), "off is off: {}", err.0);
+        assert!(err.detail.contains("off"), "off is off: {}", err.detail);
     }
 }

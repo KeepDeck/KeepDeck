@@ -235,6 +235,40 @@ describe("registerArtifactCommands", () => {
       .rejects.toThrow(/^Could not confirm publication[^]*working directory\.$/);
   });
 
+  it.each([
+    ["artifact-missing", /^Artifact not found in this workspace\./],
+    ["version-missing", /^This artifact has no such version\./],
+    ["version-file-missing", /its stored file is missing\.$/],
+    ["constructor", /^Could not read this version/],
+  ] as const)("reads only the public code for %s", async (kind, message) => {
+    const { run } = setup([pane()]);
+    vi.mocked(artifactRead).mockRejectedValueOnce({ kind, detail: "/private/marker" });
+    const read = run("artifact.read", { id: "x", version: "3" }, paneSource());
+    await expect(read).rejects.toThrow(message);
+    await expect(read).rejects.not.toThrow("marker");
+  });
+
+  it.each([
+    ["source-missing", /^Source file not found/],
+    ["source-outside", /^The source file is outside/],
+    ["source-not-file", /regular file/],
+    ["storage", /^Could not confirm publication/],
+  ] as const)("gives a safe publication refusal for %s", async (kind, message) => {
+    const { run } = setup([pane()]);
+    vi.mocked(artifactPublish).mockRejectedValueOnce({ kind, detail: "/private/marker" });
+    const publish = run("artifact.publish", { title: "Test", format: "html", path: "marker.html" }, paneSource());
+    await expect(publish).rejects.toThrow(message);
+    await expect(publish).rejects.not.toThrow("marker");
+  });
+
+  it("rejects zero and versions that would round to another number", async () => {
+    const { run } = setup([pane()]);
+    for (const version of ["0", "9007199254740993"]) {
+      await expect(run("artifact.read", { id: "x", version }, paneSource())).rejects.toThrow(/positive whole/);
+    }
+    expect(artifactRead).not.toHaveBeenCalled();
+  });
+
   it("read parses a numeric version and rejects junk by NAME", async () => {
     vi.mocked(artifactRead).mockResolvedValue({
       kind: "inline",

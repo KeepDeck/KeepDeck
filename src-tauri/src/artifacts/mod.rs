@@ -24,7 +24,7 @@ use crate::http::{ListenFailure, ListenStep};
 use std::sync::Mutex;
 use tauri::State;
 
-pub use store::{ArtifactMeta, ArtifactsStore, DeleteOutcome};
+pub use store::{ArtifactFailure, ArtifactMeta, ArtifactsStore, DeleteOutcome};
 
 /// Why the artifacts did not go on: a code the page words.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, ts_rs::TS)]
@@ -77,7 +77,7 @@ impl ArtifactsState {
     /// A closed workspace's whole store goes — the feature on or off.
     pub(crate) fn drop_workspace(&self, ws_id: &str) -> Result<(), String> {
         let root = store_root().ok_or_else(|| format!("{:?}", ArtifactsEnabling::NoRoot))?;
-        self.store.drop_workspace(ws_id, &root).map_err(|e| e.0)
+        self.store.drop_workspace(ws_id, &root).map_err(|e| e.detail)
     }
 }
 
@@ -301,18 +301,14 @@ pub fn artifact_publish(
     state: State<ArtifactsState>,
     gate: State<Gate>,
     payload: PublishPayload,
-) -> Result<PublishResult, String> {
+) -> Result<PublishResult, ArtifactFailure> {
     use store::{ArtifactFormat, PublishRequest};
     // The door states what it accepts, and there is one thing: "md" is
     // refused here like any other word, because an artifact IS an html
     // page and no second renderer exists behind this call.
     let format = match payload.format.as_str() {
         "html" => ArtifactFormat::Html,
-        other => {
-            return Err(format!(
-                "unknown format {other:?} — artifacts are html pages"
-            ))
-        }
+        _ => return Err(ArtifactFailure::Format),
     };
     let content = payload.content.as_deref().map(str::as_bytes);
     let request = PublishRequest {
@@ -327,7 +323,7 @@ pub fn artifact_publish(
     let out = state
         .store
         .publish(payload.source.clone(), request, unix_time_ms())
-        .map_err(|e| e.0)?;
+        .map_err(|e| e.code)?;
     let workspace_id = payload.source.workspace.as_str();
     // The display tail — everything here runs AFTER the store's data
     // mutex released (publish returned): compose URLs (null when the
@@ -401,7 +397,7 @@ pub fn artifact_versions(
     let versions = state
         .store
         .versions(&payload.workspace_id, &payload.slug)
-        .map_err(|e| e.0)?;
+        .map_err(|e| e.detail)?;
     Ok(versions
         .into_iter()
         .map(|v| VersionRow {
@@ -418,7 +414,7 @@ pub fn artifact_list(
     state: State<ArtifactsState>,
     payload: WorkspacePayload,
 ) -> Result<Vec<ArtifactMeta>, String> {
-    state.store.list(&payload.workspace_id).map_err(|e| e.0)
+    state.store.list(&payload.workspace_id).map_err(|e| e.detail)
 }
 
 /// The read result, typed on the wire like every other artifact result
@@ -453,12 +449,12 @@ pub enum ReadOutcome {
 pub fn artifact_read(
     state: State<ArtifactsState>,
     payload: ReadPayload,
-) -> Result<ReadOutcome, String> {
+) -> Result<ReadOutcome, ArtifactFailure> {
     use store::ReadResult;
     let result = state
         .store
         .read(&payload.workspace_id, &payload.slug, payload.version)
-        .map_err(|e| e.0)?;
+        .map_err(|e| e.code)?;
     Ok(match result {
         ReadResult::Inline {
             slug,
@@ -497,7 +493,7 @@ pub fn artifact_delete(
             &payload.slug,
             payload.expected_generation.as_deref(),
         )
-        .map_err(|e| e.0)?;
+        .map_err(|e| e.detail)?;
     if out.deleted {
         let server = state.server.lock().expect("artifacts server poisoned");
         if let Some(live) = server.as_ref() {

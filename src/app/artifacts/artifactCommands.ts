@@ -1,4 +1,4 @@
-import { CommandRefusal, artifactFailure } from "../../presentation/commandFailure";
+import { CommandRefusal, artifactFailure, artifactRefusal } from "../../presentation/commandFailure";
 /**
  * The artifact_* commands — the agent-facing surface, registered on the
  * deck's command registry (which IS the MCP projection: registering here
@@ -237,8 +237,8 @@ function publishCommand(deps: ArtifactCommandDeps): CommandSpec {
         content,
         message,
         autoOpen,
-      }).catch(() => {
-        throw new CommandRefusal(path ? artifactFailure.path : artifactFailure.publish);
+      }).catch((error: unknown) => {
+        throw artifactRefusal(error, path ? artifactFailure.path : artifactFailure.publish);
       });
       deps.changed();
       if (wire.isNew && deps.announce) {
@@ -313,12 +313,15 @@ function readCommand(deps: ArtifactCommandDeps): CommandSpec {
       }
       const version =
         versionText !== undefined ? Number(versionText) : undefined;
+      if (version !== undefined && (!Number.isSafeInteger(version) || version < 1)) {
+        throw new CommandRefusal(artifactFailure.invalidVersion);
+      }
       return await artifactRead({
         workspaceId: caller.workspaceId,
         slug: id,
         version,
-      }).catch(() => {
-        throw new CommandRefusal(version === undefined ? artifactFailure.read : artifactFailure.version);
+      }).catch((error: unknown) => {
+        throw artifactRefusal(error, version === undefined ? artifactFailure.read : artifactFailure.version);
       });
     },
   };
