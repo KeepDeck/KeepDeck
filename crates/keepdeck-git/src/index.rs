@@ -134,18 +134,7 @@ pub fn prepare_partial(
     prepare_edit(checkout, action, &[path.to_vec()], Some(partial))
 }
 
-fn prepare_edit(
-    checkout: &Checkout,
-    action: Action,
-    paths: &[Vec<u8>],
-    partial: Option<Partial>,
-) -> Result<Candidate, Error> {
-    if checkout.selected() != checkout.layout().root {
-        return Err(Unsupported);
-    }
-    if paths.is_empty() {
-        return Err(Invalid);
-    }
+pub(crate) fn validate_paths(paths: &[Vec<u8>]) -> Result<(), Error> {
     if paths.len() > MAX_PATHS {
         return Err(TooLarge);
     }
@@ -163,6 +152,22 @@ fn prepare_edit(
         }
     }
 
+    Ok(())
+}
+
+fn prepare_edit(
+    checkout: &Checkout,
+    action: Action,
+    paths: &[Vec<u8>],
+    partial: Option<Partial>,
+) -> Result<Candidate, Error> {
+    if checkout.selected() != checkout.layout().root {
+        return Err(Unsupported);
+    }
+    if paths.is_empty() {
+        return Err(Invalid);
+    }
+    validate_paths(paths)?;
     let base = Base::read(checkout)?;
     let mut inputs = Inputs::capture(&base.layout, action, paths)?;
     let mut edit = edit::Edit::new(&base, &mut inputs, false)?;

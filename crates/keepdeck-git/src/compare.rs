@@ -5,6 +5,9 @@ use std::ffi::OsStr;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+#[cfg(unix)]
+pub mod range;
+
 pub(crate) const MAX_BYTES: usize = 8 * 1024 * 1024;
 pub(crate) const MAX_CHANGES: usize = 8192;
 
@@ -88,6 +91,15 @@ pub fn read(
     parent: Option<&str>,
     cancelled: &AtomicBool,
 ) -> Result<Vec<Change>, GitError> {
+    Ok(parent_diff(dir, commit, parent, cancelled)?.2)
+}
+
+fn parent_diff(
+    dir: &Path,
+    commit: &str,
+    parent: Option<&str>,
+    cancelled: &AtomicBool,
+) -> Result<(String, &'static str, Vec<Change>), GitError> {
     if !is_commit_sha(commit)
         || parent.is_some_and(|p| p.len() != commit.len() || !is_commit_sha(p))
     {
@@ -114,15 +126,19 @@ pub fn read(
     // Ordinary -C includes renames and considers only changed sources.
     // Scanning unchanged files would walk the whole tree even for one edit.
     let diff = |detection: &str| raw(dir, base, commit, detection, cancelled);
-    let bytes = match diff("--find-copies=50%") {
+    let (detection, bytes) = match diff(COPIES) {
         // Similarity needs file data that may be absent from a partial clone.
         // A raw add/delete pair still describes both sides without the blobs.
         Err(GitError::Command {
             status: Some(_), ..
-        }) => diff("--no-renames")?,
-        result => result?,
+        }) => ("--no-renames", diff("--no-renames")?),
+        result => (COPIES, result?),
     };
-    parse(&bytes, commit.len(), cancelled)
+    Ok((
+        base.into(),
+        detection,
+        parse(&bytes, commit.len(), cancelled)?,
+    ))
 }
 
 // Exact path changes for resolve-undo. With no explicit base, Git compares
@@ -147,27 +163,38 @@ fn raw(
     detection: &str,
     cancelled: &AtomicBool,
 ) -> Result<Vec<u8>, GitError> {
-    output(
-        dir,
-        &[
-            "diff-tree",
-            "--no-commit-id",
-            "--raw",
-            "-r",
-            "-z",
-            "--no-abbrev",
-            "--no-ext-diff",
-            "--no-textconv",
-            "--ignore-submodules=none",
-            "--no-relative",
-            detection,
-            "-l256",
-            base,
-            commit,
-            "--",
-        ],
-        cancelled,
-    )
+    output(dir, &diff_args(base, commit, detection, false), cancelled)
+}
+
+const COPIES: &str = "--find-copies=50%";
+
+fn diff_args<'a>(base: &'a str, target: &'a str, detection: &'a str, patch: bool) -> Vec<&'a str> {
+    let mut args = vec![
+        "diff-tree",
+        "--no-commit-id",
+        "-r",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--ignore-submodules=none",
+        "--no-relative",
+        detection,
+        "-l256",
+    ];
+    if patch {
+        args.extend([
+            "--patch",
+            "--binary",
+            "--full-index",
+            "--no-color",
+            "--submodule=short",
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
+        ]);
+    } else {
+        args.extend(["--raw", "-z", "--no-abbrev"]);
+    }
+    args.extend([base, target, "--"]);
+    args
 }
 
 fn side(path: &[u8], mode: &str, id: &str, width: usize) -> Result<Option<Side>, GitError> {

@@ -36,6 +36,26 @@ pub fn read_oid(
     mode: u32,
     cancelled: &AtomicBool,
 ) -> Result<Body, GitError> {
+    let cat = |arg: &str, limit| {
+        let out = run_git_cancellable(
+            repo,
+            ["cat-file", arg, oid].map(OsStr::new),
+            limit,
+            Some(cancelled),
+        )?;
+        if out.truncated {
+            return Err(GitError::InvalidInput("truncated Git blob".into()));
+        }
+        Ok(out.bytes)
+    };
+    read_with(oid, mode, cat)
+}
+
+pub(crate) fn read_with(
+    oid: &str,
+    mode: u32,
+    cat: impl Fn(&str, usize) -> Result<Vec<u8>, GitError>,
+) -> Result<Body, GitError> {
     let invalid = || GitError::InvalidInput("invalid Git blob".into());
     if !crate::head::is_commit_sha(oid) {
         return Err(invalid());
@@ -46,18 +66,6 @@ pub fn read_oid(
         0o100644 | 0o100755 => {}
         _ => return Err(invalid()),
     }
-    let cat = |arg: &str, limit| {
-        let out = run_git_cancellable(
-            repo,
-            ["cat-file", arg, oid].map(OsStr::new),
-            limit,
-            Some(cancelled),
-        )?;
-        if out.truncated {
-            return Err(invalid());
-        }
-        Ok(out.bytes)
-    };
     if cat("-t", 16)? != b"blob\n" {
         return Err(invalid());
     }
