@@ -316,6 +316,12 @@ fn linear_replay_keeps_equivalent_patches_and_never_moves_other_refs() {
 
 #[test]
 fn skip_reaches_the_second_conflict_and_abort_restores_the_original_tip() {
+    for reschedule in ["false", "true"] {
+        skip_then_abort(reschedule);
+    }
+}
+
+fn skip_then_abort(reschedule: &str) {
     let tmp = base();
     let root = tmp.path();
     commit(root, "one", "first\n");
@@ -324,6 +330,7 @@ fn skip_reaches_the_second_conflict_and_abort_restores_the_original_tip() {
     commit(root, "one", "main\n");
     commit(root, "two", "main\n");
     git(root, &["checkout", "-q", "topic"]);
+    git(root, &["config", "rebase.rescheduleFailedExec", reschedule]);
     let checkout = Checkout::open(root).unwrap();
     let (before, plan) = preview(&checkout, Kind::Rebase, MAIN);
     assert_eq!(
@@ -360,6 +367,10 @@ fn skip_reaches_the_second_conflict_and_abort_restores_the_original_tip() {
     assert_eq!(git(root, &["rev-parse", "HEAD"]), plan.head);
     assert_eq!(fs::read(root.join("one")).unwrap(), b"first\n");
     assert_eq!(fs::read(root.join("two")).unwrap(), b"second\n");
+    assert_eq!(
+        git(root, &["config", "rebase.rescheduleFailedExec"]),
+        reschedule
+    );
 }
 
 #[test]

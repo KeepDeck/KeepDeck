@@ -175,6 +175,9 @@ pub fn run(
                 "rebase.instructionFormat=%s",
                 "-c",
                 "rebase.abbreviateCommands=false",
+                // The conflict controls accept only a pick sequence without exec retries.
+                "-c",
+                "rebase.rescheduleFailedExec=false",
                 "rebase",
                 "--merge",
                 "--no-autostash",
