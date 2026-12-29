@@ -434,7 +434,8 @@ export interface FsFile {
  * stage/commit/discard would be a separate write capability. */
 export interface PluginGit {
   /** The working tree's status at `repo` (a worktree path works — each
-   * worktree has its own status). Rejects a path outside the scope. */
+   * worktree has its own status). Rejects paths outside the scope and
+   * incomplete results, including unchecked submodule contents. */
   status(repo: string): Promise<GitStatus>;
   /** Unified diff text for ONE tracked path, relative to `repo` — worktree vs
    * index by default, index vs HEAD with `staged`, or across a revision range

@@ -85,6 +85,11 @@ impl TryFrom<keepdeck_git::RepoStatus> for GitStatus {
     type Error = String;
 
     fn try_from(st: keepdeck_git::RepoStatus) -> Result<Self, Self::Error> {
+        // This bridge has no field for incomplete coverage. Existing clients
+        // interpret an empty list as a fully checked, clean working tree.
+        if st.submodules_unchecked {
+            return Err("submodules_unchecked".into());
+        }
         // Lossy conversion could turn two different files into one action target.
         fn name(raw: Box<[u8]>) -> Result<String, String> {
             String::from_utf8(raw.into_vec()).map_err(|_| "invalid UTF-8 in Git status".to_owned())
@@ -877,6 +882,17 @@ mod tests {
     }
 
     // ---- status + diff over IPC-shaped calls ----
+
+    #[test]
+    fn status_refuses_to_report_unchecked_submodules_as_clean() {
+        let root = init_repo();
+        let oid = repo::head_commit(&root).unwrap().unwrap();
+        git(&root, &["update-index", "--add", "--cacheinfo", &format!("160000,{oid},lib")]);
+        git(&root, &["commit", "-qm", "record gitlink"]);
+        let result = project_git_status(root.to_string_lossy().into_owned(), roots(&root), false);
+        fs::remove_dir_all(&root).ok();
+        assert_eq!(result.unwrap_err(), "submodules_unchecked");
+    }
 
     #[test]
     fn status_and_diff_round_trip() {

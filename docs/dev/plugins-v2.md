@@ -110,6 +110,10 @@ A `GitName` is a string for UTF-8 names or `{ bytes: number[] }` for other names
 
 Call `snapshot(scope)` for a fresh observation. It returns HEAD, changes relative to the selection, and a process-local version. Each change includes the separate index and working-tree codes. Renames retain the old path. Unmerged entries carry the base, ours and theirs stages. For a checkout, `repository` includes the upstream, divergence when known, local and remote-tracking refs, tags, and operation markers. For a subfolder it is null.
 
+Status reads track changes to the recorded submodule commit without scanning nested working files. When `submodulesUnchecked` is true, the snapshot cannot establish whether those files are clean, even if `changes` is empty. Show that limitation alongside the file list. The older `services.git.status` contract cannot represent incomplete coverage and rejects these results.
+
+Status reads and index previews use the same filter restrictions. A configured driver can remain unused. If Git needs an external clean or process filter to compare a file, the read fails instead of running the driver or silently treating raw bytes as the stored content.
+
 Conflicts can persist without an operation marker. Staging a resolution can clear conflicts while an operation is still stopped. Never select a continuation from an ambiguous or incomplete operation.
 
 Within one scope, compare `repository.graphVersion` to detect changes to HEAD, visible refs or the shallow history boundary. Editing and staging files leave this token stable. Discard it when changing scopes.
